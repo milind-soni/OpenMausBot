@@ -79,13 +79,15 @@ describe("trigger recipes", () => {
     expect(created.payloadFilter).toEqual({ action: "opened", "repository.full_name": "acme/widgets" });
   });
 
-  it("filters a push recipe on the branch it was given, and leaves a target that names no repository unfiltered", async () => {
+  it("filters a push recipe on the branch it was given, with or without a repository", async () => {
     const f = fixture();
     await f.call("POST", { recipeId: "github-push", botId: "scout", target: "acme/widgets:main" });
     expect((f.webhookCreates[0] as { payloadFilter?: Record<string, string> }).payloadFilter)
       .toEqual({ "repository.full_name": "acme/widgets", ref: "refs/heads/main" });
     await f.call("POST", { recipeId: "github-push", botId: "scout", target: "main" });
-    expect((f.webhookCreates[1] as { payloadFilter?: Record<string, string> }).payloadFilter).toBeUndefined();
+    expect((f.webhookCreates[1] as { payloadFilter?: Record<string, string> }).payloadFilter).toEqual({ ref: "refs/heads/main" });
+    await f.call("POST", { recipeId: "github-push", botId: "scout", target: "acme/widgets" });
+    expect((f.webhookCreates[2] as { payloadFilter?: Record<string, string> }).payloadFilter).toEqual({ "repository.full_name": "acme/widgets" });
   });
 
   it("resolves a Slack mention from the live catalog and creates a paused app trigger with the channel config", async () => {

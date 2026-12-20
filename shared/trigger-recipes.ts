@@ -63,7 +63,7 @@ export const TRIGGER_RECIPES: readonly TriggerRecipe[] = [
     titleKey: "triggerRecipe.githubIssueUpdated.title", summaryKey: "triggerRecipe.githubIssueUpdated.summary", targetKey: "triggerRecipe.target.repository",
     targetRequired: true, defaultName: "Check issue updates",
     instructions: `Review issues updated in the configured repository. Continue only for meaningful edits, new labels or new comments. Report what changed and whether the issue can now be reproduced or closed. ${UNTRUSTED}`,
-    eventTypes: ["issues"],
+    eventTypes: ["issues", "issue_comment"],
   },
   {
     id: "github-workflow-failed",

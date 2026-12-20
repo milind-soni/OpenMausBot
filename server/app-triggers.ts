@@ -489,12 +489,8 @@ export class AppTriggerManager {
       webhookId: trigger.id, webhookName: trigger.name, botId: trigger.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", resultsThreadId: this.resultsThreadId(trigger), sameConversation: trigger.sameConversation, prompt: eventPrompt(trigger.prompt, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
-    if (trigger.verificationPending) {
-      delete trigger.verificationPending;
-      trigger.updatedAt = this.now();
-      this.save();
-      this.emitTrigger(trigger);
-    }
+    // A test that only ran here says nothing about the service's delivery, so the flag stays until `handle` sees the
+    // service's own test event.
     return { via: "here", runId: run.id };
   }
 

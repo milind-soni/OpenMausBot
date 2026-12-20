@@ -35,18 +35,23 @@ function channelField(event: AppEventType): string | undefined {
   return event.configFields.find((field) => /channel|conversation/i.test(field.name))?.name;
 }
 
+/** The recipe's own instructions, the person's notes and the scope line, kept within what an automation accepts: the
+ * notes give way first, so the scope line and the untrusted-payload clause survive. */
 function recipePrompt(recipe: TriggerRecipe, target: string, custom: string): string {
-  const notes = custom.trim();
+  const scope = `\n\nScope (${recipe.provider === "github" ? "repository or branch" : "channel"}): ${target}`;
+  const notes = custom.trim().slice(0, Math.max(0, MAX_PROMPT - recipe.instructions.length - scope.length));
   const base = notes ? `${recipe.instructions}\n\n${notes}` : recipe.instructions;
-  return `${base}\n\nScope (${recipe.provider === "github" ? "repository or branch" : "channel"}): ${target}`;
+  return `${base}${scope}`.slice(0, MAX_PROMPT);
 }
 
-/** `owner/repository` and the branch after a colon; a target that names no repository filters nothing, so no event is lost. */
+/** `owner/repository` and the branch after a colon; a colon-less target that is not `owner/repository` is the branch
+ * alone, so a push recipe scoped to `main` does not start a run for every branch. A target that names no repository
+ * filters nothing, so no event is lost. */
 function splitTarget(target: string): { repository: string; branch: string } {
   const colon = target.indexOf(":");
-  const repository = (colon === -1 ? target : target.slice(0, colon)).trim();
-  const branch = colon === -1 ? "" : target.slice(colon + 1).trim();
-  return { repository: /^[\w.-]+\/[\w.-]+$/.test(repository) ? repository : "", branch };
+  const named = (colon === -1 ? target : target.slice(0, colon)).trim();
+  const repository = /^[\w.-]+\/[\w.-]+$/.test(named) ? named : "";
+  return { repository, branch: colon === -1 ? (repository ? "" : target.trim()) : target.slice(colon + 1).trim() };
 }
 
 /** What a delivery's payload must carry before it may start a run, so an event the recipe excludes never becomes one. */
@@ -64,7 +69,9 @@ export function createTriggerRecipeRoutes(deps: TriggerRecipeRouteDeps): RouteHa
     if (method === "GET") return json(res, 200, { recipes: TRIGGER_RECIPES });
     if (method !== "POST") return PASS;
 
-    const body = await readBody(req) as {
+    const parsed: unknown = await readBody(req);
+    if (!parsed || typeof parsed !== "object") return json(res, 400, { error: "Send a JSON object." });
+    const body = parsed as {
       recipeId?: unknown; botId?: unknown; target?: unknown; prompt?: unknown; runOn?: unknown;
     };
     const recipe = typeof body.recipeId === "string" ? triggerRecipe(body.recipeId) : undefined;
