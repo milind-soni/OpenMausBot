@@ -34,10 +34,12 @@ function snapshot(server, id, threadId, data, direct) {
 }
 
 /** Main process only. The caller supplies the selected place's authenticated transport and native confirmation. */
-export function createRoomSpeechConsent({ fetch, confirm, stop }) {
+export function createRoomSpeechConsent({ fetch, paired, confirm, stop }) {
   let cancel;
   async function begin(page, id, threadId, callId) {
     cancel?.();
+    const connection = paired?.signal;
+    if (paired && (!connection || connection.aborted)) return null;
     const controller = new AbortController();
     const { signal } = controller;
     let approved = false;
@@ -45,15 +47,18 @@ export function createRoomSpeechConsent({ fetch, confirm, stop }) {
       if (signal.aborted) return;
       if (cancel === close) cancel = undefined;
       for (const event of teardown) page.off(event, close);
+      connection?.removeEventListener("abort", close);
       controller.abort();
       if (approved) stop();
     }
     cancel = close;
+    connection?.addEventListener("abort", close, { once: true });
     for (const event of teardown) page.on(event, close);
     try {
       const url = page.getURL();
       const { protocol, origin } = new URL(url);
-      if (protocol !== "https:" || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
+      const validOrigin = paired ? origin === paired.origin && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) : protocol === "https:";
+      if (!validOrigin || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
       const current = () => !signal.aborted && !page.isDestroyed() && page.getURL() === url;
       const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + "/speech";
       async function read() {
@@ -62,7 +67,9 @@ export function createRoomSpeechConsent({ fetch, confirm, stop }) {
           ...(callId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId, callId }) } : {}),
           signal, redirect: "error", cache: "no-store" });
         if (response.status !== 200 || response.redirected) throw new Error("Unavailable audience");
-        return snapshot(origin, id, threadId, await response.json(), Boolean(callId));
+        const data = await response.json();
+        if (paired && data.paired !== true) throw new Error("Unconfirmed pairing");
+        return snapshot(paired?.server ?? origin, id, threadId, data, Boolean(callId));
       }
       const original = await read();
       async function check() {

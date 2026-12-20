@@ -29,6 +29,10 @@ it("loads the packaged companion without node_modules beneath a CommonJS parent"
     // dependencies. Verify isolation before trusting the startup result.
     const bareImport = spawnSync(process.execPath, ["--input-type=module", "-e", "await import('ws')"], options);
     expect(bareImport.stderr).toContain("ERR_MODULE_NOT_FOUND");
+    const client = spawnSync(process.execPath, ["--input-type=module", "-e",
+      "const { desktopSession } = await import('./companion/desktop.js'); if (typeof desktopSession !== 'function') process.exit(1);",
+    ], options);
+    expect(client.status).toBe(0);
     const run = spawnSync(process.execPath, [join(outdir, "index.js")], options);
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(1);

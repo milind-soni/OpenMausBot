@@ -200,7 +200,7 @@ function hear(channel, take = (value) => value) {
 }
 
 function roomSpeechAvailable() {
-  if (isLocalPage || process.platform !== "darwin") return false;
+  if ((isLocalPage && !desktopRemoteClient) || process.platform !== "darwin") return false;
   try { return ipcRenderer.sendSync("room-speech:available") === true; } catch { return false; }
 }
 

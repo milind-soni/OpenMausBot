@@ -2,7 +2,7 @@ import { confirmRoomSpeech } from "./room-speech-consent.mjs";
 import { createRoomSpeechSession } from "./room-speech-session.mjs";
 
 /** A room can request a native confirmation. Only main knows the authenticated origin and receives helper output. */
-export function installRoomSpeech({ ipcMain, speech, selectedOrigin, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
+export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selectedOrigin, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
   let current;
   function stop() {
     const previous = current;
@@ -10,13 +10,14 @@ export function installRoomSpeech({ ipcMain, speech, selectedOrigin, placeTurn, 
     previous?.session.stop();
   }
   ipcMain.on("room-speech:available", event => {
-    event.returnValue = Boolean(selectedOrigin(event)?.startsWith("https://"));
+    event.returnValue = Boolean(pairing(event) || selectedOrigin(event)?.startsWith("https://"));
   });
   ipcMain.handle("room-speech:call", async (event, action, key, roomId, threadId, endpointMs) => {
-    const origin = selectedOrigin(event);
+    const paired = pairing(event);
+    const origin = paired?.origin ?? selectedOrigin(event);
     const page = event.sender;
     const source = { sender: page, senderFrame: event.senderFrame };
-    if (!origin || !origin.startsWith("https://") || typeof key !== "string" || !/^[\w-]{16,80}$/.test(key)) return false;
+    if (!origin || (!paired && !origin.startsWith("https://")) || typeof key !== "string" || !/^[\w-]{16,80}$/.test(key)) return false;
     if (action !== "begin" && action !== "direct") {
       if (!current || current.page !== page || key !== current.key) return false;
       if (action === "stop") {
@@ -32,11 +33,12 @@ export function installRoomSpeech({ ipcMain, speech, selectedOrigin, placeTurn, 
     stop();
     const record = { key, page };
     const selected = () => current === record && !page.isDestroyed() && parent() === win &&
-      !win.isDestroyed() && placeTurn() === turn && selectedOrigin(source) === origin;
+      !win.isDestroyed() && placeTurn() === turn && pairing(source) === paired && (Boolean(paired) || selectedOrigin(source) === origin);
     const session = createRoomSpeechSession({
-      page, selected, speech,
+      page, selected, speech, paired,
       fetch: (url, init) => {
         if (!selected() || new URL(url).origin !== origin) throw new Error("Place changed");
+        if (paired) return paired.fetch(url, init);
         return page.session.fetch(url, { ...init, headers: { ...init.headers, Origin: origin }, credentials: "include" });
       },
       confirm: (detail, signal) => confirmRoomSpeech(dialog, win, t, detail, signal),

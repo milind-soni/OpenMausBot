@@ -186,6 +186,20 @@ describe("desktop companion pairing", () => {
     });
   });
 
+  it("keeps the transport descriptor only for direct Mac pairing", async () => {
+    const e2e = { v: 1, k: "fixture" };
+    const pair = (endpoint, directMac) => pairDesktopCompanion({
+      endpoint, directMac, code: "123456",
+      fetchImpl: async () => Response.json({ token, device: { id: deviceId }, e2e }),
+    });
+    const direct = await pair(access.endpoint, true);
+    expect(direct.e2e).toEqual(e2e);
+    expect(desktopCompanionAccess(withDesktopCompanionAccess({}, direct))).toEqual(direct);
+    expect(await pair(access.endpoint, false)).not.toHaveProperty("e2e");
+    expect(await pair(`https://${LABEL}.${MANAGED_COMPANION_HOST_SUFFIXES[0]}`, true)).not.toHaveProperty("e2e");
+    await expect(startDesktopCompanionRelay({ access: direct, ports: [0] })).rejects.toThrow();
+  });
+
   it("pairs through a managed HTTPS companion address", async () => {
     const fetchImpl = vi.fn(async () =>
       new Response(JSON.stringify({ token, device: { id: deviceId }, serverName: "Office computer" }), {
@@ -277,7 +291,53 @@ describe("desktop companion loopback relay", () => {
     expect(foreignLoopbackOrigin.status).toBe(403);
   });
 
-  it("closes an outbound event stream when its loopback client disconnects", async () => {
+  it("only sends speech through main and blocks loopback access to the paired route", async () => {
+    const received = [];
+    const companion = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      received.push({ url: req.url, body, paired: req.headers.authorization === `Bearer ${token}` });
+      res.writeHead(202).end("{}");
+    });
+    servers.push(companion);
+    await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+    const session = {
+      openStream: async () => createConnection({ host: "127.0.0.1", port: companion.address().port }),
+      shutdown: vi.fn(),
+    };
+    const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+    try {
+      const url = relay.speech.origin + "/api/groups/room/speech";
+      expect((await fetch(url)).status).toBe(403);
+      const init = { method: "POST", body: "{}", signal: new AbortController().signal };
+      await expect(relay.speech.fetch("https://elsewhere.invalid/api/groups/room/speech", init)).rejects.toThrow();
+      await expect(relay.speech.fetch(url, { ...init, signal: AbortSignal.abort() })).rejects.toThrow();
+      expect(received).toHaveLength(0);
+      expect((await relay.speech.fetch(url, init)).status).toBe(202);
+      expect(received).toEqual([{ url: "/api/groups/room/speech", body: "{}", paired: true }]);
+    } finally {
+      relay.close();
+    }
+    expect(session.shutdown).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a closed paired session without sending the bearer over HTTP", async () => {
+    const fallback = vi.fn((_req, res) => res.end("wrong transport"));
+    const companion = createServer(fallback);
+    servers.push(companion);
+    await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+    const endpoint = `http://127.0.0.1:${companion.address().port}`;
+    const relay = createServer((req, res) => proxyDesktopCompanionApi(
+      req, res, { ...access, endpoint }, { openStream() { throw new Error("closed"); } },
+    ));
+    servers.push(relay);
+    await new Promise(resolve => relay.listen(0, "127.0.0.1", resolve));
+    const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
+    expect(response.status).toBe(502);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("closes an outbound event stream when its loopback client disconnects (session %s)", async (paired) => {
     let remoteClosed;
     const remoteClosedPromise = new Promise((resolve) => {
       remoteClosed = resolve;
@@ -291,10 +351,14 @@ describe("desktop companion loopback relay", () => {
     const companionPort = await new Promise((resolve) =>
       companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
 
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
     const relay = createServer((req, res) => proxyDesktopCompanionApi(
       req,
       res,
-      { ...access, endpoint: `http://127.0.0.1:${companionPort}` },
+      { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
+      session,
     ));
     servers.push(relay);
     const relayPort = await new Promise((resolve) =>
@@ -310,7 +374,7 @@ describe("desktop companion loopback relay", () => {
     ])).resolves.toBeUndefined();
   });
 
-  it("injects the paired bearer into a VPS viewer WebSocket without forwarding browser Origin", async () => {
+  it.each([false, true])("injects the paired bearer into a VPS viewer WebSocket without forwarding browser Origin (session %s)", async (paired) => {
     let received = null;
     const companion = createServer();
     companion.on("upgrade", (req, socket) => {
@@ -333,14 +397,18 @@ describe("desktop companion loopback relay", () => {
       companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
 
     const upgraded = new Set();
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
     const relay = createServer();
     relay.on("upgrade", (req, socket, head) =>
       proxyDesktopCompanionUpgrade(
         req,
         socket,
         head,
-        { ...access, endpoint: `http://127.0.0.1:${companionPort}` },
+        { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
         upgraded,
+        session,
       ));
     servers.push(relay);
     const relayPort = await new Promise((resolve) =>

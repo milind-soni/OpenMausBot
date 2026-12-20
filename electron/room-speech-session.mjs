@@ -3,7 +3,7 @@ import { routeSpokenGroupMessage } from "./spoken-group.mjs";
 import { createRoomSpeechConsent } from "./room-speech-consent.mjs";
 
 /** Per selected desktop page. No speech data goes to a renderer, including on failure. */
-export function createRoomSpeechSession({ page, selected, speech, fetch, confirm, indicator, notify }) {
+export function createRoomSpeechSession({ page, selected, speech, paired, fetch, confirm, indicator, notify }) {
   let active;
   function stop() {
     active?.gate.stop();
@@ -22,7 +22,7 @@ export function createRoomSpeechSession({ page, selected, speech, fetch, confirm
       notify("ended");
     }
     const gate = createRoomSpeechConsent({
-      fetch, stop: close,
+      fetch, paired, stop: close,
       confirm: (detail, signal) => {
         state.detail = detail;
         return selected() && confirm(detail, signal);

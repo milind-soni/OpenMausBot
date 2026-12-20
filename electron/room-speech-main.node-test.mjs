@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { installRoomSpeech } from "./room-speech-main.mjs";
 
-function fixture() {
-  const origin = "https://team.example.invalid";
+function fixture(paired = false) {
+  const origin = paired ? "http://127.0.0.1:8798" : "https://team.example.invalid";
   const actions = [], traffic = [], events = [];
   const controls = { turn: 1 };
   const page = Object.assign(new EventEmitter(), {
@@ -18,7 +18,21 @@ function fixture() {
   });
   const win = { isFocused: () => true, isDestroyed: () => false };
   const event = { sender: page, senderFrame: page.mainFrame };
+  controls.proof = true;
+  controls.connection = new AbortController();
+  controls.calls = [];
+  controls.paired = paired ? {
+    origin, server: "host.example.ts.net:8810",
+    signal: controls.connection.signal,
+    fetch: async (url, init) => {
+      assert.equal(url, origin + "/api/groups/room/speech");
+      controls.calls.push(init);
+      return Response.json({ id: "room", threadId: "task", name: "Team", mentionsOnly: false, audience: "a".repeat(64),
+        ...(controls.proof ? { paired: true } : {}), members: [{ id: "bot", name: "Ana" }], people: [] });
+    },
+  } : null;
   const desktop = installRoomSpeech({
+    pairing: () => controls.paired,
     ipcMain: { on() {}, handle: (name, action) => actions.push(action) },
     speech: { busy: () => false, start: sink => { controls.owner = sink; }, stop: sink => { controls.stopped = sink; } },
     dialog: { showMessageBox: async () => ({ response: 1 }) },
@@ -81,3 +95,34 @@ for (const status of [401, 307]) {
     assert.equal(controls.destroyed, true);
   });
 }
+
+test("uses the selected paired server for consent and stops if that pairing changes", async () => {
+  const { invoke, controls, traffic } = fixture(true);
+  assert.equal(await invoke("begin"), true);
+  assert.match(controls.title, /host.example.ts.net/);
+  assert.equal(traffic.length, 0);
+  assert.equal(controls.calls.length, 2);
+  assert.equal(await invoke("listen"), true);
+  controls.paired = null;
+  await controls.owner.transcript({ text: "private", partial: false });
+  assert.equal(controls.destroyed, true);
+  assert.equal(controls.calls.some(call => call.method === "POST"), false);
+});
+
+test("rejects a paired call if the server does not confirm the device", async () => {
+  const { invoke, controls, traffic } = fixture(true);
+  controls.proof = false;
+  assert.equal(await invoke("begin"), false);
+  assert.equal(controls.calls.length, 1);
+  assert.equal(traffic.length, 0);
+});
+
+test("losing the paired session immediately stops listening and cancels consent", async () => {
+  const { invoke, controls } = fixture(true);
+  assert.equal(await invoke("begin"), true);
+  assert.equal(await invoke("listen"), true);
+  controls.connection.abort();
+  assert.equal(controls.stopped, controls.owner);
+  assert.equal(controls.destroyed, true);
+  assert.equal(await invoke("listen"), false);
+});
