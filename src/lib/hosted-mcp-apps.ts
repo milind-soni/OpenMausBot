@@ -331,10 +331,14 @@ export const HOSTED_KEY_HEADER = "Authorization";
 
 type HostedEntry = ServerAddress & { name?: string; enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
 
+function holdsHostedHeader(server: HostedEntry): boolean {
+  return server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true;
+}
+
 function activeEntry(app: HostedApp, server: HostedEntry): boolean {
-  return server.enabled && ("key" in app
-    ? server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true
-    : server.auth === "signed-in");
+  if (!server.enabled) return false;
+  if ("key" in app) return holdsHostedHeader(server);
+  return server.auth === "signed-in" || (server.auth !== "needs-sign-in" && holdsHostedHeader(server));
 }
 
 export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[], signingIn?: string | null): T | undefined {
@@ -344,7 +348,8 @@ export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: read
 }
 
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
- * in, or for a key app, on and holding its key. */
+ * in, or on and holding a saved Authorization header while no sign-in is pending; for a key app, on and holding its
+ * key. */
 export function hostedConnections(
   servers: readonly HostedEntry[],
 ): HostedConnections {

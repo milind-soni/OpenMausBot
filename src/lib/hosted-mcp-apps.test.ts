@@ -50,12 +50,16 @@ describe("hosted MCP apps", () => {
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
   const connectedWith = (app: HostedApp, extra: Extra) => hostedConnections([{ type: "http", url: app.url, ...extra }])[app.id];
 
-  it.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("$label is connected only while its server is on and signed in", (app) => {
+  it.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("$label is connected only while its server is on and signed in, or holds a saved header with no sign-in pending", (app) => {
     expect(connectedWith(app, { enabled: true, auth: "signed-in" })).toBe(true);
     expect(connectedWith(app, { enabled: true })).toBe(false);
     expect(connectedWith(app, { enabled: true, auth: "needs-sign-in" })).toBe(false);
     expect(connectedWith(app, { enabled: false, auth: "signed-in" })).toBe(false);
-    expect(connectedWith(app, { enabled: true, headerKeys: ["Authorization"] })).toBe(false);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["Authorization"] })).toBe(true);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["authorization"] })).toBe(true);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["X-Api-Key"] })).toBe(false);
+    expect(connectedWith(app, { enabled: true, auth: "needs-sign-in", headerKeys: ["Authorization"] })).toBe(false);
+    expect(connectedWith(app, { enabled: false, headerKeys: ["Authorization"] })).toBe(false);
   });
 
   it.each(HOSTED_MCP_APPS.filter((app) => "key" in app))("$label is connected only while its server is on and holds its key", (app) => {
