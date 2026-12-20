@@ -39,7 +39,7 @@ function channelField(event: AppEventType): string | undefined {
  * notes give way first, so the scope line and the untrusted-payload clause survive. */
 function recipePrompt(recipe: TriggerRecipe, target: string, custom: string): string {
   const scope = `\n\nScope (${recipe.provider === "github" ? "repository or branch" : "channel"}): ${target}`;
-  const notes = custom.trim().slice(0, Math.max(0, MAX_PROMPT - recipe.instructions.length - scope.length));
+  const notes = custom.trim().slice(0, Math.max(0, MAX_PROMPT - recipe.instructions.length - scope.length - 2));
   const base = notes ? `${recipe.instructions}\n\n${notes}` : recipe.instructions;
   return `${base}${scope}`.slice(0, MAX_PROMPT);
 }
