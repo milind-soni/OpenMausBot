@@ -1,13 +1,20 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
+import { botBox } from "../bot-box/box.ts";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { extractLogFileArg, readAntigravityProfileMcpNames, waitForAntigravityProfileMcpServers } from "./antigravity-mcp-ready.ts";
-import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
+import {
+  confineAntigravityLogFile,
+  extractLogFileArg,
+  onChildProcessEnded,
+  prepareAntigravityLogFile,
+  readAntigravityProfileMcpNames,
+  removeConfinedAntigravityLogFile,
+  waitForAntigravityProfileMcpServers,
+} from "./antigravity-mcp-ready.ts";
+import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -258,10 +265,11 @@ const support: AcpSupport = {
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     let ephemeralArgs: string[] | undefined;
-    if (nativeCli && (await readAntigravityProfileMcpNames(profile.directory)).length > 0) {
-      const logDir = join(profile.directory, ANTIGRAVITY_APP_DATA_DIR, "logs");
-      await mkdir(logDir, { recursive: true, mode: 0o700 });
-      ephemeralArgs = ["--log-file", join(logDir, `acp-${randomUUID()}.log`)];
+    // Security: under botBox (--unshare-net), the child's loopback is unreachable from the host and
+    // polling 127.0.0.1 on the host could hit an unrelated local service.
+    if (nativeCli && !botBox.enabled() && (await readAntigravityProfileMcpNames(profile.directory)).length > 0) {
+      const logFile = await prepareAntigravityLogFile(profile.directory);
+      if (logFile) ephemeralArgs = ["--log-file", logFile];
     }
     return {
       command: runtime.executablePath,
@@ -311,11 +319,12 @@ const support: AcpSupport = {
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (nativeCli) trackNative(instanceId, child);
     else runtimeProcesses.track(instanceId, child);
-    const logFile = nativeCli ? extractLogFileArg(child.spawnargs) : null;
-    if (logFile) {
-      const cleanup = () => { void rm(logFile, { force: true }).catch(() => {}); };
-      if (child.exitCode !== null) cleanup();
-      else child.once("exit", cleanup);
+    const rawLogFile = nativeCli ? extractLogFileArg(child.spawnargs) : null;
+    if (rawLogFile) {
+      const profileDir = antigravityProfileDirectory(instanceId);
+      onChildProcessEnded(child, () => {
+        void removeConfinedAntigravityLogFile(profileDir, rawLogFile);
+      });
     }
   },
   sessionSetupParams: (initialized, system) => {
@@ -385,22 +394,21 @@ const support: AcpSupport = {
       if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
       applied?.accepted("mode", wanted);
     }
-    if (nativeCli && child && !profileMcpWaited.has(child)) {
+    if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
       profileMcpWaited.add(child);
-      const logFile = extractLogFileArg(child.spawnargs);
+      const profileDir = antigravityProfileDirectory(instanceId);
+      const logFile = await confineAntigravityLogFile(profileDir, extractLogFileArg(child.spawnargs));
       if (logFile) {
         const abort = new AbortController();
-        const onExit = () => abort.abort();
-        if (child.exitCode !== null) abort.abort();
-        else child.once("exit", onExit);
+        const detach = onChildProcessEnded(child, () => abort.abort());
         try {
           await waitForAntigravityProfileMcpServers({
-            profileDirectory: antigravityProfileDirectory(instanceId),
+            profileDirectory: profileDir,
             logFile,
             signal: abort.signal,
           });
         } finally {
-          child.off("exit", onExit);
+          detach();
         }
       }
     }

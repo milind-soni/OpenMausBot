@@ -8,9 +8,11 @@
 //     GetMcpServerStates polling cadence);
 //   - apps/server/src/provider/Drivers/AntigravitySkills.ts:68-72
 //     (plugin manifest precedence).
-import type { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants, type Dirent } from "node:fs";
+import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { ANTIGRAVITY_APP_DATA_DIR } from "./antigravity-profile-paths.ts";
 
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
 const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
@@ -31,6 +33,11 @@ const TERMINAL_PROFILE_MCP_STATUSES = new Set([
 export const ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS: readonly number[] = [25, 50, 75, 100, 125, 125];
 export const ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS = 250;
 export const ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS = 10_000;
+export const ANTIGRAVITY_LOG_MAX_BYTES = 256 * 1024;
+
+const ANTIGRAVITY_LOGS_SEGMENTS = [ANTIGRAVITY_APP_DATA_DIR, "logs"] as const;
+const ANTIGRAVITY_LOG_FILE_PATTERN =
+  /^acp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.log$/;
 
 export function antigravityMcpPollDelayMs(attempt: number): number {
   return ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt] ?? ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS;
@@ -185,19 +192,201 @@ function sleepAbortable(delayMs: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+async function resolveVerifiedLogDirectory(
+  profileDirectory: string,
+  create: boolean,
+): Promise<string | null> {
+  const canonicalProfile = await realpath(profileDirectory).catch(() => undefined);
+  if (!canonicalProfile) return null;
+
+  let current = canonicalProfile;
+  for (const segment of ANTIGRAVITY_LOGS_SEGMENTS) {
+    current = join(current, segment);
+    if (create) {
+      try {
+        await mkdir(current, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      }
+    }
+    const info = await lstat(current).catch(() => undefined);
+    if (!info || info.isSymbolicLink() || !info.isDirectory()) return null;
+    const resolved = await realpath(current).catch(() => undefined);
+    if (resolved !== current) return null;
+  }
+
+  if (create && process.platform !== "win32") {
+    try {
+      if (typeof fsConstants.O_NOFOLLOW === "number" && typeof fsConstants.O_DIRECTORY === "number") {
+        const handle = await open(current, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_DIRECTORY);
+        try {
+          await handle.chmod(0o700);
+        } finally {
+          await handle.close().catch(() => {});
+        }
+      } else {
+        await chmod(current, 0o700);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return current;
+}
+
+// Security: `<profile>/antigravity-acp` is mounted rw inside the bot box, so every segment must be a real
+// directory below `<canonicalProfile>` before the host passes `--log-file`, reads, or deletes it.
+export async function ensureAntigravityLogDirectory(profileDirectory: string): Promise<string | null> {
+  return resolveVerifiedLogDirectory(profileDirectory, true);
+}
+
+export async function prepareAntigravityLogFile(profileDirectory: string): Promise<string | null> {
+  const logDir = await ensureAntigravityLogDirectory(profileDirectory);
+  return logDir ? join(logDir, `acp-${randomUUID()}.log`) : null;
+}
+
+export async function confineAntigravityLogFile(
+  profileDirectory: string,
+  logFile: string | null,
+): Promise<string | null> {
+  if (!logFile || !isAbsolute(logFile)) return null;
+  const name = basename(logFile);
+  if (!ANTIGRAVITY_LOG_FILE_PATTERN.test(name)) return null;
+  const parent = dirname(logFile);
+  if (join(parent, name) !== logFile) return null;
+
+  const verifiedLogDir = await resolveVerifiedLogDirectory(profileDirectory, false);
+  if (!verifiedLogDir) return null;
+
+  const expectedFromInput = join(resolve(profileDirectory), ...ANTIGRAVITY_LOGS_SEGMENTS);
+  if (parent !== verifiedLogDir && parent !== expectedFromInput) return null;
+  const canonicalParent = await realpath(parent).catch(() => undefined);
+  if (canonicalParent !== verifiedLogDir) return null;
+
+  return join(verifiedLogDir, name);
+}
+
+export async function removeConfinedAntigravityLogFile(
+  profileDirectory: string,
+  logFile: string | null,
+): Promise<boolean> {
+  const confined = await confineAntigravityLogFile(profileDirectory, logFile);
+  if (!confined) return false;
+  const info = await lstat(confined).catch(() => undefined);
+  if (!info || info.isSymbolicLink() || !info.isFile()) return false;
+  try {
+    await rm(confined, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface WatchableChildProcess {
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  once(event: "exit", listener: () => void): unknown;
+  once(event: "error", listener: () => void): unknown;
+  off(event: "exit", listener: () => void): unknown;
+  off(event: "error", listener: () => void): unknown;
+}
+
+export function onChildProcessEnded(
+  child: WatchableChildProcess,
+  callback: () => void,
+): () => void {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    callback();
+    return () => {};
+  }
+  let fired = false;
+  const trigger = () => {
+    if (fired) return;
+    fired = true;
+    child.off("exit", trigger);
+    child.off("error", trigger);
+    callback();
+  };
+  child.once("exit", trigger);
+  child.once("error", trigger);
+  return () => {
+    fired = true;
+    child.off("exit", trigger);
+    child.off("error", trigger);
+  };
+}
+
+type BoundedLogRead =
+  | { status: "missing" }
+  | { status: "invalid" }
+  | { status: "ok"; text: string; truncated: boolean };
+
+// Security: O_NOFOLLOW + O_NONBLOCK + fstat.isFile() rejects bot-planted symlinks or FIFOs without blocking,
+// and bounds host reads to the startup prefix.
+async function readBoundedLogPrefix(
+  logFile: string,
+  maxBytes = ANTIGRAVITY_LOG_MAX_BYTES,
+): Promise<BoundedLogRead> {
+  try {
+    const preInfo = await lstat(logFile);
+    if (preInfo.isSymbolicLink() || !preInfo.isFile()) return { status: "invalid" };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "invalid" };
+  }
+
+  let flags = fsConstants.O_RDONLY;
+  if (typeof fsConstants.O_NOFOLLOW === "number") flags |= fsConstants.O_NOFOLLOW;
+  if (process.platform !== "win32" && typeof fsConstants.O_NONBLOCK === "number") flags |= fsConstants.O_NONBLOCK;
+
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(logFile, flags);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "invalid" };
+  }
+
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return { status: "invalid" };
+    const truncated = info.size > maxBytes;
+    const bytesToRead = Math.min(Math.max(info.size, 0), maxBytes);
+    if (bytesToRead === 0) return { status: "ok", text: "", truncated: false };
+    const buffer = Buffer.allocUnsafe(bytesToRead);
+    let offset = 0;
+    while (offset < bytesToRead) {
+      const { bytesRead } = await handle.read(buffer, offset, bytesToRead - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return { status: "ok", text: buffer.subarray(0, offset).toString("utf8"), truncated };
+  } catch {
+    return { status: "invalid" };
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
 async function discoverLogPort(
+  profileDirectory: string,
   logFile: string,
   deadline: number,
   signal?: AbortSignal,
 ): Promise<number | null> {
   for (let attempt = 0; attempt <= ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS.length; attempt += 1) {
     if (signal?.aborted) return null;
-    try {
-      const logText = await readFile(logFile, "utf8");
-      const port = extractAntigravityLogPort(logText);
+    const confined = await confineAntigravityLogFile(profileDirectory, logFile);
+    if (!confined) return null;
+    const read = await readBoundedLogPrefix(confined);
+    if (read.status === "invalid") return null;
+    if (read.status === "ok") {
+      const port = extractAntigravityLogPort(read.text);
       if (port !== null) return port;
-    } catch {
-      // Log file may not be flushed yet.
+      if (read.truncated) return null;
     }
     const nextDelay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt];
     if (nextDelay === undefined) return null;
@@ -245,7 +434,7 @@ export async function waitForAntigravityProfileMcpServers({
   if (names.length === 0) return;
 
   const deadline = Date.now() + timeoutMs;
-  const port = await discoverLogPort(logFile, deadline, signal);
+  const port = await discoverLogPort(profileDirectory, logFile, deadline, signal);
   if (port === null) return;
 
   const url = `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`;
@@ -270,7 +459,10 @@ export async function waitForAntigravityProfileMcpServers({
         redirect: "error",
         signal: controller.signal,
       });
-      if (!response.ok) return;
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
       body = await response.json();
     } catch {
       return;

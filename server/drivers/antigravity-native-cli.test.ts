@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import * as tar from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { botBox } from "../bot-box/box.ts";
 import { distrustHomePrograms } from "../bot-box/program-trust.ts";
 import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
@@ -886,6 +887,51 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
       const launch = JSON.parse(readFileSync(fake.dump, "utf8")) as { argv: string[] };
       expect(launch.argv).not.toContain("--log-file");
       expect(existsSync(join(profileDir, "antigravity-acp", "logs"))).toBe(false);
+    }, 90_000);
+
+    it("omits --log-file when botBox isolates child networking or when logs is a symlink", async () => {
+      const boxedId = `antigravity-cli-boxed-${Date.now()}`;
+      const boxedProfile = antigravityProfileDirectory(boxedId);
+      scratch.push(boxedProfile);
+      mkdirSync(join(boxedProfile, "config"), { recursive: true });
+      writeFileSync(
+        join(boxedProfile, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+      const boxedFake = cli();
+      const boxSpy = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+      try {
+        const instance = await create(boxedId, boxedFake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: boxedFake.dump });
+        const recorder = recordEvents(instance.adapter);
+        const { turnId } = await instance.adapter.sendTurn({ threadId: "cli-boxed", text: "hi", approvalMode: "full", cwd: boxedFake.directory });
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+        const launch = JSON.parse(readFileSync(boxedFake.dump, "utf8")) as { argv: string[] };
+        expect(launch.argv).not.toContain("--log-file");
+        expect(existsSync(join(boxedProfile, "antigravity-acp", "logs"))).toBe(false);
+      } finally {
+        boxSpy.mockRestore();
+      }
+
+      const linkedId = `antigravity-cli-symlink-logs-${Date.now()}`;
+      const linkedProfile = antigravityProfileDirectory(linkedId);
+      const outside = mkdtempSync(join(tmpdir(), "omb-ag-outside-"));
+      scratch.push(linkedProfile, outside);
+      mkdirSync(join(linkedProfile, "config"), { recursive: true });
+      mkdirSync(join(linkedProfile, "antigravity-acp"), { recursive: true });
+      writeFileSync(
+        join(linkedProfile, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+      symlinkSync(outside, join(linkedProfile, "antigravity-acp", "logs"), process.platform === "win32" ? "junction" : "dir");
+
+      const linkedFake = cli();
+      const linkedInstance = await create(linkedId, linkedFake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: linkedFake.dump });
+      const linkedRecorder = recordEvents(linkedInstance.adapter);
+      const linkedTurn = await linkedInstance.adapter.sendTurn({ threadId: "cli-linked", text: "hi", approvalMode: "full", cwd: linkedFake.directory });
+      expect(await linkedRecorder.until((event) => event.type === "turn.completed" && event.turnId === linkedTurn.turnId)).toMatchObject({ ok: true });
+      const linkedLaunch = JSON.parse(readFileSync(linkedFake.dump, "utf8")) as { argv: string[] };
+      expect(linkedLaunch.argv).not.toContain("--log-file");
+      expect(readdirSync(outside)).toEqual([]);
     }, 90_000);
   });
 });

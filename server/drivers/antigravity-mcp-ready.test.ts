@@ -1,17 +1,25 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import {
+  ANTIGRAVITY_LOG_MAX_BYTES,
   ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS,
   ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS,
   antigravityMcpPollDelayMs,
+  confineAntigravityLogFile,
+  ensureAntigravityLogDirectory,
   extractAntigravityLogPort,
   extractLogFileArg,
+  onChildProcessEnded,
+  prepareAntigravityLogFile,
   readAntigravityProfileMcpNames,
+  removeConfinedAntigravityLogFile,
   waitForAntigravityProfileMcpServers,
 } from "./antigravity-mcp-ready.ts";
 
@@ -54,6 +62,14 @@ async function startServer(
 
 function logLineForPort(port: number, crlf = false): string {
   return `I1219 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${port} for HTTP${crlf ? "\r\n" : "\n"}`;
+}
+
+const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+async function createConfinedLogPath(profile: string): Promise<string> {
+  const logFile = await prepareAntigravityLogFile(profile);
+  if (!logFile) throw new Error("Expected confined Antigravity log path");
+  return logFile;
 }
 
 afterEach(async () => {
@@ -159,7 +175,7 @@ describe("readAntigravityProfileMcpNames", () => {
     mkdirSync(externalPlugin, { recursive: true });
     writeFileSync(join(externalPlugin, "plugin.json"), JSON.stringify({ name: "z-linked" }));
     writeFileSync(join(externalPlugin, "mcp_config.json"), JSON.stringify({ mcpServers: { ext: { command: "x" } } }));
-    symlinkSync(externalPlugin, join(pluginsDir, "z-linked"));
+    symlinkSync(externalPlugin, join(pluginsDir, "z-linked"), DIR_LINK_TYPE);
 
     await expect(readAntigravityProfileMcpNames(profile)).resolves.toEqual([
       "rootSrv",
@@ -265,8 +281,7 @@ describe("waitForAntigravityProfileMcpServers", () => {
       };
     });
 
-    const logFile = join(profile, "acp.log");
-    // Delay log creation slightly to exercise early log-port retry.
+    const logFile = await createConfinedLogPath(profile);
     setTimeout(() => writeFileSync(logFile, logLineForPort(server.port)), 35);
 
     await waitForAntigravityProfileMcpServers({
@@ -300,22 +315,46 @@ describe("waitForAntigravityProfileMcpServers", () => {
         calls += 1;
         return reply;
       });
-      const logFile = join(profile, `acp-${server.port}.log`);
+      const logFile = await createConfinedLogPath(profile);
       writeFileSync(logFile, logLineForPort(server.port));
       await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 2_000 });
       expect(calls).toBe(1);
       await server.close();
     }
 
-    // Connection refused on closed port fails open without hanging.
     const closed = await startServer(() => ({ body: "{}" }));
     const closedPort = closed.port;
     await closed.close();
-    const closedLog = join(profile, "closed.log");
+    const closedLog = await createConfinedLogPath(profile);
     writeFileSync(closedLog, logLineForPort(closedPort));
     const startedAt = Date.now();
     await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: closedLog, timeoutMs: 2_000 });
     expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+
+  it("cancels the response body on non-2xx responses", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue({
+      ok: false,
+      status: 503,
+      body: { cancel } as unknown as ReadableStream<Uint8Array>,
+    } as Response);
+
+    await waitForAntigravityProfileMcpServers({
+      profileDirectory: profile,
+      logFile,
+      timeoutMs: 2_000,
+      fetchImpl: fetchSpy,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("fails open on missing log file, timeout, or caller abort", async () => {
@@ -323,24 +362,21 @@ describe("waitForAntigravityProfileMcpServers", () => {
     mkdirSync(join(profile, "config"), { recursive: true });
     writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
 
-    // Missing log file bounded by timeoutMs
     await expect(
       waitForAntigravityProfileMcpServers({
         profileDirectory: profile,
-        logFile: join(profile, "never-created.log"),
+        logFile: await createConfinedLogPath(profile),
         timeoutMs: 80,
       }),
     ).resolves.toBeUndefined();
 
-    // Hanging server bounded by timeoutMs
     const hanging = await startServer(() => ({ hang: true }));
-    const hangLog = join(profile, "hang.log");
+    const hangLog = await createConfinedLogPath(profile);
     writeFileSync(hangLog, logLineForPort(hanging.port));
     const hangStart = Date.now();
     await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: hangLog, timeoutMs: 120 });
     expect(Date.now() - hangStart).toBeLessThan(1_000);
 
-    // Abort mid-poll resolves immediately
     let polls = 0;
     const abortController = new AbortController();
     const pending = await startServer(() => {
@@ -348,7 +384,7 @@ describe("waitForAntigravityProfileMcpServers", () => {
       if (polls === 1) setTimeout(() => abortController.abort(), 15);
       return { body: JSON.stringify({ states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_PENDING" }] }) };
     });
-    const pendingLog = join(profile, "pending.log");
+    const pendingLog = await createConfinedLogPath(profile);
     writeFileSync(pendingLog, logLineForPort(pending.port));
     const abortStart = Date.now();
     await waitForAntigravityProfileMcpServers({
@@ -359,5 +395,191 @@ describe("waitForAntigravityProfileMcpServers", () => {
     });
     expect(polls).toBeGreaterThanOrEqual(1);
     expect(Date.now() - abortStart).toBeLessThan(1_000);
+  });
+
+  it("rejects symlinked logs directory on create, confine, read, and delete", async () => {
+    const profile = tempDir();
+    const outside = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+    mkdirSync(join(profile, "antigravity-acp"), { recursive: true });
+    symlinkSync(outside, join(profile, "antigravity-acp", "logs"), DIR_LINK_TYPE);
+
+    const fileName = `acp-${randomUUID()}.log`;
+    const outsideFile = join(outside, fileName);
+    writeFileSync(outsideFile, logLineForPort(43210));
+    const viaLink = join(profile, "antigravity-acp", "logs", fileName);
+
+    await expect(ensureAntigravityLogDirectory(profile)).resolves.toBeNull();
+    await expect(prepareAntigravityLogFile(profile)).resolves.toBeNull();
+    await expect(confineAntigravityLogFile(profile, viaLink)).resolves.toBeNull();
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    await waitForAntigravityProfileMcpServers({
+      profileDirectory: profile,
+      logFile: viaLink,
+      timeoutMs: 2_000,
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    await expect(removeConfinedAntigravityLogFile(profile, viaLink)).resolves.toBe(false);
+    expect(existsSync(outsideFile)).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("tightens logs directory permissions to 0700 and rejects symlinked log files", async () => {
+    const profile = tempDir();
+    const outside = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+
+    const logsDir = join(profile, "antigravity-acp", "logs");
+    mkdirSync(logsDir, { recursive: true, mode: 0o755 });
+    chmodSync(logsDir, 0o755);
+
+    const verifiedDir = await ensureAntigravityLogDirectory(profile);
+    expect(verifiedDir).not.toBeNull();
+    expect(statSync(verifiedDir!).mode & 0o777).toBe(0o700);
+
+    const outsideLog = join(outside, "secret.log");
+    writeFileSync(outsideLog, logLineForPort(43210));
+    const linkedLog = join(verifiedDir!, `acp-${randomUUID()}.log`);
+    symlinkSync(outsideLog, linkedLog, "file");
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    await waitForAntigravityProfileMcpServers({
+      profileDirectory: profile,
+      logFile: linkedLog,
+      timeoutMs: 2_000,
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    await expect(removeConfinedAntigravityLogFile(profile, linkedLog)).resolves.toBe(false);
+    expect(existsSync(outsideLog)).toBe(true);
+  });
+
+  it("rejects out-of-profile and unexpected-basename --log-file paths", async () => {
+    const profile = tempDir();
+    const outside = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+    const verifiedDir = await ensureAntigravityLogDirectory(profile);
+    expect(verifiedDir).not.toBeNull();
+
+    const outsideLog = join(outside, `acp-${randomUUID()}.log`);
+    writeFileSync(outsideLog, logLineForPort(43210));
+    const wrongName = join(verifiedDir!, "not-a-uuid.log");
+    writeFileSync(wrongName, logLineForPort(43210));
+    const traversalSameDir = `${verifiedDir!}${sep}..${sep}logs${sep}acp-${randomUUID()}.log`;
+    const traversalEscape = `${verifiedDir!}${sep}..${sep}acp-${randomUUID()}.log`;
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    for (const candidate of [outsideLog, wrongName, traversalSameDir, traversalEscape, "relative.log"]) {
+      await expect(confineAntigravityLogFile(profile, candidate)).resolves.toBeNull();
+      await waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: candidate,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+      await expect(removeConfinedAntigravityLogFile(profile, candidate)).resolves.toBe(false);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(existsSync(outsideLog)).toBe(true);
+    expect(existsSync(wrongName)).toBe(true);
+  });
+
+  it("reads oversized log files only up to the 256 KiB cap", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+
+    let polls = 0;
+    const server = await startServer(() => {
+      polls += 1;
+      return { body: JSON.stringify({ states: [{ spec: { serverName: "s" }, status: "MCP_SERVER_STATUS_READY" }] }) };
+    });
+
+    const padding = "x".repeat(ANTIGRAVITY_LOG_MAX_BYTES + 8_192);
+
+    const topLog = await createConfinedLogPath(profile);
+    writeFileSync(topLog, `${logLineForPort(server.port)}${padding}`);
+    await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: topLog, timeoutMs: 2_000 });
+    expect(polls).toBe(1);
+
+    const tailLog = await createConfinedLogPath(profile);
+    writeFileSync(tailLog, `${padding}\n${logLineForPort(server.port)}`);
+    const fetchSpy = vi.fn<typeof fetch>();
+    await waitForAntigravityProfileMcpServers({
+      profileDirectory: profile,
+      logFile: tailLog,
+      timeoutMs: 2_000,
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("onChildProcessEnded", () => {
+  class FakeChild extends EventEmitter {
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+    constructor(exitCode: number | null = null, signalCode: NodeJS.Signals | null = null) {
+      super();
+      this.exitCode = exitCode;
+      this.signalCode = signalCode;
+    }
+  }
+
+  it("fires immediately for already-signalled children even when exitCode is null", async () => {
+    const profile = tempDir();
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, "log");
+
+    const signalled = new FakeChild(null, "SIGTERM");
+    const abort = new AbortController();
+    let cleanupDone: Promise<boolean> | undefined;
+
+    onChildProcessEnded(signalled, () => abort.abort());
+    onChildProcessEnded(signalled, () => {
+      cleanupDone = removeConfinedAntigravityLogFile(profile, logFile);
+    });
+
+    expect(abort.signal.aborted).toBe(true);
+    expect(signalled.listenerCount("exit")).toBe(0);
+    expect(signalled.listenerCount("error")).toBe(0);
+    await expect(cleanupDone).resolves.toBe(true);
+    expect(existsSync(logFile)).toBe(false);
+  });
+
+  it("fires once and detaches both exit and error listeners on error, exit, or manual detach", () => {
+    const onErrorChild = new FakeChild();
+    const onErrorCb = vi.fn();
+    onChildProcessEnded(onErrorChild, onErrorCb);
+    expect(onErrorChild.listenerCount("exit")).toBe(1);
+    expect(onErrorChild.listenerCount("error")).toBe(1);
+    onErrorChild.emit("error", new Error("ENOENT"));
+    onErrorChild.emit("exit", null, "SIGKILL");
+    expect(onErrorCb).toHaveBeenCalledTimes(1);
+    expect(onErrorChild.listenerCount("exit")).toBe(0);
+    expect(onErrorChild.listenerCount("error")).toBe(0);
+
+    const onExitChild = new FakeChild();
+    const onExitCb = vi.fn();
+    onChildProcessEnded(onExitChild, onExitCb);
+    onExitChild.emit("exit", null, "SIGTERM");
+    expect(onExitCb).toHaveBeenCalledTimes(1);
+    expect(onExitChild.listenerCount("exit")).toBe(0);
+    expect(onExitChild.listenerCount("error")).toBe(0);
+
+    const detachedChild = new FakeChild();
+    const detachedCb = vi.fn();
+    const detach = onChildProcessEnded(detachedChild, detachedCb);
+    detach();
+    expect(detachedChild.listenerCount("exit")).toBe(0);
+    expect(detachedChild.listenerCount("error")).toBe(0);
+    detachedChild.emit("exit", 0, null);
+    expect(detachedCb).not.toHaveBeenCalled();
   });
 });
