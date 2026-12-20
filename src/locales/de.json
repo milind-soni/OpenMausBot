@@ -5646,6 +5646,7 @@
   "call.group.repeatBusy": "Der Raum war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie.",
   "native.pointConsent.ask": "Diese Bildschirmaufnahme und deine Nachricht an diesen Bot senden?",
   "native.pointConsent.destination": "Gekoppelter Server: {server}\nBot: {room}\nChat: {threadId}\nWeitere Personen, die diese Aufnahme sehen können:",
+  "native.pointConsent.signedInDestination": "Server: {server}\nBot: {room}\nChat: {threadId}\nWeitere Personen, die diese Aufnahme sehen können:",
   "native.pointConsent.allow": "Einmal senden",
   "native.directSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Bot senden?",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",

@@ -170,7 +170,9 @@ async function confirmDestination(dialog, parent, t, destination, signal, point)
   if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
   const { server, room, threadId, members, people } = destination;
   const ask = point ? "native.pointConsent.ask" : destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask";
-  const where = point ? "native.pointConsent.destination" : destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination";
+  const where = point
+    ? (destination.paired ? "native.pointConsent.destination" : "native.pointConsent.signedInDestination")
+    : destination.direct ? "native.directSpeech.destination" : "native.roomSpeech.destination";
   const detail = [
     ...(destination.paired && !point ? [t("native.roomSpeech.paired")] : []),
     t(where, { server, room, threadId }),

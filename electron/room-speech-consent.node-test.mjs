@@ -150,6 +150,7 @@ test("Show and tell confirms a paired capture separately and rechecks readers be
   assert.ok(granted);
   assert.equal(prompts[0].defaultId, 0);
   assert.match(prompts[0].message, /native.pointConsent.ask/);
+  assert.match(prompts[0].detail, /native\.pointConsent\.destination/);
   assert.match(prompts[0].detail, /paired.invalid.*Team.*active/);
   assert.match(prompts[0].detail, /pat@example.invalid/);
   const transfer = await granted.take();
@@ -300,8 +301,9 @@ test("signed-in captures bind approval to the selected HTTPS origin and stop on 
     assert.equal(init.redirect, "error");
     return Response.json(reply);
   } };
-  const gate = createPointConsent({ signedIn, parent: {}, t: key => key,
-    dialog: { showMessageBox: async () => ({ response: 1 }) } });
+  const prompts = [];
+  const gate = createPointConsent({ signedIn, parent: {}, t: (key, args) => key + JSON.stringify(args),
+    dialog: { showMessageBox: async (_, options) => { prompts.push(options); return { response: 1 }; } } });
   const begin = () => gate.begin(page, "ada", "active", "capture_123456789");
   page.getURL = () => "https://elsewhere.invalid/";
   assert.equal(await begin(), null);
@@ -312,6 +314,8 @@ test("signed-in captures bind approval to the selected HTTPS origin and stop on 
   delete reply.paired;
   const grant = await begin();
   assert.ok(grant);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].detail, /native\.pointConsent\.signedInDestination.*team\.example\.invalid.*Team.*active/);
   const transfer = await grant.take();
   assert.ok(transfer);
   controller.abort();
