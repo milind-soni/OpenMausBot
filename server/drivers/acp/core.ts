@@ -141,7 +141,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
    * --device-auth`, confirmed by isAuthenticated), or its ACP `authenticate` with the engine opening the browser (browser-auth.ts). */
   deviceSignIn?: DeviceSignIn; browserSignIn?: AcpBrowserSignInSpec;
   /** CLI argv AFTER the binary name to enter ACP stdio mode. */
-  spawnArgs(config: AcpConfig, turn: SendTurnInput): string[];
+  spawnArgs(config: AcpConfig, turn: SendTurnInput): string[]; /** Plan usage through the engine's own CLI, from the same executable and env as its turns. */ readPlanUsage?(env: Record<string, string | undefined>, config: AcpConfig, instanceId: string, allowEnv: readonly string[]): Promise<unknown>;
   /** Provider credential variables this ACP child is allowed to inherit. */
   credentialEnv?: readonly string[];
   /** Select the model through a session config option instead of argv (opencode's ACP subcommand
@@ -1463,7 +1463,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined,
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
-        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}),
+        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}),
         snapshot,
         adapter: {
           provider: DRIVER_KIND,
