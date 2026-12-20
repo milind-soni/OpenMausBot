@@ -2667,3 +2667,40 @@ describe("a teammate that cannot start", () => {
     expect(w.host.reports.filter(report => report.child.id === "gen-1")).toHaveLength(1);
   });
 });
+
+describe("an interrupted assignment before its first action", () => {
+  const exit = { ok: false, text: "engine exited", stalled: true, cleanEngineExit: true, evidence: { toolCalls: 0 } };
+
+  it("continues the same assignment and reports once", async () => {
+    const w = world(node => node.executions === 1 ? exit : "hold");
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.status).toBe("queued");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.recovering).toBe(true);
+    w.coordinator.progress(builder.threadId);
+    expect(w.coordinator.node(node.id)?.recovering).toBeUndefined();
+    await w.host.release(node.id, { ok: true, text: "built" });
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "completed", executions: 2 });
+    expect(w.host.reports.filter(r => r.child.id === node.id)).toHaveLength(1);
+  });
+
+  it("stops after one attempt and never retries a turn with tool calls", async () => {
+    const w = world(node => node.botId === "builder" ? exit : { ...exit, evidence: { toolCalls: 1 } });
+    const first = send(w, chief, "gen-1", undefined, builder, "Build").node;
+    const second = send(w, chief, "gen-1", undefined, tester, "Check").node;
+    for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
+    expect(w.coordinator.node(first.id)).toMatchObject({ status: "failed", executions: 2 });
+    expect(w.coordinator.node(second.id)).toMatchObject({ status: "failed", executions: 1 });
+  });
+});
+
+it("does not resurrect a stopped recovery", async () => {
+  const w = world(() => ({ ok: false, text: "engine exited", stalled: true, cleanEngineExit: true, evidence: { toolCalls: 0 } }));
+  const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+  w.coordinator.tick(); await flush();
+  expect(w.coordinator.node(node.id)?.status).toBe("queued");
+  w.coordinator.cancelDirect(builder.threadId);
+  w.coordinator.tick(); await flush();
+  expect(w.coordinator.node(node.id)).toMatchObject({ status: "cancelled", executions: 1 });
+});

@@ -135,6 +135,9 @@ export class Runtime {
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
+        } else if (outward === undefined) {
+          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: activity unavailable" });
+          this.settle(n, "failed", "interrupted", "After restarting, OpenMausBot could not verify which actions finished. Check the assignment before retrying.");
         } else if (outward.length > 0) {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: outward action done" });
           this.settle(n, "failed", "interrupted", outwardDetail(outward));
@@ -957,11 +960,12 @@ export class Runtime {
     for (const child of ids.map(id => this.store.get(id))) if (child) this.notDecided(child);
   }
 
-  private outwardOf(n: Assignment): string[] {
+  private outwardOf(n: Assignment): string[] | undefined {
     const port = this.runner.outward;
     if (!port) return [];
     const labels = this.safe("outward", () => port.call(this.runner, n));
-    return Array.isArray(labels) ? labels.filter(label => typeof label === "string" && label.trim() !== "") : [];
+    if (!Array.isArray(labels)) return n.parentId ? undefined : [];
+    return labels.filter(label => typeof label === "string" && label.trim() !== "");
   }
 
   private names(n: Assignment, parent: Assignment | undefined): EnvelopeNames {
