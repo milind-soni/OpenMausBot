@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+
 export function parseCookies(header: string | undefined): Map<string, string> {
   const out = new Map<string, string>();
   if (!header) return out;
@@ -13,3 +15,14 @@ export function parseCookies(header: string | undefined): Map<string, string> {
 
 // Platform credentials must never inherit the local app's ambient owner authority.
 export const platformBearer = (token?: string) => !!token && /^om(?:p|s|w|mon)_/.test(token);
+
+export function headerValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export function secureTokenMatch(actual: string | undefined, expected: string): boolean {
+  if (!actual || !expected) return false;
+  const left = Buffer.from(actual);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
+}

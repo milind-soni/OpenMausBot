@@ -32,6 +32,7 @@ export interface ProxyOptions {
   harnessPort: number;
   /** null: bootstrap is not ready yet; undefined: a plain Node harness. */
   mutationToken?: () => string | null;
+  speechPaired?: (id: string, route: E2EContext["route"]) => boolean;
   authenticate: (
     token: string | undefined,
   ) => { id?: string; cloudDesktopAccess: boolean; browserControlAccess: boolean; e2eAt?: number } | null;
@@ -450,9 +451,20 @@ export function createProxyHandler(options: ProxyOptions) {
     const speech = isSpeechRoute(method, path);
     if (webPeer) {
       if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
-      const proof = options.mutationToken?.();
-      if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
-      return forwardWebSession({ ...webSessionTarget(req), speechProof: proof }, webPeer, req, res);
+      const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
+      if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+      const forward = (body?: string) => {
+        if (res.destroyed) return;
+        const proof = options.mutationToken?.();
+        if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
+        forwardWebSession({ ...webSessionTarget(req), speechProof: proof, speechBody: body }, webPeer, req, res);
+      };
+      if (method === "GET") return forward();
+      void readJson(req, 128 * 1024).then(body => {
+        if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+        forward(JSON.stringify(body));
+      }, () => sendJson(res, 400, { error: "invalid speech" }));
+      return;
     }
     if (!e2e && listener === "lan" && device?.e2eAt && path !== "/api/health") return sendJson(res, 426, UPDATE_APP);
     const e2eDenial = e2e ? e2eRefusal(e2e, method, path, device?.id) : null;

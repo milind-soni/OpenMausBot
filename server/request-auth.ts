@@ -1,12 +1,11 @@
 // Loopback requests (Host and Origin both loopback) or paired sessions (bearer, cookie, stream ticket); a session swaps the loopback rule for same-origin (CSRF) and a scope check.
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
-import { parseCookies, platformBearer } from "./request-credentials.ts";
+import { headerValue, parseCookies, platformBearer, secureTokenMatch } from "./request-credentials.ts";
 export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
@@ -196,10 +195,6 @@ export function isAllowedOrigin(origin: string | undefined | null): boolean {
   } catch {
     return false;
   }
-}
-
-function headerValue(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
 }
 
 export function requestOrigin(req: IncomingMessage): string | null {
@@ -822,13 +817,6 @@ function mutatingPublicRoute(method: string, path: string): boolean {
     path !== "/api/testing/internal-capability" &&
     path !== "/api/auth/pair" &&
     path !== "/api/pair";
-}
-
-function secureTokenMatch(actual: string | undefined, expected: string): boolean {
-  if (!actual || !expected) return false;
-  const left = Buffer.from(actual);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 /** Whether a public read (GET /.well-known/openmausbot/environment) comes from someone signed in here, by the same rules
