@@ -618,7 +618,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
     const run = async () => {
       if (!DISCORD_TOKEN_PATTERN.test(input.token)) {
         const failure = channelFailure("That doesn't look like a Discord bot token.", { retryable: false, secrets: [input.token] });
-        input.onError?.(failure);
+        try { input.onError?.(failure); } catch {}
         emitStatus("error", failure);
         return;
       }
@@ -630,12 +630,12 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
         const outcome = await openSocket();
         if (lifecycle.signal.aborted || outcome.kind === "stopped") break;
         if (outcome.kind === "fatal") {
-          input.onError?.(outcome.error);
+          try { input.onError?.(outcome.error); } catch {}
           emitStatus("error", outcome.error);
           break;
         }
         if (outcome.kind === "failed") {
-          input.onError?.(outcome.error);
+          try { input.onError?.(outcome.error); } catch {}
           if (!outcome.error.retryable) {
             emitStatus("error", outcome.error);
             break;
@@ -652,7 +652,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions = {}): Chann
     void run().catch((error: unknown) => {
       if (lifecycle.signal.aborted) return;
       const failure = unexpectedChannelFailure(error, [input.token]);
-      input.onError?.(failure);
+      try { input.onError?.(failure); } catch {}
       emitStatus("error", failure);
     }).finally(() => {
       if (lifecycle.signal.aborted) emitStatus("stopped");

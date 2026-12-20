@@ -4,7 +4,8 @@ type Hooks = {
   idle: () => boolean;
   /** What keeps it from being quiet, told with a refusal (server/workspace-busy.ts); none when `idle` holds. */
   reasons?: () => WorkspaceBusyReason[];
-  pause: () => void; resume: () => void; flush: () => Promise<void>;
+  /** A pause may need to wait for what it stops: channel handlers finish before the flush starts. */
+  pause: () => void | Promise<void>; resume: () => void; flush: () => Promise<void>;
 };
 
 /** A refusal because the workspace is not quiet: the English older clients show, with a code and what it waits for. */
@@ -38,7 +39,7 @@ export class WorkspaceBackupMaintenance {
     this.active = true;
     let committed = false;
     try {
-      hooks.pause();
+      await hooks.pause();
       await hooks.flush();
       if (!hooks.idle()) throw busyRefusal("The workspace is still finishing background work. Try again shortly.", hooks);
       const result = await work();
