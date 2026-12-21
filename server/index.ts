@@ -117,7 +117,7 @@ import { signInCardText } from "./connector-card-text.ts";
 import { BOT_HELD_CODE, BOT_PAUSED_CODE } from "../shared/bot-limit.ts"; import { createBotHolds } from "./host/bot-holds.ts"; import { createBotHoldRoutes } from "./routes/bot-holds.ts"; import { createCliLogin } from "./routes/cli-login.ts"; import { createExtensionLogin } from "./routes/extension-login.ts"; import { extensionOrigins } from "../shared/mausbot-protocol.ts"; import { EXTENSION_LINK_PATH } from "../shared/browser-link.ts"; import { createChromeLinkHost } from "./host/chrome-link.ts"; import { createStarterAwake } from "./host/starter-awake.ts"; import { useCloudTurnCap } from "./host/cloud-turn-cap.ts"; import { heldKind } from "./perf/turn-record.ts"; import { createStarterCaps } from "./host/starter-caps.ts"; import { createStarterRoutineWake, workInFlight, type StarterRoutineWake } from "./host/starter-routine-wake.ts"; import { createStarterAwakeRoutes } from "./routes/starter-awake.ts"; import { chiefOfStaffPrompt, chiefOfStaffSystemPrompt } from "./chief-of-staff.ts"; import { coordinateMessageMax, coordinateTooLong, reportBackTooLong } from "./too-long.ts"; import { chiefAbsentFrom, createChiefRooms } from "./host/chief-rooms.ts"; import { chiefLevel, readTeamRolesWith } from "./chief-level.ts"; import { defaultBotRefusal, ensureDefaultBot } from "./default-bot.ts";
 import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
-import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { activeHindsightKey, hindsightStatus, recallHindsight, retainHindsight } from "./hindsight/hindsight.ts";
+import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { activeHindsightKey, hindsightStatus, recallHindsight, recallHindsightTool, reflectHindsight, retainHindsight, retainHindsightTool } from "./hindsight/hindsight.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
@@ -595,6 +595,7 @@ import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
 import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
 import { createInternalMemoryRoutes } from "./routes/internal-memory.ts";
+import { createInternalHindsightRoutes } from "./routes/internal-hindsight.ts";
 import { createInternalSessionHistoryRoutes } from "./routes/internal-session-history.ts";
 import { createInternalTeamSetupRoutes } from "./routes/internal-team-setup.ts";
 import { createInternalProfileModelRoutes } from "./routes/internal-profile-model.ts";
@@ -1813,7 +1814,7 @@ function agentsIntegration(
   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
   // Only advertises the tools; the routes behind them refuse regardless.
   const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
-    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, speech: tts.speechReady(cfg, speaking?.voice), x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: true, videoGeneration: true, meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), teammateSkills: liveTeammateSkillsMode() };
+    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, speech: tts.speechReady(cfg, speaking?.voice), x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: true, videoGeneration: true, hindsight: hindsightKeyHere(threadId) !== null, meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), teammateSkills: liveTeammateSkillsMode() };
   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
     (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, ...turn }), `http://127.0.0.1:${PORT}`) };
@@ -12819,6 +12820,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           threadScoped(internalSender.id, memoryThread) ? { botId: internalSender.id, threadId: memoryThread } : null); },
         appendLog: (text) => appendMemoryLog(memoryLayer(), text, { source: memorySource() }), onThreadSaved: () => threadSaveLines.saved(memoryThread),
       })], { req, res, url, path, method, auth, json, readBody })) return;
+      if (await dispatchRoutes([createInternalHindsightRoutes({ readBody: readInternalBody, key: () => hindsightKeyHere(memoryThread), inRoom: () => Boolean(store.groupByThread(memoryThread)), bot: internalSender,
+        recall: (key, args) => recallHindsightTool(key, internalSender, args), reflect: (key, args) => reflectHindsight(key, internalSender, args),
+        retain: (key, args) => retainHindsightTool(key, internalSender, args, new Date()) })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/browser/mcp") {
         const body = await readInternalBody();
         const bot = store.bot(internalCapability.botId);

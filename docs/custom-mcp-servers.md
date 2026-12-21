@@ -134,8 +134,10 @@ Hindsight is not an MCP server in MausBot. It uses Hindsight's HTTP API only, se
 up in **Settings → Features → External memory**: switch Hindsight on and paste a
 Hindsight Cloud key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect).
 Every bot with memory on then gets its own bank, `mausbot-<bot id>`: MausBot
-recalls from it before a reply and adds each exchange to it afterwards. No
-Hindsight server is added to any bot's tools. See
+recalls from it before a reply and adds each exchange to it afterwards. The bot
+also gets three built-in tools in a one-to-one chat, `hindsight_recall`,
+`hindsight_reflect` and `hindsight_retain`, that call the same API with the same
+key on its own bank. No Hindsight server is added to any bot's tools. See
 [Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).
 
 Plugins has no Hindsight card. If you connected the old card, its entry

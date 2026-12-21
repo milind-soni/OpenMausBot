@@ -39,6 +39,18 @@ Hindsight bills your Hindsight account, not MausBot. Saving memories is billed b
 
 Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there.
 
-## Only the API, no tools in chat
+## Only the API, with three tools in chat
 
-MausBot talks to Hindsight through its HTTP API only, so recall and saving happen around each reply, automatically. Bots don't get Hindsight's own tools (reflect, retain, bank management) to call during a chat, and **Apps** has no Hindsight card. If you connected the old card earlier, that connection stays in your MCP server list as one of your own servers until you remove it.
+MausBot talks to Hindsight through its HTTP API only. **Apps** has no Hindsight card, and no Hindsight server is added to a bot's tools. If you connected the old card earlier, that connection stays in your MCP server list as one of your own servers until you remove it.
+
+Around each reply, MausBot recalls and saves automatically. On top of that, a bot with memory on gets three built-in tools in a one-to-one chat, all on its own bank (`mausbot-<bot id>`) and with the same key:
+
+| Tool | What it does |
+| --- | --- |
+| `hindsight_recall` | Searches the bot's memories for what fits a question. |
+| `hindsight_reflect` | Has Hindsight think a question through from the bot's memories and answer in prose. Slower. |
+| `hindsight_retain` | Keeps one fact or note in the bot's memories. |
+
+They are not offered in rooms (the bank holds the bot's private chats), on a Team Cloud, in another person's thread on your own Cloud, or for a bot whose memory is off.
+
+Automatic saving is stricter than the tool. It only saves your main one-to-one conversation, and skips routines, unattended turns, side threads and other people's threads. When a bot calls `hindsight_retain` it saves what it chose from any one-to-one thread, routines included, so use it for a fact worth keeping from one of those. Hindsight bills saving by the amount of text.

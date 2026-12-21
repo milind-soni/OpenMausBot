@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { HindsightToolResult } from "../hindsight/hindsight.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { callRoute } from "./call-route.ts";
+import { createInternalHindsightRoutes, type InternalHindsightRouteDeps } from "./internal-hindsight.ts";
+
+const auth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+const ok = (text: string): HindsightToolResult => ({ ok: true, text });
+
+function makeDeps(overrides: Partial<InternalHindsightRouteDeps> = {}): InternalHindsightRouteDeps {
+  return {
+    readBody: async () => ({ query: "launch venue", content: "a fact" }),
+    key: () => "hsk_test_key",
+    inRoom: () => false,
+    bot: { id: "iris", name: "Iris" },
+    recall: vi.fn(async () => ok("recalled")),
+    reflect: vi.fn(async () => ok("reflected")),
+    retain: vi.fn(async () => ok("retained")),
+    ...overrides,
+  };
+}
+
+describe("/api/internal/hindsight/*", () => {
+  it("passes on other paths, other methods and unknown operations", async () => {
+    const route = createInternalHindsightRoutes(makeDeps());
+    expect((await callRoute(route, { method: "GET", path: "/api/internal/hindsight/recall", auth })).status).toBe(404);
+    expect((await callRoute(route, { method: "POST", path: "/api/internal/memory", auth })).status).toBe(404);
+    expect((await callRoute(route, { method: "POST", path: "/api/internal/hindsight/bank", auth })).status).toBe(404);
+  });
+
+  it("runs each tool with the saved key and the request body", async () => {
+    const deps = makeDeps();
+    const route = createInternalHindsightRoutes(deps);
+    expect(await callRoute(route, { method: "POST", path: "/api/internal/hindsight/recall", auth })).toEqual({ status: 200, body: { text: "recalled" } });
+    expect(await callRoute(route, { method: "POST", path: "/api/internal/hindsight/reflect", auth })).toEqual({ status: 200, body: { text: "reflected" } });
+    expect(await callRoute(route, { method: "POST", path: "/api/internal/hindsight/retain", auth })).toEqual({ status: 200, body: { text: "retained" } });
+    expect(deps.recall).toHaveBeenCalledWith("hsk_test_key", { query: "launch venue", content: "a fact" });
+  });
+
+  it("refuses in a room without touching Hindsight", async () => {
+    const deps = makeDeps({ inRoom: () => true });
+    const res = await callRoute(createInternalHindsightRoutes(deps), { method: "POST", path: "/api/internal/hindsight/recall", auth });
+    expect(res.status).toBe(403);
+    expect(deps.recall).not.toHaveBeenCalled();
+  });
+
+  it("hands a refusal from Hindsight to the bot as an error, and treats a non-object body as empty", async () => {
+    const deps = makeDeps({ key: () => null, readBody: async () => [1], recall: vi.fn(async () => ({ ok: false as const, error: "Hindsight isn't available for this bot here" })) });
+    const res = await callRoute(createInternalHindsightRoutes(deps), { method: "POST", path: "/api/internal/hindsight/recall", auth });
+    expect(res).toEqual({ status: 400, body: { error: "Hindsight isn't available for this bot here" } });
+    expect(deps.recall).toHaveBeenCalledWith(null, {});
+  });
+});

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { forgetKey } from "../key-rejections.ts";
 import {
-  activeHindsightKey, bankFor, checkHindsightKey, exchangeContent, hindsightApi, hindsightStatus, recallHindsight,
-  renderHindsightMemories, retainHindsight, RETAIN_MAX_CHARS,
+  activeHindsightKey, bankFor, checkHindsightKey, exchangeContent, hindsightApi, hindsightStatus, recallHindsight, recallHindsightTool,
+  reflectHindsight, renderHindsightMemories, retainHindsight, retainHindsightTool, RETAIN_MAX_CHARS,
 } from "./hindsight.ts";
 
 const KEY = "hsk_test_0123456789abcdefghij";
@@ -129,5 +129,69 @@ describe("retain", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(retainHindsight(KEY, { id: "iris", name: "Iris" }, { person: "hi there", bot: "hello" }, new Date(), vi.fn<typeof fetch>().mockRejectedValue(new Error("offline")))).resolves.toBeUndefined();
+  });
+});
+
+describe("the bot's Hindsight tools", () => {
+  const bot = { id: "iris", name: "Iris" };
+
+  it("do nothing without a key or while the bot's memory is off, and say why", async () => {
+    const fetchImpl = answer(200, {});
+    for (const run of [
+      () => recallHindsightTool(null, bot, { query: "launch venue" }, fetchImpl),
+      () => reflectHindsight(KEY, { ...bot, memoryEnabled: false }, { query: "launch venue" }, fetchImpl),
+      () => retainHindsightTool(null, bot, { content: "The venue is the Blue Room." }, new Date(), fetchImpl),
+    ]) expect(await run()).toMatchObject({ ok: false, error: expect.stringContaining("isn't available") });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("ask for what they need before calling Hindsight", async () => {
+    const fetchImpl = answer(200, {});
+    expect(await recallHindsightTool(KEY, bot, { query: "  " }, fetchImpl)).toMatchObject({ ok: false, error: expect.stringContaining("needs query") });
+    expect(await reflectHindsight(KEY, bot, {}, fetchImpl)).toMatchObject({ ok: false, error: expect.stringContaining("needs query") });
+    expect(await retainHindsightTool(KEY, bot, { content: "" }, new Date(), fetchImpl)).toMatchObject({ ok: false, error: expect.stringContaining("needs content") });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("recall searches the bot's own bank with the saved key and lists what matched with its date", async () => {
+    const fetchImpl = answer(200, { results: [{ text: "The venue is the Blue Room.\nPier 7.", mentioned_at: "2026-12-01T10:00:00Z" }, { text: "" }] });
+    expect(await recallHindsightTool(KEY, bot, { query: "launch venue", budget: "high" }, fetchImpl)).toEqual({ ok: true, text: "- The venue is the Blue Room. … Pier 7. (2026-12-01)" });
+    const call = sent(fetchImpl);
+    expect(call.url).toBe("https://api.hindsight.ai/v1/default/banks/mausbot-iris/memories/recall");
+    expect(call.init.method).toBe("POST");
+    expect((call.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+    expect(call.body).toMatchObject({ query: "launch venue", budget: "high" });
+    expect(await recallHindsightTool(KEY, bot, { query: "launch venue", budget: "extreme" }, answer(200, { results: [] }))).toEqual({ ok: true, text: "No memories matched that." });
+    expect(await recallHindsightTool(KEY, bot, { query: "launch venue" }, answer(404))).toMatchObject({ ok: true, text: expect.stringContaining("bank is new") });
+  });
+
+  it("reflect asks Hindsight to answer from the bot's own bank", async () => {
+    const fetchImpl = answer(200, { text: "You prefer morning meetings." });
+    expect(await reflectHindsight(KEY, bot, { query: "When do I like meetings?" }, fetchImpl)).toEqual({ ok: true, text: "You prefer morning meetings." });
+    const call = sent(fetchImpl);
+    expect(call.url).toBe("https://api.hindsight.ai/v1/default/banks/mausbot-iris/reflect");
+    expect(call.body).toMatchObject({ query: "When do I like meetings?", budget: "low" });
+  });
+
+  it("retain keeps one note in the bot's own bank, queued, cut to the retain limit", async () => {
+    const at = new Date("2026-12-21T15:00:00Z");
+    const fetchImpl = answer(200, { success: true });
+    const saved = await retainHindsightTool(KEY, bot, { content: "x".repeat(RETAIN_MAX_CHARS + 50), context: "Planning" }, at, fetchImpl);
+    expect(saved).toMatchObject({ ok: true, text: expect.stringContaining("cut to") });
+    const call = sent(fetchImpl);
+    expect(call.url).toBe("https://api.hindsight.ai/v1/default/banks/mausbot-iris/memories");
+    expect(call.body).toEqual({ items: [{ content: "x".repeat(RETAIN_MAX_CHARS), context: "Planning", timestamp: at.toISOString() }], async: true });
+  });
+
+  it("report a refused key, no credits, a server error or no connection in words the bot can pass on, never the key", async () => {
+    expect(await recallHindsightTool(KEY, bot, { query: "anything here" }, answer(401))).toMatchObject({ ok: false, error: expect.stringContaining("didn't accept the saved key") });
+    forgetKey(KEY);
+    expect(await reflectHindsight(KEY, bot, { query: "anything here" }, answer(402))).toMatchObject({ ok: false, error: expect.stringContaining("out of credits") });
+    expect(await retainHindsightTool(KEY, bot, { content: "a fact" }, new Date(), answer(500))).toMatchObject({ ok: false, error: expect.stringContaining("HTTP 500") });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const offline = vi.fn<typeof fetch>().mockRejectedValue(new Error(`offline ${KEY}`));
+    const failed = await recallHindsightTool(KEY, bot, { query: "anything here" }, offline);
+    expect(failed).toMatchObject({ ok: false, error: expect.stringContaining("Couldn't reach Hindsight") });
+    expect(JSON.stringify(failed)).not.toContain(KEY);
   });
 });
