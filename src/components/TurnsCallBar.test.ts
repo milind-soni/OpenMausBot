@@ -112,8 +112,8 @@ describe("a Take turns call as a bar over the composer", () => {
 describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target) => {
   const dispatch = vi.fn();
   const original = window.ogb;
-  function render(messages: Message[], threadId = "original", memberIds = ["ada"], callPauseMs = 1200) {
-    const bot = { ...ada(messages), threadId };
+  function render(messages: Message[], threadId = "original", memberIds = ["ada"], callPauseMs = 1200, switchingTo?: string) {
+    const bot = { ...ada(messages), threadId, switchingTo };
     const group: Group = {
       id: "ada", threadId, name: "Team", memberIds,
       defaultResponder: { kind: "everyone" }, bulletin: "", unread: false, createdAt: 1, messages,
@@ -251,6 +251,34 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       expect(container.textContent).toContain("Answer on screen");
       expect(dispatch).not.toHaveBeenCalled();
     });
+
+  if (target === "bot") {
+    it("holds the native microphone while a conversation switch is pending and resumes it when the switch fails", async () => {
+      const roomSpeech = {
+        begin: vi.fn(async (_key: string, _room: string, _thread: string) => true),
+        listen: vi.fn(async () => true), pause: vi.fn(async () => true),
+        stop: vi.fn(async () => true), subscribe: vi.fn((_key: string, _report: (status: "ended") => void) => vi.fn()),
+      };
+      window.ogb = { ...original, app: { ownPage: false, version: "test" }, roomSpeech } as typeof window.ogb;
+      const prior = Object.getOwnPropertyDescriptor(navigator, "userActivation");
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
+      try {
+        render([]);
+      } finally {
+        if (prior) Object.defineProperty(navigator, "userActivation", prior);
+        else Reflect.deleteProperty(navigator, "userActivation");
+      }
+      await vi.waitFor(() => expect(roomSpeech.listen).toHaveBeenCalledOnce());
+      const key = roomSpeech.begin.mock.calls[0]![0];
+      render([], "original", ["ada"], 1200, "other");
+      expect(roomSpeech.pause).toHaveBeenCalledWith(key);
+      expect(roomSpeech.listen).toHaveBeenCalledOnce();
+      render([]);
+      expect(roomSpeech.listen).toHaveBeenCalledTimes(2);
+      expect(roomSpeech.stop).not.toHaveBeenCalled();
+      expect(currentCall()).toBe("ada");
+    });
+  }
 
   if (target === "room") {
     it("invalidates the call even if membership changes back before a final", () => {

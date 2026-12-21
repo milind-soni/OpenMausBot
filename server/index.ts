@@ -7072,7 +7072,7 @@ async function acceptDirectSend(
   if (refused) throw refused;
   const speech = input.remoteSpeechAllowed && captureSpeechTarget(() => ({
     busy: store.taskByThread(botId, threadId)?.busy === true,
-    request: directRequestOwners.get(threadId),
+    request: threadBusy(botId, threadId) ? directRequestOwners.get(threadId) : undefined,
     turn: liveTurnByThread.get(threadId),
   }), input.remoteSpeechAllowed);
   return sendSequencer.run(

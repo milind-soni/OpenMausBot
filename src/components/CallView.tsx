@@ -593,7 +593,8 @@ function Call({ bot }: { bot: Bot }) {
   const endpointMs = useRef(callPauseMs(config?.tts?.callPauseMs));
   endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
 
-  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted, endpointMs, setNote, true);
+  // A pending conversation switch is a conversation change: hold the native microphone until it lands or fails.
+  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, true);
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);
