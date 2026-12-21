@@ -51,6 +51,26 @@ const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", 
 const FAKE_SIGNIN = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-antigravity-signin.ts");
 const scratch: string[] = [];
 
+function antigravityUsageMetadata(input: { uncached: number; output: number; cached?: number; id: string }): string {
+  const varint = (value: number): number[] => {
+    const bytes: number[] = [];
+    while (value >= 0x80) {
+      bytes.push((value & 0x7f) | 0x80);
+      value = Math.floor(value / 0x80);
+    }
+    return [...bytes, value];
+  };
+  const numberField = (field: number, value: number) => [...varint(field * 8), ...varint(value)];
+  const bytesField = (field: number, bytes: readonly number[]) => [...varint(field * 8 + 2), ...varint(bytes.length), ...bytes];
+  const usage = [
+    ...numberField(2, input.uncached),
+    ...numberField(3, input.output),
+    ...(input.cached === undefined ? [] : numberField(5, input.cached)),
+    ...bytesField(11, [...Buffer.from(input.id)]),
+  ];
+  return Buffer.from(bytesField(9, usage)).toString("base64");
+}
+
 function fakeRuntime(startupDelayMs = 0): { directory: string; executable: string; harness: string } {
   const directory = mkdtempSync(join(tmpdir(), "omb-antigravity-acp-"));
   scratch.push(directory);
@@ -869,6 +889,41 @@ describe("Antigravity driver over shared ACP", () => {
     const session = JSON.parse(readFileSync(`${dump}.session.json`, "utf8"));
     expect(session.mcpServers).toEqual([]);
     expect(existsSync(session.cwd)).toBe(false);
+  });
+
+  it("reports per-turn SQLite token usage through promptTokens", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-prompt-usage";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const usageFile = join(fake.directory, "usage.json");
+    writeFileSync(usageFile, JSON.stringify([
+      { table: "steps", data: antigravityUsageMetadata({ uncached: 100, cached: 20, output: 40, id: "response-1" }) },
+    ]));
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity Usage",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash",
+        FAKE_ACP_MODES: "default,yolo,auto_edit",
+        FAKE_ACP_AGY_USAGE_FILE: usageFile,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const threadId = "thread-antigravity-usage";
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text: "hello", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "thread.token-usage.updated" && event.turnId === turnId).at(-1)).toMatchObject({
+      input: 120,
+      output: 40,
+      cachedInput: 20,
+      contextTokens: 160,
+    });
   });
 
   it("returns staging failures as rejected promises before dispatch", async () => {

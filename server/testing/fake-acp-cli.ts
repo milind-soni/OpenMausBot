@@ -780,6 +780,28 @@ function appendAntigravitySteps(sessionId: unknown): void {
   }
 }
 
+function appendAntigravityUsage(sessionId: unknown): void {
+  const file = process.env.FAKE_ACP_AGY_USAGE_FILE, home = process.env.GEMINI_HOME;
+  if (!file || !home || typeof sessionId !== "string" || !existsSync(file)) return;
+  const directory = `${home}/antigravity-acp/conversations`;
+  mkdirSync(directory, { recursive: true });
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const database = new DatabaseSync(`${directory}/${sessionId}.db`);
+  try {
+    database.exec("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, metadata BLOB)");
+    database.exec("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)");
+    const insertStep = database.prepare("INSERT INTO steps (metadata) VALUES (?)");
+    const insertGeneration = database.prepare("INSERT INTO gen_metadata (data) VALUES (?)");
+    for (const row of JSON.parse(readFileSync(file, "utf8")) as Array<{ table?: string; data?: string }>) {
+      if (typeof row.data !== "string") continue;
+      if (row.table === "steps") insertStep.run(Buffer.from(row.data, "base64"));
+      if (row.table === "gen_metadata") insertGeneration.run(Buffer.from(row.data, "base64"));
+    }
+  } finally {
+    database.close();
+  }
+}
+
 let kimiTurns = 0;
 function kimiLogPrompt(msg: any): void {
   const sessionId = String(msg.params?.sessionId ?? liveSession), home = process.env.KIMI_CODE_HOME;
@@ -1517,6 +1539,7 @@ function handle(msg: any) {
         writeFileSync(`${process.env.FAKE_ACP_DUMP}.prompt.json`, JSON.stringify(msg.params?.prompt ?? null, null, 2));
       }
       appendAntigravitySteps(msg.params?.sessionId);
+      appendAntigravityUsage(msg.params?.sessionId);
       if (process.env.FAKE_ACP_PROMPT_STDERR) {
         process.stderr.write(`${process.env.FAKE_ACP_PROMPT_STDERR}\n`);
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
