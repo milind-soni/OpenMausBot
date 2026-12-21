@@ -21,11 +21,16 @@ function child(): ChildProcess {
 }
 
 // Models Windows events on every host; CI's real Windows fixtures exercise actual processes.
-// Captured worker 12346 counts as still running; every other PID is the host's own.
+// Captured worker 12346 counts as still running and 4194300 as gone; every other PID is the host's own.
 const realProcess = process;
+const GONE_WORKER = 4194300;
 beforeEach(() => vi.stubGlobal("process", {
   ...realProcess, platform: "win32",
-  kill: (pid: number, signal?: NodeJS.Signals | number) => pid === 12346 || realProcess.kill(pid, signal),
+  kill: (pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid === 12346) return true;
+    if (pid === GONE_WORKER) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    return realProcess.kill(pid, signal);
+  },
 }));
 afterEach(() => { mocks.execFile.mockReset(); vi.unstubAllGlobals(); });
 
@@ -152,7 +157,7 @@ it("skips the worker check when every captured worker is already gone", async ()
   const proc = child();
   const stamp = "638000000000000002";
   mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
-    callback(null, "12345 " + process.pid + " " + stamp + "\n4194300 12345 " + stamp, "");
+    callback(null, "12345 " + process.pid + " " + stamp + "\n" + GONE_WORKER + " 12345 " + stamp, "");
   });
   await captureWindowsChildren(proc);
   Object.assign(proc, { exitCode: 0 });
