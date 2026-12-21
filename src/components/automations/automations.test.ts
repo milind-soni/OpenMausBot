@@ -300,7 +300,7 @@ describe("the Automations list switch", () => {
     }
     const evening = { ...routine, id: "routine-2", name: "Evening digest" };
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
-    afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+    afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 
     it("excludes read-only schedules from Pause all", () => {
       fixture.state.routines = [{ ...routine, readOnly: true }, evening];
@@ -461,7 +461,8 @@ describe("the Automations list switch", () => {
       expect(setAll()!.textContent).toBe("Resume all");
     });
 
-    it("Undo still turns back on what Pause all paused after the list shown changed", async () => {
+    it.each([false, true])("Undo follows a filter change with storage blocked=%s", async (blocked) => {
+      if (blocked) vi.stubGlobal("sessionStorage", undefined);
       fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
       fixture.state.sections = ["Dev", "Social"];
       fixture.state.webhooks = [];
@@ -476,6 +477,30 @@ describe("the Automations list switch", () => {
       flushSync(() => pick("Social"));
       flushSync(() => undo()!.click());
       await vi.waitFor(() => expect(sorted(writes().slice(2))).toEqual([["/api/routines/dev-1", true], ["/api/routines/dev-2", true]]));
+    });
+
+    it("Undo leaves a schedule manually paused under another filter alone", async () => {
+      fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
+      fixture.state.sections = ["Dev", "Social"];
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, evening, { ...routine, id: "dev-1", name: "Dev check", botId: "bot-b" }, { ...routine, id: "dev-2", name: "Dev deploy", botId: "bot-b" }];
+      mountPage();
+      answerWrites();
+      const department = container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]')!;
+      const pick = (value: string) => { department.value = value; department.dispatchEvent(new Event("change", { bubbles: true })); };
+      flushSync(() => pick("Dev"));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 2 automations."));
+      flushSync(() => pick("all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Dev check").disabled).toBe(false));
+        flushSync(() => toggle("Dev check").click());
+        await vi.waitFor(() => expect(statuses()["dev-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(writes().slice(before)).toEqual([["/api/routines/dev-2", true]]));
+      expect(statuses()["dev-1"]).toBe("paused");
     });
 
     it("says a refusal below the list and keeps in the set only what it did turn off", async () => {

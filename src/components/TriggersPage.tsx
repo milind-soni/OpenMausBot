@@ -260,7 +260,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
  * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
  * automations with a switch. */
 function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Automation[], list: string, actions: AutomationActions) {
-  const [pausedByAll, remember, latestPaused] = usePausedByAll(list);
+  const [pausedByAll, remember, latestPaused, forget] = usePausedByAll(list);
   const [toast, showToast] = useUndoToast();
   const latest = useRef({ everyAutomation, actions });
   latest.current = { everyAutomation, actions };
@@ -300,7 +300,7 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   return {
     offer,
     run: () => offer === "resume" ? resume(toResume.map((automation) => automation.id)) : pause(),
-    forget: (id: string) => { if (pausedByAll.includes(id)) remember(pausedByAll.filter((kept) => kept !== id)); },
+    forget,
     toast,
     hideToast: () => showToast(null),
   };
