@@ -182,12 +182,21 @@ describe("a token request that never left", () => {
   it("sees the headers Node's own fetch writes", async () => {
     const server = createServer((request) => request.socket.destroy());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const created = new Set<unknown>();
+    const written = new Set<unknown>();
+    const onCreate = (message: unknown) => { created.add((message as { request: unknown }).request); };
+    const onWrite = (message: unknown) => { written.add((message as { request: unknown }).request); };
+    channel("undici:request:create").subscribe(onCreate);
+    channel("undici:client:sendHeaders").subscribe(onWrite);
     try {
       const { port } = server.address() as AddressInfo;
       const error = await postForm(`http://127.0.0.1:${port}/token`, { grant_type: "refresh_token" }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
+      expect([...created].some((request) => written.has(request))).toBe(true);
       expect(neverSent(error)).toBe(false);
     } finally {
+      channel("undici:request:create").unsubscribe(onCreate);
+      channel("undici:client:sendHeaders").unsubscribe(onWrite);
       server.close();
     }
   });
