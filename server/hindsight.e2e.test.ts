@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import type { WireBot } from "../shared/wire.ts";
 
 const GOOD = "hsk_good_0123456789abcdefghij";
 const MEMORY = "The launch venue is the Blue Room on Pier 7.";
+const OWN_MEMORY_RULES = "Your private long-term memory file is";
 
 async function body(req: IncomingMessage): Promise<any> {
   let raw = "";
@@ -54,7 +55,7 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     const disk = JSON.parse(readFileSync(join(fixture.info.dataDir, "config.json"), "utf8"));
     expect(disk.hindsight, "the desktop's store holds the key, not config.json").toEqual({ key: "" });
 
-    const { body: { bot } } = await api("/api/bots", "POST", { name: "Memo" }) as { body: { bot: WireBot } };
+    const { body: { bot } } = await api("/api/bots", "POST", { name: "Memo", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } }) as { body: { bot: WireBot } };
     await turn(bot, "Where is the launch party happening?");
     expect(calls.filter((call) => call.path.includes("/banks/")), "nothing reaches Hindsight while it is off").toEqual([]);
 
@@ -72,6 +73,29 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     });
     const launched = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
     expect(Object.keys(launched.mcpConfig?.mcpServers ?? {})).toContain("hindsight-memory");
+    expect(JSON.stringify(launched), "Hindsight adds to the bot's own memory by default").toContain(OWN_MEMORY_RULES);
+
+    const replaced = await api("/api/config", "PATCH", { hindsight: { replaceMemory: true, bank: "shared" } });
+    expect(replaced.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, replacesMemory: true, bank: "shared" });
+    rmSync(fixture.fixtureDumpPath, { force: true });
+    const callsBefore = calls.length;
+    const promptsBefore = sent().length;
+    await turn(bot, "Where is the launch after-party happening?");
+    expect(sent().slice(promptsBefore)).toContain(MEMORY);
+    const shared = "mausbot_shared";
+    expect(calls.slice(callsBefore).find((call) => call.path === `/v1/default/banks/${shared}/memories/recall`)?.body).toMatchObject({ query: "Where is the launch after-party happening?" });
+    await expect.poll(() => calls.slice(callsBefore).find((call) => call.path === `/v1/default/banks/${shared}/memories`)?.body, { timeout: 10_000 }).toMatchObject({ async: true });
+    expect(calls.slice(callsBefore).filter((call) => call.path.includes(`/banks/${bank}/`)), "the bot's own bank is left alone").toEqual([]);
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
+    const replacedLaunch = readFileSync(fixture.fixtureDumpPath, "utf8");
+    expect(replacedLaunch, "the bot's own memory is not in the prompt").not.toContain(OWN_MEMORY_RULES);
+    expect(JSON.parse(replacedLaunch).mcpConfig?.mcpServers?.["hindsight-memory"]?.url).toContain(`/mcp/${shared}/`);
+
+    await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
+    rmSync(fixture.fixtureDumpPath, { force: true });
+    await turn(bot, "Where is the launch after-party happening?");
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
+    expect(readFileSync(fixture.fixtureDumpPath, "utf8"), "switching back brings the bot's own memory and bank back").toContain(OWN_MEMORY_RULES);
   } finally {
     await fixture.close();
     await new Promise((resolve) => stub.close(resolve));

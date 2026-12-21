@@ -1,6 +1,6 @@
 // Hindsight Cloud (hindsight.ai) as every bot's outside memory, on once the person turns it on and saves a key: memories
-// recalled before a 1:1 turn, the exchange kept after it, and Hindsight's own tools on the bot's bank. One bank per bot,
-// which Hindsight makes on its first retain. Never in the way of a turn: every failure is a skipped call and a log line.
+// recalled before a 1:1 turn, the exchange kept after it, and Hindsight's own tools on the bot's bank. One bank per bot
+// (or one for all bots), which Hindsight makes on its first retain. Never in the way of a turn: every failure is a skipped call and a log line.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { AppConfig } from "../config.ts";
 import type { McpServerSpec } from "../contracts.ts";
@@ -29,8 +29,11 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 type Settings = AppConfig["hindsight"];
 type Fetch = typeof fetch;
 
-/** Beside the key's own saved status: whether it is on, and whether Hindsight refused the saved key. */
-export interface HindsightStatus { enabled: boolean; rejected?: true }
+/** Beside the key's own saved status: whether it is on, whether it replaces the built-in memory, the bank mode (each only when not the default), and whether Hindsight refused the saved key. */
+export interface HindsightStatus { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true }
+export type HindsightBankMode = "perBot" | "shared";
+/** What a turn needs to call Hindsight: the key, which bank, and whether Hindsight stands in for the bot's own memory. */
+export interface HindsightUse { key: string; bank: HindsightBankMode; replacesMemory: boolean }
 export type HindsightKeyCheck = { ok: true } | { ok: false; reason: "rejected" | "unreachable" | "unexpected"; message: string };
 
 /** Hindsight Cloud, or the stand-in a test server was started with (https, or http on this computer). */
@@ -47,6 +50,9 @@ export function hindsightApi(env: NodeJS.ProcessEnv = process.env): string {
 
 /** Hindsight allows letters, digits, `_` and `-` in a bank id. */
 export const bankFor = (botId: string) => `mausbot-${botId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+/** Per-bot banks all start `mausbot-`, so no bot id can name this one. */
+export const HINDSIGHT_SHARED_BANK = "mausbot_shared";
+const bankOf = (use: HindsightUse, botId: string) => (use.bank === "shared" ? HINDSIGHT_SHARED_BANK : bankFor(botId));
 
 /** The key to call Hindsight with: none while it is off, has no key, or Hindsight refused the key. */
 export function activeHindsightKey(settings: Settings): string | null {
@@ -54,9 +60,20 @@ export function activeHindsightKey(settings: Settings): string | null {
   return settings?.enabled === true && key && !keyRejected(hindsightApi(), key) ? key : null;
 }
 
+/** How to call Hindsight now, or null while it is off, has no key, or the key was refused. Replacing the built-in memory only counts while Hindsight itself is usable. */
+export function hindsightUse(settings: Settings): HindsightUse | null {
+  const key = activeHindsightKey(settings);
+  return key ? { key, bank: settings?.bank === "shared" ? "shared" : "perBot", replacesMemory: settings?.replaceMemory === true } : null;
+}
+
 export function hindsightStatus(settings: Settings): HindsightStatus {
   const key = settings?.key?.trim();
-  return { enabled: settings?.enabled === true, ...(key && keyRejected(hindsightApi(), key) ? { rejected: true as const } : {}) };
+  return {
+    enabled: settings?.enabled === true,
+    ...(settings?.replaceMemory === true ? { replacesMemory: true as const } : {}),
+    ...(settings?.bank === "shared" ? { bank: "shared" as const } : {}),
+    ...(key && keyRejected(hindsightApi(), key) ? { rejected: true as const } : {}),
+  };
 }
 
 async function call(key: string, path: string, init: { method: "GET" | "POST"; body?: unknown }, ms: number, fetchImpl: Fetch): Promise<Response> {
@@ -109,12 +126,12 @@ export function renderHindsightMemories(results: unknown): string {
 
 /** The bot's memories for this message; "" while Hindsight is off or the bot's memory is, when there are none, the bank is new,
  * or Hindsight is slow or failing. */
-export async function recallHindsight(key: string | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch): Promise<string> {
+export async function recallHindsight(use: HindsightUse | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch): Promise<string> {
   const query = message.trim().slice(0, QUERY_MAX_CHARS);
-  if (!key || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
+  if (!use || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
   const botId = bot.id;
   try {
-    const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(botId))}/memories/recall`,
+    const response = await call(use.key, `/v1/default/banks/${encodeURIComponent(bankOf(use, botId))}/memories/recall`,
       { method: "POST", body: { query, budget: "low", max_tokens: RECALL_TOKENS } }, RECALL_MS, fetchImpl);
     if (response.status === 404) return "";
     if (!response.ok) {
@@ -136,19 +153,19 @@ export function exchangeContent(turn: Pick<CaptureTurn, "person" | "bot" | "room
 }
 
 /** Keeps the exchange in the bot's bank, queued on Hindsight's side; nothing while Hindsight is off or the bot's memory is. Never throws. */
-export async function retainHindsight(key: string | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
-  if (!key || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
+export async function retainHindsight(use: HindsightUse | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
+  if (!use || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
   const item = { content: exchangeContent(turn, bot.name), context: `MausBot conversation with ${bot.name}`, timestamp: at.toISOString() };
   try {
-    const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl);
+    const response = await call(use.key, `/v1/default/banks/${encodeURIComponent(bankOf(use, bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl);
     if (!response.ok) skipped(`retain for ${bot.id}`, `HTTP ${response.status}`);
   } catch (error) {
     skipped(`retain for ${bot.id}`, error instanceof Error ? error.message : String(error));
   }
 }
 
-/** Hindsight's MCP tools on the bot's own bank, for a bot whose memory is on. Built per turn, never saved to config. */
-export function hindsightMcpServers(key: string | null, bot: { id: string; memoryEnabled?: boolean }): Record<string, McpServerSpec> {
-  if (!key || bot.memoryEnabled === false) return {};
-  return { [HINDSIGHT_MCP_SERVER]: { type: "http", url: `${hindsightApi()}/mcp/${encodeURIComponent(bankFor(bot.id))}/`, headers: { Authorization: `Bearer ${key}` } } };
+/** Hindsight's MCP tools on the bot's bank, for a bot whose memory is on. Built per turn, never saved to config. */
+export function hindsightMcpServers(use: HindsightUse | null, bot: { id: string; memoryEnabled?: boolean }): Record<string, McpServerSpec> {
+  if (!use || bot.memoryEnabled === false) return {};
+  return { [HINDSIGHT_MCP_SERVER]: { type: "http", url: `${hindsightApi()}/mcp/${encodeURIComponent(bankOf(use, bot.id))}/`, headers: { Authorization: `Bearer ${use.key}` } } };
 }

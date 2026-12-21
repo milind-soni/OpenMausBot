@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true; connect?: true };
+type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true; connect?: true; replacesMemory?: true; bank?: "shared" };
 const fixture = vi.hoisted(() => ({
   state: { instances: [], bots: [], config: {} as { hindsight?: Hindsight } },
   patches: [] as unknown[],
@@ -92,4 +92,31 @@ it("a saved key shows no Connect button until it is being replaced", async () =>
   expect(container.querySelector("[data-hindsight-connect]")).toBeNull();
   await act(async () => { container.querySelector<HTMLButtonElement>("[data-key-replace]")!.click(); });
   expect(container.querySelector("[data-hindsight-connect]")).not.toBeNull();
+});
+
+const replaceSwitch = () => container.querySelector<HTMLButtonElement>("[data-hindsight-replace]");
+const sharedSwitch = () => container.querySelector<HTMLButtonElement>("[data-hindsight-shared]");
+
+it("offers replacing the bot's own memory and one shared bank only once it is on, both off by default", async () => {
+  await show({ enabled: false, configured: false });
+  expect(replaceSwitch()).toBeNull();
+  expect(sharedSwitch()).toBeNull();
+  await show({ enabled: true, configured: true, last4: "abcd" });
+  expect(replaceSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(sharedSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(container.textContent).toContain("Use instead of each bot's own memory");
+  expect(container.textContent).toContain("One shared bank for all bots");
+});
+
+it("saves each of the two choices on its own and shows them when set", async () => {
+  await show({ enabled: true, configured: true, last4: "abcd" });
+  await act(async () => { replaceSwitch()!.click(); });
+  await act(async () => { sharedSwitch()!.click(); });
+  expect(fixture.patches).toEqual([{ hindsight: { replaceMemory: true } }, { hindsight: { bank: "shared" } }]);
+  await show({ enabled: true, configured: true, last4: "abcd", replacesMemory: true, bank: "shared" });
+  expect(replaceSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(sharedSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(container.textContent).toContain("aren't used until you switch this off");
+  await act(async () => { sharedSwitch()!.click(); });
+  expect(fixture.patches.at(-1)).toEqual({ hindsight: { bank: "perBot" } });
 });
