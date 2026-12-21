@@ -418,6 +418,7 @@ const dumpEnv = Object.fromEntries(
     "MY_AGENT_TOKEN",
     "VENICE_API_KEY",
     "A0_API_KEY",
+    "QODER_PERSONAL_ACCESS_TOKEN",
     "GEMINI_HOME",
     "AGY_ACP_FORCE_FILE_STORAGE",
     "ANTIGRAVITY_HARNESS_PATH",

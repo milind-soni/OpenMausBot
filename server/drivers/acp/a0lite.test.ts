@@ -165,6 +165,24 @@ describe("A0 Lite ACP driver", () => {
     }
   });
 
+  it("keeps Qoder's token out of A0 Lite, unless A0 Lite's own environment saved it", async () => {
+    const saved = process.env.QODER_PERSONAL_ACCESS_TOKEN;
+    try {
+      process.env.QODER_PERSONAL_ACCESS_TOKEN = "server-qoder-token";
+      const launched = async (environment: Record<string, string>, threadId: string) => {
+        const { instance, recorder } = await create(environment);
+        const { turnId } = await instance.adapter.sendTurn({ threadId, text: "hello", model: MODEL, approvalMode: "full" });
+        await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+        await instance.dispose();
+        return JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8")).env as Record<string, string>;
+      };
+      expect((await launched({}, "a0lite-qoder-server")).QODER_PERSONAL_ACCESS_TOKEN).toBeUndefined();
+      expect((await launched({ QODER_PERSONAL_ACCESS_TOKEN: "saved-qoder-token" }, "a0lite-qoder-saved")).QODER_PERSONAL_ACCESS_TOKEN).toBe("saved-qoder-token");
+    } finally {
+      if (saved === undefined) delete process.env.QODER_PERSONAL_ACCESS_TOKEN; else process.env.QODER_PERSONAL_ACCESS_TOKEN = saved;
+    }
+  });
+
   it("resumes a thread's A0 Lite session with session/resume, which is all A0 Lite offers", async () => {
     const { instance, recorder } = await create();
     const { turnId } = await instance.adapter.sendTurn({ threadId: "a0lite-resume", text: "hello again", model: "agent-default", approvalMode: "full", resumeCursor: "fake-acp-session" });
