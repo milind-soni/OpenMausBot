@@ -16,7 +16,7 @@ async function body(req: IncomingMessage): Promise<any> {
   return raw ? JSON.parse(raw) : undefined;
 }
 
-it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exchange is kept, and its tools are mounted", async () => {
+it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exchange is kept, and no MCP server is mounted for it", async () => {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   const stub = createServer(async (req, res) => {
     const path = req.url ?? "";
@@ -71,7 +71,8 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
       items: [{ content: expect.stringContaining("User: Where is the launch party happening?\nMemo: "), context: "MausBot conversation with Memo" }],
     });
     const launched = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    expect(Object.keys(launched.mcpConfig?.mcpServers ?? {})).toContain("hindsight-memory");
+    expect(Object.keys(launched.mcpConfig?.mcpServers ?? {}), "Hindsight is reached through its API only").not.toContain("hindsight-memory");
+    expect(JSON.stringify(launched)).not.toContain(GOOD);
   } finally {
     await fixture.close();
     await new Promise((resolve) => stub.close(resolve));

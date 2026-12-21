@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { forgetKey } from "../key-rejections.ts";
 import {
-  activeHindsightKey, bankFor, checkHindsightKey, exchangeContent, hindsightApi, hindsightMcpServers, hindsightStatus, recallHindsight,
+  activeHindsightKey, bankFor, checkHindsightKey, exchangeContent, hindsightApi, hindsightStatus, recallHindsight,
   renderHindsightMemories, retainHindsight, RETAIN_MAX_CHARS,
 } from "./hindsight.ts";
 
@@ -129,15 +129,5 @@ describe("retain", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(retainHindsight(KEY, { id: "iris", name: "Iris" }, { person: "hi there", bot: "hello" }, new Date(), vi.fn<typeof fetch>().mockRejectedValue(new Error("offline")))).resolves.toBeUndefined();
-  });
-});
-
-describe("MCP tools", () => {
-  it("gives a bot Hindsight's tools on its own bank only with a key and its memory on", () => {
-    expect(hindsightMcpServers(null, { id: "iris" })).toEqual({});
-    expect(hindsightMcpServers(KEY, { id: "iris", memoryEnabled: false })).toEqual({});
-    expect(hindsightMcpServers(KEY, { id: "iris" })).toEqual({
-      "hindsight-memory": { type: "http", url: "https://api.hindsight.ai/mcp/mausbot-iris/", headers: { Authorization: `Bearer ${KEY}` } },
-    });
   });
 });

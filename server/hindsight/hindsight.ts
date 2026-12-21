@@ -1,15 +1,12 @@
 // Hindsight Cloud (hindsight.ai) as every bot's outside memory, on once the person turns it on and saves a key: memories
-// recalled before a 1:1 turn, the exchange kept after it, and Hindsight's own tools on the bot's bank. One bank per bot,
-// which Hindsight makes on its first retain. Never in the way of a turn: every failure is a skipped call and a log line.
+// recalled before a 1:1 turn and the exchange kept after it. One bank per bot, which Hindsight makes on its first retain.
+// Hindsight's HTTP API only: no MCP server is mounted for it. Never in the way of a turn: every failure is a skipped call and a log line.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { AppConfig } from "../config.ts";
-import type { McpServerSpec } from "../contracts.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import type { CaptureTurn } from "../memory-capture.ts";
 
 export const HINDSIGHT_API = "https://api.hindsight.ai";
-/** Not `hindsight`: the Apps card's sign-in entry has that name. */
-export const HINDSIGHT_MCP_SERVER = "hindsight-memory";
 
 const RECALL_MS = 2_500;
 const RETAIN_MS = 15_000;
@@ -145,10 +142,4 @@ export async function retainHindsight(key: string | null, bot: { id: string; nam
   } catch (error) {
     skipped(`retain for ${bot.id}`, error instanceof Error ? error.message : String(error));
   }
-}
-
-/** Hindsight's MCP tools on the bot's own bank, for a bot whose memory is on. Built per turn, never saved to config. */
-export function hindsightMcpServers(key: string | null, bot: { id: string; memoryEnabled?: boolean }): Record<string, McpServerSpec> {
-  if (!key || bot.memoryEnabled === false) return {};
-  return { [HINDSIGHT_MCP_SERVER]: { type: "http", url: `${hindsightApi()}/mcp/${encodeURIComponent(bankFor(bot.id))}/`, headers: { Authorization: `Bearer ${key}` } } };
 }

@@ -26,7 +26,6 @@ Each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the
 
 - **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
 - **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank.
-- **During a task**, the bot can also use Hindsight's own tools on its bank to save, look up and reflect on memories.
 
 This happens in your one-to-one chats with a bot. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
 
@@ -40,6 +39,6 @@ Hindsight bills your Hindsight account, not MausBot. Saving memories is billed b
 
 Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there.
 
-## Hindsight in Apps
+## Only the API, no tools in chat
 
-**Apps** also has a **Hindsight** card that connects your own Hindsight account by browser sign-in, with no key. That gives the bots you choose under **Bot access** Hindsight's tools on all your banks. The setting above is the simpler way to give every bot memory.
+MausBot talks to Hindsight through its HTTP API only, so recall and saving happen around each reply, automatically. Bots don't get Hindsight's own tools (reflect, retain, bank management) to call during a chat, and **Apps** has no Hindsight card. If you connected the old card earlier, that connection stays in your MCP server list as one of your own servers until you remove it.
