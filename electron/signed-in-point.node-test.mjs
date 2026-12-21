@@ -441,7 +441,7 @@ test("closing the popup cancels a recipient lookup without ending the sign-in", 
   owner.abort();
 });
 
-test("picker replies belong to the confirmed send and expire on close or refresh", async () => {
+test("picker replies belong to the confirmed send and expire on close or refresh", { timeout: 5000 }, async () => {
   const { options, owner } = fixture();
   const { page, botId, threadId } = options;
   let capture, reads = 0, started, laterUser = true;
@@ -503,9 +503,19 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   await assert.rejects(late, { name: "AbortError" });
   assert.equal(await picker.replies(popup.signal), false);
   assert.equal(await picker.send(draft, popup.signal), true);
+  const decoding = Promise.withResolvers(), decoded = Promise.withResolvers();
+  const response = Response.json({});
+  response.json = () => { decoding.resolve(); return decoded.promise; };
+  started = Promise.withResolvers();
+  pending = Promise.withResolvers();
+  pending.resolve(response);
+  const closing = picker.replies(popup.signal);
+  await decoding.promise;
   popup.abort();
+  decoded.resolve({ messages: [{ role: "user", sendId: capture }, { role: "bot", kind: "text", id: "late", text: "late" }] });
+  await assert.rejects(closing, { name: "AbortError" });
   assert.equal(await picker.replies(popup.signal), false);
   assert.equal(picker.canOpen(draft, popup.signal), false);
-  assert.equal(reads, 5);
+  assert.equal(reads, 6);
   owner.abort();
 });
