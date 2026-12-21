@@ -222,7 +222,12 @@ export function scrubbedSkillRequest(request: SkillRequestCardData): SkillReques
   }));
   const referencesUnchanged = (references ?? []).every((file, index) =>
     file.path === request.references![index]!.path && file.content === request.references![index]!.content);
-  const sha256 = request.sha256 !== undefined && request.sha256 === previewSha256 && referencesUnchanged ? request.sha256 : undefined;
+  const fileTree = request.fileTree?.map((file) => ({ ...file, path: redactSecretsInText(file.path) }));
+  const treeUnchanged = (fileTree ?? []).every((file, index) => file.path === request.fileTree![index]!.path);
+  const diff = request.diff === undefined ? undefined : redactSecretsInText(request.diff);
+  const diffUnchanged = diff === request.diff;
+  const unchanged = referencesUnchanged && treeUnchanged && diffUnchanged;
+  const sha256 = request.sha256 !== undefined && request.sha256 === previewSha256 && unchanged ? request.sha256 : undefined;
   return {
     ...request,
     gist: redactSecretsInText(request.gist),
@@ -230,8 +235,10 @@ export function scrubbedSkillRequest(request: SkillRequestCardData): SkillReques
     preview,
     sha256,
     ...(references ? { references } : {}),
-    ...(request.filesSha256 && sha256 && referencesUnchanged ? { filesSha256: request.filesSha256 } : { filesSha256: undefined }),
-    ...(request.referencesSha256 && referencesUnchanged ? { referencesSha256: request.referencesSha256 } : { referencesSha256: undefined }),
+    ...(fileTree ? { fileTree } : {}),
+    ...(diff === undefined ? {} : { diff }),
+    ...(request.filesSha256 && sha256 && unchanged ? { filesSha256: request.filesSha256 } : { filesSha256: undefined }),
+    ...(request.referencesSha256 && unchanged ? { referencesSha256: request.referencesSha256 } : { referencesSha256: undefined }),
     warnings: request.warnings.map((warning) => redactSecretsInText(warning)),
   };
 }
