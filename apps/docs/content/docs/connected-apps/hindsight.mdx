@@ -25,7 +25,7 @@ MausBot may also offer this once in a small card, **Give your bots long-term mem
 Each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something.
 
 - **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
-- **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank, but only in the bot's main conversation. See [Where memories are saved](#where-memories-are-saved).
+- **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank. In one-to-one chats, only the bot's main conversation is saved. See [Where memories are saved](#where-memories-are-saved).
 - **During a task**, the bot can also use Hindsight's own tools on its bank to save, look up and reflect on memories.
 
 This happens in your one-to-one chats with a bot. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
@@ -34,9 +34,11 @@ Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what d
 
 ## Where memories are saved
 
-Memories are looked up in every chat you have with a bot, but MausBot only saves to Hindsight from the bot's **main conversation**: the one you set with **Set as main thread** while it is open, else the bot's oldest open conversation. A bot's other one-to-one conversations still get what's already in its bank, and MausBot adds nothing from them. This follows the same split MausBot makes for a bot's own memory notes, which keep its other conversations apart from the main one.
+Memories are looked up in every chat you have with a bot, but MausBot only saves to Hindsight from the bot's **main conversation**: the one you set with **Set as main thread** while it is open, else the bot's oldest conversation. A bot's other one-to-one conversations still get what's already in its bank, and MausBot adds nothing from them. This follows the same split MausBot makes for a bot's own memory notes, which keep its other conversations apart from the main one.
 
 So something you say in a side conversation isn't kept in Hindsight, and the bot won't recall it in your other chats. To have it remembered, say it in the main conversation. The bot can also save to its bank itself with Hindsight's tools, in any conversation.
+
+Group rooms are separate. They are never treated as side conversations, and a bot's turns in a room are saved whether or not it is the main conversation, when **Learn from group chats** is on under Memory upkeep (one switch for every bot, off by default) and the bot is a member of the room.
 
 ## Cost
 
