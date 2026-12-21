@@ -1615,6 +1615,7 @@
   "approval.action.alwaysAllowSessionHint": "The provider stops asking about this action until the session ends",
   "approval.action.allowTurn": "Allow for this request",
   "approval.action.allowTurnHint": "Allow this tool until the current turn finishes; nothing is saved",
+  "server.approvals.cardTitle": "Approval needed",
   "server.approvals.turnAllowGrant": "the per-request tool permission",
   "approval.action.alwaysAllowCommand": "Always allow this command",
   "approval.action.alwaysAllowCommandHint": "Remember this exact command for this bot and provider in {cwd}, including other threads using that folder",

@@ -6,6 +6,7 @@ import type { AutoVerdict } from "./auto-approve.ts";
 import { activeApprovalPolicyFor, evaluateApprovalPolicy, type ApprovalPolicyResult } from "./approval-policy.ts";
 import type { DecisionRow, DecisionVia } from "./decision-log.ts";
 import type { RequestAuth } from "./request-auth.ts";
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 type RequestOpened = Extract<RuntimeEvent, { type: "request.opened" }>;
@@ -175,7 +176,7 @@ export function createApprovalPolicyGate(deps: ApprovalPolicyGateDeps) {
       };
     }
     const card = {
-      title: "Approval needed", subtitle: summary, options: ["Allow", "Deny"],
+      title: serverLine(conversationLanguage(threadId), "server.approvals.cardTitle"), subtitle: summary, options: ["Allow", "Deny"],
       requestId, requestType: "permission" as const, tool: input.tool,
     };
     const message = deps.store.appendMessage(threadId, {

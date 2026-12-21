@@ -5636,5 +5636,6 @@
   "hostedMcp.partner": "Partner",
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
   "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
+  "server.approvals.cardTitle": "Freigabe erforderlich",
   "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
 }
