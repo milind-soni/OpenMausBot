@@ -56,7 +56,7 @@
   "bubblav.notice": "Sign in with BubblaV and choose one chatbot. No API key needed. With Full access, a bot that can use BubblaV can read that chatbot’s conversations and leads and change or delete its knowledge and settings, so choose which bots get it under Bot access. Choose Read only on BubblaV’s consent page to block every change.",
   "higgsfield.description": "AI images and videos your bots make with Higgsfield models, on your own Higgsfield account.",
   "higgsfield.notice": "Sign in with your Higgsfield account. No API key needed. A bot that can use Higgsfield can start image and video generations that spend credits on your account, so choose which bots get it under Bot access.",
-  "hindsight.description": "Long-term memory your bots share across chats: they retain what matters and recall it later, on your own Hindsight account.",
+  "hindsight.description": "Long-term memory for your bots across chats: they retain what matters and recall it later, on your own Hindsight account.",
   "hindsight.notice": "Sign in with Hindsight. No API key needed. A bot that can use Hindsight can read and write your memory banks — retain and recall, reflect over them, and make or delete banks — so choose which bots get it under Bot access.",
   "poppy.description": "Viral posts in your niche from Instagram, TikTok, YouTube and LinkedIn, turned into scripts, captions and scheduled posts on your own Poppy account.",
   "poppy.notice": "Sign in with your Poppy account. No API key needed, but Poppy needs an active plan. A bot that can use Poppy can schedule and publish posts to your social accounts and change Facebook and Instagram ads that spend your budget, so choose which bots get it under Bot access.",
