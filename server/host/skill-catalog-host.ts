@@ -343,7 +343,7 @@ export function createSkillCatalogHost(deps: {
     }
     const gist = typeof body.gist === "string" && body.gist.trim()
       ? body.gist.trim().slice(0, 240)
-      : operation === "archive" ? `Archive ${name}` : operation === "rollback" ? `Roll back ${name}` : operation === "scope" ? `Change who can use ${name}` : operation === "sync" ? `Sync all files in ${name}` : before?.description ?? name;
+      : before?.description ?? name;
     const warnings = (proposed ?? before)?.warnings ?? [];
     const scope = scopeOf(proposed) ?? scopeOf(before);
     const requestId = randomUUID();
