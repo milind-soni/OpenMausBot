@@ -146,6 +146,7 @@ describe("transcribe route", () => {
       return new Response(JSON.stringify({ text: "hi" }), { status: 200 });
     }));
     const cfg = { tts: { key: "el-own" } } as AppConfig;
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", undefined);
     await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
     vi.stubEnv("OMB_HEAR_NO_VERBATIM", "0");
     await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
