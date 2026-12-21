@@ -102,7 +102,7 @@ async function refusal(response) {
   return new TalkServerError(body?.code === "moved" ? "moved" : "refused");
 }
 
-export function createTalkServer({ request, prefs, serverKey, checkDestination, starting = () => false }) {
+export function createTalkServer({ request, prefs, serverKey, checkDestination, submit, starting = () => false }) {
   let preparing = null;
   const down = () => new TalkServerError(starting() ? "starting" : "server-down");
 
@@ -143,7 +143,10 @@ export function createTalkServer({ request, prefs, serverKey, checkDestination, 
     if (signal.aborted) return aborted();
     signal.addEventListener("abort", aborted, { once: true });
 
-    const send = () => request(`/api/bots/${encodeURIComponent(chat.botId)}/messages`, {
+    const send = () => submit ? submit({ chat, text, sendId, signal: reading.signal }).then(
+      accepted => { if (!accepted) settle(resolve, "cancelled"); },
+      () => settle(reject, down()),
+    ) : request(`/api/bots/${encodeURIComponent(chat.botId)}/messages`, {
       method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ text, threadId: chat.threadId, sendId }),
     }).then(
       async response => {

@@ -53,7 +53,8 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
   // The window a sender belongs to comes from place-page.mjs, as main installs it.
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
-    dialog: { showErrorBox: (_title, message) => h.notices.push(message) },
+    roomSpeech: userData ? undefined : { parent: () => ({}), placeTurn: () => 1 },
+    dialog: { showMessageBox: (...args) => h.confirm(...args), showErrorBox: (_title, message) => h.notices.push(message) },
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
     localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
     speech: {
@@ -72,7 +73,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
     unregister: accelerator => { h.registered.delete(accelerator); },
   };
   const screen = { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) };
-  h.start = () => h.talk.start({ pointPlace: () => ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: record => h.onSave?.(record) }), remote: () => remote,
+  h.start = () => h.talk.start({ pointPlace: () => h.place ?? ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: record => h.onSave?.(record) }), remote: () => remote,
     away: failing("away", () => h.away), starting: () => h.starting,
     localRequest: route => { h.requests.push(["local", route]); return answer(route); }, dataDir: () => "/Users/a/.openmausbot" });
   h.handle = (channel, event, ...args) => h.handlers.get(channel)(event, ...args);
@@ -439,3 +440,61 @@ test("a late Quick asks task body cannot overwrite the chat saved after returnin
     assert.deepEqual(writes, ["new"]);
   } finally { h.talk.close(); }
 });
+
+for (const paired of [true, false]) for (const outcome of ["send", "cancel", "switch", ...(paired ? [] : ["sign out"])]) {
+  test((paired ? "paired" : "signed in") + " Quick asks waits for review after release: " + outcome, async () => {
+    const h = harness({ remote: paired });
+    const origin = paired ? "http://127.0.0.1:4567" : "https://team.example.invalid";
+    const cookie = { name: "omb_session_test", value: "fixture" };
+    const cookies = Object.assign(new EventEmitter(), { get: async () => [cookie] });
+    const selection = new AbortController();
+    const sent = [], prompts = [];
+    const judgment = Promise.withResolvers();
+    h.confirm = (_win, box) => { prompts.push(box); return judgment.promise; };
+    const speech = async (url, init) => {
+      assert.equal(url, origin + "/api/bots/ada/speech");
+      const payload = JSON.parse(init.body);
+      if (payload.text) {
+        sent.push(payload.text);
+        return Response.json({ unconfirmed: false }, { status: 202 });
+      }
+      return json({ ...(paired && { paired }), botId: "ada", threadId: "one", title: "Quick asks", name: "Ada", people: [], audience: "a".repeat(64) });
+    };
+    const page = Object.assign(new EventEmitter(), {
+      mainFrame: { url: origin + "/" }, getURL: () => origin + "/", isDestroyed: () => false,
+      session: { cookies, fetch: async (url, init) => {
+        if (!paired && url === origin + "/api/auth/session") return json({ kind: "session" });
+        if (!paired && url.endsWith("/speech")) return speech(url, init);
+        if (url === origin + "/api/bots?messages=0") return json({ bots: [{ id: "ada", defaultBot: {} }] });
+        if (url === origin + "/api/bots/ada/tasks") return json({ task: { threadId: "one" } });
+        if (url === origin + "/api/events?screens=off") return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode('data: {"kind":"hello"}\n\n')); },
+        }));
+        throw new Error("Unexpected route");
+      } },
+    });
+    h.place = { page, selection: selection.signal, active: paired ? null : { kind: "remote", id: "team", origin }, paired: paired ? {
+      origin, server: "Office", pointScope: "device", signal: new AbortController().signal,
+      fetch: speech,
+    } : undefined };
+    h.start();
+    try {
+      h.press();
+      const [[sink]] = h.started;
+      sink.transcript({ text: "Check my calendar" });
+      await settle();
+      assert.equal(prompts.length, 0);
+      sink.end({ code: 0 });
+      await settle();
+      assert.equal(prompts.length, 1);
+      assert.match(prompts[0].detail, /Check my calendar/);
+      assert.deepEqual(sent, []);
+      if (outcome === "switch") selection.abort();
+      if (outcome === "sign out") cookies.emit("changed", {}, cookie, "explicit", true);
+      judgment.resolve({ response: outcome === "cancel" ? 0 : 1 });
+      await settle();
+      assert.deepEqual(sent, outcome === "send" ? ["Check my calendar"] : []);
+      assert.deepEqual(h.requests, []);
+    } finally { h.talk.close(); }
+  });
+}

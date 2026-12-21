@@ -14360,6 +14360,11 @@
   "native.pointConsent.destination": "Servidor pareado: {server}\nBot: {room}\nConversa: {threadId}\nOutras pessoas que podem ver esta captura:",
   "native.pointConsent.signedInDestination": "Servidor: {server}\nBot: {room}\nConversa: {threadId}\nOutras pessoas que podem ver esta captura:",
   "native.pointConsent.allow": "Enviar uma vez",
+  "native.quickAsk.send": "Enviar",
+  "native.quickAsk.release": "Solte para revisar",
+  "native.quickAsk.review": "Revise antes de enviar",
+  "native.quickAsk.confirm": "Enviar estas palavras para esta conversa?",
+  "native.quickAsk.transcript": "Transcrição",
   "native.directSpeech.ask": "Permitir que este Mac escute e envie suas palavras para este bot durante a chamada?",
   "native.directSpeech.destination": "Servidor: {server}\nBot: {room}\nConversa: {threadId}\nQuem pode ler suas palavras:",
   "call.turns.repeatBusy": "O bot estava ocupado. Suas palavras não foram enviadas. Repita, por favor."

@@ -185,3 +185,44 @@ async function confirmDestination(dialog, parent, t, destination, signal, point)
   });
   return response === 1 && !signal.aborted;
 }
+
+export function createQuickAskConsent({ page, paired, signedIn, fetch, dialog, parent, t }) {
+  if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one Quick asks destination");
+  return async ({ chat: { botId, threadId }, text, sendId, signal }) => {
+    if (signal.aborted || !text.trim() || !threadId || !botId || !sendId || !(paired ?? signedIn).signal) return false;
+    const gate = createRoomSpeechConsent({
+      paired, signedIn, fetch,
+      async confirm(destination, active) {
+        if (active.aborted || !parent || parent.isDestroyed?.()) return false;
+        const { server, room, threadId, people } = destination;
+        const detail = [
+          t("native.directSpeech.destination", { server, room, threadId }),
+          ...people.map(name => "• " + name),
+          "", t("native.quickAsk.transcript"), text,
+        ].join("\n");
+        const { response } = await dialog.showMessageBox(parent, {
+          type: "question", message: t("native.quickAsk.confirm"), detail, signal: active,
+          buttons: [t("native.common.cancel"), t("native.quickAsk.send")], defaultId: 0, cancelId: 0,
+        });
+        return response === 1 && !active.aborted;
+      },
+    });
+    signal.addEventListener("abort", gate.stop, { once: true });
+    try {
+      const call = await gate.begin(page, botId, threadId, randomUUID());
+      if (!call?.current() || signal.aborted) return false;
+      const response = await fetch(call.endpoint, {
+        method: "POST", redirect: "error", signal: call.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId, callId: call.callId, audience: call.audience, text, sendId }),
+      });
+      if (response.status !== 202 || response.redirected || (await response.json()).unconfirmed !== false) {
+        throw new Error("Quick ask was not confirmed");
+      }
+      return call.current();
+    } finally {
+      signal.removeEventListener("abort", gate.stop);
+      gate.stop();
+    }
+  };
+}

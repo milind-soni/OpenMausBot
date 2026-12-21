@@ -14742,6 +14742,11 @@
   "native.pointConsent.destination": "Paired server: {server}\nBot: {room}\nConversation: {threadId}\nOther people who can see this capture:",
   "native.pointConsent.signedInDestination": "Server: {server}\nBot: {room}\nConversation: {threadId}\nOther people who can see this capture:",
   "native.pointConsent.allow": "Send once",
+  "native.quickAsk.send": "Send",
+  "native.quickAsk.release": "Let go to review",
+  "native.quickAsk.review": "Review before sending",
+  "native.quickAsk.confirm": "Send these words to this chat?",
+  "native.quickAsk.transcript": "Transcript",
   "native.directSpeech.ask": "Let this Mac listen and send your words to this bot for this call?",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nConversation: {threadId}\nEveryone who can read your words:",
   "call.turns.repeatBusy": "The bot was busy. Your words weren’t sent. Please repeat them."

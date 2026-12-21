@@ -4,7 +4,7 @@ import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 
 const validId = id => typeof id === "string" && /^[\w-]+$/.test(id);
 
-async function signedInSession({ page, origin, selected, signal }) {
+export async function signedInSession({ page, origin, selected, signal }) {
   if (!signal || signal.aborted || !selected() || !URL.canParse(origin) ||
       !origin.startsWith("https://") || new URL(origin).origin !== origin) return null;
   function appFrame() {

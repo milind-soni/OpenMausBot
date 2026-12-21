@@ -1,3 +1,4 @@
+import { remoteTalk, talkTarget } from "./remote-talk.mjs";
 import { createPointConsent } from "./room-speech-consent.mjs";
 import { installRoomSpeech } from "./room-speech-main.mjs";
 import { spawn } from "node:child_process";
@@ -127,14 +128,17 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
         }
       }
       try {
-        panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
-        let local;
+        let destination;
+        const read = () => talkTarget(pointPlace(), remote());
+        const panelText = key => t(destination?.frame && key === "native.talk.releaseToSend" ? "native.quickAsk.release"
+          : destination?.frame && key === "native.talk.sending" ? "native.quickAsk.review" : key);
+        panel = createTalkPanel({ t: panelText, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         const here = () => !remote() && !away() && !pointPlace().active && roomSpeech?.placeTurn?.() !== null;
         const localKey = () => (packaged ? dataDir() : devUrl) ?? "local";
         checkDestination = (force = false) => {
-          if (!local || (!force && here() && local.key === localKey())) return;
-          const previous = local;
-          local = null;
+          if (!destination || (!force && (destination.valid ? destination.valid() : here() && destination.key === localKey()))) return;
+          const previous = destination;
+          destination = null;
           previous.abort.abort();
           session.dismiss();
         };
@@ -161,28 +165,39 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
           // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
           speech: voice ?? speech,
           server: {
-            prepare: () => local.server.prepare(),
-            ask: options => local.server.ask(options),
+            prepare: () => destination.server.prepare(),
+            ask: options => destination.server.ask(options),
           },
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),
           release: () => shortcut.releaseModifiers(),
-          openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
+          openChat: chat => {
+            if (!chat || !destination) return reveal();
+            const link = `openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`;
+            if (!destination.frame) return openLink(link);
+            if (destination.valid()) destination.frame.send("chat:open", link);
+            reveal();
+          },
         });
-        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => {
+        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && ((!remote() && !away()) || Boolean(read())), onPress: logged("press", () => {
           checkDestination();
-          if (!here()) return unavailable?.();
+          if (session.busy()) return;
+          if (here()) destination ??= localServer();
+          else {
+            const target = read();
+            if (!target || !roomSpeech) return unavailable?.();
+            destination ??= remoteTalk({ target, read, prefs, parent: roomSpeech.parent(), dialog, t, changed: () => checkDestination() });
+          }
           point?.cancel();
-          local ??= localServer();
-          session.press();
+          if (destination) session.press();
         }) });
       } catch (error) {
         session = null;
         log(`talk shortcut unavailable: ${error?.message ?? error}`);
       }
     },
-    placeChanged: logged("place change", () => { checkDestination(); void point?.sync(); }),
-    navigating: logged("navigation", () => point?.navigating()),
+    placeChanged: logged("place change", () => { checkDestination(); shortcut?.refresh(); void point?.sync(); }),
+    navigating: logged("navigation", () => { checkDestination(); point?.navigating(); }),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
     homeChanged: logged("home change", () => { checkDestination(); shortcut?.refresh(); point?.refresh(); }),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */

@@ -5648,6 +5648,11 @@
   "native.pointConsent.destination": "Gekoppelter Server: {server}\nBot: {room}\nChat: {threadId}\nWeitere Personen, die diese Aufnahme sehen können:",
   "native.pointConsent.signedInDestination": "Server: {server}\nBot: {room}\nChat: {threadId}\nWeitere Personen, die diese Aufnahme sehen können:",
   "native.pointConsent.allow": "Einmal senden",
+  "native.quickAsk.send": "Senden",
+  "native.quickAsk.release": "Zum Prüfen loslassen",
+  "native.quickAsk.review": "Vor dem Senden prüfen",
+  "native.quickAsk.confirm": "Diese Worte an diesen Chat senden?",
+  "native.quickAsk.transcript": "Transkript",
   "native.directSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Bot senden?",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
   "call.turns.repeatBusy": "Der Bot war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie."
