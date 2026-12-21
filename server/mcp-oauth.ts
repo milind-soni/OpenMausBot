@@ -5,14 +5,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
-import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleReadGrant, googleReadScopeViolation, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
 import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument } from "./mcp-client-metadata.ts";
 import { publicMcpUrl } from "./mcp-public-url.ts";
 export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
+import { postForm, revokeTokens, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -302,12 +302,22 @@ export class McpOAuthManager {
     return this.store.get(...this.keyOf(name, url));
   }
 
+  setGoogleReadOnly(readOnly: boolean): void {
+    const url = this.google.accountUrl;
+    const held = this.store.get(GOOGLE_ACCOUNT_KEY, url);
+    if (!!held?.googleReadOnly === readOnly) return;
+    if (held?.tokens) throw new McpSignInError("Disconnect Google before changing access.", 409);
+    this.cancelKey(GOOGLE_ACCOUNT_KEY);
+    this.store.put(GOOGLE_ACCOUNT_KEY, { url, state: "needs-sign-in", ...(readOnly ? { googleReadOnly: true } : {}) });
+  }
+
   /** A sign-in moved here from the person's own computer, for the entry at this address. A sign-in this server already
    * has is kept, unless `replaces` says it is the one that computer moved here before (it refreshed there since). The
    * app's secret, when it has one, came with the entry itself. */
   adopt(name: string, url: string, record: McpOAuthRecord, replaces?: (current: McpOAuthRecord) => boolean): "adopted" | "kept" {
     [name, url] = this.keyOf(name, url);
     const current = this.store.get(name, url);
+    if (name === GOOGLE_ACCOUNT_KEY && current?.googleReadOnly && !record.googleReadOnly) return "kept";
     if (current && this.authState(name, url) === "signed-in" && !replaces?.(current)) return "kept";
     this.cancelKey(name);
     this.store.put(name, { ...record, url, state: record.tokens ? "signed-in" : "needs-sign-in" });
@@ -437,12 +447,11 @@ export class McpOAuthManager {
     this.cancelKey(name);
     const record = this.store.get(name, url) ?? held;
     this.store.delete(name);
-    const token = record?.tokens?.refresh ?? record?.tokens?.access;
-    if (!record?.revocationEndpoint || !token) return true;
+    if (name === GOOGLE_ACCOUNT_KEY && record?.googleReadOnly) this.setGoogleReadOnly(true);
+    if (!record) return true;
     // Google's revocation takes the token alone; MausBot's own app has no secret here to prove anyway.
-    const answer = await postForm(record.revocationEndpoint, { token }, isRelayRecord(this.google, name, record) ? undefined : this.recordClient(name, record) ?? undefined).catch(() => null);
-    // A token the server no longer knows has nothing left to end (RFC 7009 section 2.2).
-    return answer !== null && (answer.status < 300 || answer.body.error === "invalid_token");
+    return await revokeTokens(record.revocationEndpoint, record.tokens,
+      isRelayRecord(this.google, name, record) ? undefined : this.recordClient(name, record) ?? undefined);
   }
 
   /** Whether Google refuses every call made with the Google sign-in: kept until a call works or a new sign-in. */
@@ -461,17 +470,27 @@ export class McpOAuthManager {
     for (const key of keys) {
       this.cancelKey(key);
       this.flows.delete(key);
+      const keepReads = moved && key === GOOGLE_ACCOUNT_KEY && this.store.get(key, this.google.accountUrl)?.googleReadOnly;
       this.store.delete(key);
+      if (keepReads) this.setGoogleReadOnly(true);
     }
   }
 
   accessToken(name: string, url: string): Promise<string | null> {
+    const service = googleServiceOf(this.google, name, url);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return Promise.resolve(null);
+    if (record.googleReadOnly && (!service || !googleServiceGranted(this.google, service, record))) return Promise.resolve(null);
     const { tokens } = record;
     if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) return Promise.resolve(tokens.access);
-    return this.renew(name, record, false).then((renewed) => renewed.token);
+    return this.renew(name, record, false).then((renewed) => {
+      if (!record.googleReadOnly || !renewed.token) return renewed.token;
+      // Google can narrow scopes on refresh; recheck the stored answer before returning its token.
+      const current = this.store.get(name, url);
+      return current?.state === "signed-in" && current.googleReadOnly && service
+        && googleServiceGranted(this.google, service, current) ? renewed.token : null;
+    });
   }
 
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */
@@ -612,7 +631,7 @@ export class McpOAuthManager {
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
     const held = name === GOOGLE_ACCOUNT_KEY ? this.store.get(name, url) : undefined;
     if (name === GOOGLE_ACCOUNT_KEY) await this.google.builtIn.fresh();
-    const google = name === GOOGLE_ACCOUNT_KEY ? googleRequest(this.google, this.clients, held && { clientId: held.clientId, account: held.account, ...held.tokens }) : null;
+    const google = name === GOOGLE_ACCOUNT_KEY ? googleRequest(this.google, this.clients, held && { clientId: held.clientId, account: held.account, googleReadOnly: held.googleReadOnly, ...held.tokens }) : null;
     if (google && "error" in google) {
       throw google.error === "nothing-on"
         ? new McpSignInError("Turn on a Google service first.", 409)
@@ -889,8 +908,9 @@ export class McpOAuthManager {
         ...resourceField(flow.meta.issuer, flow.meta.resource, flow.name),
       }, flow.client);
       // A Google sign-in that adds services keeps what this app held for the same account (mcp-oauth-google.ts).
-      const google = flow.name === GOOGLE_ACCOUNT_KEY ? googleAnswer(answer.body, this.store.get(flow.name, flow.url), flow.client.id) : undefined;
-      const kept = google?.kept;
+      const held = flow.name === GOOGLE_ACCOUNT_KEY ? this.store.get(flow.name, flow.url) : undefined;
+      const google = flow.name === GOOGLE_ACCOUNT_KEY ? googleAnswer(answer.body, held, flow.client.id) : undefined;
+      const kept = held?.googleReadOnly ? undefined : google?.kept;
       const issued = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, kept) : null;
       const tokens = issued && flow.name === GOOGLE_ACCOUNT_KEY ? { ...issued, scope: googleGranted(answer.body.scope, kept?.scope, flow.scopes ?? []) } : issued;
       if (!tokens) return flow.name === GOOGLE_ACCOUNT_KEY && isRelayEndpoint(this.google, flow.meta.tokenEndpoint) ? USER_ERROR[relayRefusal(answer.status, answer.body.error, "token")] : "The server did not accept this sign-in. Start again.";
@@ -898,12 +918,21 @@ export class McpOAuthManager {
       // one was adding to: Google would end that grant as well.
       if (!this.isOwnerLive(flow.owner)) this.finish(flow, "cancelled", "Your session ended. Start again.");
       if (this.flows.get(flow.name) !== flow || flow.status.phase !== "waiting") {
-        if (flow.meta.revocationEndpoint && !kept) {
-          void postForm(flow.meta.revocationEndpoint, { token: tokens.refresh ?? tokens.access }, flow.client).catch(() => undefined);
+        if (flow.meta.revocationEndpoint && !google?.kept) {
+          void revokeTokens(flow.meta.revocationEndpoint, tokens, flow.client);
         }
         return DISCARDED;
       }
+      if (held?.googleReadOnly) {
+        const violation = googleReadScopeViolation(answer.body.scope, flow.scopes ?? []);
+        if (!googleReadGrant(answer.body.scope) || violation) {
+          this.markNeedsSignIn(flow.name, flow.url);
+          if (violation) void revokeTokens(flow.meta.revocationEndpoint, tokens, flow.client);
+          return "Google did not confirm read-only access. Remove this app’s access in your Google Account, then reconnect.";
+        }
+      }
       this.store.put(flow.name, {
+        ...(held?.googleReadOnly ? { googleReadOnly: true } : {}),
         url: flow.url,
         state: "signed-in",
         issuer: flow.meta.issuer,

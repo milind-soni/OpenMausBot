@@ -57,7 +57,7 @@ function serve() {
       const app = body.app === null ? { source: "built-in" as const } : body.app ? { source: "own" as const, clientId: body.app.clientId } : status!.app;
       // A new app ends the sign-in, as the server does.
       const signedIn = body.app !== undefined ? [] : status!.services.filter((service) => service.signedIn).map((service) => service.id);
-      status = statusOf(body.services, signedIn, app);
+      status = { ...statusOf(body.services, signedIn, app), readOnly: body.readOnly };
       return status;
     }
     if (path === "/api/mcp/google" && method === "DELETE") {
@@ -68,7 +68,7 @@ function serve() {
       return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl, expiresAt: "2026-12-12T12:00:00Z" } };
     }
     if (/^\/api\/mcp\/servers\/google-\w+\/sign-in\/flow-1$/.test(path) && method === "GET") {
-      status = { ...statusOf(status!.services.filter((s) => s.on).map((s) => s.id), status!.services.filter((s) => s.on && !withheld.includes(s.id)).map((s) => s.id), status!.app), email: "ada@example.com" };
+      status = { ...statusOf(status!.services.filter((s) => s.on).map((s) => s.id), status!.services.filter((s) => s.on && !withheld.includes(s.id)).map((s) => s.id), status!.app), readOnly: status!.readOnly, hasGrant: true, email: "ada@example.com" };
       return { auth: { phase: "succeeded", flowId: "flow-1", authorizationUrl: null } };
     }
     if (path === "/api/mcp/google/check") return check;
@@ -123,6 +123,21 @@ describe("the Google card", () => {
     expect(host.querySelector("[data-google-own-app]")).toBeNull();
     expect(button("Use your own Google app")).toBeTruthy();
     expect(onConnection).toHaveBeenLastCalledWith(false);
+  });
+
+  it("chooses read-only access once for all services and locks it even on a partial grant", async () => {
+    withheld = ["calendar"];
+    await mount({ ...statusOf(["gmail", "calendar"], [], { source: "own", clientId: "own" }), readOnly: false, builtInOffers: ["calendar"] });
+    const choice = () => button("Read only for all Google services")!;
+    expect(button("Use MausBot’s Google app")).toBeTruthy();
+    await act(async () => choice().click());
+    expect(button("Use MausBot’s Google app")).toBeUndefined();
+    await act(async () => button("Reconnect")!.click());
+    await finishSignIn();
+    expect(calls).toContainEqual(["PUT", "/api/mcp/google", { services: ["gmail", "calendar"], readOnly: true }]);
+    expect(choice().getAttribute("aria-checked")).toBe("true");
+    expect(choice().disabled).toBe(true);
+    expect(text()).toContain("Disconnect Google to change access.");
   });
 
   it("asks for the person's own Google app while OpenMausBot's is empty, with the steps and the redirect address", async () => {

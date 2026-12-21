@@ -18,6 +18,11 @@ export interface GoogleService {
 }
 
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
+/** Only read scopes from the service catalog. Calendar availability and the Contacts profile use different names. */
+export function googleReadScopes(service: GoogleService): string[] {
+  return service.scopes.filter((value) => value.endsWith(".readonly") || value === scope("calendar.events.freebusy") || value === scope("userinfo.profile"));
+}
+
 const DRIVE_FILES = [scope("drive.readonly"), scope("drive.file")];
 
 export const GOOGLE_SERVICES: readonly GoogleService[] = [
@@ -72,6 +77,10 @@ export interface GoogleConnectionStatus {
   account: "signed-in" | "needs-sign-in" | "none";
   /** Which Google app signs in: the person's own (its client ID shown), OpenMausBot's own, or none set up yet. */
   app: { source: "own"; clientId: string } | { source: "built-in" } | { source: "none" };
+  /** One choice for every service on the person's own app. Absent on servers without this option. */
+  readOnly?: boolean;
+  /** Even a partial grant must be disconnected before changing the choice. */
+  hasGrant?: true;
   /** The return address to register on a Google app of the "Web application" type. */
   redirectUri: string;
   services: Array<{

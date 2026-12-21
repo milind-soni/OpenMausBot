@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_NOT_ON_TEAM, GOOGLE_SERVICES } from "../shared/google-mcp.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_NOT_ON_TEAM, GOOGLE_SERVICES, googleReadScopes } from "../shared/google-mcp.ts";
 import { releaseConnection, signInDigest } from "./cloud-connections.ts";
 import { createGoogleConnection, type GoogleAppInput } from "./google-connection.ts";
 import { createMcpConfig } from "./host/mcp-config.ts";
@@ -22,6 +22,7 @@ import { withFreeSignInPort } from "./testing/ports.ts";
 
 const OWN = { clientId: "own-app.apps.googleusercontent.com", clientSecret: "GOCSPX-own-secret" };
 const BUILT_IN = { clientId: "builtin.apps.googleusercontent.com", clientSecret: "GOCSPX-builtin" };
+const READ_ONLY_REAUTH = "Google did not confirm read-only access. Remove this app’s access in your Google Account, then reconnect.";
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
 /** MausBot's own app as a relay describes it, for checks that need no relay running. */
 const RELAY_APP: BuiltInGoogleApp = {
@@ -99,13 +100,20 @@ async function approve(url: string): Promise<void> {
 }
 
 /** Turn services on through the card, then sign in on the first that needs it and approve in the "browser". */
-async function connect(ids: string[], app: GoogleAppInput | null = OWN) {
-  const chosen = await connection.choose(ids, app);
+async function connect(ids: string[], app: GoogleAppInput | null = OWN, readOnly?: boolean) {
+  const chosen = await connection.choose(ids, app, readOnly);
   if (!chosen.ok) throw new Error(chosen.error);
   const first = chosen.status.services.find((each) => each.on && !each.signedIn)!;
   const started = await manager.start(first.name, service(first.id).url);
   await approve(started.authorizationUrl!);
   return settled(first.name, started);
+}
+
+async function reconnect(id: string) {
+  const current = service(id);
+  const started = await manager.start(current.name, current.url);
+  await approve(started.authorizationUrl!);
+  return settled(current.name, started);
 }
 
 beforeEach(() => {
@@ -236,6 +244,321 @@ describe("one Google sign-in for the services that are on", () => {
     const done = await manager.completeCallback("google-calendar", started.flowId, location, "session-1");
     expect(done.phase).toBe("succeeded");
     expect(manager.authState("google-calendar", service("calendar").url)).toBe("signed-in");
+  });
+});
+
+describe("read-only access with a Google app of your own", () => {
+  it("asks only for the chosen reads, never joining older grants when adding a service", async () => {
+    await setup();
+    expect((await connect(["gmail"], OWN, true)).phase).toBe("succeeded");
+    expect(google.authorizations[0]!.get("scope")!.split(" ")).toEqual([scope("gmail.readonly"), "openid", "email"]);
+    const gmail = service("gmail");
+    const first = manager.signInRecord(gmail.name, gmail.url)!.tokens!;
+    const token = await manager.accessToken(gmail.name, gmail.url);
+    const call = (name: string) => fetch(gmail.url, { method: "POST", headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name } }) });
+    expect((await call("get_thread")).status).toBe(200);
+    expect((await call("create_draft")).status).toBe(403);
+    await connect(google.services.map((s) => s.id));
+    const asked = google.authorizations[1]!;
+    expect(asked.has("include_granted_scopes")).toBe(false);
+    expect(asked.get("prompt")).toBe("consent");
+    const reads = ["gmail.readonly", "calendar.calendarlist.readonly", "calendar.events.freebusy", "calendar.events.readonly",
+      "drive.readonly", "documents.readonly", "spreadsheets.readonly", "presentations.readonly", "tasks.readonly",
+      "chat.spaces.readonly", "chat.memberships.readonly", "chat.messages.readonly", "directory.readonly", "userinfo.profile", "contacts.readonly"];
+    expect(asked.get("scope")!.split(" ").sort()).toEqual([...reads.map(scope), "openid", "email"].sort());
+    expect(connection.status()).toMatchObject({ readOnly: true, hasGrant: true, account: "signed-in" });
+    expect(manager.signInRecord(gmail.name, gmail.url)!.tokens!.refresh).not.toBe(first.refresh);
+    const restarted = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn });
+    try { expect(restarted.authState(gmail.name, gmail.url)).toBe("signed-in"); } finally { restarted.dispose(); }
+  });
+
+  it("requires Disconnect in either direction and keeps the read-only choice across sign-out", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, builtIn: BUILT_IN });
+    expect(await connection.choose(["calendar"], null, true)).toMatchObject({ ok: false, status: 400 });
+    await connect(["gmail"]);
+    expect(await connection.choose(["gmail"], OWN, true)).toMatchObject({ ok: false, status: 409 });
+    await connection.disconnect();
+    await connect(["gmail"], OWN, true);
+    expect(await connection.choose(["gmail"], OWN, false)).toMatchObject({ ok: false, status: 409 });
+    expect((await connection.disconnect()).readOnly).toBe(true);
+    await connect(["gmail"], OWN, false);
+    expect(google.authorizations.at(-1)!.get("scope")).toContain(scope("gmail.modify"));
+  });
+
+  it("cancels a pending full consent, and a moved sign-in leaves the read-only choice here", async () => {
+    await setup();
+    const gmail = service("gmail");
+    await connection.choose(["gmail"], OWN);
+    const pending = await manager.start(gmail.name, gmail.url);
+    await connection.choose(["gmail"], OWN, true);
+    expect(manager.status(gmail.name, pending.flowId)?.phase).toBe("cancelled");
+    await connect(["gmail"]);
+    expect(google.authorizations[0]!.get("scope")).not.toContain(scope("gmail.modify"));
+    manager.forget(gmail.name, true);
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeNull();
+    const next = await manager.start(gmail.name, gmail.url);
+    expect(new URL(next.authorizationUrl!).searchParams.get("scope")).not.toContain(scope("gmail.modify"));
+  });
+
+  it("keeps the earlier grant when consent for an added service is cancelled during exchange", async () => {
+    await setup();
+    await connect(["gmail"], OWN, true);
+    await connection.choose(["gmail", "tasks"], undefined);
+    const tasks = service("tasks");
+    const next = await manager.start(tasks.name, tasks.url);
+    google.options.answerScopes = (scope) => {
+      manager.cancelFlow(tasks.name, "loopback", next.flowId);
+      return scope;
+    };
+    await approve(next.authorizationUrl!);
+    expect(manager.status(tasks.name, next.flowId)?.phase).toBe("cancelled");
+    expect(google.counts.revoke).toBe(0);
+    expect(manager.authState("google-gmail", service("gmail").url)).toBe("signed-in");
+  });
+
+  it("keeps an earlier entry read-only when a later service cannot be saved", async () => {
+    await setup();
+    const blocked = () => ({ status: 403, error: "blocked" });
+    const partial = createGoogleConnection({ servers: () => cfg.mcpServers, mcpOAuth: manager, google: signIn,
+      config: { add: (name, server) => {
+        if (name !== "google-gmail") return blocked();
+        cfg.mcpServers[name] = server;
+        return { status: 201, body: {} };
+      }, replace: blocked, test: async () => blocked() } });
+    expect(await partial.choose(["gmail", "calendar"], OWN, true)).toMatchObject({ ok: false, status: 403 });
+    const gmail = service("gmail");
+    const next = await manager.start(gmail.name, gmail.url);
+    expect(new URL(next.authorizationUrl!).searchParams.get("scope")).not.toContain(scope("gmail.modify"));
+  });
+
+  it("never serves a partial grant to a service missing one of its reads", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, withhold: [scope("calendar.events.readonly")] });
+    await connect(["calendar", "gmail"], OWN, true);
+    expect(manager.authState("google-gmail", service("gmail").url)).toBe("signed-in");
+    expect(manager.authState("google-calendar", service("calendar").url)).toBe("needs-sign-in");
+    expect(await manager.accessToken("google-calendar", service("calendar").url)).toBeNull();
+  });
+
+  it.each([undefined, scope("gmail.modify"), scope("drive.readonly"), "unknown"])("rejects missing or extra scopes (%s) on sign-in and refresh", async (extra) => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, expiresIn: 60 });
+    const altered = (held: string) => extra ? `${held} ${extra}` : undefined;
+    google.options.answerScopes = altered;
+    expect((await connect(["gmail"], OWN, true)).phase).toBe("failed");
+    const gmail = service("gmail");
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+    delete google.options.answerScopes;
+    await connect(["gmail"]);
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeTruthy();
+    google.options.answerScopes = altered;
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeNull();
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ state: "needs-sign-in", googleReadOnly: true });
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it("accepts a narrower valid refresh subset and downgrades only the service that lost a read", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, expiresIn: 60 });
+    await connect(["gmail", "calendar"], OWN, true);
+    const gmail = service("gmail");
+    const calendar = service("calendar");
+    const before = manager.signInRecord(gmail.name, gmail.url)!.tokens!.scope!;
+    const removed = scope("calendar.events.readonly");
+    const expected = before.split(" ").filter((each) => each !== removed).join(" ");
+    google.options.answerScopes = (held) => held.split(" ").filter((each) => each !== removed).join(" ");
+
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeTruthy();
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({
+      state: "signed-in", googleReadOnly: true, tokens: { scope: expected },
+    });
+    expect(manager.authState(gmail.name, gmail.url)).toBe("signed-in");
+    expect(manager.authState(calendar.name, calendar.url)).toBe("needs-sign-in");
+    expect(await manager.accessToken(calendar.name, calendar.url)).toBeNull();
+    expect(google.counts.refresh).toBe(1);
+    expect(google.counts.revoke).toBe(0);
+  });
+
+  it("rechecks a narrowed grant for the refreshing and joining services", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, expiresIn: 60 });
+    await connect(["gmail", "calendar"], OWN, true);
+    const gmail = service("gmail");
+    const calendar = service("calendar");
+    const removed = scope("calendar.events.readonly");
+    google.options.answerScopes = (held) => held.split(" ").filter((each) => each !== removed).join(" ");
+
+    const calendarToken = manager.accessToken(calendar.name, calendar.url);
+    const gmailToken = manager.accessToken(gmail.name, gmail.url);
+
+    expect(await calendarToken).toBeNull();
+    expect(await gmailToken).toBeTruthy();
+    expect(manager.authState(gmail.name, gmail.url)).toBe("signed-in");
+    expect(manager.authState(calendar.name, calendar.url)).toBe("needs-sign-in");
+    expect(google.counts.refresh).toBe(1);
+    expect(google.counts.revoke).toBe(0);
+  });
+
+  it.each([
+    ["write", scope("gmail.modify")],
+    ["wider-read", scope("drive.readonly")],
+    ["unknown", "unknown"],
+  ])("drops the earlier grant and revokes an explicit %s scope answer at sign-in", async (_kind, extra) => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret } });
+    await connect(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeTruthy();
+    google.options.answerScopes = (held) => `${held} ${extra}`;
+
+    const done = await reconnect("gmail");
+    expect(done.phase).toBe("failed");
+    expect(done.message).toBe(READ_ONLY_REAUTH);
+    await vi.waitFor(() => expect(google.counts.revoke).toBe(1));
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ state: "needs-sign-in", googleReadOnly: true });
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it.each([
+    ["write", scope("gmail.modify")],
+    ["wider-read", scope("drive.readonly")],
+    ["unknown", "unknown"],
+  ])("revokes an explicit %s scope answer at refresh", async (_kind, extra) => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, expiresIn: 60 });
+    await connect(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    google.options.answerScopes = (held) => `${held} ${extra}`;
+
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeNull();
+    await vi.waitFor(() => expect(google.counts.revoke).toBe(1));
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ state: "needs-sign-in", googleReadOnly: true });
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it("keeps local tokens dropped and the manual-removal error when revocation fails", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, revokeFails: true });
+    await connect(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    google.options.answerScopes = (held) => `${held} ${scope("gmail.modify")}`;
+
+    const done = await reconnect("gmail");
+    expect(done.phase).toBe("failed");
+    expect(done.message).toBe(READ_ONLY_REAUTH);
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+    await vi.waitFor(() => expect(google.counts.revoke).toBe(1));
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ state: "needs-sign-in", googleReadOnly: true });
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it.each([
+    ["absent", undefined],
+    ["empty", ""],
+    ["identity-only", "openid email https://www.googleapis.com/auth/userinfo.email"],
+  ])("rejects an %s read-only answer without revocation at refresh or sign-in", async (_kind, answer) => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, expiresIn: 60 });
+    await connect(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    google.options.answerScopes = () => answer;
+
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeNull();
+    expect(google.counts.revoke).toBe(0);
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ state: "needs-sign-in", googleReadOnly: true });
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+
+    const done = await reconnect("gmail");
+    expect(done.phase).toBe("failed");
+    expect(done.message).toBe(READ_ONLY_REAUTH);
+    expect(google.counts.revoke).toBe(0);
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it("revokes discarded tokens once when a cancelled consent has no earlier grant", async () => {
+    await setup();
+    await connection.choose(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    const next = await manager.start(gmail.name, gmail.url);
+    google.options.answerScopes = (scope) => {
+      manager.cancelFlow(gmail.name, "loopback", next.flowId);
+      return scope;
+    };
+
+    await approve(next.authorizationUrl!);
+    expect(manager.status(gmail.name, next.flowId)?.phase).toBe("cancelled");
+    await vi.waitFor(() => expect(google.counts.revoke).toBe(1));
+    expect(manager.signInRecord(gmail.name, gmail.url)?.tokens).toBeUndefined();
+  });
+
+  it("clears stale metadata when the access mode changes without tokens", async () => {
+    await setup();
+    await connect(["gmail"], OWN, true);
+    const gmail = service("gmail");
+    manager.markNeedsSignIn(gmail.name, gmail.url);
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ clientId: OWN.clientId, account: "ada@example.com" });
+
+    manager.setGoogleReadOnly(false);
+    expect(manager.signInRecord(gmail.name, gmail.url)).toEqual({ url: signIn.accountUrl, state: "needs-sign-in" });
+    manager.setGoogleReadOnly(true);
+    expect(manager.signInRecord(gmail.name, gmail.url)).toEqual({ url: signIn.accountUrl, state: "needs-sign-in", googleReadOnly: true });
+  });
+
+  it("keeps a flagged current record when an unflagged record is adopted", async () => {
+    await setup();
+    const gmail = service("gmail");
+    const current = {
+      url: signIn.accountUrl, state: "signed-in" as const, clientId: OWN.clientId,
+      tokens: { access: "current", scope: scope("gmail.readonly") }, googleReadOnly: true as const,
+    };
+    expect(manager.adopt(gmail.name, gmail.url, current)).toBe("adopted");
+    const incoming = {
+      url: signIn.accountUrl, state: "signed-in" as const, clientId: OWN.clientId,
+      tokens: { access: "incoming", scope: gmail.scopes.join(" ") },
+    };
+
+    expect(manager.adopt(gmail.name, gmail.url, incoming)).toBe("kept");
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ googleReadOnly: true, tokens: { access: "current" } });
+  });
+
+  it("uses the digest rule when a flagged record replaces a standard current record", async () => {
+    await setup();
+    const gmail = service("gmail");
+    const current = {
+      url: signIn.accountUrl, state: "signed-in" as const, clientId: OWN.clientId, tokenEndpoint: `${google.origin}/token`,
+      tokens: { access: "current", scope: gmail.scopes.join(" ") },
+    };
+    expect(manager.adopt(gmail.name, gmail.url, current)).toBe("adopted");
+    const changed = { ...current, tokens: { access: "changed", scope: current.tokens.scope }, googleReadOnly: true as const };
+    expect(manager.adopt(gmail.name, gmail.url, changed,
+      (held) => signInDigest(held.tokens) === signInDigest(changed.tokens))).toBe("kept");
+    const matching = { ...current, googleReadOnly: true as const };
+
+    expect(manager.adopt(gmail.name, gmail.url, matching,
+      (held) => signInDigest(held.tokens) === signInDigest(matching.tokens))).toBe("adopted");
+    expect(manager.signInRecord(gmail.name, gmail.url)).toMatchObject({ googleReadOnly: true, tokens: { access: "current" } });
+  });
+
+  it("serves no token for a flagged record with a write scope", async () => {
+    await setup();
+    const gmail = service("gmail");
+    const record = {
+      url: signIn.accountUrl, state: "signed-in" as const, clientId: OWN.clientId, tokenEndpoint: `${google.origin}/token`,
+      tokens: { access: "write", refresh: "write-refresh", scope: `${scope("gmail.readonly")} ${scope("gmail.modify")}` },
+      googleReadOnly: true as const,
+    };
+    expect(manager.adopt(gmail.name, gmail.url, record)).toBe("adopted");
+
+    expect(manager.authState(gmail.name, gmail.url)).toBe("needs-sign-in");
+    expect(await manager.accessToken(gmail.name, gmail.url)).toBeNull();
+    expect(google.counts.refresh).toBe(0);
+  });
+
+  it("pins the complete read catalog for all nine services", () => {
+    expect(Object.fromEntries(GOOGLE_SERVICES.map((each) => [each.id, googleReadScopes(each)]))).toEqual({
+      gmail: [scope("gmail.readonly")],
+      calendar: [scope("calendar.calendarlist.readonly"), scope("calendar.events.freebusy"), scope("calendar.events.readonly")],
+      drive: [scope("drive.readonly")],
+      docs: [scope("drive.readonly"), scope("documents.readonly")],
+      sheets: [scope("drive.readonly"), scope("spreadsheets.readonly")],
+      slides: [scope("drive.readonly"), scope("presentations.readonly")],
+      tasks: [scope("tasks.readonly")],
+      chat: [scope("chat.spaces.readonly"), scope("chat.memberships.readonly"), scope("chat.messages.readonly")],
+      contacts: [scope("directory.readonly"), scope("userinfo.profile"), scope("contacts.readonly")],
+    });
   });
 });
 

@@ -83,6 +83,23 @@ export async function postForm(
   return { status: response.status, body, retryAfter: response.headers.get("retry-after"), ...(tooLarge ? { tooLarge } : {}), ...(unreadable ? { unreadable } : {}) };
 }
 
+/** Revoke the refresh token when one exists, else the access token. An unknown token is already revoked (RFC 7009 §2.2). */
+export async function revokeTokens(
+  endpoint: string | undefined,
+  tokens: McpOAuthTokens | null | undefined,
+  client: ClientAuth | undefined,
+  post: typeof postForm = postForm,
+): Promise<boolean> {
+  const token = tokens?.refresh ?? tokens?.access;
+  if (!endpoint || !token) return true;
+  try {
+    const answer = await post(endpoint, { token }, client);
+    return (answer.status >= 200 && answer.status < 300) || answer.body.error === "invalid_token";
+  } catch {
+    return false;
+  }
+}
+
 /** Failures before the connection opened: the request never left, so nothing was presented. */
 const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"]);
 export function neverSent(error: unknown): boolean {

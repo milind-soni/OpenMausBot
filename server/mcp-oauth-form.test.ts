@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { neverSent, postForm, tokensFrom } from "./mcp-oauth-form.ts";
+import { neverSent, postForm, revokeTokens, tokensFrom } from "./mcp-oauth-form.ts";
 
 const MAX_BODY = 256 * 1024;
 
@@ -122,6 +122,40 @@ describe("postForm", () => {
       body: { access_token: "bom-tok" },
       retryAfter: null,
     });
+  });
+});
+
+describe("revokeTokens", () => {
+  const endpoint = "https://auth.example/revoke";
+  const client = { id: "client", method: "none" as const };
+  const reply = (status: number, body: Record<string, unknown> = {}) => ({ status, body, retryAfter: null });
+
+  it("chooses the refresh token before the access token and accepts a 2xx answer", async () => {
+    const post = vi.fn<typeof postForm>(async () => reply(200));
+    await expect(revokeTokens(endpoint, { access: "access", refresh: "refresh" }, client, post)).resolves.toBe(true);
+    expect(post).toHaveBeenCalledWith(endpoint, { token: "refresh" }, client);
+  });
+
+  it("returns true without a POST when the endpoint or token is absent", async () => {
+    const post = vi.fn<typeof postForm>();
+    await expect(revokeTokens(undefined, { access: "access" }, client, post)).resolves.toBe(true);
+    await expect(revokeTokens(endpoint, undefined, client, post)).resolves.toBe(true);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("returns false when the POST throws", async () => {
+    const post = vi.fn<typeof postForm>(() => { throw new Error("down"); });
+    await expect(revokeTokens(endpoint, { access: "access" }, client, post)).resolves.toBe(false);
+  });
+
+  it("returns false on an HTTP failure", async () => {
+    const post = vi.fn<typeof postForm>(async () => reply(503, { error: "backend_error" }));
+    await expect(revokeTokens(endpoint, { access: "access" }, client, post)).resolves.toBe(false);
+  });
+
+  it("accepts invalid_token as already revoked", async () => {
+    const post = vi.fn<typeof postForm>(async () => reply(400, { error: "invalid_token" }));
+    await expect(revokeTokens(endpoint, { access: "access" }, client, post)).resolves.toBe(true);
   });
 });
 

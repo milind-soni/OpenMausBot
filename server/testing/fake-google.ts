@@ -22,6 +22,8 @@ export interface FakeGoogleOptions {
   notForAgents?: string[];
   /** Scopes the person unticks on the consent screen. */
   withhold?: string[];
+  /** Override the scopes returned by the token endpoint on sign-in or refresh. */
+  answerScopes?: (scope: string) => string | undefined;
   /** Access token lifetime in seconds (default 3600). */
   expiresIn?: number;
   /** MausBot's own app: a Web client whose secret only the fake relay holds (fake-google-relay.ts). */
@@ -93,9 +95,10 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       grant.refresh = `1//${randomBytes(10).toString("hex")}`;
       refresh.set(grant.refresh, grant);
     }
+    const scope = [...grant.scopes].join(" ");
     const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     return {
-      access_token: token, token_type: "Bearer", expires_in: options.expiresIn ?? 3600, scope: [...grant.scopes].join(" "),
+      access_token: token, token_type: "Bearer", expires_in: options.expiresIn ?? 3600, scope: options.answerScopes ? options.answerScopes(scope) : scope,
       ...(withRefresh ? { refresh_token: grant.refresh } : {}),
       ...(grant.scopes.has("openid") ? { id_token: `${segment({ alg: "RS256" })}.${segment({ iss: origin, email: grant.account, sub: grant.account })}.c2ln` } : {}),
     };
@@ -103,7 +106,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
   const services = GOOGLE_SERVICES.map((service) => ({ ...service, url: "" }));
 
   const mcp = async (service: GoogleService, req: IncomingMessage, res: ServerResponse) => {
-    const body = JSON.parse(await read(req) || "{}") as { id?: number; method?: string };
+    const body = JSON.parse(await read(req) || "{}") as { id?: number; method?: string; params?: { name?: string } };
     const header = req.headers.authorization;
     const bearer = header?.startsWith("Bearer ") ? header.slice(7) : null;
     fake.calls.push({ service: service.id, method: body.method ?? "", bearer });
@@ -112,7 +115,8 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
     if (bearer !== null) {
       const grant = access.get(bearer);
       if (!grant?.alive || options.notForAgents?.includes(grant.clientId)) return refused();
-      if (body.method === "tools/call" && !service.scopes.every((scope) => grant.scopes.has(scope))) {
+      const readThread = service.id === "gmail" && body.params?.name === "get_thread" && grant.scopes.has("https://www.googleapis.com/auth/gmail.readonly");
+      if (body.method === "tools/call" && !readThread && !service.scopes.every((scope) => grant.scopes.has(scope))) {
         return json(res, 403, { error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } });
       }
     } else if (body.method === "tools/call") {
