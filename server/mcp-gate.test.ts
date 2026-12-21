@@ -75,6 +75,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+const LIMIT_UPSTREAM = `
+const { createInterface } = require("node:readline");
+const { readFileSync } = require("node:fs");
+const catalog = JSON.parse(readFileSync(process.env.SCRIPT, "utf8"));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  const result = msg.method === "tools/list" ? catalog : { limit: process.env.OMB_TOOL_LIMIT ?? null };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+});
+`;
+
 describe("mcp-gate", () => {
   let scratch: string;
   let gate: ChildProcessWithoutNullStreams | undefined;
@@ -388,6 +399,19 @@ describe("mcp-gate", () => {
     await nextLine();
     // The upstream started at all, so it read SCRIPT from the env the gate passed through.
     expect(JSON.parse(JSON.stringify(process.env.OMB_GATE_UPSTREAM ?? null))).toBe(null);
+  });
+
+  it("owns the tool count cap instead of the upstream server", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "1" }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 8, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: null });
   });
 
   it("spawns an upstream named as a bare command on PATH", async () => {

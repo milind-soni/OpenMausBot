@@ -15,7 +15,7 @@ import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured 
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
-import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { capToolListResult, TOOL_LIMIT_ENV, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
@@ -241,11 +241,12 @@ if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 const childEnv: NodeJS.ProcessEnv = { ...process.env, ...spec.env };
 for (const key of Object.keys(childEnv)) if (key.startsWith("OMB_GATE_")) delete childEnv[key];
-// The gate fits and records the list; a relay behind it doing so too would record the fitted list as the full one.
+// The gate fits, caps and records the list; a relay behind it must not do so first.
 delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
 delete childEnv[MCP_CLOCK_ENV];
 delete childEnv[LIST_CACHE_ENV];
+delete childEnv[TOOL_LIMIT_ENV];
 
 const END_OF_INPUT_GRACE_MS = 5_000;
 const TREE_STOP_GRACE_MS = 1_500;
