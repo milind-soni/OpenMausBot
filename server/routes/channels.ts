@@ -58,6 +58,8 @@ import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts"
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
 export interface ChannelRouteDeps {
+  /** False once a signed-in session is revoked; room speech rechecks it after reading the request. */
+  sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;

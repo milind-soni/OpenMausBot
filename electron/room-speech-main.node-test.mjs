@@ -67,13 +67,14 @@ test("binds the Mac stop control to the active room and never forwards text", as
 });
 
 test("a place switch blocks a final even when the origin matches again", async () => {
-  const { invoke, controls, traffic } = fixture();
+  const { invoke, controls, traffic, events } = fixture();
   await invoke("begin");
   await invoke("listen");
   controls.turn += 2;
   await controls.owner.transcript({ text: "private", partial: false });
   assert.equal(controls.destroyed, true);
   assert.equal(traffic.some(r => r.init.method === "POST"), false);
+  assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended"]]);
 });
 
 for (const status of [401, 307]) {

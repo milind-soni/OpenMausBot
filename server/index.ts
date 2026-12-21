@@ -11967,7 +11967,7 @@ ROUTES.push(createGroupRoutes({
 ROUTES.push(createChannelRoutes({
   store, threadRead: teamMessages.seen, runOwners, runActor, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,
   personMarkRoom: personRooms.personMarkRoom, restarting: () => restartHold.refusal(),
-  pairedDesktop: DESKTOP_MANAGED && !CLOUD_TEAM, groupFor: personRooms.groupForAuth, threadShown: (auth: RequestAuth, threadId: string) => visibleTo(viewerFor(auth)).thread(threadId),
+  pairedDesktop: DESKTOP_MANAGED && !CLOUD_TEAM, sessionLive: (id: string) => sessions.isLive(id), groupFor: personRooms.groupForAuth, threadShown: (auth: RequestAuth, threadId: string) => visibleTo(viewerFor(auth)).thread(threadId),
   cfg,
   userName: userNameFor,
   desktopManaged: DESKTOP_MANAGED,

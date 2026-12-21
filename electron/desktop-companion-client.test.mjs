@@ -17,6 +17,7 @@ import {
   normalizeTailscaleCompanionEndpoint,
   normalizeDesktopCompanionEndpoint,
   pairDesktopCompanion,
+  pairedDesktopSession,
   proxyDesktopCompanionApi,
   proxyDesktopCompanionUpgrade,
   startDesktopCompanionRelay,
@@ -620,5 +621,16 @@ it("rejects redirected capture receipts even when both responses look successful
   expect(send).toHaveBeenCalledTimes(2);
   for (const [, init] of send.mock.calls) {
     expect(init).toMatchObject({ redirect: "error", cache: "no-store" });
+  }
+});
+
+it("tells a development checkout to build the companion bundle for encrypted pairing", async () => {
+  const appPath = fs.mkdtempSync(path.join(os.tmpdir(), "omb-no-companion-"));
+  try {
+    await expect(pairedDesktopSession({ isPackaged: false, getAppPath: () => appPath }, { e2e: {} }))
+      .rejects.toThrow("run pnpm build:companion");
+    await expect(pairedDesktopSession({ isPackaged: false, getAppPath: () => appPath }, {})).resolves.toBeUndefined();
+  } finally {
+    fs.rmSync(appPath, { recursive: true, force: true });
   }
 });

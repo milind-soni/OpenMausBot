@@ -135,8 +135,15 @@ export async function pairedDesktopSession(app, access) {
   const directory = app.isPackaged
     ? path.join(process.resourcesPath, "companion")
     : path.join(app.getAppPath(), "dist-companion");
-  const { desktopSession } = await import(pathToFileURL(path.join(directory, "desktop.js")).href);
-  return desktopSession(access);
+  let bundle;
+  try {
+    bundle = await import(pathToFileURL(path.join(directory, "desktop.js")).href);
+  } catch (error) {
+    // A development checkout has no companion bundle until it is built; say how instead of a bare module error.
+    if (!app.isPackaged) throw new Error("Encrypted pairing needs the companion bundle: run pnpm build:companion", { cause: error });
+    throw error;
+  }
+  return bundle.desktopSession(access);
 }
 
 export async function pairDesktopCompanion({

@@ -7,7 +7,8 @@ import type { ChannelRouteDeps } from "./channels.ts";
 export function roomSpeechAudience(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord) {
   const { id, name, threadId, memberIds } = group;
   const caller = speechCaller(auth);
-  if (!caller || (auth.kind === "loopback" && !deps.pairedDesktop) || group.dm || !name.trim() || !memberIds.length ||
+  // A sign-out while the body was read revokes the session: its speech never reaches the room.
+  if (!caller || (auth.kind === "session" && deps.sessionLive && !deps.sessionLive(auth.session.id)) || (auth.kind === "loopback" && !deps.pairedDesktop) || group.dm || !name.trim() || !memberIds.length ||
       !deps.threadShown?.(auth, threadId) || !deps.store.groupTaskByThread(id, threadId)) return null;
 
   const far = new Map(deps.publicGroupState(group).farMembers?.map(member => [member.id, member]));

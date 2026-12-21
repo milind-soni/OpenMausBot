@@ -12,6 +12,7 @@ function fixture(unavailable = false) {
   const holds = vi.fn();
   const board = vi.fn();
   const shown = vi.fn(() => true);
+  const session = { live: true };
   const route = createChannelRoutes({
     store: {
       group: () => room,
@@ -23,9 +24,9 @@ function fixture(unavailable = false) {
     threadOwnerChoices: () => unavailable ? undefined : people, threadShown: shown,
     groupThreadIsWorking: working, startGroupTurn: start, applyRoomHoldsFromMessage: holds,
     boardReply: board, usageTriggerFor: () => ({ kind: "user" }), messageSender: () => undefined,
-    resolveReplyTarget: () => undefined, sendSequencer: new SendSequencer(),
+    resolveReplyTarget: () => undefined, sendSequencer: new SendSequencer(), sessionLive: () => session.live,
   } as unknown as ChannelRouteDeps);
-  async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech", drop?: "aborted" | "destroyed") {
+  async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech", drop?: "aborted" | "destroyed" | "revoked") {
     const json = vi.fn();
     const req = { headers: {}, aborted: false };
     const res = { setHeader: vi.fn(), destroyed: false };
@@ -33,6 +34,7 @@ function fixture(unavailable = false) {
       json, readBody: async () => {
         req.aborted = drop === "aborted";
         res.destroyed = drop === "destroyed";
+        if (drop === "revoked") session.live = false;
         return body;
       } } as unknown as Parameters<typeof route>[0]);
     const call = json.mock.calls[0];
@@ -57,7 +59,7 @@ describe("confirmed room speech", () => {
     expect((await f.request(await f.line())).status).toBe(202);
     expect(f.start).toHaveBeenCalledOnce();
   });
-  it.each(["aborted", "destroyed"] as const)("drops room speech when the connection is %s before admission", async state => {
+  it.each(["aborted", "destroyed", "revoked"] as const)("drops room speech when the connection is %s before admission", async state => {
     const f = fixture();
     const result = await f.request(await f.line(), "session", "/api/groups/room/speech", state);
     expect(result.status).toBe(409);

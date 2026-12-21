@@ -71,7 +71,8 @@ export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selec
       },
       notify: status => {
         if (status === "ended") record.unwatch?.();
-        if (selected()) page.send("room-speech:status", key, status);
+        // The page still owns this key after a place change: "ended" alone frees its call controls.
+        if (selected() || (status === "ended" && !page.isDestroyed())) page.send("room-speech:status", key, status);
         if (status === "ended" && current === record) current = undefined;
       },
     });
