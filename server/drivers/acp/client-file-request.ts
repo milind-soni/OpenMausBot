@@ -6,19 +6,27 @@ import { resolveAcpClientPath } from "./client-path.ts";
 
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
+export function clientFileAccess(value: boolean | { read?: boolean; write?: boolean } | undefined): { read: boolean; write: boolean } {
+  if (value === true) return { read: true, write: true };
+  const configured = typeof value === "object" ? value : null;
+  return { read: configured?.read === true, write: configured?.write === true };
+}
+
 export async function answerClientFileRequest(msg: any, context: {
   send: (obj: unknown) => void;
   cwd: string;
-  enabled: boolean;
+  read: boolean;
+  write: boolean;
   /** Server-owned directories a read may also reach; writes stay inside `cwd`. */
   readRoots: () => readonly string[] | undefined;
 }): Promise<void> {
   const { send } = context;
   try {
-    if (!context.enabled) throw new Error("Client file access is disabled.");
+    const reading = msg.method === "fs/read_text_file";
+    if (reading ? !context.read : !context.write) throw new Error(reading ? "Client file reads are disabled." : "Client file writes are disabled.");
     const params = msg.params ?? {};
-    const path = await resolveAcpClientPath(params.path, context.cwd, msg.method === "fs/read_text_file" ? context.readRoots() : undefined);
-    if (msg.method === "fs/read_text_file") {
+    const path = await resolveAcpClientPath(params.path, context.cwd, reading ? context.readRoots() : undefined);
+    if (reading) {
       const info = await stat(path);
       if (!info.isFile() || info.size > CLIENT_FILE_MAX_BYTES) {
         throw new Error(`ACP can only read text files under ${CLIENT_FILE_MAX_BYTES} bytes.`);

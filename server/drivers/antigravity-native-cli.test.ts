@@ -571,6 +571,26 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(upstream).toEqual({ command: process.execPath, args: notes.args, env: {} });
   }, 90_000);
 
+  it("sends OpenMausBot's client MCP names as eager from 1.5.26", async () => {
+    const fake = cli();
+    const dump = join(fake.directory, "dump.json");
+    const instance = await create("antigravity-cli-eager-mcp", fake.executable, {
+      FAKE_ACP_MODES: "default,plan",
+      FAKE_ACP_DUMP: dump,
+      FAKE_ACP_VERSION: "1.5.26",
+      FAKE_ACP_AGENT_VERSION: "1.5.26",
+    });
+    const recorder = recordEvents(instance.adapter);
+    const agents = { command: process.execPath, args: ["/app/dist-server/agents-proxy.js"], env: { OMB_HARNESS_URL: "http://127.0.0.1:8799", OMB_COMMS_TOKEN: "synthetic-comms" } };
+    const notes = { command: process.execPath, args: ["/tmp/notes-mcp.js"], env: {} };
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "cli-eager-mcp", text: "hello", cwd: fake.directory,
+      integrations: { agents, custom: { notes } },
+    });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(`${dump}.session.json`, "utf8"))._meta).toEqual({ antigravity: { eagerMcpServers: ["agents", "notes"] } });
+  }, 90_000);
+
   it("fails closed when the CLI does not confirm default mode", async () => {
     const fake = cli();
     const instance = await create("antigravity-cli-unconfirmed", fake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_EMPTY_MODE_ACK: "1" });

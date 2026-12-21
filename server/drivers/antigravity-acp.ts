@@ -786,12 +786,19 @@ const runtimeVersion = (value: unknown) => typeof value === "string" ? value.rep
 export function antigravitySessionSetup(
   initialized: any,
   system?: string,
-): { _meta?: { antigravity: { disabledTools?: string[]; systemPrompt?: { append: string } } } } {
+  mcpServers: readonly { name?: unknown }[] = [],
+): { _meta?: { antigravity: { disabledTools?: string[]; systemPrompt?: { append: string }; eagerMcpServers?: string[] } } } {
   const match = /^1\.4\.(\d+)(?!\d)/u.exec(runtimeVersion(initialized?.agentInfo?.version));
   const patch = match ? Number(match[1]) : -1;
+  const versionMatch = /^v?(\d+)\.(\d+)\.(\d+)/u.exec(runtimeVersion(initialized?.agentInfo?.version));
+  const version = versionMatch ? [Number(versionMatch[1]), Number(versionMatch[2]), Number(versionMatch[3])] as const : null;
+  const eagerMcpServers = version && versionAtLeast([...version], [1, 5, 26])
+    ? [...new Set(mcpServers.flatMap((server) => typeof server?.name === "string" && server.name ? [server.name] : []))]
+    : [];
   const antigravity = {
     ...(patch >= 2 && patch <= 5 ? { disabledTools: ["run_workflow"] } : {}),
     ...(system === undefined ? {} : { systemPrompt: { append: system } }),
+    ...(eagerMcpServers.length > 0 ? { eagerMcpServers } : {}),
   };
   return Object.keys(antigravity).length > 0 ? { _meta: { antigravity } } : {};
 }

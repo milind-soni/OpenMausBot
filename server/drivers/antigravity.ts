@@ -102,7 +102,36 @@ export function cleanAntigravityTextStart(delta: string): string {
  * after anything that is not one. */
 export function antigravityUpdateFilter(): (update: Record<string, any>) => Record<string, any> | null {
   let runStart = true;
+  const updateStepCalls = new Set<string>();
+  const forwardedChild = (toolCallId: unknown) => typeof toolCallId === "string"
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:/iu.test(toolCallId);
+  const updateSteps = (rawInput: unknown) => {
+    const steps = rawInput && typeof rawInput === "object" ? (rawInput as { steps?: unknown }).steps : undefined;
+    if (!Array.isArray(steps)) return undefined;
+    return steps.flatMap((step) => {
+      if (!step || typeof step !== "object") return [];
+      const { title, status } = step as { title?: unknown; status?: unknown };
+      if (typeof title !== "string" || !title.trim()) return [];
+      return [{
+        content: title,
+        priority: "medium",
+        status: status === "done" ? "completed" : status === "in_progress" || status === "pending" || status === "completed" ? status : "pending",
+      }];
+    });
+  };
   return (update) => {
+    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      const toolCallId = typeof update.toolCallId === "string" && update.toolCallId ? update.toolCallId : undefined;
+      const title = typeof update.title === "string" ? update.title.trim() : "";
+      if (toolCallId && !forwardedChild(toolCallId) && /^(?:Run|Running) update_steps$/u.test(title) && (update.kind == null || update.kind === "other")) {
+        updateStepCalls.add(toolCallId);
+      }
+      if (toolCallId && updateStepCalls.has(toolCallId)) {
+        const entries = updateSteps(update.rawInput);
+        if (update.status === "completed" || update.status === "failed") updateStepCalls.delete(toolCallId);
+        return entries === undefined ? null : { sessionUpdate: "plan", entries };
+      }
+    }
     if (update.sessionUpdate !== "agent_message_chunk" || update.content?.type === "image") {
       runStart = true;
       return update;
@@ -229,7 +258,7 @@ const support: AcpSupport = {
     // failed on an undecodable media part is not resumed.
     failure: (line) => antigravityHarnessFailure(support.displayName, line),
   },
-  clientFileSystem: true,
+  clientFileSystem: { read: true, write: false },
   // Only the native CLI takes them; agy_acp_server keeps its stdio proxies.
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
@@ -296,9 +325,9 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: (initialized, system) => {
+  sessionSetupParams: (initialized, system, context) => {
     refuseAntigravityTooOld(initialized);
-    return antigravitySessionSetup(initialized, system);
+    return antigravitySessionSetup(initialized, system, context?.mcpServers);
   },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.

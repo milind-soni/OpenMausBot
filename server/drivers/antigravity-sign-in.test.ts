@@ -272,6 +272,20 @@ describe("the session setup for releases that write a workflow skill file", () =
     });
   });
 
+  it("sends client MCP servers as eager from 1.5.26 on", () => {
+    const servers = [{ name: "agents" }, { name: "browser" }, { name: "agents" }, {}];
+    expect(antigravitySessionSetup({ agentInfo: { version: "1.5.26" } }, "Rules.", servers)).toEqual({
+      _meta: { antigravity: { systemPrompt: { append: "Rules." }, eagerMcpServers: ["agents", "browser"] } },
+    });
+    expect(antigravitySessionSetup({ agentInfo: { version: "1.5.25" } }, "Rules.", servers)).toEqual({
+      _meta: { antigravity: { systemPrompt: { append: "Rules." } } },
+    });
+    expect(antigravitySessionSetup({ agentInfo: { version: "1.5.26" } }, undefined, [{ name: "agents" }])).toEqual({
+      _meta: { antigravity: { eagerMcpServers: ["agents"] } },
+    });
+    expect(antigravitySessionSetup({ agentInfo: { version: "1.5.26" } }, undefined, [])).toEqual({});
+  });
+
   it("refuses a turn on a release older than 1.5.1 before its session/new, and sends a newer one none of that setup", async () => {
     ensureDirs();
     for (const version of ["1.4.3", "agy_acp_server_1.1.1", "1.5.7"]) {

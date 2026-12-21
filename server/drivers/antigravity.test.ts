@@ -44,6 +44,7 @@ import {
   ANTIGRAVITY_WAIT_NOTE,
   STATIC_ANTIGRAVITY_MODELS,
   antigravityPermissionMode,
+  antigravityUpdateFilter,
   normalizeAntigravityTurn,
 } from "./antigravity.ts";
 
@@ -843,6 +844,32 @@ describe("Antigravity driver over shared ACP", () => {
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
   });
 
+  it("maps update_steps calls to ACP plan entries without leaking child calls", () => {
+    const filter = antigravityUpdateFilter();
+    expect(filter({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps-1",
+      title: "Run update_steps",
+      kind: "other",
+      rawInput: { steps: [{ title: "Read the brief", status: "done" }, { title: "Write tests", status: "in_progress" }, { title: "Ship", status: "pending" }] },
+    })).toEqual({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Read the brief", priority: "medium", status: "completed" },
+        { content: "Write tests", priority: "medium", status: "in_progress" },
+        { content: "Ship", priority: "medium", status: "pending" },
+      ],
+    });
+    expect(filter({ sessionUpdate: "tool_call_update", toolCallId: "steps-1", status: "completed" })).toBeNull();
+    expect(filter({
+      sessionUpdate: "tool_call",
+      toolCallId: "11111111-2222-4333-8444-555555555555:steps-child",
+      title: "Run update_steps",
+      kind: "other",
+      rawInput: { steps: [{ title: "Child step", status: "pending" }] },
+    })).toMatchObject({ sessionUpdate: "tool_call", title: "Run update_steps" });
+  });
+
   it("sends the selected Hydrogen model to the Antigravity background prompt", async () => {
     ensureDirs();
     const fake = fakeRuntime();
@@ -993,14 +1020,15 @@ describe("Antigravity driver over shared ACP", () => {
     await fileRequestsFinished;
     expect(replies.get("skill-read").result).toEqual({ content: "Read references/guide.md." });
     expect(replies.get("reference-read").result).toEqual({ content: "Reviewed instructions" });
-    expect(replies.get("skill-write").error.message).toContain("outside");
+    expect(replies.get("skill-write").error.message).toContain("writes are disabled");
     expect(replies.get("token-read").error.message).toContain("outside");
     expect(replies.get("spill-read").result).toEqual({ content: "full output of fake-acp-session" });
     expect(replies.get("other-spill-read").error.message).toContain("outside");
     expect(replies.get("brain-read").error.message).toContain("outside");
-    expect(replies.get("spill-write").error.message).toContain("outside");
+    expect(replies.get("spill-write").error.message).toContain("writes are disabled");
     expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
+    expect(JSON.parse(readFileSync(`${dump}.initialize.json`, "utf8")).clientCapabilities.fs).toEqual({ readTextFile: true, writeTextFile: false });
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
     expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills"), join(dirname(tokenDirectory), "omb-skills")] });
     expect(dumpState.argv).toEqual(process.platform === "linux" ? ["--uid="] : []);
