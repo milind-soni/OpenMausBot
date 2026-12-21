@@ -234,7 +234,7 @@ it("sends a member's next turn only the new lines, in the same session, and star
   expect(f.launches(editor.id)).toHaveLength(2);
 }), hostTimeout(90_000));
 
-it("sends the whole window to a member whose turn follows another member's on the same engine", () => fixture(async (f) => {
+it("resumes a member after another member's turn on the same engine", () => fixture(async (f) => {
   const editor = await f.bot("Editor");
   const writer = await f.bot("Writer");
   const bay = await f.room("Edit bay", [editor, writer]);
@@ -246,25 +246,48 @@ it("sends the whole window to a member whose turn follows another member's on th
   f.replies(editor.id, "Title set. FOXTROT_3");
   await f.send(bay, "@Editor Use that title. ECHO_3");
 
-  // Claude keeps one process per thread, and the writer's turn took it: the
-  // editor is back on a new session with the whole window, as on main.
   expect(f.turns(writer.id)).toHaveLength(1);
   const [, back] = f.turns(editor.id);
-  expect(f.text(back)).not.toContain(NOTE);
-  for (const sentinel of ["ALPHA_3", "BRAVO_3", "CHARLIE_3", "DELTA_3", "ECHO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(1);
+  expect(f.text(back)).toContain(NOTE);
+  for (const sentinel of ["CHARLIE_3", "DELTA_3", "ECHO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(1);
+  for (const sentinel of ["ALPHA_3", "BRAVO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(0);
   const launches = f.launches(editor.id);
-  expect(launches.map((launch) => launch.resume)).toEqual([null, null]);
-  expect(launches[1]!.sessionId).not.toBe(launches[0]!.sessionId);
-  // Nobody was ever resumed by id, least of all into another member's session.
+  expect(launches).toHaveLength(2);
+  expect(launches[0]!.resume).toBeNull();
+  expect(launches[1]!.resume).toBe(f.sessionOf(launches[0]));
+  expect(launches[1]!.pid).not.toBe(launches[0]!.pid);
   expect(f.launches(writer.id).map((launch) => launch.resume)).toEqual([null]);
 
-  // Its own next turn, with nobody in between, is a delta against that session.
+  // Its own next turn, with nobody in between, reuses the resumed warm process.
   f.replies(editor.id, "Credits done. HOTEL_3");
   await f.send(bay, "@Editor Add the credits. GOLF_3");
   const again = f.turns(editor.id)[2];
   expect(f.text(again)).toBe(delta("Editor", digest("Editor", "Title set."), `${PERSON}: "@Editor Add the credits. GOLF_3"`));
   expect(again!.pid).toBe(back!.pid);
   expect(f.launches(editor.id)).toHaveLength(2);
+}), hostTimeout(90_000));
+
+it("resumes the recorded session after a member's quiet process closes", () => fixture(async (f) => {
+  const editor = await f.bot("Editor");
+  const bay = await f.room("Edit bay", [editor]);
+  await f.roomSessions(true);
+  f.replies(editor.id, "Intro cut. BRAVO_8");
+  await f.send(bay, "@Editor Cut the intro. ALPHA_8");
+  f.replies(editor.id, "Middle trimmed. DELTA_8");
+  await f.send(bay, "@Editor Trim the middle. CHARLIE_8");
+  expect(f.launches(editor.id)).toHaveLength(1);
+  const original = f.sessionOf(f.launches(editor.id)[0]);
+
+  await f.setMode(editor.id, "api-error");
+  await f.setMode(editor.id);
+  f.replies(editor.id, "Outro tightened. FOXTROT_8");
+  await f.send(bay, "@Editor Tighten the outro. ECHO_8");
+  const launches = f.launches(editor.id);
+  expect(launches).toHaveLength(2);
+  expect(launches[1]!.resume).toBe(original);
+  const third = f.turns(editor.id)[2]!;
+  expect(f.text(third)).toBe(delta("Editor", digest("Editor", "Middle trimmed."), `${PERSON}: "@Editor Tighten the outro. ECHO_8"`));
+  expect(third.pid).toBe(launches[1]!.pid);
 }), hostTimeout(90_000));
 
 it("sends the whole window after a failed turn and after a stopped one, and when the driver cannot reopen the session", () => fixture(async (f) => {

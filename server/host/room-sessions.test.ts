@@ -4,8 +4,9 @@ import { MAX_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { sessionIdlePolicy } from "../drivers/session-idle.ts";
 import { escapeNotes } from "../peer-provenance.ts";
-import type { Message } from "../store.ts";
+import type { Message, StoreChange } from "../store.ts";
 import { turnClockLine, withTurnClock } from "../turn-clock.ts";
+import type { RoomSessionStore, StoredRoomSessions } from "./room-session-store.ts";
 import {
   createRoomSessions, renderRoomDelta, ROOM_SESSION_ENGINES, roomSessionIdleMs,
   type RoomDispatch, type RoomDispatchInput, type RoomSessionEngine,
@@ -31,14 +32,41 @@ const tailFor = (botId: string, extra = "") => `\n\n(Reply to the conversation a
 /** What server/index.ts wraps a room turn's text in: the clock line and the recalled block. */
 const wrapWith = (recalled = "") => (body: string) => withTurnClock(CLOCK, recalled ? `${recalled}\n\n${body}` : body);
 
+function memoryStore(): RoomSessionStore {
+  let saved: StoredRoomSessions = new Map();
+  const copy = (source: StoredRoomSessions): StoredRoomSessions => new Map([...source].map(([threadId, members]) => [threadId,
+    new Map([...members].map(([botId, member]) => [botId, {
+      ...member,
+      handed: { ...member.handed, ids: [...member.handed.ids] },
+      texts: new Map(member.texts),
+    }]))]));
+  return {
+    read: () => copy(saved),
+    write: (next) => { saved = copy(next); },
+    clear: () => { saved = new Map(); },
+  };
+}
+
+const storesBySessions = new WeakMap<object, RoomSessionStore>();
+const enginesBySessions = new WeakMap<object, Map<string, RoomSessionEngine>>();
+
 /** One room on a fake store, with the engine's side of a turn played by hand:
  * what the fold in server/index.ts would see, in the order it sees it. */
-function room(options: { threadId?: string; shared?: { messages: Map<string, Message[]>; sessions: ReturnType<typeof createRoomSessions> } } = {}) {
+function room(options: {
+  threadId?: string;
+  shared?: { messages: Map<string, Message[]>; sessions: ReturnType<typeof createRoomSessions> };
+  storage?: RoomSessionStore;
+} = {}) {
   const threadId = options.threadId ?? "room";
   const state = { enabled: true, now: 1_000_000 };
   const threads = options.shared?.messages ?? new Map<string, Message[]>();
   if (!threads.has(threadId)) threads.set(threadId, []);
   const messages = threads.get(threadId)!;
+  const storage = options.storage ?? (options.shared?.sessions ? storesBySessions.get(options.shared.sessions) ?? memoryStore() : memoryStore());
+  const enginePool = options.shared?.sessions ? enginesBySessions.get(options.shared.sessions) ?? new Map<string, RoomSessionEngine>() : new Map<string, RoomSessionEngine>();
+  const claude = enginePool.get("claude") ?? engine("claude");
+  enginePool.set("claude", claude);
+  let listeners = new Set<(change: StoreChange) => void>();
   /** How a teammate's report reads now, when it no longer reads as it did. */
   const reports = new Map<string, string>();
   const transcript = createRoomTranscript({
@@ -46,11 +74,20 @@ function room(options: { threadId?: string; shared?: { messages: Map<string, Mes
     teammateReportContext: (requestId) => reports.get(requestId) ?? `[report ${requestId}]`,
   });
   // `env: {}`: the developer's own OMB_ROOM_SESSIONS must not decide a test.
-  const create = () => createRoomSessions({
-    settings: () => ({ roomSessions: state.enabled }), env: {}, messagesFor: (id) => threads.get(id) ?? [], now: () => state.now,
-  });
+  const create = () => {
+    const made = createRoomSessions({
+      settings: () => ({ roomSessions: state.enabled }), env: {}, messagesFor: (id) => threads.get(id) ?? [], now: () => state.now,
+      storage,
+      changes: (listener) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    });
+    storesBySessions.set(made, storage);
+    enginesBySessions.set(made, enginePool);
+    return made;
+  };
   let sessions = options.shared?.sessions ?? create();
-  const claude = engine("claude");
   let serial = 0;
   let events = 0;
 
@@ -121,8 +158,9 @@ function room(options: { threadId?: string; shared?: { messages: Map<string, Mes
   return {
     threadId, state, messages, threads, transcript, reports, claude, add, say, botSays, dispatch, emit, bind, finish, run, full, body, output,
     get sessions() { return sessions; },
+    change: (change: StoreChange) => { for (const listener of listeners) listener(change); },
     /** The server restarted: a new tracker over the same stored thread. */
-    restart() { sessions = create(); },
+    restart() { listeners.clear(); sessions = create(); },
   };
 }
 
@@ -658,18 +696,29 @@ describe("room sessions: when a record is not trusted", () => {
     expect(ready().dispatch("editor").result.mode).toBe("resume");
   });
 
-  it("lives as long as the driver keeps a quiet process, and no longer", () => {
+  it("resumes after the driver's quiet process would have ended", () => {
     const within = ready();
     within.state.now += IDLE_MS;
     expect(within.dispatch("editor").result.mode).toBe("resume");
     const past = ready();
     past.state.now += IDLE_MS + 1;
     const turn = past.dispatch("editor");
-    expect(turn.result).toStrictEqual({ mode: "start", text: past.full(turn), send: {} });
+    expect(turn.result.send.resumeCursor).toBe("S1");
+    expect(past.body(turn)).toBe(`${NOTE}\nOmkar: Trim the middle.`);
   });
 
-  it("is gone after a restart", () => {
+  it("resumes after a restart", () => {
     const r = ready();
+    r.restart();
+    const turn = r.dispatch("editor");
+    expect(turn.result.send.resumeCursor).toBe("S1");
+    expect(r.body(turn)).toBe(`${NOTE}\nOmkar: Trim the middle.`);
+  });
+
+  it("does not trust a turn that was running when the server stopped", () => {
+    const r = ready();
+    const turn = r.dispatch("editor");
+    expect(turn.result.mode).toBe("resume");
     r.restart();
     expect(r.dispatch("editor").result.mode).toBe("start");
   });
@@ -678,11 +727,13 @@ describe("room sessions: when a record is not trusted", () => {
     const r = ready();
     r.sessions.forget("room");
     expect(r.dispatch("editor").result.mode).toBe("start");
+    r.restart();
+    expect(r.dispatch("editor").result.mode).toBe("start");
   });
 });
 
 describe("room sessions: several members", () => {
-  it("never resumes a member after another member's turn on the same instance", () => {
+  it("resumes a member after another member's turn on the same instance", () => {
     const r = room();
     r.say("Editor, cut the intro.");
     r.run("editor", "E1");
@@ -690,25 +741,26 @@ describe("room sessions: several members", () => {
     const writer = r.run("writer", "W1");
     expect(writer.result.mode).toBe("start");
     r.say("Editor, use that.");
-    // Claude keeps one process per thread, and the writer's turn replaced the
-    // editor's: main starts a new session here, and so does this.
     const back = r.dispatch("editor");
-    expect(back.result).toStrictEqual({ mode: "start", text: r.full(back), send: {} });
-    r.finish(back, "E2", { reply: "Used it." });
+    expect(back.result.send.resumeCursor).toBe("E1");
+    expect(r.body(back)).toBe(`${NOTE}\nOmkar: Writer, name it.\nWriter: Writer answers 2.\nOmkar: Editor, use that.`);
+    r.finish(back, "E1", { reply: "Used it." });
     r.say("Editor, one more.");
     const again = r.dispatch("editor");
-    expect(again.result.send.resumeCursor).toBe("E2");
+    expect(again.result.send.resumeCursor).toBe("E1");
     expect(r.body(again)).toBe(`${NOTE}\nOmkar: Editor, one more.`);
   });
 
-  it("counts another member's unmanaged turn on the same instance too", () => {
+  it("keeps a member's record after another member's unmanaged turn on the same instance", () => {
     const r = room();
     r.say("Editor, cut the intro.");
     r.run("editor", "E1");
     r.say("Writer, name it.");
     r.run("writer", "W1", {}, { guestConfined: true });
     r.say("Editor, use that.");
-    expect(r.dispatch("editor").result.mode).toBe("start");
+    const back = r.dispatch("editor");
+    expect(back.result.send.resumeCursor).toBe("E1");
+    expect(r.body(back)).toContain("Omkar: Editor, use that.");
   });
 
   it("resumes a member after another member's turn on a different instance", () => {
@@ -1054,14 +1106,12 @@ describe("room sessions: a measured context that went down", () => {
   });
 
   it("does not take a new session's smaller context for a fall", () => {
-    // Another member's turn takes the process: the editor's next turn starts
-    // a new session, whose context is of course smaller than the old one's.
+    // A refused resume rebuilds the turn in a new session, whose context is
+    // of course smaller than the old one's.
     const r = two(90_000);
-    r.run("writer", "W1");
-    r.say("Editor, again.");
     const back = r.dispatch("editor", reading(120_000));
-    expect(back.result.mode).toBe("start");
-    r.finish(back, "S2", { reply: "Back." });
+    expect(back.result.mode).toBe("resume");
+    r.finish(back, "S2", { rebuilt: true, reply: "Back." });
     r.say("Editor, once more.");
     const next = r.dispatch("editor", reading(15_000));
     expect(next.result.send.resumeCursor).toBe("S2");
@@ -1320,16 +1370,16 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
     first.run("editor", "T1");
     second.say("Two.");
     second.run("writer", "T2");
-    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 0, speakers: 2, readings: 2 });
+    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 0, readings: 2 });
     expect(first.sessions.tracked().lines).toBeGreaterThan(0);
     first.state.enabled = false;
     // one turn anywhere sees the setting off, and everything is let go
     second.say("More.");
     const off = second.dispatch("writer");
     expect(off.result.mode).toBe("legacy");
-    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 0, speakers: 0, lines: 0, readings: 0 });
+    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 0, lines: 0, readings: 0 });
     second.finish(off, "T2", { reply: "Ok." });
-    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 0, speakers: 0, lines: 0, readings: 0 });
+    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 0, lines: 0, readings: 0 });
     first.state.enabled = true;
     first.say("More for one.");
     expect(first.dispatch("editor").result.mode).toBe("start");
@@ -1350,7 +1400,66 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
     } finally { warn.mockRestore(); }
   });
 
-  it("lets go of records, speakers and abandoned turns once they are older than a session lives", () => {
+  it("keeps working when saved sessions cannot be read or written", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const r = room({
+        storage: {
+          read() { throw new Error("unreadable"); },
+          write() { throw new Error("disk full"); },
+          clear() { throw new Error("read-only"); },
+        },
+      });
+      r.say("Cut the intro.");
+      r.run("editor", "S1");
+      r.say("Trim the middle.");
+      expect(r.dispatch("editor").result.send.resumeCursor).toBe("S1");
+      expect(warn).toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
+  it("clears persisted records when the setting is switched off, so a later restart starts fresh", () => {
+    const r = room();
+    r.say("Cut the intro.");
+    r.run("editor", "S1");
+    r.state.enabled = false;
+    r.say("More.");
+    expect(r.dispatch("editor").result.mode).toBe("legacy");
+    r.state.enabled = true;
+    r.restart();
+    r.say("Back on.");
+    expect(r.dispatch("editor").result.mode).toBe("start");
+  });
+
+  it("forgets a persisted thread when the store deletes it", () => {
+    const r = room();
+    r.say("Cut the intro.");
+    r.run("editor", "S1");
+    r.change({ type: "thread.deleted", threadId: "room" });
+    r.restart();
+    r.say("A new thread.");
+    expect(r.dispatch("editor").result.mode).toBe("start");
+  });
+
+  it("forgets only the deleted bot's records and reports live sessions", () => {
+    const r = room();
+    r.say("Editor, cut it.");
+    r.run("editor", "E1");
+    r.say("Writer, name it.");
+    r.run("writer", "W1");
+    expect([...r.sessions.liveSessions()].sort()).toEqual(["E1", "W1"]);
+    r.change({ type: "bot.deleted", botId: "editor" });
+    r.restart();
+    r.say("Writer again?");
+    const writer = r.dispatch("writer");
+    expect(writer.result.send.resumeCursor).toBe("W1");
+    r.finish(writer, "W1", { reply: "Done." });
+    r.say("Editor again?");
+    expect(r.dispatch("editor").result.mode).toBe("start");
+    expect([...r.sessions.liveSessions()]).toContain("W1");
+  });
+
+  it("keeps settled records while pruning abandoned turns and readings", () => {
     const first = room({ threadId: "thread-1" });
     const second = room({ threadId: "thread-2", shared: { messages: first.threads, sessions: first.sessions } });
     const third = room({ threadId: "thread-3", shared: { messages: first.threads, sessions: first.sessions } });
@@ -1362,34 +1471,27 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
     second.bind(abandoned);
     second.emit(abandoned, { type: "session.started", sessionId: "T2" });
     second.emit(abandoned, second.output);
-    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 1, speakers: 2 });
+    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 1 });
 
-    // Ten quiet minutes later, a turn somewhere else. The settled member's
-    // record and its place as last speaker are past their life. Its last
-    // reading is not: a driver may keep the process longer than that, and
-    // the reading is what shows a compaction on a start that went on in it.
-    // Nothing of the member whose turn is still running is touched: its
-    // record and its place as last speaker stay.
+    // Ten quiet minutes later, a turn elsewhere leaves settled records and
+    // readings in place, and the running turn untouched.
     first.state.now += IDLE_MS + 1;
     third.say("Three.");
     third.run("scout", "T3");
-    // (records: the running turn's and scout's; speakers: the same two; readings: editor's and scout's)
-    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 1, speakers: 2, readings: 2 });
+    expect(first.sessions.tracked()).toMatchObject({ records: 3, flights: 1, readings: 2 });
 
-    // A day on, the turn that never ended is given up, and all it held with
-    // it; a reading lives a little longer than that (longer than any process
-    // the driver could still be holding), and no longer.
+    // A day on, the turn that never ended is given up, and all it held with it.
     first.state.now += DAY + 1;
     third.say("Three again.");
     const later = third.dispatch("scout");
-    expect(later.result.mode).toBe("start");
-    // (what is left of the two quiet members: their readings)
-    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 1, speakers: 1, lines: 0, readings: 2 });
+    expect(later.result.send.resumeCursor).toBe("T3");
+    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 1, readings: 2 });
     third.finish(later, "T3", { reply: "Here." });
     first.state.now += READING_LIFE + 1;
     third.say("Three once more.");
-    expect(third.dispatch("scout").result.mode).toBe("start");
-    expect(first.sessions.tracked()).toEqual({ records: 0, flights: 1, speakers: 1, lines: 0, readings: 0 });
+    const again = third.dispatch("scout");
+    expect(again.result.send.resumeCursor).toBe("T3");
+    expect(first.sessions.tracked()).toMatchObject({ records: 2, flights: 1, readings: 0 });
   });
 
   it("remembers how no more lines read than a window holds, however long the room runs", () => {
@@ -1429,7 +1531,7 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
       warn.mockRestore();
       r.threads.set("room", messages);
     }
-    expect(r.sessions.tracked()).toEqual({ records: 0, flights: 0, speakers: 0, lines: 0, readings: 0 });
+    expect(r.sessions.tracked()).toEqual({ records: 0, flights: 0, lines: 0, readings: 0 });
     // the rest of the turn is nobody's, and the next one starts
     r.botSays("editor", "Trimmed.", { turnId: turn.turnId, turnTerminal: true });
     expect(() => r.emit(turn, { type: "turn.completed", ok: true })).not.toThrow();
@@ -1505,20 +1607,15 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
     expect(r.body(next)).toBe(`${NOTE}\nOmkar: Tighten the outro.`);
   });
 
-  it("starts when a turn is answered more than the idle life after it settled, however long it ran", () => {
+  it("resumes after the idle life, however long the turn ran", () => {
     for (const ran of [0, 6 * MIN, 12 * MIN]) {
-      const within = ready().r;
-      within.finish(within.dispatch("editor"), "S1", { reply: "Trimmed.", during: () => { within.state.now += ran; } });
-      within.state.now += IDLE_MS;
-      within.say("Tighten the outro.");
-      expect(within.dispatch("editor").result.mode, `ran ${ran}`).toBe("resume");
-
-      const past = ready().r;
-      past.finish(past.dispatch("editor"), "S1", { reply: "Trimmed.", during: () => { past.state.now += ran; } });
-      past.state.now += IDLE_MS + 1;
-      past.say("Tighten the outro.");
-      const turn = past.dispatch("editor");
-      expect(turn.result, `ran ${ran}`).toStrictEqual({ mode: "start", text: past.full(turn), send: {} });
+      const r = ready().r;
+      r.finish(r.dispatch("editor"), "S1", { reply: "Trimmed.", during: () => { r.state.now += ran; } });
+      r.state.now += IDLE_MS + 1;
+      r.say("Tighten the outro.");
+      const next = r.dispatch("editor");
+      expect(next.result.send.resumeCursor, `ran ${ran}`).toBe("S1");
+      expect(r.body(next), `ran ${ran}`).toBe(`${NOTE}\nOmkar: Tighten the outro.`);
     }
   });
 
@@ -1607,27 +1704,22 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
     ].join("\n"));
   });
 
-  it("keeps a member's last reading past the idle life: a start that went on in a process kept warm has a reading to fall from", () => {
-    // Prompt-cache keep-warm (server/cache-keepwarm.ts) holds a member's
-    // Claude process for hours. The room still starts after ten quiet
-    // minutes, and the kept process takes that start, so it runs in the same
-    // session. A compaction on it with the hook lost is seen only if the
-    // reading kept for that session outlived the ten minutes.
+  it("keeps a member's last reading past the idle life, so a compaction on the next turn is still caught", () => {
     const { r, elsewhere } = ready();
     // turn 2: a delta on S1, settles at T0
     r.finish(r.dispatch("editor", reading(60_000)), "S1", { reply: "Trimmed." });
     const T0 = r.state.now;
-    // T0 + 15 min: a turn elsewhere prunes. T0 + 20 min: turn 3 is a start
-    // by time, whole window and no cursor; the reading after turn 2 is 120k.
+    // T0 + 15 min: a turn elsewhere prunes. T0 + 20 min: turn 3 resumes S1,
+    // and its reading is 120k.
     r.state.now = T0 + 15 * MIN;
     elsewhere();
     r.state.now = T0 + 20 * MIN;
     r.say("Tighten the outro.");
-    const start = r.dispatch("editor", reading(120_000));
-    expect(start.result).toStrictEqual({ mode: "start", text: r.full(start), send: {} });
-    // The kept process takes it: S1 again. S1 compacts while it runs, and
-    // neither hook arrives; the turn completes ok at T0 + 22.
-    r.finish(start, "S1", { reply: "Tightened.", during: () => { r.state.now = T0 + 22 * MIN; } });
+    const resumed = r.dispatch("editor", reading(120_000));
+    expect(resumed.result.send.resumeCursor).toBe("S1");
+    // S1 compacts while it runs, and neither hook arrives; the turn
+    // completes ok at T0 + 22.
+    r.finish(resumed, "S1", { reply: "Tightened.", during: () => { r.state.now = T0 + 22 * MIN; } });
     // T0 + 23 min: the reading fell from 120k to 25k in S1. A start, not a
     // resume of a session that holds the CLI's summary.
     r.state.now = T0 + 23 * MIN;
@@ -1655,7 +1747,8 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
     r.state.now = T0 + 2 * IDLE_MS + 5 * MIN;
     r.say("Tighten the outro, slowly.");
     const lost = r.dispatch("editor", reading(90_000));
-    expect(lost.result).toStrictEqual({ mode: "start", text: r.full(lost), send: {} });
+    expect(lost.result.send.resumeCursor).toBe("S1");
+    expect(r.body(lost)).toBe(`${NOTE}\nOmkar: Tighten the outro, slowly.`);
     r.bind(lost);
     r.emit(lost, { type: "session.started", sessionId: "S1" });
     r.emit(lost, r.output);
@@ -1679,19 +1772,17 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
   });
 
   it("keeps a reading past keep-warm's longest window plus the idle time a hold's end re-arms", () => {
-    // Keep-warm may hold a process for its maximum window, and when the hold
-    // ends the driver arms its idle timer for a full idle time, so a process
-    // can take a start that long after the member's last turn. The reading
-    // kept for its session must still be there to show a compaction on it.
+    // The reading kept for a session must still be there to show a
+    // compaction on a turn after that long, however the record is resumed.
     const { r } = ready();
     r.finish(r.dispatch("editor", reading(60_000)), "S1", { reply: "Trimmed." });
     const T0 = r.state.now;
     r.state.now = T0 + MAX_WINDOW_MINUTES * MIN + IDLE_MS + MIN;
     r.say("Tighten the outro.");
-    const start = r.dispatch("editor", reading(120_000));
-    expect(start.result).toStrictEqual({ mode: "start", text: r.full(start), send: {} });
-    // the held process takes it: S1 again, which compacts unseen
-    r.finish(start, "S1", { reply: "Tightened." });
+    const resumed = r.dispatch("editor", reading(120_000));
+    expect(resumed.result.send.resumeCursor).toBe("S1");
+    // S1 compacts unseen during the turn
+    r.finish(resumed, "S1", { reply: "Tightened." });
     r.say("Export it.");
     const next = r.dispatch("editor", reading(25_000));
     expect(next.result).toStrictEqual({ mode: "start", text: r.full(next), send: {} });
@@ -1727,11 +1818,9 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
 // session mid-turn, with its hook delivered or lost. Time passes between
 // turns and while a turn runs, sometimes longer than a quiet process is
 // kept, and turns are dispatched in another room meanwhile (every dispatch
-// prunes). The driver behaves one of two ways, chosen per seed: it closes a
-// quiet process at its idle time, or, as prompt-cache keep-warm makes it
-// (server/cache-keepwarm.ts), keeps it for hours, so that a start more than
-// ten quiet minutes after the member's last turn goes on in the same
-// session. The model keeps, per native session, every line that session was
+// prunes). A member's recorded session is resumed from disk across another
+// member's turn, a closed warm process, or another instance's process. The
+// model keeps, per native session, every line that session was
 // shown, by a tag that changes when the line's text does, and how large the
 // session's context is: the reading the next turn is given.
 // Whatever the interleaving: every line of the window a turn was built from,
@@ -1753,7 +1842,7 @@ describe("room sessions: randomized rooms", () => {
   const SEEDS = [1, 7, 42, 1337, 2024, 9001, 31337, 65537, ...Array.from({ length: 16 }, (_, n) => 1000 + n * 7919)];
   const STEPS = 400;
   /** What the seeds exercised between them, checked once at the end. */
-  const seen = { deltas: 0, starts: 0, fromDisk: 0, updates: 0, lostHooks: 0, elsewhere: 0, longTurns: 0, afterLongTurn: 0, keptWarm: 0 };
+  const seen = { deltas: 0, starts: 0, fromDisk: 0, updates: 0, lostHooks: 0, elsewhere: 0, longTurns: 0, afterLongTurn: 0 };
   /** How many seeds ran to the end: the check at the end means nothing without them. */
   let ran = 0;
 
@@ -1801,8 +1890,6 @@ describe("room sessions: randomized rooms", () => {
       const held = new Map<string, Set<string>>();
       /** the driver's one warm process per thread and instance: whose, which session, and since when it is quiet */
       const warm = new Map<string, { botId: string; session: string; endedAt: number }>();
-      /** instances whose warm process ended without the harness being told */
-      const endedUnseen = new Set<string>();
       /** each session's context, and each member's last reading in this room with the session it measured */
       const size = new Map<string, number>();
       const reading = new Map<string, { tokens: number; session: string }>();
@@ -1820,7 +1907,7 @@ describe("room sessions: randomized rooms", () => {
         const botId = pick(members);
         const instance = instanceOf[botId]!;
         // A warm process crashes between turns; nothing tells the harness.
-        if (random() < 0.05 && warm.delete(instance.instanceId)) endedUnseen.add(instance.instanceId);
+        if (random() < 0.05) warm.delete(instance.instanceId);
         const reset = random() < 0.05;
         const turn = r.dispatch(botId, { instance, reset, context: () => (reading.has(botId) ? { tokens: reading.get(botId)!.tokens, window: 1_000_000 } : undefined) });
         expect(turn.result.mode).not.toBe("legacy");
@@ -1839,11 +1926,7 @@ describe("room sessions: randomized rooms", () => {
         } else if (cursor !== undefined) {
           seen.deltas += 1;
           if (longTurnBy === botId) seen.afterLongTurn += 1;
-          // Resume only where main would have gone on in this very process,
-          // or where that process ended unseen: then the driver reopens the
-          // same session from disk, and it holds what it held.
-          if (slot) expect({ botId: slot.botId, session: slot.session }, `step ${step}: a resume needs the member's own warm process`).toEqual({ botId, session: cursor });
-          else { expect(endedUnseen.has(instance.instanceId), `step ${step}: a resume with no process to go on in`).toBe(true); seen.fromDisk += 1; }
+          if (!slot || slot.botId !== botId || slot.session !== cursor) seen.fromDisk += 1;
           if (turn.result.text.includes("changed since")) seen.updates += 1;
           if (random() < 0.1) {
             // refused before the prompt: a new session from recoveryText
@@ -1865,7 +1948,6 @@ describe("room sessions: randomized rooms", () => {
           // The member's own kept process takes a start, whether it is kept
           // for the idle time or far past it: the session goes on.
           session = slot?.botId === botId ? slot.session : `N${sessionSerial++}`;
-          if (slot?.botId === botId && r.state.now - slot.endedAt > IDLE_MS) seen.keptWarm += 1;
         }
         expect(new Set(sentTags).size).toBe(sentTags.length);
         longTurnBy = undefined;
@@ -1930,7 +2012,6 @@ describe("room sessions: randomized rooms", () => {
         // The turn's last measurement becomes the member's reading here. Now
         // and then a turn reports none and the old one stands.
         if (hookLost || random() >= 0.1) reading.set(botId, { tokens: size.get(ended)!, session: ended });
-        endedUnseen.delete(instance.instanceId);
         if (ok) warm.set(instance.instanceId, { botId, session: ended, endedAt: r.state.now });
         else warm.delete(instance.instanceId);
       }

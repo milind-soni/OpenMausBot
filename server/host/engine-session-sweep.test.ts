@@ -13,7 +13,7 @@ import {
 const NOW = Date.parse("2026-11-23T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const LIVE = id(1), ENDED = id(2), ENDED_RECENT = id(3), UNLOGGED = id(4), HANDED = id(5);
+const LIVE = id(1), ENDED = id(2), ENDED_RECENT = id(3), UNLOGGED = id(4), HANDED = id(5), ROOM = id(6);
 
 let root: string, dataDir: string, home: string, claude: string, codex: string;
 beforeEach(() => {
@@ -106,8 +106,8 @@ describe("the engine sessions' switch and inputs", () => {
     expect(engineSessionSweepMode({ OMB_ENGINE_SESSION_SWEEP: "on" })).toBe("on");
   });
 
-  it("counts every cursor and handed session as live", () => {
-    expect([...liveSessions(bots)].sort()).toEqual([LIVE, HANDED].sort());
+  it("counts every cursor, handed session and room session as live", () => {
+    expect([...liveSessions(bots, [ROOM])].sort()).toEqual([LIVE, HANDED, ROOM].sort());
     expect(liveSessions([{ resumeCursors: { pi: "/abs/path.jsonl", x: 3 } }])).toEqual(new Set(["/abs/path.jsonl"]));
   });
 

@@ -2,8 +2,8 @@
 // can resume any more, and the Claude CLI's own MCP logs, go once they have been untouched for a week.
 //
 // The app resumes a conversation by its engine cursor alone (bots.json resumeCursors, through resume-plan.ts; a room
-// keeps its session in memory for minutes): a session that is no conversation's cursor and no conversation's handed
-// state is never resumed again. It is a session MausBot started when a session.started line in a remaining
+// keeps its own member cursors in room-sessions.json): a session that is no conversation's cursor, handed state or room
+// member record is never resumed again. It is a session MausBot started when a session.started line in a remaining
 // conversation's events log names it. A session no log names (the person's own, a bot's own `claude` run in a shell,
 // one from before these logs) is never touched. A deleted conversation's sessions are delete-leftovers.ts's.
 //
@@ -73,8 +73,8 @@ type Cursors = Record<string, unknown> | undefined;
 type Handed = Record<string, { session?: unknown } | undefined> | undefined;
 export interface SessionHolder { resumeCursors?: Cursors; handedMessages?: Handed; tasks?: ReadonlyArray<{ resumeCursors?: Cursors; handedMessages?: Handed }> }
 
-/** Every session a remaining conversation can resume: its cursors, and the sessions its handed state describes. */
-export function liveSessions(bots: ReadonlyArray<SessionHolder>): Set<string> {
+/** Every session a remaining conversation can resume: its cursors, its handed state, and its room member records. */
+export function liveSessions(bots: ReadonlyArray<SessionHolder>, rooms: Iterable<string> = []): Set<string> {
   const live = new Set<string>();
   const add = (value: unknown) => {
     if (typeof value === "string" && value) live.add(value.toLowerCase());
@@ -83,6 +83,7 @@ export function liveSessions(bots: ReadonlyArray<SessionHolder>): Set<string> {
     for (const cursor of Object.values(holder.resumeCursors ?? {})) add(cursor);
     for (const state of Object.values(holder.handedMessages ?? {})) add(state?.session);
   }
+  for (const session of rooms) add(session);
   return live;
 }
 
@@ -485,6 +486,7 @@ export interface StartEngineSessionSweepDeps {
   env: NodeJS.ProcessEnv;
   dataDir: string;
   bots(): ReadonlyArray<SessionHolder>;
+  roomSessions?(): Iterable<string>;
   folders(): EngineSessionFolders;
   environments(): Iterable<Record<string, string | undefined>>;
   paused?(): boolean;
@@ -530,7 +532,7 @@ export function startEngineSessionSweep(deps: StartEngineSessionSweepDeps): bool
     try {
       const result = await engineSessionPass({
         dataDir: deps.dataDir, mode, folders: deps.folders, cacheRoots: () => claudeCliCacheRoots(deps.environments()),
-        live: () => liveSessions(deps.bots()), logged, paused: deps.paused, turnsRunning: deps.turnsRunning,
+        live: () => liveSessions(deps.bots(), deps.roomSessions?.()), logged, paused: deps.paused, turnsRunning: deps.turnsRunning,
       });
       if (!result) return false;
       if (result.refused || result.sessions || result.cacheFiles || result.retentionSet || result.stopped) log(sweepLine(result));
