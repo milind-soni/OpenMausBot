@@ -1,4 +1,4 @@
-import type { HindsightToolResult } from "../hindsight/hindsight.ts";
+import { recallHindsightTool, reflectHindsight, retainHindsightTool, type HindsightToolResult } from "../hindsight/hindsight.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 export interface InternalHindsightRouteDeps {
@@ -8,9 +8,10 @@ export interface InternalHindsightRouteDeps {
   /** The bot's own bank is private chats; a room's other members must not read it through the bot, so a room gets no tools. */
   inRoom(): boolean;
   bot: { id: string; name: string; memoryEnabled?: boolean };
-  recall(key: string | null, args: { query?: unknown; budget?: unknown }): Promise<HindsightToolResult>;
-  reflect(key: string | null, args: { query?: unknown; budget?: unknown }): Promise<HindsightToolResult>;
-  retain(key: string | null, args: { content?: unknown; context?: unknown }): Promise<HindsightToolResult>;
+  /** Hindsight's HTTP API calls; tests swap them. */
+  recall?(key: string | null, args: { query?: unknown; budget?: unknown }): Promise<HindsightToolResult>;
+  reflect?(key: string | null, args: { query?: unknown; budget?: unknown }): Promise<HindsightToolResult>;
+  retain?(key: string | null, args: { content?: unknown; context?: unknown }): Promise<HindsightToolResult>;
 }
 
 const OPS = new Set(["recall", "reflect", "retain"]);
@@ -24,7 +25,11 @@ export function createInternalHindsightRoutes(deps: InternalHindsightRouteDeps):
     const raw = await deps.readBody();
     const args = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const key = deps.key();
-    const result = op === "recall" ? await deps.recall(key, args) : op === "reflect" ? await deps.reflect(key, args) : await deps.retain(key, args);
+    const { bot } = deps;
+    const recall = deps.recall ?? ((k, a) => recallHindsightTool(k, bot, a));
+    const reflect = deps.reflect ?? ((k, a) => reflectHindsight(k, bot, a));
+    const retain = deps.retain ?? ((k, a) => retainHindsightTool(k, bot, a, new Date()));
+    const result = op === "recall" ? await recall(key, args) : op === "reflect" ? await reflect(key, args) : await retain(key, args);
     return result.ok ? json(res, 200, { text: result.text }) : json(res, 400, { error: result.error });
   };
 }
