@@ -209,12 +209,16 @@ export function createCrossDepartmentGroup(
   if (sections.length < 2) return { error: "Pick at least two departments to coordinate", status: 400 };
 
   const allBots = eligibleTeamBots(deps.store);
+  const inSections = allBots.filter((b) => sections.includes(departmentSectionKey(b.section)));
   const requested = input.botIds?.length
-    ? allBots.filter((b) => input.botIds!.includes(b.id))
-    : allBots.filter((b) => sections.includes(departmentSectionKey(b.section)));
+    ? inSections.filter((b) => input.botIds!.includes(b.id))
+    : inSections;
 
-  if (requested.length < 2) {
-    return { error: "Select at least two bots across the chosen departments", status: 400 };
+  if (input.botIds?.length && requested.length !== new Set(input.botIds).size) {
+    return { error: "Only bots in the chosen departments can join this group", status: 400 };
+  }
+  if (requested.length < 2 || new Set(requested.map((b) => departmentSectionKey(b.section))).size < 2) {
+    return { error: "Select bots from at least two of the chosen departments", status: 400 };
   }
 
   const memberIds = requested.map((b) => b.id);

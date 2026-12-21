@@ -84,7 +84,7 @@ it("keeps a teammate reached only across the department bridge in its own folder
     mkdirSync(own);
     await api("PATCH", `/api/bots/${sam.id}`, { cwd: site });
     await api("PATCH", `/api/bots/${cliff.id}`, { cwd: own, visibility: "admins", approvalMode: "ask" });
-    await api("PUT", "/api/sidebar-sections/coordination", { enabled: true, mode: "all" });
+    await api("PUT", "/api/sidebar-sections/coordination", { reach: "open", enabled: true, mode: "all" });
     writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({
       [sam.id]: { steps: [{ arguments: { bot_ids: [cliff.id], message: "Draft the launch post.", thread: "new" } }], reply: "Assigned", resumeReply: "Done" },
       [cliff.id]: { reply: "Drafted", writeFiles: { "cliff-was-here.txt": "yes" } },

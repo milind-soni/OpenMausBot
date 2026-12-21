@@ -602,6 +602,43 @@ describe("bot memory API", () => {
     }
   });
 
+  it("session_search keeps a folder-backed conversation's context inside its folder", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      expect((await api("PATCH", `/api/bots/${bot.id}`, {
+        modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
+      })).status).toBe(200);
+      const erp = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "ERP" })).body.project as { id: string };
+      const personal = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Personal" })).body.project as { id: string };
+      const erpTask = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "ERP frontend", projectId: erp.id, select: false })).body.task as { threadId: string };
+      const personalTask = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Dentist", projectId: personal.id, select: false })).body.task as { threadId: string };
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: erpTask.threadId, text: "The ERP pricing audit found three broken links" })).status).toBe(202);
+      await expect.poll(async () => ((await api("GET", `/api/threads/${erpTask.threadId}/messages`)).body.messages as Array<{ text?: string }>).some((row) => row.text === "The ERP pricing audit found three broken links"), { timeout: 5_000 }).toBe(true);
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: personalTask.threadId, text: "Book the personal dentist appointment" })).status).toBe(202);
+      await expect.poll(async () => ((await api("GET", `/api/threads/${personalTask.threadId}/messages`)).body.messages as Array<{ text?: string }>).some((row) => row.text === "Book the personal dentist appointment"), { timeout: 5_000 }).toBe(true);
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      const search = async (threadId: string, params: Record<string, string>) => {
+        const response = await fetch(
+          `${BASE}/api/internal/session-search?${new URLSearchParams({ fromBotId: bot.id, fromThreadId: threadId, ...params })}`,
+          { headers: { authorization: `Bearer ${await mintTestCapability(BASE, bot.id, threadId)}` } },
+        );
+        expect(response.status).toBe(200);
+        return await response.json() as { hits?: Array<{ threadId: string }>; threads?: Array<{ threadId: string }> };
+      };
+
+      const inErp = await search(erpTask.threadId, { since: "1d" });
+      expect(inErp.hits?.map((hit) => hit.threadId)).toEqual([erpTask.threadId]);
+      expect((await search(erpTask.threadId, { q: "dentist", scope: "threads" })).threads).toEqual([]);
+      expect((await search(bot.threadId, { q: "dentist", scope: "threads" })).threads?.map((thread) => thread.threadId)).toEqual([personalTask.threadId]);
+      const unfiled = await search(bot.threadId, { since: "1d" });
+      expect(unfiled.hits?.map((hit) => hit.threadId)).toEqual(expect.arrayContaining([erpTask.threadId, personalTask.threadId]));
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
   it("reads empty memory for a fresh bot and 404s a bot that does not exist", async () => {
     const bot = (await api("POST", "/api/bots")).body.bot;
     try {

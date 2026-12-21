@@ -35,6 +35,10 @@ it("hands work across departments only through their Chiefs, refuses the rest by
     const reached = (to: any) => readHandoffs(session.info.dataDir).some((node: any) => node.parentId && node.botId === to.id);
     writeFileSync(planPath, JSON.stringify(plan));
 
+    const isolated = await handTo(scout, finder, false);
+    expect(isolated.text).toContain("this team's departments don't hand work to each other");
+    expect(reached(finder)).toBe(false);
+
     const saved = await api("/api/sidebar-sections/coordination", { enabled: false, mode: "all", reach: "chiefs" }, "PUT");
     expect(saved.coordination.reach).toBe("chiefs");
 

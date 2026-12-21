@@ -137,8 +137,9 @@ it("marks a failed one-way send so restart recovery cannot duplicate its notice"
   expect((await failureNotice())?.tool?.handoffId).toEqual(expect.any(String));
 }), 45_000);
 
-it("lets a bot ask a bot in another department directly, with nothing set up first", () => fixture(async f => {
+it("lets a bot ask a bot in another department directly once departments are open", () => fixture(async f => {
   // Engineering lead and Clive, the Chief in Leadership: different departments, no peers list, no grant either way.
+  await f.api("/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" }, "PUT");
   await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
   f.plan[f.lead.id] = {
     steps: [{ arguments: { bot_ids: ["Clive"], message: "Can we upgrade to the latest PHP version?", consult: true } }],
@@ -161,6 +162,7 @@ it("lets a bot ask a bot in another department directly, with nothing set up fir
 }), 45_000);
 
 it("shows a tagged teammate's answer in the asker's chat under its own name", () => fixture(async f => {
+  await f.api("/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" }, "PUT");
   await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
   f.plan[f.lead.id] = {
     steps: [{ arguments: { bot_ids: ["Clive"], message: "Can we upgrade to the latest PHP version?", consult: true } }],

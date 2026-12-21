@@ -35,12 +35,22 @@ describe("a Team Cloud's first department rule", () => {
     expect(firstDepartmentReach({ reach: "closed", enabled: false, mode: "all" }, [])).toBeNull();
   });
 
-  it("is saved once on a Team Cloud, keeping the different-people bridge as it was, and never off one", () => {
+  it("isolates projects by default off a Team Cloud unless cross-department collaboration was enabled", () => {
+    expect(firstDepartmentReach({ enabled: false, mode: "all" }, ["Engineering"], false)).toBe("closed");
+    expect(firstDepartmentReach({ enabled: true, mode: "all" }, [], false)).toBe("open");
+    expect(firstDepartmentReach({ enabled: false, mode: "all", links: [["Engineering", "Research"]] }, [], false)).toBe("open");
+    expect(firstDepartmentReach({ reach: "open", enabled: false, mode: "all" }, [], false)).toBeNull();
+  });
+
+  it("is saved once on a Team Cloud, keeping the different-people bridge as it was, and isolates local workspaces", () => {
     const team = start({ enabled: true, mode: "chiefs", links: [["Engineering", "Research"]] }, true, []);
     expect(team.save).toHaveBeenCalledWith({ reach: "chiefs", enabled: true, mode: "chiefs", links: [["Engineering", "Research"]] });
     const solo = start({ enabled: false, mode: "all" }, false, []);
-    expect(solo.save).not.toHaveBeenCalled();
-    expect(solo.host.reach()).toBe("open");
+    expect(solo.save).toHaveBeenCalledWith({ reach: "closed", enabled: false, mode: "all" });
+    expect(solo.host.reach()).toBe("closed");
+    const bridge = start({ enabled: true, mode: "all" }, false, []);
+    expect(bridge.save).toHaveBeenCalledWith({ reach: "open", enabled: true, mode: "all" });
+    expect(bridge.host.reach()).toBe("open");
   });
 });
 
@@ -64,6 +74,16 @@ describe("reach under the department rule", () => {
     start({ reach: "open", enabled: false, mode: "all" });
     expect(canReach(scout, finder)).toBe(true);
     expect(reachRefusal(scout, finder)).toBeNull();
+  });
+
+  it("keeps departments apart by default on a local workspace while leaving them open once permitted", () => {
+    start({ enabled: false, mode: "all" }, false);
+    expect(canReach(scout, finder)).toBe(false);
+    expect(reachRefusal(scout, finder)).toContain("departments don't hand work to each other");
+    expect(canReach(scout, atlas), "same department").toBe(true);
+    expect(canReach(scout, helper), "a bot outside any department keeps the existing exemption").toBe(true);
+    start({ reach: "open", enabled: false, mode: "all" }, false);
+    expect(canReach(scout, finder)).toBe(true);
   });
 });
 

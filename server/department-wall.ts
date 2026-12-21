@@ -114,10 +114,12 @@ export function createDepartmentWall<T extends WallBot>(deps: DepartmentWallDeps
   };
 }
 
-/** What a Team Cloud's department rule starts as, decided once: "open" for a team that already has departments, so it
- * keeps working as it did, and "chiefs" for one that has none yet. Null when the rule is already set. */
-export function firstDepartmentReach(coordination: DepartmentCoordination, departments: readonly string[]): DepartmentReach | null {
+/** What a workspace's department rule starts as, decided once: a Team Cloud "open" with departments, so it keeps working
+ * as it did, and "chiefs" with none yet; elsewhere "closed" (projects stay separate) unless the person already enabled
+ * the cross-department bridge. Null when the rule is already set. */
+export function firstDepartmentReach(coordination: DepartmentCoordination, departments: readonly string[], teamCloud = true): DepartmentReach | null {
   if (coordination.reach) return null;
+  if (!teamCloud) return coordination.enabled || (coordination.links?.length ?? 0) > 0 ? "open" : "closed";
   return departments.some((name) => name.trim()) ? "open" : "chiefs";
 }
 
@@ -128,7 +130,7 @@ export function startDepartmentWall<T extends WallBot>(deps: DepartmentWallDeps<
   save(coordination: DepartmentCoordination): void;
 }): DepartmentWallHost {
   const current = deps.coordination();
-  const first = deps.teamCloud ? firstDepartmentReach(current, deps.departments()) : null;
+  const first = firstDepartmentReach(current, deps.departments(), deps.teamCloud);
   if (first) deps.save({ ...current, reach: first });
   const host = createDepartmentWall({ rules: teamCoordinationRules, ...deps });
   setDepartmentWall(host);

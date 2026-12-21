@@ -71,6 +71,20 @@ describe("rooms follow their Chief of Staff", () => {
     expect(w.updates).toEqual([]);
     expect(w.published).toEqual(["led"]);
   });
+
+  it("keeps a department room with its own department's Chief when another department's Chief changes", () => {
+    const former = bot("old", false, "Ops");
+    const opsChief = bot("ops-new", true, "Ops");
+    const growthChief = bot("growth-new", true, "Growth");
+    const led = room("led", ["old", "mira"], { kind: "member", botId: "old" });
+    const w = world([led]);
+    w.rooms.moved([former, growthChief]);
+    expect(w.updates).toEqual([]);
+    expect(led.memberIds).toEqual(["old", "mira"]);
+    w.rooms.moved([former, opsChief]);
+    expect(led.memberIds).toEqual(["old", "mira", "ops-new"]);
+    expect(led.defaultResponder).toEqual({ kind: "member", botId: "ops-new" });
+  });
 });
 
 describe("a room without its department's Chief", () => {

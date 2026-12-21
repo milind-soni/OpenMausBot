@@ -1,8 +1,11 @@
 # Departments and shared instructions
 
-A department (the sidebar's bot group; `section` in the data and API) is a named membership group. It can be empty, and it
-never limits which bots work together: every bot reaches every other bot, and a department only decides which Chief is in
-charge ([Chief authority](team-access.md)). Group chats are
+A department (the sidebar's bot group; `section` in the data and API) is a named membership group and a project
+boundary for bot-to-bot reach. A Team Cloud with departments keeps All bots; a new Team Cloud starts Only through
+Chiefs; a local or self-hosted workspace starts Not at all, so bots delegate and consult within their own department
+until the Coordination setting, the cross-department bridge or a shared room explicitly allows crossing. Bots outside
+any department, everyone's own MausBot and rooms people make keep their existing exemptions. A department also decides
+which Chief is in charge ([Chief authority](team-access.md)). Group chats are
 conversations, and Templates is the catalog that creates new teams and bots.
 The sidebar and Team map use the same persisted team list. Existing bot and
 group-chat labels migrate automatically; clearing a team's shared instructions
@@ -12,6 +15,7 @@ Run the isolated lifecycle checks:
 
 ```sh
 pnpm exec vitest run server/team-lifecycle.e2e.test.ts server/section-context.test.ts server/store.test.ts src/lib/team-map.test.ts --maxWorkers=2
+pnpm exec vitest run server/department-wall.test.ts server/departments.test.ts server/host/chief-rooms.test.ts server/recent-work.test.ts
 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/team-lifecycle-ui.e2e.test.ts scripts/testing/team-template-ui.e2e.test.ts --maxWorkers=1
 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/team-canvas-ui.e2e.test.ts --maxWorkers=1
 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/team-computers-ui.e2e.test.ts --maxWorkers=1

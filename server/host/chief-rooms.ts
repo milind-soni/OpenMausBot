@@ -53,7 +53,8 @@ export function createChiefRooms(deps: ChiefRoomsDeps) {
       if (!changed.length) return;
       for (const room of store.groups) {
         if (room.dm) continue;
-        const from = to ? formers.find((bot) => ledBy(room, bot.id)) : undefined;
+        const roomSection = room.section?.trim();
+        const from = to && (!roomSection || roomSection === (to.section?.trim() ?? "")) ? formers.find((bot) => ledBy(room, bot.id)) : undefined;
         deps.published((from && to && retarget(room, from, to)) || room);
       }
     },

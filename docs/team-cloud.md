@@ -849,21 +849,24 @@ guest and another person's words can't use this, and it can answer a waiting que
 The same holds for an Owner's or Admin's MausBot, which reaches every bot but other people's MausBots. Nothing reaches a
 person's MausBot from outside it: no other bot is told of it.
 
-**Every bot reaches every bot.** Departments are folders, not walls. Any bot can ask, hand work to or @mention any
-other bot on the team, in any department, someone's Chief included, with nothing to set up (`canReach` in
-`server/peer-roster.ts`). Each bot's roster lists them all, its own department first; a Chief's lists its own team
+**Bots reach the bots their department rule allows.** A Team Cloud's Departments dialog sets how bots in different
+departments reach each other: All bots (kept for a team that already had departments), Only through Chiefs (a new team
+starts here), Not at all, or Chief coordinates (`reach`, `coordinator` in `shared/departments.ts`). A local or
+self-hosted workspace starts Not at all, so its departments stay separate until the person changes the rule, enables
+the cross-department bridge or puts the bots in a shared room. A bot can ask, hand work to or @mention a bot it can
+reach, someone's Chief included (`canReach` in `server/peer-roster.ts`). Each bot's roster lists the reachable bots,
+its own department first; a Chief's lists its own team
 first and everyone else as reachable. Reaching a bot gives no authority over it: supervision, incidents, the inbox,
 setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`). A Chief's setup
 change (profile, model, skills, team setup or deletion) to a bot that not everyone who can see the Chief can see waits
 on the person's card, at Full access too, and `list_team_setup` lists such a bot without its name, title or model
-(`setupChangeCovered`). Only two
-things narrow reach: archived bots, and the audience rule below (a bot shared with different people; a person's own MausBot is the
+(`setupChangeCovered`). The department rule, archived bots and the audience rule below narrow reach (a bot shared with different people; a person's own MausBot is the
 one exception, above). A turn in someone's
 private chat may ask any bot, and the work it hands on stays in that person's audience; it never hands work into a room
 or posts in one.
 
 On a My Cloud and on a desktop no bot has an owner: nothing is routed, and one Chief per department holds as before.
-Every bot still reaches every bot there.
+Departments there start isolated too; the Coordination setting and rooms are the explicit ways across.
 
 ## Bringing a bot in from My Cloud
 

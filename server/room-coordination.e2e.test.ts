@@ -174,6 +174,7 @@ it("lets an explicitly authorized Chief coordinate another team, which can consu
 }), 45_000);
 
 it("withholds a cross-department result if the sender's audience changes while it runs", () => withRooms(async f => {
+  await f.api("/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" }, "PUT");
   await f.api(`/api/bots/${f.target.id}`, { section: "Engineering" }, "PATCH");
   const gateFile = join(f.session.info.dataDir, "cross-team-revocation.gate");
   f.plan[f.target.id] = { gateFile, reply: "PRIVATE_RESULT_AFTER_REVOCATION" };
@@ -189,6 +190,7 @@ it("withholds a cross-department result if the sender's audience changes while i
 }), 60_000);
 
 it("hands work to a bot in another department, into a room whose readers are in other departments", () => withRooms(async f => {
+  await f.api("/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" }, "PUT");
   await f.api(`/api/bots/${f.target.id}`, { section: "Other company" }, "PATCH");
   const outsider = (await f.cli("new-bot", "--name", "Outsider", "--section", "Elsewhere")).bot;
   for (const room of [f.source, f.destination]) await f.tool("update_channel", { channel_id: room.id, member_ids: [...room.memberIds, outsider.id] });
@@ -360,6 +362,7 @@ it.each([
   ["a name nobody has in a bot_ids slot", false],
   ["a hidden teammate's id", true],
 ] as const)("refuses %s with a message the caller can act on", (_case, hidden) => withRooms(async f => {
+  await f.api("/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" }, "PUT");
   if (hidden) await f.api(`/api/bots/${f.target.id}`, { hidden: true }, "PATCH");
   const botId = hidden ? f.target.id : "Nobody";
   f.plan[f.sender.id].steps = [{ expectError: true, arguments: { group_id: f.destination.id, bot_ids: [botId], message: "Review CSV" } }];

@@ -47,6 +47,23 @@ describe("botThreads", () => {
       { threadId: "dm-them", where: 'room "DM"', title: null, private: true },
     ]);
   });
+
+  it("keeps a conversation in its folder to that folder's threads, leaving the shared chat and other folders out", () => {
+    const filed = {
+      ...me,
+      tasks: [
+        { ...task("t-erp", "ERP frontend"), projectId: "erp" },
+        { ...task("t-notes", "Personal notes"), projectId: "personal" },
+        task("t-plain", "Unfiled"),
+      ],
+    };
+    expect(botThreads(store, filed, "Milind", undefined, "erp")).toEqual([
+      { threadId: "t-erp", where: "1:1 with Milind", title: "ERP frontend", private: true },
+    ]);
+    expect(botThreads(store, filed, "Milind", undefined, "personal").map((thread) => thread.threadId)).toEqual(["t-notes"]);
+    expect(botThreads(store, filed, "Milind").map((thread) => thread.threadId)).toContain("main");
+    expect(botThreads(store, filed, "Milind").map((thread) => thread.threadId)).toContain("room-ops");
+  });
 });
 
 describe("recentWorkLines + recentWorkPrompt", () => {

@@ -352,6 +352,19 @@ describe("default groups & cross-department sync groups", () => {
       expect(created.group.memberIds).toEqual(["eng-1", "des-1"]);
     }
   });
+
+  it("keeps a cross-department sync group inside the chosen departments and spanning at least two", () => {
+    const engBot = fakeBot({ id: "eng-1", name: "Eng Bot", section: "Engineering" });
+    const engBot2 = fakeBot({ id: "eng-2", name: "Eng Bot 2", section: "Engineering" });
+    const desBot = fakeBot({ id: "des-1", name: "Design Bot", section: "Design" });
+    const salesBot = fakeBot({ id: "sales-1", name: "Sales Bot", section: "Sales" });
+    const { store } = makeFakeStore([engBot, engBot2, desBot, salesBot], ["Engineering", "Design", "Sales"]);
+    const deps: DefaultGroupsDeps = { store, roomAudienceConflict: () => null };
+    expect("error" in createCrossDepartmentGroup(deps, { sections: ["Engineering", "Design"], botIds: [engBot.id, salesBot.id] })).toBe(true);
+    expect("error" in createCrossDepartmentGroup(deps, { sections: ["Engineering", "Design"], botIds: [engBot.id, engBot2.id] })).toBe(true);
+    const mixed = createCrossDepartmentGroup(deps, { sections: ["Engineering", "Design"], botIds: [engBot.id, desBot.id] });
+    expect("group" in mixed).toBe(true);
+  });
 });
 
 describe("cross-department visibility & SSE frame filtering", () => {
