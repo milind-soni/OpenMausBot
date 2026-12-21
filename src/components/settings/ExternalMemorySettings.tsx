@@ -22,12 +22,12 @@ export function ExternalMemorySettings() {
   if (!hindsight) return null;
   const on = hindsight.enabled;
   const state = !on ? null : !hindsight.configured ? "needsKey" : hindsight.rejected ? "rejected" : "on";
-  const toggle = async () => {
+  const save = async (change: { enabled?: boolean; replaceMemory?: boolean; bank?: "perBot" | "shared" }) => {
     if (saving) return;
     setSaving(true);
     setError("");
     try {
-      const config: ConfigStatus = await api("/api/config", { method: "PATCH", body: JSON.stringify({ hindsight: { enabled: !on } }) });
+      const config: ConfigStatus = await api("/api/config", { method: "PATCH", body: JSON.stringify({ hindsight: change }) });
       dispatch({ type: "configStatus", config });
     } catch {
       setError(t("settings.features.error"));
@@ -35,6 +35,8 @@ export function ExternalMemorySettings() {
       setSaving(false);
     }
   };
+  const replaces = hindsight.replacesMemory === true;
+  const shared = hindsight.bank === "shared";
   const message = error ? <p role="alert" className="text-danger">{error}</p>
     : state ? <p data-hindsight-state={state} className={state === "rejected" ? "text-danger" : state === "on" ? "text-success" : undefined}>{t(STATE_LINE[state])}</p> : null;
   return (
@@ -42,10 +44,22 @@ export function ExternalMemorySettings() {
       <SettingsRows icons>
         <SettingRow title="Hindsight" tag={t("hostedMcp.partner")} subtitle={t("settings.externalMemory.hindsight.line")} message={message}
           leading={<img src={hindsightLogo} alt="" width={32} height={32} className="size-8 rounded-lg object-contain" />}>
-          <Switch data-hindsight-switch="" checked={on} aria-label={t("settings.externalMemory.hindsight.switch")} disabled={saving} onClick={() => void toggle()}
+          <Switch data-hindsight-switch="" checked={on} aria-label={t("settings.externalMemory.hindsight.switch")} disabled={saving} onClick={() => void save({ enabled: !on })}
             className="disabled:cursor-wait disabled:opacity-50" />
         </SettingRow>
         {on && <KeyRow id="hindsight" rejected={hindsight.rejected === true} />}
+        {on && (
+          <SettingRow title={t("settings.externalMemory.hindsight.replace")} subtitle={t("settings.externalMemory.hindsight.replaceHint")}>
+            <Switch data-hindsight-replace="" checked={replaces} aria-label={t("settings.externalMemory.hindsight.replace")} disabled={saving} onClick={() => void save({ replaceMemory: !replaces })}
+              className="disabled:cursor-wait disabled:opacity-50" />
+          </SettingRow>
+        )}
+        {on && (
+          <SettingRow title={t("settings.externalMemory.hindsight.shared")} subtitle={t(shared ? "settings.externalMemory.hindsight.sharedOn" : "settings.externalMemory.hindsight.sharedHint")}>
+            <Switch data-hindsight-shared="" checked={shared} aria-label={t("settings.externalMemory.hindsight.shared")} disabled={saving} onClick={() => void save({ bank: shared ? "perBot" : "shared" })}
+              className="disabled:cursor-wait disabled:opacity-50" />
+          </SettingRow>
+        )}
       </SettingsRows>
     </SettingsGroup>
   );
