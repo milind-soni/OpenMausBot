@@ -114,12 +114,22 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     const routineText = "Post the scheduled launch checklist for the room";
     const { body: { routine } } = await api("/api/routines", "POST", { name: "Room checklist", prompt: routineText, target: "room-message", groupId: group.id, botId: bot.id, runOn: "maus", schedule: { type: "once", at: Date.now() + 3_600_000 } }) as { body: { routine: { id: string } } };
     const { body: { run } } = await api(`/api/routines/${routine.id}/run`, "POST") as { body: { run: { id: string } } };
-    await expect.poll(async () => ((await api("/api/routines")).body.runs as Array<{ id: string; status: string }>).find((candidate) => candidate.id === run.id)?.status, { timeout: 60_000 }).toBe("completed");
+    const finished = () => ((api("/api/routines") as Promise<{ body: { runs: Array<{ id: string; status: string; threadId?: string }> } }>).then(({ body }) => body.runs.find((candidate) => candidate.id === run.id)));
+    await expect.poll(async () => (await finished())?.status, { timeout: 60_000 }).toBe("completed");
     expect(sent().slice(routinePromptsBefore), "the routine's turn ran").toContain(routineText);
     expect(sent().slice(routinePromptsBefore), "a room routine carries no recalled memories").not.toContain(MEMORY);
     expect(calls.slice(routineCallsBefore).filter((call) => call.path.endsWith("/memories/recall")), "a room routine never asks Hindsight to recall").toEqual([]);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
     expect(JSON.stringify(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"))), "its bot keeps the three tools").toContain('"OMB_HINDSIGHT":"1"');
+
+    // A person's reply in that room after the routine finished is attended again, so it recalls.
+    const replyCallsBefore = calls.length, replyPromptsBefore = sent().length;
+    const routineThread = (await finished())?.threadId;
+    expect(routineThread, "the routine ran in its own room thread").toBeTruthy();
+    await control("send-channel", "--channel", group.id, "--task", routineThread!, "--text", "And where is the after-party now?");
+    expect(await control("wait", "--channel", group.id, "--task", routineThread!, "--timeout", "30")).toMatchObject({ status: "settled" });
+    expect(sent().slice(replyPromptsBefore), "a person's reply after the routine carries the recalled memories").toContain(MEMORY);
+    expect(calls.slice(replyCallsBefore).find((call) => call.path.endsWith("/memories/recall"))?.body).toMatchObject({ query: "And where is the after-party now?" });
 
     await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
     rmSync(fixture.fixtureDumpPath, { force: true });

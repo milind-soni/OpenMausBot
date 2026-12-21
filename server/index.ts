@@ -9971,7 +9971,7 @@ async function runClaimedGroupMemberTurn(
   ], integrations.agents, { rules: cfg.everyBotRules, pagesOff: (store.bot(bot.id) ?? bot).toolsOff?.includes("pages") });
 
   // Never launch a replacement into a stopped handshake's pre-id window.
-  await pendingCancelledProviderHandshakes.waitForClear(threadId); const hindsightRoomRecall = cardContinuation || operation?.routineRunId || routines?.runForThread(threadId) || isUnattended(bot.id, threadId) ? "" : await recallHindsight(hindsightUseHere(threadId), bot, resolvedLatestImages.text); // Routines and unattended runs get no automatic recall; asked before the cancel check below.
+  await pendingCancelledProviderHandshakes.waitForClear(threadId); const hindsightRoomRecall = cardContinuation || operation?.routineRunId || isUnattended(bot.id, threadId) ? "" : await recallHindsight(hindsightUseHere(threadId), bot, resolvedLatestImages.text);
   const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
   if (
     heldBeforeDispatch ||
