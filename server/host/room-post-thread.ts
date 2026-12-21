@@ -19,7 +19,8 @@ export function createRoomPostEligibility(deps: { roomTalks(bot: BotRecord, grou
 /** The room thread a post names: "" when it names none, null when `roomThreadId` is there but is not a thread id. */
 export function askedRoomThreadId(body: { roomThreadId?: unknown }): string | null {
   if (body.roomThreadId === undefined) return "";
-  return typeof body.roomThreadId === "string" ? body.roomThreadId.trim() : null;
+  if (typeof body.roomThreadId !== "string") return null;
+  return body.roomThreadId.trim() || null;
 }
 
 export type RoomThreadAdmission = { ok: true } | { ok: false; status: number; error: string };

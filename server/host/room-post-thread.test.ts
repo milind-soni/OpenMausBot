@@ -73,6 +73,7 @@ describe("askedRoomThreadId", () => {
     expect(askedRoomThreadId({ roomThreadId: "  t-1  " })).toBe("t-1");
     expect(askedRoomThreadId({ roomThreadId: 7 })).toBeNull();
     expect(askedRoomThreadId({ roomThreadId: null })).toBeNull();
+    expect(askedRoomThreadId({ roomThreadId: "   " })).toBeNull();
   });
 });
 

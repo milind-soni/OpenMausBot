@@ -662,7 +662,7 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
   const room = { id: "room-1", name: "Ops room", dm: false, memberIds: [lead.id, ops.id] };
   const roomTask = (threadId: string, title: string, extra: Record<string, unknown> = {}) => ({ threadId, title, createdAt: 1, ...extra });
 
-  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]> } = {}) {
+  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]>; personStarted?: (threadId: string) => boolean } = {}) {
     const byId = new Map(threads.map((one) => [String(one.threadId), one]));
     const patches: Array<[string, Record<string, unknown>]> = [];
     const unreadCleared: string[] = [];
@@ -685,6 +685,7 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
       } as never,
       coordinator: {} as never,
       roomFeedsBot: () => opts.feeds ?? true,
+      personStarted: opts.personStarted,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
@@ -757,6 +758,11 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
       messages: { "t-spoken": [{ role: "user" }, { role: "bot", peerPost: {}, from: { botId: lead.id } }] },
     });
     expect((await spoken.close("t-spoken")).status).toBe(403);
+    const started = setup([roomTask("t-started", "The person's empty thread")], { archive: true }, {
+      messages: { "t-started": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
+      personStarted: () => true,
+    });
+    expect((await started.close("t-started")).status).toBe(403);
   });
 
   it("refuses a room thread that still works, keeps a pinned one out of the archive, and never archives the one it speaks in", async () => {
