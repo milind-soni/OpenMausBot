@@ -98,6 +98,20 @@
       "owner": "milind-soni",
       "reason": "Failed both attempts on ubuntu-latest shard 1/8 in run 48859904675 (Dec 11); pull request runs that hit it are re-run as flaky.",
       "since": "2026-12-12"
+    },
+    {
+      "file": "server/routine-script.test.ts",
+      "test": "runScript > stops at its limit when a tool never answers, and when the program never yields",
+      "owner": "santhiprakash",
+      "reason": "The run's wall-clock budget is armed before the worker thread starts, so on a loaded runner the 1 s run can end before the program issues its call; the outcome then carries no pending-call summary. Failed on windows shard 4/4 in run 50774100877 on head 8b8b7dd12b.",
+      "since": "2026-12-21"
+    },
+    {
+      "file": "server/routine-script.test.ts",
+      "test": "runScript > bounds an app call's toolkit lookup by the call's own timeoutMs, so stalled discovery cannot hold the run",
+      "owner": "santhiprakash",
+      "reason": "A call's own bound is armed only when the call is dispatched, after the worker thread has started, so on a loaded runner the outer 2 s budget ends the run before the inner 100 ms bound can. Failed on windows shard 4/4 in run 50774100877 on head 8b8b7dd12b.",
+      "since": "2026-12-21"
     }
   ]
 }
