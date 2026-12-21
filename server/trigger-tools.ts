@@ -107,6 +107,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     runOn: routine.runOn,
     durationMinutes: routine.durationMinutes,
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
+    ...(routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
     schedule: agentSchedule(routine.schedule),
     nextRunAt: timestamp(routine.nextRunAt),
     ...agentScript(routine, full, botId),

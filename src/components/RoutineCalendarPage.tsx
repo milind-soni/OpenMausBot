@@ -64,7 +64,7 @@ import {
 import { limitResetWhen } from "@/lib/limit-resets";
 import { LimitResetFields, type LimitResetChoice } from "./routines/LimitResetFields"; import { RecentRunRow } from "./routines/RecentRunRow";
 import { DAY_NAMES, dayName, durationLabel, niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
-import { Select } from "./Select"; import { RoutineComputerChoice } from "./routines/RoutineComputerChoice"; import { RoutineCheckAccountsField } from "./routines/RoutineCheckAccounts";
+import { Select } from "./Select"; import { RoutineComputerChoice } from "./routines/RoutineComputerChoice"; import { RoutineCheckAccountsField } from "./routines/RoutineCheckAccounts"; import { RoutineDailyAiRuns } from "./routines/RoutineDailyAiRuns";
 import {
   type Routine,
   type RoutineContextAttachment,
@@ -296,7 +296,7 @@ export function EventEditor({
     existingRoutine?.timeoutMinutes ?? null,
   );
   const [intervalTimeoutDefaultApplied, setIntervalTimeoutDefaultApplied] = useState(Boolean(existingRoutine));
-  const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {});
+  const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [maxAiRunsPerDay, setMaxAiRunsPerDay] = useState<number | null>(existingRoutine?.maxAiRunsPerDay ?? null); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {});
   const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
   const [sameConversation, setSameConversation] = useState(existingRoutine ? existingRoutine.sameConversation === true : true);
   const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [pushLine, setPushLine] = useState(existingRoutine?.pushLine ?? ""); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
@@ -484,7 +484,7 @@ export function EventEditor({
           enabled: existingRoutine && (existingRoutine.enabled || !isDone(existingRoutine, savedAt)) ? undefined : true,
           schedule: nextSchedule,
           durationMinutes,
-          timeoutMinutes,
+          timeoutMinutes, ...(routineTarget === "bot" && recurrence !== "none" ? { maxAiRunsPerDay } : { maxAiRunsPerDay: null }),
           overlap, ...(existingRoutine?.checks ? { accounts: Object.keys(checkAccounts).length ? checkAccounts : null } : {}),
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           sameConversation: showSameConversation ? sameConversation
@@ -770,7 +770,7 @@ export function EventEditor({
                         {RUN_LIMIT_OPTIONS.map((minutes) => <option key={minutes} value={minutes}>{durationLabel(minutes)}</option>)}
                       </Select>
                     </label>
-                    <div className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">{t("routines.runLimit.help", { duration: defaultRunLimit })}</div>
+                    <div className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">{t("routines.runLimit.help", { duration: defaultRunLimit })}</div><RoutineDailyAiRuns value={maxAiRunsPerDay} onChange={setMaxAiRunsPerDay} />
                     {recurrence !== "none" && <div className="mt-3">
                       <label className="flex flex-wrap items-center gap-2 text-[12px] text-ink">
                         <span>{t("routines.overlapLabel")}</span>

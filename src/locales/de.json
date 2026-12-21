@@ -3430,6 +3430,7 @@
   "server.routines.held.noConnections": "Deine Routinen sind pausiert: Alle verbundenen Apps und MCP-Server wurden entfernt. Sie schalten sich wieder ein, wenn du eine App oder einen MCP-Server verbindest oder eine Routine unter Routines wieder einschaltest.",
   "server.routines.turnedBackOn": "Wieder eingeschaltet: {names}. Eine frühere Version hatte sie ausgeschaltet, nachdem ihr Cloud-Desktop nicht gestartet war.",
   "server.routines.turnedBackOnMany": "Wieder eingeschaltet: {names}. Eine frühere Version hatte sie ausgeschaltet, nachdem ihre Cloud-Desktops nicht gestartet waren.",
+  "server.routines.card.aiRunsPerDay": "Durch Prüfungen gestartete KI-Ausführungen pro 24 Stunden: {count}",
   "server.routines.card.conversationKept": "Jede Ausführung setzt die Unterhaltung der vorherigen fort",
   "server.routines.card.script": "Skript: läuft bei jedem Takt ohne KI und weckt den Bot nur, wenn es send zurückgibt. Nutzt: {uses}. Code-SHA256 {sha}",
   "server.routines.card.scriptArgs": "Skript-Argumente: {args}",

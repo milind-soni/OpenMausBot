@@ -1,3 +1,4 @@
+import { duration, timeout, RoutineRequestError } from "./routine-request-limits.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval, withoutSavedScript } from "./routine-request-script.ts";
 import { asSchedule, requestSchedule, restorePatch } from "./routine-request-restore.ts";
@@ -178,17 +179,7 @@ export type UndoRoutineRequestResult =
       ownersBefore?: boolean;
     };
 
-export class RoutineRequestError extends Error {
-  readonly status: number;
-  readonly terminal: boolean;
-
-  constructor(message: string, status = 400, options?: { terminal?: boolean }) {
-    super(message);
-    this.name = "RoutineRequestError";
-    this.status = status;
-    this.terminal = options?.terminal === true;
-  }
-}
+export { RoutineRequestError };
 
 function text(value: string, field: string, max: number): string {
   const trimmed = value.trim();
@@ -206,22 +197,6 @@ function text(value: string, field: string, max: number): string {
 
 function runOn(value: RoutineRequestRunOn | undefined): RoutineRequestRunOn {
   return value ?? "maus";
-}
-
-function duration(value: number | undefined): number {
-  const normalized = value ?? 30;
-  if (!Number.isInteger(normalized) || normalized < 5 || normalized > 240) {
-    throw new RoutineRequestError("durationMinutes must be a whole number from 5 to 240");
-  }
-  return normalized;
-}
-
-function timeout(value: number | null | undefined): number | null | undefined {
-  if (value == null) return value;
-  if (!Number.isInteger(value) || value < 5 || value > 1_440) {
-    throw new RoutineRequestError("timeoutMinutes must be a whole number from 5 to 1440");
-  }
-  return value;
 }
 
 function intervalWeekdays(values: string[]): number[] {
@@ -373,6 +348,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     schedule: normalizeSchedule(input.schedule, now, ownEngine),
     runOn: runOn(input.runOn),
     durationMinutes: duration(input.durationMinutes),
+    ...(input.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: input.maxAiRunsPerDay }),
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
     ...(input.continuity === true ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
@@ -389,6 +365,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine
   if (input.runOn !== undefined) changes.runOn = runOn(input.runOn);
   if (input.durationMinutes !== undefined) changes.durationMinutes = duration(input.durationMinutes);
   if (input.timeoutMinutes !== undefined) changes.timeoutMinutes = timeout(input.timeoutMinutes);
+  if (input.maxAiRunsPerDay !== undefined) changes.maxAiRunsPerDay = input.maxAiRunsPerDay;
   if (input.continuity !== undefined) changes.continuity = input.continuity === true; if (input.sameConversation !== undefined) changes.sameConversation = input.sameConversation === true;
   if (input.overlap !== undefined) changes.overlap = input.overlap;
   if (input.runOnStartup !== undefined) changes.runOnStartup = input.runOnStartup === true;
@@ -591,12 +568,13 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
     runOn: existing.runOn,
     durationMinutes: existing.durationMinutes,
     ...(existing.timeoutMinutes === undefined ? {} : { timeoutMinutes: existing.timeoutMinutes }),
+    ...(existing.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: existing.maxAiRunsPerDay }),
     ...(existing.continuity ? { continuity: true } : {}), ...(existing.sameConversation ? { sameConversation: true } : {}),
     ...(existing.overlap ? { overlap: existing.overlap } : {}),
     ...(existing.runOnStartup ? { runOnStartup: true } : {}),
   };
   if (operation.action !== "update") return base;
-  const { schedule, timeoutMinutes, script, ...changes } = operation.changes;
+  const { schedule, timeoutMinutes, maxAiRunsPerDay, script, ...changes } = operation.changes;
   const merged: RoutineRequestDefinition = {
     ...base,
     ...changes,
@@ -605,6 +583,8 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
   };
   if (timeoutMinutes === null) delete merged.timeoutMinutes;
   else if (timeoutMinutes !== undefined) merged.timeoutMinutes = timeoutMinutes;
+  if (maxAiRunsPerDay === null) delete merged.maxAiRunsPerDay;
+  else if (maxAiRunsPerDay !== undefined) merged.maxAiRunsPerDay = maxAiRunsPerDay;
   if (runsOnce(merged.schedule)) delete merged.runOnStartup;
   return merged;
 }
@@ -678,6 +658,7 @@ function cardCopy(
         : []),
       `Runs on: ${destination}`,
       `Run limit: ${definition.timeoutMinutes === undefined ? "No limit" : `${definition.timeoutMinutes} minutes`}`,
+      ...(definition.maxAiRunsPerDay === undefined ? [] : [serverLine(language, "server.routines.card.aiRunsPerDay", { count: definition.maxAiRunsPerDay })]),
       `Continuity: ${definition.sameConversation ? serverLine(language, "server.routines.card.conversationKept") : definition.continuity ? "Carries the previous run's report into the next run" : "Each run starts fresh"}`,
       `While busy: ${definition.overlap === "queue" ? "Queue one scheduled run; skip further occurrences until it starts" : "Skip overlapping scheduled occurrences"}`,
       ...(definition.runOnStartup || (operation.action === "update" && operation.changes.runOnStartup !== undefined)
@@ -706,6 +687,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     schedule: asSchedule(definition.schedule, now),
     durationMinutes: definition.durationMinutes,
     ...(definition.timeoutMinutes === undefined ? {} : { timeoutMinutes: definition.timeoutMinutes }),
+    ...(definition.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: definition.maxAiRunsPerDay }),
     ...(definition.continuity ? { continuity: true } : {}), sameConversation: definition.sameConversation === true,
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(definition.runOnStartup ? { runOnStartup: true } : {}),
@@ -725,6 +707,7 @@ function updateFromChanges(
   if (changes.runOn !== undefined) patch.runOn = changes.runOn;
   if (changes.durationMinutes !== undefined) patch.durationMinutes = changes.durationMinutes;
   if (changes.timeoutMinutes !== undefined) patch.timeoutMinutes = changes.timeoutMinutes;
+  if (changes.maxAiRunsPerDay !== undefined) patch.maxAiRunsPerDay = changes.maxAiRunsPerDay;
   if (changes.continuity !== undefined) patch.continuity = changes.continuity; if (changes.sameConversation !== undefined) patch.sameConversation = changes.sameConversation;
   if (changes.overlap !== undefined) patch.overlap = changes.overlap;
   if (changes.runOnStartup !== undefined) patch.runOnStartup = changes.runOnStartup;
@@ -800,6 +783,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
         || routine.runOn !== definition.runOn || routine.prompt !== definition.instructions
         || routine.durationMinutes !== definition.durationMinutes
         || routine.timeoutMinutes !== definition.timeoutMinutes
+        || routine.maxAiRunsPerDay !== definition.maxAiRunsPerDay
         || Boolean(routine.continuity) !== Boolean(definition.continuity) || Boolean(routine.sameConversation) !== Boolean(definition.sameConversation)
         || (routine.overlap ?? "skip") !== (definition.overlap ?? "skip")
         || Boolean(routine.runOnStartup) !== Boolean(definition.runOnStartup)
@@ -885,6 +869,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false
     runOn: routine.runOn,
     durationMinutes: routine.durationMinutes,
     ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
+    ...(enabledOnly || routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
     ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
     ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
@@ -1125,6 +1110,7 @@ export class RoutineRequestService {
             schedule: asSchedule(before.schedule, now),
             durationMinutes: before.durationMinutes,
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
+            ...(before.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: before.maxAiRunsPerDay }),
             ...(before.continuity ? { continuity: true } : {}), sameConversation: before.sameConversation === true,
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,

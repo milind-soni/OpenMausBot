@@ -143,6 +143,12 @@ function collapsedField(property: unknown, root: Json): unknown {
  * checks every nested field. */
 function withTopLevelFields(schema: unknown): unknown {
   if (!isObject(schema) || !isObject(schema.properties)) return schema;
+  // At the deepest cut, omit only empty maps: they name no fields and add no constraints.
+  if (!Object.keys(schema.properties).length) {
+    const compact = { ...schema };
+    delete compact.properties;
+    return compact;
+  }
   return { ...schema, properties: Object.fromEntries(Object.entries(schema.properties).map(([name, property]) => [name, collapsedField(property, schema)])) };
 }
 

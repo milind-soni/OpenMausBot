@@ -111,6 +111,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     description: "maus (default) uses configured computer INCLUDING a self-hosted VPS, box uses cloud.",
   },
   timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Run limit, 5 to 240." },
+  max_ai_runs_per_day: { type: "integer", minimum: 1, maximum: 1_440, description: "Daily cap on the AI runs its checks start, 1 to 1,440." },
   clear_timeout: { type: "boolean", description: "Remove the limit." },
   same_conversation: { type: "boolean", description: "Continue the last chat. Defaults on for repeating schedules only." },
   continuity: { type: "boolean", description: "Pass the previous report." },

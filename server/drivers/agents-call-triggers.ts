@@ -19,7 +19,7 @@ const APP_ONLY = ["app", "event", "account"] as const;
 const SAME_CONVERSATION_ONLY = "same_conversation applies only to when=app_event, when=webhook or when=schedule.";
 const REQUEST_ROUTE = "/api/internal/trigger-requests";
 const TAKES = () => ` trigger takes ${argumentNames(fullInputSchema("trigger"))}.`;
-const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "runOnStartup", "script", "script_args", "clear_script"] as const;
+const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "max_ai_runs_per_day", "maxAiRunsPerDay", "continuity", "overlap", "run_on_startup", "runOnStartup", "script", "script_args", "clear_script"] as const;
 
 function jsonRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -273,6 +273,16 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   if (runOn != null) fields.runOn = runOn;
   if (args.clear_timeout === true) fields.timeoutMinutes = null;
   else if (timeoutMinutes != null) fields.timeoutMinutes = timeoutMinutes;
+  if (args.max_ai_runs_per_day != null && args.maxAiRunsPerDay != null && args.max_ai_runs_per_day !== args.maxAiRunsPerDay) {
+    return { fields, error: "Choose one max_ai_runs_per_day value; max_ai_runs_per_day and maxAiRunsPerDay disagree." };
+  }
+  const maxAiRunsPerDay = args.max_ai_runs_per_day ?? args.maxAiRunsPerDay;
+  if (maxAiRunsPerDay != null && (
+    typeof maxAiRunsPerDay !== "number" || !Number.isInteger(maxAiRunsPerDay) || maxAiRunsPerDay < 1 || maxAiRunsPerDay > 1440
+  )) {
+    return { fields, error: "max_ai_runs_per_day must be a whole number from 1 to 1,440. It raises the daily cap on the AI runs a routine's checks start; the default is 24." };
+  }
+  if (maxAiRunsPerDay != null) fields.maxAiRunsPerDay = maxAiRunsPerDay;
   if (typeof args.continuity === "boolean") fields.continuity = args.continuity;
   if (args.overlap !== undefined) fields.overlap = args.overlap;
   if (typeof runOnStartup === "boolean") fields.runOnStartup = runOnStartup;
