@@ -81,7 +81,7 @@ Talk to them like contacts. Watch them work. Approve what matters.
   </picture>
 </a>
 <br>
-<sub>Long-term memory with a separate bank for each bot: turn it on in Settings, or connect your account in Apps.</sub>
+<sub>Long-term memory with a separate bank for each bot: turn it on in Settings and connect your Hindsight account.</sub>
 
 <br>
 <br>
