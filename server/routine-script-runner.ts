@@ -273,31 +273,37 @@ function processGrowth(why: string): () => Promise<number> {
   return () => Promise.resolve(process.memoryUsage.rss() - start);
 }
 
-/** Ends the run when its thread holds more than the cap, typed arrays and other memory outside the heap included. Never
- * skipped: without worker.getHeapStatistics (it came in Node 24), or when it fails, the process's growth since the run
- * began is the measure, which counts every thread's, so a run beside another's large one may be the one stopped. A check
- * still going when the run ends or its thread exits fails ("Worker instance not running"): that says nothing about the
- * runtime, so it is let go. Exported for tests. */
+/** Attach before the worker's online event. Node 24 can reject getHeapStatistics() with ERR_WORKER_NOT_RUNNING
+ * during startup. If the method is missing or fails on a running worker, the fallback counts process growth
+ * from then on, including memory used by other threads. */
 export function watchMemory(worker: Worker, over: () => void): () => void {
-  let measure = typeof worker.getHeapStatistics === "function"
+  const hasStats = typeof worker.getHeapStatistics === "function";
+  let measure = hasStats
     ? () => worker.getHeapStatistics().then((heap) => heap.used_heap_size + heap.external_memory)
     : processGrowth("no worker.getHeapStatistics");
   let checking = false, ended = false;
   worker.once("exit", () => {
     ended = true;
   });
-  const timer = setInterval(() => {
-    if (checking) return;
+  let online = !hasStats, due = false;
+  const check = () => {
+    if (ended || checking) return;
+    if (!online) { due = true; return; }
     checking = true;
     measure().then((bytes) => {
-      if (bytes > MEMORY_BYTES) over();
+      if (!ended && bytes > MEMORY_BYTES) over();
     }, (error: unknown) => {
       if (ended) return;
       measure = processGrowth(`worker.getHeapStatistics failed: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => {
       checking = false;
     });
-  }, MEMORY_CHECK_MS);
+  };
+  if (hasStats) worker.once("online", () => {
+    online = true;
+    if (due) check();
+  });
+  const timer = setInterval(check, MEMORY_CHECK_MS);
   timer.unref?.();
   return () => {
     ended = true;

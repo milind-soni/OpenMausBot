@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 import { describe, expect, it, vi } from "vitest";
 
 import { readResult, scanScript, SCRIPT_CODE_BYTES, SCRIPT_MEMORY_MB, SCRIPT_USES_MAX, SEND_CHARS, type ScriptInput, type ScriptTools } from "./routine-script.ts";
-import { callRefusal, runScript, SCRIPT_CALLS_AT_ONCE, SCRIPT_CALLS_PER_RUN, SCRIPTS_AT_ONCE, SCRIPTS_PER_BOT } from "./routine-script-runner.ts";
+import { callRefusal, runScript, watchMemory, SCRIPT_CALLS_AT_ONCE, SCRIPT_CALLS_PER_RUN, SCRIPTS_AT_ONCE, SCRIPTS_PER_BOT } from "./routine-script-runner.ts";
 import { scriptResult } from "./host/routine-scripts.ts";
 
 const tools = (over: Partial<ScriptTools> = {}): ScriptTools => ({
@@ -384,6 +384,25 @@ describe("what a run may reach", () => {
       .toMatchObject({ ok: false, error: expect.stringContaining(`at most ${SCRIPT_CALLS_PER_RUN} tool calls`) });
   });
 
+  it("checks a slow worker's own memory as soon as it comes online", async () => {
+    vi.useFakeTimers();
+    const heap = vi.fn().mockResolvedValue({ used_heap_size: 1, external_memory: SCRIPT_MEMORY_MB * 1024 * 1024 });
+    const worker = Object.assign(new EventEmitter(), { getHeapStatistics: heap });
+    const over = vi.fn();
+    const stop = watchMemory(worker as unknown as Worker, over);
+    try {
+      await vi.advanceTimersByTimeAsync(300);
+      expect(heap).not.toHaveBeenCalled();
+      worker.emit("online");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(heap).toHaveBeenCalledOnce();
+      expect(over).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("lets go of a memory check that fails because the run ended or its thread exited, and says nothing", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     // A fresh copy of the runner: its say-once mark is the module's own, and an earlier test may have used it.
@@ -400,6 +419,7 @@ describe("what a run may reach", () => {
           getHeapStatistics: () => { asked(); return new Promise<never>((_, reject) => { fail = reject; }); },
         }) as unknown as Worker;
         const stop = watchMemory(worker, () => {});
+        worker.emit("online");
         await checked;
         if (end === "stopped") stop();
         else worker.emit("exit", 1);
