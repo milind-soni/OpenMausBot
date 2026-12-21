@@ -117,7 +117,7 @@ import { signInCardText } from "./connector-card-text.ts";
 import { BOT_HELD_CODE, BOT_PAUSED_CODE } from "../shared/bot-limit.ts"; import { createBotHolds } from "./host/bot-holds.ts"; import { createBotHoldRoutes } from "./routes/bot-holds.ts"; import { createCliLogin } from "./routes/cli-login.ts"; import { createExtensionLogin } from "./routes/extension-login.ts"; import { extensionOrigins } from "../shared/mausbot-protocol.ts"; import { EXTENSION_LINK_PATH } from "../shared/browser-link.ts"; import { createChromeLinkHost } from "./host/chrome-link.ts"; import { createStarterAwake } from "./host/starter-awake.ts"; import { useCloudTurnCap } from "./host/cloud-turn-cap.ts"; import { heldKind } from "./perf/turn-record.ts"; import { createStarterCaps } from "./host/starter-caps.ts"; import { createStarterRoutineWake, workInFlight, type StarterRoutineWake } from "./host/starter-routine-wake.ts"; import { createStarterAwakeRoutes } from "./routes/starter-awake.ts"; import { chiefOfStaffPrompt, chiefOfStaffSystemPrompt } from "./chief-of-staff.ts"; import { coordinateMessageMax, coordinateTooLong, reportBackTooLong } from "./too-long.ts"; import { chiefAbsentFrom, createChiefRooms } from "./host/chief-rooms.ts"; import { chiefLevel, readTeamRolesWith } from "./chief-level.ts"; import { defaultBotRefusal, ensureDefaultBot } from "./default-bot.ts";
 import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
-import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { activeHindsightKey, hindsightMcpServers, hindsightStatus, recallHindsight, retainHindsight } from "./hindsight/hindsight.ts";
+import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts"; import { activeHindsightKey, hindsightMcpServers, hindsightStatus, recallHindsight, retainHindsight } from "./hindsight/hindsight.ts"; import { HindsightConnect } from "./hindsight/connect.ts"; import { createHindsightConnectRoutes } from "./hindsight/connect-routes.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
@@ -1479,6 +1479,7 @@ const browserCleanup: BrowserCleanupCoordinator = new BrowserCleanupCoordinator(
 });
 const phoneSecrets = new PhoneSecretBridge(postDesktopPrivateMessage, undefined, undefined, DESKTOP_MANAGED); const phonePushAccess = new PhonePushAccessSource({ tunnelFile: join(DATA_DIR, TUNNEL_CREDENTIALS_FILE), defaultControlPlane: DEFAULT_COMPANION_CONTROL_PLANE_URL, cloudHome: CLOUD_HOME });
 const boatSignInHost = createBoatSignInHost({ desktop: DESKTOP_MANAGED, hosted: Boolean(CLOUD_HOME) || HOSTED_WORKSPACE, port: PORT, dataDir: DATA_DIR, cfg, refresh: () => { Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); }, managedBoatOwners: () => managedBoatOwners(), operationConflict: () => providerOperationConflict("box"), transitions: { add: (provider) => computerProviderConfigTransitions.add(provider), delete: (provider) => computerProviderConfigTransitions.delete(provider), has: (provider) => computerProviderConfigTransitions.has(provider) }, post: (message) => postDesktopPrivateMessage(message as unknown as DesktopPrivateMessage) }); Object.assign(cfg, loadConfig()); ROUTES.push(boatSignInHost.routes);
+const hindsightConnectHere = !CLOUD_HOME && !HOSTED_WORKSPACE; ROUTES.push(createHindsightConnectRoutes({ connect: new HindsightConnect(), offered: hindsightConnectHere }));
 utilityParentPort?.on("message", (event) => {
   const message = event?.data as object | undefined;
   try {
@@ -11464,7 +11465,7 @@ function configStatus() {
     cerebras: keyStatus(cfg.cerebras?.key),
     groq: keyStatus(cfg.groq?.key), greenference: keyStatus(cfg.greenference?.key), modelgo: keyStatus(cfg.modelgo?.key),
     meta: keyStatus(cfg.meta?.key), deepseek: keyStatus(cfg.deepseek?.key),
-    xResearch: xResearchStatus(), treg: keyStatus(cfg.treg?.key), postiz: { ...keyStatus(cfg.postiz?.key), ...(cfg.postiz?.url ? { url: cfg.postiz.url } : {}) }, ...(CLOUD_TEAM ? {} : { hindsight: { ...keyStatus(cfg.hindsight?.key), ...hindsightStatus(cfg.hindsight) } }),
+    xResearch: xResearchStatus(), treg: keyStatus(cfg.treg?.key), postiz: { ...keyStatus(cfg.postiz?.key), ...(cfg.postiz?.url ? { url: cfg.postiz.url } : {}) }, ...(CLOUD_TEAM ? {} : { hindsight: { ...keyStatus(cfg.hindsight?.key), ...hindsightStatus(cfg.hindsight), ...(hindsightConnectHere ? { connect: true as const } : {}) } }),
     anthropic: { ...keyStatus(cfg.anthropic?.key), everyClaudeBot: cfg.anthropic?.everyClaudeBot !== false },
     openai: keyStatus(cfg.openai?.key),
     openrouter: keyStatus(cfg.openrouter?.key),

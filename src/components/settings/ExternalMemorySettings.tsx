@@ -4,6 +4,8 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { hindsightConnectShown } from "@/lib/hindsight-connect";
+import { HindsightConnect } from "../keys/HindsightConnect";
 import { KeyRow } from "../keys/KeyRow";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../SettingsPrimitives";
 
@@ -45,7 +47,8 @@ export function ExternalMemorySettings() {
           <Switch data-hindsight-switch="" checked={on} aria-label={t("settings.externalMemory.hindsight.switch")} disabled={saving} onClick={() => void toggle()}
             className="disabled:cursor-wait disabled:opacity-50" />
         </SettingRow>
-        {on && <KeyRow id="hindsight" rejected={hindsight.rejected === true} />}
+        {on && <KeyRow id="hindsight" rejected={hindsight.rejected === true}
+          connect={hindsightConnectShown({ hindsight }) ? (save) => <HindsightConnect onKey={save} /> : undefined} />}
       </SettingsRows>
     </SettingsGroup>
   );

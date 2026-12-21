@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true };
+type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true; connect?: true };
 const fixture = vi.hoisted(() => ({
   state: { instances: [], bots: [], config: {} as { hindsight?: Hindsight } },
   patches: [] as unknown[],
@@ -19,6 +19,8 @@ vi.mock("@/state/store", async (original) => ({
     return { hindsight: { ...fixture.state.config.hindsight, ...patch.hindsight } };
   },
 }));
+
+vi.mock("@/state/api", () => ({ api: async () => ({ state: "idle" }) }));
 
 const { ExternalMemorySettings } = await import("./ExternalMemorySettings");
 const { SettingsLook } = await import("../SettingsPrimitives");
@@ -73,4 +75,21 @@ it("says it is on for every bot once keyed, and says so when Hindsight refused t
   await show({ enabled: true, configured: true, last4: "abcd", rejected: true });
   expect(stateLine()).toBe("rejected");
   expect(container.textContent).toContain("Hindsight didn't accept this key.");
+});
+
+it("offers Connect with Hindsight beside Save where the server offers it, and not where it does not", async () => {
+  await show({ enabled: true, configured: false });
+  expect(container.querySelector("[data-hindsight-connect]")).toBeNull();
+  await show({ enabled: true, configured: false, connect: true });
+  const connect = container.querySelector("[data-hindsight-connect]");
+  expect(connect?.textContent).toBe("Connect with Hindsight");
+  expect(connect?.closest("[data-key-row]")?.querySelector("[data-key-save]")).not.toBeNull();
+  expect(container.querySelector("[data-key-input]")).not.toBeNull();
+});
+
+it("a saved key shows no Connect button until it is being replaced", async () => {
+  await show({ enabled: true, configured: true, last4: "abcd", connect: true });
+  expect(container.querySelector("[data-hindsight-connect]")).toBeNull();
+  await act(async () => { container.querySelector<HTMLButtonElement>("[data-key-replace]")!.click(); });
+  expect(container.querySelector("[data-hindsight-connect]")).not.toBeNull();
 });

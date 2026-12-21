@@ -49,7 +49,7 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
 
     const saved = await api("/api/config?secretStorage=external", "PUT", { hindsight: { key: GOOD } });
     expect(saved.status).toBe(200);
-    expect(saved.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: false });
+    expect(saved.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: false, connect: true });
     expect(JSON.stringify(saved.body)).not.toContain(GOOD);
     const disk = JSON.parse(readFileSync(join(fixture.info.dataDir, "config.json"), "utf8"));
     expect(disk.hindsight, "the desktop's store holds the key, not config.json").toEqual({ key: "" });
@@ -58,7 +58,7 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     await turn(bot, "Where is the launch party happening?");
     expect(calls.filter((call) => call.path.includes("/banks/")), "nothing reaches Hindsight while it is off").toEqual([]);
 
-    expect((await api("/api/config", "PATCH", { hindsight: { enabled: true } })).body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true });
+    expect((await api("/api/config", "PATCH", { hindsight: { enabled: true } })).body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, connect: true });
     const before = sent().length;
     await turn(bot, "Where is the launch party happening?");
     const turnText = sent().slice(before);
