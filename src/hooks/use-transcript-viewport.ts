@@ -297,9 +297,11 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const noteLeftEnd = useCallback(() => {
     if (!atLiveEnd(scrollRef.current)) followEvent({ type: "leftEnd" });
   }, [followEvent]);
-  const onTranscriptResize = useCallback(() => {
+  // A layout change keeps a reader who was at the end there, following or not: only their own scroll takes it away.
+  const onTranscriptResize = useCallback((relaid: boolean) => {
     const el = scrollRef.current;
-    if (el && !followBottomGrowth(el, followRef.current, smoothFollow())) noteLeftEnd();
+    const keepEnd = followRef.current || (relaid && !wantsJumpToLatest(followNow.current.follow));
+    if (el && !followBottomGrowth(el, keepEnd, followRef.current && smoothFollow())) noteLeftEnd();
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 
