@@ -914,6 +914,7 @@ describe("bot memory API", () => {
       );
       expect(before.body.approxTokens).toBe(Math.ceil(before.body.totalBytes / 4));
       expect(typeof before.body.note).toBe("string");
+      expect(before.body.delivery).toBe("system");
 
       await api("PATCH", `/api/bots/${bot.id}`, { soul: "Never file noise." });
       const after = await api("GET", `/api/bots/${bot.id}/system-prompt`);

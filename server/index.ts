@@ -230,7 +230,7 @@ import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
 
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
-import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
+import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts"; import { promptDeliveryFor } from "./prompt-delivery.ts";
 import { attachmentNamesReady, forgetNotificationReader, liveAppRows, openCardRows, closeMessageSearch, closeMessageDb, chatFollowups, settleChatFollowups, threadsReferencing, logNotification, threadsWithCardsSince } from "./message-db.ts"; import { closeThreadRows, startThreadRows } from "./registry-dual.ts";
 import { briefCrossingLabel, claimRecallCrossings } from "./recall-disclosure.ts";
 import { recentWork, recentWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
@@ -2905,7 +2905,7 @@ const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) 
 function previewSystemPrompt(bot: BotRecord) {
   const persona = botPersona(bot);
   const instance = registry.get(bot.modelSelection.instanceId);
-  const caps = instance?.adapter.capabilities;
+  const caps = instance?.adapter.capabilities; const delivery = instance ? promptDeliveryFor(instance, registry.lastSnapshot(instance.instanceId)) : undefined;
   const teamComputer = inheritedTeamComputer(bot);
   const previewComputer = teamComputer ? "cloud" : bot.computer;
   const computerPromptKind = resolveComputerPromptKind({
@@ -2964,7 +2964,7 @@ function previewSystemPrompt(bot: BotRecord) {
   return {
     sections: built.sections,
     totalBytes,
-    approxTokens: Math.ceil(totalBytes / 4), heavy: heavyPrompt(built.sections),
+    approxTokens: Math.ceil(totalBytes / 4), heavy: heavyPrompt(built.sections), ...(delivery ? { delivery } : {}),
     note:
       "Preview from current bot settings, not the exact prompt of a running task. Task folders, notes, recall, selected skills and available connections can change the dispatched prompt. Token count is an estimate.",
   };

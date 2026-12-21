@@ -8732,6 +8732,8 @@
   "botOverview.recentEmpty": "Nothing changed recently.",
   "botOverview.promptPreview": "Prompt preview",
   "botOverview.promptPreviewCount": "Prompt preview · {bytes} bytes ≈ {tokens} tokens",
+  "botOverview.promptDeliverySystem": "Delivered at system priority, ahead of user messages.",
+  "botOverview.promptDeliveryUser": "Delivered at the start of the user message, not at system priority. The engine’s own system instructions take precedence.",
   "botOverview.promptError": "Couldn’t load the prompt preview.",
   "botOverview.bytes": "{count} bytes",
   "botSettings.search": "Search",

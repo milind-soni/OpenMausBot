@@ -128,6 +128,7 @@ it("saves keys for any OpenCode provider on a Cloud, shows only their names, and
   expect(started().env.OPENAI_API_KEY).toBeUndefined();
 
   const { bot } = (await api("POST", "/api/bots", { name: "Venice bot", modelSelection: { instanceId: "opencodeGo", model: "fixture/warm" } })).body;
+  expect((await api("GET", `/api/bots/${bot.id}/system-prompt`)).body.delivery).toBe("user");
   const thread = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Mine" })).body.task.threadId as string;
   const prompts = `${dump}.prompts.jsonl`;
   rmSync(prompts, { force: true });

@@ -227,6 +227,9 @@ const stdioGuard = join(outdir, "drivers", "acp", "stdio-write-guard.cjs");
 mkdirSync(dirname(stdioGuard), { recursive: true });
 copyFileSync(join(server, "drivers", "acp", "stdio-write-guard.cjs"), stdioGuard);
 
+// OpenCode loads this directory as a configured plugin (server/drivers/acp/opencode-system.ts).
+cpSync(join(server, "drivers", "acp", "opencode-system-prompt"), join(outdir, "drivers", "acp", "opencode-system-prompt"), { recursive: true });
+
 // The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
 shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));
 
