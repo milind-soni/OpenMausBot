@@ -29,6 +29,8 @@ export interface SettledTurnUsage {
 
 export interface PostTurnHookDeps {
   config(): AppConfig["postTurnHook"];
+  /** Off the grid stops the delivery: the choice applies to every turn settled after it is made. */
+  offTheGrid?(): boolean;
   log(line: string): void;
   fetch?: typeof fetch;
 }
@@ -51,7 +53,7 @@ export function createPostTurnHook(deps: PostTurnHookDeps) {
     turnSettled(row: UsageRow): void {
       const hook = deps.config();
       const usage = settledUsage(row);
-      if (!hook || !usage || !firstInTurn(settled, row)) return;
+      if (!hook || !usage || deps.offTheGrid?.() || !firstInTurn(settled, row)) return;
       if (settled.size > TURNS_REMEMBERED) settled.delete(settled.keys().next().value!);
       void deliver(hook, usage, deps);
     },

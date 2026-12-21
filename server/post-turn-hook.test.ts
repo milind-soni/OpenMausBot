@@ -42,6 +42,16 @@ const answering = () => vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: 
 const bodies = (fetcher: ReturnType<typeof answering>) => fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
 
 describe("post-turn hook", () => {
+  it("sends nothing while Off the grid is on", async () => {
+    const fetcher = answering();
+    const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), offTheGrid: () => true, log: () => {}, fetch: fetcher });
+
+    hook.turnSettled(row());
+    await settle();
+
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("posts one settled record per complete turn, however many rows the turn booked", async () => {
     const fetcher = answering();
     const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), log: () => {}, fetch: fetcher });
