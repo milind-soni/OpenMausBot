@@ -479,6 +479,34 @@ describe("scoped remote MCP subprocess", () => {
     expect((await stopped)[0]).toBe(0);
   });
 
+  it("opens a modern-only upstream when the engine probes server/discover before initialize", async () => {
+    http = await startFakeHttpMcp({
+      modern: true,
+      tools: [{ name: "read", inputSchema: { type: "object" } }],
+    });
+    start(gateServer({
+      name: "notes", server: { type: "http", url: http.url, headers: { Authorization: `Bearer ${TOKEN}` } },
+      budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] },
+    })!);
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    };
+    send({ id: 1, method: "server/discover", params: { _meta: meta } });
+    const discovered = await answer();
+    expect(discovered.error).toBeUndefined();
+    expect(discovered.result.supportedVersions).toEqual(["2026-07-28"]);
+    send({ id: 2, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+    const discovers = http.requests.filter((request) => request.method === "server/discover");
+    expect(discovers).toHaveLength(2);
+    expect((discovers.at(-1)?.params as { _meta?: unknown } | undefined)?._meta).toEqual(meta);
+    expect(http.requests.map((request) => request.method)).toEqual(["server/discover", "server/discover", "tools/list"]);
+  });
+
   it("writes an upstream failure to stderr as well as the reply", async () => {
     fixture = await remoteFixture("http");
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);

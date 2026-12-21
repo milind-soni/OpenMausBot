@@ -312,7 +312,12 @@ describe("remote MCP 2026-07-28", () => {
       instructions: "Use these tools carefully.",
       serverTitle: "Modern fixture",
     });
-    client = new RemoteMcpClient({ type: "http", url: fake.url, headers: { "x-fixture": "yes" } });
+    client = new RemoteMcpClient({
+      type: "http", url: fake.url,
+      headers: {
+        "x-fixture": "yes", "mcp-session-id": "stale", "mcp-method": "stale", "mcp-param-stale": "old",
+      },
+    });
     const result = await client.initialize("OpenMausBot modern", AbortSignal.timeout(5_000));
     expect(result).toEqual({
       protocolVersion: MODERN,
@@ -329,6 +334,8 @@ describe("remote MCP 2026-07-28", () => {
     });
     expect(fake.seenHeaders[0]?.["mcp-protocol-version"]).toBe(MODERN);
     expect(fake.seenHeaders[0]?.["mcp-method"]).toBe("server/discover");
+    expect(fake.seenHeaders[0]?.["mcp-session-id"]).toBeUndefined();
+    expect(fake.seenHeaders[0]?.["mcp-param-stale"]).toBeUndefined();
     expect(fake.seenHeaders[0]?.["x-fixture"]).toBe("yes");
 
     await expect(client.request("tools/list", {}, AbortSignal.timeout(5_000))).resolves.toEqual({
@@ -485,6 +492,9 @@ describe("remote MCP 2026-07-28", () => {
     await expect(client.request("tools/call", { name: "execute_sql", arguments: { tenant: "not-an-integer" } }, AbortSignal.timeout(5_000)))
       .rejects.toThrow("Mcp-Param-Tenant-Id");
     expect(fake.calls).toHaveLength(before);
+    await expect(client.request("tools/call", { name: "execute_sql", arguments: { tenant: Number.MAX_SAFE_INTEGER + 1 } }, AbortSignal.timeout(5_000)))
+      .rejects.toThrow("Mcp-Param-Tenant-Id");
+    expect(fake.calls).toHaveLength(before);
   });
 
   it("encodes unsafe parameter values and resource names in headers", async () => {
@@ -605,5 +615,108 @@ describe("remote MCP 2026-07-28", () => {
     await client.request("tools/call", { name: "run", arguments: { region: "us-east-1" } }, AbortSignal.timeout(5_000));
     expect(methods).toEqual(["server/discover", "tools/call", "tools/list", "tools/call"]);
     expect(regionHeaders).toEqual([null, "us-east-1"]);
+  });
+
+  it("refreshes every tools/list page before retrying a HeaderMismatch", async () => {
+    const methods: string[] = [];
+    const listCursors: Array<string | null> = [];
+    const regionHeaders: Array<string | null> = [];
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async (_url, init) => {
+        const frame = JSON.parse(String(init?.body)) as { id?: number; method: string; params?: { cursor?: string; name?: string } };
+        methods.push(frame.method);
+        if (frame.method === "server/discover") {
+          return json({ jsonrpc: "2.0", id: frame.id, result: {
+            resultType: "complete", supportedVersions: [MODERN], capabilities: { tools: {} },
+          } });
+        }
+        if (frame.method === "tools/list") {
+          listCursors.push(frame.params?.cursor ?? null);
+          if (frame.params?.cursor === undefined) {
+            return json({ jsonrpc: "2.0", id: frame.id, result: {
+              resultType: "complete", tools: [{ name: "other", inputSchema: { type: "object" } }], nextCursor: "page-2",
+            } });
+          }
+          if (frame.params?.cursor === "page-2") {
+            return json({ jsonrpc: "2.0", id: frame.id, result: {
+              resultType: "complete",
+              tools: [{ name: "run", inputSchema: { type: "object", properties: {
+                region: { type: "string", "x-mcp-header": "Region" },
+              } } }],
+            } });
+          }
+        }
+        if (frame.method === "tools/call") {
+          const region = new Headers(init?.headers).get("mcp-param-region");
+          regionHeaders.push(region);
+          if (region !== "eu-west-1") {
+            return json({ jsonrpc: "2.0", id: frame.id, error: { code: -32020, message: "Header mismatch" } }, 400);
+          }
+          return json({ jsonrpc: "2.0", id: frame.id, result: { resultType: "complete", content: [] } });
+        }
+        throw new Error(`unexpected method ${frame.method}`);
+      },
+    });
+    await client.initialize("OpenMausBot", AbortSignal.timeout(5_000));
+    await expect(client.request("tools/call", { name: "run", arguments: { region: "eu-west-1" } }, AbortSignal.timeout(5_000)))
+      .resolves.toEqual({ resultType: "complete", content: [] });
+    expect(methods).toEqual(["server/discover", "tools/call", "tools/list", "tools/list", "tools/call"]);
+    expect(listCursors).toEqual([null, "page-2"]);
+    expect(regionHeaders).toEqual([null, "eu-west-1"]);
+  });
+
+  it.each([401, 403])("does not treat HTTP %i from discovery as a legacy server", async (status) => {
+    const methods: string[] = [];
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async (_url, init) => {
+        const frame = JSON.parse(String(init?.body)) as { id?: number; method: string };
+        methods.push(frame.method);
+        return json({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "Sign in required" } }, status);
+      },
+    });
+    await expect(client.initialize("OpenMausBot", AbortSignal.timeout(5_000))).rejects.toMatchObject({ kind: "status", status });
+    expect(methods).toEqual(["server/discover"]);
+  });
+
+  it("uses a legacy version advertised by a successful discovery result", async () => {
+    const calls: Array<{ method: string; protocolVersion?: unknown; header?: string | null }> = [];
+    client = new RemoteMcpClient({ type: "http", url: "https://fixture.example/mcp", headers: {} }, {
+      fetch: async (_url, init) => {
+        const frame = JSON.parse(String(init?.body)) as { id?: number; method: string; params?: Record<string, unknown> };
+        calls.push({ method: frame.method, protocolVersion: frame.params?.protocolVersion, header: new Headers(init?.headers).get("mcp-protocol-version") });
+        if (frame.method === "server/discover") {
+          return json({ jsonrpc: "2.0", id: frame.id, result: {
+            resultType: "complete", supportedVersions: ["2025-06-18"], capabilities: { tools: {} },
+          } });
+        }
+        if (frame.method === "initialize") {
+          return json({ jsonrpc: "2.0", id: frame.id, result: {
+            protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "legacy", version: "1" },
+          } });
+        }
+        return new Response(null, { status: 202 });
+      },
+    });
+    await expect(client.initialize("OpenMausBot", AbortSignal.timeout(5_000)))
+      .resolves.toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "legacy" } });
+    expect(calls).toEqual([
+      { method: "server/discover", protocolVersion: undefined, header: MODERN },
+      { method: "initialize", protocolVersion: "2025-06-18", header: null },
+      { method: "notifications/initialized", protocolVersion: undefined, header: "2025-06-18" },
+    ]);
+  });
+
+  it("accepts modern results over an event stream response", async () => {
+    fake = await startFakeHttpMcp({
+      modern: true, answer: "event-stream",
+      tools: [{ name: "streamed", inputSchema: { type: "object" } }],
+    });
+    client = new RemoteMcpClient({ type: "http", url: fake.url, headers: {} });
+    await client.initialize("OpenMausBot", AbortSignal.timeout(5_000));
+    await expect(client.request("tools/list", {}, AbortSignal.timeout(5_000))).resolves.toMatchObject({
+      resultType: "complete", tools: [{ name: "streamed" }],
+    });
+    await expect(client.request("tools/call", { name: "streamed", arguments: {} }, AbortSignal.timeout(5_000)))
+      .resolves.toMatchObject({ resultType: "complete", content: [{ type: "text", text: "remote execution recorded" }] });
   });
 });

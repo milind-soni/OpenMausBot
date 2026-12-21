@@ -374,7 +374,15 @@ export class RemoteMcpClient {
         return await this.performRequest(method, params, signal, modernVersion);
       } catch (error) {
         if (!isHeaderMismatch(error) || signal.aborted) throw error;
-        await this.request("tools/list", {}, signal).catch(() => {});
+        const previous = new Map(this.toolHeaders);
+        try {
+          await this.refreshToolHeaders(signal);
+        } catch (refreshError) {
+          this.toolHeaders.clear();
+          for (const [name, fields] of previous) this.toolHeaders.set(name, fields);
+          if (signal.aborted) throw refreshError;
+          throw error;
+        }
         if (signal.aborted || this.toolHeaderSignature(params) === before) throw error;
         return this.performRequest(method, params, signal, modernVersion);
       }
@@ -473,6 +481,7 @@ export class RemoteMcpClient {
 
   private discoveryFallback(error: unknown, signal: AbortSignal): { kind: "legacy"; version: string } | undefined {
     if (signal.aborted || this.closed || !(error instanceof McpHttpError)) return undefined;
+    if (error.kind === "status" && (error.status === 401 || error.status === 403)) return undefined;
     if (error.rpcCode === -32020 || error.rpcCode === -32021) return undefined;
     if (error.rpcCode === -32022) {
       const legacy = bestLegacyVersion(parseSupportedVersions(error.supportedVersions));
@@ -607,6 +616,19 @@ export class RemoteMcpClient {
       return JSON.stringify(toolHeaderValues(fields, params.arguments ?? {}));
     } catch {
       return "invalid";
+    }
+  }
+
+  private async refreshToolHeaders(signal: AbortSignal): Promise<void> {
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page += 1) {
+      const result = await this.request("tools/list", cursor === undefined ? {} : { cursor }, signal);
+      if (!isRecord(result)) return;
+      const next = result.nextCursor;
+      if (typeof next !== "string" || !next || cursors.has(next)) return;
+      cursors.add(next);
+      cursor = next;
     }
   }
 

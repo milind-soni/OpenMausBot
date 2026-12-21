@@ -188,7 +188,21 @@ const client = new RemoteMcpClient(spec, {
 const pending = new Map<string, AbortController>();
 const tasks = new Set<Promise<void>>();
 let initialized = false;
+let upstreamOpening: Promise<unknown> | undefined;
 let closing = false;
+
+function openUpstream(signal: AbortSignal): Promise<unknown> {
+  if (!upstreamOpening) {
+    const opening = client.initialize("OpenMausBot tool proxy", signal, HANDSHAKE);
+    upstreamOpening = opening;
+    void opening.then(() => {
+      if (client.extensions === "refused") process.stderr.write("mcp-remote-proxy: the server refused the MCP Apps extension; connected without it\n");
+    }, () => {
+      if (upstreamOpening === opening) upstreamOpening = undefined;
+    });
+  }
+  return upstreamOpening;
+}
 
 /** Clients on a newer protocol revision name it in _meta on every request; the upstream session
  * negotiated its own and a strict server refuses a foreign one. server/discover reads that _meta
@@ -244,13 +258,13 @@ function legacyInitializeResult(result: unknown, engineParams: unknown): unknown
 /** A tool only an MCP app's view may call is never listed to the engine, and a call to it is refused. */
 async function upstream(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
   if (method === "initialize") {
-    const result = await client.initialize("OpenMausBot tool proxy", signal, HANDSHAKE);
-    if (client.extensions === "refused") process.stderr.write("mcp-remote-proxy: the server refused the MCP Apps extension; connected without it\n");
+    const result = await openUpstream(signal);
     const initialized = legacyInitializeResult(result, params);
     observer?.initialized(initialized);
     return initialized;
   }
   if (method === "tools/call" && isRecord(params) && appOnly.has(params.name as string)) throw new Refusal(-32602, APP_ONLY_REFUSAL);
+  await openUpstream(signal);
   const result = await client.request(method, upstreamParams(method, params), signal);
   if (method === "server/discover") {
     const fields = discoveryFields(params);
