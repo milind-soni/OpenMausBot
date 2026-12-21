@@ -13,6 +13,7 @@ import {
 import { BOT_AVATAR_CROPS } from "../../shared/bot-avatar";
 import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, type BotBodyId } from "../../shared/bot-body";
 import { BotAvatar, MausAvatar } from "./Avatar";
+import { WinkfoldBodyPicker } from "./WinkfoldBodyPicker";
 import { AvatarImageGenerator } from "./AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "./avatar-editing";
 import { t } from "@/lib/i18n";
@@ -207,6 +208,11 @@ export function BotProfileAvatarCard({
                 </div>
               </div>
             ))}
+            <WinkfoldBodyPicker
+              body={bot.mascotBody ?? "cursor"}
+              headingClassName="mb-2 mt-4 text-[12px] font-medium text-ink-secondary"
+              renderBody={(id) => <BodyButton key={id} id={id} name={bodyName(id)} bot={bot} busy={busy} onPatch={onPatch} />}
+            />
           </>
         )}
 

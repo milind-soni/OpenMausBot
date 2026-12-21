@@ -12,6 +12,8 @@ import { mayRename, useTeamPeople } from "@/state/team-people";
 import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, isCarvedBody, type BotBodyId } from "../../../shared/bot-body";
 import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { MausAvatar } from "../Avatar";
+import { WinkfoldBodyPicker } from "../WinkfoldBodyPicker";
+import { isWinkfoldBody } from "../../../shared/winkfold-bodies";
 import { AvatarImageGenerator } from "../AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "../avatar-editing";
 import { Segmented } from "./rows";
@@ -59,7 +61,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
     && (team ? mayRename(other, team) : !state.config?.team));
   const festival = useFestivalDress();
   const costume = wornBody(bot.mascotBody, bot.color, festival);
-  const [moreLooks, setMoreLooks] = useState(() => Boolean(festival) || isCarvedBody(body) || Boolean(bot.mascotExpression && bot.mascotExpression !== "idle"));
+  const [moreLooks, setMoreLooks] = useState(() => Boolean(festival) || isCarvedBody(body) || isWinkfoldBody(body) || Boolean(bot.mascotExpression && bot.mascotExpression !== "idle"));
   const dressedAs = festival && costume !== body && isCarvedBody(costume) ? bodyName(costume) : null;
   const bodyButton = (id: BotBodyId, name: string) => (
     <button
@@ -194,6 +196,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
                     </div>
                   </div>
                 ))}
+                <WinkfoldBodyPicker body={body} headingClassName="px-1 pb-1.5 pt-2 text-[12px] text-ink-tertiary" renderBody={(id) => bodyButton(id, bodyName(id))} />
                 <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
                   <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
                   {PICKABLE_STATES.map((expression) => (

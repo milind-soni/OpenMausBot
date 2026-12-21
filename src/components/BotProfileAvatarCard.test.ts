@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { StoreProvider, type Bot } from "@/state/store";
 import { MASCOT_BODY_IDS, MASCOT_BODIES } from "../../shared/mascot-bodies";
 import { CARVED_BODIES, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS } from "../../shared/carved-bodies";
+import { winkfoldPackBodies } from "../../shared/winkfold-bodies";
 import { BotProfileAvatarCard } from "./BotProfileAvatarCard";
 
 function makeBot(overrides: Partial<Bot> = {}): Bot {
@@ -46,6 +47,21 @@ describe("BotProfileAvatarCard body picker", () => {
     for (const id of MASCOT_BODY_IDS) {
       expect(markup).toContain(`aria-label="Use the ${MASCOT_BODIES[id].name} body"`);
     }
+  });
+
+  it("offers Winkfold's avatars one pack at a time, opening on the pack the bot wears", () => {
+    const fresh = renderCard(makeBot());
+    expect(fresh).toContain(">Winkfold<");
+    expect(fresh).toContain('data-winkfold-pack="doodles" aria-pressed="true"');
+    expect(fresh).toContain('data-winkfold-bodies="doodles"');
+    expect(fresh).toContain('aria-label="Use the Side-Eye body"');
+
+    const wearing = renderCard(makeBot({ mascotBody: "wf-bauhaus-dizzy" }));
+    expect(wearing).toContain('data-winkfold-pack="bauhaus" aria-pressed="true"');
+    expect(wearing).toContain('data-winkfold-pack="doodles" aria-pressed="false"');
+    for (const id of winkfoldPackBodies("bauhaus")) expect(wearing).toContain(`data-winkfold-body="${id.replace("wf-bauhaus-", "bauhaus/")}"`);
+    expect(wearing).not.toContain('aria-label="Use the Side-Eye body"');
+    expect(wearing).toContain('aria-pressed="true" aria-label="Use the Dizzy body"');
   });
 
   it("offers each festival's bodies in their own row", () => {
