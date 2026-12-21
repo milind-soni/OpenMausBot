@@ -105,7 +105,7 @@ describe("OpenCode system prompt route", () => {
   it("appends the session's prompt as a system part for the model request", async () => {
     const directory = mkdtempSync(join(tmpdir(), "omb-opencode-plugin-"));
     try {
-      const plugin = await import(pathToFileURL(join(here, "opencode-system-prompt", "server.js")).href) as {
+      const plugin = await import(pathToFileURL(join(here, "opencode-system-prompt", "index.js")).href) as {
         default: {
           id: string;
           setup(ctx: { options?: { directory?: string }; session: { hook: ContextHook } }): Promise<void>;

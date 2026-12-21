@@ -2,6 +2,6 @@
   "name": "openmausbot-opencode-system-prompt",
   "type": "module",
   "exports": {
-    ".": "./server.js"
+    ".": "./index.js"
   }
 }

@@ -14,12 +14,12 @@ const SAFE_OWNER = /^[\w-][\w.-]*$/u;
 
 function pluginCandidate(): string {
   const beside = join(dirname(fileURLToPath(import.meta.url)), "opencode-system-prompt");
-  return existsSync(join(beside, "server.js")) ? beside : join(SERVER_ROOT, "drivers", "acp", "opencode-system-prompt");
+  return existsSync(join(beside, "index.js")) ? beside : join(SERVER_ROOT, "drivers", "acp", "opencode-system-prompt");
 }
 
 export function openCodeSystemPromptPluginDir(): string | null {
   const directory = pluginCandidate();
-  return existsSync(join(directory, "server.js")) ? directory : null;
+  return existsSync(join(directory, "index.js")) ? directory : null;
 }
 
 /** Per bot: the box mounts only this bot's directory read-only. */
