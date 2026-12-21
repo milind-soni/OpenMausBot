@@ -1088,12 +1088,12 @@ export class RoutineManager {
         if (run.event && !run.checkKey && this.checking.has(run.routineId)) continue;
         const invalid = run.event && validateEventRun(run, owner);
         if (invalid) { this.failRun(run, invalid); continue; }
-        const checked = !run.checkKey && (run.event || triggerSource !== "webhook") && owner && codeFirst(owner) ? owner : undefined;
+        const checked = !run.checkKey && (run.event || triggerSource !== "webhook") && owner && codeFirst(owner) ? owner : undefined, spentArgs = !checked && run.scriptArgsProvided === true && owner ? spentScriptArgs(run, owner) : null;
         if (checked) {
           if (run.event && !eventReady(run, checked, this.runs, this.checking, now)) continue;
           this.runChecks(checked.id, run.event ? undefined : checkHold(this.runs, checked.id, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;
-        }
+        } else if (spentArgs) { this.failRun(run, spentArgs); continue; }
         const mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
           other.id !== run.id && mine(other) && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
           this.runs.some((other) => mine(other) && this.slowStops.holds(other.threadId));

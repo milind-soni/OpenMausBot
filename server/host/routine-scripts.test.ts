@@ -739,6 +739,18 @@ describe("a Run now with args of its own", () => {
     expect(onDisk(h)).not.toContain("scriptArgs");
   });
 
+  it("fails a run of its own args whose script was removed, instead of starting an ordinary turn", async () => {
+    const h = harness();
+    const code = `${TOOL} return { state: args };`;
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    h.manager.update(routine.id, { script: undefined });
+    await h.tick();
+    expect(h.manager.runById(run.id)).toMatchObject({ status: "failed", error: expect.stringContaining("changed") });
+    expect(h.started).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+
   it("fails a run of its own args that a restart cut off, without running it again or with the saved ones", async () => {
     const h = harness();
     let open!: () => void;
