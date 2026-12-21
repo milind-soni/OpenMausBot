@@ -10019,7 +10019,7 @@ async function runClaimedGroupMemberTurn(
       ? liveGroup.turnTimeoutMinutes
       : store.groupTaskByThread(liveGroup.id, threadId)?.turnTimeoutMinutes,
   );
-  const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
+  const hindsightRoomRecall = cardContinuation ? "" : await recallHindsight(hindsightUseHere(threadId), bot, resolvedLatestImages.text); const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
     let done = false;
     let unsub = () => {};
     let unregisterStall = () => {};
@@ -10079,8 +10079,8 @@ async function runClaimedGroupMemberTurn(
     turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
     runningTurnEngines.set(threadId, instance); cloudSignIn.ran(threadId, instance.instanceId);
     const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
-    // A private chat reaches a room only through the explicit, disclosed session_search, never automatically.
-    const roomRecalled = cardContinuation ? "" : autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName });
+    // A private chat reaches a room only through the explicit, disclosed session_search, never automatically; Hindsight is the owner's own choice to share its bank with rooms.
+    const roomRecalled = cardContinuation ? "" : [autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName }), hindsightRoomRecall].filter(Boolean).join("\n\n");
     const turnApprovalMode = roomTurnApprovalMode(readyBot, threadId, orchestration);
     if (!done) releaseTurnLevel = roomTurnLevels.dispatched(threadId, readyBot.id, turnApprovalMode);
     const { reset: roomReset, displaced } = roomMemberContexts.dispatch(threadId, readyBot.id, instance.instanceId, cfg.context, Boolean(integrations.agents) && !group.dm);
@@ -12818,7 +12818,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             prefer: body !== null && typeof body === "object" && (body as { action?: unknown }).action === "prefer" ? personPreference.target(internalCapability, internalSender) : null },
           threadScoped(internalSender.id, memoryThread) ? { botId: internalSender.id, threadId: memoryThread } : null); },
         appendLog: (text) => appendMemoryLog(memoryLayer(), text, { source: memorySource() }), onThreadSaved: () => threadSaveLines.saved(memoryThread),
-      })], { req, res, url, path, method, auth, json, readBody })) return; if (await dispatchRoutes([createInternalHindsightRoutes({ readBody: readInternalBody, use: () => hindsightUseHere(memoryThread), inRoom: () => Boolean(store.groupByThread(memoryThread)), bot: internalSender })], { req, res, url, path, method, auth, json, readBody })) return;
+      })], { req, res, url, path, method, auth, json, readBody })) return; if (await dispatchRoutes([createInternalHindsightRoutes({ readBody: readInternalBody, use: () => hindsightUseHere(memoryThread), bot: internalSender })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/browser/mcp") {
         const body = await readInternalBody();
         const bot = store.bot(internalCapability.botId);

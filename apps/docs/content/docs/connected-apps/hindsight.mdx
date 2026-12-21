@@ -27,7 +27,13 @@ By default each bot gets its own memory bank in Hindsight, named `mausbot-` foll
 - **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
 - **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank.
 
-This happens in your one-to-one chats with a bot. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
+This happens in your one-to-one chats with a bot and in group rooms. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
+
+### Rooms read the same bank
+
+In a group room, each bot recalls from the same bank as in a one-to-one chat (its own, or the shared bank) with the same key. That bank holds what the bot learned in your private chats, so **anything the bot recalls from it can show up in the room's reply, and everyone in the room can read it**. Only switch Hindsight on if you are happy for the bots' rooms to draw on their private chats.
+
+What a room adds to the bank is unchanged. A room's exchange is saved only if **room memory capture** is on (it is off by default), never in a direct-message room, and never on a Cloud. Otherwise a bot adds to the bank from a room only when it calls `hindsight_retain` itself.
 
 Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what different people said.
 
@@ -66,7 +72,7 @@ Switch **Hindsight** off in **Settings → Features → External memory**. Bots 
 
 MausBot talks to Hindsight through its HTTP API only. **Apps** has no Hindsight card, and no Hindsight server is added to a bot's tools. If you connected the old card earlier, that connection stays in your MCP server list as one of your own servers until you remove it.
 
-Around each reply, MausBot recalls and saves automatically. On top of that, a bot with memory on gets three built-in tools in a one-to-one chat, all on the bank the automatic recall and saving use (its own `mausbot-<bot id>`, or `mausbot_shared` when you switch on **One shared bank for all bots**) and with the same key. They stay available when Hindsight is used instead of the bot's own memory, since they are then how the bot reaches its memories:
+Around each reply, MausBot recalls and saves automatically. On top of that, a bot with memory on gets three built-in tools in a one-to-one chat or a room, all on the bank the automatic recall and saving use (its own `mausbot-<bot id>`, or `mausbot_shared` when you switch on **One shared bank for all bots**) and with the same key. They stay available when Hindsight is used instead of the bot's own memory, since they are then how the bot reaches its memories:
 
 | Tool | What it does |
 | --- | --- |
@@ -74,6 +80,8 @@ Around each reply, MausBot recalls and saves automatically. On top of that, a bo
 | `hindsight_reflect` | Has Hindsight think a question through from the bot's memories and answer in prose. Slower. |
 | `hindsight_retain` | Keeps one fact or note in the bot's memories. |
 
-They are not offered in rooms (the bank holds the bot's private chats), on a Team Cloud, in another person's thread on your own Cloud, or for a bot whose memory is off.
+Rooms get the tools too, from the same bank, so what a bot finds with them is visible to the room, as above. They are not offered on a Team Cloud, in another person's thread or room on your own Cloud, for a bot whose memory is off, or without a working key.
+
+Used instead of each bot's own memory, Hindsight is the only memory in rooms as well: a room's bots recall from it before each reply and have the tools. (Routines, webhooks and unattended runs still pull no memories in automatically, and the Bot API gets neither memories nor tools. A routine or webhook run has the three tools and can search Hindsight itself, but nothing is put in front of it.)
 
 Automatic saving is stricter than the tool. It only saves your main one-to-one conversation, and skips routines, unattended turns, side threads and other people's threads. When a bot calls `hindsight_retain` it saves what it chose from any one-to-one thread, routines included, so use it for a fact worth keeping from one of those. Hindsight bills saving by the amount of text.

@@ -94,6 +94,20 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     expect(JSON.stringify(JSON.parse(replacedLaunch)), "the tools stay mounted while Hindsight is the only memory").toContain('"OMB_HINDSIGHT":"1"');
     expect(Object.keys(JSON.parse(replacedLaunch).mcpConfig?.mcpServers ?? {}), "replace mode adds no Hindsight MCP server either").not.toContain("hindsight-memory");
 
+    // A room recalls from the same bank (shared here) and its bot gets the same tools, while Hindsight is its only memory.
+    const { body: { group } } = await api("/api/groups", "POST", { name: "Launch room", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } }) as { body: { group: { id: string } } };
+    rmSync(fixture.fixtureDumpPath, { force: true });
+    const roomCallsBefore = calls.length, roomPromptsBefore = sent().length;
+    await control("send-channel", "--channel", group.id, "--text", "Where is the room's launch after-party happening?");
+    expect(await control("wait", "--channel", group.id, "--timeout", "30")).toMatchObject({ status: "settled" });
+    expect(sent().slice(roomPromptsBefore), "a room turn carries the recalled memories").toContain(MEMORY);
+    expect(calls.slice(roomCallsBefore).find((call) => call.path === `/v1/default/banks/${shared}/memories/recall`)?.body).toMatchObject({ query: "Where is the room's launch after-party happening?" });
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
+    const roomLaunch = readFileSync(fixture.fixtureDumpPath, "utf8");
+    expect(roomLaunch, "the bot's own memory is not in the room prompt either").not.toContain(OWN_MEMORY_RULES);
+    expect(JSON.stringify(JSON.parse(roomLaunch)), "the room's bot has the three tools").toContain('"OMB_HINDSIGHT":"1"');
+    expect(calls.slice(roomCallsBefore).filter((call) => call.path.includes(`/banks/${bank}/`)), "a room leaves the bot's own bank alone in shared mode").toEqual([]);
+
     await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
     rmSync(fixture.fixtureDumpPath, { force: true });
     await turn(bot, "Where is the launch after-party happening?");

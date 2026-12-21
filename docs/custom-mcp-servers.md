@@ -136,7 +136,7 @@ Hindsight Cloud key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/conne
 Every bot with memory on then gets its own bank, `mausbot-<bot id>` (or one
 shared bank, `mausbot_shared`, if you switch that on): MausBot recalls from it
 before a reply and adds each exchange to it afterwards. The bot also gets three
-built-in tools in a one-to-one chat, `hindsight_recall`, `hindsight_reflect` and
+built-in tools in a one-to-one chat or a room, `hindsight_recall`, `hindsight_reflect` and
 `hindsight_retain`, that call the same API with the same key on the same bank,
 including when Hindsight is used instead of the bot's own memory. No Hindsight server is added to any bot's tools. See
 [Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).

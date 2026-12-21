@@ -1,5 +1,5 @@
 // Hindsight Cloud (hindsight.ai) as every bot's outside memory, on once the person turns it on and saves a key: memories
-// recalled before a 1:1 turn and the exchange kept after it, and the bot's own recall, reflect and retain tools on its bank. One bank
+// recalled before a 1:1 or room turn and the exchange kept after it, and the bot's own recall, reflect and retain tools on its bank. One bank
 // per bot (or one for all bots), which Hindsight makes on its first retain. Hindsight's HTTP API only: no MCP server is mounted for it.
 // Never in the way of a turn: every failure is a skipped call and a log line.
 import { redactSecretsInText } from "../../shared/redact.ts";

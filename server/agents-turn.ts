@@ -57,7 +57,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     OMB_IMAGE_GENERATION: flag(host.imageGeneration),
     OMB_VIDEO_GENERATION: flag(host.videoGeneration === true),
     // The host decides from the bot's own memory switch: `bot.memoryEnabled` here may be false only because Hindsight replaces the built-in memory.
-    OMB_HINDSIGHT: flag(host.hindsight === true && !conversation.room),
+    OMB_HINDSIGHT: flag(host.hindsight === true),
     OMB_MEETINGS: flag(host.meetings === true && !conversation.room),
     OMB_APP_HOSTING: flag(host.appHosting === true),
     OMB_COMPUTER_SELECTION: flag(!conversation.room && bot.computer !== "off" && !conversation.teamComputer && !conversation.botDriven),

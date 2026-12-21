@@ -88,7 +88,7 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...CHAT, bot: { ...CHAT.bot, xResearch: false } })).toEqual([]);
   });
 
-  it("lists the Hindsight tools in a direct chat while Hindsight is the bot's memory, including when it replaces the built-in memory, and never in a room", async () => {
+  it("lists the Hindsight tools in a direct chat while Hindsight is the bot's memory, including when it replaces the built-in memory, and in a room too", async () => {
     const names = async (conversation: AgentsConversation) =>
       (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool.startsWith("hindsight_"));
     const on = { ...HOST, hindsight: true };
@@ -96,7 +96,10 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...CHAT, host: on })).toEqual(all);
     // Replace mode hands the turn a bot whose memoryEnabled is false because the built-in memory is off, not because the bot's memory is.
     expect(await names({ ...CHAT, bot: { ...CHAT.bot, memoryEnabled: false }, host: on })).toEqual(all);
-    expect(await names({ ...ROOM, host: on })).toEqual([]);
+    // A room gets them too: the host alone decides (no Team Cloud, no other person's thread, memory on, a key).
+    expect(await names({ ...ROOM, host: on })).toEqual(all);
+    expect(await names({ ...ROOM, bot: { ...CHAT.bot, memoryEnabled: false }, host: on })).toEqual(all);
+    expect(await names({ ...ROOM, host: HOST })).toEqual([]);
     expect(await names(CHAT)).toEqual([]);
   });
 

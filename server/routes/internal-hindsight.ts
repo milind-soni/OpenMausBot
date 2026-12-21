@@ -5,8 +5,6 @@ export interface InternalHindsightRouteDeps {
   readBody(): Promise<unknown>;
   /** How to call Hindsight for this conversation (key, which bank): none while it is off, refused, or not for this place (a Team Cloud, another person's thread). */
   use(): HindsightUse | null;
-  /** The bot's own bank is private chats; a room's other members must not read it through the bot, so a room gets no tools. */
-  inRoom(): boolean;
   bot: { id: string; name: string; memoryEnabled?: boolean };
   /** Hindsight's HTTP API calls; tests swap them. */
   recall?(use: HindsightUse | null, args: { query?: unknown }): Promise<HindsightToolResult>;
@@ -16,12 +14,11 @@ export interface InternalHindsightRouteDeps {
 
 const OPS = new Set(["recall", "reflect", "retain"]);
 
-/** hindsight_recall, hindsight_reflect and hindsight_retain: the bot's own bank over Hindsight's HTTP API. */
+/** hindsight_recall, hindsight_reflect and hindsight_retain: the bot's bank (its own, or the one shared bank) over Hindsight's HTTP API. */
 export function createInternalHindsightRoutes(deps: InternalHindsightRouteDeps): RouteHandler {
   return async ({ res, path, method, json }) => {
     const op = path.startsWith("/api/internal/hindsight/") ? path.slice("/api/internal/hindsight/".length) : "";
     if (method !== "POST" || !OPS.has(op)) return PASS;
-    if (deps.inRoom()) return json(res, 403, { error: "Hindsight memory isn't used in rooms: it holds this bot's private chats. Use it in a one-to-one chat." });
     const raw = await deps.readBody();
     const args = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const use = deps.use();

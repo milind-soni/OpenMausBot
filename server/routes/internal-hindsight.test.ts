@@ -13,7 +13,6 @@ function makeDeps(overrides: Partial<InternalHindsightRouteDeps> = {}): Internal
   return {
     readBody: async () => ({ query: "launch venue", content: "a fact" }),
     use: () => USE,
-    inRoom: () => false,
     bot: { id: "iris", name: "Iris" },
     recall: vi.fn(async () => ok("recalled")),
     reflect: vi.fn(async () => ok("reflected")),
@@ -39,11 +38,30 @@ describe("/api/internal/hindsight/*", () => {
     expect(deps.recall).toHaveBeenCalledWith(USE, { query: "launch venue", content: "a fact" });
   });
 
-  it("refuses in a room without touching Hindsight", async () => {
-    const deps = makeDeps({ inRoom: () => true });
-    const res = await callRoute(createInternalHindsightRoutes(deps), { method: "POST", path: "/api/internal/hindsight/recall", auth });
-    expect(res.status).toBe(403);
-    expect(deps.recall).not.toHaveBeenCalled();
+  it("answers in a room as in any chat (the route has no room check), and refuses without calling Hindsight where the host gives no use (a Team Cloud, another person's thread, no key)", async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      for (const op of ["recall", "reflect", "retain"]) {
+        const res = await callRoute(createInternalHindsightRoutes({ readBody: async () => ({ query: "launch venue", content: "a fact" }), use: () => null, bot: { id: "iris", name: "Iris" } }), { method: "POST", path: `/api/internal/hindsight/${op}`, auth });
+        expect(res.status, op).toBe(400);
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refuses a bot whose own memory switch is off, whatever the host gives", async () => {
+    const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const route = createInternalHindsightRoutes({ readBody: async () => ({ query: "launch venue" }), use: () => USE, bot: { id: "iris", name: "Iris", memoryEnabled: false } });
+      expect((await callRoute(route, { method: "POST", path: "/api/internal/hindsight/recall", auth })).status).toBe(400);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("hands a refusal from Hindsight to the bot as an error, and treats a non-object body as empty", async () => {
@@ -58,7 +76,7 @@ describe("/api/internal/hindsight/*", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(String(url)); return new Response(JSON.stringify({ results: [] }), { status: 200 }); }));
     try {
       for (const use of [USE, { ...USE, bank: "shared" as const, replacesMemory: true }]) {
-        const route = createInternalHindsightRoutes({ readBody: async () => ({ query: "launch venue" }), use: () => use, inRoom: () => false, bot: { id: "iris", name: "Iris" } });
+        const route = createInternalHindsightRoutes({ readBody: async () => ({ query: "launch venue" }), use: () => use, bot: { id: "iris", name: "Iris" } });
         expect((await callRoute(route, { method: "POST", path: "/api/internal/hindsight/recall", auth })).status).toBe(200);
       }
     } finally { vi.unstubAllGlobals(); }
