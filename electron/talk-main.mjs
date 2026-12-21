@@ -140,17 +140,18 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
         };
         function localServer() {
           const key = localKey(), abort = new AbortController();
+          const check = (signal = abort.signal) => {
+            signal.throwIfAborted();
+            if (!here() || localKey() !== key) throw new Error("Place changed");
+          };
           const server = createTalkServer({
+            checkDestination: check,
             prefs, starting, serverKey: () => key,
             async request(route, init = {}) {
               const signal = init.signal ? AbortSignal.any([abort.signal, init.signal]) : abort.signal;
-              const check = () => {
-                signal.throwIfAborted();
-                if (!here() || localKey() !== key) throw new Error("Place changed");
-              };
-              check();
+              check(signal);
               const response = await request(route, { ...init, signal });
-              check();
+              check(signal);
               return response;
             },
           });

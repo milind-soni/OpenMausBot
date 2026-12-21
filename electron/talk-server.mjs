@@ -102,13 +102,14 @@ async function refusal(response) {
   return new TalkServerError(body?.code === "moved" ? "moved" : "refused");
 }
 
-export function createTalkServer({ request, prefs, serverKey, starting = () => false }) {
+export function createTalkServer({ request, prefs, serverKey, checkDestination, starting = () => false }) {
   let preparing = null;
   const down = () => new TalkServerError(starting() ? "starting" : "server-down");
 
   const quickAsksChat = async () => {
     const listing = await request("/api/bots?messages=0").catch(() => null);
     const bots = listing?.ok ? (await listing.json().catch(() => null))?.bots : null;
+    checkDestination?.();
     if (!Array.isArray(bots)) throw down();
     const bot = findMausBot(bots);
     if (!bot) throw new TalkServerError("no-mausbot");
@@ -120,6 +121,7 @@ export function createTalkServer({ request, prefs, serverKey, starting = () => f
     }).catch(() => { throw down(); });
     if (!made.ok) throw await refusal(made);
     const threadId = (await made.json().catch(() => null))?.task?.threadId;
+    checkDestination?.();
     if (typeof threadId !== "string") throw new TalkServerError("refused");
     const chat = { botId: bot.id, threadId };
     prefs.setQuickAsksChat(server, chat);

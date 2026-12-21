@@ -72,7 +72,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
     unregister: accelerator => { h.registered.delete(accelerator); },
   };
   const screen = { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) };
-  h.start = () => h.talk.start({ pointPlace: () => ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: () => {} }), remote: () => remote,
+  h.start = () => h.talk.start({ pointPlace: () => ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: record => h.onSave?.(record) }), remote: () => remote,
     away: failing("away", () => h.away), starting: () => h.starting,
     localRequest: route => { h.requests.push(["local", route]); return answer(route); }, dataDir: () => "/Users/a/.openmausbot" });
   h.handle = (channel, event, ...args) => h.handlers.get(channel)(event, ...args);
@@ -402,5 +402,40 @@ test("switching away cancels listening and discards a late local bot list", asyn
     await settle();
     assert.deepEqual(h.requests, [["local", "/api/bots?messages=0"]]);
     assert.deepEqual(h.stopped, [sink]);
+  } finally { h.talk.close(); }
+});
+
+test("a late Quick asks task body cannot overwrite the chat saved after returning home", { timeout: 5000 }, async () => {
+  const body = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const writes = [];
+  let tasks = 0;
+  const h = harness({ serve: route => {
+    if (route === "/api/bots?messages=0") return json({ bots: [{ id: "local", defaultBot: {}, tasks: [] }] });
+    if (route !== "/api/bots/local/tasks") return undefined;
+    if (++tasks > 1) return json({ task: { threadId: "new" } });
+    return Promise.resolve({ ok: true, json() { reading.resolve(); return body.promise; } });
+  } });
+  h.onSave = record => {
+    const chat = record.quickAsks?.["/Users/a/.openmausbot"];
+    if (chat) {
+      writes.push(chat.threadId);
+      saved.resolve();
+    }
+  };
+  h.start();
+  try {
+    h.press();
+    await reading.promise;
+    h.active = { origin: "https://team.example.invalid" };
+    h.talk.placeChanged();
+    h.active = null;
+    h.talk.placeChanged();
+    h.press();
+    await saved.promise;
+    body.resolve({ task: { threadId: "old" } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, ["new"]);
   } finally { h.talk.close(); }
 });
