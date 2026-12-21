@@ -205,7 +205,8 @@ export const HOSTED_MCP_APPS = [
     label: "Publora",
     url: "https://mcp.publora.com/mcp",
     icon: { image: publoraLogo },
-    category: "social",
+    // Postiz's card is filed under "Social" (src/lib/postiz.ts), so the same spelling keeps one Social filter even when the catalog has none.
+    category: "Social",
     description: "publora.description",
     notice: "publora.notice",
     keywords: "publora social media posts schedule scheduling publish drafts calendar linkedin x twitter instagram threads tiktok youtube facebook bluesky mastodon telegram comments reactions analytics mcp",
