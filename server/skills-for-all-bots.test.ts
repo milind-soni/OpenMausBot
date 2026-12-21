@@ -255,6 +255,19 @@ describe("changing them through skill_manage and the Skills page", () => {
     expect([on(chief.id), on(writer.id), shared(writer.id)]).toEqual([["weekly-report"], [], ["weekly-report"]]);
   });
 
+  it("copies executable supporting files on all-bots changes and keeps them through Undo", async () => {
+    const chief = bot("Chief");
+    const { call, undo } = host(true);
+    const files = [{ path: "scripts/run.sh", content: "#!/bin/sh\necho v1\n", executable: true }];
+    expect(await call(chief, { action: "create", all_bots: true, skill_md: SKILL("exec-skill"), files, source: "conversation" }))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    expect(ops.sharedCopy("mine", "exec-skill")?.files).toEqual([{ path: "scripts/run.sh", content: expect.anything(), executable: true }]);
+    await call(chief, { action: "update", skill_name: "exec-skill", skill_md: SKILL("exec-skill", "v2"), files: [{ path: "scripts/run.sh", content: "#!/bin/sh\necho v2\n", executable: true }], source: "conversation" });
+    expect(Buffer.from(ops.sharedCopy("mine", "exec-skill")!.files[0]!.content).toString("utf8")).toContain("echo v2");
+    expect(undo(chief)).toEqual({ claimed: true, state: "undone" });
+    expect(Buffer.from(ops.sharedCopy("mine", "exec-skill")!.files[0]!.content).toString("utf8")).toContain("echo v1");
+  });
+
   it("names the bots Undo could not put back, and puts back the rest", async () => {
     const chief = bot("Chief"), writer = bot("Writer");
     const { call, undo } = host(true);

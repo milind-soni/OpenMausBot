@@ -226,10 +226,10 @@ describe("harness HTTP API", () => {
       };
 
       expect((await post({ action: "create", skill_md: skillMd() })).status).toBe(201);
-      const tooBig = await post({ action: "update", skill_name: "expense-rules", skill_md: skillMd("- one more rule\n".repeat(5_000)) });
+      const tooBig = await post({ action: "update", skill_name: "expense-rules", skill_md: skillMd("- one more rule\n".repeat(20_000)) });
       expect(tooBig.status).toBe(422);
       expect(((await tooBig.json()) as { error: string }).error).toMatch(
-        /at most 64KB; this SKILL\.md is \d+\.\dKB, the current version is 0\.\dKB\. .*references\/<topic>\.md/,
+        /at most 256KB; this SKILL\.md is \d+\.\dKB, the current version is 0\.\dKB\. .*files beside it/,
       );
 
       const moved = await post({
@@ -243,7 +243,8 @@ describe("harness HTTP API", () => {
       const card = await latestCard();
       expect(card.skillRequest.references).toEqual([{ path: "references/edge-cases.md", content: "# Edge cases\n\n- one more rule\n" }]);
       expect(card.skillRequest.referencesSha256).toMatch(/^[a-f0-9]{64}$/);
-      expect(card.subtitle).toContain("1 reference file");
+      expect(card.skillRequest.filesSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(card.subtitle).toContain("1 supporting file");
       const reference = join(home, ".openmausbot", "workspaces", bot.id, ".agents", "skills", "expense-rules", "references", "edge-cases.md");
       expect(readFileSync(reference, "utf8")).toContain("one more rule");
 

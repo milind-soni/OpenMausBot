@@ -86,16 +86,20 @@ describe("listMcpSkills", () => {
 });
 
 describe("fetchMcpSkill", () => {
-  it("brings SKILL.md and its references, each verified, and names the other files without reading them", async () => {
+  it("brings the whole folder, each file verified", async () => {
     const fake = fakeServer([[entry("pdf", PDF)]]);
     expect(await fetchMcpSkill(fake.server, "skill://pdf/SKILL.md", signal())).toEqual({
       skills: [{
         source: "mcp:docs:skill://pdf/SKILL.md",
-        files: [{ path: "SKILL.md", content: Buffer.from(PDF["SKILL.md"]) }, { path: "references/forms.md", content: Buffer.from("# Forms\n") }],
-        skipped: [{ path: "scripts/fill.py" }],
+        files: [
+          { path: "SKILL.md", content: Buffer.from(PDF["SKILL.md"]) },
+          { path: "references/forms.md", content: Buffer.from("# Forms\n") },
+          { path: "scripts/fill.py", content: Buffer.from("print('fill')\n") },
+        ],
+        skipped: [],
       }],
     });
-    expect(fake.reads()).toEqual(["skill://pdf/SKILL.md", "skill://pdf/references/forms.md"]);
+    expect(fake.reads()).toEqual(["skill://pdf/SKILL.md", "skill://pdf/references/forms.md", "skill://pdf/scripts/fill.py"]);
   });
 
   it("reads a base64 blob as the file's raw bytes", async () => {

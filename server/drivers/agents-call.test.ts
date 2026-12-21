@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates" or "batch". It takes action, skills, skill_name, new_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
+      text: 'skill_manage action must be one of "create", "update", "patch", "sync", "rename", "import", "scope", "archive", "rollback", "enable", "disable", "delete", "teammates", "batch". It takes action, skills, skill_name, new_name, skill_md, old_string, new_string, person_rules, files, references, replace_files, gist, base_revision, source, all_bots, departments, bots, devices, is_private, revision, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");

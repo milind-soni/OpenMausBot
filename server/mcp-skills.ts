@@ -11,7 +11,8 @@ import { McpHttpError } from "./mcp-http.ts";
 import { isRemoteMcpServer } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { ImportedSkill } from "./skill-request-card.ts";
-import { formatKb, isSkillReferencePath, MAX_SKILL_REFERENCES, STAGED_SKILL_FILE_MAX_BYTES, STAGED_SKILL_REFERENCE_MAX_BYTES } from "./skill-storage.ts";
+import { formatKb, STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
+import { planSkillFolder } from "./skill-folder.ts";
 import type { BotRecord } from "./store.ts";
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
@@ -182,8 +183,10 @@ export async function fetchMcpSkill(server: McpSkillServer, uri: string, signal:
     if (!entry || entry.uri !== uri) return { error: `MCP server "${server.name}" sent no valid skill for ${uri} (a "dynamic" one is not imported)` };
     const skillMd = entry.files.find((file) => file.path === SKILL_MD)!;
     if (skillMd.size > STAGED_SKILL_FILE_MAX_BYTES) return { error: `its SKILL.md is ${formatKb(skillMd.size)}, over the ${STAGED_SKILL_FILE_MAX_BYTES / 1024}KB a skill can be` };
-    const references = entry.files.filter((file) => isSkillReferencePath(file.path) && file.size <= STAGED_SKILL_REFERENCE_MAX_BYTES).slice(0, MAX_SKILL_REFERENCES);
-    const kept = [skillMd, ...references];
+    const planned = planSkillFolder(entry.files.map((file) => ({ ...file, kind: "file" as const })));
+    const kept = planned.take;
+    if (!kept.some((file) => file.path === SKILL_MD)) return { error: "its SKILL.md is outside the skill-folder limits" };
+    const keptPaths = new Set(kept.map((file) => file.path));
     const contents = await Promise.all(kept.map((file) => readVerified(server, file, signal)));
     const text = contents[0]!.toString("utf8");
     if (!isDeepStrictEqual(frontmatterOf(text), entry.frontmatter)) {
@@ -196,7 +199,8 @@ export async function fetchMcpSkill(server: McpSkillServer, uri: string, signal:
         source: mcpSkillSource(server.name, uri),
         files: kept.map((file, index) => ({ path: file.path, content: index === 0 ? Buffer.from(skillText, "utf8") : contents[index]! })),
         ...(skillText === text ? {} : { note: "Its allowed-tools was left out: a skill from an MCP server does not choose which tools a bot may run." }),
-        skipped: entry.files.filter((file) => !kept.includes(file)).map((file) => ({ path: file.path })),
+        skipped: [...planned.skipped, ...entry.files.filter((file) => !keptPaths.has(file.path)).map((file) => ({ path: file.path, reason: "unlisted" as const }))]
+          .map((file) => ({ path: file.path })),
       }],
     };
   } catch (error) {

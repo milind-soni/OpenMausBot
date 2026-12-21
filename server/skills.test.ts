@@ -42,6 +42,7 @@ import { skillsSystemPrompt } from "./skills-index.ts";
 import { ensureTaskWorkspaceWithSkills, syncTaskSkillLinks } from "./skill-task-links.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { ensureTaskWorkspace, TASK_WORKSPACES_DIR, workspaceDir } from "./workspace.ts";
+import { catalogTargetKey, listCatalogRevisions } from "./skill-revision-store.ts";
 
 // skills.ts reads OMB_DATA_DIR at import time, so tests isolate by a unique botId each.
 const SKILL = (name: string, description = "Reviews a PR the way this team reviews PRs.") =>
@@ -703,26 +704,30 @@ describe("staged skill writes", () => {
     expect(listStagedSkillWrites(bot)).toEqual([]);
   });
 
-  it("requires an exact learned target and rejects imported, renamed, or no-op updates", () => {
+  it("updates imported and legacy skills while still requiring an exact target and a real change", () => {
     const imported = installSkill(bot, "github.com/example/review", [
       { path: "SKILL.md", content: SKILL("imported-skill", "Imported instructions.") },
     ]);
     expect(imported).toMatchObject({ name: "imported-skill" });
-    expect(stageSkillWrite(bot, {
+    const importedUpdate = stageSkillWrite(bot, {
       action: "update",
       targetName: "imported-skill",
       files: [{ path: "SKILL.md", content: SKILL("imported-skill", "Replacement.") }],
-    })).toMatchObject({ error: expect.stringContaining("was imported") });
+    });
+    if ("error" in importedUpdate) throw new Error(importedUpdate.error);
+    expect(applyStagedSkillWrite(bot, importedUpdate.id)).toMatchObject({ name: "imported-skill", source: "github.com/example/review" });
 
     const legacyLearned = installSkill(bot, "learn:legacy conversation", [
       { path: "SKILL.md", content: SKILL("legacy-learned", "Legacy learned instructions.") },
     ]);
     expect(legacyLearned).toMatchObject({ editable: false });
-    expect(stageSkillWrite(bot, {
+    const legacyUpdate = stageSkillWrite(bot, {
       action: "update",
       targetName: "legacy-learned",
       files: [{ path: "SKILL.md", content: SKILL("legacy-learned", "Replacement.") }],
-    })).toMatchObject({ error: expect.stringContaining("predates reviewed updates") });
+    });
+    if ("error" in legacyUpdate) throw new Error(legacyUpdate.error);
+    expect(applyStagedSkillWrite(bot, legacyUpdate.id)).toMatchObject({ name: "legacy-learned" });
 
     const created = stageSkillWrite(bot, {
       action: "create",
@@ -1372,34 +1377,37 @@ describe("learned skill references", () => {
     return staged;
   };
 
-  it("accepts a SKILL.md up to 64KB and refuses one past it, while each reference stays at 32KB", () => {
+  it("accepts a SKILL.md up to 256KB and side files up to 2MB", () => {
     const sized = (name: string, bytes: number) => {
       const head = SKILL(name);
       return head + "x".repeat(bytes - Buffer.byteLength(head, "utf8"));
     };
-    const accepted = stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("large-skill", 60 * 1024) }] });
+    const accepted = stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("large-skill", 200 * 1024) }] });
     expect("error" in accepted ? accepted.error : null).toBeNull();
-    expect(stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("at-the-cap", 64 * 1024) }] }))
+    expect(stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("at-the-cap", 256 * 1024) }] }))
       .not.toHaveProperty("error");
-    expect(stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("too-large", 65 * 1024) }] }))
-      .toMatchObject({ error: expect.stringContaining("at most 64KB; this SKILL.md is 65.0KB") });
+    expect(stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: sized("too-large", 257 * 1024) }] }))
+      .toMatchObject({ error: expect.stringContaining("at most 256KB") });
     expect(stageSkillWrite(bot, {
       action: "create",
       files: [{ path: "SKILL.md", content: SKILL("with-big-ref") }, ref("big", "x".repeat(40 * 1024))],
-    })).toMatchObject({ error: expect.stringContaining("references/big.md must be at most 32KB; it is 40.0KB") });
+    })).not.toHaveProperty("error");
+    expect(stageSkillWrite(bot, {
+      action: "create",
+      files: [{ path: "SKILL.md", content: SKILL("with-huge-ref") }, ref("huge", "x".repeat(2 * 1024 * 1024 + 1))],
+    })).toMatchObject({ error: expect.stringContaining("larger than 2MiB") });
   });
 
   it("explains an oversized SKILL.md with both sizes and where the detail goes", () => {
     learn("create", []);
-    const big = SKILL("file-expense") + "- another rule\n".repeat(5_000);
+    const big = SKILL("file-expense") + "x".repeat(260 * 1024);
     const result = stageSkillWrite(bot, {
       action: "update",
       targetName: "file-expense",
       files: [{ path: "SKILL.md", content: big }],
     });
-    expect("error" in result && result.error).toMatch(/at most 64KB; this SKILL\.md is \d+\.\dKB, the current version is 0\.\dKB\./);
-    expect("error" in result && result.error).toContain("references/<topic>.md");
-    expect("error" in result && result.error).toContain("link each one from SKILL.md");
+    expect("error" in result && result.error).toMatch(/at most 256KB; this SKILL\.md is \d+\.\dKB, the current version is 0\.\dKB\./);
+    expect("error" in result && result.error).toContain("files beside it");
 
     const created = stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: big.replace("file-expense", "other-skill") }] });
     expect("error" in created && created.error).toMatch(/this SKILL\.md is \d+\.\dKB\. Keep SKILL\.md/);
@@ -1422,6 +1430,7 @@ describe("learned skill references", () => {
     learn("create", [ref("edge-cases"), ref("approvers")]);
     // Only a reference changes: still a real update.
     learn("update", [ref("edge-cases", "# Edge cases\n\nNew rule.\n")]);
+    expect(listCatalogRevisions(DATA_DIR, catalogTargetKey({ kind: "bot", botId: bot, name: "file-expense", dataDir: DATA_DIR })).length).toBeGreaterThan(0);
     expect(readSkillReferences(bot, "file-expense")).toEqual([
       ref("approvers"),
       ref("edge-cases", "# Edge cases\n\nNew rule.\n"),
@@ -1434,22 +1443,38 @@ describe("learned skill references", () => {
     expect(listSkills(bot)[0]).toMatchObject({ enabled: true });
   });
 
-  it("rejects unsafe paths, too many references, and oversized references", () => {
-    for (const path of ["references/../SKILL.md", "scripts/run.sh", "references/Upper.md", "references/a/b.md", "notes.md"]) {
+  it("accepts arbitrary nested folders and scripts while still refusing traversal and generated paths", () => {
+    const full = stageSkillWrite(bot, {
+      action: "create",
+      files: [
+        { path: "SKILL.md", content: SKILL("full-folder") },
+        { path: "scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
+        { path: "references/deep/guide.md", content: "# Deep guide\n" },
+        ...Array.from({ length: 20 }, (_, index) => ({ path: `assets/item-${index}.txt`, content: `item ${index}` })),
+      ],
+    });
+    expect(full).not.toHaveProperty("error");
+    if (!("error" in full)) {
+      expect(full.files.find((file) => file.path === "scripts/run.sh")).toMatchObject({ executable: true });
+      expect(full.filesSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(applyStagedSkillWrite(bot, full.id)).toMatchObject({ name: "full-folder", enabled: true });
+      const script = join(workspaceDir(bot), "skills", "full-folder", "scripts", "run.sh");
+      expect(readFileSync(script, "utf8")).toContain("echo ok");
+      expect(lstatSync(script).mode & 0o100).not.toBe(0);
+    }
+    for (const path of ["references/../SKILL.md", ".hidden", "node_modules/pkg/x.js", "a/b/c/d/e/f/g/h/i.txt"]) {
       const result = stageSkillWrite(bot, {
         action: "create",
-        files: [{ path: "SKILL.md", content: SKILL("file-expense") }, { path, content: "x" }],
+        files: [{ path: "SKILL.md", content: SKILL("unsafe-folder", "Unique.") }, { path, content: "x" }],
       });
-      expect(result, path).toMatchObject({ error: expect.stringMatching(/SKILL\.md|references\/<topic>\.md/) });
+      expect(result, path).toHaveProperty("error");
     }
-    const many = Array.from({ length: 9 }, (_, index) => ref(`topic-${index}`));
-    expect(stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content: SKILL("file-expense") }, ...many] }))
-      .toMatchObject({ error: expect.stringContaining("at most 8") });
+    expect(listStagedSkillWrites(bot).some((entry) => entry.name === "unsafe-folder")).toBe(false);
+    const many = Array.from({ length: 200 }, (_, index) => ({ path: `files/${index}.txt`, content: "x" }));
     expect(stageSkillWrite(bot, {
       action: "create",
-      files: [{ path: "SKILL.md", content: SKILL("file-expense") }, ref("huge", "x".repeat(33 * 1024))],
-    })).toMatchObject({ error: expect.stringContaining("references/huge.md must be at most 32KB; it is 33.0KB") });
-    expect(listStagedSkillWrites(bot)).toEqual([]);
+      files: [{ path: "SKILL.md", content: SKILL("too-many") }, ...many],
+    })).toMatchObject({ error: expect.stringContaining("at most 200 files") });
   });
 
   it("rejects removals that are malformed, on create, or of a reference the skill does not have", () => {
@@ -1464,7 +1489,7 @@ describe("learned skill references", () => {
       targetName: "file-expense",
       files: [{ path: "SKILL.md", content: SKILL("file-expense", "Changed.") }, removal(path)],
     });
-    expect(update("scripts/run.sh")).toMatchObject({ error: expect.stringContaining('not "scripts/run.sh"') });
+    expect(update("scripts/run.sh")).toMatchObject({ error: expect.stringContaining("no such reference file") });
     expect(update("references/edge-case.md")).toMatchObject({ error: expect.stringContaining("no such reference file") });
     expect(listStagedSkillWrites(bot)).toEqual([]);
     expect(readSkillReferences(bot, "file-expense")).toEqual([ref("edge-cases")]);

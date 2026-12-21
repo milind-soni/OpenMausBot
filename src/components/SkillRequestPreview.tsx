@@ -50,7 +50,34 @@ export function SkillRequestPreview({ request }: { request: SkillRequestCardData
         </span>
       </div>
       <div className="mt-1 break-all text-[11px] text-ink-secondary">{t("skills.source", { source: request.source || t("skills.sourceUnknown") })}</div>
+      {request.scope && (
+        <div className="mt-1 break-all text-[11px] text-ink-secondary">
+          scope: {request.scope.isPrivate ? "private" : request.scope.allBots ? "all bots" : [
+            ...request.scope.departments.map((department) => `department:${department}`),
+            ...request.scope.bots.map((bot) => `bot:${bot}`),
+            ...(request.scope.devices ?? []).map((device) => `device:${device}`),
+          ].join(", ") || "none"}
+        </div>
+      )}
       <ScanWarnings warnings={request.warnings} />
+      {request.fileTree?.length ? (
+        <div className="mt-2 max-h-40 overflow-auto rounded-md bg-card px-2 py-1.5 font-mono text-[11px] leading-relaxed text-ink-secondary">
+          {request.fileTree.map((file) => (
+            <div key={file.path} className="break-all">
+              {file.path} · {file.size} B · {file.sha256.slice(0, 8)}{file.executable ? " · executable" : ""}{file.binary ? " · binary" : ""}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {request.diff ? (
+        <pre
+          tabIndex={0}
+          aria-label="SKILL.md diff"
+          className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-card px-2 py-1.5 font-mono text-[11px] leading-relaxed text-ink"
+        >
+          {request.diff}
+        </pre>
+      ) : null}
       <pre
         tabIndex={0}
         aria-label={t("skills.fullSkill", { name: request.name })}
@@ -58,7 +85,7 @@ export function SkillRequestPreview({ request }: { request: SkillRequestCardData
       >
         {request.preview}
       </pre>
-      {request.references?.map((file) => (
+      {request.references?.filter((file) => file.encoding !== "base64").map((file) => (
         <div key={file.path} className="mt-3 border-t border-hairline/40 pt-2">
           <div className="font-mono text-[11px] text-ink-secondary">{file.path}</div>
           <pre

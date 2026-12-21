@@ -1,7 +1,7 @@
 // Invariants: a share never changes the skills index of a conversation that started before it (the provider's
 // cached prefix survives; the conversation gets a one-time note instead), and a skill reaches only teammates
 // that no more people can see than could see where it was learned.
-import { readdirSync, readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -24,7 +24,9 @@ import {
   updateLibrarySkill,
 } from "./skill-library.ts";
 import { archiveSkillDirectory, readPendingAssignments, writePendingAssignments } from "./skills-library-migration.ts";
-import { listMigratableSkills, listSkills, preparedLearnedSkill, removeManifestEntry, STAGED_SKILL_FILE_MAX_BYTES } from "./skills.ts";
+import { encodeSkillFile, skillFolderSideSha256 } from "./skill-folder-files.ts";
+import { ownSkillFiles } from "./skill-side-files.ts";
+import { listMigratableSkills, listSkills, preparedLearnedSkill, readSkillFile, removeManifestEntry, STAGED_SKILL_FILE_MAX_BYTES } from "./skills.ts";
 import type { SkillShareRecord } from "../shared/skill-request.ts";
 
 export type ShareLearnedSkillsMode = "off" | "ask" | "auto";
@@ -248,18 +250,14 @@ export function shareLearnedSkill(args: {
     if (!copy.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `"${name}" was imported, not learned — only learned skills are shared` };
     if (!copy.intact || !copy.directory) return { error: "the stored SKILL.md is missing or changed after review" };
     if (!copy.enabled) return { error: `"${name}" is switched off` };
-    let instructions: string;
-    try {
-      if (readdirSync(copy.directory).some((entry) => entry !== "SKILL.md")) {
-        return { error: "the skill has supporting files — the library stores SKILL.md only" };
-      }
-      instructions = readFileSync(join(copy.directory, "SKILL.md"), "utf8");
-    } catch {
-      return { error: "could not read the stored SKILL.md" };
-    }
+    const instructions = readSkillFile(author.id, name);
+    if (instructions === null) return { error: "could not read the stored SKILL.md" };
+    const side = ownSkillFiles(author.id, name);
+    if (side === null) return { error: "the stored skill files changed after review" };
+    const sideSha = skillFolderSideSha256(side.map((file) => encodeSkillFile(file)));
     if (sha256Hex(instructions) !== copy.sha256) return { error: "the stored SKILL.md changed after review" };
     const existing = readSkillLibraryIndex(root)[name];
-    if (existing && existing.sha256 !== copy.sha256) {
+    if (existing && (existing.sha256 !== copy.sha256 || (existing.filesSha256 ?? undefined) !== sideSha)) {
       return { error: `the library already has a different skill named "${name}"` };
     }
     if (existing && existing.reviewState !== "approved") return { error: `the library's "${name}" is switched off` };
@@ -270,6 +268,7 @@ export function shareLearnedSkill(args: {
         instructions,
         source: copy.source,
         reviewState: "approved",
+        ...(side.length ? { files: side } : {}),
         root,
       });
       if ("error" in installed) return installed;

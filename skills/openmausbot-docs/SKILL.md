@@ -88,6 +88,13 @@ a hand edit races the next save.
   matches a bundled skill's trigger terms carries its instructions for that
   turn, and the skill never appears in the bot's own list. A skill the person
   writes or imports is the opposite: listed, and owned by one bot.
+- **Skills may be full folders, not only SKILL.md.** A skill can carry nested
+  references, scripts, templates and assets up to the app's folder limits.
+  `skill_manage` can create, update, sync, scope, archive and roll back these
+  folders. Changes to an imported, workspace or shared skill happen only when
+  the person explicitly names it and asks for the change; the approval card
+  shows the file tree, SKILL.md diff, scan warnings and target scope. App-shipped
+  skills under the app's own `skills/` folder are always immutable.
 - **Memory is local markdown.** `MEMORY.md` loads every turn, `memory/*.md` is
   read on demand, `memory/log/` is the bot's own record of its days. The files
   stay on this computer, but what a turn reads goes to the model provider that

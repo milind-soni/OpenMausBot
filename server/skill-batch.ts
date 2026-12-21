@@ -2,8 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { DirectApply } from "./direct-apply.ts";
 import { learnSource } from "./skill-learn.ts";
-import { parseSkillManageReferences, skillRequestData } from "./skill-request-card.ts";
-import { skillReferencesSha256 } from "./skill-storage.ts";
+import { parseSkillManageReferences, skillRequestData, skillRequestDigestsMatch } from "./skill-request-card.ts";
 import {
   applyStagedSkillWrite,
   readManifest,
@@ -77,7 +76,7 @@ export async function stageSkillBatch(options: {
   const staged: Staged[] = [];
   try {
     for (const body of prepared) {
-      const references = parseSkillManageReferences(body.references);
+      const references = parseSkillManageReferences(body.files ?? body.references);
       if ("error" in references) {
         for (const entry of staged) rejectStagedSkillWrite(options.botId, entry.id);
         return { status: 400, body: references };
@@ -94,6 +93,7 @@ export async function stageSkillBatch(options: {
         files: [{ path: "SKILL.md", content: body.skill_md as string }, ...references],
         gist: typeof body.gist === "string" ? body.gist : undefined,
         source: learnSource(body.source as string),
+        keepReferences: body.replace_files === true ? false : undefined,
       });
       if ("error" in entry) {
         for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
@@ -228,7 +228,7 @@ export function resolveSkillBatch(
   for (const item of pending) {
     if (decisions.get(item.stagedId) !== "allow") continue;
     if (typeof item.preview !== "string" || typeof item.sha256 !== "string") return { status: 409, error: `skill "${item.name}" was proposed by an older build — deny it and ask for a new proposal` };
-    if (createHash("sha256").update(item.preview).digest("hex") !== item.sha256 || skillReferencesSha256(item.references ?? []) !== item.referencesSha256) {
+    if (createHash("sha256").update(item.preview).digest("hex") !== item.sha256 || !skillRequestDigestsMatch(item)) {
       return { status: 422, error: `skill "${item.name}" changed after review — deny and recreate it` };
     }
     if (args.reviewedSha256ByStage?.[item.stagedId] !== item.sha256) return { status: 409, error: `reviewedSha256 must match every approved skill (${item.name})` };

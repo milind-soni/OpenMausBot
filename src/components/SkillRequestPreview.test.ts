@@ -41,6 +41,24 @@ describe("SkillRequestPreview", () => {
     expect(html).not.toContain("reference files");
   });
 
+  it("summarizes a full skill folder, its SKILL.md diff and target scope", () => {
+    const html = renderToStaticMarkup(createElement(SkillRequestPreview, {
+      request: request({
+        filesSha256: "c".repeat(64),
+        fileTree: [
+          { path: "SKILL.md", size: 100, sha256: "a".repeat(64) },
+          { path: "scripts/run.sh", size: 12, sha256: "b".repeat(64), executable: true },
+        ],
+        diff: "--- current\n+++ proposed\n-old\n+new",
+        scope: { allBots: false, departments: ["Engineering"], bots: ["b1"], isPrivate: true },
+      }),
+    }));
+    expect(html).toContain("scripts/run.sh");
+    expect(html).toContain("executable");
+    expect(html).toContain("SKILL.md diff");
+    expect(html).toContain("private");
+  });
+
   it("shows localized scan warnings on a deny-only card", () => {
     const html = renderToStaticMarkup(createElement(SkillRequestPreview, {
       request: request({

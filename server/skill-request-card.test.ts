@@ -22,15 +22,17 @@ describe("importedSkillRequest", () => {
     expect(github.requests).toEqual([]);
   });
 
-  it("turns an import into a create with the fetched SKILL.md, its references and its source, and says what was left behind", async () => {
+  it("turns an import into a create with the complete fetched folder and its source", async () => {
     const body = await importing("https://github.com/acme/skills/tree/main/skills/pdf");
     expect(body).toMatchObject({
       action: "create",
       skill_name: undefined,
       skill_md: SKILL("pdf"),
-      references: [{ path: "references/forms.md", content: "# Forms\n" }],
+      references: [
+        { path: "references/forms.md", content: "# Forms\n" },
+        { path: "scripts/fill.py", content: "print('fill')\n", executable: true },
+      ],
       source: "github.com/acme/skills@main/skills/pdf",
-      gist: expect.stringMatching(/Not brought in \(only SKILL\.md and references\/\*\.md are\): scripts\/fill\.py$/),
     });
   });
 
@@ -56,7 +58,7 @@ describe("importedSkillRequest", () => {
       skill_md: SKILL("pdf"),
       references: [{ path: "references/forms.md", content: "# Forms\n" }],
       source,
-      gist: expect.stringMatching(/Not brought in \(only SKILL\.md and references\/\*\.md are\): scripts\/fill\.py$/),
+      gist: expect.stringMatching(/Left out by the source: scripts\/fill\.py$/),
     });
     const noted = await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async (wanted) =>
       ({ skills: [{ source: wanted, files: [{ path: "SKILL.md", content: Buffer.from(SKILL("pdf")) }], skipped: [], note: "Its allowed-tools was left out." }] }));

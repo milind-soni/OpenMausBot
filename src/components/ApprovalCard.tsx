@@ -475,7 +475,7 @@ export function ApprovalCard({
   const card = message.card;
   if (!card) return null;
   if (cardAutomation(card)) return <TriggerCard card={card} threadId={threadId} />;
-  const applied = card.autoApplied === true && card.answered === "allow" && !card.held
+  const applied = (card.autoApplied === true || Boolean(card.skillRequest?.catalog)) && card.answered === "allow" && !card.held
     ? appliedChange(card, bot?.name ?? t("approval.someone"))
     : undefined;
   if (applied) return <AppliedChangeLine card={card} name={bot?.name ?? t("approval.someone")} originalName={message.from?.name} threadId={threadId} summary={applied} />;
