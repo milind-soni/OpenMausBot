@@ -118,7 +118,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { widgetBotId?: string; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
@@ -515,7 +515,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const sendId = parseSendId(body.sendId);
       const press = answering ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
-      const replyTo = pressedTarget(resolveReplyTarget(threadId, press ? press.messageId : body.replyToId), press ? { label: press.label, action: press.action } : undefined);
+      const widgetPress = press ? { label: press.label, action: press.action } : undefined;
+      const replyTo = pressedTarget(resolveReplyTarget(threadId, press ? press.messageId : body.replyToId), widgetPress);
       const widgetBotId = press ? replyTo?.from?.botId : undefined;
       if (press && (!widgetBotId || replyTo?.role !== "bot" || replyTo.serverCard || group.peopleOnly || !group.memberIds.includes(widgetBotId))) {
         return json(res, 409, { error: "this room card is unavailable" });
@@ -607,14 +608,14 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               via,
               sender: messageSender(auth),
               trigger,
-              widgetBotId, widgetPress: replyTo?.widgetPress, mentions: lineMentions,
+              widgetBotId, widgetPress, mentions: lineMentions,
               ...(pick ? { pointed: pick } : {}),
             });
             press?.settle(queued.id);
             board?.resume();
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
-          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, widgetBotId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, widgetBotId, widgetPress, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
           press?.settle();
           board?.resume();
           return { ok: true as const, threadId, message };

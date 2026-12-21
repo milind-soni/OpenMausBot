@@ -64,11 +64,12 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
   const messageId = card.messageId;
   const delivered: string[] = [];
   const targets: unknown[] = [];
+  const presses: unknown[] = [];
   const base = await serve(store, {
     resolveReplyTarget: (id, value) => store.messagesFor(id).find(m => m.id === value),
     startGroupTurn: (id, text, target, sendId, channelMode, _, opts) => {
       expect([id, opts.threadId, opts.widgetBotId, target?.id]).toEqual([room.id, threadId, bot.id, messageId]);
-      delivered.push(text); targets.push(target);
+      delivered.push(text); targets.push(target); presses.push(opts.widgetPress);
       return store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, channelMode, replyToId: target?.id });
     }, ...options,
   });
@@ -77,7 +78,7 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ threadId, sendId: "room-widget-0001", widgetAction: action, ...extra }),
   });
-  return { post, room, threadId, delivered, targets, action, bot, base };
+  return { post, room, threadId, delivered, targets, presses, action, bot, base, store };
 }
 
 describe("room widget answers", () => {
@@ -113,8 +114,27 @@ describe("room widget answers", () => {
     const now = await setup();
     expect((await now.post()).status).toBe(202);
     expect(now.targets).toEqual([expect.objectContaining({ id: expect.any(String), widgetPress: pressed })]);
+    expect(now.presses).toEqual([pressed]);
     const later = await setup({ groupThreadIsWorking: () => true });
     expect((await later.post()).status).toBe(202);
     expect(queuedChannelMessage(later.room.id, later.threadId, "room-widget-0001")?.widgetPress).toEqual(pressed);
+  });
+
+  it("does not mark a typed reply to an earlier card answer as a card answer, sent at once or queued", async () => {
+    const pressed = { label: "Choose", action: { type: "choose" } };
+    const typed = { widgetAction: undefined, text: "@Scout thanks", sendId: "room-widget-0009" };
+    const presses: unknown[] = [];
+    const holds = { applyRoomHoldsFromMessage: () => {} };
+    const now = await setup({ ...holds, startGroupTurn: (_id, text, target, sendId, channelMode, _, opts) => {
+      presses.push(opts.widgetPress);
+      return now.store.appendMessage(now.threadId, { role: "user", kind: "text", text, sendId, channelMode, replyToId: target?.id });
+    } });
+    const answered = now.store.appendMessage(now.threadId, { role: "user", kind: "text", text: "Topic: launch", widgetPress: pressed });
+    expect((await now.post({ ...typed, replyToId: answered.id })).status).toBe(202);
+    expect(presses).toEqual([undefined]);
+    const later = await setup({ ...holds, groupThreadIsWorking: () => true });
+    const earlier = later.store.appendMessage(later.threadId, { role: "user", kind: "text", text: "Topic: launch", widgetPress: pressed });
+    expect((await later.post({ ...typed, replyToId: earlier.id })).status).toBe(202);
+    expect(queuedChannelMessage(later.room.id, later.threadId, "room-widget-0009")?.widgetPress).toBeUndefined();
   });
 });
