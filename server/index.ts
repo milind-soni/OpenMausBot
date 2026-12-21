@@ -183,7 +183,7 @@ import { startUpkeep } from "./host/start-upkeep.ts";
 import { ComputerControl } from "./computer-control.ts"; import { createSharedVmControl } from "./host/shared-vm-control.ts";
 import { resetPathCache } from "./env-path.ts";
 import { registerEnginesBinDir } from "./engine-install.ts"; import { keepsLoadedEngine } from "./engine-entry.ts"; import { antigravityInUse, engineUpdatesFor } from "./engine-updates-host.ts"; import { cliUpdatesFor } from "./cli-updates.ts";
-import { appendUsage, completedTurnRows, createSessionTurnModels, flushUsageLedger, openCodeBilling, queuedTurnTrigger, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts"; import { createPostTurnHook } from "./post-turn-hook.ts";
+import { appendUsage, completedTurnRows, createSessionTurnModels, flushUsageLedger, openCodeBilling, queuedTurnTrigger, usageRecordOf, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts"; import { createPostTurnHook } from "./post-turn-hook.ts";
 import { createTraceRecorder } from "./usage-trace/recorder.ts";
 import { GroupUsageReader } from "./group-thread-usage.ts";
 import { ledgerCost } from "./model-prices.ts";
@@ -1358,7 +1358,7 @@ const postTurnHook = createPostTurnHook({ config: () => cfg.postTurnHook, offThe
   const cost = tokensReported || row.costUsd !== null ? ledgerCost(row, operatorPrices()) : { costUsd: null };
   const booked = attributeUsage({ ...row, ...cost, billing: row.billing ?? openCodeBilling(row) ?? registry.lastSnapshot(row.instanceId)?.billing, ...trace, at: new Date().toISOString() });
   // The append is async; noteSpend counts the row from memory until it lands, so the cap check sees it.
-  const written = appendUsage(DATA_DIR, booked); noteSpend(DATA_DIR, booked, written); void written.then((landed) => { if (landed) postTurnHook.turnSettled(booked); });
+  const written = appendUsage(DATA_DIR, booked); noteSpend(DATA_DIR, booked, written); postTurnHook.settleWhen(written, usageRecordOf(booked));
   const state = spendState(cfg, DATA_DIR);
   const alert = takeSpendAlert(DATA_DIR, state);
   if (alert && state) {
@@ -14380,7 +14380,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => liveCalls.shutdown(),
     () => flushAllProfileHistory(),
     () => flushAllMemoryJournals(),
-    () => flushUsageLedger(DATA_DIR),
+    () => flushUsageLedger(DATA_DIR).then(() => postTurnHook.drain()),
     () => flushDecisionLog(DATA_DIR),
     () => flushAdminActivity(DATA_DIR), () => perf.stop(),
     () => bus.flush(),

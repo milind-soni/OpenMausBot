@@ -117,7 +117,9 @@ export function usageRowKey(row: Pick<UsageRow, "at" | "threadId" | "botId" | "m
   return `${row.at}|${row.threadId}|${row.botId}|${row.model}`;
 }
 
-export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: string }): Promise<boolean> {
+/** The row as the ledger writes it: counts cleaned, an unusable cost dropped with its source, an unknown billing dropped.
+ * Anything that reports on a turn's usage reads this, so it never disagrees with the row on disk. */
+export function usageRecordOf(row: Omit<UsageRow, "at"> & { at?: string }): UsageRow {
   const { promptBytes: rawPromptBytes, ...rest } = row;
   const promptBytes = promptBytesOf(rawPromptBytes);
   const record: UsageRow = {
@@ -133,6 +135,11 @@ export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: 
   else record.costSource = row.costSource === "estimated" ? "estimated" : "reported";
   if (row.billing === "subscription" || row.billing === "metered" || row.billing === "local") record.billing = row.billing;
   else delete record.billing;
+  return record;
+}
+
+export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: string }): Promise<boolean> {
+  const record = usageRecordOf(row);
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
   const attempt = previous.then(() => write(dataDir, record));
   const queued = attempt.then(

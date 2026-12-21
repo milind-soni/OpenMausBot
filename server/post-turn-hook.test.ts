@@ -141,4 +141,53 @@ describe("post-turn hook", () => {
     await expect(logged.promise).resolves.toMatch(/^post-turn hook: turn turn-1 of t1 failed \(.+\)$/);
     expect(hanging.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
+
+  it("sends nothing for a row whose ledger write failed", async () => {
+    const fetcher = answering();
+    const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), log: () => {}, fetch: fetcher });
+
+    hook.settleWhen(Promise.resolve(false), row());
+    await hook.drain();
+
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("drains a callback that is still waiting on its ledger write", async () => {
+    const fetcher = answering();
+    const landed = withResolvers<boolean>();
+    const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), log: () => {}, fetch: fetcher });
+
+    hook.settleWhen(landed.promise, row());
+    let drained = false;
+    const draining = hook.drain().then(() => { drained = true; });
+    await settle();
+    expect(drained).toBe(false);
+
+    landed.resolve(true);
+    await draining;
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(bodies(fetcher)[0]).toMatchObject({ turnId: "turn-1", input: 1200 });
+  });
+
+  it("drains a callback that is still in flight", async () => {
+    const answered = withResolvers<Response>();
+    const fetcher = vi.fn((_url: Parameters<typeof fetch>[0], _init?: RequestInit) => answered.promise);
+    const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), log: () => {}, fetch: fetcher as unknown as typeof fetch });
+
+    hook.turnSettled(row());
+    let drained = false;
+    const draining = hook.drain().then(() => { drained = true; });
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(drained).toBe(false);
+
+    answered.resolve(new Response(null, { status: 204 }));
+    await draining;
+    expect(drained).toBe(true);
+  });
+
+  it("drains at once when nothing is pending", async () => {
+    const hook = createPostTurnHook({ config: () => ({ url: hookUrl }), log: () => {}, fetch: answering() });
+    await expect(hook.drain()).resolves.toBeUndefined();
+  });
 });

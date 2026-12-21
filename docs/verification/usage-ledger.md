@@ -79,6 +79,10 @@ call, resets the second and never answers the third. Three turns settle, the
 callback is sent one record per turn that equals its ledger row, and all three
 rows are written although two calls failed.
 
+A second test in the same file stops the fixture while a callback is still in
+flight: the callback answers a second and a half later, and the shutdown waits
+for it, so its answer is delivered and nothing is logged as failed.
+
 For the same by hand:
 
 ```sh

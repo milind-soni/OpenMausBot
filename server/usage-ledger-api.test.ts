@@ -153,3 +153,55 @@ describe("post-turn hook through real turns", () => {
     ]);
   }, 120_000);
 });
+
+describe("post-turn hook at shutdown", () => {
+  let session: VerificationServer;
+  let receiver: { url: string; received: unknown[]; delivered: number; close(): Promise<void> };
+
+  beforeEach(async () => {
+    // A callback that answers a second and a half later: the server has to still be there to hear it.
+    const received: unknown[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        received.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        res.on("close", () => { if (res.writableFinished) receiver.delivered++; });
+        setTimeout(() => { if (!res.destroyed) res.writeHead(204).end(); }, 1_500);
+      });
+    });
+    const port = await new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+    receiver = {
+      url: `http://127.0.0.1:${port}/usage`, received, delivered: 0,
+      close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+    };
+    session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, (config) => {
+      config.postTurnHook = { url: receiver.url, timeoutMs: 4_000 };
+    });
+  }, 60_000);
+
+  afterEach(async () => {
+    try {
+      if (session) { console.info(JSON.stringify(session.info)); await session.close(); }
+    } finally {
+      await receiver.close();
+    }
+  });
+
+  const control = (args: string[]) => runControlOmb([...args, "--url", session.info.url]) as Promise<any>;
+  const hookLines = () => readFileSync(session.info.logPath, "utf8").split("\n").filter((line) => line.includes("post-turn hook:"));
+
+  it("waits for a callback that is still in flight when the server stops", async () => {
+    const created = await control(["new-bot", "--name", "Drain probe"]);
+    const botId = created.bot.id as string;
+
+    await control(["send", "--bot", botId, "--text", "hello"]);
+    expect(JSON.stringify(await control(["wait", "--bot", botId, "--timeout", "30"]))).toContain("settled");
+    await expect.poll(() => receiver.received.length, { timeout: 10_000 }).toBe(1);
+
+    await session.close();
+
+    expect(receiver.delivered).toBe(1);
+    expect(hookLines()).toEqual([]);
+  }, 120_000);
+});

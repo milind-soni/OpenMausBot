@@ -20,6 +20,7 @@ import {
   usageCsv,
   usageFileFor,
   usageLedgerParses,
+  usageRecordOf,
   USAGE_GROUPINGS,
   type UsageRow,
 } from "./usage-ledger.ts";
@@ -218,6 +219,16 @@ describe("usage ledger files", () => {
     appendUsage(join(dataDir, "blocked"), row());
     await expect(flushUsageLedger(join(dataDir, "blocked"))).resolves.toBeUndefined();
     expect(existsSync(join(dataDir, "blocked", "usage"))).toBe(false);
+  });
+
+  it("hands out the row it writes, so a report on a turn never disagrees with the file", async () => {
+    const dirty = row({ at: "2026-09-03T10:00:00.000Z", input: -5, output: 12.7, cachedInput: Number.NaN, costUsd: -1, billing: "other" as UsageRow["billing"] });
+    appendUsage(dataDir, dirty);
+    await flushUsageLedger(dataDir);
+    const written = readFileSync(usageFileFor(dataDir, new Date("2026-09-03T00:00:00Z")), "utf8").trim();
+
+    expect(usageRecordOf(dirty)).toEqual(JSON.parse(written));
+    expect(usageRecordOf(dirty)).toMatchObject({ input: 0, output: 12, cachedInput: 0, costUsd: null });
   });
 });
 

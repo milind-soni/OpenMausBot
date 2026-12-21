@@ -49,13 +49,31 @@ const TURNS_REMEMBERED = 5_000;
 
 export function createPostTurnHook(deps: PostTurnHookDeps) {
   const settled = new Set<string>();
+  /** Deliveries in flight and the ledger writes they wait for: a shutdown drains them, so a callback whose row is
+   * already written is not lost to the process exiting. */
+  const pending = new Set<Promise<unknown>>();
+  const track = (work: Promise<unknown>): void => {
+    const tracked = work.catch(() => undefined);
+    pending.add(tracked);
+    void tracked.finally(() => { pending.delete(tracked); });
+  };
+  const turnSettled = (row: UsageRow): void => {
+    const hook = deps.config();
+    const usage = settledUsage(row);
+    if (!hook || !usage || deps.offTheGrid?.() || !firstInTurn(settled, row)) return;
+    if (settled.size > TURNS_REMEMBERED) settled.delete(settled.keys().next().value!);
+    track(deliver(hook, usage, deps));
+  };
   return {
-    turnSettled(row: UsageRow): void {
-      const hook = deps.config();
-      const usage = settledUsage(row);
-      if (!hook || !usage || deps.offTheGrid?.() || !firstInTurn(settled, row)) return;
-      if (settled.size > TURNS_REMEMBERED) settled.delete(settled.keys().next().value!);
-      void deliver(hook, usage, deps);
+    turnSettled,
+    /** A turn's callback once its ledger row has landed. Tracked from here, so a drain that starts while the write is
+     * still queued waits for the callback it will start. */
+    settleWhen(landed: Promise<boolean>, row: UsageRow): void {
+      track(landed.then((ok) => { if (ok) turnSettled(row); }));
+    },
+    /** Waits for every callback started or still waiting on its ledger write; the caller's deadline bounds the wait. */
+    async drain(): Promise<void> {
+      while (pending.size) await Promise.allSettled(pending);
     },
   };
 }
