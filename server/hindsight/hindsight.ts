@@ -88,7 +88,7 @@ async function call(key: string, path: string, init: { method: "GET" | "POST"; b
     redirect: "manual",
     signal: AbortSignal.timeout(ms),
   });
-  if (response.status === 401) noteKeyRejected(hindsightApi(), key);
+  if (response.status === 401 || response.status === 403) noteKeyRejected(hindsightApi(), key);
   return response;
 }
 

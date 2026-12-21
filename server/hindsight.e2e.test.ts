@@ -108,6 +108,19 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     expect(JSON.stringify(JSON.parse(roomLaunch)), "the room's bot has the three tools").toContain('"OMB_HINDSIGHT":"1"');
     expect(calls.slice(roomCallsBefore).filter((call) => call.path.includes(`/banks/${bank}/`)), "a room leaves the bot's own bank alone in shared mode").toEqual([]);
 
+    // A routine that messages the room is an unattended run: no automatic recall, though the tools stay mounted.
+    rmSync(fixture.fixtureDumpPath, { force: true });
+    const routineCallsBefore = calls.length, routinePromptsBefore = sent().length;
+    const routineText = "Post the scheduled launch checklist for the room";
+    const { body: { routine } } = await api("/api/routines", "POST", { name: "Room checklist", prompt: routineText, target: "room-message", groupId: group.id, botId: bot.id, runOn: "maus", schedule: { type: "once", at: Date.now() + 3_600_000 } }) as { body: { routine: { id: string } } };
+    const { body: { run } } = await api(`/api/routines/${routine.id}/run`, "POST") as { body: { run: { id: string } } };
+    await expect.poll(async () => ((await api("/api/routines")).body.runs as Array<{ id: string; status: string }>).find((candidate) => candidate.id === run.id)?.status, { timeout: 60_000 }).toBe("completed");
+    expect(sent().slice(routinePromptsBefore), "the routine's turn ran").toContain(routineText);
+    expect(sent().slice(routinePromptsBefore), "a room routine carries no recalled memories").not.toContain(MEMORY);
+    expect(calls.slice(routineCallsBefore).filter((call) => call.path.endsWith("/memories/recall")), "a room routine never asks Hindsight to recall").toEqual([]);
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
+    expect(JSON.stringify(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"))), "its bot keeps the three tools").toContain('"OMB_HINDSIGHT":"1"');
+
     await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
     rmSync(fixture.fixtureDumpPath, { force: true });
     await turn(bot, "Where is the launch after-party happening?");

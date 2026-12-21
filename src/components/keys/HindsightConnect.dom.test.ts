@@ -121,3 +121,28 @@ it("is offered only where the server offers it and the page is on this computer"
   expect(hindsightConnectShown({ hindsight: { configured: false, enabled: true } }, { hostname: "127.0.0.1" })).toBe(false);
   expect(hindsightConnectShown(null, { hostname: "127.0.0.1" })).toBe(false);
 });
+
+it("takes the key of an attempt approved while Settings was closed", async () => {
+  serverState = { state: "ready" };
+  const onKey = vi.fn(async (_key: string) => {});
+  await show(onKey);
+  await settle(2_000);
+  expect(onKey).toHaveBeenCalledExactlyOnceWith("hsk_claimed_0123456789abcdef");
+  expect(phase()).toBe("idle");
+});
+
+it("ignores a status reply that arrives after Cancel", async () => {
+  const onKey = vi.fn(async (_key: string) => {});
+  await show(onKey);
+  await click(host.querySelector("[data-hindsight-connect]"));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  api.mockImplementationOnce(async (path: string) => { await held; return path.endsWith("/status") ? { state: "ready" } : {}; });
+  await settle(1_000);
+  await click(host.querySelector("[data-hindsight-connect-cancel]"));
+  release();
+  await settle(2_000);
+  expect(api.mock.calls.filter(([path]) => path.endsWith("/claim"))).toHaveLength(0);
+  expect(onKey).not.toHaveBeenCalled();
+  expect(phase()).toBe("idle");
+});

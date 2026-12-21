@@ -61,6 +61,8 @@ export class HindsightConnect {
   private flow: { server: Server; state: string; timer: NodeJS.Timeout; handled: boolean } | null = null;
   private outcome: HindsightConnectStatus = { state: "idle" };
   private key: string | null = null;
+  /** Counts attempts started and cancelled: a start still opening its listener when this moves on has been superseded. */
+  private attempts = 0;
   private readonly check: (key: string) => Promise<HindsightKeyCheck>;
   private readonly hostname: () => string;
   private readonly lifetimeMs: number;
@@ -78,6 +80,7 @@ export class HindsightConnect {
   /** Listens on this computer only, on a port the system picks, and returns the Hindsight page to open in the browser. */
   async start(): Promise<{ url: string }> {
     this.reset();
+    const attempt = this.attempts;
     const state = randomBytes(24).toString("base64url");
     const server = createServer((req, res) => void this.answer(req, res));
     server.on("clientError", (_error, socket) => socket.destroy());
@@ -88,6 +91,12 @@ export class HindsightConnect {
         resolve();
       });
     });
+    if (attempt !== this.attempts) {
+      // Another start or a cancel came in while this listener was opening: it must not outlive its attempt.
+      server.close();
+      server.closeAllConnections();
+      throw new Error("Connecting with Hindsight was restarted or cancelled.");
+    }
     const timer = setTimeout(() => this.expire(server), this.lifetimeMs);
     timer.unref();
     this.flow = { server, state, timer, handled: false };
@@ -115,6 +124,7 @@ export class HindsightConnect {
   }
 
   private reset(): void {
+    this.attempts += 1;
     this.closeFlow();
     this.key = null;
     this.outcome = { state: "idle" };

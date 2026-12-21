@@ -13878,7 +13878,7 @@
   "settings.externalMemory.hindsight.on": "On for every bot.",
   "settings.externalMemory.hindsight.rejected": "Hindsight didn't accept this key. Add a new one below.",
   "settings.externalMemory.hindsight.replace": "Use instead of each bot's own memory",
-  "settings.externalMemory.hindsight.replaceHint": "Off: Hindsight adds to the memory each bot keeps in MausBot. On: bots stop using and writing their own memory notes, and Hindsight is their only memory. Notes already saved stay on this computer.",
+  "settings.externalMemory.hindsight.replaceHint": "Off: Hindsight adds to the memory each bot keeps in MausBot. On: bots stop using and writing their own memory notes, and Hindsight is their only memory. Notes already saved stay where they are.",
   "settings.externalMemory.hindsight.shared": "One shared bank for all bots",
   "settings.externalMemory.hindsight.sharedHint": "Off: each bot has its own Hindsight bank.",
   "settings.externalMemory.hindsight.sharedOn": "On: every bot reads and writes the same bank. Memories saved in each bot's own bank stay in your Hindsight account but aren't used until you switch this off.",

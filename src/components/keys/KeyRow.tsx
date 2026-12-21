@@ -208,13 +208,15 @@ export function KeyRow({
     }
   };
 
-  const save = async (raw: string) => {
+  /** True only when the key was saved and is still configured, so a caller handing over a one-time key can tell a refused or failed save from a kept one. */
+  const save = async (raw: string): Promise<boolean> => {
     const value = cleanKey(raw);
-    if (busyRef.current || !value) return;
+    if (busyRef.current || !value) return false;
     if (!looksLikeKey(value)) {
       setNotice(t("keys.notAKey"));
-      return;
+      return false;
     }
+    let kept = false;
     busyRef.current = true;
     const mine = ++generation.current;
     const hadFocus = document.activeElement === inputRef.current;
@@ -236,6 +238,7 @@ export function KeyRow({
         if (hadFocus) focusAfter.current = now.configured ? "replace" : "input";
         if (!now.configured) setProblem(t("keys.row.notKept"));
       }
+      kept = now.configured;
       onSaved?.(now.configured);
       if (now.configured && via === "settings") target.settingsEvent?.("add_key");
       keySaved(target.analytics, via, current && now.configured && target.test ? await runCheck() : savedKeyResult(target.analytics));
@@ -246,6 +249,7 @@ export function KeyRow({
       busyRef.current = false;
       setBusy(null);
     }
+    return kept;
   };
 
   const checkEngines = async () => {
@@ -368,7 +372,7 @@ export function KeyRow({
         </p>
       )}
       <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-2", connect ? "justify-between" : "justify-end")}>
-        {connect?.(save)}
+        {connect?.(async (key) => { if (!(await save(key))) throw new Error("The connected key was not saved."); })}
         <span className="ml-auto flex items-center justify-end gap-2">
           {replacing && <button type="button" className="settings-quiet cursor-pointer" onClick={cancelReplace}>{t("common.cancel")}</button>}
           <button type="button" data-key-save className="ui-button ui-button-md rounded-full" disabled={!draft.trim() || busy !== null} onClick={() => void save(draft)}>

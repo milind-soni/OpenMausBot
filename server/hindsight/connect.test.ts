@@ -60,8 +60,25 @@ describe("the callback", () => {
     const { createConnection } = await import("node:net");
     const socket = createConnection({ host: "127.0.0.1", port: Number(new URL(base).port) });
     await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
-    expect((socket.address() as { address: string }).address).toBe("127.0.0.1");
     socket.destroy();
+    // The listener's own address, not the client's: a listener on 0.0.0.0 would also be reached through 127.0.0.1.
+    const listener = (connect as unknown as { flow: { server: { address(): { address: string } } } }).flow.server;
+    expect(listener.address().address).toBe("127.0.0.1");
+  });
+
+  it("closes the listener of a start that another start or a cancel overtook", async () => {
+    const connect = make();
+    const first = connect.start();
+    const second = connect.start();
+    await expect(first).rejects.toThrow("restarted or cancelled");
+    const url = new URL((await second).url);
+    expect(connect.status()).toEqual({ state: "waiting" });
+    const open = await callback(`http://127.0.0.1:${url.searchParams.get("port")}`, { state: url.searchParams.get("state")!, key: KEY });
+    expect(open.status).toBe(200);
+    const cancelled = connect.start();
+    connect.cancel();
+    await expect(cancelled).rejects.toThrow("restarted or cancelled");
+    expect(connect.status()).toEqual({ state: "idle" });
   });
 
   it("checks the key it is given with Hindsight and keeps it once, only after the check passes", async () => {

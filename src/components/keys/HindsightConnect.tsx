@@ -26,19 +26,21 @@ export function HindsightConnect({ onKey }: { onKey: (key: string) => Promise<vo
 
   useEffect(() => {
     alive.current = true;
-    // A connection started before this page was left open is picked up where it is.
-    void hindsightConnectState().then((now) => { if (alive.current && now.state === "waiting") setPhase("waiting"); }, () => undefined);
+    // A connection started before this page was left open is picked up where it is; one approved meanwhile is claimed by the polling.
+    void hindsightConnectState().then((now) => { if (alive.current && (now.state === "waiting" || now.state === "ready")) setPhase("waiting"); }, () => undefined);
     return () => { alive.current = false; };
   }, []);
 
   useEffect(() => {
     if (phase !== "waiting") return;
     let busy = false;
+    // A status reply still in flight when this wait ends (Cancel, a new attempt) must not act on its attempt.
+    let stale = false;
     const timer = setInterval(() => {
       if (busy) return;
       busy = true;
       void hindsightConnectState().then(async (now) => {
-        if (!alive.current) return;
+        if (!alive.current || stale) return;
         if (now.state === "ready") {
           clearInterval(timer);
           setPhase("saving");
@@ -58,7 +60,7 @@ export function HindsightConnect({ onKey }: { onKey: (key: string) => Promise<vo
         }
       }, () => undefined).finally(() => { busy = false; });
     }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => { stale = true; clearInterval(timer); };
   }, [phase]);
 
   const start = () => {

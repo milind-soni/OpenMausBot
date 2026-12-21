@@ -234,6 +234,22 @@ describe("replacing the built-in memory", () => {
     expect(hindsightUse({ enabled: true, key: KEY, replaceMemory: true })).toBeNull();
   });
 
+  it.each([
+    ["automatic recall", (f: typeof fetch) => recallHindsight({ ...USE, replacesMemory: true }, { id: "iris" }, "what did we decide about the launch?", f)],
+    ["automatic saving", (f: typeof fetch) => retainHindsight({ ...USE, replacesMemory: true }, { id: "iris", name: "Iris" }, { person: "hello there", bot: "hi" }, new Date(), f)],
+    ["the recall tool", (f: typeof fetch) => recallHindsightTool({ ...USE, replacesMemory: true }, { id: "iris", name: "Iris" }, { query: "launch venue" }, f)],
+    ["the reflect tool", (f: typeof fetch) => reflectHindsight({ ...USE, replacesMemory: true }, { id: "iris", name: "Iris" }, { query: "launch venue" }, f)],
+    ["the retain tool", (f: typeof fetch) => retainHindsightTool({ ...USE, replacesMemory: true }, { id: "iris", name: "Iris" }, { content: "a fact" }, new Date(), f)],
+  ])("gives the built-in memory back after %s is answered 401 or 403", async (_what, run) => {
+    for (const status of [401, 403]) {
+      forgetKey(KEY);
+      expect(hindsightUse({ enabled: true, key: KEY, replaceMemory: true })?.replacesMemory).toBe(true);
+      await run(answer(status));
+      expect(hindsightUse({ enabled: true, key: KEY, replaceMemory: true }), `HTTP ${status}`).toBeNull();
+      expect(hindsightStatus({ enabled: true, key: KEY, replaceMemory: true })).toMatchObject({ rejected: true });
+    }
+  });
+
   it("keeps a bot whose own memory switch is off out of Hindsight in both modes", async () => {
     const replacing = { ...USE, replacesMemory: true };
     const fetchImpl = answer(200);
