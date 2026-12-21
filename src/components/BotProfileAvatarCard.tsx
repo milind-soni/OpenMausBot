@@ -15,6 +15,7 @@ import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, type BotBodyId } from "../.
 import { BotAvatar, MausAvatar } from "./Avatar";
 import { WinkfoldBodyPicker } from "./WinkfoldBodyPicker";
 import { isWinkfoldBody } from "../../shared/winkfold-bodies";
+import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { AvatarImageGenerator } from "./AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "./avatar-editing";
 import { t } from "@/lib/i18n";
@@ -35,6 +36,8 @@ export function BotProfileAvatarCard({
   onPatch: (patch: AvatarPatch) => void;
 }) {
   const { fileRef, crop, uploading, generating, busy, error, upload, removeImage, generate } = useAvatarImage(bot, onPatch);
+  // What the bot shows: a festival costume in place of its own body while it is dressed up.
+  const shownBody = wornBody(bot.mascotBody, bot.color, useFestivalDress()) ?? "cursor";
 
   return (
     <div className="overflow-hidden rounded-xl border border-hairline/40 bg-card">
@@ -129,7 +132,7 @@ export function BotProfileAvatarCard({
             <MascotFaceColorPicker bot={bot} disabled={busy} onPatch={onPatch} />
             <MascotMaterialPicker bot={bot} disabled={busy} onPatch={onPatch} />
             {/* A Winkfold drawing has no expressions of its own. */}
-            {!isWinkfoldBody(bot.mascotBody) && (
+            {!isWinkfoldBody(shownBody) && (
               <>
                 <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
                   {t("botIdentity.expression")}
@@ -148,7 +151,7 @@ export function BotProfileAvatarCard({
                       )}
                       aria-label={t("mascot.useExpression", { expression: expressionName(expression) })}
                     >
-                      <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} material={bot.mascotMaterial} bodyColor={bot.mascotBodyColor} bodyId={bot.mascotBody ?? "cursor"} state={expression} size={42} animated={false} />
+                      <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} material={bot.mascotMaterial} bodyColor={bot.mascotBodyColor} bodyId={shownBody} state={expression} size={42} animated={false} />
                       <span
                         aria-hidden="true"
                         data-expression-label=""

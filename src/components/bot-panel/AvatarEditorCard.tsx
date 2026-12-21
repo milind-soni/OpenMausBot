@@ -198,7 +198,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
                 ))}
                 <WinkfoldBodyPicker body={body} headingClassName="px-1 pb-1.5 pt-2 text-[12px] text-ink-tertiary" renderBody={(id) => bodyButton(id, bodyName(id))} />
                 {/* A Winkfold drawing has no expressions of its own. */}
-                {!isWinkfoldBody(body) && (
+                {!isWinkfoldBody(costume ?? body) && (
                   <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
                     <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
                     {PICKABLE_STATES.map((expression) => (

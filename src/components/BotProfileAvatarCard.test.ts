@@ -6,7 +6,14 @@ import { StoreProvider, type Bot } from "@/state/store";
 import { MASCOT_BODY_IDS, MASCOT_BODIES } from "../../shared/mascot-bodies";
 import { CARVED_BODIES, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS } from "../../shared/carved-bodies";
 import { winkfoldPackBodies } from "../../shared/winkfold-bodies";
+import { FESTIVAL_IDS, type FestivalId } from "../../shared/bot-body";
 import { BotProfileAvatarCard } from "./BotProfileAvatarCard";
+
+const dress = vi.hoisted(() => ({ festival: null as FestivalId | null }));
+vi.mock("@/lib/festival-dress", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/festival-dress")>(),
+  useFestivalDress: () => dress.festival,
+}));
 
 function makeBot(overrides: Partial<Bot> = {}): Bot {
   return {
@@ -127,6 +134,18 @@ describe("BotProfileAvatarCard body picker", () => {
     const wearing = renderCard(makeBot({ mascotBody: "wf-bauhaus-dizzy" }));
     expect(wearing).not.toContain(">Expression<");
     expect(wearing).not.toContain("data-expression-label");
+  });
+
+  it("keeps the expression picker for a Winkfold avatar dressed in a festival costume", () => {
+    const festival = FESTIVAL_IDS[0]!;
+    dress.festival = festival;
+    try {
+      const costumed = renderCard(makeBot({ mascotBody: "wf-bauhaus-dizzy" }));
+      expect(costumed).toContain(">Expression<");
+      expect(costumed).toContain("data-expression-label");
+    } finally {
+      dress.festival = null;
+    }
   });
 });
 
