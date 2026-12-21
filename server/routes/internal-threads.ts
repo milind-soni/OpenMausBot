@@ -27,20 +27,9 @@ interface ThreadRow {
   pinned?: true;
 }
 
-/** The bot that opened a room thread. A thread made before `openedByBotId` existed counts as its first bot line's author
- * only when no person started it and none ever wrote in it: a thread the person opened is the person's, whatever a bot
- * posted after. */
-function roomThreadOpener(task: { openedByBotId?: string }, messages: readonly { role: string; peerPost?: unknown; from?: { botId?: string } }[], personStarted?: boolean): string | undefined {
-  if (task.openedByBotId !== undefined) return task.openedByBotId;
-  if (personStarted) return undefined;
-  const first = messages[0];
-  if (!first || messages.some((message) => message.role === "user")) return undefined;
-  return first.role === "bot" && first.peerPost !== undefined ? first.from?.botId : undefined;
-}
-
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
-  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "group" | "groupTasks" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "markGroupThreadUnread" | "messagesFor" | "createProject">;
+  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "group" | "groupTasks" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "markGroupThreadUnread" | "createProject">;
   coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn" | "requestedFrom">;
   from: BotRecord;
   fromThreadId: string;
@@ -52,8 +41,6 @@ export function createInternalThreadRoutes(deps: {
   roomThreadWorking?(groupId: string, threadId: string): boolean;
   /** Whether this turn may reach a room thread at all: a guest-driven turn, or one outside the lineage, may not. */
   roomThreadReach?(threadId: string): boolean;
-  /** Whether a person started this thread (server/thread-starters.ts): the thread is the person's, whatever a bot posted first. */
-  personStarted?(threadId: string): boolean;
   /** The bot's threads that may be its main thread (server/index.ts mainThreadTasks), as the person's own choice uses. */
   mainThreadTasks(botId: string): TaskRecord[];
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
@@ -272,7 +259,10 @@ export function createInternalThreadRoutes(deps: {
         if (task.closedAt === undefined) closeRoomThreadAtTurnEnd(threadId, from);
         return json(res, 200, { closed: true, room: true, threadId, title: task.title, ...(task.closedAt !== undefined ? { alreadyClosed: true } : {}) });
       }
-      const openerId = roomThreadOpener(task, store.messagesFor(threadId), deps.personStarted?.(threadId));
+      // Security invariant: only the bot recorded as the opener may close a room thread. A thread with no `openedByBotId`
+      // is the person's, whatever a bot posted into it first: a person's empty thread and a bot's first post are one
+      // thread's whole history, and no record says which of them made it.
+      const openerId = task.openedByBotId;
       const opener = openerId ? store.bot(openerId) : undefined;
       if (openerId !== from.id && !(opener && chiefTidies(from, { openedBy: { botId: opener.id, name: opener.name, at: task.createdAt } }, opener, opener))) {
         return json(res, 403, { error: openerId === undefined

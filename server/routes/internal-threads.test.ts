@@ -662,7 +662,7 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
   const room = { id: "room-1", name: "Ops room", dm: false, memberIds: [lead.id, ops.id] };
   const roomTask = (threadId: string, title: string, extra: Record<string, unknown> = {}) => ({ threadId, title, createdAt: 1, ...extra });
 
-  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]>; personStarted?: (threadId: string) => boolean } = {}) {
+  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]> } = {}) {
     const byId = new Map(threads.map((one) => [String(one.threadId), one]));
     const patches: Array<[string, Record<string, unknown>]> = [];
     const unreadCleared: string[] = [];
@@ -685,7 +685,6 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
       } as never,
       coordinator: {} as never,
       roomFeedsBot: () => opts.feeds ?? true,
-      personStarted: opts.personStarted,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
@@ -749,20 +748,20 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
     expect((await person.close("t-person")).status).toBe(403);
   });
 
-  it("takes a thread made before openedByBotId existed as its first bot line's author, never the person's", async () => {
-    const legacy = setup([roomTask("t-legacy", "Old notice")], { archive: true }, {
-      messages: { "t-legacy": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
+  it("never lets a first bot post make a thread with no recorded opener the bot's to close", async () => {
+    // A thread the person opened over loopback records no starter, and its whole history may be one bot post.
+    const empty = setup([roomTask("t-empty", "The person's empty thread")], { archive: true }, {
+      messages: { "t-empty": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
     });
-    expect((await legacy.close("t-legacy")).status).toBe(200);
+    expect((await empty.close("t-empty")).status).toBe(403);
     const spoken = setup([roomTask("t-spoken", "The person's")], { archive: true }, {
       messages: { "t-spoken": [{ role: "user" }, { role: "bot", peerPost: {}, from: { botId: lead.id } }] },
     });
     expect((await spoken.close("t-spoken")).status).toBe(403);
-    const started = setup([roomTask("t-started", "The person's empty thread")], { archive: true }, {
-      messages: { "t-started": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
-      personStarted: () => true,
+    const legacy = setup([roomTask("t-legacy", "Made before openedByBotId existed")], { archive: true }, {
+      messages: { "t-legacy": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
     });
-    expect((await started.close("t-started")).status).toBe(403);
+    expect((await legacy.close("t-legacy")).status).toBe(403);
   });
 
   it("refuses a room thread that still works, keeps a pinned one out of the archive, and never archives the one it speaks in", async () => {

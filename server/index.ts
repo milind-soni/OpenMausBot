@@ -12939,7 +12939,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (await dispatchRoutes([createInternalThreadRoutes({
         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
-        ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks, personStarted: (threadId) => threadStarters.get(threadId) !== undefined,
+        ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks,
         roomFeedsBot,
         roomThreadWorking: (groupId, threadId) => groupThreadIsWorking(groupId, threadId) || coordinator.active().some((node) => node.groupId === groupId && node.threadId === threadId && !ENDED.has(node.status) && !(node.status === "waiting" && node.cards?.length)),
         roomThreadReach: (threadId) => !cloudGuestDriven(internalCapability.threadId) && outsideLineage.mayReach(internalCapability.threadId, threadId),
