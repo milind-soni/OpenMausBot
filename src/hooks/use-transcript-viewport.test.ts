@@ -997,6 +997,20 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.scrollTop, "a reader up the page stays where they are").toBe(100);
   });
 
+  it("leaves a reader who stopped a chase short of the end where they are when the layout changes", () => {
+    const view = mount({ messages: rows(30) });
+    const transcript = {};
+    relayout([{ target: transcript, contentRect: { width: 720, height: 1500 } }, { target: scroller, contentRect: { width: 960, height: 400 } }]);
+    // Still chasing a reply up from below the end, the reader flicks up before any scroll event lands.
+    scroller.scrollTop = scroller.bottom - 200;
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    expect(view.current.following).toBe(false);
+
+    scroller.extra = 300;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 560, height: 1800 } }]));
+    expect(scroller.scrollTop).toBe(scroller.bottom - 300 - 200);
+  });
+
   it("keeps a following transcript at its end when only the scroller around it changes size", () => {
     const view = mount({ messages: rows(30) });
     expect(observed, "the scroller is watched, not only the rows in it").toContain(scroller);
