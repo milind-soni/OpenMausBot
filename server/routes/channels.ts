@@ -31,7 +31,7 @@ import { messageTextRefusal } from "../message-text.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
 import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
-import { personOf, promptWithReply, type PersonName } from "../replies.ts";
+import { personOf, pressedTarget, promptWithReply, type PersonName } from "../replies.ts";
 import { clientGroupPatchViolation, fromPairedDevice, pairedDeviceGroupPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import type { RoomContextTracker } from "../room-context.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
@@ -515,7 +515,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const sendId = parseSendId(body.sendId);
       const press = answering ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
-      const replyTo = resolveReplyTarget(threadId, press ? press.messageId : body.replyToId);
+      const replyTo = pressedTarget(resolveReplyTarget(threadId, press ? press.messageId : body.replyToId), press ? { label: press.label, action: press.action } : undefined);
       const widgetBotId = press ? replyTo?.from?.botId : undefined;
       if (press && (!widgetBotId || replyTo?.role !== "bot" || replyTo.serverCard || group.peopleOnly || !group.memberIds.includes(widgetBotId))) {
         return json(res, 409, { error: "this room card is unavailable" });
@@ -607,7 +607,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               via,
               sender: messageSender(auth),
               trigger,
-              widgetBotId, mentions: lineMentions,
+              widgetBotId, widgetPress: replyTo?.widgetPress, mentions: lineMentions,
               ...(pick ? { pointed: pick } : {}),
             });
             press?.settle(queued.id);

@@ -63,11 +63,12 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
   if (!card.ok) throw new Error(card.error);
   const messageId = card.messageId;
   const delivered: string[] = [];
+  const targets: unknown[] = [];
   const base = await serve(store, {
     resolveReplyTarget: (id, value) => store.messagesFor(id).find(m => m.id === value),
     startGroupTurn: (id, text, target, sendId, channelMode, _, opts) => {
       expect([id, opts.threadId, opts.widgetBotId, target?.id]).toEqual([room.id, threadId, bot.id, messageId]);
-      delivered.push(text);
+      delivered.push(text); targets.push(target);
       return store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, channelMode, replyToId: target?.id });
     }, ...options,
   });
@@ -76,7 +77,7 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ threadId, sendId: "room-widget-0001", widgetAction: action, ...extra }),
   });
-  return { post, room, threadId, delivered, action, bot, base };
+  return { post, room, threadId, delivered, targets, action, bot, base };
 }
 
 describe("room widget answers", () => {
@@ -105,5 +106,15 @@ describe("room widget answers", () => {
     expect(item?.widgetBotId).toBe(bot.id);
     expect((await fetch(base + "/api/groups/" + room.id + "/queue/" + item!.id, { method: "DELETE" })).status).toBe(200);
     expect((await post({ sendId: "room-widget-0003" })).status).toBe(202);
+  });
+
+  it("hands the pressed control to the room turn, sent at once or queued", async () => {
+    const pressed = { label: "Choose", action: { type: "choose" } };
+    const now = await setup();
+    expect((await now.post()).status).toBe(202);
+    expect(now.targets).toEqual([expect.objectContaining({ id: expect.any(String), widgetPress: pressed })]);
+    const later = await setup({ groupThreadIsWorking: () => true });
+    expect((await later.post()).status).toBe(202);
+    expect(queuedChannelMessage(later.room.id, later.threadId, "room-widget-0001")?.widgetPress).toEqual(pressed);
   });
 });

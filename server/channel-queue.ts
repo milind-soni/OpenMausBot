@@ -22,6 +22,7 @@ export interface ChannelQueueItem {
   /** Bot ids picked from the @ list; the turn that drains this line reads its @names with them. */
   mentions?: string[];
   widgetBotId?: string;
+  widgetPress?: Message["widgetPress"];
   /** What the person pointed at in a member's page; only that page's bot reads it. */
   pointed?: RoomPick;
   queuedAt: number;
@@ -101,6 +102,7 @@ export function queueChannelMessage(
     reaction?: string;
     mentions?: string[];
     widgetBotId?: string;
+    widgetPress?: Message["widgetPress"];
     pointed?: RoomPick;
   } = {},
 ): QueuedChannelMessage {
@@ -118,6 +120,7 @@ export function queueChannelMessage(
     ...(options.reaction ? { reaction: options.reaction } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.widgetBotId ? { widgetBotId: options.widgetBotId } : {}),
+    ...(options.widgetPress ? { widgetPress: options.widgetPress } : {}),
     ...(options.pointed ? { pointed: options.pointed } : {}),
     queuedAt: Date.now(),
   };
