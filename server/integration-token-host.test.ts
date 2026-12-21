@@ -26,11 +26,16 @@ function fakeStore(ids = ["b1", "b2"]) {
   return {
     store: {
       bot: (id: string) => bots.has(id) ? { id, name: `Bot ${id}` } : undefined,
+      botByThread: () => null,
+      tasks: () => [],
+      taskByThread: () => undefined,
+      messagesFor: () => [],
+      activeLeaf: () => null,
       onChange: (listener: (change: { type: "bot.deleted"; botId: string }) => void) => {
         listeners.add(listener);
         return () => { listeners.delete(listener); };
       },
-    } as unknown as Pick<Store, "bot" | "onChange">,
+    } as unknown as Pick<Store, "bot" | "botByThread" | "tasks" | "taskByThread" | "messagesFor" | "activeLeaf" | "onChange">,
     removeBot(id: string) {
       bots.delete(id);
       for (const listener of listeners) listener({ type: "bot.deleted", botId: id });

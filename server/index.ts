@@ -9302,7 +9302,7 @@ const { webhookIngress, webhookIngressStatus } = await startWebhookIngress(webho
   claimRequest: claimWebhookRequest, door: automationQueues.door,
 });
 webhookBase = webhookIngress?.baseUrl;
-ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates })); const integrationApi = createIntegrationTokenHost({ store }); ROUTES.push(integrationApi.routes);
+ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates })); const integrationApi = createIntegrationTokenHost({ store, botApi: { runCall: botApi.runCall, threadState: botApi.threadState, canConfine: botApi.canConfine, included: botApi.included, claimRequest: botApi.claimRequest }, answerCard: respondToCard, routines: () => routines }); ROUTES.push(integrationApi.routes);
 
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
