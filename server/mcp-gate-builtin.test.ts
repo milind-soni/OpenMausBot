@@ -449,6 +449,32 @@ describe("mcp-gate in-process built-ins", () => {
     expect(await gate.waitExit()).toBe(1);
   });
 
+  it("answers a request sent immediately before input ends", async () => {
+    onRequest = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ result: { content: [{ type: "text", text: "before-eof" }] } }));
+    };
+    let resolveReply!: (frame: RpcFrame) => void;
+    const replied = new Promise<RpcFrame>((resolve) => { resolveReply = resolve; });
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => { resolveExit = resolve; });
+    const upstream = createBuiltinUpstream({ kind: "harnessMcp", family: "data" }, dataServer().env, {
+      name: "data",
+      onLine: (line) => resolveReply(JSON.parse(line) as RpcFrame),
+      onExit: (code) => resolveExit(code),
+      flushOutput: (done) => done(),
+    });
+
+    try {
+      upstream.send(JSON.stringify({ jsonrpc: "2.0", id: "late", method: "tools/call", params: { name: "data_query", arguments: {} } }));
+      upstream.endInput();
+      expect(firstText(await within(replied, "reply before EOF"))).toBe("before-eof");
+      expect(await within(exited, "EOF exit")).toBe(0);
+    } finally {
+      upstream.stopSync();
+    }
+  });
+
   it("drains accepted siblings after an input-limit violation and suppresses queued writes", async () => {
     let releaseSibling: (() => void) | undefined;
     let markSiblingArrived: (() => void) | undefined;

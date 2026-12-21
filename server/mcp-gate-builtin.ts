@@ -54,11 +54,13 @@ export function matchBuiltinUpstream(spec: BuiltinUpstreamSpec, ownExecPath = pr
   return null;
 }
 
+type LineHandler = (line: string, onViolation: () => void) => Promise<void>;
+
 async function loadAgentsHandler(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   emit: (reply: unknown) => void,
-): Promise<(line: string) => Promise<void>> {
+): Promise<LineHandler> {
   const { agentsMcp } = await import("./drivers/agents-mcp.ts");
   const handle = agentsMcp(env, signal);
   return async (line: string) => {
@@ -85,8 +87,7 @@ async function loadHarnessHandler(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   emit: (reply: unknown, maxOutputBytes: number) => void,
-  onViolation: () => void,
-): Promise<(line: string) => Promise<void>> {
+): Promise<LineHandler> {
   const mod = await import("./harness-mcp-request.ts");
   const connection = {
     url: env.OMB_HARNESS_URL ?? "",
@@ -97,7 +98,7 @@ async function loadHarnessHandler(
     textOnly: textOnlyToolsFromEnv(env),
   };
   let pending = 0;
-  return async (line: string) => {
+  return async (line, onViolation) => {
     if (Buffer.byteLength(line, "utf8") > mod.MAX_INPUT_BYTES) {
       onViolation();
       return;
@@ -134,6 +135,8 @@ export function createBuiltinUpstream(
 ): GateUpstream {
   const stopController = new AbortController();
   let inFlight = 0;
+  let sent = 0;
+  let violationSeq = Number.POSITIVE_INFINITY;
   let accepting = true;
   let violated = false;
   let inputEnded = false;
@@ -159,9 +162,10 @@ export function createBuiltinUpstream(
     else exitOnce(code);
   };
 
-  const violate = () => {
+  const violate = (seq = Number.POSITIVE_INFINITY) => {
     violated = true;
     accepting = false;
+    violationSeq = Math.min(violationSeq, seq);
     maybeDrainExit();
   };
 
@@ -177,7 +181,7 @@ export function createBuiltinUpstream(
 
   const loaded = (target.kind === "agents"
     ? loadAgentsHandler(env, stopController.signal, emitReply)
-    : loadHarnessHandler(target.family, env, stopController.signal, emitReply, violate)
+    : loadHarnessHandler(target.family, env, stopController.signal, emitReply)
   ).catch((error: unknown) => {
     process.stderr.write(`mcp-gate(${options.name}): could not load built-in ${target.kind === "agents" ? "agents" : target.family}: ${String(error)}\n`);
     exitOnce(1);
@@ -187,9 +191,10 @@ export function createBuiltinUpstream(
   return {
     send(line: string) {
       if (closed || !accepting) return;
+      const seq = ++sent;
       inFlight++;
       void loaded
-        .then((handle) => (!handle || closed || !accepting ? undefined : handle(line)))
+        .then((handle) => (!handle || closed || seq > violationSeq ? undefined : handle(line, () => violate(seq))))
         .catch((error: unknown) => {
           process.stderr.write(`mcp-gate(${options.name}): ${error instanceof Error ? error.message : String(error)}\n`);
           exitOnce(1);
