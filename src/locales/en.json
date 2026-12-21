@@ -14756,6 +14756,7 @@
   "triggerRecipe.target.repository": "Repository",
   "triggerRecipe.target.branch": "Repository and branch",
   "triggerRecipe.target.channel": "Slack channel",
+  "triggerRecipe.target.branchHint": "Use owner/repository:branch, or :branch for a branch whose name contains a slash.",
   "triggerRecipe.guide.github": "You need admin access to the repository. You'll add the address and secret on the repository's webhooks settings page on GitHub and select the listed events.",
   "triggerRecipe.guide.slack": "Connect Slack under Apps first and let the bot read the selected channel. OpenMausBot checks the live Slack event catalog before creating the paused draft.",
   "automations.recipes.open": "Use a recipe",

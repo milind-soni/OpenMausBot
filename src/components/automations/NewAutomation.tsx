@@ -151,6 +151,7 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
               <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t(recipe.targetKey as LocaleKey)}</span>
                 <input autoFocus value={target} onChange={(event) => setTarget(event.target.value)} placeholder={recipe.provider === "github" ? "owner/repository" : "#channel"} className="w-full rounded-xl border border-hairline/60 bg-inset px-3 py-2.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent/70" />
+                {recipe.scope === "repository-branch" && <span className="mt-1.5 block text-[12px] leading-4 text-ink-tertiary">{t("triggerRecipe.target.branchHint")}</span>}
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t("automations.recipes.instructions")}</span>

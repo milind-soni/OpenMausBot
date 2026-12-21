@@ -23,7 +23,7 @@ export function adminAuditPlan(method: string, path: string, sharedComputers: bo
   const plan: AuditPlan = {
     config: requiredScope(method, path, { sharedComputers }) === "admin",
     createsBots: method === "POST" && (path === "/api/bots" || path === "/api/teams/import" || path === "/api/share/import" || path === "/api/org-library/add"),
-    createsWebhook: method === "POST" && path === "/api/webhooks",
+    createsWebhook: method === "POST" && (path === "/api/webhooks" || path === "/api/trigger-recipes"),
     pairing: method === "POST" && path === "/api/auth/pairing",
   };
   let m = /^\/api\/bots\/([\w-]+)(?:\/(always-allow|model|profile))?$/.exec(path);

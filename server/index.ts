@@ -1314,7 +1314,7 @@ function adminAuditRows(
   }
   const hookTarget = (hook: WebhookTrigger) => ({ kind: "webhook", id: hook.id, name: hook.name });
   if (plan.createsWebhook) {
-    const hook = auditHook(idOf(reply.webhook));
+    const hook = auditHook(idOf(reply.webhook) ?? idOf(reply.trigger));
     if (hook) rows.push({ category: "webhook", action: "webhook.create", target: hookTarget(hook), after: hookFields(hook) });
   }
   if (plan.webhookId && before.hook) {
