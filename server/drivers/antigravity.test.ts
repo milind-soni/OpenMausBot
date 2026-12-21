@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs } from "../config.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 import { startupModelCachePath } from "../startup-model-catalog.ts";
 import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
@@ -841,6 +842,68 @@ describe("Antigravity driver over shared ACP", () => {
     expect(antigravityPermissionMode(false, "full")).toBe("yolo");
     expect(antigravityPermissionMode(true)).toBe("yolo");
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
+  });
+
+  it.each(["elicitation/create", "session/elicitation"])("renders %s ask_question through the shared QuestionCard flow", async (method) => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = `antigravity-elicit-${method.replaceAll("/", "-")}`;
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const answerFile = join(fake.directory, "ask-answer.json");
+    const params = {
+      sessionId: "fake-acp-session",
+      mode: "form",
+      message: "Please answer both questions.",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q10: {
+            type: "string",
+            title: "Second question?",
+            oneOf: [{ const: "1", title: "Blue" }, { const: "2", title: "Green" }],
+          },
+          q10_other: { type: "string", title: "Other" },
+          q2: {
+            type: "array",
+            title: "Pick colors",
+            description: "Choose colors",
+            items: { anyOf: [{ const: "1", title: "Red" }, { const: "2", title: "Yellow" }] },
+          },
+          q2_other: { type: "string", title: "Other" },
+        },
+        required: ["q10", "q2"],
+      },
+    };
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity Elicitation",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash",
+        FAKE_ACP_MODES: "default,yolo,auto_edit",
+        FAKE_ACP_MODE: "ask-question",
+        FAKE_ACP_ASK_METHOD: method,
+        FAKE_ACP_ASK_PARAMS: JSON.stringify(params),
+        FAKE_ACP_ASK_ANSWER: answerFile,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const threadId = `thread-antigravity-${method.replaceAll("/", "-")}`;
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text: "hello", cwd: fake.directory });
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    if (opened.type !== "request.opened" || !opened.questions || !opened.requestId) throw new Error("question card did not open with questions");
+    expect(opened).toMatchObject({ requestType: "question", declinable: true });
+    expect(opened.questions.map((question) => question.question)).toEqual(["Choose colors", "Second question?"]);
+    const message = formatQuestionAnswers(opened.questions, [["Red", "Purple"], ["Green"]]);
+    await expect(instance.adapter.respondToRequest(threadId, opened.requestId, { behavior: "answer", message })).resolves.toBe("answered");
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(answerFile, "utf8"))).toEqual({
+      result: { action: "accept", content: { q2: ["1"], q2_other: "Purple", q10: "2" } },
+    });
   });
 
   it("sends the selected Hydrogen model to the Antigravity background prompt", async () => {
