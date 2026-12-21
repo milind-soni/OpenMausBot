@@ -74,10 +74,11 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     const launched = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
     expect(Object.keys(launched.mcpConfig?.mcpServers ?? {}), "Hindsight is reached through its API only").not.toContain("hindsight-memory");
     expect(JSON.stringify(launched)).not.toContain(GOOD);
+    expect(JSON.stringify(launched), "its three tools are mounted").toContain('"OMB_HINDSIGHT":"1"');
     expect(JSON.stringify(launched), "Hindsight adds to the bot's own memory by default").toContain(OWN_MEMORY_RULES);
 
     const replaced = await api("/api/config", "PATCH", { hindsight: { replaceMemory: true, bank: "shared" } });
-    expect(replaced.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, replacesMemory: true, bank: "shared" });
+    expect(replaced.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, connect: true, replacesMemory: true, bank: "shared" });
     rmSync(fixture.fixtureDumpPath, { force: true });
     const callsBefore = calls.length;
     const promptsBefore = sent().length;
@@ -90,6 +91,7 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
     const replacedLaunch = readFileSync(fixture.fixtureDumpPath, "utf8");
     expect(replacedLaunch, "the bot's own memory is not in the prompt").not.toContain(OWN_MEMORY_RULES);
+    expect(JSON.stringify(JSON.parse(replacedLaunch)), "the tools stay mounted while Hindsight is the only memory").toContain('"OMB_HINDSIGHT":"1"');
     expect(Object.keys(JSON.parse(replacedLaunch).mcpConfig?.mcpServers ?? {}), "replace mode adds no Hindsight MCP server either").not.toContain("hindsight-memory");
 
     await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
