@@ -25,10 +25,16 @@ function fixture(unavailable = false) {
     boardReply: board, usageTriggerFor: () => ({ kind: "user" }), messageSender: () => undefined,
     resolveReplyTarget: () => undefined, sendSequencer: new SendSequencer(),
   } as unknown as ChannelRouteDeps);
-  async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech") {
+  async function request(body?: Record<string, unknown>, kind = "session", path = "/api/groups/room/speech", drop?: "aborted" | "destroyed") {
     const json = vi.fn();
-    await route({ method: body ? "POST" : "GET", path, auth: kind.startsWith("paired:") ? { kind: "loopback", companionDevice: kind.slice(7) } : { kind, session: { id: "session" } }, res: { setHeader: vi.fn() }, req: { headers: {} },
-      json, readBody: async () => body } as unknown as Parameters<typeof route>[0]);
+    const req = { headers: {}, aborted: false };
+    const res = { setHeader: vi.fn(), destroyed: false };
+    await route({ method: body ? "POST" : "GET", path, auth: kind.startsWith("paired:") ? { kind: "loopback", companionDevice: kind.slice(7) } : { kind, session: { id: "session" } }, res, req,
+      json, readBody: async () => {
+        req.aborted = drop === "aborted";
+        res.destroyed = drop === "destroyed";
+        return body;
+      } } as unknown as Parameters<typeof route>[0]);
     const call = json.mock.calls[0];
     return { status: call?.[1] ?? 404, data: call?.[2] };
   }
@@ -49,6 +55,22 @@ describe("confirmed room speech", () => {
   it("posts immediately to the confirmed audience", async () => {
     const f = fixture();
     expect((await f.request(await f.line())).status).toBe(202);
+    expect(f.start).toHaveBeenCalledOnce();
+  });
+  it.each(["aborted", "destroyed"] as const)("drops room speech when the connection is %s before admission", async state => {
+    const f = fixture();
+    const result = await f.request(await f.line(), "session", "/api/groups/room/speech", state);
+    expect(result.status).toBe(409);
+    expect(result.data.code).toBe("speech_changed");
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.holds).not.toHaveBeenCalled();
+    expect(f.board).not.toHaveBeenCalled();
+    expect(queuedChannelSends("active")).toBe(0);
+  });
+  it("keeps a completed typed message when the response connection closes", async () => {
+    const f = fixture();
+    const typed = await f.request({ text: "typed" }, "session", "/api/groups/room/messages", "destroyed");
+    expect(typed.status).toBe(202);
     expect(f.start).toHaveBeenCalledOnce();
   });
   it("drops busy speech before applying holds, resuming a board or queuing", async () => {

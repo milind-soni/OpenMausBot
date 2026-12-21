@@ -576,7 +576,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
           if (speech) {
-            const live = roomSpeechAudience(deps, auth, current);
+            const live = req.aborted || res.destroyed ? null : roomSpeechAudience(deps, auth, current);
             if (!live || live.threadId !== threadId || live.audience !== body.audience) {
               return { code: "speech_changed", error: "room audience changed" };
             }
