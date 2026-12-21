@@ -299,6 +299,37 @@ describe("mcp-gate in-process built-ins", () => {
     expect(await gate.waitExit()).toBe(0);
   });
 
+  it("caps a built-in list after the tool selection excludes tools", async () => {
+    onRequest = (_req, res, body) => {
+      const { method } = JSON.parse(body) as { method?: string };
+      res.writeHead(200, { "content-type": "application/json" });
+      if (method === "tools/list") {
+        res.end(JSON.stringify({ result: { tools: [
+          { name: "data_drop", description: "Drop", inputSchema: { type: "object", properties: {} } },
+          { name: "data_query", description: "Query", inputSchema: { type: "object", properties: {} } },
+        ] } }));
+        return;
+      }
+      res.end(JSON.stringify({ result: { content: [{ type: "text", text: "rows" }] } }));
+    };
+
+    const gated = gateServer({
+      name: "data",
+      server: dataServer(),
+      threadId: "t-limit",
+      budget: 0,
+      toolScope: { deny: ["mcp:data:data_drop"] },
+    })!;
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-limit"), OMB_TOOL_LIMIT: "1" });
+    gates.push(gate.proc);
+
+    const listed = await gate.rpc(1, "tools/list");
+    expect(toolNames(listed)).toEqual(["data_query"]);
+
+    gate.proc.stdin.end();
+    expect(await gate.waitExit()).toBe(0);
+  });
+
   it("caps in-flight harness-MCP requests at 16", async () => {
     const held: Array<() => void> = [];
     let allHeld!: () => void;
