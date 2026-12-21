@@ -28,6 +28,17 @@ describe("image route choice", () => {
     expect(imageRouteChoice(input({ bot: { modelSelection: primary } }))).toEqual({ kind: "none" });
   });
 
+  it("checks the selected model on both sides of a fallback", () => {
+    const local = { id: image.model, local: { vision: false } };
+    const engine = (id: string) => id === image.instanceId ? { ...engines.codex, models: [local] } : engines[id];
+    expect(imageRouteChoice(input({ engine })).kind).toBe("fallback");
+    const text = { id: primary.model, imageInput: false as const };
+    expect(imageRouteChoice(input({ engine: (id) => id === primary.instanceId
+      ? { ...engines.claude, models: [text] } : engine(id) })).kind).toBe("refuse");
+    expect(imageRouteChoice(input({ engine: (id) => id === image.instanceId
+      ? { ...engines.codex, models: [{ id: image.model }] } : engines[id] })).kind).toBe("route");
+  });
+
   it("treats a route equal to the main model as none", () => {
     expect(imageRouteChoice(input({ bot: { modelSelection: primary, imageModelSelection: { ...primary } } }))).toEqual({ kind: "none" });
   });
