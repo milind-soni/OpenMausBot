@@ -6,7 +6,7 @@ import type { TeamMenuState } from "./SidebarTeamMenu";
 const fixture = vi.hoisted(() => ({
   effects: [] as Array<() => void | (() => void)>,
   portal: null as { node: ReactElement<{ onMouseDown: () => void; children: ReactElement<{ ref: RefObject<HTMLDivElement | null>; onKeyDown: (event: { key: string; preventDefault: () => void; stopPropagation: () => void }) => void }> }>; target: unknown } | null,
-  held: null as null | { shown: boolean; closing: boolean; value: TeamMenuState | null; className: string; exitProps: object },
+  observers: [] as Array<{ callback: () => void; disconnect: ReturnType<typeof vi.fn>; observe: ReturnType<typeof vi.fn> }>,
 }));
 vi.mock("react", async (importOriginal) => {
   const original = await importOriginal<typeof import("react")>();
@@ -19,9 +19,6 @@ vi.mock("react-dom", async (importOriginal) => {
     return node;
   } };
 });
-vi.mock("./MenuMotion", () => ({
-  useHeldMenuMotion: (value: TeamMenuState | null) => fixture.held ?? { shown: value != null, closing: false, className: "", exitProps: {}, value },
-}));
 
 const { TeamContextMenu } = await import("./SidebarTeamMenu");
 const listeners = new Map<string, () => void>();
@@ -31,7 +28,7 @@ const items = () => createElement("button", { type: "button", role: "menuitem" }
 beforeEach(() => {
   fixture.effects = [];
   fixture.portal = null;
-  fixture.held = null;
+  fixture.observers = [];
   listeners.clear();
   onClose.mockReset();
   vi.stubGlobal("document", { body: {} });
@@ -39,6 +36,16 @@ beforeEach(() => {
     innerWidth: 1_000, innerHeight: 800,
     addEventListener: (name: string, listener: () => void) => listeners.set(name, listener),
     removeEventListener: (name: string) => listeners.delete(name),
+  });
+  vi.stubGlobal("ResizeObserver", class {
+    callback: () => void;
+    observe = vi.fn();
+    disconnect = vi.fn();
+    unobserve = vi.fn();
+    constructor(callback: () => void) {
+      this.callback = callback;
+      fixture.observers.push(this);
+    }
   });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -51,7 +58,8 @@ function layoutEffects() {
   return () => cleanups.forEach((cleanup) => cleanup?.());
 }
 function measuredMenu(width: number, height: number) {
-  const element = { style: { top: "", left: "" }, getBoundingClientRect: () => ({ width, height }) };
+  const size = { width, height };
+  const element = { style: { top: "", left: "" }, size, getBoundingClientRect: () => size };
   fixture.portal!.node.props.children.props.ref.current = element as unknown as HTMLDivElement;
   return element;
 }
@@ -115,23 +123,31 @@ describe("department menu viewport placement", () => {
     expect(fixture.portal).toBeNull();
   });
 
-  it("keeps the held items and clamped position while the menu is closing", () => {
-    const menu = { name: "Home", x: 40, y: 760 };
-    render(40, 760);
+  it("unmounts the department menu on the frame useHeldMenuMotion closes it", () => {
+    const html = render(40, 760);
     const element = measuredMenu(256, 420);
     const cleanup = layoutEffects();
+    expect(html).toContain("Delete department");
     expect(element.style).toEqual({ top: "372px", left: "40px" });
     cleanup();
     fixture.effects = [];
-    fixture.held = { shown: true, closing: true, value: menu, className: "", exitProps: {} };
-    const html = render(40, 760, null);
-    expect(html).toContain("Delete department");
-    expect(html).toContain('aria-label="Home"');
-    const closing = measuredMenu(256, 0);
-    closing.style.top = element.style.top;
-    closing.style.left = element.style.left;
-    layoutEffects();
-    expect(closing.style).toEqual({ top: "372px", left: "40px" });
+    fixture.portal = null;
+    expect(render(40, 760, null)).toBe("");
+    expect(fixture.portal).toBeNull();
     expect(listeners.has("resize")).toBe(false);
+  });
+
+  it("re-clamps when a row appears and the open menu grows near the bottom", () => {
+    render(40, 760);
+    const element = measuredMenu(256, 380);
+    const cleanup = layoutEffects();
+    expect(element.style).toEqual({ top: "412px", left: "40px" });
+    expect(fixture.observers).toHaveLength(1);
+    expect(fixture.observers[0]!.observe).toHaveBeenCalledWith(element);
+    element.size.height = 420;
+    fixture.observers[0]!.callback();
+    expect(element.style).toEqual({ top: "372px", left: "40px" });
+    cleanup();
+    expect(fixture.observers[0]!.disconnect).toHaveBeenCalled();
   });
 });

@@ -33,7 +33,12 @@ export function TeamContextMenu({ menu, onClose, children }: {
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
+    observer?.observe(element);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
   }, [shown, motion.closing]);
   if (!motion.shown || !shown) return null;
   return createPortal(
