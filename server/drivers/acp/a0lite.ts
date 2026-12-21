@@ -1,5 +1,5 @@
 // Agent Zero Lite (A0 Lite) over ACP (`a0lite acp`), installed with `pip install a0lite` or its install.sh. Checked
-// against a0lite 0.16.0 on 2026-12-19:
+// against a0lite 0.16.0 on 2026-12-19, and again against 0.19.0 on 2026-12-21 (no change to any point below):
 //
 //   - initialize answers protocolVersion 1, `loadSession: false`, `sessionCapabilities.resume` and no auth methods:
 //     the provider and its key are A0 Lite's own settings (`/provider`, `/model`, or `<PROVIDER>_API_KEY` in its
