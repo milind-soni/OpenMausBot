@@ -56,7 +56,7 @@ import { vpsHostLimitProblem } from "../vps-host-limits.ts";
 import { refusalBody, userError, userErrorFields } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import type { Postiz } from "../postiz/service.ts";
-import { checkHindsightKey } from "../hindsight/hindsight.ts";
+import { checkHindsightKey, hindsightApi } from "../hindsight/hindsight.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -557,10 +557,20 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const postizRefusal = await postiz?.configCheck(patch);
       if (postizRefusal) return json(res, postizRefusal.status, { error: postizRefusal.error, code: postizRefusal.code, ...userErrorFields(postizRefusal) });
-      const hindsightKey = patch.hindsight?.key?.trim();
-      if (hindsightKey) {
-        const check = await checkHindsightKey(hindsightKey);
-        if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+      if (patch.hindsight && !(patch.hindsight.enabled === false && patch.hindsight.url === undefined && patch.hindsight.key === undefined)) {
+        const url = patch.hindsight.url ?? cfg.hindsight?.url;
+        const api = hindsightApi(process.env, url);
+        if (!api) {
+          return json(res, 400, { error: "Use HTTPS or local HTTP for Hindsight, without credentials, query or fragment.", code: "hindsight_bad_url" });
+        }
+        if (patch.hindsight.key === undefined && cfg.hindsight?.key?.trim() && api !== hindsightApi(process.env, cfg.hindsight.url)) {
+          return json(res, 400, { error: "Clear or replace the saved key when changing Hindsight servers.", code: "hindsight_key_required_for_change" });
+        }
+        const key = patch.hindsight.key?.trim();
+        if (key) {
+          const check = await checkHindsightKey(key, undefined, url, cfg.language);
+          if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+        }
       }
       const newBoatToken = patch.box?.token;
       if (newBoatToken?.trim()) {

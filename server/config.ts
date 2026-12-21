@@ -5,7 +5,7 @@ import { signInFromEnv } from "./sign-in-env.ts";
 export { signInFromEnv }; import { boatSignInUsed } from "./boat-sign-in-use.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
+import { z } from "zod"; import { hindsightSettings, storedHindsight, storeHindsight } from "./hindsight/settings.ts";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts"; import type { PrivacyConfig } from "../shared/privacy.ts";
 import { videoGenConfigSchema, videoGenPatchSchema, type VideoGenerationConfig } from "./video-generation-config.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, imageGenWithEnv, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
@@ -289,7 +289,7 @@ const appConfigSchema = z.object({
     phone: z.enum(["ios", "android"]).optional(),
   }).optional(),
   mistral: z.object({ key: secretText }).optional(), minimax: z.object({ key: secretText }).optional(),
-  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(), hindsight: z.object({ enabled: z.boolean().optional(), key: secretText }).optional(),
+  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(), hindsight: hindsightSettings,
   groq: z.object({ key: secretText, url: optionalText }).optional(),
   greenference: z.object({ key: secretText }).optional(), modelgo: z.object({ key: secretText }).optional(),
   meta: z.object({ key: secretText, url: optionalText }).optional(),
@@ -376,7 +376,7 @@ const appConfigSchema = z.object({
   mcpServers: z.record(z.string(), z.unknown()).optional(),
 });
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
-  vpsServers: storedVpsServersSchema,
+  vpsServers: storedVpsServersSchema, hindsight: storedHindsight,
   browserProfiles: storedBrowserProfilesSchema.optional(),
   /** Loose like mcpServers: a bad provider key is dropped later, never the whole file. */
   opencodeGo: z.object({
@@ -410,7 +410,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   language?: string; computerName?: string;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string }; minimax?: { key?: string };
-  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string }; /** Hindsight Cloud as every bot's outside memory: on only with `enabled` and a key. */ hindsight?: { enabled?: boolean; key?: string };
+  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string }; /** Hindsight: Cloud requires a key; self-hosted servers may not. */ hindsight?: { enabled?: boolean; key?: string; url?: string };
   groq?: { key?: string; url?: string };
   greenference?: { key?: string }; modelgo?: { key?: string };
   meta?: { key?: string; url?: string };
@@ -863,7 +863,7 @@ export function saveConfig(
     for (const [sectionKey, sectionValue] of Object.entries(section as Record<string, unknown>)) {
       if (sectionValue === null && key !== "threadTitles") delete merged[sectionKey];
     }
-    disk[key] = merged;
+    disk[key] = key === "hindsight" ? storeHindsight(merged) : merged;
   }
   keepImageModels();
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps, disk.vps);

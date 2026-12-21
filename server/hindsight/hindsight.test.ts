@@ -15,6 +15,7 @@ const sent = (fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>) => {
 
 afterEach(() => {
   forgetKey(KEY);
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -24,14 +25,44 @@ describe("bank and address", () => {
     expect(bankFor("b0t.with/odd chars")).toBe("mausbot-b0t-with-odd-chars");
   });
 
-  it("calls Hindsight Cloud unless a test points it at https or this computer", () => {
+  it("does not redirect an invalid override to Cloud", () => {
     expect(hindsightApi({})).toBe("https://api.hindsight.ai");
     expect(hindsightApi({ OMB_HINDSIGHT_API_URL: "http://127.0.0.1:4555/" })).toBe("http://127.0.0.1:4555");
-    expect(hindsightApi({ OMB_HINDSIGHT_API_URL: "http://example.com" })).toBe("https://api.hindsight.ai");
+    expect(hindsightApi({ OMB_HINDSIGHT_API_URL: "http://example.com" })).toBeNull();
+    expect(hindsightApi({ OMB_HINDSIGHT_API_URL: "https://legacy.example/path?q=1#part" })).toBe("https://legacy.example");
+    vi.stubEnv("OMB_HINDSIGHT_API_URL", "not a URL");
+    expect(activeHindsightKey({ enabled: true, key: KEY })).toBeNull();
+    expect(hindsightMcpServers(KEY, { id: "iris" })).toEqual({});
+  });
+
+  it.each([401, 403])("does not direct a self-hosted user to Cloud after HTTP %i", async (status) => {
+    const result = await checkHindsightKey(KEY, answer(status), "https://home.example");
+    expect(result).toMatchObject({ ok: false, reason: "rejected" });
+    if (!result.ok) expect(result.message).not.toContain("ui.hindsight.ai");
+    expect(await checkHindsightKey(KEY, answer(status), "https://api.hindsight.ai.")).toMatchObject({ message: expect.stringContaining("ui.hindsight.ai") });
+  });
+
+  it("takes a self-hosted endpoint from settings, over the test override, and only over https or this computer", () => {
+    expect(hindsightApi({}, "hindsight.home.example")).toBeNull();
+    expect(hindsightApi({}, "https://hindsight.home.example/")).toBe("https://hindsight.home.example");
+    expect(hindsightApi({}, "http://hindsight.home.example")).toBeNull();
+    expect(hindsightApi({ OMB_HINDSIGHT_API_URL: "http://127.0.0.1:4555" }, "https://hindsight.home.example")).toBe("https://hindsight.home.example");
+    expect(hindsightApi({}, undefined)).toBe("https://api.hindsight.ai");
   });
 });
 
 describe("on, keyed, refused", () => {
+  it("does not mistake a transport override for saved settings after key removal", () => {
+    const url = "http://127.0.0.1:4555/proxy";
+    vi.stubEnv("OMB_HINDSIGHT_API_URL", url);
+    expect(hindsightStatus(undefined).configured).toBe(false);
+    expect(hindsightStatus({ key: KEY }).configured).toBe(true);
+    expect(hindsightStatus({ key: "", url: " " })).toEqual({ enabled: false, configured: false });
+    expect(hindsightStatus({ enabled: true, key: "" })).toEqual({ enabled: true, configured: true });
+    expect(activeHindsightKey({ enabled: true, key: "" })).toBe("");
+    expect(hindsightStatus({ enabled: false, url })).toEqual({ enabled: false, configured: true, url });
+  });
+
   it("has a key to use only when it is on and keyed", () => {
     expect(activeHindsightKey(undefined)).toBeNull();
     expect(activeHindsightKey({ key: KEY })).toBeNull();
@@ -39,12 +70,63 @@ describe("on, keyed, refused", () => {
     expect(activeHindsightKey({ enabled: true, key: ` ${KEY} ` })).toBe(KEY);
   });
 
+  it("runs without a key on a self-hosted endpoint, and calls it with no authorization header", async () => {
+    const settings = { enabled: true, url: "https://hindsight.home.example" } as const;
+    expect(activeHindsightKey(settings)).toBe("");
+    expect(hindsightStatus(settings)).toEqual({ enabled: true, configured: true, url: settings.url });
+    const fetchImpl = answer(200, { results: [] });
+    expect(await recallHindsight("", { id: "iris" }, "what did we decide about the launch?", fetchImpl, settings)).toBe("");
+    const { url, init } = sent(fetchImpl);
+    expect(url).toBe("https://hindsight.home.example/v1/default/banks/mausbot-iris/memories/recall");
+    expect(init.headers as Record<string, string>).not.toHaveProperty("authorization");
+    await retainHindsight("", { id: "iris", name: "Iris" }, { person: "Book the venue", bot: "Booked." }, new Date(), answer(200), settings);
+    expect(hindsightMcpServers("", { id: "iris" }, settings)).toEqual({
+      "hindsight-memory": { type: "http", url: "https://hindsight.home.example/mcp/mausbot-iris/", headers: {} },
+    });
+    expect(hindsightMcpServers("", { id: "iris" })).toEqual({});
+  });
+
+  it("keeps the proxy prefix for a saved URL and scopes acceptance to that server", async () => {
+    const url = "https://home.example/proxy/hindsight";
+    expect(hindsightApi({ OMB_HINDSIGHT_API_URL: `${url}/` })).toBe("https://home.example");
+    const settings = { enabled: true, key: KEY, url };
+    await recallHindsight(KEY, { id: "iris" }, "what did we decide?", answer(401), settings);
+    expect(activeHindsightKey(settings)).toBeNull();
+    expect(activeHindsightKey({ ...settings, url: `${url}/other` })).toBe(KEY);
+    const probe = answer(200);
+    expect(await checkHindsightKey(KEY, probe, url)).toEqual({ ok: true });
+    expect(sent(probe).url).toBe(`${url}/v1/default/banks`);
+    expect(activeHindsightKey(settings)).toBe(KEY);
+  });
+
+  it.each(["https://api.hindsight.ai", "https://API.HINDSIGHT.AI.:443/prefix", "https://ui.hindsight.ai."])("never calls %s anonymously", async (url) => {
+    const settings = { enabled: true, url };
+    const probe = answer(200);
+    const bot = { id: "iris", name: "Iris" };
+    expect(hindsightStatus(settings).configured).toBe(false);
+    expect(activeHindsightKey(settings)).toBeNull();
+    await recallHindsight("", bot, "what did we decide?", probe, settings);
+    await retainHindsight("", bot, { person: "Hello", bot: "Hi" }, new Date(), probe, settings);
+    expect(probe).not.toHaveBeenCalled();
+    expect(hindsightMcpServers("", bot, settings)).toEqual({});
+  });
+
+  it.each(["bad", "https://user:secret@home.example/base", "https://home.example/base?token=secret", "https://home.example/#secret"])("fails closed for stored %s", async (url) => {
+    const settings = { url, enabled: true, key: KEY };
+    expect(hindsightApi({}, url)).toBeNull();
+    expect(hindsightStatus(settings)).toEqual({ enabled: true, configured: false });
+    expect(activeHindsightKey(settings)).toBeNull();
+    const probe = answer(200);
+    await recallHindsight(KEY, { id: "iris" }, "what did we decide?", probe, settings);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("stops using a key Hindsight answered 401 to, and says so in its status", async () => {
     await recallHindsight(KEY, { id: "iris" }, "what did we decide about the launch?", answer(401));
     expect(activeHindsightKey({ enabled: true, key: KEY })).toBeNull();
-    expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true, rejected: true });
+    expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true, configured: true, rejected: true });
     expect(await checkHindsightKey(KEY, answer(200, { banks: [] }))).toEqual({ ok: true });
-    expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true });
+    expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true, configured: true });
   });
 });
 

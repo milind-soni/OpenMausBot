@@ -278,6 +278,8 @@
   "fileComments.cells": "{sheet}, {cells}",
   "fileComments.passage": "Passage",
   "fileComments.chipRemove": "Take {label} out of the message",
+  "server.hindsight.cloudRejected": "Hindsight didn't accept this key. Copy it again from ui.hindsight.ai/connect.",
+  "server.hindsight.serverRejected": "Hindsight didn't accept this key. Check the key for your Hindsight server.",
   "server.privateDesktop.workspaceLeft": "The bot was deleted, but the working folder for its private desktop could not be removed.",
   "server.fileComments.one": "1 comment on {file}",
   "server.fileComments.many": "{count} comments on {file}",

@@ -84,6 +84,8 @@
   "notice.dismiss": "Dauerhaft ausblenden",
   "notice.notNow": "Jetzt nicht",
   "notice.openFailed": "Dein Browser konnte nicht geöffnet werden. Bitte versuche es erneut.",
+  "server.hindsight.cloudRejected": "Hindsight hat diesen Schlüssel nicht akzeptiert. Kopiere ihn erneut von ui.hindsight.ai/connect.",
+  "server.hindsight.serverRejected": "Hindsight hat diesen Schlüssel nicht akzeptiert. Prüfe den Schlüssel für deinen Hindsight-Server.",
   "server.privateDesktop.workspaceLeft": "Der Bot wurde gelöscht, aber der Arbeitsordner seines privaten Desktops konnte nicht entfernt werden.",
   "server.moves.connectorStayedMail": "{name} ist auf {computer} geblieben, als deine Bots zu My Cloud umgezogen sind. Bots hier können darüber also keine Mails lesen oder senden: Es speichert seine Konten auf {computer} und erreicht von hier keinen Mailserver. Um Mails von My Cloud aus zu lesen und zu senden, verbinde dein Postfach unter Verbundene Apps.",
   "server.moves.connectorStayedProgram": "{name} ist auf {computer} geblieben, als deine Bots zu My Cloud umgezogen sind. Bots hier können es also nicht nutzen: Es braucht {program}, das My Cloud nicht hat.",

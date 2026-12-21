@@ -43,7 +43,9 @@ const script = (botId: string, ...entries: unknown[]) => {
 };
 const turns = (botId: string): Array<{ planKey?: string; threadId?: string; prompt: unknown }> => {
   const path = file("room-plan.json.evidence.jsonl");
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((turn) => turn.botId === botId) : [];
+  // The agent appends while we poll. Only the newline commits a complete record.
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)).filter((turn) => turn.botId === botId);
 };
 const told = (botId: string, key: string) => JSON.stringify(turns(botId).find((turn) => turn.planKey === key)?.prompt ?? "");
 const messages = async (threadId: string) => ((await team.as(cleo, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages ?? []) as Row[];
