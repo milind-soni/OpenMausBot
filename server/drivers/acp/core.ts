@@ -484,7 +484,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         if (!current || current.state.settled) return;
         current.state.settled = true;
         current.acknowledge();
-        current.stopQuietWatch?.();
+        current.stopQuietWatch?.(); current.subagents?.settle({ ok, stopReason, emit: (event) => emit({ ...base(threadId, current.turnId), ...event }) });
         if (current.interruptTimer) clearTimeout(current.interruptTimer);
         for (const finish of current.asks.values()) finish("cancel", "system");
         session.acp.failAll(new Error("turn settled"));
@@ -691,7 +691,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
-          const u = filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {};
+          let u = filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {}; const observed = u ? current.subagents?.observe(u, { sessionId: session.sessionId, emit: (event) => emit({ ...base(threadId, current.turnId), ...event }) }) : undefined; if (observed === true || (typeof observed === "object" && observed.suppress)) return; if (observed && typeof observed === "object" && observed.update) u = observed.update;
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
@@ -1005,7 +1005,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           runningTools: new Set(),
           unkeyedToolIds: [],
           endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
-          interruptTimer: null,
+          interruptTimer: null, subagents: support.subagents?.({ instanceId, threadId }),
           stopQuietWatch: null,
           flushAssistantText,
           receiveModelVariants,

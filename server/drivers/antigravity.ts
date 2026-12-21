@@ -42,6 +42,7 @@ import {
 } from "./antigravity-acp.ts";
 import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
+import { antigravitySubagentObserver } from "./antigravity-subagents.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
 import { NativeSignInCache, antigravityCliRefusedSession, antigravityCliSignIn, signOutAntigravityCli } from "./antigravity-native-status.ts";
@@ -240,6 +241,7 @@ const support: AcpSupport = {
   },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  subagents: () => antigravitySubagentObserver(),
   steer: ANTIGRAVITY_STEER,
   // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
   // connection is not always a model request.

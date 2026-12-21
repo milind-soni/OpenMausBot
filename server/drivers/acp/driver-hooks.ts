@@ -7,6 +7,7 @@ import type { ServerText } from "../../../shared/server-text.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpHost } from "./host.ts";
 import type { PromptTokenUsage } from "./prompt-usage.ts";
+import type { SubagentEntry, SubagentUsage } from "../../../shared/subagents.ts";
 
 /** The `clientInfo` of every ACP initialize this app sends to an engine: its own name, never another editor's. */
 export const ACP_CLIENT_INFO = { name: "openmausbot", version: "0.0.0" } as const;
@@ -70,6 +71,21 @@ export interface AcpDriverHooks {
   /** The part of spawnArgs a running process must match for a turn to reuse it. What it leaves out, configureSession
    * changes inside the live session, throwing LiveSwitchRefused when the agent refuses; a reused session then restarts. */
   spawnContractArgs?(config: AcpConfig, turn: SendTurnInput): string[];
+  /** Observes a session's updates for provider-native subagent work. Returning suppress drops the update from the parent tool feed. */
+  subagents?(context: { instanceId: string; threadId: string }): AcpSubagentObserver;
+}
+
+export type AcpSubagentEvent =
+  | { type: "subagent.started"; agentId: string; parentItemId: string; description: string; subagentType?: string; model?: string; prompt?: string }
+  | { type: "subagent.updated"; agentId: string; model?: string; entries?: SubagentEntry[]; usage?: SubagentUsage; liveText?: string }
+  | { type: "subagent.completed"; agentId: string; status: "done" | "failed"; output?: string };
+
+export interface AcpSubagentObserver {
+  observe(
+    update: Record<string, any>,
+    context: { sessionId: string | null; emit: (event: AcpSubagentEvent) => void },
+  ): boolean | { suppress?: boolean; update?: Record<string, any> } | void;
+  settle(context: { ok: boolean; stopReason: string | null; emit: (event: AcpSubagentEvent) => void }): void;
 }
 
 /** How an agent names the end of a prompt outside its session/prompt reply. */

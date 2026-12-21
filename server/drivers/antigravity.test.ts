@@ -843,6 +843,51 @@ describe("Antigravity driver over shared ACP", () => {
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
   });
 
+  it("projects native launches and child tool calls into subagent events without leaking them into the parent feed", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-subagent-projection";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const child = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const updates = join(fake.directory, "updates.json");
+    writeFileSync(updates, JSON.stringify([
+      { update: { sessionUpdate: "tool_call", toolCallId: "call-launch", title: "Run invoke_subagent", kind: "other", rawInput: { Subagents: [{ Role: "Researcher", Prompt: "Check docs" }] } } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "call-launch", status: "completed", rawOutput: { conversation_id: child } } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${child}:read`, title: "Read file", kind: "read", rawInput: { path: "notes.md" } } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: `${child}:read`, status: "completed", rawOutput: { text: "ok" } } },
+    ]));
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity Subagents",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash",
+        FAKE_ACP_MODES: "default,yolo,auto_edit",
+        FAKE_ACP_UPDATES_FILE: updates,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const threadId = "thread-antigravity-subagents";
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text: "hello", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    const events = recorder.events.filter((event) => event.turnId === turnId);
+    expect(events.some((event) => event.type === "subagent.started" && event.agentId === "call-launch" && event.parentItemId === "call-launch")).toBe(true);
+    expect(events.some((event) => {
+      if (event.type !== "subagent.updated" || event.agentId !== "call-launch") return false;
+      return event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === `${child}:read` && entry.ok === true) === true;
+    })).toBe(true);
+    const completedAt = events.findIndex((event) => event.type === "subagent.completed" && event.agentId === "call-launch");
+    const turnCompletedAt = events.findIndex((event) => event.type === "turn.completed");
+    expect(completedAt).toBeGreaterThanOrEqual(0);
+    expect(completedAt).toBeLessThan(turnCompletedAt);
+    expect(events.some((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemId === `${child}:read`)).toBe(false);
+    expect(events.some((event) => event.type === "item.started" && event.itemId === "call-launch")).toBe(true);
+  });
+
   it("sends the selected Hydrogen model to the Antigravity background prompt", async () => {
     ensureDirs();
     const fake = fakeRuntime();
