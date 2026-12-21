@@ -197,25 +197,28 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
                   </div>
                 ))}
                 <WinkfoldBodyPicker body={body} headingClassName="px-1 pb-1.5 pt-2 text-[12px] text-ink-tertiary" renderBody={(id) => bodyButton(id, bodyName(id))} />
-                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
-                  <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
-                  {PICKABLE_STATES.map((expression) => (
-                    <button
-                      key={expression}
-                      type="button"
-                      disabled={busy}
-                      data-avatar-face={expression}
-                      aria-pressed={activeState === expression}
-                      onClick={() => pickMascot({ mascotExpression: expression })}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-[12px] disabled:opacity-50",
-                        activeState === expression ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary hover:text-ink",
-                      )}
-                    >
-                      {faceName(expression)}
-                    </button>
-                  ))}
-                </div>
+                {/* A Winkfold drawing has no expressions of its own. */}
+                {!isWinkfoldBody(body) && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
+                    <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
+                    {PICKABLE_STATES.map((expression) => (
+                      <button
+                        key={expression}
+                        type="button"
+                        disabled={busy}
+                        data-avatar-face={expression}
+                        aria-pressed={activeState === expression}
+                        onClick={() => pickMascot({ mascotExpression: expression })}
+                        className={cn(
+                          "rounded-full px-2.5 py-1 text-[12px] disabled:opacity-50",
+                          activeState === expression ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary hover:text-ink",
+                        )}
+                      >
+                        {faceName(expression)}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>

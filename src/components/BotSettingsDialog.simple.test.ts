@@ -648,6 +648,18 @@ describe("the avatar editor", () => {
     expect(find(editor(makeBot()), "data-avatar-more").props["aria-expanded"]).toBe(false);
   });
 
+  it("hides the face picker for a Winkfold avatar, which has no faces", () => {
+    const bot = makeBot({ mascotBody: "wf-bauhaus-dizzy" });
+    let rendered = editor(bot);
+    if (find(rendered, "data-avatar-more").props["aria-expanded"] !== true) {
+      click(find(rendered, "data-avatar-more"));
+      rendered = editor(bot);
+    }
+    expect(find(rendered, "data-avatar-more").props["aria-expanded"]).toBe(true);
+    expect(rendered.html).toContain('aria-label="Use the Dizzy body"');
+    expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
+  });
+
   it("switches back to the mascot when a body is picked over a picture", () => {
     const bot = makeBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "circle" });
     click(find(editor(bot), "data-avatar-tab", "bot"));

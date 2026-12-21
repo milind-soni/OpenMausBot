@@ -121,6 +121,13 @@ describe("BotProfileAvatarCard body picker", () => {
       expect(markup).not.toContain(">Body<");
     }
   });
+
+  it("hides the expression picker for a Winkfold avatar, which has no expressions", () => {
+    expect(renderCard(makeBot())).toContain(">Expression<");
+    const wearing = renderCard(makeBot({ mascotBody: "wf-bauhaus-dizzy" }));
+    expect(wearing).not.toContain(">Expression<");
+    expect(wearing).not.toContain("data-expression-label");
+  });
 });
 
 function colorButton(markup: string, color: string): string {
