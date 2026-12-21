@@ -58,6 +58,15 @@ describe("a typed stop", () => {
     expect(w.rows).toHaveLength(1);
   });
 
+  it("never lets a channel sender stop work outside the thread it wrote in", async () => {
+    const elsewhere = world({ working: ["other"] });
+    expect(await elsewhere.send("@everyone stop", { fromChannel: true })).toBeNull();
+    expect(elsewhere.stopped).toEqual([]);
+    const own = world({ working: ["t"] });
+    expect(await own.send("stop", { fromChannel: true, busy: true })).toMatchObject({ ok: true });
+    expect(own.stopped).toEqual(["t"]);
+  });
+
   it.each(["stop @Todo", "stop @Now", "@Adaplease stop", "@Ada.stop stop", "@Ada+Todo stop", "@all+Please stop", "@everyone stop @Todo"])(
     "leaves the current turn running when the stop names someone else: %s", async (text) => {
       const w = world({ working: ["t", "other"] });

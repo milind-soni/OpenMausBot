@@ -149,7 +149,7 @@ function ChannelCard({ botId, channel, onChanged }: {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-[14px] font-medium text-ink">{t("channels.platform.discord")}</span>
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-secondary" data-channel-state={channel.connection}>
+            <span role="status" className="inline-flex items-center gap-1.5 text-[12px] text-ink-secondary" data-channel-state={channel.connection}>
               <span aria-hidden="true" className={cn("size-1.5 rounded-full", dot)} />
               {stateLabel(channel.connection)}
             </span>

@@ -43,7 +43,7 @@ export function createChatChannelsHost(deps: ChatChannelsHostDeps) {
     runtime,
     stop: () => {
       stopReplies();
-      void runtime.stop();
+      return runtime.stop();
     },
   };
 }
