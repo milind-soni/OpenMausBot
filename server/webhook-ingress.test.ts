@@ -247,6 +247,19 @@ describe("webhook-only ingress", () => {
     expect(oversized.status).toBe(413);
     expect(manager.listAttempts().filter((attempt) => attempt.webhookId === manager.list().find((webhook) => webhook.endpointId === endpointId)?.id && attempt.outcome === "rejected").length).toBeGreaterThanOrEqual(3);
   });
+
+  it("takes the workspace claim only for a delivery it has authenticated", async () => {
+    let claims = 0;
+    const guarded = await listenWebhookIngress(manager, { port: 0, claimRequest: () => { claims += 1; return () => {}; } });
+    try {
+      expect((await fetch(`${guarded.baseUrl}/hooks/${endpointId}/wrong`, { method: "POST", body: "{}" })).status).toBe(401);
+      expect(claims).toBe(0);
+      expect((await fetch(`${guarded.baseUrl}/hooks/${endpointId}/${secret}`, { method: "POST", body: "{}" })).status).toBe(202);
+      expect(claims).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => guarded.server.close(() => resolve()));
+    }
+  });
 });
 
 describe("malformed requests", () => {

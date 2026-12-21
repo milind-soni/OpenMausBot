@@ -76,6 +76,7 @@ export interface FleetDeps {
   usage(dataDir: string, owner: string, now: Date): FleetUsageTotals;
   writeText(path: string, content: string, mode: number, owner?: string): void;
   mkdir(path: string, mode: number, owner?: string): void;
+  append(path: string, line: string): void;
   appendOnce(path: string, line: string): void;
   remove(path: string): void;
   health(url: string, timeoutMs: number): Promise<boolean>;
@@ -228,6 +229,10 @@ export function defaultFleetDeps(): FleetDeps {
       try { fsyncSync(directory); } finally { closeSync(directory); }
     },
     mkdir: (path, mode, owner) => { if (owner) tenantIo(owner, path, "mkdir", undefined, mode); else mkdirSync(path, { recursive: true, mode }); },
+    append: (path, line) => {
+      const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+      appendFileSync(path, `${current.endsWith("\n") || !current ? "" : "\n"}\n${line}\n`);
+    },
     appendOnce: (path, line) => {
       const current = existsSync(path) ? readFileSync(path, "utf8") : "";
       if (!current.split("\n").some((existing) => existing.trim() === line)) appendFileSync(path, `${current.endsWith("\n") || !current ? "" : "\n"}\n${line}\n`);
@@ -256,6 +261,7 @@ function environmentFileKeys(text: string): string[] {
   const keys: string[] = [];
   let quote: string | null = null;
   let atKey = true;
+  let valueOpen = false;
   let key = "";
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
@@ -264,11 +270,16 @@ function environmentFileKeys(text: string): string[] {
       else if (char === quote) quote = null;
       continue;
     }
-    if (char === "\n") { atKey = true; key = ""; continue; }
-    if (!atKey) { if (char === '"' || char === "'") quote = char; continue; }
+    if (char === "\n") { atKey = true; valueOpen = false; key = ""; continue; }
+    if (!atKey) {
+      if (valueOpen || char === " " || char === "\t") continue;
+      valueOpen = true;
+      if (char === '"' || char === "'") quote = char;
+      continue;
+    }
     if (char === " " || char === "\t") continue;
     if (char === "#" || char === ";") { atKey = false; while (index + 1 < text.length && text[index + 1] !== "\n") index += 1; continue; }
-    if (char === "=") { keys.push(key.trimEnd()); atKey = false; key = ""; continue; }
+    if (char === "=") { keys.push(key.trimEnd()); atKey = false; valueOpen = false; key = ""; continue; }
     key += char;
   }
   return keys;
@@ -289,7 +300,7 @@ export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: Fleet
         break;
       case "append-if-key-absent": {
         const text = deps.readText(step.path);
-        if (text !== null && !environmentFileKeys(text).includes(step.key)) deps.appendOnce(step.path, step.line);
+        if (text !== null && !environmentFileKeys(text).includes(step.key)) deps.append(step.path, step.line);
         break;
       }
       case "remove":

@@ -130,7 +130,6 @@ export function createWebhookIngressHandler(manager: WebhookManager, claimReques
     let authenticated = false;
     let release: (() => void) | undefined;
     try {
-      release = claimRequest?.();
       let secret = "";
       let raw: Buffer | undefined;
       let secretUnavailable = false;
@@ -156,6 +155,7 @@ export function createWebhookIngressHandler(manager: WebhookManager, claimReques
       raw ??= await readRawBytes(req);
       const contentType = header(req, "content-type")?.split(";")[0]?.trim().toLowerCase() ?? "text/plain";
       const payload = parsePayload(raw.toString("utf8"), contentType);
+      release = claimRequest?.();
       const result = await manager.receive(match[1], secret, {
         ...metadata,
         payload,

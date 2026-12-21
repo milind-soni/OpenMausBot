@@ -522,7 +522,7 @@ function shellQuote(value: string): string {
 }
 
 /** Reads an EnvironmentFile the way the executor does: a key-like line inside a quoted value belongs to that value. */
-const ENVIRONMENT_FILE_KEY_AWK = String.raw`BEGIN { q = ""; k = 1; p = ""; found = 0 }
+const ENVIRONMENT_FILE_KEY_AWK = String.raw`BEGIN { q = ""; k = 1; p = ""; v = 0; found = 0 }
 {
   for (i = 1; i <= length($0); i++) {
     c = substr($0, i, 1)
@@ -530,12 +530,15 @@ const ENVIRONMENT_FILE_KEY_AWK = String.raw`BEGIN { q = ""; k = 1; p = ""; found
     if (k) {
       if (c == " " || c == "\t") continue
       if (c == "#" || c == ";") { k = 0; break }
-      if (c == "=") { sub(/[ \t]+$/, "", p); if (p == key) found = 1; k = 0; p = ""; continue }
+      if (c == "=") { sub(/[ \t]+$/, "", p); if (p == key) found = 1; k = 0; p = ""; v = 0; continue }
       p = p c; continue
     }
+    if (v) continue
+    if (c == " " || c == "\t") continue
+    v = 1
     if (c == "\"" || c == "\047") q = c
   }
-  if (q == "") { k = 1; p = "" } else { k = 0; p = "" }
+  if (q == "") { k = 1; p = ""; v = 0 } else { k = 0; p = "" }
 }
 END { exit found ? 0 : 1 }`;
 
