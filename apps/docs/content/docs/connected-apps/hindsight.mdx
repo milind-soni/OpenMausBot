@@ -6,7 +6,7 @@ icon: Brain
 
 [Hindsight](https://hindsight.ai) is long-term memory for AI agents, and a MausBot partner. Turn it on once and every bot remembers what matters from earlier chats, so it picks up where you left off instead of starting cold.
 
-It works beside each bot's own memory in MausBot. Nothing is replaced.
+By default it works beside each bot's own memory in MausBot, and nothing is replaced. If you would rather have Hindsight as the only memory, see [Use Hindsight instead of each bot's own memory](#use-hindsight-instead-of-each-bots-own-memory).
 
 ## What you need
 
@@ -22,7 +22,7 @@ MausBot may also offer this once in a small card, **Give your bots long-term mem
 
 ## What your bots do with it
 
-Each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something.
+By default each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something. You can [share one bank between all bots](#one-bank-for-all-bots) instead.
 
 - **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
 - **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank.
@@ -32,13 +32,36 @@ This happens in your one-to-one chats with a bot. Routines, webhooks, the Bot AP
 
 Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what different people said.
 
+## Use Hindsight instead of each bot's own memory
+
+Because Hindsight adds to MausBot's memory by default, the same fact can reach a bot more than once: from its notes, from earlier chats and from Hindsight. If you want one memory, switch on **Use instead of each bot's own memory** under the Hindsight key in **Settings → Features → External memory**. It is off until you switch it on.
+
+While it is on, and Hindsight is working:
+
+- Bots no longer get their memory notes, team memory or earlier chats added to their prompt, and they don't write new notes or tidy old ones. Hindsight's memories and tools are the only memory they use.
+- Hindsight needs nothing from MausBot's own memory, so you don't have to leave it on.
+- A bot whose own **Memory** switch is off stays out of Hindsight too.
+
+Nothing is deleted. The notes each bot already saved stay on this computer, unchanged, and come back the moment you switch the setting off. If Hindsight is switched off, has no key, or its key is refused, bots use their own memory again until it works.
+
+## One bank for all bots
+
+By default each bot has its own bank. Switch on **One shared bank for all bots** in the same place and every bot reads and writes one bank, named `mausbot_shared`, so what one bot learns is there for the others. Use it when the bots work for you on the same things. Anything any bot saves can then be recalled by every bot.
+
+Switching between the two never deletes or moves anything:
+
+- **Per bot to shared.** Each bot's `mausbot-` bank stays in your Hindsight account with everything in it, but bots stop reading it. The shared bank starts empty and fills from the next message on. Nothing is copied over.
+- **Shared back to per bot.** Each bot goes back to its own bank and finds what it had. The shared bank stays in your account until you delete it in Hindsight.
+
+To bring old memories into the shared bank, copy them in Hindsight yourself.
+
 ## Cost
 
 Hindsight bills your Hindsight account, not MausBot. Saving memories is billed by the amount of text, so MausBot keeps each saved exchange to about 8,000 characters. Hindsight's pricing page has the current rates.
 
 ## Turn it off
 
-Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there.
+Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there, and if you had Hindsight replacing each bot's own memory, the bots' own memory is back from their next message.
 
 ## Hindsight in Apps
 
