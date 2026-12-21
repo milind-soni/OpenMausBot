@@ -115,16 +115,16 @@ export function useRevealOriginalMenu() {
   const reveal = revealBridge();
   const openInApp = openInAppBridge();
   const label = revealOriginalLabel(typeof window === "undefined" ? undefined : window.ogb?.platform);
-  const show = async (source: string) => {
-    const problem = reveal ? await revealOriginal(source, reveal) : t("attach.revealFailed");
+  // An answer for an earlier opening of the menu changes nothing: not the menu, its focus or its message.
+  const finish = (opening: number, problem: string) => {
+    if (opening !== openings.current) return;
     if (!problem && menuRef.current?.contains(document.activeElement)) return closeAndRestoreFocus();
-    setAt((current) => current?.source !== source ? current : problem ? { ...current, problem } : null);
+    setAt((current) => current?.opening !== opening ? current : problem ? { ...current, problem } : null);
   };
-  const openIt = async (source: string) => {
-    const problem = openInApp ? await openFileInApp(source, openInApp) : t("attach.openFailed");
-    if (!problem && menuRef.current?.contains(document.activeElement)) return closeAndRestoreFocus();
-    setAt((current) => current?.source !== source ? current : problem ? { ...current, problem } : null);
-  };
+  const show = async (source: string, opening: number) =>
+    finish(opening, reveal ? await revealOriginal(source, reveal) : t("attach.revealFailed"));
+  const openIt = async (source: string, opening: number) =>
+    finish(opening, openInApp ? await openFileInApp(source, openInApp) : t("attach.openFailed"));
   return {
     /** Spread onto the element that holds one attachment. */
     targetProps: (source: string | undefined) => !canRevealOriginal(source, reveal) ? {} : {
@@ -143,11 +143,11 @@ export function useRevealOriginalMenu() {
         <div className={cn(MENU_NOTE, "shrink-0")}><p dir="ltr" title={at.source} className={PATH_CLASS}>{at.source}</p></div>
         <div role="separator" className={MENU_SEPARATOR} />
         {openInApp && (
-          <button type="button" onClick={() => void openIt(at.source)} title={at.source} className={ITEM_CLASS}>
+          <button type="button" onClick={() => void openIt(at.source, at.opening)} title={at.source} className={ITEM_CLASS}>
             <ExternalLink size={16} />{t("attach.openInApp")}
           </button>
         )}
-        <button type="button" onClick={() => void show(at.source)} title={at.source} className={ITEM_CLASS}>
+        <button type="button" onClick={() => void show(at.source, at.opening)} title={at.source} className={ITEM_CLASS}>
           <FolderOpen size={16} />{label}
         </button>
         <CopyPathButton key={at.opening} path={at.source} />

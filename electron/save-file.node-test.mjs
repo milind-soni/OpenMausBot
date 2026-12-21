@@ -392,7 +392,7 @@ describe("openFileInApp for a file a chat links to", () => {
 
   it("never hands a program, script, shortcut, web page or macro file to the system", async () => {
     const { opened, open } = opener();
-    for (const name of ["setup.exe", "run.bat", "run.cmd", "go.ps1", "a.vbs", "app.lnk", "site.url", "page.html", "art.svg", "book.xlsm", "tool.msi", "x.sh", "Tool.app", "noext"]) {
+    for (const name of ["setup.exe", "run.bat", "run.cmd", "go.ps1", "a.vbs", "app.lnk", "site.url", "page.html", "art.svg", "book.xlsm", "old.doc", "old.xls", "old.ppt", "tool.msi", "x.sh", "Tool.app", "noext"]) {
       const file = path.join(home, name);
       fs.writeFileSync(file, "x");
       assert.equal(await openFileInApp(file, { open }), "blocked", name);

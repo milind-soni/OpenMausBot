@@ -208,6 +208,23 @@ it("opens a Windows file link in its default app from the right-click menu, and 
   act(() => root.unmount());
 });
 
+it("ignores an answer that arrives after the menu was opened again", async () => {
+  const answers: ((result: string) => void)[] = [];
+  const openFileInApp = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder: vi.fn(async () => "shown"), openFileInApp };
+  const root = await mount(createElement(Attachment));
+  const attachment = document.getElementById("attachment")!;
+  await openMenu(attachment);
+  await act(async () => { menuButton()!.click(); });
+  await openMenu(attachment);
+  await act(async () => { answers[0]!("blocked"); });
+  expect(document.querySelector("[role=group] [role=alert]")).toBeNull();
+  await act(async () => { menuButton()!.click(); });
+  await act(async () => { answers[1]!("opened"); });
+  expect(document.querySelector("[role=group]")).toBeNull();
+  act(() => root.unmount());
+});
+
 it("offers no Open in default app in a window connected to another computer", async () => {
   (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder: vi.fn(async () => "shown"), openFileInApp: vi.fn(async () => "opened") };
   const root = await mount(createElement(Attachment));
