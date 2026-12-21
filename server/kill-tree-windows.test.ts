@@ -73,19 +73,22 @@ describe("Windows killCliTree", () => {
   });
 });
 
-it("does not mistake the root closing for success if taskkill reports surviving workers", async () => {
+it("does not mistake the root closing for success with a captured survivor", async () => {
   const proc = child();
-  mocks.execFile.mockImplementation((_file, _args, _options, callback) => {
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
     queueMicrotask(() => {
       Object.assign(proc, { exitCode: 0 });
       proc.emit("close", 0, null);
       callback(new Error("worker still running"), "", "");
     });
-    return {} as ChildProcess;
   });
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error("denied"), "", ""));
   await expect(killCliTree(proc)).resolves.toBe(false);
-  await expect(killCliTree(proc)).resolves.toBe(false);
-  expect(mocks.execFile).toHaveBeenCalledTimes(1);
   expect(proc.kill).not.toHaveBeenCalled();
 });
 

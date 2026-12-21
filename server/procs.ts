@@ -62,7 +62,6 @@ export function assertSafeCliArgv(
 
 // Only spawnCli makes a private POSIX group; a plain child may share ours, so never signal its group.
 const cliGroups = new WeakSet<ChildProcess>();
-const unconfirmedWindowsTree = new WeakSet<ChildProcess>();
 const stopping = new WeakMap<ChildProcess, Promise<boolean>>();
 
 type LinuxProcess = { pid: number; parent: number; start: string; state: string; session?: number };
@@ -620,7 +619,10 @@ export function killCliTree(child: ChildProcess, timeoutMs = 5_000): Promise<boo
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return Promise.resolve(false);
 
   captureCliTree(child);
-  const run = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000);
+  const budget = Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000;
+  const deadline = Date.now() + budget;
+  const run = stopCliTree(child, pid, budget).then(stopped =>
+    stopped && process.platform === "win32" ? stopCapturedWindowsChildren(child, deadline - Date.now()) : stopped);
   stopping.set(child, run);
   // Remember success, so a delayed caller cannot signal a reused PID/group.
   void run.then((stopped) => { if (!stopped) stopping.delete(child); else engineStopped(child); });
@@ -677,35 +679,42 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
     return wait(1_000);
   }
 
-  const deadline = Date.now() + timeoutMs;
-  if (!exited()) {
-    const stopped = await new Promise<boolean>((resolve) => {
-      let finished = false;
-      const done = (ok: boolean) => {
-        finished = true;
-        clearTimeout(timer);
-        child.off("exit", closed);
-        resolve(ok);
-      };
-      const closed = () => done(true);
-      const timer = setTimeout(() => done(false), timeoutMs);
-      timer.unref?.();
-      execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
-        if (finished) return;
-        if (err) {
-          if (!exited()) {
-            try { child.kill(); } catch {}
-          }
-          done(false);
-        } else if (exited()) done(true);
+  if (exited()) return true;
+
+  return new Promise((resolve) => {
+    let timer: NodeJS.Timeout;
+    let finished = false;
+    const done = (stopped: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      child.off("close", closed);
+      child.off("exit", closed);
+      resolve(stopped);
+    };
+    const closed = () => done(true);
+    child.once("close", closed);
+    timer = setTimeout(() => done(false), timeoutMs);
+    timer.unref?.();
+
+    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
+      if (finished) return;
+      if (!err) {
+        // taskkill can finish before Node sees the exit, and callers may rename the executable at once: wait for both, not for inherited pipes.
+        if (exited()) done(true);
         else child.once("exit", closed);
-      });
+        return;
+      }
+      try {
+        if (!exited()) child.kill();
+      } catch {
+      }
+      // taskkill /T also fails when one process in the tree could not be stopped; that one may still hold the pipes the CLI
+      // inherited, so "close" never comes. The captured workers are checked separately.
+      if (exited()) done(true);
+      else child.once("exit", closed);
     });
-    if (!stopped) unconfirmedWindowsTree.add(child);
-    else unconfirmedWindowsTree.delete(child);
-  }
-  const gone = await stopCapturedWindowsChildren(child, deadline - Date.now());
-  return gone && !unconfirmedWindowsTree.has(child);
+  });
 }
 
 function exitOrDelay(child: ChildProcess, ms: number): Promise<void> {
