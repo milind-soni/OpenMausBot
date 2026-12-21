@@ -79,6 +79,14 @@ describe("hosted MCP apps", () => {
     expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
   });
 
+  it("offers Publora with browser sign-in under Social, only at its official endpoint", () => {
+    const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === "publora")!;
+    expect(app).toMatchObject({ label: "Publora", url: "https://mcp.publora.com/mcp", category: "social" });
+    expect("key" in app).toBe(false);
+    expect(hostedMcpApp({ type: "http", url: "https://mcp.publora.com/mcp" })).toBe(app);
+    expect(hostedMcpApp({ type: "http", url: "https://api.publora.com/mcp" })).toBeUndefined();
+  });
+
   it("counts each app on its own server", () => {
     const [first] = HOSTED_MCP_APPS;
     const connections = hostedConnections([

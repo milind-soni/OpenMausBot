@@ -5,6 +5,7 @@ import bubblavLogo from "@/assets/bubblav/logo.png";
 import hindsightLogo from "@/assets/hindsight/logo.png";
 import klingAiLogo from "@/assets/kling-ai/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
+import publoraLogo from "@/assets/publora/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
 import { googleService } from "../../shared/google-mcp";
@@ -197,6 +198,17 @@ export const HOSTED_MCP_APPS = [
     description: "composioConnect.description",
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
+  },
+  // Publora supplies its logo for this card (src/assets/publora/README.md).
+  {
+    id: "publora",
+    label: "Publora",
+    url: "https://mcp.publora.com/mcp",
+    icon: { image: publoraLogo },
+    category: "social",
+    description: "publora.description",
+    notice: "publora.notice",
+    keywords: "publora social media posts schedule scheduling publish drafts calendar linkedin x twitter instagram threads tiktok youtube facebook bluesky mastodon telegram comments reactions analytics mcp",
   },
   // AdPlug's single-service endpoints.
   {
