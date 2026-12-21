@@ -40,7 +40,7 @@ function fixture(cloudHome = false) {
 
 it("delivers only confirmed speech and rechecks readers at admission", async () => {
   const f = fixture();
-  expect((await f.post(await f.line())).status).toBe(202);
+  expect(await f.post(await f.line())).toMatchObject({ status: 202, data: { ok: true, unconfirmed: false } });
   const input = f.acceptDirectSend.mock.calls[0][0];
   expect(input).toMatchObject({ via: "call", text: "hello", personPresent: true });
   f.people[0].key = "different";
@@ -60,6 +60,14 @@ it.each(["session", "call", "thread", "name", "permissions", "readers", "answer"
 
 it("requires a paired session even for the audience", async () => {
   expect((await fixture().post({}, "", "loopback")).status).toBe(403);
+});
+
+it("distinguishes an accepted but unconfirmed steer from a delivered line", async () => {
+  const f = fixture();
+  const message = { id: "sent", steerUnconfirmed: true };
+  f.acceptDirectSend.mockResolvedValueOnce({ ok: true, threadId: "thread", steered: true, message });
+  expect(await f.post(await f.line())).toMatchObject({ status: 202, data: { ok: true, unconfirmed: true } });
+  expect(f.acceptDirectSend).toHaveBeenCalledOnce();
 });
 
 it("reports a refused steer once so the caller can repeat it", async () => {

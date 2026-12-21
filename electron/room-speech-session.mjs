@@ -97,9 +97,9 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
           body: JSON.stringify({ text, threadId: call.threadId, audience: call.audience, ...(call.callId ? { callId: call.callId, sendId: randomUUID() } : {}) }),
         });
         const busy = response.status === 409 && (await response.json()).code === "speech_busy";
-        if (call.callId && response.status === 202 && (await response.json()).unconfirmed !== false) return call.stop();
+        const unconfirmed = call.callId && response.status === 202 && (await response.json()).unconfirmed !== false;
         if (!mine()) return;
-        if (!valid() || response.redirected || (!busy && response.status !== 202)) return call.stop();
+        if (unconfirmed || !valid() || response.redirected || (!busy && response.status !== 202)) return call.stop();
         state.turn = null;
         notify(busy ? "busy" : "sent");
       } catch {

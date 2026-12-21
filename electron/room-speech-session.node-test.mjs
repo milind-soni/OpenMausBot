@@ -149,7 +149,7 @@ for (const change of ["audience", "mentionsOnly"]) {
   });
 }
 
-test("direct calls send the original words only to the confirmed bot and drop refused steering", async () => {
+async function directCall(respond) {
   const page = Object.assign(new EventEmitter(), { getURL: () => "https://team.example.invalid", isDestroyed: () => false });
   const posts = [], notices = [];
   let owner, reader = "Pat";
@@ -164,20 +164,69 @@ test("direct calls send the original words only to the confirmed bot and drop re
       if (!body.text) return Response.json({ botId: "ada", name: "Ada", threadId: "task", title: "Work",
         people: [{ name: reader, email: "pat@example.invalid" }], audience: "b".repeat(64) });
       posts.push(body);
-      return Response.json({ code: "speech_busy" }, { status: 409 });
+      return respond();
     },
     confirm: detail => detail.direct && detail.room === "Ada" && detail.people[0].includes("Pat"),
     indicator: () => () => {}, notify: status => notices.push(status),
   });
   assert.ok(await session.begin("ada", "task", "call_123456789012"));
   assert.ok(await session.listen());
-  await owner.transcript({ text: "Ada, continue", partial: false });
+  return {
+    session, posts, notices,
+    speak: line => owner.transcript(line),
+    changeReader: () => { reader = "New reader"; },
+  };
+}
+
+test("direct calls send the original words only to the confirmed bot and drop refused steering", async () => {
+  const { session, posts, notices, speak, changeReader } = await directCall(
+    () => Response.json({ code: "speech_busy" }, { status: 409 }),
+  );
+  await speak({ text: "Ada, continue", partial: false });
   assert.equal(posts[0].text, "Ada, continue");
   assert.ok(posts[0].sendId);
   assert.deepEqual(notices, ["busy"]);
   assert.ok(await session.listen());
-  reader = "New reader";
-  await owner.transcript({ text: "private", partial: false });
+  changeReader();
+  await speak({ text: "private", partial: false });
   assert.equal(posts.length, 1);
   assert.equal(notices.at(-1), "ended");
+});
+
+test("an unconfirmed direct reply ends only its own turn after mute and resume", { timeout: 5000 }, async () => {
+  const decoding = Promise.withResolvers();
+  const receipt = Promise.withResolvers();
+  const { session, speak, notices, posts } = await directCall(() => ({
+    status: 202,
+    json() {
+      decoding.resolve();
+      return receipt.promise;
+    },
+  }));
+  const previous = speak({ text: "before mute", partial: false });
+  await decoding.promise;
+  session.pause();
+  assert.ok(await session.listen());
+  receipt.resolve({ unconfirmed: true });
+  await previous;
+  assert.deepEqual(notices, []);
+
+  await speak({ text: "after mute", partial: false });
+  assert.deepEqual(posts.map(post => post.text), ["before mute", "after mute"]);
+  assert.deepEqual(notices, ["ended"]);
+});
+
+test("direct calls need an explicit confirmation before reporting sent", async () => {
+  const replies = [{ ok: true, unconfirmed: false }, { ok: true }];
+  const { session, speak, notices, posts } = await directCall(
+    () => Response.json(replies.shift(), { status: 202 }),
+  );
+  await speak({ text: "first", partial: false });
+  assert.deepEqual(notices, ["sent"]);
+  assert.ok(await session.listen());
+  await speak({ text: "second", partial: false });
+  assert.deepEqual(notices, ["sent", "ended"]);
+  assert.equal(await session.listen(), false);
+  assert.equal(posts.length, 2);
+  assert.notEqual(posts[0].sendId, posts[1].sendId);
 });
