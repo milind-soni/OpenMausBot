@@ -29,6 +29,7 @@ import {
   antigravitySessionSetup,
   antigravitySteersWithPrompt,
   antigravityTakesSystemPrompt,
+  antigravityThreadLogPath,
   antigravityTokenPath,
   authorizationUrlFromLine,
   noteAntigravitySignedIn,
@@ -41,6 +42,7 @@ import {
   verifyAntigravityBrowserHelper,
 } from "./antigravity-acp.ts";
 import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { waitForAntigravityProfileMcpServers } from "./antigravity-mcp-ready.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
@@ -246,7 +248,7 @@ const support: AcpSupport = {
   promptNote: ANTIGRAVITY_WAIT_NOTE,
   quietConnection: "unknown",
 
-  resolveCommand: async (env, config, instanceId) => {
+  resolveCommand: async (env, config, instanceId, context) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
     launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
@@ -254,7 +256,7 @@ const support: AcpSupport = {
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     return {
       command: runtime.executablePath,
-      args: antigravityLaunchArgs(runtime, profile.directory),
+      args: antigravityLaunchArgs(runtime, profile.directory, process.platform, runtime.harnessPath === null && context?.threadId ? antigravityThreadLogPath(profile.directory, context.threadId) : undefined),
       env: profile.environment,
       ...antigravityProfileBox(profile.directory),
     };
@@ -308,6 +310,11 @@ const support: AcpSupport = {
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
     && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
   promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
+  promptReady: async ({ env, sessionId, threadId, signal }) => {
+    const profileDirectory = env.GEMINI_HOME;
+    if (!profileDirectory || !sessionId || env.ANTIGRAVITY_HARNESS_PATH !== undefined) return;
+    await waitForAntigravityProfileMcpServers(profileDirectory, antigravityThreadLogPath(profileDirectory, threadId), { signal });
+  },
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
   // question, and its refusal ends the turn as a sign-in request.

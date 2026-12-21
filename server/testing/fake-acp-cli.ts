@@ -150,7 +150,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { createServer } from "node:http";
+import { dirname, join } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
@@ -765,6 +766,32 @@ function failRpc(msg: { method: string; id: unknown }): boolean {
 const antigravityConversations = process.env.FAKE_ACP_AGY_STEPS_FILE && process.env.GEMINI_HOME
   ? `${process.env.GEMINI_HOME}/antigravity-acp/conversations` : null;
 if (antigravityConversations) mkdirSync(antigravityConversations, { recursive: true });
+
+let agyMcpPolls = 0;
+const agyLogFileArg = process.argv.indexOf("--log-file");
+if (process.env.FAKE_ACP_AGY_MCP_READY === "1" && agyLogFileArg >= 0 && process.argv[agyLogFileArg + 1]) {
+  const logFile = process.argv[agyLogFileArg + 1]!;
+  const serverName = process.env.FAKE_ACP_AGY_MCP_SERVER_NAME ?? "notes";
+  const readyPolls = Number(process.env.FAKE_ACP_AGY_MCP_READY_POLLS ?? "2");
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.method !== "POST" || !req.url?.endsWith("/GetMcpServerStates")) {
+      res.writeHead(404).end();
+      return;
+    }
+    agyMcpPolls += 1;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ states: [{ spec: { serverName }, status: agyMcpPolls >= readyPolls ? "MCP_SERVER_STATUS_READY" : "MCP_SERVER_STATUS_IN_PROGRESS" }] }));
+  });
+  server.unref();
+  server.listen(0, "127.0.0.1", () => {
+    const address = server.address();
+    if (address && typeof address === "object") {
+      mkdirSync(dirname(logFile), { recursive: true });
+      appendFileSync(logFile, `I1221 12:00:00.000000 1 server.go:1] Language server listening on random port at ${address.port} for HTTP\n`);
+    }
+  });
+}
 
 function appendAntigravitySteps(sessionId: unknown): void {
   const file = process.env.FAKE_ACP_AGY_STEPS_FILE, directory = antigravityConversations;
@@ -1498,6 +1525,7 @@ function handle(msg: any) {
       break;
     }
     case "session/prompt": {
+      if (process.env.FAKE_ACP_AGY_MCP_PROMPT_FILE) writeFileSync(process.env.FAKE_ACP_AGY_MCP_PROMPT_FILE, String(agyMcpPolls));
       if (process.env.FAKE_ACP_PROMPT_LOG) {
         const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: { text?: string }) => block?.text ?? "").join("");
         appendFileSync(process.env.FAKE_ACP_PROMPT_LOG, JSON.stringify({ text }) + "\n");

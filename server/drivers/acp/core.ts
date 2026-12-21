@@ -173,7 +173,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   resolveCommand?(
     env: Record<string, string | undefined>,
     config: AcpConfig,
-    instanceId: string,
+    instanceId: string, context?: { threadId: string },
   ): Promise<{ command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
@@ -485,7 +485,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         current.state.settled = true;
         current.acknowledge();
         current.stopQuietWatch?.();
-        if (current.interruptTimer) clearTimeout(current.interruptTimer);
+        if (current.interruptTimer) clearTimeout(current.interruptTimer); current.readyAbort.abort();
         for (const finish of current.asks.values()) finish("cancel", "system");
         session.acp.failAll(new Error("turn settled"));
       // Detach before the final events: a listener may start the next turn synchronously.
@@ -789,7 +789,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           set initResult(result: any) { host.initResult = result; },
           get authenticated() { return host.authenticated; },
           set authenticated(done: boolean) { host.authenticated = done; },
-          idleTimer: null, appliedConfig: new AppliedConfig(),
+          idleTimer: null, appliedConfig: new AppliedConfig(), promptReadyFor: null,
           closing: false,
           dead: false,
           get stderr() { return host.stderrTail.text; },
@@ -890,7 +890,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         let launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
         try {
           launch = support.resolveCommand
-            ? await support.resolveCommand(env, turnConfig, instanceId)
+            ? await support.resolveCommand(env, turnConfig, instanceId, { threadId })
             : { command: turnConfig.cli };
         } catch (error) {
           requireAvailable();
@@ -1005,7 +1005,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           runningTools: new Set(),
           unkeyedToolIds: [],
           endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
-          interruptTimer: null,
+          interruptTimer: null, readyAbort: new AbortController(),
           stopQuietWatch: null,
           flushAssistantText,
           receiveModelVariants,
@@ -1019,7 +1019,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         };
 
         const interrupt = () => {
-          state.stopped = true;
+          state.stopped = true; current.readyAbort.abort();
           if (session.sessionId) {
             session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: session.sessionId, ...(support.cancelMeta ? { _meta: support.cancelMeta } : {}) } });
             if (current.interruptTimer) clearTimeout(current.interruptTimer);
@@ -1032,7 +1032,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             closeSession(threadId, "stop");
           }
         };
-        const owner = { stop: () => { state.stopped = true; closeSession(threadId, "stop"); }, interrupt, turnId, asks };
+        const owner = { stop: () => { state.stopped = true; current.readyAbort.abort(); closeSession(threadId, "stop"); }, interrupt, turnId, asks };
         if (retry) retry.take(owner); else active.set(threadId, owner);
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
@@ -1275,7 +1275,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             if (variant !== undefined && requestedVariantOption().currentValue !== variant) {
               throw new Error(`${support.displayName} changed variant before the prompt`);
-            } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId, selectedModel ?? modelControls.modelOf(session.sessionConfigResult) ?? cliTurn.model ?? undefined), promptTokens = await support.promptTokens?.(session.env, sessionId);
+            } if (session.promptReadyFor !== sessionId) { await support.promptReady?.({ env: session.env, sessionId, threadId, cwd, signal: current.readyAbort.signal }); session.promptReadyFor = sessionId; } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId, selectedModel ?? modelControls.modelOf(session.sessionConfigResult) ?? cliTurn.model ?? undefined), promptTokens = await support.promptTokens?.(session.env, sessionId);
             if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
             if (session.dead) return; if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
             modelControls.reportRetainedVariants();

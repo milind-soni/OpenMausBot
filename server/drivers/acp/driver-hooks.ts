@@ -47,6 +47,8 @@ export interface AcpDriverHooks {
    * check it returns gets that prompt's result and returns the tokens the agent recorded for it elsewhere, or null. The
    * context count is used only when the agent sent no usage_update during the turn. Neither may throw. */
   promptTokens?(env: Record<string, string | undefined>, sessionId: string): Promise<(result: unknown) => Promise<(PromptTokenUsage & { contextTokens?: number }) | null>>;
+  /** Awaited once per live session before its first session/prompt. The signal aborts when the turn is stopped or settles. */
+  promptReady?(context: { env: Record<string, string | undefined>; sessionId: string; threadId: string; cwd: string; signal: AbortSignal }): Promise<void>;
   /** The failure a turn's thrown error stands for, in the person's words (a usage limit with its reset), or undefined to
    * keep the error as it is. Must not throw. */
   reportedFailure?(error: unknown): Error | undefined;

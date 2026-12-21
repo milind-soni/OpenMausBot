@@ -3649,3 +3649,75 @@ describe("ACP snapshot", () => {
     }
   });
 });
+
+describe("ACP prompt readiness", () => {
+  it("awaits promptReady before the first prompt and only once per live session", async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const driver = createAcpDriver({
+      ...SELECT_MODEL_SUPPORT,
+      driverKind: "promptReadyTest",
+      selectModel: undefined,
+      promptReady: async () => { calls += 1; await gate; },
+    });
+    const instance = await driver.create({
+      instanceId: "prompt-ready-once",
+      displayName: "Prompt Ready",
+      environment: {},
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    try {
+      const recorder = recordEvents(instance.adapter);
+      const first = await instance.adapter.sendTurn({ threadId: "prompt-ready", text: "hello" });
+      await vi.waitFor(() => expect(calls).toBe(1));
+      expect(recorder.events.some((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toBe(false);
+      release();
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+      const second = await instance.adapter.sendTurn({ threadId: "prompt-ready", text: "again" });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+      expect(calls).toBe(1);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("aborts promptReady when the turn stops before its prompt is sent", async () => {
+    let started = false;
+    let aborted = false;
+    const driver = createAcpDriver({
+      ...SELECT_MODEL_SUPPORT,
+      driverKind: "promptReadyAbortTest",
+      selectModel: undefined,
+      promptReady: async ({ signal }) => {
+        started = true;
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) {
+            aborted = true;
+            resolve();
+            return;
+          }
+          signal.addEventListener("abort", () => { aborted = true; resolve(); }, { once: true });
+        });
+      },
+    });
+    const instance = await driver.create({
+      instanceId: "prompt-ready-abort",
+      displayName: "Prompt Ready Abort",
+      environment: {},
+      enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false },
+    });
+    try {
+      const recorder = recordEvents(instance.adapter);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "prompt-ready-stop", text: "hello" });
+      await vi.waitFor(() => expect(started).toBe(true));
+      await instance.adapter.interruptTurn("prompt-ready-stop");
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true, stopReason: "cancelled" });
+      expect(aborted).toBe(true);
+    } finally {
+      await instance.dispose();
+    }
+  });
+});

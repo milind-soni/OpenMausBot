@@ -203,6 +203,10 @@ export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_D
   return join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
 }
 
+export function antigravityThreadLogPath(profileDirectory: string, threadId: string): string {
+  return join(profileDirectory, ANTIGRAVITY_APP_DATA_DIR, "log", `acp-server-${createHash("sha256").update(threadId).digest("hex").slice(0, 16)}.log`);
+}
+
 /** A removed account's Google sign-in goes with its profile, so no refresh token outlives the account. Best effort:
  * the account is already gone from the config, and Windows refuses while a retiring process still holds a file. */
 export async function removeAntigravityProfile(instanceId: string, baseDir = DATA_DIR): Promise<void> {
@@ -270,6 +274,7 @@ export async function prepareAntigravityProfile(input: {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   ensureAntigravitySkillsDirectory(directory, false);
   ensureAntigravitySkillsDirectory(directory, true);
+  await mkdir(join(acpDirectory, "log"), { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
@@ -819,8 +824,8 @@ export function antigravityCliToolBudget(initialized: unknown): number | undefin
 
 /** The agy CLI has no harness sibling and serves ACP through its `acp` subcommand. It joins `--app-data-dir` beneath
  * `--gemini-dir`, including when the value is absolute. */
-export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harnessPath">, profileDirectory: string, platform: NodeJS.Platform = process.platform): string[] {
-  if (runtime.harnessPath === null) return ["acp", "--gemini-dir", profileDirectory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
+export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harnessPath">, profileDirectory: string, platform: NodeJS.Platform = process.platform, logFile?: string): string[] {
+  if (runtime.harnessPath === null) return ["acp", "--gemini-dir", profileDirectory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR, ...(logFile ? ["--log-file", logFile] : [])];
   return platform === "linux" ? ["--uid="] : [];
 }
 

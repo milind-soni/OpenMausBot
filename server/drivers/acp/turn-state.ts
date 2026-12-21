@@ -53,6 +53,7 @@ export interface AcpTurn {
   toolDetails: ToolCallDetails;
   toolItems: AcpToolTracker;
   interruptTimer: ReturnType<typeof setTimeout> | null;
+  readyAbort: AbortController;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;
   receiveModelVariants: (result: any) => void;
@@ -71,6 +72,7 @@ export interface AcpSession {
    *  and bearer tokens rotate every turn, so a change re-establishes the session on the same child. */
   sessionKey: string | null;
   sessionId: string | null;
+  promptReadyFor?: string | null;
   sessionConfigResult: any;
   /** Monotonic counter incremented on live `current_mode_update` notifications so an in-flight `session/set_mode` response cannot overwrite a newer server update. */
   modeVersion: number;

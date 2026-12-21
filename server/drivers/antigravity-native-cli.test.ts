@@ -15,7 +15,9 @@ import { recordEvents } from "../testing/events.ts";
 import {
   antigravityCliSessionMode,
   antigravityLaunchArgs,
+  antigravityProfileDirectory,
   antigravitySteersWithPrompt,
+  antigravityThreadLogPath,
   isValidAntigravityInitializeResult,
   prepareAntigravityProfile,
   validateAntigravityRuntime,
@@ -324,6 +326,9 @@ describe("starting the native CLI", () => {
   it("launches through its acp subcommand with the profile folder, and without a harness", async () => {
     const directory = folder();
     expect(antigravityLaunchArgs({ harnessPath: null }, "/profile")).toEqual(["acp", "--gemini-dir", "/profile", "--app-data-dir", "antigravity-acp"]);
+    expect(antigravityLaunchArgs({ harnessPath: null }, "/profile", "darwin", "/profile/antigravity-acp/log/acp.log")).toEqual([
+      "acp", "--gemini-dir", "/profile", "--app-data-dir", "antigravity-acp", "--log-file", "/profile/antigravity-acp/log/acp.log",
+    ]);
     expect(antigravityLaunchArgs({ harnessPath: "/runtime/localharness_external" }, "/profile", "linux")).toEqual(["--uid="]);
     expect(antigravityLaunchArgs({ harnessPath: "/runtime/localharness_external" }, "/profile", "darwin")).toEqual([]);
     const cli = await prepareAntigravityProfile({ instanceId: "cli", baseDir: directory, runtime: { executablePath: "/cli/antigravity", harnessPath: null, source: "managed", version: "1.5.7" } });
@@ -394,6 +399,29 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(existsSync(started)).toBe(false);
   });
 
+  it("waits for profile MCP servers before the first prompt and only once per live session", async () => {
+    const fake = cli();
+    const promptFile = join(fake.directory, "prompt-polls.txt");
+    const instanceId = "antigravity-cli-mcp-ready";
+    const instance = await create(instanceId, fake.executable, {
+      FAKE_ACP_MODES: "default,plan",
+      FAKE_ACP_DUMP: fake.dump,
+      FAKE_ACP_AGY_MCP_READY: "1",
+      FAKE_ACP_AGY_MCP_PROMPT_FILE: promptFile,
+    });
+    const profile = antigravityProfileDirectory(instanceId);
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { notes: {} } }));
+    const recorder = recordEvents(instance.adapter);
+    const first = await instance.adapter.sendTurn({ threadId: "cli-mcp-ready", text: "hello", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+    expect(Number(readFileSync(promptFile, "utf8"))).toBeGreaterThanOrEqual(2);
+    expect(existsSync(antigravityThreadLogPath(profile, "cli-mcp-ready"))).toBe(true);
+    const second = await instance.adapter.sendTurn({ threadId: "cli-mcp-ready", text: "again", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+    expect(Number(readFileSync(promptFile, "utf8"))).toBe(2);
+  }, 90_000);
+
   it("is asked its version without the server's, the workspace's or a provider's credentials", async () => {
     const directory = folder(), seen = join(directory, "env"), program = join(directory, "antigravity");
     writeFileSync(program, `#!/bin/sh\n/usr/bin/env > ${JSON.stringify(seen)}\necho 1.5.7\n`);
@@ -439,7 +467,8 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(prompts.at(-1)).toMatchObject({ mode: "default" });
     const launch = JSON.parse(readFileSync(fake.dump, "utf8"));
     expect(launch.argv.slice(0, 2)).toEqual(["acp", "--gemini-dir"]);
-    expect(launch.argv.slice(3)).toEqual(["--app-data-dir", "antigravity-acp"]);
+    expect(launch.argv.slice(3, 5)).toEqual(["--app-data-dir", "antigravity-acp"]);
+    expect(launch.argv.slice(5, 7)).toEqual(["--log-file", expect.stringContaining(`/antigravity-acp/log/acp-server-`)]);
     expect(launch.env.ANTIGRAVITY_HARNESS_PATH).toBeUndefined();
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
