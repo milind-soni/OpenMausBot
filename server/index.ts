@@ -2821,10 +2821,8 @@ if (store.needsSeed()) { firstEngineRead(); await refreshUnsetModelSelections();
 else enginesRead = registry.readAtStart(enginesByUse([cfg.defaultModelSelection, ...store.bots.map((bot) => bot.modelSelection)]), firstEngineRead).then(async ({ engines, changed }) => {
   await refreshUnsetModelSelections(engines); if (changed) broadcast({ kind: "config", ...configStatus() });
 }).catch((error) => console.warn(`[engines] reading the engines at start failed: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { enginesRead = null; });
-const startupCatalogs = registry.instances().flatMap((instance) =>
-  instance.startupModelRefresh ? [instance.startupModelRefresh] : []);
-for (const pending of startupCatalogs) {
-  void pending.then(async () => {
+for (const instance of registry.instances()) {
+  void instance.startupModelRefresh?.then(async () => {
     try { await refreshUnsetModelSelections(); }
     catch (error) {
       console.warn(`[engines] refreshing the new-bot default after model discovery failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -11736,7 +11734,9 @@ async function reloadProviders(before: Record<string, unknown>) {
     const kept = [...changed].filter((id) => Object.hasOwn(configs, id));
     await Promise.all([...changed].filter((id) => !Object.hasOwn(configs, id)).map((id) => registry.dispose(id)));
     await registry.load(Object.fromEntries(kept.map((id) => [id, configs[id]])), decorateHostedProvider);
-    bus.attach(kept.flatMap((id) => registry.get(id) ?? []));
+    const loaded = kept.flatMap((id) => registry.get(id) ?? []);
+    bus.attach(loaded);
+    for (const live of loaded) void live.startupModelRefresh?.then(() => { if (registry.get(live.instanceId) === live) broadcast({ kind: "config", ...configStatus() }); }, () => {});
   } finally {
     // Teardown can swallow terminal events: settle every exact conversation, so no task stays busy forever.
     for (const { botId, threadId, owner } of direct) {

@@ -9,6 +9,8 @@ import {
   codexModelsCompatible,
   decodeCodexSelection,
   encodeCodexSelection,
+  fetchEndpointModelLabels,
+  ENDPOINT_DISPLAY_NAME_LIMIT,
   OFFICIAL_CODEX_PROVIDER,
   readCodexModelCatalog,
   STATIC_CODEX_MODELS,
@@ -549,5 +551,54 @@ name = "oMLX"
     } finally {
       await instance.dispose();
     }
+  });
+});
+
+describe("fetchEndpointModelLabels", () => {
+  const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+  it("maps Codex-style slug/display_name rows to their labels", async () => {
+    const labels = await fetchEndpointModelLabels("http://127.0.0.1:9/v1", "key", async () => ok({
+      models: [
+        { slug: "model-a", display_name: "Model Alpha" },
+        { slug: "model-b", display_name: "Model Beta" },
+      ],
+    }));
+    expect(Object.fromEntries(labels)).toEqual({ "model-a": "Model Alpha", "model-b": "Model Beta" });
+  });
+
+  it("falls back per row: ids without a display name contribute nothing, OpenAI data rows too", async () => {
+    const labels = await fetchEndpointModelLabels("http://127.0.0.1:9/v1", undefined, async () => ok({
+      data: [{ id: "gpt-x" }, { id: "gpt-y", display_name: "  GPT Y  " }],
+    }));
+    expect(Object.fromEntries(labels)).toEqual({ "gpt-y": "GPT Y" });
+  });
+
+  it("bounds a gateway-controlled display name and falls back to the id past the limit", async () => {
+    const labels = await fetchEndpointModelLabels("http://127.0.0.1:9/v1", undefined, async () => ok({
+      models: [
+        { slug: "model-a", display_name: "y".repeat(ENDPOINT_DISPLAY_NAME_LIMIT) },
+        { slug: "model-b", display_name: "y".repeat(ENDPOINT_DISPLAY_NAME_LIMIT + 1) },
+      ],
+    }));
+    expect(Object.fromEntries(labels)).toEqual({ "model-a": "y".repeat(ENDPOINT_DISPLAY_NAME_LIMIT) });
+  });
+
+  it("cancels a non-success response body and aborts the fetch before falling back", async () => {
+    let signal: AbortSignal | null | undefined;
+    let bodyCancelled = false;
+    const body = new ReadableStream<Uint8Array>({ cancel() { bodyCancelled = true; } });
+    const labels = await fetchEndpointModelLabels("http://127.0.0.1:9/v1", undefined, (_url, init) => {
+      signal = init?.signal ?? undefined;
+      return Promise.resolve(new Response(body, { status: 502 }));
+    });
+    expect(labels.size).toBe(0);
+    expect(signal?.aborted).toBe(true);
+    expect(bodyCancelled).toBe(true);
+  });
+
+  it("returns nothing on a failed or errored fetch", async () => {
+    expect((await fetchEndpointModelLabels("http://127.0.0.1:9/v1", undefined, async () => new Response("no", { status: 401 }))).size).toBe(0);
+    expect((await fetchEndpointModelLabels("http://127.0.0.1:9/v1", undefined, async () => { throw new Error("down"); })).size).toBe(0);
   });
 });
