@@ -302,6 +302,47 @@ describe("start_thread on yourself", () => {
     }
   }, 60_000);
 
+  it("keeps the main chat responsive while a background job runs, and lets it be adjusted or joined by another", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      const token = await heldTurn(pm, "Start a long job and keep my chat free.");
+      const first = await api("POST", "/api/internal/threads", { title: "Long background job", message: "Build the report." }, token);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const firstId = first.body.threadId as string;
+      await liveToken(firstId);
+      release(pm.threadId);
+      await expect.poll(async () => (await taskOf(pm.id, pm.threadId))?.busy, { timeout: 15_000 }).toBe(false);
+      expect((await taskOf(pm.id, firstId))?.busy).toBe(true);
+
+      const followUp = await api("POST", `/api/bots/${pm.id}/messages`, { text: "Answer while the job runs.", threadId: pm.threadId });
+      expect(followUp.status).toBe(202);
+      expect(followUp.body.queued).toBeUndefined();
+      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.role === "bot" && message.text?.includes("reply to:")), { timeout: 15_000 }).toBe(true);
+      await expect.poll(async () => (await taskOf(pm.id, pm.threadId))?.busy, { timeout: 15_000 }).toBe(false);
+      expect((await taskOf(pm.id, firstId))?.busy).toBe(true);
+
+      const queued = await api("POST", `/api/bots/${pm.id}/messages`, {
+        text: "Please adjust the report while it runs.", threadId: firstId, followUp: "queue",
+      });
+      expect(queued.status).toBe(202);
+      expect(queued.body.queued).toBe(true);
+
+      const second = await api("POST", "/api/internal/threads", { title: "Second background job", message: "Check the numbers." }, await mintedToken(pm.id, pm.threadId));
+      expect(second.status, JSON.stringify(second.body)).toBe(201);
+      const secondId = second.body.threadId as string;
+      expect(second.body.state, JSON.stringify(second.body)).toBe("running");
+      expect((await taskOf(pm.id, secondId))?.busy).toBe(true);
+      expect((await taskOf(pm.id, firstId))?.busy).toBe(true);
+
+      release(firstId);
+      release(secondId);
+      await expect.poll(async () => (await taskOf(pm.id, firstId))?.busy, { timeout: 15_000 }).toBe(false);
+      await expect.poll(async () => (await taskOf(pm.id, secondId))?.busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
   it("refuses a title that would not fit a row, a folder the bot does not have, and a sixth thread", async () => {
     const bot = await createBot("Quin", "gated");
     try {
