@@ -63,6 +63,13 @@ export function approvalModeOptionsFor(driverKind: string, trustedModesAvailable
           description: t("approvalMode.antigravity.desc"),
         };
       }
+      if (option.mode === "custom" && driverKind !== "codex") {
+        return {
+          ...option,
+          label: t("approvalMode.customPolicy.label"),
+          description: t("approvalMode.customPolicy.desc"),
+        };
+      }
       return option.mode === "auto" && !hasNativeAutoReview(driverKind)
         ? { ...option, description: t("approvalMode.noNativeReview") }
         : option;

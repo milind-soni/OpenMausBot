@@ -85,6 +85,7 @@ export type AutoVerdictSource =
   | "web-search"
   | "own-files"
   | "native-approval"
+  | "approval-policy"
   | "explicit-approval-block"
   | "outbound-guard"
   | "safety-floor"
@@ -94,6 +95,8 @@ export interface AutoVerdict {
   /** The chip text when the app answers, so an auto-approved action is never invisible; null when a human decides. */
   approve: string | null;
   source: AutoVerdictSource;
+  /** The matched harness policy rule, when one made this decision. */
+  rule?: string;
 }
 
 export function autoVerdict(

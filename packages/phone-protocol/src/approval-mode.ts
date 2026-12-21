@@ -1,7 +1,7 @@
-/** The approval levels exposed by the app. Each one is a provider's own
- * permission mode, passed through: OpenMausBot never decides a permission
- * itself (Full access aside, which answers residual prompts because that is
- * what the person granted). The order is the order the selector shows. */
+/** The approval levels exposed by the app. Ask/Edits/Auto pass through a
+ * provider's mode; Full answers residual prompts; Custom applies the bot's
+ * harness-owned Routine policy, with Codex's config.toml policy as its legacy
+ * fallback. The order is the order the selector shows. */
 export const APPROVAL_MODES = ["ask", "edits", "auto", "full", "custom"] as const;
 
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
@@ -20,7 +20,9 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
  * permission requests it leaves (the chat-completions family, ACP agents such
  * as Kimi, Pi's computer confirms). */
 export function supportsApprovalMode(driverKind: string | undefined, mode: ApprovalMode): boolean {
-  if (mode === "custom") return driverKind === "codex";
+  // Custom is a harness policy now, so every engine gets the same Routine rules. Codex's
+  // provider-owned config.toml policy remains the fallback when no harness policy is set.
+  if (mode === "custom") return true;
   if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driverKind ?? "");
   return true;
 }

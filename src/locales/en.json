@@ -4338,6 +4338,8 @@
   "approvalMode.custom.label": "Custom (config.toml)",
   "approvalMode.custom.chip": "Custom",
   "approvalMode.custom.desc": "Uses permissions defined in config.toml",
+  "approvalMode.customPolicy.label": "Custom policy",
+  "approvalMode.customPolicy.desc": "Uses this bot's Routine approval policy",
   "approvalMode.antigravity.label": "Auto (full access)",
   "approvalMode.antigravity.desc": "Automatically approve tool requests for this bot, including commands, edits, and computer actions. No automatic review.",
   "approvalMode.noNativeReview": "This provider has no automatic review; behaves like Ask",

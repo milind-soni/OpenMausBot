@@ -24,6 +24,7 @@ import { rotationColor } from "./bot-look.ts";
 import { redactBotAuthored } from "./message-redaction.ts";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN, botAvatarProfile, clampAvatarFocus, clampAvatarZoom } from "../shared/bot-avatar.ts";
 import { approvalModeFor, botLevelOnItsEngine, isApprovalMode, modelSwitchNeedsAsk, threadApproval, type ApprovalMode } from "../shared/approval-mode.ts";
+import { normalizeApprovalPolicyField } from "./approval-policy.ts";
 import { lastChangeRequestUrl } from "../shared/thread-link.ts";
 import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
@@ -332,10 +333,8 @@ export class Store {
         delete b.managedSections;
         botsMigrated = true;
       }
-      if (b.approvalMode !== undefined && !isApprovalMode(b.approvalMode)) {
-        delete b.approvalMode;
-        botsMigrated = true;
-      }
+      if (b.approvalMode !== undefined && !isApprovalMode(b.approvalMode)) { delete b.approvalMode; botsMigrated = true; }
+      if (normalizeApprovalPolicyField(b)) botsMigrated = true;
       // Revoke an unactivated elevation before schedulers, listeners or HTTP can start any new work.
       if (b.approvalGrant !== undefined) {
         const threadOnly = b.approvalGrant.threadOnly === true;
