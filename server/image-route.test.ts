@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { chooseImageRoute } from "./image-route-turn.ts";
 import { imageRouteChoice, type ImageRouteEngine } from "./image-route.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -21,6 +22,20 @@ const input = (overrides: Partial<Parameters<typeof imageRouteChoice>[0]> = {}) 
 });
 
 describe("image route choice", () => {
+  it.each([
+    { extraToolOn: image.instanceId, selection: image, fallback: false },
+    { extraToolOn: primary.instanceId, selection: primary, fallback: true },
+  ])("keeps the primary's required tools when only $extraToolOn has a browser", ({ extraToolOn, selection, fallback }) => {
+    const host = {
+      engine: (id: string) => id === extraToolOn
+        ? { ...engines[id], capabilities: { ...engines[id].capabilities, browserMcp: true } }
+        : engines[id],
+      changing: () => false,
+      refusal: () => null,
+    };
+    expect(chooseImageRoute(input().bot, {}, 1, host, "ask")).toEqual({ selection, fallback });
+  });
+
   it("uses the route only for an image turn that follows the bot's model", () => {
     expect(imageRouteChoice(input())).toEqual({ kind: "route", selection: image });
     expect(imageRouteChoice(input({ images: 0 }))).toEqual({ kind: "none" });
