@@ -85,7 +85,7 @@ async function loadHarnessHandler(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   emit: (reply: unknown, maxOutputBytes: number) => void,
-  exitOnce: (code: number) => void,
+  onViolation: () => void,
 ): Promise<(line: string) => Promise<void>> {
   const mod = await import("./harness-mcp-request.ts");
   const connection = {
@@ -99,7 +99,7 @@ async function loadHarnessHandler(
   let pending = 0;
   return async (line: string) => {
     if (Buffer.byteLength(line, "utf8") > mod.MAX_INPUT_BYTES) {
-      exitOnce(1);
+      onViolation();
       return;
     }
     if (!line.trim()) return;
@@ -134,6 +134,8 @@ export function createBuiltinUpstream(
 ): GateUpstream {
   const stopController = new AbortController();
   let inFlight = 0;
+  let accepting = true;
+  let violated = false;
   let inputEnded = false;
   let draining = false;
   let closed = false;
@@ -150,17 +152,24 @@ export function createBuiltinUpstream(
   };
 
   const maybeDrainExit = () => {
-    if (!inputEnded || inFlight > 0 || closed || draining) return;
+    if ((!inputEnded && !violated) || inFlight > 0 || closed || draining) return;
     draining = true;
-    if (options.flushOutput) options.flushOutput(() => exitOnce(0));
-    else exitOnce(0);
+    const code = violated ? 1 : 0;
+    if (options.flushOutput) options.flushOutput(() => exitOnce(code));
+    else exitOnce(code);
+  };
+
+  const violate = () => {
+    violated = true;
+    accepting = false;
+    maybeDrainExit();
   };
 
   const emitReply = (reply: unknown, maxOutputBytes?: number) => {
     if (closed || reply === undefined) return;
     const encoded = JSON.stringify(reply);
     if (maxOutputBytes !== undefined && Buffer.byteLength(encoded, "utf8") + 1 > maxOutputBytes) {
-      exitOnce(1);
+      violate();
       return;
     }
     options.onLine(encoded);
@@ -168,7 +177,7 @@ export function createBuiltinUpstream(
 
   const loaded = (target.kind === "agents"
     ? loadAgentsHandler(env, stopController.signal, emitReply)
-    : loadHarnessHandler(target.family, env, stopController.signal, emitReply, exitOnce)
+    : loadHarnessHandler(target.family, env, stopController.signal, emitReply, violate)
   ).catch((error: unknown) => {
     process.stderr.write(`mcp-gate(${options.name}): could not load built-in ${target.kind === "agents" ? "agents" : target.family}: ${String(error)}\n`);
     exitOnce(1);
@@ -177,10 +186,10 @@ export function createBuiltinUpstream(
 
   return {
     send(line: string) {
-      if (closed) return;
+      if (closed || !accepting) return;
       inFlight++;
       void loaded
-        .then((handle) => (!handle || closed ? undefined : handle(line)))
+        .then((handle) => (!handle || closed || !accepting ? undefined : handle(line)))
         .catch((error: unknown) => {
           process.stderr.write(`mcp-gate(${options.name}): ${error instanceof Error ? error.message : String(error)}\n`);
           exitOnce(1);
@@ -191,6 +200,7 @@ export function createBuiltinUpstream(
         });
     },
     endInput() {
+      accepting = false;
       inputEnded = true;
       maybeDrainExit();
     },

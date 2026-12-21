@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { harnessMcpTokenEnv, type HarnessMcpKind } from "./harness-mcp-token.ts";
+import { MAX_INPUT_BYTES } from "./harness-mcp-request.ts";
 import { createBuiltinUpstream, matchBuiltinUpstream } from "./mcp-gate-builtin.ts";
 import { gateServer } from "./mcp-gate-config.ts";
 import { descendantsOf } from "./proc-descendants.ts";
@@ -32,6 +33,21 @@ interface RpcFrame {
 
 const toolNames = (frame: RpcFrame) => (frame.result?.tools ?? []).map((tool) => tool.name);
 const firstText = (frame: RpcFrame) => frame.result?.content?.[0]?.text ?? "";
+
+async function within<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out: ${label}`)), 10_000);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function startGate(env: Record<string, string>, extraArgs: string[] = []) {
   const proc = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", GATE, ...extraArgs], {
@@ -431,5 +447,82 @@ describe("mcp-gate in-process built-ins", () => {
 
     gate.write(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"data_query","arguments":{"pad":"${"x".repeat(1_100_000)}"}}}`);
     expect(await gate.waitExit()).toBe(1);
+  });
+
+  it("drains accepted siblings after an input-limit violation and suppresses queued writes", async () => {
+    let releaseSibling: (() => void) | undefined;
+    let markSiblingArrived: (() => void) | undefined;
+    const siblingArrived = new Promise<void>((resolve) => { markSiblingArrived = resolve; });
+    let afterCalls = 0;
+    onRequest = (_req, res, body) => {
+      const frame = JSON.parse(body) as { method?: string; params?: { name?: string } };
+      res.writeHead(200, { "content-type": "application/json" });
+      if (frame.method === "tools/list") {
+        res.end(JSON.stringify({ result: { tools: [{ name: "data_query", inputSchema: { type: "object", properties: {} } }] } }));
+        return;
+      }
+      if (frame.params?.name === "sibling") {
+        markSiblingArrived?.();
+        releaseSibling = () => res.end(JSON.stringify({ result: { content: [{ type: "text", text: "released:sibling" }] } }));
+        return;
+      }
+      if (frame.params?.name === "after") afterCalls += 1;
+      res.end(JSON.stringify({ result: { content: [{ type: "text", text: "after" }] } }));
+    };
+
+    const replies: RpcFrame[] = [];
+    const waiters = new Map<string, { resolve: (frame: RpcFrame) => void; reject: (error: Error) => void }>();
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => { resolveExit = resolve; });
+    const upstream = createBuiltinUpstream({ kind: "harnessMcp", family: "data" }, dataServer().env, {
+      name: "data",
+      onLine: (line) => {
+        const frame = JSON.parse(line) as RpcFrame;
+        replies.push(frame);
+        const key = String(frame.id);
+        const waiter = waiters.get(key);
+        if (waiter) {
+          waiters.delete(key);
+          waiter.resolve(frame);
+        }
+      },
+      onExit: (code) => {
+        const error = new Error(`upstream exited ${code}`);
+        for (const waiter of waiters.values()) waiter.reject(error);
+        waiters.clear();
+        resolveExit(code);
+      },
+      flushOutput: (done) => done(),
+    });
+    const reply = (id: string) => {
+      const existing = replies.find((frame) => String(frame.id) === id);
+      if (existing) return Promise.resolve(existing);
+      return new Promise<RpcFrame>((resolve, reject) => { waiters.set(id, { resolve, reject }); });
+    };
+
+    try {
+      const listed = within(reply("list"), "initial tools/list");
+      void listed.catch(() => {});
+      upstream.send(JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list", params: {} }));
+      await listed;
+
+      const siblingReply = within(reply("sibling"), "sibling reply after limit");
+      void siblingReply.catch(() => {});
+      upstream.send(JSON.stringify({ jsonrpc: "2.0", id: "sibling", method: "tools/call", params: { name: "sibling", arguments: {} } }));
+      await within(siblingArrived, "sibling arrival");
+
+      upstream.send(" ".repeat(MAX_INPUT_BYTES + 1));
+      upstream.send(JSON.stringify({ jsonrpc: "2.0", id: "after", method: "tools/call", params: { name: "after", arguments: {} } }));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      releaseSibling?.();
+
+      const sibling = await siblingReply;
+      expect(firstText(sibling)).toBe("released:sibling");
+      expect(afterCalls).toBe(0);
+      expect(replies.some((frame) => frame.id === "after")).toBe(false);
+      expect(await within(exited, "drained exit")).toBe(1);
+    } finally {
+      upstream.stopSync();
+    }
   });
 });
