@@ -1,4 +1,5 @@
 import { requiredScope } from "./request-auth.ts";
+import type { OwnedBot } from "../shared/bot-owner.ts";
 
 /** What an admin's write request changes, so the admin activity log can record it; null for reads and internal calls. */
 export interface AuditPlan {
@@ -16,6 +17,13 @@ export interface AuditPlan {
 
 const ACCOUNT_ADD_ENGINES = new Map([["/api/instances/claude-accounts", "claude"], ["/api/instances/chatgpt-accounts", "chatgpt"],
   ["/api/instances/antigravity-accounts", "antigravity"]]);
+
+/** Security invariant: a Team Cloud member's own MausBot is not the team's, so what they do with it is never an admin's
+ * to read. The activity reader hides a row only by its target, and a webhook's target is not a bot, so a webhook this
+ * bot owns gets no row at all. */
+export function auditsWebhookCreation<T extends { botId: string }>(hook: T | undefined, bot: Pick<OwnedBot, "defaultBot"> | null | undefined): hook is T {
+  return hook !== undefined && !bot?.defaultBot?.person;
+}
 
 export function adminAuditPlan(method: string, path: string, sharedComputers: boolean): AuditPlan | null {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
