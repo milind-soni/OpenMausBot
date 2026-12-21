@@ -10501,7 +10501,7 @@ async function runGroupGoalOperation(args: {
 }
 
 type StartGroupTurnOptions = {
-  threadId?: string;
+  threadId?: string; widgetBotId?: string;
   goalCoordinatorBotId?: string;
   goalRunId?: string; routineRunId?: string; mentions?: string[];
   via?: "api";
@@ -10533,6 +10533,8 @@ function startGroupTurn(
     .filter((bot): bot is NonNullable<typeof bot> => Boolean(bot));
   const isHeld = (member: { id: string }) => roomHeld(group, member.id);
   const { availableMembers, goalMembers, routableMembers } = roomTurnMembers(members, isHeld, (member) => botHolds.held(member.id));
+  const widgetAuthor = options.widgetBotId ? routableMembers.find(bot => bot.id === options.widgetBotId) : undefined;
+  if (options.widgetBotId && (!widgetAuthor || group.peopleOnly || replyTo?.from?.botId !== widgetAuthor.id)) throw Object.assign(new Error("the card author is unavailable"), { status: 409 });
   const requestedGoalCoordinator = options.goalCoordinatorBotId
     ? availableMembers.find((member) => member.id === options.goalCoordinatorBotId)
     : undefined;
@@ -10607,7 +10609,7 @@ function startGroupTurn(
     });
   }
   const pageBots = channelMode === "chat" ? pointedResponders(options.pointed, availableMembers, () => roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions)) : [];
-  let responders = pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions);
+  let responders = widgetAuthor ? [widgetAuthor] : pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions);
   if (!group.dm) {
     const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
     for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
@@ -10626,9 +10628,9 @@ function startGroupTurn(
   }
   // Auto's responders are a fallback until the decision model answers; the append and the return stay synchronous.
   const explicitRoomResponders = roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions);
-  const peopleOnlyMention = !group.dm && channelMode === "chat" && !pageBots.length && isPeopleOnlyGroupSend({ text, mentions: options.mentions, queuedGroup, availableMembers, allBots: store.bots, explicitRoomResponders: (line, picks) => roomResponders(line, availableMembers, { kind: "mentions" }, picks).length, people: teamMessages.mentionablePeople(), departmentMembers: CLOUD_TEAM ? (readDepartmentMeta().members ?? {}) : {} });
+  const peopleOnlyMention = !widgetAuthor && !group.dm && channelMode === "chat" && !pageBots.length && isPeopleOnlyGroupSend({ text, mentions: options.mentions, queuedGroup, availableMembers, allBots: store.bots, explicitRoomResponders: (line, picks) => roomResponders(line, availableMembers, { kind: "mentions" }, picks).length, people: teamMessages.mentionablePeople(), departmentMembers: CLOUD_TEAM ? (readDepartmentMeta().members ?? {}) : {} });
   if (group.peopleOnly || peopleOnlyMention) { teamMessages.noteReach(threadId, message.id, []); return message; }
-  const autoRoute = autoCandidate && !goalCoordinator && !pageBots.length && routableMembers.length > 1 && explicitRoomResponders.length === 0;
+  const autoRoute = !widgetAuthor && autoCandidate && !goalCoordinator && !pageBots.length && routableMembers.length > 1 && explicitRoomResponders.length === 0;
 
   if (!responders.length && !goalCoordinator && !autoRoute) {
     const defaultArchivedId = group.defaultResponder.kind === "member" ? group.defaultResponder.botId : undefined;
@@ -10774,7 +10776,7 @@ function drainQueuedChannelSendsNow(watchThreadId?: string): ChannelQueueDrainRe
       try {
         startGroupTurn(groupId, text, resolveReplyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
           threadId, sender: head.sender, trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
-          queuedGroup: items, mentions, pointed,
+          queuedGroup: items, widgetBotId: head.widgetBotId, mentions, pointed,
         });
       } catch (error) {
         for (const item of items) {
