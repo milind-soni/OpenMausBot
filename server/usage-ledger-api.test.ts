@@ -156,23 +156,26 @@ describe("post-turn hook through real turns", () => {
 
 describe("post-turn hook at shutdown", () => {
   let session: VerificationServer;
-  let receiver: { url: string; received: unknown[]; delivered: number; close(): Promise<void> };
+  let receiver: { url: string; received: unknown[]; delivered: number; release(): void; close(): Promise<void> };
 
   beforeEach(async () => {
-    // A callback that answers a second and a half later: the server has to still be there to hear it.
+    // A callback that answers only once the test has started the shutdown, so it is still in flight then.
     const received: unknown[] = [];
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => { release = resolve; });
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
         received.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
         res.on("close", () => { if (res.writableFinished) receiver.delivered++; });
-        setTimeout(() => { if (!res.destroyed) res.writeHead(204).end(); }, 1_500);
+        void answered.then(() => { if (!res.destroyed) res.writeHead(204).end(); });
       });
     });
     const port = await new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
     receiver = {
       url: `http://127.0.0.1:${port}/usage`, received, delivered: 0,
+      release: () => release(),
       close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
     };
     session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, (config) => {
@@ -199,7 +202,13 @@ describe("post-turn hook at shutdown", () => {
     expect(JSON.stringify(await control(["wait", "--bot", botId, "--timeout", "30"]))).toContain("settled");
     await expect.poll(() => receiver.received.length, { timeout: 10_000 }).toBe(1);
 
-    await session.close();
+    // Nothing has answered it yet, so the shutdown has a callback to wait for.
+    expect(receiver.delivered).toBe(0);
+    const exited = new Promise((resolve) => session.child.once("close", resolve));
+    const closing = session.close();
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+    receiver.release();
+    await closing;
 
     expect(receiver.delivered).toBe(1);
     expect(hookLines()).toEqual([]);
