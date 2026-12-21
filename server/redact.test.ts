@@ -224,6 +224,16 @@ describe("redactSecretsInText", () => {
     }
   });
 
+  it("masks integration API tokens", () => {
+    const token = `${"omb_" + "int_"}${"0123456789A"}${"bcdefghijklmnopqrstuvwxyzABCDEFG"}`;
+    expect(redactSecretsInText(`integration ${token} connected`)).toBe(`integration «redacted ${token.length} chars» connected`);
+    expect(holdsCredential(`header ${token}`)).toBe(true);
+    for (const ordinary of ["omb_int_example", `${"omb_" + "int_"}${"a".repeat(42)}`, `${"omb_" + "int_"}${"a".repeat(44)}`]) {
+      expect(redactSecretsInText(ordinary)).toBe(ordinary);
+      expect(holdsCredential(ordinary)).toBe(false);
+    }
+  });
+
   it("masks Perplexity API keys", () => {
     // pplx- plus 48 letters and digits, assembled at runtime like the cases above.
     const key = `${"pp" + "lx-"}${"0123456789ABCDEFGHIJKLMN"}${"opqrstuvwxyzabcdefghijkl"}`;
