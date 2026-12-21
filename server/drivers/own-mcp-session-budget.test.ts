@@ -92,9 +92,10 @@ describe("a native Antigravity CLI session's own tools", () => {
     const session = shown(lists);
     expect(session.fits).toBe(true);
     expect(cliDrops(session.lists.flatMap((list) => list.tools), CLI_DROP_FLOOR)).toEqual([]);
-    // Every tool description of 445 characters or less still whole: shorter means the lists grew; look before lowering.
-    // Lowered from 460 for the automation event tool and wait_until's other-thread fields, about 700 bytes of schema.
-    expect(session.lists[0]!.level.tools).toBeGreaterThanOrEqual(445);
+    // Every tool description of 430 characters or less still whole: shorter means the lists grew; look before lowering.
+    // Lowered from 460 for the automation event tool and wait_until's other-thread fields, about 700 bytes of schema;
+    // lowered again for the bot_inbox tool's schema and words.
+    expect(session.lists[0]!.level.tools).toBeGreaterThanOrEqual(430);
   });
 
   it("even with every own server and the fullest Chief, the CLI's largest-first drop never takes a protected tool", () => {

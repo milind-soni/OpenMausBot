@@ -706,6 +706,7 @@ describe("agents-proxy MCP surface", () => {
       "cancel_wait",
       "automation_event",
       "check_back",
+      "bot_inbox",
       "propose_profile",
       "propose_model",
       "propose_team_memory",
