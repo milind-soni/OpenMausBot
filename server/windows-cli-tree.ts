@@ -23,7 +23,12 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,ParentProcessI
   }
 }`;
 
-export function windowsChildren(output: string, root: number, owner: number): Identity[] | null {
+// .NET ticks (100 ns since 0001-01-01 UTC), the unit of the snapshot's creation times.
+const ticksAt = (ms: number) => BigInt(ms) * 10_000n + 621_355_968_000_000_000n;
+
+/** notAfter: when the capture began. Node still held the root's handle then, so its PID could not have been reused yet,
+ * and a root created later is a different process that took the PID. */
+export function windowsChildren(output: string, root: number, owner: number, notAfter?: bigint): Identity[] | null {
   const rows = new Map<number, Row>();
   for (const line of output.split(/\r?\n/)) {
     const match = /^(\d+) (\d+) (\d{18})$/.exec(line);
@@ -34,6 +39,7 @@ export function windowsChildren(output: string, root: number, owner: number): Id
   }
   const first = rows.get(root);
   if (!first || first.parent !== owner) return null;
+  if (notAfter !== undefined && BigInt(first.started) > notAfter) return null;
   const tree = [first];
   rows.delete(root);
   rows.delete(owner);
@@ -51,8 +57,9 @@ export async function captureWindowsChildren(child: ChildProcess): Promise<void>
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (!captures.has(child)) {
     const pid = child.pid;
+    const asked = ticksAt(Date.now());
     captures.set(child, run(snapshot, {}, 3000).then(output =>
-      output ? windowsChildren(output, pid, process.pid) : null,
+      output ? windowsChildren(output, pid, process.pid, asked) : null,
     ).catch(() => null));
   }
   await captures.get(child);
@@ -84,13 +91,17 @@ foreach ($entry in $env:OMB_CAPTURED_WORKERS.Split(' ')) {
 }
 Write-Output 'stopped'`;
 
-export async function stopCapturedWindowsChildren(child: ChildProcess, timeout: number): Promise<boolean> {
+function running(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** Without a snapshot there is nothing verified to stop, so the root's own stop result stands. */
+export async function stopCapturedWindowsChildren(child: ChildProcess, timeout = 10_000): Promise<boolean> {
   const capture = captures.get(child);
   if (!capture) return true;
-  const tree = await capture;
-  if (!tree) return false;
-  if (!tree.length) return true;
+  const tree = (await capture)?.filter(row => running(row.pid));
+  if (!tree?.length) return true;
   const ids = tree.map(row => row.pid + "=" + row.started).join(" ");
-  if (timeout <= 0 || ids.length > 24000) return false;
+  if (ids.length > 24000) return false;
   return run(stopCaptured, { OMB_CAPTURED_WORKERS: ids }, timeout).then(result => result === "stopped", () => false);
 }

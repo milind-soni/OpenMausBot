@@ -329,7 +329,8 @@ describe("killCliTree", () => {
 it.runIf(process.platform === "win32")("stops a captured worker after its parent exits without touching a sibling CLI", async () => {
   const unrelated = spawnCli(process.execPath, ["-e", IDLE], { stdio: ["pipe", "pipe", "pipe"] });
   const parent = spawnCli(process.execPath, ["-e", `
-    const worker = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 25000)"], { stdio: "ignore" });
+    // Node puts a non-detached child in a job that ends it with its parent; a native CLI's worker outlives its parent.
+    const worker = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 25000)"], { stdio: "ignore", detached: true });
     console.log(worker.pid);
     process.stdin.once("data", () => process.exit(0));
   `], { stdio: ["pipe", "pipe", "pipe"] });

@@ -619,10 +619,8 @@ export function killCliTree(child: ChildProcess, timeoutMs = 5_000): Promise<boo
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return Promise.resolve(false);
 
   captureCliTree(child);
-  const budget = Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000;
-  const deadline = Date.now() + budget;
-  const run = stopCliTree(child, pid, budget).then(stopped =>
-    stopped && process.platform === "win32" ? stopCapturedWindowsChildren(child, deadline - Date.now()) : stopped);
+  const run = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000).then(stopped =>
+    stopped && process.platform === "win32" ? stopCapturedWindowsChildren(child) : stopped);
   stopping.set(child, run);
   // Remember success, so a delayed caller cannot signal a reused PID/group.
   void run.then((stopped) => { if (!stopped) stopping.delete(child); else engineStopped(child); });

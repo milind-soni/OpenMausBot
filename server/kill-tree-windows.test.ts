@@ -21,7 +21,12 @@ function child(): ChildProcess {
 }
 
 // Models Windows events on every host; CI's real Windows fixtures exercise actual processes.
-beforeEach(() => vi.stubGlobal("process", { ...process, platform: "win32" }));
+// Captured worker 12346 counts as still running; every other PID is the host's own.
+const realProcess = process;
+beforeEach(() => vi.stubGlobal("process", {
+  ...realProcess, platform: "win32",
+  kill: (pid: number, signal?: NodeJS.Signals | number) => pid === 12346 || realProcess.kill(pid, signal),
+}));
 afterEach(() => { mocks.execFile.mockReset(); vi.unstubAllGlobals(); });
 
 describe("Windows killCliTree", () => {
@@ -132,4 +137,31 @@ it("keeps a snapshot taken while the parent was alive when it exits before the s
   mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
   await expect(killCliTree(proc)).resolves.toBe(true);
   expect(mocks.execFile.mock.calls[1]![2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+});
+
+it("keeps the root's stop result when the snapshot could not be taken", async () => {
+  const proc = child();
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error("timed out"), "", ""));
+  await captureWindowsChildren(proc);
+  Object.assign(proc, { exitCode: 0 });
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile).toHaveBeenCalledTimes(1);
+});
+
+it("skips the worker check when every captured worker is already gone", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    callback(null, "12345 " + process.pid + " " + stamp + "\n4194300 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  Object.assign(proc, { exitCode: 0 });
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a snapshot whose root was created after the capture began", () => {
+  const snapshot = "10 5 638000000000000002\n11 10 638000000000000003";
+  expect(windowsChildren(snapshot, 10, 5, 638000000000000002n)?.map(row => row.pid)).toEqual([11]);
+  expect(windowsChildren(snapshot, 10, 5, 638000000000000001n)).toBeNull();
 });
