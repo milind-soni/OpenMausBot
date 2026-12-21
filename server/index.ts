@@ -7074,6 +7074,7 @@ async function acceptDirectSend(
     busy: store.taskByThread(botId, threadId)?.busy === true,
     request: threadBusy(botId, threadId) ? directRequestOwners.get(threadId) : undefined,
     turn: liveTurnByThread.get(threadId),
+    dispatched: directTurnGenerationByThread.get(threadId),
   }), input.remoteSpeechAllowed);
   return sendSequencer.run(
     sendId ? `bot:${botId}:${threadId}:${sendId}` : undefined,

@@ -33,6 +33,13 @@ it.each(["request", "turn", "generation", "stop", "settled", "consent"])("drops 
   expect(() => target.check()).toThrow("speech");
 });
 
+it("drops idle speech when a whole turn ran during discovery", () => {
+  const state: { busy: boolean; dispatched?: string } = { busy: false, dispatched: "earlier" };
+  const target = captureSpeechTarget(() => state, () => true);
+  state.dispatched = "later";
+  expect(() => target.check()).toThrow("speech");
+});
+
 it("does not mistake a starting task for a steerable turn", () => {
   expect(() => captureSpeechTarget(() => ({ busy: true }), () => true).check()).toThrow("speech");
 });

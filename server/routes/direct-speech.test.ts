@@ -11,12 +11,13 @@ function fixture(cloudHome = false) {
   const people = [{ key: "key", name: "Pat", email: "pat@example.invalid" }];
   const enabled = vi.fn(() => true);
   const allowed = vi.fn(() => true);
+  const path: object[] = [];
   const acceptDirectSend = vi.fn(async (input: DirectSendInput) => {
     if (!(input.remotePointAllowed ?? input.remoteSpeechAllowed)?.()) throw new Error("not allowed");
     return { ok: true, threadId: input.threadId, steered: true, message: { id: "sent" } };
   });
   const route = createBotMessageRoutes({
-    cloudHome, ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
+    cloudHome, ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => path },
     DirectSendRefused: class extends Error {}, routines: () => null, pointEnabled: enabled, speechAllowed: allowed, speechReaders: () => people,
     cloudGuestSendRefusal: () => null, cloudThreadRefusal: () => "cannot edit", acceptDirectSend,
     messageSender: () => undefined, usageTriggerFor: () => ({ kind: "owner" }),
@@ -35,7 +36,7 @@ function fixture(cloudHome = false) {
     expect(data.people).toEqual([{ name: "Pat", email: "pat@example.invalid" }]);
     return { text: "hello", audience: data.audience, sendId: "line_123456789012" };
   }
-  return { post, ownsPointUpload, enabled, line, bot, people, allowed, acceptDirectSend };
+  return { post, ownsPointUpload, enabled, line, bot, people, allowed, acceptDirectSend, path };
 }
 
 it("delivers only confirmed speech and rechecks readers at admission", async () => {
@@ -56,6 +57,18 @@ it.each(["session", "call", "thread", "name", "permissions", "readers", "answer"
   const extra = change === "call" ? { callId: "call_123456789013" } : change === "thread" ? { threadId: "other" } : change === "answer" ? { answer: "yes" } : {};
   expect((await f.post({ ...line, ...extra }, change === "session" ? "other" : "session")).status).toBeGreaterThanOrEqual(400);
   expect(f.acceptDirectSend).not.toHaveBeenCalled();
+});
+
+it("waits on an open question but not on one the person has written past", async () => {
+  const f = fixture();
+  const question = { id: "question", role: "bot", kind: "options", at: 1, card: { title: "Which page?", options: ["a"], requestId: "r" } };
+  const password = { id: "password", role: "bot", kind: "secret", at: 2, secret: { label: "Key", requestKey: "k" } };
+  f.path.push(question);
+  expect((await f.post()).status).toBe(409);
+  f.path.push({ id: "said", role: "user", kind: "text", at: 3, text: "Do the report instead" });
+  expect((await f.post()).status).toBe(200);
+  f.path.splice(1, 0, password);
+  expect((await f.post()).status).toBe(409);
 });
 
 it("requires a paired session even for the audience", async () => {

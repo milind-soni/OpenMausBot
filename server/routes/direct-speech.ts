@@ -6,7 +6,7 @@ import { demonstrationPickSchema } from "../pointed-demonstration.ts";
 import { POINT_LIMITS } from "../../shared/app-frame/point.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
 import { speechCaller } from "./speech-caller.ts";
-import { personWait } from "../../shared/person-wait.ts";
+import { overtakenQuestions, personWait } from "../../shared/person-wait.ts";
 import type { Message } from "../store.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -15,12 +15,15 @@ import type { RouteContext } from "./table.ts";
 
 const WAITING_CARD_KINDS: ReadonlySet<string> = new Set(["question", "approval", "password", "sign-in"]);
 
-/** A question, approval, sign-in or credential request still open in this conversation. */
-export const waitsOnCard = (messages: readonly Message[]): boolean =>
+/** A question, approval, sign-in or credential request still open in this conversation, past any rows named in `skip`. */
+export const waitsOnCard = (messages: readonly Message[], skip?: ReadonlySet<string>): boolean =>
   messages.some((message) => {
     const wait = personWait(message);
-    return wait !== null && WAITING_CARD_KINDS.has(wait.kind);
+    return wait !== null && WAITING_CARD_KINDS.has(wait.kind) && !skip?.has(wait.messageId);
   });
+
+/** Speech waits on the same cards, except a question the person has since written past. */
+const speechWaitsOnCard = (path: readonly Message[]): boolean => waitsOnCard(path, overtakenQuestions(path, false));
 
 const id = z.string().regex(/^[\w-]{16,80}$/);
 const target = z.object({ threadId: z.string().regex(/^[\w-]+$/), callId: id }).strict();
@@ -37,7 +40,7 @@ function directAudience(auth: RouteContext["auth"], deps: BotMessageRouteDeps, b
   const task = deps.store.taskByThread(botId, threadId);
   if (!bot?.name.trim() || bot.id !== botId || !task || task.archivedAt || deps.store.groupByThread(threadId) ||
       !deps.speechAllowed?.(auth, botId, threadId) ||
-      deps.cloudGuestSendRefusal(auth, threadId) || waitsOnCard(deps.store.activePath(threadId))) return null;
+      deps.cloudGuestSendRefusal(auth, threadId) || speechWaitsOnCard(deps.store.activePath(threadId))) return null;
   const readers = deps.speechReaders?.(threadId);
   if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
   const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
