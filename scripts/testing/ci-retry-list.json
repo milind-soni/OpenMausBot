@@ -119,6 +119,13 @@
       "owner": "santhiprakash",
       "reason": "The fixture's 20 s wait for the spawned server's /api/health expired on a loaded runner; the child stays up, the wait is the only clock. Failed both attempts on windows shard 4/4 in run 50794307302 on head d9c45cfe2e and needed a retry in run 50774100877 on the same product code; the file's other boots were healthy.",
       "since": "2026-12-21"
+    },
+    {
+      "file": "server/group-local-vm.e2e.test.ts",
+      "test": "Group Local VM ownership on the real isolated server > recovers only previously provisioned Auto VMs after idle removal and server restart, within the instance cap",
+      "owner": "santhiprakash",
+      "reason": "The fixture's 15 s wait for the restarted server's /api/health expired on a loaded runner: the child stays up and had not bound its port yet (ECONNREFUSED 127.0.0.1:21862), and the wait is the only clock. Failed every attempt on windows shard 3/4 in run 50799436540 on head 7a949b73b3; the same product code was green on shard 3/4 in run 50794307302.",
+      "since": "2026-12-21"
     }
   ]
 }
