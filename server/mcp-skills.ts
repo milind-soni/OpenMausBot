@@ -187,6 +187,7 @@ export async function fetchMcpSkill(server: McpSkillServer, uri: string, signal:
     const kept = planned.take;
     if (!kept.some((file) => file.path === SKILL_MD)) return { error: "its SKILL.md is outside the skill-folder limits" };
     const keptPaths = new Set(kept.map((file) => file.path));
+    const skippedPaths = new Set(planned.skipped.map((file) => file.path));
     const contents = await Promise.all(kept.map((file) => readVerified(server, file, signal)));
     const text = contents[0]!.toString("utf8");
     if (!isDeepStrictEqual(frontmatterOf(text), entry.frontmatter)) {
@@ -199,7 +200,7 @@ export async function fetchMcpSkill(server: McpSkillServer, uri: string, signal:
         source: mcpSkillSource(server.name, uri),
         files: kept.map((file, index) => ({ path: file.path, content: index === 0 ? Buffer.from(skillText, "utf8") : contents[index]! })),
         ...(skillText === text ? {} : { note: "Its allowed-tools was left out: a skill from an MCP server does not choose which tools a bot may run." }),
-        skipped: [...planned.skipped, ...entry.files.filter((file) => !keptPaths.has(file.path)).map((file) => ({ path: file.path, reason: "unlisted" as const }))]
+        skipped: [...planned.skipped, ...entry.files.filter((file) => !keptPaths.has(file.path) && !skippedPaths.has(file.path)).map((file) => ({ path: file.path, reason: "unlisted" as const }))]
           .map((file) => ({ path: file.path })),
       }],
     };
