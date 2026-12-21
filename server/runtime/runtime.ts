@@ -4,6 +4,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
 import { composeEnvelope } from "./envelope.ts";
+import { delegatedStatus, refreshDelegatedChain } from "./delegated-work.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
@@ -275,7 +276,7 @@ export class Runtime {
     if (problem) return refuse(problem);
     this.store.transaction(() => {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
-      if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); }
+      if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); } if (parent) refreshDelegatedChain(this.store, parent.id, (row) => this.touch(row));
     });
     this.touch(node, ...root ? [root] : []);
     return { ok: true, assignment: node, duplicate: false };
@@ -744,16 +745,15 @@ export class Runtime {
   }
 
   status(id: string): StatusView | undefined {
-    const assignment = this.store.get(id);
-    if (!assignment) return undefined;
-    const children = this.store.children(id);
-    const about = new Set([id, ...children.map(c => c.id)]);
-    const lanes = new Map([assignment, ...children].map(a => [JSON.stringify(wakeOwner(a)), wakeOwner(a)]));
+    const view = delegatedStatus(this.store, id, this.store.children(id));
+    if (!view) return undefined;
+    const about = new Set([id, ...view.children.map(c => c.id)]);
+    const lanes = new Map([view.assignment, ...view.children].map(a => [JSON.stringify(wakeOwner(a)), wakeOwner(a)]));
     const inbox = new Map<string, InboxItem>();
     for (const lane of lanes.values()) {
       for (const item of this.store.inbox(lane)) if (about.has(item.assignmentId)) inbox.set(item.id, item);
     }
-    return { assignment, children, inbox: [...inbox.values()].sort((a, b) => a.createdAt - b.createdAt) };
+    return { assignment: view.assignment, children: view.children, inbox: [...inbox.values()].sort((a, b) => a.createdAt - b.createdAt) };
   }
 
   /** Non-terminal work this owner's nodes are waiting on. */
@@ -832,7 +832,7 @@ export class Runtime {
           if (status === "failed" && outcome !== "budget" && outcome !== "stopped" && detail !== STOPPED_WITH_REQUEST && root.budgets) root.budgets.failed = (root.budgets.failed ?? 0) + 1;
         }
         this.store.update(root);
-      }
+      } refreshDelegatedChain(this.store, n.id, (row) => this.touch(row));
     });
     this.turns.get(n.id)?.controller.abort();
     this.turns.delete(n.id);

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import type { Assignment } from "./runtime/types.ts";
+import { summarizeDelegated } from "./runtime/delegated-work.ts";
+import type { Assignment, DelegatedWorkSummary } from "./runtime/types.ts";
 
 export type JobScope = "job" | "turn";
 export type JobState = "running" | "needs-input" | "completed" | "failed" | "stalled" | "idle";
@@ -35,6 +36,7 @@ export interface JobNode {
   finishedAt?: number;
   executions: number;
   result?: string;
+  delegatedWork?: DelegatedWorkSummary;
 }
 
 export interface JobView {
@@ -53,6 +55,8 @@ export interface JobView {
   hidden: number;
   counts: Record<"queued" | "running" | "waiting" | "needsInput" | "completed" | "failed" | "cancelled", number>;
   needsInput: Array<{ id: string; botId: string; botName: string; threadId: string; question: string }>;
+  /** The latest root's required delegated work, when it handed out any. */
+  delegatedWork?: DelegatedWorkSummary;
 }
 
 export interface JobInput {
@@ -86,6 +90,30 @@ export function jobView(input: JobInput): JobView {
   const shows = (row: Assignment) => input.visible(row.assignee.destination.threadId);
   const label = (row: Assignment) => shows(row) ? nameOf(row.assignee.botId) : "a teammate";
   const byId = new Map(input.rows.map((row) => [row.id, row]));
+  const childrenByParent = new Map<string, Assignment[]>();
+  for (const row of input.rows) {
+    if (!row.parentId) continue;
+    const list = childrenByParent.get(row.parentId) ?? [];
+    list.push(row);
+    childrenByParent.set(row.parentId, list);
+  }
+  const summaries = new Map<string, DelegatedWorkSummary | undefined>();
+  const summaryOf = (row: Assignment): DelegatedWorkSummary | undefined => {
+    if (summaries.has(row.id)) return summaries.get(row.id);
+    if (row.delegatedWork) { summaries.set(row.id, row.delegatedWork); return row.delegatedWork; }
+    const children = (childrenByParent.get(row.id) ?? []).map((child) => {
+      const delegatedWork = summaryOf(child);
+      return delegatedWork ? { ...child, delegatedWork } : child;
+    });
+    const summary = summarizeDelegated(children);
+    summaries.set(row.id, summary);
+    return summary;
+  };
+  const visibleSummary = (summary: DelegatedWorkSummary | undefined): DelegatedWorkSummary | undefined => {
+    if (!summary) return undefined;
+    const failedIds = summary.failedIds.filter((id) => { const row = byId.get(id); return row !== undefined && shows(row); });
+    return { ...summary, failedIds };
+  };
   const starts = new Set(input.scopes);
   const awaited = new Map<string, boolean>();
   const counts = (row: Assignment): boolean => {
@@ -151,12 +179,17 @@ export function jobView(input: JobInput): JobView {
   }
   const version = createHash("sha256").update(JSON.stringify([
     state, conversation.busy, conversation.activity ?? "", conversation.queued, asking.map((row) => row.id),
-    input.rows.map((row) => [row.id, row.status, row.outcome ?? "", row.executions, row.question ?? ""]),
+    input.rows.map((row) => {
+      const delegatedWork = summaryOf(row);
+      return [row.id, row.status, row.outcome ?? "", row.executions, row.question ?? "",
+        delegatedWork?.outcome ?? "", delegatedWork?.failedIds.join(",") ?? ""];
+    }),
   ])).digest("base64url").slice(0, 16);
   const node = (row: Assignment): JobNode => {
     const { destination } = row.assignee;
     const title = input.titleOf(row);
     const result = ended(row) || row.status === "waiting" || row.status === "needs_input" ? row.result : "";
+    const delegatedWork = visibleSummary(summaryOf(row));
     return {
       id: row.id, rootId: row.rootId, ...(row.parentId ? { parentId: row.parentId } : {}), depth: row.depth,
       botId: row.assignee.botId, botName: nameOf(row.assignee.botId), threadId: destination.threadId,
@@ -167,8 +200,10 @@ export function jobView(input: JobInput): JobView {
       createdAt: row.createdAt, ...(row.startedAt !== undefined ? { startedAt: row.startedAt } : {}),
       ...(row.finishedAt !== undefined ? { finishedAt: row.finishedAt } : {}), executions: row.executions,
       ...(result ? { result: input.full || result.length <= RESULT_CLIP ? result : `${result.slice(0, RESULT_CLIP)}…` } : {}),
+      ...(delegatedWork ? { delegatedWork } : {}),
     };
   };
+  const leadSummary = lead ? summaryOf(lead) : undefined;
   return {
     threadId: input.threadId, scope: input.scope, since: input.since, now: input.now, state, reason, version, conversation,
     roots: [...input.scopes], nodes: ordered.map(node), hidden: input.rows.length - shown.length, counts: tally,
@@ -176,5 +211,6 @@ export function jobView(input: JobInput): JobView {
       id: row.id, botId: row.assignee.botId, botName: nameOf(row.assignee.botId), threadId: row.assignee.destination.threadId,
       question: row.question ?? "An approval is waiting in its conversation",
     })),
+    ...(leadSummary ? { delegatedWork: visibleSummary(leadSummary) } : {}),
   };
 }

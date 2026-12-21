@@ -93,6 +93,18 @@ export type LevelSource = "own" | "chief" | "engine_cap";
 /** A turn refused by its AI's usage limit: when the limit resets, when the engine said, and the engine instance it was on. */
 export interface UsageLimitStop { resetsAt?: number; engine?: string }
 
+/** The outcome of the required work this assignment handed out, kept apart from its own turn's status and outcome. */
+export interface DelegatedWorkSummary {
+  outcome: "pending" | "satisfied" | "failed";
+  /** Logical requests, with rework attempts of the same request counted once. */
+  required: number;
+  satisfied: number;
+  failed: number;
+  pending: number;
+  /** The latest failed attempt of each currently failed logical request. */
+  failedIds: string[];
+}
+
 export interface Assignment {
   id: string;
   rootId: string;
@@ -183,6 +195,8 @@ export interface Assignment {
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  /** Required work handed out under this assignment; independent of this assignment's own status and outcome. */
+  delegatedWork?: DelegatedWorkSummary;
   version: 1;
 }
 

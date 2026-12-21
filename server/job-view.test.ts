@@ -137,4 +137,17 @@ describe("the job of a conversation", () => {
     const failed = view([root({ status: "completed" }), child("a1", "priya", { status: "failed" })], hidden);
     expect(failed.reason).toBe("Room Lead finished; 1 teammate task did not complete (a teammate)");
   });
+
+  it("exposes required delegated-work outcome separately from the lead's completed turn", () => {
+    const rows = [root({ status: "completed", outcome: "done", result: "The report did not arrive." }),
+      child("a1", "priya", { status: "failed", outcome: "provider_error" })];
+    const job = view(rows);
+    expect(job).toMatchObject({
+      state: "completed",
+      delegatedWork: { outcome: "failed", required: 1, satisfied: 0, failed: 1, pending: 0, failedIds: ["a1"] },
+    });
+    expect(job.nodes[0]!.delegatedWork).toEqual(job.delegatedWork);
+    const hidden = view(rows, { visible: (threadId) => threadId !== "priya-work" });
+    expect(hidden.delegatedWork).toEqual({ outcome: "failed", required: 1, satisfied: 0, failed: 1, pending: 0, failedIds: [] });
+  });
 });

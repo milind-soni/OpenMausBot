@@ -1,7 +1,7 @@
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
-import type { Answerer, Assignment, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, StatusView, TurnEvidence, UsageLimitStop } from "./runtime/types.ts";
+import type { Answerer, Assignment, DelegatedWorkSummary, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, StatusView, TurnEvidence, UsageLimitStop } from "./runtime/types.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { PassedFile } from "./host/handoff-files.ts";
 import type { NewThreadLevel } from "./task-record.ts";
@@ -80,6 +80,8 @@ export interface HandoffView {
   cards?: string[];
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
+  /** Required work handed out under this assignment; independent of this assignment's own status and outcome. */
+  delegatedWork?: DelegatedWorkSummary;
 }
 
 export interface BeginTurnRequest {

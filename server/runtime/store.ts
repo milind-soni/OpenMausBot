@@ -85,6 +85,14 @@ const assignmentSchema = z.object({
   approved: z.boolean().optional(),
   batchKey: z.string().optional(),
   fanOut: z.string().optional(),
+  delegatedWork: z.object({
+    outcome: z.enum(["pending", "satisfied", "failed"]),
+    required: z.number().int().nonnegative(),
+    satisfied: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    pending: z.number().int().nonnegative(),
+    failedIds: z.array(z.string().min(1)),
+  }).optional(),
   version: z.literal(1),
 });
 

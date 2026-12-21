@@ -147,7 +147,8 @@ describe("a bot's external runtime", () => {
       expect(handed.body.rootId).not.toBe(delegated.body.rootId);
       const polled = await asRuntime("GET", `/api/internal/assignment-status?id=${handed.body.rootId}&wait_ms=30000`);
       expect(polled.status, JSON.stringify(polled.body)).toBe(200);
-      expect(polled.body.assignment).toMatchObject({ id: handed.body.rootId, status: "completed", reply: "poll" });
+      expect(polled.body.assignment).toMatchObject({ id: handed.body.rootId, status: "completed", reply: "poll",
+        delegatedWork: { outcome: "satisfied", required: 1, satisfied: 1, failed: 0, pending: 0, failedIds: [] } });
       expect(polled.body.children).toHaveLength(1);
       expect(polled.body.children[0]).toMatchObject({ id: handed.body.receipts[0].requestId, botId: peer.id, status: "completed", outcome: "done" });
       expect((await asRuntime("GET", "/api/internal/assignment-status")).body.outstanding).toEqual([]);

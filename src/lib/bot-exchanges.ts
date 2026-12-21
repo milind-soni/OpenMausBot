@@ -21,6 +21,7 @@ export interface JobRead {
   version: string;
   nodes: JobNodeRead[];
   needsInput: Array<{ id: string }>;
+  delegatedWork?: { outcome: "pending" | "satisfied" | "failed"; required: number; satisfied: number; failed: number; pending: number; failedIds: string[] };
 }
 
 export type ExchangeState = "asking" | "working" | "needs-you" | "answered" | "stopped" | "expired" | "failed";

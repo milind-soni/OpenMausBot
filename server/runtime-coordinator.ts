@@ -121,6 +121,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.cards !== undefined) node.cards = a.cards;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (a.delegatedWork !== undefined) node.delegatedWork = a.delegatedWork;
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
   if (a.batchKey !== undefined) node.requestBatchKey = a.batchKey;
@@ -239,8 +240,7 @@ export class RuntimeCoordinator implements Coordinator {
   all(): HandoffView[] {
     this.ready();
     const rows = this.store.all();
-    const byId = new Map(rows.map(row => [row.id, row]));
-    return rows.map(row => view(row, row.parentId ? byId.get(row.parentId) : undefined));
+    return rows.map((row) => this.project(row));
   }
 
   newestRoot(threadId: string, ids: Iterable<string>): HandoffView | undefined {
@@ -288,7 +288,7 @@ export class RuntimeCoordinator implements Coordinator {
   children(id: string): HandoffView[] {
     this.ready();
     const parent = this.store.get(id);
-    return this.store.children(id).map(child => view(child, parent));
+    return this.store.children(id).map(child => this.project(child, parent));
   }
 
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
@@ -315,7 +315,7 @@ export class RuntimeCoordinator implements Coordinator {
     const siblings = this.store.children(parent.id);
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
-    if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
+    if (existing && !(rework && isTerminal(existing))) return { node: this.project(existing, parent), duplicate: true };
     const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
     if (limited) throw new Error(limited);
     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
@@ -343,7 +343,7 @@ export class RuntimeCoordinator implements Coordinator {
       if (result.outcome === "budget") throw new Error(TOTAL_BUDGET.test(result.reason) ? totalRefusal(this.runtime.limits.totalExecutions) : budgetRefusal(this.runtime.limits.requests));
       throw new Error(RUNTIME_DEPTH.test(result.reason) ? DEPTH : result.reason);
     }
-    return { node: view(result.assignment, parent), duplicate: result.duplicate };
+    return { node: this.project(result.assignment, parent), duplicate: result.duplicate };
   }
 
   status(id: string): StatusView | undefined {
@@ -865,8 +865,9 @@ export class RuntimeCoordinator implements Coordinator {
     return withheldAs(child, this.host.validate(view(child, parent), parentView));
   }
 
-  private project(a: Assignment): HandoffView {
-    return view(a, a.parentId ? this.store.get(a.parentId) : undefined);
+  private project(a: Assignment, parent?: Assignment): HandoffView {
+    const parentRow = parent ?? (a.parentId ? this.store.get(a.parentId) : undefined);
+    return view(a, parentRow);
   }
 }
 

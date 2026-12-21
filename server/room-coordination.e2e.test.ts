@@ -230,6 +230,46 @@ it("returns a provider failure to the sender and resumes it to handle the failur
   expect(source.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
 }), 45_000);
 
+it("exposes a failed required hand-off separately from the lead's successful room reply", () => withRooms(async f => {
+  f.plan[f.target.id].fail = true;
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const nodes = f.nodes();
+  const root = nodes.find((n: any) => !n.parentId);
+  const child = nodes.find((n: any) => n.parentId);
+  expect(child.status).toBe("failed");
+  expect(root).toMatchObject({
+    status: "completed", outcome: "done",
+    delegatedWork: { outcome: "failed", required: 1, satisfied: 0, failed: 1, pending: 0, failedIds: [child.id] },
+  });
+  expect(nodes.filter((n: any) => n.parentId)).toHaveLength(1);
+  expect(f.provider().filter((turn: any) => turn.botId === f.sender.id || turn.botId === f.target.id).map((turn: any) => turn.botId))
+    .toEqual([f.sender.id, f.target.id, f.sender.id]);
+}), 45_000);
+
+it("clears the current delegated-work failure after a successful rework", () => withRooms(async f => {
+  const brief = "Please build CSV from the corrected source";
+  f.plan[f.sender.id] = {
+    turns: [
+      { steps: [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.id], message: brief } }], reply: "Assigned" },
+      { steps: [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.id], message: brief, rework: true } }], reply: "Sent the rework" },
+      { reply: "Reworked and reviewed" },
+    ],
+  };
+  f.plan[f.target.id] = {
+    turns: [{ failWith: "Scripted first failure" }, { reply: "Built CSV on rework" }],
+  };
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const nodes = f.nodes();
+  const root = nodes.find((n: any) => !n.parentId);
+  const children = nodes.filter((n: any) => n.parentId);
+  expect(children.map((n: any) => n.status).sort()).toEqual(["completed", "failed"]);
+  expect(root).toMatchObject({
+    status: "completed", outcome: "done",
+    delegatedWork: { outcome: "satisfied", required: 1, satisfied: 1, failed: 0, pending: 0, failedIds: [] },
+  });
+  expect(children.some((n: any) => n.status === "failed")).toBe(true);
+}), 45_000);
+
 it("receipts a retried duplicate of a failed hand-off as failed, not queued behind a resume that never comes", () => withRooms(async f => {
   f.plan[f.target.id].fail = true;
   f.plan[f.sender.id].resumeSteps = [{ arguments: f.plan[f.sender.id].steps[0].arguments, expectError: true }];
