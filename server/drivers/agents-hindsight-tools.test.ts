@@ -18,7 +18,7 @@ describe("hindsight_recall, hindsight_reflect and hindsight_retain", () => {
   it("are mounted only when the turn says Hindsight is on", () => {
     const names = (env: Record<string, string>) => availableTools(catalogProfileFromEnv(env as NodeJS.ProcessEnv)).map((tool) => tool.name);
     expect(names({ OMB_HINDSIGHT: "1" })).toEqual(expect.arrayContaining([...HINDSIGHT_TOOL_NAMES]));
-    for (const env of [{}, { OMB_HINDSIGHT: "0" }]) for (const tool of HINDSIGHT_TOOL_NAMES) expect(names(env)).not.toContain(tool);
+    for (const env of [{}, { OMB_HINDSIGHT: "0" }] as Array<Record<string, string>>) for (const tool of HINDSIGHT_TOOL_NAMES) expect(names(env)).not.toContain(tool);
   });
 
   it.each([
