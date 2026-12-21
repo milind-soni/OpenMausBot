@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./turn-pre-dispatch.ts";
+import { appServersInScope, markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./turn-pre-dispatch.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -132,5 +132,21 @@ describe("pre-dispatch mounts", () => {
     checkpoint.resolve("before");
     await expect(preparing).rejects.toThrow("browser failed");
     expect(releaseCheckpoint).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("connected-app servers under the turn's tool selection", () => {
+  const mounted = { composio: { command: "bridge" }, composioOwn: { command: "own" } };
+
+  it("counts a mounted server the selection leaves alone", () => {
+    expect(appServersInScope(undefined, mounted)).toBe(true);
+    expect(appServersInScope({ allow: ["mcp:composio:GMAIL_SEND_EMAIL"] }, { composio: mounted.composio })).toBe(true);
+    expect(appServersInScope({ deny: ["mcp:composio:*"] }, { composioOwn: mounted.composioOwn })).toBe(true);
+  });
+
+  it("counts nothing when the selection refuses every mounted server, or none was mounted", () => {
+    expect(appServersInScope({ deny: ["mcp:composio:*", "mcp:own_apps:*"] }, mounted)).toBe(false);
+    expect(appServersInScope({ allow: ["mcp:agents:*"] }, mounted)).toBe(false);
+    expect(appServersInScope(undefined, {})).toBe(false);
   });
 });

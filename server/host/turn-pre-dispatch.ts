@@ -1,3 +1,13 @@
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+import { canUseMcpServer, type ToolScope } from "../../shared/tool-scope.ts";
+
+/** Whether a mounted connected-app server still reaches the engine under this turn's tool selection: the engine drops
+ * a server the selection refuses, so an unfiltered app tool list is only the person's problem while one is left. */
+export function appServersInScope(scope: ToolScope | undefined, mounted: { composio?: unknown; composioOwn?: unknown }): boolean {
+  return (mounted.composio !== undefined && canUseMcpServer(scope, "composio"))
+    || (mounted.composioOwn !== undefined && canUseMcpServer(scope, OWN_APPS_SERVER));
+}
+
 /** A turn that shares its folder with another running turn cannot tell their files apart, so neither is kept. */
 export function markSharedCheckpoints<Entry extends { cwd: string; shared: boolean }>(entries: Iterable<Entry>, cwd: string): number {
   const sharing = [...entries].filter((other) => other.cwd === cwd);
