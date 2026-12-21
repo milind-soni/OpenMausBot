@@ -10779,7 +10779,7 @@ function drainQueuedChannelSendsNow(watchThreadId?: string): ChannelQueueDrainRe
         for (const item of items) {
           if (item.widgetBotId) reopenCancelledPress(store, threadId, item.id); // never reached its bot, so its card takes a new answer
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
-            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
+            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender, ...(item.widgetPress ? { widgetPress: item.widgetPress } : {}) });
           }
         }
         store.appendMessage(threadId, {

@@ -35,6 +35,9 @@ it("in a room thread on Auto, the bot the person last named alone keeps the thre
   expect(lastAddressedBot([user("@project1 plan"), user("@project2 take the map")], members, named)?.id).toBe("project2");
   expect(lastAddressedBot([user("@project1 plan"), user("@project1 @project2 both look")], members, named)).toBeUndefined();
   expect(lastAddressedBot([user("plan the release"), bot("…")], members, named)).toBeUndefined();
+  // A widget answer's form value is not a typed mention.
+  const answer = { ...user("@project2"), widgetPress: { label: "Send", action: { type: "submit" } } };
+  expect(lastAddressedBot([user("@project1 plan"), answer, user("and the map?")], members, named)?.id).toBe("project1");
   // A bot no one can route to now is not picked.
   expect(lastAddressedBot([user("@project1 plan")], [{ id: "project2" }], named)).toBeUndefined();
 });
