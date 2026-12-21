@@ -7,6 +7,8 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from "n
 import type { AddressInfo } from "node:net";
 
 export interface FakeHttpMcpOptions {
+  /** serve MCP 2026-07-28 over Streamable HTTP: server/discover, per-request metadata and headers */
+  modern?: boolean;
   /** how tools/list answers: a JSON body, or an event stream carrying it */
   answer?: "json" | "event-stream";
   /** serve the older SSE transport instead of streamable HTTP */
@@ -133,6 +135,8 @@ export interface FakeHttpMcp {
   seenHeaders: IncomingMessage["headers"][];
   /** every request's path and query, as it arrived */
   seenPaths: string[];
+  /** every parsed JSON-RPC request or notification the client sent */
+  requests: Array<Record<string, unknown>>;
   calls: unknown[];
   /** the params of every tools/call the guard refused, so a test can tell a refused check from a tool that ran */
   refusedCalls: unknown[];
@@ -160,10 +164,93 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function decodeHeaderValue(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === undefined) return undefined;
+  if (raw.startsWith("=?base64?") && raw.endsWith("?=")) {
+    return Buffer.from(raw.slice("=?base64?".length, -2), "base64").toString("utf8");
+  }
+  return raw;
+}
+
+interface FakeHeaderField {
+  path: string[];
+  header: string;
+  kind: "string" | "integer" | "boolean";
+}
+
+function fakeHeaderFields(schema: unknown, path: string[] = []): FakeHeaderField[] {
+  if (!isRecord(schema) || !isRecord(schema.properties)) return [];
+  const fields: FakeHeaderField[] = [];
+  for (const [name, child] of Object.entries(schema.properties)) {
+    if (!isRecord(child)) continue;
+    const next = [...path, name];
+    const header = child["x-mcp-header"];
+    const kind = child.type;
+    if (typeof header === "string" && (kind === "string" || kind === "integer" || kind === "boolean")) {
+      fields.push({ path: next, header: `mcp-param-${header.toLowerCase()}`, kind });
+    }
+    fields.push(...fakeHeaderFields(child, next));
+  }
+  return fields;
+}
+
+function modernHeaderProblem(
+  req: IncomingMessage,
+  frame: { id?: unknown; method?: unknown; params?: unknown },
+  tools: FakeHttpMcpTool[] | undefined,
+): { status: number; code: number; message: string } | undefined {
+  const params = isRecord(frame.params) ? frame.params : undefined;
+  const meta = params && isRecord(params._meta) ? params._meta : undefined;
+  if (!meta || typeof meta["io.modelcontextprotocol/protocolVersion"] !== "string"
+    || !isRecord(meta["io.modelcontextprotocol/clientCapabilities"])) {
+    return { status: 400, code: -32602, message: "Invalid params: missing required request metadata" };
+  }
+  if (req.headers["mcp-protocol-version"] !== meta["io.modelcontextprotocol/protocolVersion"]
+    || req.headers["mcp-method"] !== frame.method) {
+    return { status: 400, code: -32020, message: "Header mismatch" };
+  }
+  if (frame.method === "resources/read" || frame.method === "tools/call" || frame.method === "prompts/get") {
+    const source = frame.method === "resources/read" ? params?.uri : params?.name;
+    if (typeof source === "string" && decodeHeaderValue(req.headers["mcp-name"]) !== source) {
+      return { status: 400, code: -32020, message: "Header mismatch: Mcp-Name" };
+    }
+  }
+  if (frame.method === "tools/call" && typeof params?.name === "string") {
+    const definition = tools?.find((tool) => tool.name === params.name);
+    const args = isRecord(params.arguments) ? params.arguments : {};
+    for (const field of fakeHeaderFields(definition?.inputSchema)) {
+      let value: unknown = args;
+      for (const segment of field.path) {
+        if (!isRecord(value) || !Object.hasOwn(value, segment)) {
+          value = undefined;
+          break;
+        }
+        value = value[segment];
+      }
+      const actual = decodeHeaderValue(req.headers[field.header]);
+      if (value === undefined || value === null) {
+        if (actual !== undefined) return { status: 400, code: -32020, message: `Header mismatch: ${field.header}` };
+        continue;
+      }
+      const expected = field.kind === "string" ? value
+        : field.kind === "boolean" ? (typeof value === "boolean" ? (value ? "true" : "false") : undefined)
+        : (typeof value === "number" && Number.isSafeInteger(value) ? String(value) : undefined);
+      if (expected === undefined || actual !== expected) return { status: 400, code: -32020, message: `Header mismatch: ${field.header}` };
+    }
+  }
+  return undefined;
+}
+
 export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promise<FakeHttpMcp> {
   const transport = options.transport ?? "http";
   const seenHeaders: FakeHttpMcp["seenHeaders"] = [];
   const seenPaths: string[] = [];
+  const requests: FakeHttpMcp["requests"] = [];
   const streams = new Set<ServerResponse>();
   const calls: unknown[] = [];
   const refusedCalls: unknown[] = [];
@@ -180,6 +267,21 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
     return { waiting, frame: `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: options.askId ?? "server-ask-1", method: options.askOnCall, params: {} })}\n\n` };
   };
   const answerFor = (frame: { id?: unknown; method?: unknown; params?: unknown }) => {
+    if (frame.method === "server/discover" && options.modern) {
+      return {
+        jsonrpc: "2.0",
+        id: frame.id,
+        result: {
+          resultType: "complete",
+          supportedVersions: ["2026-07-28"],
+          capabilities: { tools: {}, ...(options.resources ? { resources: {} } : {}) },
+          _meta: { "io.modelcontextprotocol/serverInfo": { name: "fake-http-mcp", version: "1", ...(options.serverTitle ? { title: options.serverTitle } : {}) } },
+          ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+          ttlMs: 0,
+          cacheScope: "private",
+        },
+      };
+    }
     if (frame.method === "initialize") {
       return {
         jsonrpc: "2.0",
@@ -272,7 +374,7 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
         return;
       }
       if (req.method !== "POST") {
-        res.writeHead(req.method === "DELETE" ? 405 : 404).end();
+        res.writeHead(req.method === "DELETE" || (options.modern && req.method === "GET") ? 405 : 404).end();
         return;
       }
       const frame = JSON.parse((body ?? await readBody(req)) || "{}") as { id?: unknown; method?: unknown; params?: unknown };
@@ -281,6 +383,25 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
         replied?.();
         res.writeHead(202).end();
         return;
+      }
+      if (typeof frame.method === "string") requests.push(frame as Record<string, unknown>);
+      if (options.modern && frame.method === "initialize") {
+        const requested = isRecord(frame.params) ? frame.params.protocolVersion : undefined;
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: frame.id ?? null,
+          error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28"], ...(requested === undefined ? {} : { requested }) } },
+        }));
+        return;
+      }
+      if (options.modern && frame.id !== undefined && typeof frame.method === "string") {
+        const problem = modernHeaderProblem(req, frame, tools);
+        if (problem) {
+          res.writeHead(problem.status, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, error: { code: problem.code, message: problem.message },
+          }));
+          return;
+        }
       }
       if (frame.method === "initialize") {
         initializes.push(frame.params);
@@ -315,9 +436,18 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
       if (!answer && options.strictInitialize && typeof frame.method === "string" && frame.id !== undefined) {
         answer = { jsonrpc: "2.0", id: frame.id, error: { code: -32601, message: `Method not found: ${frame.method}` } };
       }
+      if (!answer && options.modern && typeof frame.method === "string" && frame.id !== undefined) {
+        res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id, error: { code: -32601, message: `Method not found: ${frame.method}` },
+        }));
+        return;
+      }
       if (!answer) {
         res.writeHead(202).end();
         return;
+      }
+      if (options.modern && isRecord((answer as { result?: unknown }).result)) {
+        answer = { ...answer, result: { resultType: "complete", ...(answer as { result: Record<string, unknown> }).result } };
       }
       if (transport === "sse") {
         res.writeHead(202).end();
@@ -329,7 +459,7 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
         for (const stream of streams) stream.write(`event: message\ndata: ${JSON.stringify(answer)}\n\n`);
         return;
       }
-      const session = { "mcp-session-id": "fake-session" };
+      const session = options.modern ? {} : { "mcp-session-id": "fake-session" };
       if (options.askOnCall && frame.method === "tools/call") {
         const { waiting, frame: request } = ask();
         res.writeHead(200, { ...session, "content-type": "text/event-stream" });
@@ -361,6 +491,7 @@ export async function startFakeHttpMcp(options: FakeHttpMcpOptions = {}): Promis
     url: `${origin}/${transport === "sse" ? "sse" : "mcp"}`,
     seenHeaders,
     seenPaths,
+    requests,
     calls,
     refusedCalls,
     get delayedToolsLists() { return delayedToolsLists; },

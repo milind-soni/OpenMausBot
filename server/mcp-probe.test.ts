@@ -183,6 +183,18 @@ describe("remote MCP probe", () => {
     }
   });
 
+  it("connects to a modern-only 2026-07-28 server", async () => {
+    const fake = await startFakeHttpMcp({ modern: true, tools });
+    try {
+      await expect(probeMcpServer({ type: "http", url: fake.url, headers: {}, enabled: false }, 2_000))
+        .resolves.toEqual({ ok: true, tools });
+      expect(fake.initializes).toEqual([]);
+      expect(fake.requests.slice(0, 2).map((request) => request.method)).toEqual(["server/discover", "tools/list"]);
+    } finally {
+      await fake.close();
+    }
+  });
+
   it("reads a tools list the server streams back as events", async () => {
     const fake = await startFakeHttpMcp({ answer: "event-stream" });
     try {
