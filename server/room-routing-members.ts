@@ -40,3 +40,10 @@ export function lastAddressedBot<Member extends { id: string }>(
   }
   return undefined;
 }
+
+export function roomWidgetAuthor<Member extends { id: string }>(members: readonly Member[], widgetBotId?: string, authorId?: string): Member | undefined {
+  if (!widgetBotId) return undefined;
+  const author = members.find(member => member.id === widgetBotId);
+  if (!author || author.id !== authorId) throw Object.assign(new Error("the card author is unavailable"), { status: 409 });
+  return author;
+}

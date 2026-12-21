@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { autoRoomDefault, lastAddressedBot, roomTurnMembers } from "./room-routing-members.ts";
+import { autoRoomDefault, lastAddressedBot, roomTurnMembers, roomWidgetAuthor } from "./room-routing-members.ts";
 
 const ids = (members: ReadonlyArray<{ id: string }>) => members.map((member) => member.id);
 
@@ -37,4 +37,12 @@ it("in a room thread on Auto, the bot the person last named alone keeps the thre
   expect(lastAddressedBot([user("plan the release"), bot("…")], members, named)).toBeUndefined();
   // A bot no one can route to now is not picked.
   expect(lastAddressedBot([user("@project1 plan")], [{ id: "project2" }], named)).toBeUndefined();
+});
+
+it("never falls back to another member when a queued widget loses its author", () => {
+  const members = [{ id: "other" }, { id: "author" }];
+  expect(roomWidgetAuthor(members, "author", "author")).toBe(members[1]);
+  expect(roomWidgetAuthor(members, undefined, "author")).toBeUndefined();
+  expect(() => roomWidgetAuthor(members, "author", "other")).toThrow();
+  expect(() => roomWidgetAuthor([], "author", "author")).toThrow();
 });

@@ -37,7 +37,7 @@ export function RichMessageRow({ botId, botName, threadId, groupId, message, roo
           ? <GoalRunRow botId={botId} threadId={threadId} message={message} />
           : message.kind === "app"
             ? <LazyAppMessage botId={botId} botName={botName} threadId={threadId} groupId={groupId} message={message} room={room} />
-            : <LazyWidgetMessage botId={botId} threadId={threadId} groupId={room ? groupId : undefined} message={message} viewOnly={room && (!groupId || !threadId || !message.from || message.serverCard)} />}
+            : <LazyWidgetMessage botId={botId} threadId={threadId} groupId={room ? groupId : undefined} message={message} viewOnly={room && (!groupId || !threadId || !message.from || ("serverCard" in message && message.serverCard === true))} />}
     </MessageBoundary>
   );
 }
