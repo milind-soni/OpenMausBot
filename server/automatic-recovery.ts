@@ -1,6 +1,8 @@
 import type { ProviderAdapter } from "./contracts.ts";
-import { recoveryCapabilityProblem, supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
+import { recoveryCapabilityProblem, supportsWorkspaceFiles, type RecoveryUse } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
+
+export { recoveryUseForBot } from "../shared/recovery-compatibility.ts";
 
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
 type Backup = ModelSelection;
@@ -31,8 +33,8 @@ export function withOfferedReasoning(backup: Backup, engine: (Parameters<typeof 
 /** An automatic switch must not strand the task without its tools or move its filesystem to another machine. A USB
  * phone is not one of those tools: only Codex and Pi drive one, Claude offers it on every desktop, and no Cloud has a
  * USB port, so counting it left a limited Claude bot with no backup but those two. */
-export function recoveryCapabilityError(from: Engine, to: Engine): string | undefined {
-  const problem = recoveryCapabilityProblem(from, to);
+export function recoveryCapabilityError(from: Engine, to: Engine, use?: RecoveryUse): string | undefined {
+  const problem = recoveryCapabilityProblem(from, to, use);
   if (problem === "workspace") {
     return supportsWorkspaceFiles(to.driverKind)
       ? "This AI can't keep a project folder (chat-only model), so a backup that works in files can't take over."

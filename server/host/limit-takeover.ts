@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
+import type { RecoveryUse } from "../../shared/recovery-compatibility.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError, withOfferedReasoning } from "../automatic-recovery.ts";
 import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
@@ -73,6 +74,8 @@ export interface LimitTakeoverDeps {
   /** The backups a signed-out AI's turns go to, as for a turn its AI never started: the bot's own list, or the
    * installation's one backup while Automatic recovery is on. `chosen` when not given. */
   signedOutChosen?(botId: string): ModelSelection[];
+  /** The bot's effective requirements (This computer, tool switches, selection and approval) for capability checks. */
+  recoveryUse?(botId: string, approval?: ApprovalMode): RecoveryUse | undefined;
   engineName(instanceId: string): string;
   tell(bot: Bot, text: string): void;
   /** A conversation moved off a limited or signed-out AI: it goes back once that ends. */
@@ -238,7 +241,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     : engine.snapshot.state !== "available" ? engine.snapshot.reason ?? "unavailable"
     : deps.context.refusal?.(engine) ?? (statusSignedOut(engine) ? "signed out" : "not ready");
 
-  const skipped = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope, approval?: ApprovalMode): Omit<SkippedBackup, "selection"> | null => {
+  const skipped = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope, approval?: ApprovalMode, use?: RecoveryUse): Omit<SkippedBackup, "selection"> | null => {
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!engine) return { why: "not-configured" };
     if (!readyToRun(engine, deps.context)) return { why: "not-ready", detail: notReady(engine) };
@@ -251,7 +254,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       // The same rule as switching by hand: a level the other AI has no such mode for needs the person first.
       if (approval && modelSwitchNeedsAsk(approval, current.driverKind, engine.driverKind)) return { why: "needs-approval" };
     }
-    const missing = recoveryCapabilityError(current, engine);
+    const missing = recoveryCapabilityError(current, engine, use);
     if (missing) return { why: "missing-capability", detail: missing };
     return engine.models.default === selection.model || engine.models.options.some((model) => model.id === selection.model) ? null : { why: "unknown-model" };
   };
@@ -262,10 +265,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
    * none, and no other AI is picked for it: with none usable the bot waits for the reset or a sign-in. `approval`: the thread's
    * level, when known. `chosen`: the backups to weigh instead of the bot's and the installation's. `skipped`: each backup
    * left out, and why. */
-  function weighBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
+  function weighBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[], use?: RecoveryUse): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
     const engines = deps.engines();
     const current = engines.find((engine) => engine.instanceId === from.instanceId);
     if (!current) return { backups: [], skipped: [] };
+    const requirements = use ?? deps.recoveryUse?.(botId, approval) ?? (approval ? { approvalMode: approval } : undefined);
     const out: ModelSelection[] = [];
     const left: SkippedBackup[] = [];
     const add = (chosenPick: ModelSelection) => {
@@ -276,7 +280,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
         left.push({ selection: pick, why: scope === "signed-out" ? "signed-out" : "limited" });
         return;
       }
-      const why = skipped(engines, current, pick, scope, approval);
+      const why = skipped(engines, current, pick, scope, approval, requirements);
       if (why) left.push({ selection: pick, ...why });
       else out.push(pick);
     };
@@ -287,8 +291,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return { backups: out, skipped: left };
   }
 
-  function backups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): ModelSelection[] {
-    return weighBackups(botId, from, scope, approval, chosen).backups;
+  function backups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[], use?: RecoveryUse): ModelSelection[] {
+    return weighBackups(botId, from, scope, approval, chosen, use).backups;
   }
 
   const passedOver = (bot: Bot, from: ModelSelection, scope: TakeoverScope, left: readonly SkippedBackup[]): void => {
@@ -370,10 +374,10 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return { scope, ...(resetsAt && resetsAt > now() ? { resetsAt } : {}) };
   }
 
-  function heldAtStart(bot: ThreadBot, selection: ModelSelection, recovering = false, chosen?: readonly ModelSelection[]): { scope: TakeoverScope; resetsAt?: number } | null {
+  function heldAtStart(bot: ThreadBot, selection: ModelSelection, recovering = false, chosen?: readonly ModelSelection[], use?: RecoveryUse): { scope: TakeoverScope; resetsAt?: number } | null {
     const held = holdOn(selection);
     if (!held) return null;
-    const carries = (deps.enabled?.() ?? true) && backups(bot.id, selection, held.scope, approvalModeFor(bot), chosen).length > 0;
+    const carries = (deps.enabled?.() ?? true) && backups(bot.id, selection, held.scope, approvalModeFor(bot), chosen, use).length > 0;
     return carries || (recovering && held.scope !== "signed-out") ? held : null;
   }
 
@@ -429,10 +433,10 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     },
     /** Before a turn on `selection`: when what holds that AI is already known and one of `chosen` can take the turn, that
      * backup and what held it; the backups passed over are logged. Null when the turn goes to `selection` as usual. */
-    takeoverAtStart(bot: ThreadBot, selection: ModelSelection, chosen: readonly ModelSelection[]): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
+    takeoverAtStart(bot: ThreadBot, selection: ModelSelection, chosen: readonly ModelSelection[], use?: RecoveryUse): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
       const held = holdOn(selection);
       if (!held || !(deps.enabled?.() ?? true)) return null;
-      const { backups: usable, skipped } = weighBackups(bot.id, selection, held.scope, approvalModeFor(bot), chosen);
+      const { backups: usable, skipped } = weighBackups(bot.id, selection, held.scope, approvalModeFor(bot), chosen, use);
       passedOver(bot, selection, held.scope, skipped);
       return usable[0] ? { to: usable[0], ...held } : null;
     },

@@ -29,14 +29,21 @@ failures do not qualify. Neither do a failed backup, Stop, or newer queued input
 
 Existing approval, organisation-model and spend-limit gates run again. An
 engine switch requiring a new Full/Custom grant is refused, not downgraded or
-auto-approved. The backup must retain the source engine's tools/attachments
-and use the same pinned working folder; legacy unpinned threads and remote
-runner changes require a manual choice. Backup provider charges may apply.
+auto-approved. The backup must retain the tools and attachments this bot
+actually uses: a backup whose This computer control only works at Full access
+(such as Grok Build) can take over when the bot or task does not work on This
+computer, or when the bot is already at Full access, while a bot that needs
+This computer below Full access still refuses it. Disabled tool groups,
+switched-off browser/connected apps and a tool selection that leaves a server
+out do not require that server's capability. The backup must use the same
+pinned working folder; legacy unpinned threads and remote runner changes
+require a manual choice. Backup provider charges may apply.
 
 ## Repeatable checks
 
 ```sh
 pnpm exec vitest run server/automatic-recovery.test.ts server/automatic-recovery.e2e.test.ts server/drivers/acp/acp.test.ts server/drivers/retry.test.ts server/turn-dispatch-guard.test.ts server/config.test.ts src/components/AutomaticRecoverySettings.test.ts src/state/store.test.ts
+pnpm exec vitest run shared/recovery-compatibility.test.ts server/host/limit-takeover.test.ts server/quota-switch.test.ts server/routes/bot-patch.test.ts src/lib/engine-rail.test.ts src/components/bot-panel/BackupAis.dom.test.ts src/components/bot-settings/ModelSection.test.ts
 pnpm exec vitest run server/drivers/claude-auth-recovery.test.ts server/drivers/claude.test.ts
 pnpm exec vitest run server/direct-coordination.e2e.test.ts server/guarded-messages-api.test.ts server/acp-recovery.e2e.test.ts --maxWorkers=2
 pnpm typecheck
