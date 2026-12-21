@@ -38,4 +38,4 @@ modelled on the Apache Individual Contributor License Agreement, shortened.
 6. **You keep your rights.** This is a license, not an assignment. You remain
    the owner of your contribution and may use it for any other purpose.
 
-Questions: soni.mil2001@gmail.com
+Questions: milind.soni@supamaus.com
