@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { currentCall, endCall } from "./call";
 import { t } from "./i18n";
+import { randomUuid } from "./random-uuid";
 
 type RoomSpeech = NonNullable<Window["ogb"]>["roomSpeech"];
 
@@ -11,7 +12,7 @@ export function useRoomSpeech(
   const request = useRef<((enabled: boolean) => void) | null>(null);
   useLayoutEffect(() => {
     if (!api) return;
-    const key = crypto.randomUUID();
+    const key = randomUuid();
     let closed = false;
     let ready = false;
     let wanted = false;

@@ -105,10 +105,11 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       return !!sender && sender === page.mainFrame;
     } catch { return false; }
   }
+  const pageAccepted = () => accepts(win.webContents);
   const deliver = (channel, value) => {
-    if (live() && loaded && accepts(win.webContents)) win.webContents.send(channel, value);
+    if (live() && loaded && pageAccepted()) win.webContents.send(channel, value);
   };
-  const readyToShow = () => live() && loaded && drawn && shown && (!paired || accepts(win.webContents));
+  const readyToShow = () => live() && loaded && drawn && shown && (!paired || pageAccepted());
   const seen = () => { if (alert && readyToShow() && win.isVisible()) alert = null; };
 
   const send = (channel, value) => {

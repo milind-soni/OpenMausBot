@@ -4,7 +4,7 @@ import { preparePointed } from "../pointed.ts";
 import { screenPickSchema } from "../pointed-screen.ts";
 import { demonstrationPickSchema } from "../pointed-demonstration.ts";
 import { POINT_LIMITS } from "../../shared/app-frame/point.ts";
-import { escapeAttribute } from "../../src/lib/composer-attachments.ts";
+import { escapeAttribute } from "../../shared/escape-attribute.ts";
 import { speechCaller } from "./speech-caller.ts";
 import { personWait } from "../../shared/person-wait.ts";
 import type { Message } from "../store.ts";

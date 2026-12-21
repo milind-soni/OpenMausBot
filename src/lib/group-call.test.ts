@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Bot } from "@/state/store";
+import { routeSpokenGroupMessage as nativeRoute } from "../../electron/spoken-group.mjs";
 import { routeSpokenGroupMessage } from "./group-call";
 
 const members = [
@@ -45,5 +46,16 @@ describe("routeSpokenGroupMessage", () => {
       text: "What should we build next?",
       addressed: false,
     });
+  });
+});
+
+// The Mac app routes native dictation in its main process with its own plain
+// JavaScript copy; both must address the same bots for the same words.
+describe("native spoken group routing", () => {
+  it("routes every phrase exactly like the page", () => {
+    for (const said of [
+      "Atlas, can you take this?", "Hey Deep Research: find the source", "Atlas", "Everyone, give me your view",
+      "everyone", "hey all - status?", "@Milind please continue", "@everyone listen", "What should we build next?", "  ", "atlasy, hi",
+    ]) expect(nativeRoute(said, members)).toEqual(routeSpokenGroupMessage(said, members));
   });
 });
