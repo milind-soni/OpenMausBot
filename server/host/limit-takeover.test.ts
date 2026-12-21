@@ -862,3 +862,55 @@ describe("a conversation moved off Codex while its window was full", () => {
     expect(failovers.restore("kai", "t1")).toBe(false);
   });
 });
+
+describe("a thread whose image turn uses another model", () => {
+  function imageTurn() {
+    const dir = freshDir();
+    const original = on("claude", "claude-sonnet-5");
+    const image = on("codex", "gpt-6");
+    const backup = on("opencode", "go-default");
+    const state = { current: backup, held: true, notes: [] as string[] };
+    const restart = () => new LimitFailovers({
+      file: join(dir, "limit-failovers.json"), now: () => NOW,
+      blockedUntil: (id, model) => state.held && id === image.instanceId && model === image.model ? NOW + HOUR : null,
+      threadModel: () => state.current,
+      switchBack: ({ from }) => { state.current = from; return true; },
+      note: (_, line) => state.notes.push(line), engineName: id => id,
+    });
+    const moves = restart();
+    const { instance, told } = takeover({ record: row => moves.record(row), meterOnly: id => id === image.instanceId }, dir);
+    instance.carriedOn(KAI, "image", image, backup, { scope: "engine", restoreTo: original });
+    return { state, original, backup, restart, told, instance };
+  }
+
+  it("checks the image quota but restores the thread selection after restart", () => {
+    const { state, original, restart, told } = imageTurn();
+    expect(told[0]?.text).toContain("Codex");
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+    expect(state.notes[0]).toBe("codex's limit has reset, so this conversation is back on claude.");
+  });
+
+  it("keeps the first hold and restore target across another fallback", () => {
+    const { state, original, backup, restart, instance } = imageTurn();
+    state.current = on("other", "other-model");
+    instance.carriedOn(KAI, "image", backup, state.current, { scope: "signed-out" });
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+  });
+
+  it("leaves a manual switch alone", () => {
+    const { state, restart } = imageTurn();
+    state.current = on("manual", "picked");
+    state.held = false;
+    expect(restart().restore("kai", "image")).toBe(false);
+    expect(state.current).toEqual(on("manual", "picked"));
+    expect(restart().list()).toEqual([]);
+  });
+});
