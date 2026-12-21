@@ -10,6 +10,7 @@ import {
   type ExecFileOptions,
   type SpawnOptions,
 } from "node:child_process";
+import { stopCapturedWindowsChildren } from "./windows-cli-tree.ts";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -61,6 +62,7 @@ export function assertSafeCliArgv(
 
 // Only spawnCli makes a private POSIX group; a plain child may share ours, so never signal its group.
 const cliGroups = new WeakSet<ChildProcess>();
+const unconfirmedWindowsTree = new WeakSet<ChildProcess>();
 const stopping = new WeakMap<ChildProcess, Promise<boolean>>();
 
 type LinuxProcess = { pid: number; parent: number; start: string; state: string; session?: number };
@@ -675,42 +677,35 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
     return wait(1_000);
   }
 
-  if (exited()) return true;
-
-  return new Promise((resolve) => {
-    let timer: NodeJS.Timeout;
-    let finished = false;
-    const done = (stopped: boolean) => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      child.off("close", closed);
-      child.off("exit", closed);
-      resolve(stopped);
-    };
-    const closed = () => done(true);
-    child.once("close", closed);
-    timer = setTimeout(() => done(false), timeoutMs);
-    timer.unref?.();
-
-    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
-      if (finished) return;
-      if (!err) {
-        // taskkill can finish before Node sees the exit, and callers may rename the executable at once: wait for both, not for inherited pipes.
-        if (exited()) done(true);
+  const deadline = Date.now() + timeoutMs;
+  if (!exited()) {
+    const stopped = await new Promise<boolean>((resolve) => {
+      let finished = false;
+      const done = (ok: boolean) => {
+        finished = true;
+        clearTimeout(timer);
+        child.off("exit", closed);
+        resolve(ok);
+      };
+      const closed = () => done(true);
+      const timer = setTimeout(() => done(false), timeoutMs);
+      timer.unref?.();
+      execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
+        if (finished) return;
+        if (err) {
+          if (!exited()) {
+            try { child.kill(); } catch {}
+          }
+          done(false);
+        } else if (exited()) done(true);
         else child.once("exit", closed);
-        return;
-      }
-      try {
-        child.kill();
-      } catch {
-      }
-      // taskkill /T also fails when one process in the tree could not be stopped; that one may still hold the pipes the CLI
-      // inherited, so "close" never comes. The CLI itself exiting is what counts.
-      if (exited()) done(true);
-      else child.once("exit", closed);
+      });
     });
-  });
+    if (!stopped) unconfirmedWindowsTree.add(child);
+    else unconfirmedWindowsTree.delete(child);
+  }
+  const gone = await stopCapturedWindowsChildren(child, deadline - Date.now());
+  return gone && !unconfirmedWindowsTree.has(child);
 }
 
 function exitOrDelay(child: ChildProcess, ms: number): Promise<void> {
