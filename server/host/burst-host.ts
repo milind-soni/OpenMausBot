@@ -95,7 +95,7 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } }).then(() => undefined);
     },
     stopChild(burst, child) {
-      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this burst.");
+      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this swarm.");
     },
     async startMerge(burst, text, done) {
       if (!store.bot(burst.botId)) throw new Error("The bot is no longer here.");
@@ -151,8 +151,8 @@ export function burstDefaultModel(input: { own: ModelSelection; catalog(instance
   return input.usable(selection) ? selection : input.own;
 }
 
-export const BURST_ROOM_REFUSAL = "A burst runs from a bot's own chat, not a room. Ask the person to start it there.";
-export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a burst. Finish it here.";
+export const BURST_ROOM_REFUSAL = "A swarm runs from a bot's own chat, not a room. Ask the person to start it there.";
+export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a swarm. Finish it here.";
 
 /** Who may open a burst: a person's own request in the bot's own chat, the same rule as opening a thread on yourself. */
 export function burstProposalRefusal(input: { owner: { group?: unknown } | null | undefined; outside: boolean; self: string | undefined }): string | null {

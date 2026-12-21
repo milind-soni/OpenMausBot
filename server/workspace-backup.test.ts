@@ -56,6 +56,8 @@ function fixture(root: string): DatabaseSync {
   json(join(root, "bots.json"), [{ id: "bot", threadId: "thread", cwd: join(root, "task-workspaces", "bot", "thread"), soul: `Each morning read ${root}/notes.md.`, avatarUrl: "/api/attachments/avatar.png", avatarCrop: "circle", voice: "source-provider-voice", tasks: [{ threadId: "thread", cwd: join(root, "task-workspaces", "bot", "thread") }] }]);
   json(join(root, "groups.json"), [{ id: "room", memberIds: ["bot"], cwd: "/external/project" }]);
   json(join(root, "routines.json"), { version: 1, routines: [{ id: "routine", enabled: true }], runs: [{ id: "waiting", status: "queued" }, { id: "historical", status: "completed" }] });
+  json(join(root, "webhooks-events.json"), { version: 1, webhooks: [{ id: "route", automationId: "code", enabled: true, secretHash: "c".repeat(64), sealedSecret: "sealed-code-secret" }] });
+  json(join(root, "app-triggers-events.json"), { version: 1, triggers: [{ id: "app", automationId: "code", enabled: true }] });
   json(join(root, "webhooks.json"), { version: 1, webhooks: [{ id: "hook", endpointId: "endpoint", enabled: true, secretHash: "a".repeat(64), sealedSecret: "sealed-webhook-secret" }], deliveries: [{ id: "delivery" }],
     deleted: [{ at: 1, webhook: { id: "gone", endpointId: "gone-endpoint", secretHash: "c".repeat(64), sealedSecret: "sealed-deleted-secret" } }] });
   json(join(root, "calendar-calls.json"), { version: 1, calls: [{ id: "call", nextRunAt: 100 }] });
@@ -122,6 +124,9 @@ function caseSensitiveTempFolder(): boolean {
 afterEach(() => { for (const root of scratch.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("encrypted full workspace backups", () => {
+  it("keeps private messages and SQLite sidecars out of portable backups", () => {
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) expect(omittedFromWorkspaceBackup("team-direct/messages.sqlite" + suffix)).toBe(true);
+  });
   it("leaves waits out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("waits.json")).toBe(true));
   it("leaves the Grok Bot connector's key out of backups and Cloud sends", () => expect(omittedFromWorkspaceBackup("grok-connector-key")).toBe(true));
 
@@ -145,6 +150,15 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("kept");
     expect(existsSync(join(target, "waits.json"))).toBe(false);
     expect(readFileSync(join(result.safetyCopyPath!, "data", "waits.json"), "utf8")).toBe(here);
+  });
+
+  it("stops the export's worker when its signal does, leaving no backup behind", async () => {
+    const source = directory();
+    writeFileSync(join(source, "notes.md"), "kept");
+    const stop = new AbortController();
+    stop.abort();
+    await expect(createWorkspaceBackup(source, { password: PASSWORD }, stop.signal)).rejects.toThrow("The backup worker stopped before completing. Try again.");
+    expect(existsSync(join(source, ".backups")) ? readdirSync(join(source, ".backups")) : []).toEqual([]);
   });
 
   it("leaves Sync with My Cloud's own records out of a backup", async () => {
@@ -204,6 +218,7 @@ describe("encrypted full workspace backups", () => {
       expect(existsSync(join(data, "cloud-owner.json"))).toBe(false);
       expect(existsSync(join(data, "data-format.json"))).toBe(false);
       expect(readJson(join(data, "config.json"))).toEqual({ language: "ja" });
+      expect(readJson(join(data, "webhooks-events.json")).webhooks[0]).toEqual({ id: "route", automationId: "code", enabled: true });
       expect(readJson(join(data, "webhooks.json")).webhooks[0]).not.toHaveProperty("secretHash");
       expect(readFileSync(join(data, "webhooks.json"), "utf8")).not.toContain("sealed-");
       expect(commitPendingWorkspaceRestore(target, staged.id)).toMatchObject({ id: staged.id, restartRequired: true });
@@ -249,6 +264,8 @@ describe("encrypted full workspace backups", () => {
       expect(readJson(join(target, "routines.json"))).toMatchObject({ routines: [{ enabled: false }], runs: [{ status: "failed" }, { status: "completed" }] });
       // A restore counts as a change to each routine, so nothing later reads an old stamp as the moment something else switched it off.
       expect(Date.now() - readJson(join(target, "routines.json")).routines[0].updatedAt).toBeLessThan(5 * 60_000);
+      expect(readJson(join(target, "webhooks-events.json")).webhooks[0]).toMatchObject({ enabled: false, automationId: "code" });
+      expect(readJson(join(target, "app-triggers-events.json")).triggers[0]).toMatchObject({ enabled: false, automationId: "code" });
       expect(readJson(join(target, "webhooks.json"))).toMatchObject({ webhooks: [{ enabled: false }], deliveries: [{ id: "delivery" }] });
       expect(readJson(join(target, "webhooks.json")).webhooks[0].secretHash).toMatch(/^[a-f0-9]{64}$/);
       expect(readJson(join(target, "webhooks.json")).webhooks[0].secretHash).not.toBe("a".repeat(64));
@@ -392,6 +409,11 @@ describe("encrypted full workspace backups", () => {
         writeFileSync(join(root, path), root === source ? "SOURCE_SAVED_SECRET" : "DESTINATION_SAVED_SECRET");
       }
     }
+    const grants = [`vm-homes/${"a".repeat(64)}.folders.json`, `vm-homes/${"b".repeat(64)}.folders.json.123.abc-def.tmp`];
+    for (const grant of grants) {
+      writeFileSync(join(source, grant), "SOURCE_SAVED_SECRET");
+      writeFileSync(join(target, grant), "[]");
+    }
     mkdirSync(join(source, "attachments"));
     writeFileSync(join(source, "attachments", "user-note.txt"), "A user-pasted secret is not silently redacted.");
     writeFileSync(join(source, "vm-home", "project.txt"), "ordinary managed VM file");
@@ -405,7 +427,7 @@ describe("encrypted full workspace backups", () => {
     const manifest = readJson(join(staging, "manifest.json"));
     expect(manifest).not.toHaveProperty("credentials");
     expect(manifest.summary).not.toHaveProperty("includesCredentials");
-    for (const path of authPaths) expect(existsSync(join(staging, "data", path))).toBe(false);
+    for (const path of [...authPaths, ...grants]) expect(existsSync(join(staging, "data", path))).toBe(false);
     for (const entry of manifest.entries) if (entry.type === "file") expect(readFileSync(join(staging, "data", entry.path), "utf8")).not.toContain("SOURCE_SAVED_SECRET");
     commitPendingWorkspaceRestore(target, staged.id);
     applyPendingWorkspaceRestore(target);

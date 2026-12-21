@@ -8,10 +8,11 @@
 // `const t = tools`), asks the AI, or calls a routine-changing tool is refused when it is saved. A run never holds the
 // server's thread: it ends at its limit whatever the program does, and its memory is capped.
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { Runtime } from "psychoscript";
 
 import type { RoutineScriptJson } from "../shared/routines.ts";
-import { NEVER, NO_AI, toolRunsInApp, type ScriptTools } from "./routine-script-globals.ts";
+import { connectorMetaTool, META_TOOL_REFUSAL, NEVER, NO_AI, toolkitOfTool, type ScriptTools } from "./routine-script-globals.ts";
 
 export const SCRIPT_TIMEOUT_MS = 30_000;
 export const SCRIPT_OUTPUT_BYTES = 32 * 1024;
@@ -105,7 +106,8 @@ function toolUse(node: Node, parent: Node | null, root: Node, uses: Set<string>)
   const first = call ? literal(call.arguments[0]) : undefined;
   const tool = call ? literal(call.arguments[1]) : undefined;
   if (tool && ROUTINE_TOOLS.has(tool.toLowerCase())) return NO_ROUTINES;
-  if (first && tool && !toolRunsInApp(tool, first)) return `tools.app("${first}", "${tool}") names a tool of another app: the tool's own app is the one the person approves.`;
+  if (connectorMetaTool(first ?? "", tool ?? "")) return META_TOOL_REFUSAL;
+  if (first && tool && toolkitOfTool(tool, first) !== first.trim().toLowerCase()) return `tools.app("${first}", "${tool}") names a tool of another app: the tool's own app is the one the person approves.`;
   uses.add(`${family}:${first ? first.toLowerCase() : "*"}`);
   return undefined;
 }
@@ -141,12 +143,24 @@ export interface ScriptInput {
   state: RoutineScriptJson | null;
   now: number;
   runs: number;
+  event?: RoutineScriptJson;
   tools: ScriptTools;
   timeoutMs?: number;
+  /** The bot whose script it is: one bot runs at most SCRIPTS_PER_BOT at once (routine-script-runner.ts). */
+  owner?: string;
 }
 
+const resumeFields = z.object({
+  types: z.array(z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)).max(16).default([]),
+  key: z.string().min(1).max(128).optional(),
+  at: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+}).strict();
+const canResume = (value: z.infer<typeof resumeFields>) => value.types.length > 0 || value.at !== undefined;
+export const resumeSchema = resumeFields.refine(canResume);
+export const savedResume = resumeFields.extend({ token: z.string().uuid(), external: z.boolean().optional() }).refine(canResume);
+
 export type ScriptOutcome =
-  | { ok: true; state?: RoutineScriptJson; done?: true; send?: { prompt: string }; output?: string }
+  | { ok: true; resume?: z.infer<typeof resumeSchema>; state?: RoutineScriptJson; done?: true; send?: { prompt: string }; output?: string }
   | { ok: false; error: string; output?: string };
 
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
@@ -161,11 +175,16 @@ export function boundedOutput(value: string): string {
 /** What a program returned, as the contract reads it; an error string for anything else. */
 export function readResult(value: unknown): Exclude<ScriptOutcome, { ok: false }> | string {
   if (value === null || value === undefined) return { ok: true };
-  if (typeof value !== "object" || Array.isArray(value)) return "A routine script must return nothing or { state?, done?, send? }.";
+  if (typeof value !== "object" || Array.isArray(value)) return "A routine script must return nothing or { state?, done?, send?, resume? }.";
   const result = value as Record<string, unknown>;
-  const extra = Object.keys(result).find((key) => !["state", "done", "send"].includes(key));
-  if (extra) return `A routine script returns only state, done and send; it returned ${extra}.`;
+  const extra = Object.keys(result).find((key) => !["state", "done", "send", "resume"].includes(key));
+  if (extra) return `A routine script returns only state, done, send and resume; it returned ${extra}.`;
   const out: Exclude<ScriptOutcome, { ok: false }> = { ok: true };
+  if (result.resume !== undefined) {
+    const parsed = resumeSchema.safeParse(result.resume);
+    if (!parsed.success || result.done || result.send) return "resume needs event types or a deadline, and cannot be combined with done or send.";
+    out.resume = parsed.data;
+  }
   if (result.state !== undefined) {
     const state = jsonWithin(result.state, SCRIPT_STATE_BYTES, "state");
     if (!state.ok) return state.error;

@@ -30,6 +30,8 @@ export interface RoutineScriptToolsDeps {
   browser: BurgerHostDeps["browser"];
   /** Where the bot's commands start. */
   folder(botId: string): string;
+  /** The connected apps' toolkits, to tell which app a tool belongs to (routine-script-runner.ts). */
+  toolkits?(): Promise<readonly string[]>;
   /** For tests: in place of the public-only fetch (routine-script-fetch.ts). */
   fetch?: ScriptTools["fetch"];
 }
@@ -109,6 +111,7 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
       },
       browser,
       fetch: (input) => (deps.fetch ?? publicFetch)(input),
+      ...(deps.toolkits ? { toolkits: deps.toolkits } : {}),
       close() {
         if (turn) deps.close(turn);
         turn = null; host = null;

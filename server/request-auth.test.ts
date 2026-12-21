@@ -10,11 +10,14 @@ import {
   BROWSER_SIGN_IN,
   clearSessionCookie,
   fromBrowser,
+  hasAuthenticatedRequest,
   adminOnlyBotSetting,
   botProfileSettings,
   clientBotPatchViolation,
   clientGroupPatchViolation,
   ipcPeer,
+  pairedDeviceBotPatchViolation,
+  pairedDeviceGroupPatchViolation,
   isAllowedOrigin,
   isLoopbackHost,
   isProxied,
@@ -313,6 +316,28 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
   });
 
+  it("lets the owner's paired phone set a room's members, responder, turns and folder, never widen its audience", () => {
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", unread: false, memberIds: ["ada"] })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/", defaultResponder: { kind: "everyone" }, turnsPerMember: 2 })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
+    expect(pairedDeviceGroupPatchViolation({ audienceFloor: "everyone" })).toBe("audienceFloor");
+    expect(pairedDeviceGroupPatchViolation([])).toBe("body");
+  });
+
+  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+    expect(pairedDeviceBotPatchViolation({
+      cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
+      computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
+    })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
+    expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
+    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
+    expect(pairedDeviceBotPatchViolation([])).toBe("body");
+  });
+
   it("refuses a session without the admin scope a bot's move into or out of a department", () => {
     expect(clientBotPatchViolation({ section: "Work" }, false, true)).toBe("section");
     expect(clientBotPatchViolation({ section: "" }, false, true)).toBe("section");
@@ -520,7 +545,7 @@ describe("resolveRequestAuth", () => {
     );
     expect(connectorRefresh.auth).toBeNull();
     expect(connectorRefresh.status).toBe(403);
-    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok",
+    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/telegram", "/api/setup-import/grok",
       "/api/local-computer", "/api/bots/bot-1/local-computer", "/api/usb-phones/PHONE1/stream", "/api/usb-phones/emulator-5554/stream", "/api/usb-phones/SM.G991B/stream",
       "/api/bots/bot-1/browser/stream", "/api/bots/bot-1/browser/desktop", "/api/mcp/servers"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).status, path).toBe(403);
@@ -758,6 +783,7 @@ describe("resolveRequestAuth", () => {
     expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
     expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
     for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"],
+      ["/api/bots/b1/projects", "POST"], ["/api/bots/b1/projects/p", "PATCH"], ["/api/bots/b1/projects/p", "DELETE"],
       ["/api/bots/b1/bot-api", "POST"], ["/api/bots/b1/bot-api", "GET"], ["/api/bots/b1/bot-api/new-key", "POST"], ["/api/team-move-in", "POST"]] as const) {
       expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
     }
@@ -845,12 +871,16 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
   let sessions: SessionRegistry;
   const cookieName = "omb_session_8799_env";
   const local = { host: "127.0.0.1:8799" };
-  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string } = {}) =>
-    resolveRequestAuth(request({ ...local, ...options.headers }, method), {
+  const check = (method: string, path: string, options: { trust?: "owner" | "service"; headers?: Record<string, string>; desktopToken?: string; relayToken?: string; relayHeader?: string } = {}) => {
+    const headers: Record<string, string> = { ...local, ...options.headers };
+    if (options.relayHeader !== undefined) headers["x-openmausbot-relay-token"] = options.relayHeader;
+    return resolveRequestAuth(request(headers, method), {
       sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"),
       ...(options.trust ? { loopbackTrust: options.trust } : {}),
       ...(options.desktopToken !== undefined ? { loopbackMutationToken: options.desktopToken } : {}),
+      ...(options.relayToken !== undefined ? { slackRelayToken: options.relayToken } : {}),
     });
+  }
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "omb-auth-trust-"));
@@ -1006,6 +1036,77 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
     expect(as("POST", "/api/auth/pairing", "", null).auth).toBeNull();
     expect(as("POST", "/api/auth/pairing", secret, null).auth).toBeNull();
   });
+
+  // The five Slack worker mutation routes a relay token protects under service trust.
+  const RELAY_ROUTES: Array<[string, string]> = [
+    ["POST", "/api/bots/bot-1/tasks"],
+    ["POST", "/api/bots/bot-1/messages/guarded"],
+    ["POST", "/api/bots/bot-1/requests/job_0123456789abcdef/interrupt"],
+    ["DELETE", "/api/bots/bot-1/queue/queue-1"],
+    ["POST", "/api/threads/thread-1/respond"],
+  ];
+  const relaySecret = "r".repeat(43);
+
+  it("with a relay token configured under service trust, a matching header admits the worker on each relay route", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: relaySecret }).auth, `${method} ${path}`)
+        .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("with a relay token configured under service trust, a missing or wrong header is refused on each relay route", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      const missing = check(method, path, { trust: "service", relayToken: relaySecret });
+      expect(missing.auth, `${method} ${path} missing`).toBeNull();
+      expect(missing.status, `${method} ${path} missing`).toBe(403);
+      const sameLength = "s".repeat(43);
+      const wrong = check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: sameLength });
+      expect(wrong.auth, `${method} ${path} wrong`).toBeNull();
+      expect(wrong.status, `${method} ${path} wrong`).toBe(403);
+      const short = check(method, path, { trust: "service", relayToken: relaySecret, relayHeader: "short" });
+      expect(short.auth, `${method} ${path} short`).toBeNull();
+      expect(short.status, `${method} ${path} short`).toBe(403);
+      expect(short.errorKey, `${method} ${path} short`).toBe("serverError.auth.slackRelayTokenRequired");
+    }
+  });
+
+  it("with no relay token configured, service trust keeps admitting the worker's routes exactly as before", () => {
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service" }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("a relay token does not lock out the read-only service routes or the internal capability routes", () => {
+    for (const [method, path] of [
+      ["GET", "/api/health"],
+      ["GET", "/api/bots"],
+      ["GET", "/api/bots/bot-1/requests/job_0123456789abcdef"],
+      ["GET", "/api/threads/thread-1/messages"],
+      ["GET", "/api/attachments/0b3c9f2e-1a2b-4c5d-8e9f-0a1b2c3d4e5f.png"],
+      ["POST", "/api/internal/coordinate-bots"],
+      ["GET", "/api/internal/agents"],
+      ["POST", "/api/testing/internal-capability"],
+    ] as const) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret }).auth, `${method} ${path} no header`)
+        .toEqual({ kind: "loopback", scopes: ["client"], trust: "service" });
+    }
+  });
+
+  it("owner trust is unaffected by a configured relay token", () => {
+    for (const trust of [undefined, "owner"] as const) {
+      for (const [method, path] of RELAY_ROUTES) {
+        expect(check(method, path, { trust, relayToken: relaySecret }).auth, `${method} ${path}`).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+      }
+    }
+  });
+
+  it("a paired session still reaches a relay route without the relay header", () => {
+    const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    for (const [method, path] of RELAY_ROUTES) {
+      expect(check(method, path, { trust: "service", relayToken: relaySecret, headers: { authorization: `Bearer ${admin.token}` } }).auth?.kind, `${method} ${path}`)
+        .toBe("session");
+    }
+  });
 });
 
 describe("a browser on this machine is not the owner", () => {
@@ -1118,5 +1219,32 @@ describe("a browser on this machine is not the owner", () => {
     expect(pick({ ...dev, OMB_LOOPBACK_TRUST: "service" }, { fromSource: true }).localBrowsers).toBe(false);
     expect(pick({ OMB_DEV_TRUST_LOCAL_BROWSER: "true" }, { fromSource: true })).toEqual({ trust: "owner", reason: "self-hosted default", localBrowsers: false });
     expect(resolveLoopbackTrust({ env: dev, desktopManaged: false, hostedWorkspace: false, cloudHome: true, fromSource: true }).localBrowsers).toBe(false);
+  });
+
+  it("counts as signed in, for the public descriptor, only what the gate lets in signed in", () => {
+    const opts = (extra: object = {}) => ({ sessions, cookieName, loopbackMutationToken: "owner-token", companionMutationToken: "relay-secret", ...extra });
+    const signedIn = (headers: Record<string, string>, extra?: object) => hasAuthenticatedRequest(request(headers), opts(extra));
+    const remote = { host: "maus.example.test", "x-forwarded-for": "203.0.113.5" };
+    const { code } = sessions.openPairing({ scopes: ["client"] });
+    const paired = sessions.exchange({ code, label: "CLI check", source: "127.0.0.1" });
+    if (!paired.ok) throw new Error(paired.error);
+
+    expect(signedIn(remote)).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer omp_installation" })).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer oms_session" })).toBe(false);
+    expect(signedIn({ ...remote, authorization: `Bearer ${paired.token}` })).toBe(true);
+    expect(signedIn({ ...remote, authorization: "Bearer omb_sess_not-a-session" })).toBe(false);
+    expect(signedIn({ host: "maus.example.test", cookie: `${cookieName}=${paired.token}` })).toBe(true);
+    expect(signedIn({ host: "maus.example.test", origin: "https://evil.example", cookie: `${cookieName}=${paired.token}` })).toBe(false);
+    // This machine: a program, the desktop app's own page, but no other browser page and no LAN or proxied caller.
+    expect(signedIn({ host: "127.0.0.1:8799" })).toBe(true);
+    expect(signedIn({ ...ownUi, "x-openmausbot-desktop-owner": "owner-token" })).toBe(true);
+    expect(signedIn(page)).toBe(false);
+    expect(signedIn(ownUi)).toBe(false);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-forwarded-for": "203.0.113.5" })).toBe(false);
+    // Through the companion: a paired phone (its token) is in; one not paired (no token) is not.
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1" })).toBe(false);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1", "x-openmausbot-companion-auth": "relay-secret" })).toBe(true);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1", "x-openmausbot-companion-auth": "wrong" })).toBe(false);
   });
 });

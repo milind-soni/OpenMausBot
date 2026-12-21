@@ -234,35 +234,35 @@ export function drainSteeredMessages(
     if (rest.length > 0) queues.set(threadId, { botId: entry.botId, items: rest });
     else queues.delete(threadId);
     changed();
-    const appended: Message[] = [];
-    for (const item of group) {
-      const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
-      appended.push(
-        recorded ?? store.appendMessage(threadId, {
-          role: "user",
-          kind: "text",
-          text: item.text,
-          replyToId: item.replyToId,
-          sendId: item.sendId,
-          ...(item.dataContext ? { dataContext: item.dataContext } : {}),
-          queueId: item.messageId,
-          peerAsk: item.peerAsk,
-          sender: item.sender,
-          ...spokenLineFields(item.via, item.callId),
-          ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-          ...(item.pointedRefs?.length ? { pointed: item.pointedRefs } : {}),
-          ...(item.relay ? { relay: item.relay } : {}),
-          ...(item.reaction ? { reaction: item.reaction } : {}),
-        }),
-      );
-    }
-    const last = appended.at(-1);
-    if (!last) continue;
-    // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
-    const prompt = group.map((item) => item.prompt).join("\n\n");
-    const mentions = group.flatMap((item) => item.mentions ?? []);
     let running: void | Promise<void>;
     try {
+      const appended: Message[] = [];
+      for (const item of group) {
+        const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
+        appended.push(
+          recorded ?? store.appendMessage(threadId, {
+            role: "user",
+            kind: "text",
+            text: item.text,
+            replyToId: item.replyToId,
+            sendId: item.sendId,
+            ...(item.dataContext ? { dataContext: item.dataContext } : {}),
+            queueId: item.messageId,
+            peerAsk: item.peerAsk,
+            sender: item.sender,
+            ...spokenLineFields(item.via, item.callId),
+            ...(item.fromApp ? { fromApp: item.fromApp } : {}),
+            ...(item.pointedRefs?.length ? { pointed: item.pointedRefs } : {}),
+            ...(item.relay ? { relay: item.relay } : {}),
+            ...(item.reaction ? { reaction: item.reaction } : {}),
+          }),
+        );
+      }
+      const last = appended.at(-1);
+      if (!last) continue;
+      // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
+      const prompt = group.map((item) => item.prompt).join("\n\n");
+      const mentions = group.flatMap((item) => item.mentions ?? []);
       running = run(
         entry.botId,
         threadId,
@@ -326,6 +326,7 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
 export function holdSteeredQueue(botId: string, threadId: string, queueId: string): HeldSteerQueue | null {
   const entry = queues.get(threadId);
   if (!entry || entry.botId !== botId || !entry.items.some((item) => item.messageId === queueId)) return null;
+  settleChatFollowups(entry.items.map((item) => item.messageId), "dispatching");
   queues.delete(threadId);
   changed();
   return { botId, threadId, items: entry.items };
@@ -334,6 +335,7 @@ export function holdSteeredQueue(botId: string, threadId: string, queueId: strin
 export function restoreHeldSteeredQueue(held: HeldSteerQueue): void {
   const existing = queues.get(held.threadId);
   if (existing && existing.botId !== held.botId) throw new Error("queued task belongs to another bot");
+  settleChatFollowups(held.items.map((item) => item.messageId), "pending");
   queues.set(held.threadId, {
     botId: held.botId,
     items: existing ? [...held.items, ...existing.items] : held.items,

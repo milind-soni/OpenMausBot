@@ -12,42 +12,47 @@ const clients = vi.hoisted(() => [] as Array<{
   keys: unknown[][];
   emit(type: string, text?: string): void;
 }>);
-vi.mock("@novnc/novnc", () => ({
-  default: class {
-    url: string;
-    password: string;
-    listeners = new Map<string, Array<(event: { detail: { text: string } }) => void>>();
-    disconnected = 0;
-    viewOnly = false;
-    pasted: string[] = [];
-    keys: unknown[][] = [];
-    scaleViewport = false;
-    background = "";
-    constructor(_screen: HTMLElement, url: string, options: { credentials: { password: string } }) {
-      this.url = url;
-      this.password = options.credentials.password;
-      clients.push(this);
-    }
-    addEventListener(type: string, listener: (event: { detail: { text: string } }) => void) {
-      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-    }
-    clipboardPasteFrom(text: string) {
-      this.pasted.push(text);
-    }
-    sendKey(...key: unknown[]) {
-      this.keys.push(key);
-    }
-    disconnect() {
-      this.disconnected++;
-      this.emit("disconnect");
-    }
-    emit(type: string, text = "") {
-      for (const listener of this.listeners.get(type) ?? []) listener({ detail: { text } });
-    }
-  },
-}));
+const novnc = vi.hoisted(() => ({ loads: 0 }));
+vi.mock("@novnc/novnc", () => {
+  novnc.loads++;
+  return {
+    default: class {
+      url: string;
+      password: string;
+      listeners = new Map<string, Array<(event: { detail: { text: string } }) => void>>();
+      disconnected = 0;
+      viewOnly = false;
+      pasted: string[] = [];
+      keys: unknown[][] = [];
+      scaleViewport = false;
+      background = "";
+      constructor(_screen: HTMLElement, url: string, options: { credentials: { password: string } }) {
+        this.url = url;
+        this.password = options.credentials.password;
+        clients.push(this);
+      }
+      addEventListener(type: string, listener: (event: { detail: { text: string } }) => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+      }
+      clipboardPasteFrom(text: string) {
+        this.pasted.push(text);
+      }
+      sendKey(...key: unknown[]) {
+        this.keys.push(key);
+      }
+      disconnect() {
+        this.disconnected++;
+        this.emit("disconnect");
+      }
+      emit(type: string, text = "") {
+        for (const listener of this.listeners.get(type) ?? []) listener({ detail: { text } });
+      }
+    },
+  };
+});
 
-const { connectDesktop, DesktopUnreachable, typeOnDesktop } = await import("./desktop-connection");
+const { connectDesktop, DesktopUnreachable, limitDecoderProbe, typeOnDesktop } = await import("./desktop-connection");
+const loadedWithTheModule = novnc.loads;
 const asked: string[] = [];
 const events = () => ({ connected: vi.fn(), disconnected: vi.fn(), clipboard: vi.fn() });
 
@@ -66,6 +71,13 @@ afterEach(() => {
 });
 
 describe("connecting to a desktop", () => {
+  it("loads noVNC with the first desktop rather than with the app, and once", async () => {
+    expect(loadedWithTheModule).toBe(0);
+    await connectDesktop(document.createElement("div"), "local/shared", { signal: new AbortController().signal, events: events() });
+    await connectDesktop(document.createElement("div"), "local/shared", { signal: new AbortController().signal, events: events() });
+    expect(novnc.loads).toBe(1);
+  });
+
   it("speaks RFB through the app's own proxy, never the VM's page", async () => {
     const on = events();
     await connectDesktop(document.createElement("div"), `local/bot-${"a".repeat(64)}`, { signal: new AbortController().signal, events: on });
@@ -215,5 +227,105 @@ describe("pasting into a desktop", () => {
     paste("late");
     expect(forwarded).toEqual(["v"]);
     expect(client.pasted).toEqual([]);
+  });
+});
+
+describe("noVNC's H.264 probe", () => {
+  class FakeDecoder {
+    static support: Promise<VideoDecoderSupport> = Promise.resolve({ supported: true });
+    static flushes = true;
+    static made: FakeDecoder[] = [];
+    static isConfigSupported(): Promise<VideoDecoderSupport> {
+      return FakeDecoder.support;
+    }
+    state: CodecState = "unconfigured";
+    constructor(private readonly init: VideoDecoderInit) {
+      FakeDecoder.made.push(this);
+    }
+    configure(): void {
+      this.state = "configured";
+    }
+    flush(): Promise<void> {
+      return FakeDecoder.flushes ? Promise.resolve().then(() => this.init.output({} as VideoFrame)) : new Promise<void>(() => {});
+    }
+    close(): void {
+      this.state = "closed";
+    }
+  }
+
+  // noVNC 1.7's top-level probe, reduced: H.264 counts only if the config is supported and a flushed frame came out.
+  async function probe(): Promise<boolean> {
+    const config = { codec: "avc1.42401f", codedWidth: 1920, codedHeight: 1080, optimizeForLatency: true };
+    if (!(await VideoDecoder.isConfigSupported(config)).supported) return false;
+    let frame = false;
+    const decoder = new VideoDecoder({ output: () => { frame = true; }, error: () => {} });
+    decoder.configure(config);
+    try {
+      await decoder.flush();
+    } catch {
+      return false;
+    }
+    return frame;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeDecoder.support = Promise.resolve({ supported: true });
+    FakeDecoder.flushes = true;
+    FakeDecoder.made = [];
+    vi.stubGlobal("VideoDecoder", FakeDecoder);
+  });
+
+  it("ends in two seconds without H.264 where flush() never settles, and frees that decoder", async () => {
+    FakeDecoder.flushes = false;
+    const restore = limitDecoderProbe(2_000);
+    const probed = probe();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(probed).resolves.toBe(false);
+    expect(FakeDecoder.made[0]!.state).toBe("closed");
+    restore();
+  });
+
+  it("ends in two seconds without H.264 where the support query never answers", async () => {
+    FakeDecoder.support = new Promise(() => {});
+    const restore = limitDecoderProbe(2_000);
+    const probed = probe();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(probed).resolves.toBe(false);
+    restore();
+  });
+
+  it("keeps H.264, and the decoder open, where WebCodecs answers", async () => {
+    const restore = limitDecoderProbe(2_000);
+    await expect(probe()).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(FakeDecoder.made[0]!.state).toBe("configured");
+    restore();
+  });
+
+  it("leaves every other decoder alone meanwhile, such as a phone stream's", async () => {
+    FakeDecoder.flushes = false;
+    FakeDecoder.support = new Promise((resolve) => setTimeout(() => resolve({ supported: true }), 2_100));
+    const restore = limitDecoderProbe(2_000);
+    const stream = { codec: "avc1.64002a", optimizeForLatency: true };
+    const asked = VideoDecoder.isConfigSupported(stream);
+    const decoder = new VideoDecoder({ output: () => {}, error: () => {} });
+    decoder.configure(stream);
+    let settled = false;
+    void decoder.flush().finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(2_100);
+    await expect(asked).resolves.toEqual({ supported: true });
+    expect(settled).toBe(false);
+    expect(FakeDecoder.made[0]!.state).toBe("configured");
+    restore();
+  });
+
+  it("puts WebCodecs back as it was", () => {
+    const { configure, flush } = FakeDecoder.prototype;
+    const { isConfigSupported } = FakeDecoder;
+    limitDecoderProbe(2_000)();
+    expect(FakeDecoder.prototype.configure).toBe(configure);
+    expect(FakeDecoder.prototype.flush).toBe(flush);
+    expect(FakeDecoder.isConfigSupported).toBe(isConfigSupported);
   });
 });

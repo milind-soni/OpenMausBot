@@ -1,10 +1,14 @@
 import { userErrorThrown } from "./user-errors.ts";
 import { z } from "zod";
 import { profilePatchSchema, fitsOnOneLine } from "./bot-profile.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
+import { normalizePhoneApps, type PhoneApps } from "../shared/phone-apps.ts";
+import type { ConnectorToolGrant } from "../shared/wire.ts";
+import { parseConnectorTools } from "./connector-tools.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 
 const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
@@ -20,6 +24,9 @@ export const botDefaultModelSchema = z.object({
 }).strict().refine(value => value.effort === undefined || value.variant === undefined,
   "choose either a model variant or an effort level");
 
+// A mapped type, so saved grants still type as JSON.
+type ToolGrants = Record<string, Pick<ConnectorToolGrant, "tools">>;
+
 /** Saved defaults may still carry fields no bot has any more; they read as if absent. */
 const RETIRED_FIELDS = ["approvePeerComms", "peers"] as const;
 function withoutRetiredFields(value: unknown): unknown {
@@ -29,7 +36,7 @@ function withoutRetiredFields(value: unknown): unknown {
   return rest;
 }
 
-// Preferences only: consent flags, live grants, bot IDs and execution state can never be replayed as permission grants.
+// Security: never consent flags, bot IDs or execution state. App, tool and phone limits only narrow what leaving them out allows.
 export const botDefaultsProfileSchema = z.preprocess(withoutRetiredFields, profilePatchSchema.extend({
   name: z.string({ error: "name must be a string" }).max(100, { error: "name must be at most 100 characters" })
     .refine(fitsOnOneLine, "name must fit on one line").optional(),
@@ -51,6 +58,12 @@ export const botDefaultsProfileSchema = z.preprocess(withoutRetiredFields, profi
   mcpServers: strings(MAX_MCP_SERVERS_TOTAL, 100).nullable().optional(),
   toolScope: z.custom<ToolScope>((value) => value !== undefined && parseToolScope(value).ok, "Invalid tool selection")
     .transform((value) => { const parsed = parseToolScope(value); return parsed.ok ? parsed.scope! : value; }).nullable().optional(),
+  connectorTools: z.custom<ToolGrants>((value) => value !== undefined && parseConnectorTools(value).ok, "Invalid app tool limits")
+    .transform((value): ToolGrants => { const parsed = parseConnectorTools(value); return parsed.ok ? parsed.grants : value; })
+    .nullable().transform((value) => value ?? undefined).optional(),
+  phoneApps: z.custom<PhoneApps>((value) => value !== undefined && Boolean(normalizePhoneApps(value)), "Invalid phone access")
+    .transform((value) => normalizePhoneApps(value) ?? value)
+    .nullable().transform((value) => value ?? undefined).optional(),
   parkDirectMessages: z.boolean().optional(),
   voiceNotes: z.boolean({ error: "voiceNotes must be true or false" }).optional(),
   voiceNoteEveryReply: z.boolean({ error: "voiceNoteEveryReply must be true, false or null" }).nullable().optional(),
@@ -104,7 +117,7 @@ export const botSkillTemplateSchema = z.object({
 }).strict();
 
 export const newBotDefaultsSchema = z.object({
-  profile: botDefaultsProfileSchema.default({}),
+  profile: botDefaultsProfileSchema.refine(profile => profile.modelSelection?.effort !== "persistent").default({}),
   memory: z.record(z.string().regex(/^(?:MEMORY\.md|memory\/[a-zA-Z0-9_-]+\.md)$/),
     z.string().refine(value => Buffer.byteLength(value, "utf8") <= 262_144, "Memory file exceeds 256 KiB"))
     .refine(value => Object.keys(value).length <= 100, "At most 100 memory files").default({}),
@@ -117,6 +130,14 @@ export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
 export type BotDefaultsProfile = NewBotDefaults["profile"];
 export type BotRoutineTemplate = NewBotDefaults["routines"][number];
 export type BotSkillTemplate = NewBotDefaults["skills"][number];
+
+export function withTemplateModel(saved: unknown, selection: z.infer<typeof botDefaultModelSchema>) {
+  const defaults = newBotDefaultsSchema.parse(saved);
+  return newBotDefaultsSchema.parse({
+    ...defaults,
+    profile: { ...defaults.profile, modelSelection: templateModel(selection) },
+  });
+}
 
 /** The first thing wrong, as one sentence: a field's own message, else which field is not valid. */
 function settingsError(error: z.ZodError): Error {

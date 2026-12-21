@@ -19,7 +19,7 @@ import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
 import { BROWSER_PAGE_BAD, browserPageBlock } from "../browser-page.ts";
-import { carriesFileComment, preparePointed } from "../pointed.ts";
+import { carriesDemonstration, carriesFileComment, preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -31,8 +31,8 @@ import type { ReplyTarget } from "../replies.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
-import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
-import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, queuedSteeredMessage, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
+import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
+import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -45,6 +45,7 @@ import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
+import { createPutBackTurnFiles, redoStep, type PutBackFiles } from "./put-back-files.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { ReviewReport } from "../skill-review.ts";
 import { refineFocus } from "../review-signals.ts";
@@ -99,11 +100,14 @@ export interface BotMessageRouteDeps {
   requestedTaskBot(botId: string, rawThreadId: unknown): BotRecord;
   botForThread(botId: string, threadId: string): BotRecord | null;
   threadBusy(botId: string, threadId: string): boolean;
+  /** Puts a kept turn's files back (checkpoints.putBack by default). */
+  putBackFiles?: PutBackFiles;
   botAtThreadCapacity(botId: string): boolean;
   parksBehindCoordination(botId: string, threadId: string): boolean;
   activeGroupTurnForBot(botId: string, threadId?: string): { group: GroupRecord; threadId: string } | null;
   runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): RunningInstance;
   engineSteersImages(instance: RunningInstance | undefined): boolean;
+  pendingComputerSelection(threadId: string): boolean;
   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
   turnSelection(botId: string, threadId: string): ModelSelection | undefined;
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
@@ -120,7 +124,7 @@ export interface BotMessageRouteDeps {
   sendSkillResolution(res: ServerResponse, result: SkillResolution, threadId: string, requestId: string): boolean;
   answerRequest(
     threadId: string, instanceId: string, requestId: string, behavior: Behavior, message?: string,
-    decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean,
+    decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean,
   ): Promise<RequestOutcome>;
   deliverLateQuestionAnswer(auth: RequestAuth, threadId: string, requestId: string, answer: string, cardMessage: Message, owner: BotRecord): Promise<{ queued: boolean }>;
   stopThreadForPerson(botId: string, threadId: string, by?: ResolvedSender): Promise<void>;
@@ -204,12 +208,15 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     desktopManaged: DESKTOP_MANAGED, cloudHome: CLOUD_HOME, DirectSendRefused,
     acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal,
     cardAnswerRefusal, commandRememberRefusal, requestBehavior, requestedTaskBot, botForThread, threadBusy,
-    botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, resolveReplyTarget,
+    botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, pendingComputerSelection, resolveReplyTarget,
     turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup, resolveAndSendMcp,
     resolveAndSendRoutine, resolveAndSendProfile, resolveAndSendModel, resolveSkillRequest, sendSkillResolution, answerRequest,
     deliverLateQuestionAnswer, stopThreadForPerson, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
     cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, pressRecords, serverPress, relayedReaction, answeredIn, fromPhone, notePhoneSend, goals,
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
+  const putBackTurnFiles = createPutBackTurnFiles(store, deps.putBackFiles);
+  // Any turn may be writing in the same folder: a room's bots share one.
+  const anyBotBusy = () => store.bots.some((other) => other.busy || activeGroupTurnForBot(other.id) || store.tasks(other.id).some((task) => threadBusy(other.id, task.threadId)));
   const pinnedClientThread = pinnedClientThreadGuard(store);
   /** Security: a bot's own shell must never approve its own card, so a local request counts only from the desktop app, or
    * from a browser while every bot is idle. */
@@ -271,7 +278,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const textRefused = pressed || fromAnApp ? null : messageTextRefusal(body.text);
       if (textRefused) return json(res, 400, { error: textRefused });
       const typed = pressed || fromAnApp ? "" : relayed ?? String(body.text ?? "").trim();
-      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed)) return json(res, 400, { error: "text required" });
+      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed) && !carriesDemonstration(body.pointed)) return json(res, 400, { error: "text required" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       requirePinnedClientThread(bot.id, body.threadId);
@@ -294,6 +301,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (accepted?.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
         if (answerNever && waitsOnCard(store.activePath(threadId))) return json(res, 409, CARD_WAITING_BODY);
         const message = goals.start(bot.id, threadId, typed, { sendId: goalSendId, sender: messageSender(auth) });
+        store.setTaskAskedAt(bot.id, threadId, message.at, { reopen: true });
         return json(res, 202, { ok: true, threadId, message });
       }
       const onBehalfOf = guardedBody?.data?.onBehalfOf;
@@ -315,7 +323,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // acceptDirectSend checks these again; nothing awaits between.
       const refused = directSendRefusal(bot.id, threadId);
       if (refused) return json(res, refused.status, refused.body);
-      const alreadySent = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
+      const queuedAgain = Boolean(sendId && pendingDirectSend(bot.id, threadId, sendId));
+      const alreadySent = queuedAgain || Boolean(sendId && store.messagesFor(threadId).some((message) => message.sendId === sendId));
       if (answerNever && !alreadySent && waitsOnCard(store.activePath(threadId))) return json(res, 409, CARD_WAITING_BODY);
       const appSent = fromAnApp ? prepareAppMessage(store, threadId, body.appMessage) : null;
       if (appSent && !appSent.ok) return json(res, appSent.status, { error: appSent.error });
@@ -329,8 +338,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const text = press ? press.text : appSent ? appSent.text : typed;
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
-      const passedBack = !guarded && !press && !appSent && !pointed && !pageAttached && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
-      const queuedAgain = Boolean(sendId && queuedSteeredMessage(bot.id, threadId, sendId));
+      const passedBack = !queuedAgain && !guarded && !press && !appSent && !pointed && !pageAttached && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
       const typedAnswer = answerNever || passedBack || guarded || press || appSent || pointed || pageAttached || queuedAgain ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth) });
       const answeredBack = passedBack ?? typedAnswer;
       if (answeredBack) return json(res, answeredBack.status, answeredBack.message ? { ok: true, threadId, message: answeredBack.message } : refusalText(answeredBack.error ?? ""));
@@ -344,7 +352,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 409, userError("serverError.chat.answerSent"));
       }
       const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
-      const retried = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
+      const retried = alreadySent || Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || pendingDirectSend(bot.id, threadId, sendId)));
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
@@ -379,12 +387,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         void review.then(reviewLine, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
         return json(res, 202, { ok: true, threadId, message });
       }
-      if (!guarded && !press && !appSent && !pointed && !pageAttached && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
-        if (sendId) {
-          const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
-          if (accepted.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
-          if (accepted.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
-        }
+      if (!retried && !guarded && !press && !appSent && !pointed && !pageAttached && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
         const message = store.appendMessage(threadId, {
           role: "user", kind: "text", text, peopleOnly: true,
           ...(sender ? { sender } : {}),
@@ -428,7 +431,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // The desktop app's own window: in the desktop app a loopback change needs its private capability.
       // Only a new line the send itself adds: a repeat or a collision must not lend the proof to a line already there or waiting.
       const ownWindowSend = DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice && sendId && !guarded && !press && !appSent
-        && !store.messagesFor(threadId).some((line) => line.sendId === sendId) && !queuedSteeredMessage(bot.id, threadId, sendId);
+        && !retried;
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
       try {
@@ -480,7 +483,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Hold the whole queue atomically: a racing settle drains it or this request steers it, never both.
       const held = holdSteeredQueue(bot.id, bot.threadId, m[2]);
       if (!held) return json(res, 404, { error: "no such queued message" });
-      const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, held.items.map((item) => item.sender));
+      const senders = held.items.map((item) => item.sender);
+      const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, senders);
       if (waitsItsTurn) {
         restoreHeldSteeredQueue(held);
         return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
@@ -492,6 +496,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const steerAdmission = admit("direct-busy", {
         carriesImages: !steerInput || steerInput.images.length > 0,
         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
+        pendingComputerSelection: pendingComputerSelection(bot.threadId),
         engineCanSteer,
       });
       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
@@ -501,22 +506,21 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const prompt = (steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n");
       const images = steerInput?.images ?? [];
       const steerTarget = handoffs.current(bot.threadId);
+      const turn = liveTurn(bot.threadId);
       let steered: SteerOutcome = "refused";
       if (steerAdmission.action === "steer" && instance?.adapter.steer) {
-        steered = await (images.length > 0
+        steered = await (images.length > 0 && instance.adapter.capabilities.steerImages
           ? instance.adapter.steer(bot.threadId, prompt, images)
           : instance.adapter.steer(bot.threadId, prompt))
           .catch((): SteerOutcome => "indeterminate");
       }
-      // The steer awaited adapter work: re-read every ownership invariant before writing anything.
       const current = store.projectBotForTask(bot.id, bot.threadId);
-      // "indeterminate" never restores: the words may already be in the live turn, and a replay would run them twice.
-      if (
-        (steered === "steered" && current?.busy ||
-          steered === "indeterminate" && current) &&
-        store.taskByThread(bot.id, bot.threadId)
-      ) {
-        if (auth.kind === "session" || DESKTOP_MANAGED) clearUnattended(bot.threadId);
+      // An acknowledgement can arrive with the turn's last output. Only a refusal is safe to replay.
+      const delivered = steered !== "refused";
+      if (delivered && current && store.taskByThread(bot.id, bot.threadId)) {
+        // The receipt belongs to the thread, but only the run we joined can become attended.
+        const sameRun = turn !== undefined && liveTurn(bot.threadId) === turn && !owners.joinRefusal(auth, bot.threadId, senders);
+        if (sameRun && (auth.kind === "session" || DESKTOP_MANAGED)) clearUnattended(bot.threadId);
         const messages = held.items.map((item) => store.appendMessage(bot.threadId, {
           role: "user",
           kind: "text",
@@ -527,19 +531,20 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           queueId: item.messageId,
           peerAsk: item.peerAsk,
           steered: true,
+          ...(steered === "indeterminate" ? { steerUnconfirmed: true } : {}),
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
           ...(item.pointedRefs ? { pointed: item.pointedRefs } : {}),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
-        if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
+        if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at, sameRun ? { reopen: true } : undefined);
         for (const message of messages) handoffs.steered(bot.threadId, steerTarget, instance?.instanceId, message.id);
         const queueIds = held.items.map((item) => item.messageId);
-        settleHeldSteeredQueue(held);
+        settleRecordedSteers(queueIds);
         return json(res, 200, { ok: true, steered: true, threadId: bot.threadId, messages, queueIds });
       }
-      if (steered === "indeterminate") {
+      if (delivered) {
         // No destination left: settle, so a restart cannot replay words a dead turn may have run.
         settleHeldSteeredQueue(held);
         if (!store.taskByThread(bot.id, bot.threadId)) {
@@ -670,6 +675,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const rerunInstance = registry.get(rerunSelection.instanceId)!;
       const rerunRefusal = policyModelRefusal(rerunInstance);
       if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
+      const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId), cloudThreadRefusal(auth, bot.threadId)) : null;
+      if (redoRefused) return json(res, redoRefused.status, redoRefused.body);
       // The same words again on a caller's line: the caller's message again, never the person's own.
       const apiRetry = source.via === "api" && text === source.text?.trim() ? await deps.botApiRetry?.(bot.id, bot.threadId, source, sendId) : null;
       if (apiRetry) return json(res, 202, { ok: true, message: apiRetry });
@@ -697,6 +704,17 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       store.patchTask(bot.id, bot.threadId, { rewound: true });
       return json(res, 200, { activeLeafId: leaf });
     }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/turns\/([\w-]+)\/put-back-files$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      requirePinnedClientThread(m[1], body?.threadId);
+      const bot = requestedTaskBot(m[1], body.threadId);
+      const notYours = cloudThreadRefusal(auth, bot.threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      const answer = await putBackTurnFiles(bot, m[2]!, body.undo === true, anyBotBusy);
+      return json(res, answer.status, answer.body);
+    }
+
     m = path.match(/^\/api\/bots\/([\w-]+)\/respond$/);
     if (m && method === "POST") {
       const body = await readBody(req);
@@ -760,7 +778,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const pending = store.messagesFor(bot.threadId).find((message) => message.card?.requestId === requestId);
         const dismissed = dismissQuestionCard(store, bot.threadId, pending, body);
         if (dismissed) return json(res, dismissed.status, dismissed.body);
-        const outcome = await answerRequest(bot.threadId, bot.modelSelection.instanceId, requestId, behavior, body.message, { id: bot.id, name: bot.name }, body.always === true, body.rememberCommand === true);
+        const outcome = await answerRequest(bot.threadId, bot.modelSelection.instanceId, requestId, behavior, body.message, { id: bot.id, name: bot.name }, body.always === true, body.rememberCommand === true, body.allowTurn === true);
         if (outcome === "unavailable" && isPersistentQuestionCard(pending?.card) && behavior === "answer") {
           if (!pending) return json(res, 404, userError("serverError.chat.questionGone"));
           const answer = typeof body.message === "string" ? body.message.trim() : "";
@@ -888,7 +906,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         }
         if (!owner && !pending) return json(res, 404, { error: "nothing is waiting on an answer in this conversation" });
         const requestOwner = owner ? botForThread(owner.id, threadId) : null;
-        const outcome = await answerRequest(threadId, requestOwner?.modelSelection.instanceId ?? "", requestId, behavior, body.message, owner ? { id: owner.id, name: owner.name } : undefined, body.always === true, body.rememberCommand === true);
+        const outcome = await answerRequest(threadId, requestOwner?.modelSelection.instanceId ?? "", requestId, behavior, body.message, owner ? { id: owner.id, name: owner.name } : undefined, body.always === true, body.rememberCommand === true, body.allowTurn === true);
         if (outcome === "unavailable" && isPersistentQuestionCard(pending?.card) && behavior === "answer") {
           if (!pending?.card) return json(res, 404, userError("serverError.chat.questionGone"));
           const answer = typeof body.message === "string" ? body.message.trim() : "";

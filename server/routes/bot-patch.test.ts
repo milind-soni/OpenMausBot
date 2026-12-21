@@ -1,6 +1,7 @@
 // The relocation guard's scan is the only VPS call this route makes; the mocked scan stands in for SSH
 // and lets each test mutate the store mid-scan deterministically.
 import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,6 +89,30 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
   return { store, bot, activeVpsThreads, privateThreads, patch };
 }
 
+describe("PATCH app permissions", () => {
+  const key = "app-tool:GOOGLEDRIVE_DOWNLOAD_FILE";
+
+  it.each([{}, { soul: "New instructions" }])("does not restore a grant revoked during interruption (%j)", async (profile) => {
+    const { store, bot, patch } = fixture({
+      interruptAllDirectThreads: async () => { store.patchBot(bot.id, { alwaysAllow: [] }); },
+      routines: () => ({ activeBotRunForBot: () => null }),
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local", alwaysAllow: [key] });
+    const result = await patch(bot.id, { ...profile, computer: "off", alwaysAllow: [key] });
+    expect(result.status).toBe(409);
+    expect(store.bot(bot.id)?.alwaysAllow).toEqual([]);
+  });
+
+  it("allows retention and removal but not adding the grant back", async () => {
+    const { store, bot, patch } = fixture();
+    store.patchBot(bot.id, { alwaysAllow: [key] });
+    expect((await patch(bot.id, { alwaysAllow: [key] })).status).toBe(200);
+    expect((await patch(bot.id, { alwaysAllow: [] })).status).toBe(200);
+    expect((await patch(bot.id, { alwaysAllow: [key] })).status).toBe(409);
+    expect(store.bot(bot.id)?.alwaysAllow).toEqual([]);
+  });
+});
+
 describe("PATCH /api/bots/:id memory model", () => {
   it("saves a model from the bot's OpenRouter connection and restores Automatic on null", async () => {
     const memoryModel = { instanceId: "router", model: "vendor/memory" };
@@ -98,8 +123,8 @@ describe("PATCH /api/bots/:id memory model", () => {
 
     expect((await patch(bot.id, { memoryModel: { ...memoryModel, instanceId: "other" } })).status).toBe(400);
     expect((await patch(bot.id, { memoryModel: { ...memoryModel, model: "vendor/unknown" } })).status).toBe(400);
-    expect((await patch(bot.id, { memoryModel }, { headers: { "x-openmausbot-companion": "1" } })).status).toBe(403);
-    expect(await patch(bot.id, { memoryModel })).toMatchObject({ status: 200, body: { bot: { modelSelection: chatModel, memoryModel } } });
+    expect((await patch(bot.id, { memoryModel: { ...memoryModel, model: "vendor/unknown" } }, { headers: { "x-openmausbot-companion": "1" } })).status).toBe(400);
+    expect(await patch(bot.id, { memoryModel }, { headers: { "x-openmausbot-companion": "1" } })).toMatchObject({ status: 200, body: { bot: { modelSelection: chatModel, memoryModel } } });
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toEqual(memoryModel);
     expect((await patch(bot.id, { memoryModel: null })).status).toBe(200);
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toBeUndefined();
@@ -922,7 +947,7 @@ describe("PATCH /api/bots/:id This computer vs AI that needs Full access", () =>
 describe("PATCH /api/bots/:id from the owner's paired phone", () => {
   const phone = { headers: { "x-openmausbot-companion": "1" } };
   const engine = (instanceId: string) => ({ instanceId, driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } }) as unknown as ProviderInstance;
-  const setup = () => fixture({ registry: { get: engine }, supportsApprovalMode: () => true } as unknown as Partial<BotPatchRouteDeps>);
+  const setup = (extra: Partial<BotPatchRouteDeps> = {}) => fixture({ registry: { get: engine }, supportsApprovalMode: () => true, ...extra } as unknown as Partial<BotPatchRouteDeps>);
 
   it("changes what the phone's bot settings offer, as on the owner's Cloud", async () => {
     const { store, bot, patch } = setup();
@@ -937,6 +962,58 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
     expect(store.bot(bot.id)?.hidden).toBe(true);
   });
 
+  it("changes what the bot may use, where it works, who sees it and how it runs, as the desktop does", async () => {
+    const closeForBot = vi.fn();
+    const refresh = vi.fn();
+    const { store, bot, patch } = setup({ browserLive: { closeForBot }, cacheKeepWarm: { refresh } } as unknown as Partial<BotPatchRouteDeps>);
+    const checker = store.createBot({ name: "Checker" });
+    const folder = tmpdir();
+
+    const saved = await patch(bot.id, {
+      cwd: folder, computer: "browser", browser: true, recordBrowserSteps: true, xResearch: true, cloudBackend: "vps",
+      composio: true, connectorScopes: { apps: { gmail: "read" } },
+      visibility: "admins", checkWork: { checker: checker.id }, cacheKeepWarm: true, maxThreads: 2,
+    }, phone);
+
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({
+      cwd: folder, computer: "browser", browser: true, recordBrowserSteps: true, xResearch: true, cloudBackend: "vps",
+      composio: true, connectorScopes: { apps: { gmail: "read" } },
+      visibility: "admins", checkWork: { checker: checker.id }, cacheKeepWarm: true, maxThreads: 2,
+    });
+    expect(closeForBot).toHaveBeenCalledWith(bot.id);
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("still checks each of those fields as it does for the desktop", async () => {
+    const { store, bot, patch } = setup();
+    store.patchBot(bot.id, { busy: true });
+
+    expect((await patch(bot.id, { cwd: "/no/such/folder/here" }, phone)).status).toBe(400);
+    expect((await patch(bot.id, { maxThreads: 999 }, phone)).status).toBe(400);
+    expect((await patch(bot.id, { checkWork: { checker: bot.id } }, phone)).status).toBe(400);
+    expect((await patch(bot.id, { cloudBackend: "vps" }, phone)).status).toBe(409);
+    expect((await patch(bot.id, { browser: false }, phone)).status).toBe(409);
+    const after = store.bot(bot.id)!;
+    expect([after.cwd, after.maxThreads, after.cloudBackend, after.browser, after.checkWork]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("moves a bot off This computer, never onto it", async () => {
+    const { store, bot, patch } = setup({
+      interruptAllDirectThreads: async () => {},
+      routines: () => ({ activeBotRunForBot: () => null }),
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local" });
+
+    expect((await patch(bot.id, { computer: "cloud" }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.computer).toBe("cloud");
+    expect((await patch(bot.id, { computer: null }, phone)).status).toBe(403);
+    expect((await patch(bot.id, { cloudBackend: ["vps"] }, phone)).status).toBe(403);
+    const refused = await patch(bot.id, { computer: "local" }, phone);
+    expect(refused).toMatchObject({ status: 403, body: { error: "Set on the computer: a bot's \"computer\"." } });
+    expect(store.bot(bot.id)?.computer).toBe("cloud");
+  });
+
   it("still needs the Auto warning confirmed for This computer, and still leaves Custom to the desktop", async () => {
     const { store, bot, patch } = setup();
     store.patchBot(bot.id, { computer: "local", approvalMode: "ask" });
@@ -949,14 +1026,16 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
 
   it.each<Record<string, unknown>>([
     { computer: "local" },
-    { cwd: "/Users/someone" },
     { toolsOff: ["browser"] },
     { toolScope: "all" },
     { reportsTo: "bot_other" },
     { chiefOfStaff: true },
     { alwaysAllow: ["Bash(rm -rf /)"] },
     { approvalMode: "full", computer: "local" },
-  ])("keeps where it runs, its folder, tools and chain of command on the host: %j", async (body) => {
+    { phoneApps: { calendar: "write" } },
+    { teamFilesEdit: true },
+    { localVm: { keepDesktopRunning: true } },
+  ])("keeps This computer, its tools and chain of command on the host: %j", async (body) => {
     const { store, bot, patch } = setup();
     const refused = await patch(bot.id, body, phone);
     expect(refused.status).toBe(403);

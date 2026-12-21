@@ -12,6 +12,7 @@ import { RESTORE_PROMPT, takeDialogs } from "./browser-pane-dialogs.mjs";
 import { createEchoes } from "./browser-pane-input.mjs";
 import { createDialogGate } from "./browser-pane-under-dialog.mjs";
 import { captureUndrawn, windowDraws } from "./browser-pane-capture.mjs";
+import { fromPageOf, pageOf, pageSize, pageToWindow } from "./place-page.mjs";
 
 const { normalizeDesktopWorkspaceBounds } = desktopWorkspace;
 const PERSON_INPUT = new Set(["mouseDown", "keyDown", "rawKeyDown", "char", "mouseWheel", "gestureScrollBegin", "touchStart"]);
@@ -38,7 +39,7 @@ const isObject = (value) => Object.prototype.toString.call(value) === "[object O
  * page's bridge.
  */
 export function fromAppWindow(event, window) {
-  if (!window || window.isDestroyed() || event?.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame) {
+  if (!fromPageOf(event, window)) {
     throw new Error("Sign-in import belongs to the main app window");
   }
 }
@@ -93,7 +94,7 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
     try {
       // Electron's WebContents.focus() can activate its owner window on macOS.
       if (win.isDestroyed() || !win.isFocused() || contents.isDestroyed() || !contents.isFocused()) return;
-      const hostContents = win.webContents;
+      const hostContents = pageOf(win);
       if (hostContents && !hostContents.isDestroyed()) hostContents.focus();
     } catch {}
   }
@@ -177,7 +178,7 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
         const visible = Boolean(shownIn && panel.wanted && panel.bounds && panel.browser === key && browser.active === tab);
         try {
           if (visible) {
-            entry.view.setBounds(panel.bounds);
+            entry.view.setBounds(pageToWindow(shownIn, panel.bounds));
             if (entry.window !== shownIn) place(entry, shownIn);
             else if (!entry.visible) shownIn.contentView.addChildView(entry.view);
           }
@@ -453,14 +454,15 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
 
   /** A renderer that reloads or crashes never hides what its panel showed. */
   function watchRenderer(win) {
-    if (watched.has(win.webContents)) return;
-    watched.add(win.webContents);
+    const page = pageOf(win);
+    if (watched.has(page)) return;
+    watched.add(page);
     const hide = () => {
       panel = NO_PANEL;
       layout();
     };
-    win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) hide(); });
-    win.webContents.on("render-process-gone", hide);
+    page.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) hide(); });
+    page.on("render-process-gone", hide);
   }
 
   async function create(message) {
@@ -635,6 +637,11 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       if (proc !== server) return true;
       const message = paneMessageToMain(raw);
       if (!message) {
+        // A refused tab creation still owes its requester an answer: without one the server waits out its
+        // request timeout for a reply that was never going to come.
+        if (raw.op === "create" && Number.isSafeInteger(raw.req) && raw.req > 0 && typeof raw.browser === "string") {
+          post({ op: "answer", browser: raw.browser, req: raw.req, error: { message: "The browser pane refused that tab URL." } });
+        }
         log("browser pane: refused a malformed message from the server");
         return true;
       }
@@ -650,7 +657,7 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       const win = owner();
       if (win && !win.isDestroyed()) watchRenderer(win);
       const wanted = input.visible === true && Boolean(win) && !win.isDestroyed();
-      const bounds = wanted ? normalizeDesktopWorkspaceBounds(input.bounds, win.getContentSize()) : panel.bounds;
+      const bounds = wanted ? normalizeDesktopWorkspaceBounds(input.bounds, pageSize(win)) : panel.bounds;
       const next = { botId: input.botId, threadId, profile };
       panel = samePanel(next, panel) ? { ...panel, wanted, bounds } : { ...next, wanted, bounds, browser: null };
       layout();

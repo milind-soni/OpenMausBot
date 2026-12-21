@@ -231,6 +231,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([expect.objectContaining({ message: rebuiltSessionNotice("Codex") })]);
   });
 
+  it("cold-starts an ephemeral room thread from the full window without trying to resume it", async () => {
+    await fx.create();
+    const dump = join(fx.scratch, "cold-ephemeral-room.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const recoveryText = "The whole room window\nUser: go on";
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-cold-room", text: "only the new line", resumeCursor: "unsaved-room-thread", recoveryText, ephemeral: true,
+    });
+    await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.map((call: { method: string }) => call.method)).not.toContain("thread/resume");
+    expect(calls.find((call: { method: string }) => call.method === "thread/start").params.ephemeral).toBe(true);
+    expect(calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(fx.recorder.events.filter((event) => event.type === "session.started" && event.turnId === turnId)).toMatchObject([{ rebuilt: true }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice" && event.turnId === turnId)).toEqual([]);
+  });
+
   it("unarchives an archived native thread and resumes it instead of failing every retry", async () => {
     await fx.create();
     const dump = join(fx.scratch, "archived-thread.json");
@@ -278,6 +295,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(calls.map((call: { method: string }) => call.method)).toEqual(["initialize", "initialized", "config/read", "thread/resume", "thread/start", "turn/start"]);
     expect(calls.find((call: { method: string }) => call.method === "thread/start").params).toMatchObject({ model: "m1", modelProvider: "magpie" });
     expect(calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(fx.recorder.events.filter((e) => e.type === "session.started")).toMatchObject([{ rebuilt: true }]);
+  });
+
+  it("rebuilds a thread whose resume codex-cli 0.169.0 refuses while loading the configuration", async () => {
+    await fx.create({ mode: "resume" });
+    const dump = join(fx.scratch, "provider-mismatch-0169.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({
+      code: -32600,
+      message: "failed to load configuration: Cannot change this thread's model provider from `provider-a` to `provider-b` on resume.",
+    });
+    const recoveryText = "History\nUser: go on";
+    await fx.instance.adapter.sendTurn({ threadId: "t-provider-moved-0169", text: "go on", resumeCursor: "custom-thread", recoveryText, model: "provider-b::m2" });
+    await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.map((call: { method: string }) => call.method)).toEqual(["initialize", "initialized", "config/read", "thread/resume", "thread/start", "turn/start"]);
+    expect(calls.find((call: { method: string }) => call.method === "thread/start").params).toMatchObject({ model: "m2", modelProvider: "provider-b" });
     expect(fx.recorder.events.filter((e) => e.type === "session.started")).toMatchObject([{ rebuilt: true }]);
   });
 
@@ -552,6 +586,39 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.some((event) => event.type === "runtime.error" && event.message.includes("Update Codex"))).toBe(true);
     const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
     expect(calls.some((call: { method: string }) => call.method === "turn/start" || call.method === "thread/start")).toBe(false);
+  });
+
+  it("explains an unsupported instruction update even when the current input is the full recovery prompt", async () => {
+    await fx.create({ mode: "instructions-unsupported" });
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-full-input", text: "go", system: "rules", resumeCursor: "old-session", recoveryText: "go",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([
+      { message: expect.stringContaining("Update Codex") },
+    ]);
+  });
+
+  it.each(["instructions-unsupported", "instructions-unknown-variant"])("moves to a fresh session with the full block when native instruction updates are unsupported and recovery text is available (%s)", async (mode) => {
+    await fx.create({ mode });
+    const dump = join(fx.scratch, "unsupported-recovery.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-old-codex", text: "go", system: "rules", resumeCursor: "old-session", recoveryText: "History\nUser: earlier",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params?: Record<string, unknown> }>;
+    expect(calls.filter((call) => call.method === "thread/start")).toHaveLength(1);
+    expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+    const started = calls.find((call) => call.method === "thread/start")!;
+    expect(String(started.params?.developerInstructions)).toContain("rules");
+    const turn = calls.find((call) => call.method === "turn/start")!;
+    expect(JSON.stringify(turn.params?.input)).toContain("earlier");
+    expect(fx.recorder.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "instruction_unsupported" }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([
+      { message: expect.stringContaining("cannot update instructions in an existing session") },
+    ]);
+    expect(fx.recorder.events.some((event) => event.type === "runtime.error" && String(event.message).includes("Update Codex"))).toBe(false);
   });
 
   it.each([

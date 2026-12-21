@@ -24,7 +24,7 @@ import type { ConnectorCardData } from "./connector-card.ts"; import type { McpC
 import type { SkillRequestCardData } from "./skill-request.ts"; import type { OutsideWriteCardField } from "./outside-write.ts";
 import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
-import type { WidgetPayload } from "./widget.ts";
+import type { WidgetPayload } from "./widget.ts"; import type { HomeWidget } from "./home-widget.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
 import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts"; import type { RuntimeEvent, SubagentRecord } from "./runtime-events.ts";
 import type { NotificationLogEntry } from "./notification.ts";
@@ -44,9 +44,11 @@ export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCod
 export type { ForkOrigin, TaskClosedBy, TaskOpenedBy, ThreadMachine } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
 export type { AuthPairResponse, AuthSessionResponse, BotCreateResponse, BotsResponse, BotUpdateResponse, CompanionE2EDescriptor, CompanionEndpointsSnapshot, InstancesResponse, LoopbackSessionResponse, PairedDevice, PairedSession, PairRequest, PairResponse, RoomCreateResponse, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, SearchHit, SearchResponse, SignedInSessionResponse, TaskResponse, WireComputerControl, WireInstance, WireMessagePage, WireModelOption } from "./responses.ts";
 
+export const GLOBAL_EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+
 /** Reasoning-effort levels, ascending: a union of what any engine accepts;
  * each driver declares the subset its CLI will take. */
-export const EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export function isEffortLevel(value: unknown): value is EffortLevel {
@@ -88,6 +90,8 @@ export type MausExpression = string;
  * never counts as busy. */
 export type BotActivity = "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
 
+export type TaskUsageBilling = "metered" | "subscription" | "local" | "mixed";
+
 /** What a task has spent, banked once per settled turn. */
 export interface TaskUsage {
   input: number;
@@ -96,6 +100,8 @@ export interface TaskUsage {
   cachedInput?: number;
   /** null until any turn reported a cost — most engines never do */
   costUsd: number | null;
+  /** how cost-bearing turns on this task were billed */
+  billing?: TaskUsageBilling;
   turns: number;
   /** the most recent settled turn on its own */
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
@@ -131,8 +137,9 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   projectId?: string;
   /** Detached routine execution, reachable through its visible results card. */ routineRunId?: string;
   /** Read by nothing: a conversation keeps no mark of the outside work it held, and a saved one stays only so a record still loads. */ outside?: true;
-  /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true; /** Opened with a key its owner marked as acting for them: at the bot's own level, not outside, while that key still does (server/bot-api-host.ts). */ botApiAsOwner?: true;
+  /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true; /** Opened with a key its owner marked as acting for them: at the bot's own level, not outside, while that key still does (server/bot-api-host.ts). */ botApiAsOwner?: true; /** Only the scoped platform API can address this thread externally. */ botApiPlatform?: true;
   /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy;
+  /** Show and tell's own conversation with this bot: its turns end without a "done" notice or an unread mark. */ quiet?: true;
   /** On a team's server: one person's conversation, seen by them alone (never by another member or an admin). */
   private?: true;
   /** On a team's server: a private conversation its person shared, never private again. `sharedWith`: shared with one person,
@@ -341,6 +348,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   toolsOff?: ToolGroup[];
   /** Queue direct-chat messages behind outstanding delegated work. */
   parkDirectMessages?: boolean;
+  /** Its own limit on threads running at once, 1 to 16. Absent: the number in Settings. */
+  maxThreads?: number;
   /** true after an edit/branch-switch rewound the visible conversation. */
   rewound?: boolean;
   pinned?: boolean;
@@ -499,6 +508,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
     label?: string;
     /** error rows: the reply came back; only a step the turn ran failed or wasn't allowed. */
     partial?: boolean;
+    /** error rows: queued channel lines whose reported start failure this row records, so restart recovery does not report it again. */
+    failedQueueIds?: string[];
   };
   /** A bot line a "post" webhook wrote: whoever called the webhook chose
    * its words. On a room line this also carries `from`, so the room renders
@@ -506,6 +517,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   webhookPost?: boolean;
   /** user messages sent INTO a running turn (capabilities.queueing). */
   steered?: boolean;
+  /** A steer with no acknowledgement may already have run. Never replay it automatically. */
+  steerUnconfirmed?: true;
   /** user messages a peer bot handed to this thread's RUNNING turn: peer
    * context folded in mid-turn, never a new request. The text is stored
    * enveloped exactly as injected. */
@@ -567,16 +580,15 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** On a conversational bot's user line: the picker label of the quick model its reply ran on. */
   quickModel?: string;
   /** On a "Sent to" hand-off row: the done_when the sender set, redacted, so the chip can show what counts as finished. */
-  doneWhen?: string; /** On a Check before done line that sent the answer back for fixing: that round, so a client can fold the answer it replaced. */ checkRound?: number;
+  doneWhen?: string; /** On a Check before done line that sent the answer back for fixing: that round, so a client can fold the answer it replaced. */ checkRound?: number; /** On its closing line, always (empty when nothing changed): what the fixes changed, shown folded under it. */ checkChanges?: string;
   /** Set on the user-role line another bot delivered into this bot's own
    * conversation (coordinate_bots, start_thread). `incident`: the line is a
    * Team incidents report about that bot's thread
    * in `threadId`, not its words; `notified`: the person was already buzzed. */
   peerAsk?: { botId: string; name: string; unattended?: boolean; incident?: { threadId: string; notified?: boolean } };
-  /** One reaction per person (shared/reactions.ts REACTIONS). `by` is "user"
-   * on a workspace one person uses, otherwise that person's opaque key, the
-   * one GET /api/auth/session returns as `reactor`. `name` is attribution
-   * only; `at` is when they chose it. */
+  /** One reaction per reactor (shared/reactions.ts REACTIONS). `by` is "user"
+   * on a workspace one person uses, a person's opaque key, or a bot's id.
+   * `name` is attribution only; `at` is when they chose it. */
   reactions?: Array<{ emoji: string; by: string; name?: string; at?: number }>;
   /** user lines a 👍 or 👎 made: the person reacted with this emoji to
    * `replyToId` instead of typing. Clients show the reaction on that message
@@ -650,6 +662,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   allowKey?: string;
   /** the provider can remember an allow for the rest of its session. */
   allowSession?: boolean;
+  /** the harness can remember an allow for this single active turn only. */
+  allowTurn?: boolean;
   /** Exact native command offered for an owner/admin to remember. */
   commandAllowlist?: CommandAllowlistCandidate;
   /** Local actions never share remembered grants with cloud/tool approvals. */
@@ -806,7 +820,7 @@ export interface GroupTask extends TaskCreation {
   lastThreadOrderAt?: number;
   /** Whether the title is eligible for automatic updates. Absent on older threads. */
   titleMode?: WireTask["titleMode"];
-  titleFromFirstMessage?: true;
+  titleFromFirstMessage?: true; /** The member bot that opened this thread (manage_room new_thread), the only bot that may rename it; absent when the person opened it. */ openedByBotId?: string;
   /** Whether a turn is actively running in this thread. */
   working?: boolean;
   /** The member bot currently speaking or generating in this thread, if any. */
@@ -850,6 +864,8 @@ export interface WireGroup {
   cwd?: string;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
+  /** A team-wide group created without bots. Losing a room's last bot does not set this. */
+  peopleOnly?: true;
   /** sidebar section heading this room is filed under, plus optional default-group & cross-department markers. */
   section?: string; defaultKind?: DefaultGroupKind; crossDepartment?: boolean;
   /** New user-created rooms start with setup pending. */
@@ -948,6 +964,9 @@ export type ServerFrame =
   | { kind: "group.deleted"; groupId: string }
   | { kind: "routine"; routine: Routine }
   | { kind: "routine.deleted"; routineId: string }
+  /** A home-screen widget was pinned or re-pinned (whole widget), or unpinned. */
+  | { kind: "home-widget"; widget: HomeWidget }
+  | { kind: "home-widget.deleted"; id: string }
   | { kind: "routine.run"; run: RoutineRun }
   | { kind: "webhook"; webhook: WebhookTrigger }
   | { kind: "webhook.attempt"; attempt: WebhookAttempt }
@@ -977,6 +996,7 @@ export type ServerFrame =
   /** A job is waiting for the phone whose registry key this is; it polls now. */
   | { kind: "device.job"; phone: string; id: string }
   /** Who is here on a Team Cloud (shared/team-presence.ts). */
+  | { kind: "team.direct" }
   | PresenceFrame | /** A Team Board item was made, changed or removed (board.ts). */ BoardItemFrame
   /** The config status object spread flat into the frame. */
   | ({ kind: "config" } & Record<string, unknown>);

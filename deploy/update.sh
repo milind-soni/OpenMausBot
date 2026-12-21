@@ -440,6 +440,28 @@ move_installer_layout() {
   installer_compose >compose.yaml.update.tmp && mv compose.yaml.update.tmp compose.yaml &&
     installer_caddyfile >Caddyfile.update.tmp && mv Caddyfile.update.tmp Caddyfile
 }
+# The 404 for the platform admin route is a second wall: the server refuses that route through any proxy anyway. So a
+# Caddyfile with no single bare `handle {` to put it before (one edited by hand), or one Caddy refuses with it (checked
+# in a one-off Caddy container, `--no-deps` so the server stays down), is left as it was, and the update goes on.
+protect_platform_admin() {
+  rm -f "$STATE/Caddyfile.before"
+  cp -p Caddyfile Caddyfile.update.tmp && installer_caddyfile | awk '
+    NR == FNR {
+      if (/^[[:space:]]*@platform_admin /) copying = 1
+      if (copying) rule = rule $0 ORS
+      if (copying && /^[[:space:]]*}/) copying = 0
+      next
+    }
+    /^[[:space:]]*handle[[:space:]]*[{][[:space:]]*$/ { print rule; matches++ }
+    { print }
+    END { if (matches != 1 || !rule) exit 1 }
+  ' - Caddyfile >Caddyfile.update.tmp &&
+    compose run --rm --no-deps -T -v "$PWD/Caddyfile.update.tmp:/etc/caddy/Caddyfile.update:ro" caddy \
+      caddy validate --config /etc/caddy/Caddyfile.update --adapter caddyfile </dev/null >>"$LOG" 2>&1 &&
+    cp -p Caddyfile "$STATE/Caddyfile.before" && mv Caddyfile.update.tmp Caddyfile && return 0
+  rm -f Caddyfile.update.tmp "$STATE/Caddyfile.before"
+  return 1
+}
 installer_compose() {
   cat <<'COMPOSE'
 # Written by MausBot's installer (deploy/install.sh), and written again each time it runs: put your own settings in
@@ -478,6 +500,8 @@ services:
       OMB_PHONE_RELAY:
       # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
       OMB_LICENSE_KEY:
+      # Raises the most bots one workspace holds from 100, up to 10000, when .env sets it.
+      OMB_MAX_WORKSPACE_BOTS:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s
@@ -523,6 +547,14 @@ installer_caddyfile() {
 	# through unchanged: the receiver routes on /hooks/<id>.
 	handle /hooks/* {
 		reverse_proxy unix//run/openmausbot/hooks.sock
+	}
+
+	# The embedded platform's admin route provisions tenants: never from the
+	# internet. The server refuses it through any proxy too unless
+	# OMB_PLATFORM_ADMIN_ORIGIN names an admin origin this edge does not serve.
+	@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$
+	handle @platform_admin {
+		respond 404
 	}
 
 	handle {
@@ -1023,9 +1055,12 @@ phase swap
 rm -f "$LAST"
 drop_older_copies
 say "Starting $(new_name)…"
+refresh_edge=no
 if old_installer_layout; then
   if move_installer_layout; then say "Caddy moves to its own container, so HTTPS stays up whenever the server restarts on its own."
   else roll_back "The installer's compose.yaml and Caddyfile could not be rewritten (see $LOG)." 1; fi
+elif [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && [ -f Caddyfile ] && ! grep -qF 'handle @platform_admin' Caddyfile; then
+  if protect_platform_admin; then refresh_edge=yes; fi
 fi
 pin_image "$J_target"
 # Where Caddy waits for a healthy server (a Compose file from before Caddy had its own container), `up` itself waits,
@@ -1035,6 +1070,9 @@ if ! compose up -d --no-build >>"$LOG" 2>&1 && [ "$(inspect '{{.Image}}' "$(cont
   roll_back "$STORE could not start $(new_name) (see $LOG)." 1
 fi
 
+if [ "$refresh_edge" = yes ]; then
+  compose up -d --no-build --no-deps --force-recreate caddy >>"$LOG" 2>&1 || roll_back "Could not reload Caddy (see $LOG)." 1
+fi
 phase wait
 say "Waiting for it to answer and to be able to start bots…"
 if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then

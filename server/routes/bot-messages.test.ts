@@ -169,6 +169,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const steerQueued = async (queueId: string) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
+    return { status: response.status, body: await response.json() };
+  };
   const show = (sample: string, thread = threadId): string => {
     const result = createAgentCard({ store, bot, threadId: thread, input: { tool: "show_widget", widget: WIDGET_SAMPLES[sample] } });
     if (!result.ok) throw new Error(result.error);
@@ -184,8 +188,68 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/skill-review`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, ...body }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, reviewSkills, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  const putBackFiles = async (turnId: string, body: unknown) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("steering the held bot queue", () => {
+  async function running() {
+    const run = { turn: "first" as string | undefined, switching: false, allowed: true };
+    const clearUnattended = vi.fn();
+    const steer = vi.fn(async (): Promise<"steered" | "indeterminate"> => "steered");
+    const f = await fixture({
+      liveTurn: () => run.turn,
+      runOwners: { joinRefusal: () => run.allowed ? null : "wait" },
+      pendingComputerSelection: () => run.switching,
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true }, steer } }),
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended,
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const queued = queueSteeredMessage(f.bot.id, f.threadId, "one addition", { sendId: SEND });
+    return { ...f, run, steer, clearUnattended, queued };
+  }
+
+  it.each(["replaced", "ended", "unknown", "permission changed"])("records the receipt without changing an unrelated run (%s)", async (change) => {
+    const { run, steer, clearUnattended, store, bot, threadId, steerQueued, queued, sent } = await running();
+    if (change === "unknown") run.turn = undefined;
+    steer.mockImplementationOnce(async () => {
+      if (change === "replaced") run.turn = "next";
+      if (change === "permission changed") run.allowed = false;
+      if (change === "ended") {
+        run.turn = undefined;
+        store.setTaskActivity(bot.id, threadId, "idle");
+        store.patchTask(bot.id, threadId, { archivedAt: 1 });
+      }
+      return change === "replaced" ? "indeterminate" : "steered";
+    });
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id] } });
+    expect(sent()).toMatchObject([{ sendId: SEND, queueId: queued.id, steered: true }]);
+    expect(sent()[0].steerUnconfirmed).toBe(change === "replaced" ? true : undefined);
+    expect(_queuedCount(threadId)).toBe(0);
+    if (change === "ended") expect(store.taskByThread(bot.id, threadId)?.archivedAt).toBe(1);
+    expect(clearUnattended).not.toHaveBeenCalled();
+  });
+
+  it("keeps the queue intact during a computer switch and steers it in order once the same run can accept it", async () => {
+    const { run, steer, clearUnattended, bot, threadId, steerQueued, queued, sent } = await running();
+    const next = queueSteeredMessage(bot.id, threadId, "another", { sendId: OTHER_SEND });
+    run.switching = true;
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { queued: true, threadId } });
+    expect(steer).not.toHaveBeenCalled();
+    expect(clearUnattended).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+    expect(queuedSteeredMessage(bot.id, threadId, SEND)?.id).toBe(queued.id);
+    run.switching = false;
+    expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id, next.id] } });
+    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, "one addition\n\nanother");
+    expect(clearUnattended).toHaveBeenCalledExactlyOnceWith(threadId);
+  });
+});
 
 
 describe("POST /api/threads/:id/respond skill batches", () => {
@@ -1230,5 +1294,167 @@ describe("POST /api/bots/:id/messages with tagged apps", () => {
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe("apps must be a list of up to 5 app slugs");
     expect(state.accepted).toEqual([]);
+  });
+});
+
+describe("putting a turn's files back", () => {
+  const digestOf = (store: Store, threadId: string, botId: string, turnId: string, files: Record<string, unknown>) => store.appendMessage(threadId, {
+    role: "bot", kind: "digest", turnId, text: "digest",
+    digest: { turnId, botId, threadId, at: 1, durationMs: 1, tools: [], memory: [], hookCoverage: "full", reply: "", files: { changed: ["a.txt"], added: ["b.txt"], deleted: ["c.txt"], ...files } } as Message["digest"],
+  });
+  const filesOf = (store: Store, threadId: string, id: string) => store.messagesFor(threadId).find((msg) => msg.id === id)?.digest?.files;
+
+  it("puts back only the turn's own files of a fully listed kept turn, marks the digest, and undoes it", async () => {
+    const calls: unknown[][] = [];
+    const { store, bot, threadId, putBackFiles } = await fixture({ putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
+    const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
+    store.patchMessage(threadId, kept.id, { digest: kept.digest }, { kind: "digest.files", key: `${threadId}:turn-kept` });
+    digestOf(store, threadId, bot.id, "turn-not-kept", {});
+    digestOf(store, threadId, bot.id, "turn-cut", { kept: true, truncated: 3 });
+    expect((await putBackFiles("turn-not-kept", { threadId })).status).toBe(404);
+    expect((await putBackFiles("turn-unknown", { threadId })).status).toBe(404);
+    expect((await putBackFiles("turn-cut", { threadId })).status).toBe(404);
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(calls).toEqual([[bot.id, "turn-kept", "turn-kept-undo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function) }]]);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: true });
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "these files are already put back" } });
+    expect((await putBackFiles("turn-kept", { threadId, undo: true })).status).toBe(200);
+    expect(calls[1]).toEqual([bot.id, "turn-kept-undo", "turn-kept-redo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function), replaceUndo: true, dropSource: true }]);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: false });
+    expect(await putBackFiles("turn-kept", { threadId, undo: true })).toMatchObject({ status: 409, body: { error: "these files are not put back" } });
+    digestOf(store, threadId, "another-bot", "turn-other-bot", { kept: true });
+    expect((await putBackFiles("turn-other-bot", { threadId })).status).toBe(404);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("refuses while any bot works, says when the files are gone, and refuses who may not see the thread", async () => {
+    let busy = true;
+    let reason: "gone" | "failed" | "busy" = "busy";
+    const { store, bot, threadId, putBackFiles } = await fixture({ threadBusy: () => busy, putBackFiles: async () => ({ ok: false, reason }) });
+    const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
+    busy = false;
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
+    reason = "failed";
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(500);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
+    reason = "gone";
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(410);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: false });
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(404);
+    const refused = await fixture({ cloudThreadRefusal: () => "not yours", putBackFiles: async () => { throw new Error("must not run"); } });
+    digestOf(refused.store, refused.threadId, refused.bot.id, "turn-kept", { kept: true });
+    expect(await refused.putBackFiles("turn-kept", { threadId: refused.threadId })).toMatchObject({ status: 403, body: { error: "not yours" } });
+  });
+
+  it("lets the asker retry it but not redo its step where they may not change the conversation, so its files stay", async () => {
+    const putBack = vi.fn(async () => ({ ok: true as const }));
+    const { store, bot, threadId, state, edit } = await fixture({ runOwners: createRunOwners({ shared: () => true, directRequest: () => undefined, roomRequestMessageId: () => undefined, isRoom: () => false,
+      messages: () => [], personName: () => undefined, language: () => undefined }), runActor: () => ({ person: "p_priyapriyapriyapriyapr", admin: false }), cloudThreadRefusal: () => "not yours", putBackFiles: putBack });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report", sender: { name: "Priya", id: "p_priyapriyapriyapriyapr" } });
+    store.patchMessage(threadId, digestOf(store, threadId, bot.id, "turn-latest", { kept: true }).id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 403, body: { error: "not yours" } });
+    expect(putBack).not.toHaveBeenCalled();
+    expect(state.started).toEqual([]);
+    expect((await edit(request.id, { threadId, text: request.text })).status).toBe(202);
+  });
+
+  it("redoes the latest step: puts its kept files back, then runs its request again with the same words", async () => {
+    const calls: unknown[][] = [];
+    let result: { ok: true } | { ok: false; reason: "failed" } = { ok: false, reason: "failed" };
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async (...args: unknown[]) => { calls.push(args); return result; } });
+    const older = store.appendMessage(threadId, { role: "user", kind: "text", text: "Write the report" });
+    const olderStep = digestOf(store, threadId, bot.id, "turn-older", { kept: true });
+    store.patchMessage(threadId, olderStep.id, { requestMessageId: older.id });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(older.id, { threadId, text: older.text, redoTurnId: "turn-older" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(await edit(older.id, { threadId, text: older.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 500, body: { error: "the files could not be put back — check that the folder can be written to, then try again" } });
+    expect(state.started).toEqual([]);
+    result = { ok: true };
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest", sendId: SEND })).toMatchObject({ status: 202, body: { ok: true } });
+    expect(calls.map((call) => call[1])).toEqual(["turn-latest", "turn-latest"]);
+    expect(filesOf(store, threadId, step.id)).toMatchObject({ kept: true, putBack: true });
+    expect(state.started).toEqual([{ text: "Tidy the report", opts: expect.objectContaining({ editedMessageId: request.id, sendId: SEND }) }]);
+  });
+
+  it("redoes a step whose files are already back or were never kept without putting files back, refuses a cut-short one, and never while the thread works", async () => {
+    const calls: unknown[][] = [];
+    let busy = false;
+    const { store, bot, threadId, state, edit } = await fixture({ threadBusy: () => busy, putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true, putBack: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    busy = true;
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "the thread is working — stop it before editing" } });
+    busy = false;
+    expect((await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).status).toBe(202);
+    const cut = store.appendMessage(threadId, { role: "user", kind: "text", text: "Sort the notes" });
+    const cutStep = digestOf(store, threadId, bot.id, "turn-cut", { truncated: 1 });
+    store.patchMessage(threadId, cutStep.id, { requestMessageId: cut.id });
+    expect(await edit(cut.id, { threadId, text: cut.text, redoTurnId: "turn-cut" })).toMatchObject({ status: 404, body: { error: "this turn's files were not kept" } });
+    const plain = store.appendMessage(threadId, { role: "user", kind: "text", text: "Say hi" });
+    const plainStep = digestOf(store, threadId, bot.id, "turn-plain", {});
+    store.patchMessage(threadId, plainStep.id, { requestMessageId: plain.id });
+    expect((await edit(plain.id, { threadId, text: plain.text, redoTurnId: "turn-plain" })).status).toBe(202);
+    expect(calls).toEqual([]);
+    expect(state.started.map((started) => started.text)).toEqual(["Tidy the report", "Say hi"]);
+  });
+
+  it("refuses the redo when another step became the latest while the files went back", async () => {
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async () => {
+      const later = store.appendMessage(threadId, { role: "user", kind: "text", text: "Rename the report" });
+      store.patchMessage(threadId, digestOf(store, threadId, bot.id, "turn-later", {}).id, { requestMessageId: later.id });
+      return { ok: true };
+    } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "the step's files were put back, but the chat changed meanwhile, so it was not run again — Undo on the step reverses the put back" } });
+    expect(store.messagesFor(threadId).find((msg) => msg.id === step.id)?.digest?.files).toMatchObject({ putBack: true });
+    expect(state.started).toEqual([]);
+  });
+
+  it("refuses the redo when someone asked again after the step, when its kept files were found gone, and while its files are going back or being undone", async () => {
+    let finish = (): void => undefined;
+    let entered = (): void => undefined;
+    const going = new Promise<void>((resolve) => { entered = resolve; });
+    let reason: "gone" | "wait" = "gone";
+    const { store, bot, threadId, state, edit, putBackFiles } = await fixture({ putBackFiles: async () => {
+      if (reason === "gone") return { ok: false, reason: "gone" };
+      entered();
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { ok: true };
+    } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 410, body: { error: "these files are no longer kept" } });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 410, body: { error: "these files are no longer kept" } });
+    const next = store.appendMessage(threadId, { role: "user", kind: "text", text: "Sort the notes" });
+    const backStep = digestOf(store, threadId, bot.id, "turn-back", { kept: true, putBack: true });
+    store.patchMessage(threadId, backStep.id, { requestMessageId: next.id });
+    reason = "wait";
+    const undo = putBackFiles("turn-back", { threadId, undo: true });
+    await going;
+    expect(await edit(next.id, { threadId, text: next.text, redoTurnId: "turn-back" })).toMatchObject({ status: 409, body: { error: "these files are being put back or undone — try again when that finishes" } });
+    finish();
+    expect((await undo).status).toBe(200);
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "only for people", peopleOnly: true });
+    expect(await edit(next.id, { threadId, text: next.text, redoTurnId: "turn-back" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(state.started).toEqual([]);
+  });
+
+  it("refuses the redo when a steer came in after the request, before its step finished", async () => {
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async () => ({ ok: true }) });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "and keep the title" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(state.started).toEqual([]);
   });
 });

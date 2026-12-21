@@ -14,6 +14,7 @@ export function RenameTitle({
   showEditButton = false,
   editable = true,
   editRequest = 0,
+  startEditing = false,
   title,
   className,
   editButtonClassName,
@@ -27,12 +28,14 @@ export function RenameTitle({
   /** False: the name is shown and opens `onActivate`, with no way to rename it here (a My Cloud bot open in place). */
   editable?: boolean;
   editRequest?: number;
+  /** Mounts straight into the field, for a caller that shows the field only while renaming. */
+  startEditing?: boolean;
   title?: string;
   className?: string;
   editButtonClassName?: string;
   inputClassName?: string;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing && editable);
   const [draft, setDraft] = useState(value);
   const handledRequest = useRef(editRequest);
 

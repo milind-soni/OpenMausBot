@@ -34,3 +34,11 @@ export function fileTypeIcon(name: string): LucideIcon {
   if (dot <= 0 || dot === name.length - 1) return File;
   return ICON_BY_EXTENSION.get(name.slice(dot + 1).toLowerCase()) ?? File;
 }
+
+/** The fill for a file's kind: pictures, sheets, PDFs and code each take a status colour, anything else stays quiet. */
+export function fileKindTone(name: string): string {
+  if (/\.(?:pdf)$/i.test(name)) return "bg-danger";
+  if (/\.(?:md|markdown|mdx)$/i.test(name)) return "bg-ink-tertiary";
+  const icon = fileTypeIcon(name);
+  return icon === FileImage ? "bg-success" : icon === FileSpreadsheet ? "bg-warning" : icon === FileCode ? "bg-accent" : "bg-ink-tertiary";
+}

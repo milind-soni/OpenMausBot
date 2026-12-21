@@ -182,8 +182,26 @@ describe("a schedule's script in the trigger tool", () => {
   it("gives the script API from trigger_info", async () => {
     const { calls, context: ctx } = context();
     const api = (await callTool("trigger_info", { action: "script" }, ctx)).text;
-    expect(api).toContain("tools.app(app, tool, args, account?)");
+    expect(api).toContain("tools.app(app, tool, args, account?, { timeoutMs }?)");
     expect(api).toContain("{ send: { prompt } }");
     expect(calls).toEqual([]);
   });
+});
+
+it("authors an event-only code automation and delivers events through the scoped agent tool", async () => {
+  const { calls, context: ctx } = context();
+  const result = await callTool("create_trigger", { when: "schedule", name: "Build event", instructions: "Report failures only.", schedule: { type: "event" }, script: "return { state: event };" }, ctx);
+  expect(result.isError).toBeUndefined();
+  expect(calls[0]?.body).toMatchObject({ routine: { schedule: { type: "event" }, script: { code: "return { state: event };" } } });
+  await callTool("automation_event", { automation_id: "routine", id: "delivery-1", type: "build.completed", data: { ok: true } }, ctx);
+  expect(calls.at(-1)).toMatchObject({ path: "/api/internal/automations/events", body: { id: "delivery-1", automation_id: "routine" } });
+});
+
+it.each(["webhook", "app_event"])("passes an approved automation id on %s creation", async when => {
+  const { calls, context: ctx } = context();
+  const id = "029020d1-6604-4204-9d84-805de32d0394";
+  const action = { when, name: "Build", instructions: "Record", automation_id: id, ...(when === "app_event" ? { app: "gmail", event: "MAIL" } : {}) };
+  const result = await callTool("create_trigger", action, ctx);
+  expect(result.isError).toBeUndefined();
+  expect(calls[0]?.body).toMatchObject({ [when === "webhook" ? "webhook" : "trigger"]: { automationId: id } });
 });

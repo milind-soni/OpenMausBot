@@ -32,7 +32,7 @@ from the operator's dedicated policy.
 
 **A thread a bot opens from a conversation takes that conversation's level**
 when the conversation has one of its own that differs from the bot's: its own
-`start_thread` (with `report_back` too), a burst's parts, and a teammate's new
+`start_thread` (with `report_back` too), a swarm's parts, and a teammate's new
 thread or work thread opened by a hand-off (`coordinate_bots`, `start_thread`
 on a teammate). It works both ways: a chat set to Full access in its composer
 opens Full access threads even on a bot saved at Ask, and a chat at Ask opens
@@ -246,6 +246,16 @@ the sending conversation's own when the hand-off opens that thread (above), and
 the thread's own when it reuses one. A consultation (`consult: true`)
 answers from what the teammate knows and acts on nothing, so no level travels
 with it. Questions and missing credentials still reach you.
+
+## Files you attached
+
+A bot reads the files you attached to its conversation the way it reads its own
+files: at any level, with no card, except in a guest's turn. Each one counts by
+its own path in the upload store (or the conversation's own read-only copy on a
+Cloud), never the whole store and never another conversation's upload. Looking inside an attached zip
+also never asks: `unzip -l`, `unzip -p`, `unzip -t`, `unzip -Z` and `zipinfo`,
+which list it or write a member to the output. Extracting it to disk, or
+changing it, still asks.
 
 ## Answering a request
 

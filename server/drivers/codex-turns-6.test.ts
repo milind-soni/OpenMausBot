@@ -93,7 +93,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.create({ environment });
       expect(fx.instance.quickModelsUsable?.()).toBe(false);
       writeFileSync(join(environment.CODEX_HOME, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-fixture", tokens: null }));
-      expect(fx.instance.quickModelsUsable?.()).toBe(true);
+      // Codex is asked who the changed login is, and its answer stands from then on.
+      await vi.waitFor(() => expect(fx.instance.quickModelsUsable?.()).toBe(true), { timeout: 10_000 });
       await fx.instance.dispose();
       await fx.create({ managed: true });
       expect(fx.instance.quickModelsUsable?.()).toBe(true);
@@ -608,18 +609,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(ultraTurnStart.params).not.toHaveProperty("serviceTier");
   });
 
-  it("sends no service tier for a plain row", async () => {
-    await fx.create();
+  it.each(["start", "resume"] as const)("runs a plain row at Standard after thread/%s", async (mode) => {
+    await fx.create({ mode: mode === "resume" ? "resume" : undefined });
     const dump = join(fx.scratch, "plain.json");
     process.env.FAKE_CODEX_DUMP = dump;
 
-    await fx.instance.adapter.sendTurn({ threadId: "t-plain", text: "hi", model: "gpt-5.5" });
+    await fx.instance.adapter.sendTurn({
+      threadId: "t-plain", text: "hi", model: "gpt-6.2-sol",
+      ...(mode === "resume" ? { resumeCursor: "codex-thread-1" } : {}),
+    });
     await fx.recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const threadRequest = seen.calls.find((c: any) => c.method === `thread/${mode}`);
     const turnStart = seen.calls.find((c: any) => c.method === "turn/start");
-    expect(seen.calls.find((c: any) => c.method === "thread/start").params.model).toBe("gpt-5.5");
-    expect(turnStart.params).not.toHaveProperty("serviceTierForTurn");
+    expect(threadRequest.params).toMatchObject({ model: "gpt-6.2-sol", modelProvider: "openai" });
+    expect(threadRequest.params).not.toHaveProperty("serviceTier");
+    expect(turnStart.params).toMatchObject({ serviceTierForTurn: "default" });
     expect(turnStart.params).not.toHaveProperty("serviceTier");
   });
 });

@@ -397,6 +397,16 @@ describe("a call the browser never answers", () => {
     expect(text(busy)).toContain("still busy with an earlier agent_browser_snapshot call");
   });
 
+  it("keeps a blank restart pending across a failed open", async () => {
+    const { call, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await call("restart_browser");
+    vi.spyOn(backend, "open").mockRejectedValueOnce(new Error("not ready"));
+    await call("agent_browser_status");
+    await call("agent_browser_status");
+    expect(backend.opened.at(-1)?.fresh).toBe(true);
+  });
+
   it("refuses a restart while bot work runs, and restarts on one blank tab", async () => {
     const { service, call, text, backend } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });
@@ -766,6 +776,17 @@ describe("browsers on one computer", () => {
     await call("agent_browser_get_url", {}, tempTarget);
     expect(backend.chromes[4]!.cookies).toEqual([]);
   });
+
+  it("saves the cookie jar shortly after a person signs in through the panel, so a Chrome that dies first still keeps the sign-in", async () => {
+    const { backend, call, dataDir } = setup();
+    await call("agent_browser_open", { url: "https://example.com" });
+    const jar = join(profileDir(dataDir, "bot:a"), "omb-cookies.enc");
+    expect(existsSync(jar)).toBe(false);
+    backend.chromes[0]!.cookies.push({ name: "web_session", value: "signed-in", domain: ".example.com", path: "/", secure: true, httpOnly: true, expires: -1 });
+    backend.personTyped();
+    await sleep(5_300);
+    expect(existsSync(jar)).toBe(true);
+  }, 15_000);
 
   it("keeps running browsers open when idle timeout is 0 and never recreates cookies when erase races a live snapshot", async () => {
     const { service, backend, call, dataDir } = setup({ idleMs: () => 0 });

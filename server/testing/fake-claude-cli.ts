@@ -10,6 +10,7 @@
 //   FAKE_CLAUDE_RATE_LIMIT  JSON rate_limit_info reported in a `rate_limit_event` after init
 //   FAKE_CLAUDE_LIMITED_FILE  path: while it exists, every turn plays usage-limit with the file's JSON rate_limit_info
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
+//   FAKE_CLAUDE_MODELS  JSON array of ModelInfo rows init answers in `models` (default: [])
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
 //   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}
@@ -21,6 +22,9 @@
 //     as control_request "elicit-1"
 //   FAKE_CLAUDE_CONTEXT_USAGE  JSON answered to a get_context_usage control_request; unset, the request is refused as
 //     unsupported, like any other control_request
+//   FAKE_CLAUDE_PLAN_USAGE  JSON answered to a get_usage control_request (the plan's usage windows); "exit": the CLI dies on
+//     it; unset, refused as unsupported
+//   FAKE_CLAUDE_PLAN_USAGE_LOG  each get_usage request is appended to this file, with the environment's ANTHROPIC_API_KEY
 //   FAKE_CLAUDE_CONTEXT_USAGE_LATE  1: the first get_context_usage is answered only when the next control_request arrives
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
 //   FAKE_CLAUDE_MCP_RECONNECT  JSON-lines file: an mcp_reconnect control_request is appended to it and answered with
@@ -94,6 +98,7 @@
 //   FAKE_CLAUDE_SLOW_TAIL_TOOL  1: `slow` makes one more tool call right before its reply
 //   FAKE_CLAUDE_QUEUED_TURN_COUNT  unset | zero (what 2.1.282 reports for stdin words) | count
 //   FAKE_CLAUDE_COST_STATE  dir of each session's running cost, restored on --resume as 2.1.282 does
+//   FAKE_CLAUDE_SUBAGENT_MODEL  a native subagent's model: every result also counts its own usage and cost for it
 //   FAKE_CLAUDE_ROUTER_PING  1: POST $ANTHROPIC_BASE_URL/v1/messages with the CLI's auth headers before each reply
 //   FAKE_CLAUDE_RESUMED_API_ERROR  1: a --resume launch's first turn plays `api-error`
 //   FAKE_CLAUDE_EXIT_DELAY_MS  ms to keep running after SIGTERM, like a slow taskkill on Windows
@@ -1350,15 +1355,24 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
   if (contextGrowth) writeContext(sessionId, sessionTokens += contextGrowth.perTurn);
   const cacheRead = Number(process.env.FAKE_CLAUDE_CACHE_READ_TOKENS);
   const usage = { input_tokens: 10, cache_read_input_tokens: contextGrowth ? Math.max(2, sessionTokens - 10) : Number.isSafeInteger(cacheRead) && cacheRead > 0 ? cacheRead : 2, output_tokens: 5 };
+  const subagentModel = process.env.FAKE_CLAUDE_SUBAGENT_MODEL;
+  const subagent = subagentModel ? { input: 100, cacheRead: 20, output: 20, cost: 0.02 } : null;
   const finish = () => {
     replaySteered();
     runHooks("Stop", { stop_hook_active: false });
-    runningCost.total = Number((runningCost.total + 0.01).toFixed(2));
+    runningCost.total = Number((runningCost.total + 0.01 + (subagent?.cost ?? 0)).toFixed(2));
     const counted = (runningCost.modelUsage[model] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
     counted.inputTokens += 10;
     counted.cacheReadInputTokens += 2;
     counted.outputTokens += 5;
     counted.costUSD = Number((counted.costUSD + 0.01).toFixed(2));
+    if (subagent && subagentModel) {
+      const child = (runningCost.modelUsage[subagentModel] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
+      child.inputTokens += subagent.input;
+      child.cacheReadInputTokens += subagent.cacheRead;
+      child.outputTokens += subagent.output;
+      child.costUSD = Number((child.costUSD + subagent.cost).toFixed(2));
+    }
     if (costStateFile) writeFileSync(costStateFile, JSON.stringify(runningCost));
     const queued = process.env.FAKE_CLAUDE_QUEUED_TURN_COUNT;
     out({
@@ -1366,7 +1380,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
       is_error: false,
       stop_reason: "end_turn",
       total_cost_usd: runningCost.total,
-      usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 },
+      usage: { input_tokens: 10 + (subagent?.input ?? 0), cache_read_input_tokens: 2 + (subagent?.cacheRead ?? 0), output_tokens: 5 + (subagent?.output ?? 0) },
       modelUsage: runningCost.modelUsage,
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
@@ -1662,7 +1676,9 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
       sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
       if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
       const account = initializeAccount();
-      ok({ commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
+      let models: unknown[] = [];
+      try { models = JSON.parse(process.env.FAKE_CLAUDE_MODELS ?? "[]"); } catch {}
+      ok({ commands: [], agents: [], models, output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
       return true;
     }
     case "mcp_set_servers": {
@@ -1732,7 +1748,10 @@ process.stdin.on("data", (c) => {
       continue;
     }
     if (control?.type === "control_request") {
-      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE : undefined;
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE === "exit") process.exit(1);
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PLAN_USAGE_LOG, `${JSON.stringify({ request: control.request, apiKey: process.env.ANTHROPIC_API_KEY ?? null })}\n`);
+      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE
+        : control.request?.subtype === "get_usage" ? process.env.FAKE_CLAUDE_PLAN_USAGE : undefined;
       const answer = { type: "control_response", response: usage
         ? { subtype: "success", request_id: control.request_id, response: JSON.parse(usage) }
         : { subtype: "error", request_id: control.request_id, error: `Unsupported control request subtype: ${String(control.request?.subtype)}`, error_code: "unsupported_request" } };

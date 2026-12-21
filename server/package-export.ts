@@ -139,9 +139,10 @@ function requiredApps(bots: readonly BotRecord[]) {
 }
 
 /** A limit-reset schedule waits for this computer's engine sign-in, so it never travels in a package. */
-const portable = (routine: Routine) => routine.schedule.type !== "limit_reset";
+const portable = (routine: Routine) => routine.schedule.type !== "limit_reset" && routine.schedule.type !== "event";
 
 function portableSchedule(schedule: Routine["schedule"]): PackageRoutineSchedule {
+  if (schedule.type === "event") throw new Error("Event automations must be set up and approved at their destination");
   if (schedule.type === "limit_reset") throw new Error("A limit-reset schedule is not portable");
   if (schedule.type === "once") return { type: "once", at: schedule.at };
   if (schedule.type === "cron") return { ...schedule };
@@ -197,7 +198,7 @@ export function createBotPackageExport(input: {
 
   const routineKeys = new Set<string>();
   const routines: NonNullable<BotPackageDefinition["routines"]> = input.routines.flatMap((routine, index) => {
-    if (routine.target === "room-goal" || !portable(routine)) return [];
+    if (routine.target !== "bot" || !portable(routine)) return [];
     const agent = idToKey.get(routine.botId);
     if (!agent) return [];
     return [{
@@ -638,7 +639,7 @@ export function createTeamPackageExport(input: TeamExportInput): TeamExportResul
   }
 
   const owned = input.routines.filter((routine) => botKeys.has(routine.botId) && portable(routine) &&
-    (routine.target !== "room-goal" || (routine.groupId !== undefined && roomMembers.has(routine.groupId))));
+    routine.target !== "room-message" && (routine.target !== "room-goal" || (routine.groupId !== undefined && roomMembers.has(routine.groupId))));
   const routineKeys = stableKeys(owned, recorded?.routines, () => undefined, "routine");
   const routines: PackageRoutine[] = owned.flatMap((routine) => {
     const key = routineKeys.get(routine.id)!;

@@ -15,6 +15,7 @@ import type { SessionRecord } from "../sessions.ts";
 import type { BotRecord } from "../store.ts";
 import { buildSystemPrompt } from "../system-prompt.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { personKey } from "../person-key.ts";
 import { createPhones, type PhonesDeps } from "./phones.ts";
 
 const THREAD = "thread-1";
@@ -177,6 +178,41 @@ describe("whose phones", () => {
       .toMatchObject({ isError: true, structuredContent: { error: "This conversation can't use a phone: only the owner's own turns can." } });
   });
 
+  it("names a chat-only paired device as the only other writer, for the refusal's words only", () => {
+    const chatPhone = { id: "chat-phone", email: null, scopes: ["client"] } as unknown as SessionRecord;
+    const { phones, send } = world({ sessions: { list: () => [chatPhone], isLive: () => true, onSessionRevoked: () => () => {} } });
+    send(phones.sendIdFor(loopback));
+    expect(phones.turnOwnerRefusalWords(TURN)).toBeNull();
+    // A line from the chat-only phone, then the owner asks at the computer: still refused, and the words say why.
+    send("phone-send-0000000001", { origin: { kind: "user" } }, personKey(chatPhone));
+    send(phones.sendIdFor(loopback));
+    expect(phones.turnOwner(TURN)).toBeNull();
+    expect(phones.turnOwnerRefusal(TURN)).toBe("someone-else");
+    expect(phones.turnOwnerRefusalWords(TURN)).toBe("chat-only-device");
+    // Anyone else in the thread keeps the general words.
+    send("guest-send-0000000001", { origin: { kind: "user" } }, "p_guest");
+    send(phones.sendIdFor(loopback));
+    expect(phones.turnOwnerRefusalWords(TURN)).toBe("someone-else");
+  });
+
+  it("never tells a guest, a team member or someone signed in by email to pair again with full access", () => {
+    const others = [
+      { id: "guest-link", email: null, scopes: ["client"], audience: "guest" },
+      { id: "member-phone", email: null, scopes: ["client"], teamRole: "member" },
+      { id: "by-email", email: "ben@example.com", scopes: ["client"] },
+    ] as unknown as SessionRecord[];
+    for (const other of others) {
+      const { phones, send } = world({ sessions: { list: () => [other], isLive: () => true, onSessionRevoked: () => () => {} } });
+      // They wrote, then the owner asks at the computer.
+      send("other-send-0000000001", { origin: { kind: "user" } }, personKey(other));
+      send(phones.sendIdFor(loopback));
+      expect(phones.turnOwnerRefusalWords(TURN), `${other.id}, then the owner`).toBe("someone-else");
+      // They ask themselves.
+      send("other-send-0000000002", { origin: { kind: "user" } }, personKey(other));
+      expect(phones.turnOwnerRefusalWords(TURN), `${other.id} asking`).not.toBe("chat-only-device");
+    }
+  });
+
   it("a Team Cloud or hosted workspace, a server several people sign in to, and a service-trust machine get no phone", () => {
     for (const [overrides, why] of [[{ shared: true }, "shared"], [{ sharedMembership: () => true }, "shared"], [{ loopbackTrust: "service" as const }, "service"]] as const) {
       const { phones, send } = world(overrides);
@@ -203,4 +239,21 @@ describe("whose phones", () => {
       { id: "device", label: "Phone", text: expect.stringContaining("Paired: Omkar's iPhone.") },
     ]);
   });
+});
+
+it("limits voice memos to personal desktop pairings or the personal Cloud owner", () => {
+  const paired = { ...loopback, companionDevice: "phone" };
+  const desk = world().phones;
+  expect(desk.canTranscribeMemo(paired)).toBe(true);
+  expect(desk.canTranscribeMemo(loopback)).toBe(false);
+  expect(desk.canTranscribeMemo(session(PHONE_SESSION))).toBe(false);
+  expect(world({ sharedMembership: () => true }).phones.canTranscribeMemo(paired)).toBe(false);
+  expect(world({ shared: true }).phones.canTranscribeMemo(paired)).toBe(false);
+  const cloud = { cloudHome: true, cloudOwnerKey: "owner", cloudOwnerSession: (a: RequestAuth) => a.kind === "session" && a.session.id === PHONE_SESSION.id };
+  const home = world(cloud).phones;
+  expect(home.canTranscribeMemo(session(PHONE_SESSION))).toBe(true);
+  expect(home.canTranscribeMemo(session(DESK_SESSION))).toBe(false);
+  expect(home.canTranscribeMemo(session({ ...PHONE_SESSION, cookieOnly: true }))).toBe(false);
+  expect(home.canTranscribeMemo(paired)).toBe(false);
+  expect(world({ ...cloud, shared: true }).phones.canTranscribeMemo(session(PHONE_SESSION))).toBe(false);
 });

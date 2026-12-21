@@ -79,6 +79,8 @@
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
 //   FAKE_ACP_VERBOSE_FAIL_ONCE  marker path: the first `models --verbose` fails, like a new OpenCode home's first run
 //   FAKE_ACP_MODEL_STICKS  set_config_option succeeds but keeps the old model
+//   FAKE_ACP_MODELS_MISSING_ONCE  marker path: the process started while it exists removes it and lists no models (no model
+//     option, -32602 for every model), as Antigravity's ACP server can answer just after a cold start
 //   FAKE_ACP_OMIT_MODEL_VALUE  when the live model equals this id, the model option has no currentValue
 //     (Copilot CLI 1.0.105 does this for auto)
 //   FAKE_ACP_EXIT_ON_MODEL  the process exits when set_config_option selects this model
@@ -127,7 +129,8 @@
 //     FAKE_ACP_HERMES_COMMANDS lists the commands sessions advertise (default help,steer,queue).
 //   FAKE_ACP_MODE=opencode-steer  OpenCode 2.3's `_session/steering`: initialize reports _meta.steering.supported; a prompt says
 //     "working. ", waits for FAKE_ACP_GATE_FILE, then says "done" and every steer it took. `_session/steering` answers
-//     {outcome:"steered"}, or {outcome:"promptRequired"} with no prompt running (FAKE_ACP_STEER_FAIL=rpc: a JSON-RPC error).
+//     {outcome:"steered"}, or {outcome:"promptRequired"} with no prompt running (FAKE_ACP_STEER_FAIL=rpc: a JSON-RPC error;
+//     while FAKE_ACP_STEER_HOLD_FILE exists the answer goes out with the turn's own finish, in one flush).
 //   FAKE_ACP_MODE=devin-steer  Devin's second `session/prompt`: initialize reports agentCapabilities._meta["cognition.ai/midTurnPrompts"];
 //     a prompt during a running one joins it, and both end together with the same usage and _meta["cognition.ai/userMessageId"].
 //   FAKE_ACP_MODE=grok-steer  Grok's second `session/prompt` with `[ui] follow_up_behavior = "steer"` in GROK_HOME/config.toml: a prompt
@@ -147,6 +150,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
@@ -211,6 +215,20 @@ function playStreamScript(script: StreamScript, play: { chunk(step: StreamStep, 
   }, 500);
   orphanWatch.unref();
 }
+// `opencode auth list` as OpenCode 1.18.27 prints it: one line per stored login (OPENCODE_AUTH_CONTENT in place of the xdg
+// file), provider and kind, never a key. Answered before anything below counts a launch or spends a one-time marker;
+// FAKE_ACP_AUTH_LIST_LOG gets a line per call.
+if (process.argv[2] === "auth" && process.argv[3] === "list") {
+  if (process.env.FAKE_ACP_AUTH_LIST_LOG) appendFileSync(process.env.FAKE_ACP_AUTH_LIST_LOG, "auth list\n");
+  const home = process.env.HOME || process.env.USERPROFILE || "";
+  const file = join(process.env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "auth.json");
+  let logins: Record<string, { type?: string }> = {};
+  try { logins = JSON.parse(process.env.OPENCODE_AUTH_CONTENT?.trim() || readFileSync(file, "utf8")) ?? {}; } catch {}
+  const names: Record<string, string> = { "opencode-go": "OpenCode Go", opencode: "OpenCode Zen", openrouter: "OpenRouter" };
+  const held = Object.entries(logins).filter(([, entry]) => entry && typeof entry === "object");
+  process.stdout.write(`\u001b[0m\n┌  Credentials \u001b[90m${file}\n│\n${held.map(([id, entry]) => `●  ${names[id] ?? id} \u001b[90m${entry.type ?? "api"}\n│\n`).join("")}└  ${held.length} credentials\n\n`);
+  process.exit(0);
+}
 const ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const modelsText = process.env.FAKE_ACP_MODELS_FILE && existsSync(process.env.FAKE_ACP_MODELS_FILE)
   ? readFileSync(process.env.FAKE_ACP_MODELS_FILE, "utf8")
@@ -227,6 +245,10 @@ const listedModels = (text: string) => {
   return ids;
 };
 const models = listedModels(modelsText);
+if (process.env.FAKE_ACP_MODELS_MISSING_ONCE && !process.argv.includes("--version") && existsSync(process.env.FAKE_ACP_MODELS_MISSING_ONCE)) {
+  unlinkSync(process.env.FAKE_ACP_MODELS_MISSING_ONCE);
+  models.length = 0;
+}
 if (process.env.FAKE_ACP_MODELS_LIST === "v2" && process.env.FAKE_ACP_MODELS_REFRESH_FROM && process.argv[2] === "acp") {
   setTimeout(() => {
     const upstream = readFileSync(process.env.FAKE_ACP_MODELS_REFRESH_FROM!, "utf8");
@@ -935,7 +957,7 @@ function advertiseHermesCommands(sessionId: string) {
     availableCommands: (process.env.FAKE_ACP_HERMES_COMMANDS ?? "help,steer,queue").split(",").map((name) => ({ name, description: name })) } } });
 }
 
-let gatedTurn: { run: string; steers: string[]; pending: unknown[] } | null = null;
+let gatedTurn: { run: string; steers: string[]; pending: unknown[]; lateSteers: unknown[] } | null = null;
 let gatedRuns = 0;
 /** A prompt that says "working. " and waits for FAKE_ACP_GATE_FILE. devin-steer: a prompt during it joins the run and is
  * answered with the first one, with the same usage and run id, as Devin does. opencode-steer: only `_session/steering` joins it. */
@@ -979,21 +1001,34 @@ function gatedPrompt(msg: any) {
   }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
+    if (process.env.FAKE_ACP_STEER_FAIL === "rpc") {
+      out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "steer prompt failed" } });
+      return;
+    }
     gatedTurn.steers.push(text);
     gatedTurn.pending.push(msg.id);
     return;
   }
-  const turn = { run: `run-${++gatedRuns}`, steers: [] as string[], pending: [msg.id] as unknown[] };
+  const turn = { run: `run-${++gatedRuns}`, steers: [] as string[], pending: [msg.id] as unknown[], lateSteers: [] as unknown[] };
   gatedTurn = turn;
   const say = (line: string) => out({ jsonrpc: "2.0", method: "session/update",
     params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: line } } } });
-  say("working. ");
+  if (process.env.FAKE_ACP_STEER_QUIET !== "1") say("working. ");
   const finish = () => {
     gatedTurn = null;
-    say(`done${turn.steers.length ? `; steered: ${turn.steers.join(" | ")}` : ""}`);
+    // A held _session/steering is answered in the same flush as the turn's own end, the way an agent
+    // answering at a step boundary reports the queued steer with the prompt result that ends the turn.
+    const frames: any[] = turn.lateSteers.map((id) => ({ jsonrpc: "2.0", id, result: { outcome: "steered" } }));
+    if (process.env.FAKE_ACP_STEER_QUIET !== "1") frames.push({ jsonrpc: "2.0", method: "session/update",
+      params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `done${turn.steers.length ? `; steered: ${turn.steers.join(" | ")}` : ""}` } } } });
+    const held = mode === "devin-steer" ? process.env.FAKE_ACP_RPC_FAILURE_FILE : undefined;
+    const failure = held && existsSync(held) ? JSON.parse(readFileSync(held, "utf8")) : null;
+    if (failure && process.env.FAKE_ACP_RPC_FAILURE_ONCE === "1") unlinkSync(held!);
     for (const id of turn.pending) {
-      result(id, { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: { "cognition.ai/userMessageId": turn.run } });
+      frames.push(failure ? { jsonrpc: "2.0", id, error: failure } : { jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: { "cognition.ai/userMessageId": turn.run } } });
     }
+    process.stdout.write(frames.map((frame) => JSON.stringify(frame)).join("\n") + "\n");
   };
   const gate = process.env.FAKE_ACP_GATE_FILE;
   if (!gate || existsSync(gate)) return finish();
@@ -1004,7 +1039,8 @@ function gatedPrompt(msg: any) {
   }, 50);
 }
 
-/** OpenCode's `_session/steering`: promptRequired when no turn runs; FAKE_ACP_STEER_FAIL=rpc answers a JSON-RPC error. */
+/** OpenCode's `_session/steering`: promptRequired when no turn runs; FAKE_ACP_STEER_FAIL=rpc answers a JSON-RPC error.
+ * While FAKE_ACP_STEER_HOLD_FILE exists the answer is deferred to the turn's own finish, written with it in one flush. */
 function sessionSteering(msg: any) {
   if (process.env.FAKE_ACP_STEER_FAIL === "rpc") {
     out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "unsupported_control" } });
@@ -1013,6 +1049,11 @@ function sessionSteering(msg: any) {
   if (!gatedTurn) return result(msg.id, { outcome: "promptRequired" });
   const prompt = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
   gatedTurn.steers.push(prompt.map((block: any) => block?.text ?? "").join(""));
+  const held = process.env.FAKE_ACP_STEER_HOLD_FILE;
+  if (held && existsSync(held)) {
+    gatedTurn.lateSteers.push(msg.id);
+    return;
+  }
   result(msg.id, { outcome: "steered" });
 }
 
@@ -1095,6 +1136,9 @@ function handle(msg: any) {
   recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta);
 
   switch (msg.method) {
+    case "_auth/status":
+      if (!failRpc(msg)) result(msg.id, JSON.parse(process.env.FAKE_ACP_VIBE_STATUS ?? "{}"));
+      break;
     case "initialize": {
       if (process.env.FAKE_ACP_DUMP) writeFileSync(`${process.env.FAKE_ACP_DUMP}.initialize.json`, JSON.stringify(msg.params));
       if (failRpc(msg)) break;
@@ -1454,6 +1498,10 @@ function handle(msg: any) {
       break;
     }
     case "session/prompt": {
+      if (process.env.FAKE_ACP_PROMPT_LOG) {
+        const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: { text?: string }) => block?.text ?? "").join("");
+        appendFileSync(process.env.FAKE_ACP_PROMPT_LOG, JSON.stringify({ text }) + "\n");
+      }
       if (process.env.FAKE_ACP_DUMP && (modes.length || models.length)) {
         appendFileSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`, JSON.stringify({
           pid: process.pid, sessionId: msg.params?.sessionId, mode: currentMode, model: currentModel,

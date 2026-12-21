@@ -94,6 +94,38 @@ describe("check-backs", () => {
     expect(made.ok && made.record.origin).toEqual({ kind: "user", request: "x" });
   });
 
+  it("lends on its later turn only when the harness says the setting turn could, and only for a named person", async () => {
+    const { h, manager } = harness();
+    const ada = "p_aaaaaaaaaaaaaaaaaaaaaa";
+    const made = manager.create(asked({ origin: { kind: "user", request: "x", person: ada }, lends: true }));
+    expect(made.ok && made.record.origin).toEqual({ kind: "user", request: "x", person: ada, lends: true });
+    expect(harness({}, h.dir).manager.list("scout", "t1")[0]!.origin, "kept on disk").toEqual({ kind: "user", request: "x", person: ada, lends: true });
+    h.clock += 5 * MIN;
+    await manager.tick();
+    expect(h.started[0]!.origin).toEqual({ kind: "user", request: "x", person: ada, lends: true });
+    const nobody = harness().manager.create(asked({ origin: { kind: "user", request: "x" }, lends: true }));
+    expect(nobody.ok && nobody.record.origin, "for nobody, it lends nothing").toEqual({ kind: "user", request: "x" });
+    const outside = harness().manager.create(asked({ origin: { kind: "outside" }, lends: true }));
+    expect(outside.ok && outside.record.origin).toEqual({ kind: "outside" });
+  });
+
+  it("lends nothing while a guest may sign in: when it is set, and again when it starts", async () => {
+    const ada = "p_aaaaaaaaaaaaaaaaaaaaaa";
+    let guests = true;
+    const { manager } = harness({ guests: () => guests });
+    const refused = manager.create(asked({ origin: { kind: "user", request: "x", person: ada }, lends: true }));
+    expect(refused.ok && refused.record.origin, "a guest may sign in when it is set").toEqual({ kind: "user", request: "x", person: ada });
+
+    const later = harness({ guests: () => guests });
+    guests = false;
+    const made = later.manager.create(asked({ threadId: "t2", origin: { kind: "user", request: "y", person: ada }, lends: true }));
+    expect(made.ok && made.record.origin).toEqual({ kind: "user", request: "y", person: ada, lends: true });
+    guests = true;
+    later.h.clock += 5 * MIN;
+    await later.manager.tick();
+    expect(later.h.started[0]!.origin, "a guest link opened before it starts").toEqual({ kind: "user", request: "y", person: ada });
+  });
+
   it("keeps the owner's line its turn answered, for the wake's card, and only that", async () => {
     const { h, manager } = harness();
     const made = manager.create(asked({ ownerLine: "u1" }));
