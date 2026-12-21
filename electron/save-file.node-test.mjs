@@ -397,6 +397,7 @@ describe("openFileInApp for a file a chat links to", () => {
       fs.writeFileSync(file, "x");
       assert.equal(await openFileInApp(file, { open }), "blocked", name);
     }
+    assert.equal(await openFileInApp("C:\\Docs\\tool.exe:notes.pdf", { open, pathApi: path.win32 }), "blocked", "a Windows file stream");
     assert.deepEqual(opened, []);
   });
 

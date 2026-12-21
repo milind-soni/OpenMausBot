@@ -187,8 +187,8 @@ export async function revealInFolder(rawPath, { reveal, fsp = fs.promises, pathA
 }
 
 /** The only kinds of file a chat link may open in their default app: documents, pictures and media. Never a program,
- * script, shortcut (.lnk, .url), installer, web page, SVG or a macro-enabled Office file. */
-export const OPENABLE_FILE = /\.(?:pdf|txt|md|csv|tsv|log|rtf|docx?|xlsx?|pptx?|odt|ods|odp|pages|numbers|key|png|jpe?g|gif|webp|bmp|heic|avif|tiff?|mp3|m4a|aac|wav|ogg|flac|mp4|mov|m4v|webm)$/i;
+ * script, shortcut (.lnk, .url), installer, web page, SVG, macro-enabled Office file or a Windows file stream (a:b). */
+export const OPENABLE_FILE = /^[^:]*\.(?:pdf|txt|md|csv|tsv|log|rtf|docx?|xlsx?|pptx?|odt|ods|odp|pages|numbers|key|png|jpe?g|gif|webp|bmp|heic|avif|tiff?|mp3|m4a|aac|wav|ogg|flac|mp4|mov|m4v|webm)$/i;
 
 // shell.openPath runs whatever it is given, so a file reaches it only when it is a plain local file of an openable kind,
 // judged by its real path, so a link named report.pdf that points at a program opens nothing.
