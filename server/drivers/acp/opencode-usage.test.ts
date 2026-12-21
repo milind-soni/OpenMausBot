@@ -57,4 +57,26 @@ describe.skipIf(process.platform === "win32")("OpenCode Go usage, read through t
       await instance.dispose();
     }
   });
+
+  it("turns off OpenCode's built-in automations during usage reads on OpenCode 2+", async () => {
+    const log = join(dir, "args-v2.json");
+    const env: Record<string, string> = {
+      HOME: dir,
+      FAKE_OPENCODE_USAGE_ARGS: log,
+      FAKE_OPENCODE_USAGE_JSON: JSON.stringify(REPLY),
+      FAKE_OPENCODE_USAGE_VERSION: "opencode v2.6.4",
+    };
+    const driver = createOpenCodeDriver(async () => ({ default: "opencode-go/minimax-m3", options: [{ id: "opencode-go/minimax-m3", label: "Go · MiniMax M3" }] }));
+    const instance = await driver.create({
+      instanceId: "opencode-usage-v2", displayName: "OpenCode", enabled: true, environment: env,
+      config: { ...driver.defaultConfig(), cli: FAKE_CLI, fullAuto: false },
+    });
+    try {
+      expect(await instance.readPlanUsage?.()).toEqual(REPLY);
+      expect(env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+      expect(JSON.parse(argsLog(log)!.env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+    } finally {
+      await instance.dispose();
+    }
+  });
 });
