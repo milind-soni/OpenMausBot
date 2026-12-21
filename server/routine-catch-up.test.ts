@@ -114,7 +114,8 @@ describe("what a routine does about what it missed while offline", () => {
 
   it("runs a limit reset however late, even when the scheduler only got to it late", () => {
     const reset = { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule;
-    expect(policy(reset, START, START + 13 * HOUR, "catch_up", undefined, true)).toMatchObject({ scheduledFor: START, fields: {} });
+    const held = policy(reset, START, START + 13 * HOUR, "catch_up", undefined, true);
+    expect(held).toMatchObject({ scheduledFor: START }); expect(held.fields).toEqual({});
     expect(runsDueOccurrence({ schedule: reset, nextRunAt: START, misfire: "catch_up" }, START + 13 * HOUR, true)).toBe(true);
   });
 
