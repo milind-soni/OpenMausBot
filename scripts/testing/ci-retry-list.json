@@ -112,6 +112,13 @@
       "owner": "santhiprakash",
       "reason": "A call's own bound is armed only when the call is dispatched, after the worker thread has started, so on a loaded runner the outer 2 s budget ends the run before the inner 100 ms bound can. Failed on windows shard 4/4 in run 50774100877 on head 8b8b7dd12b.",
       "since": "2026-12-21"
+    },
+    {
+      "file": "server/surface-pins.e2e.test.ts",
+      "test": "surface pin provenance against the real server > mounts the VM for a turn into a thread auto-pinned to this computer",
+      "owner": "santhiprakash",
+      "reason": "The fixture's 20 s wait for the spawned server's /api/health expired on a loaded runner; the child stays up, the wait is the only clock. Failed both attempts on windows shard 4/4 in run 50794307302 on head d9c45cfe2e and needed a retry in run 50774100877 on the same product code; the file's other boots were healthy.",
+      "since": "2026-12-21"
     }
   ]
 }
