@@ -375,7 +375,7 @@ describe("the bars", () => {
     await wait(HOVER_MS);
     expect(document.querySelector("[data-usage-card]")).toBeNull();
     hover(spot, "mouse");
-    await wait(HOVER_MS);
+    await vi.waitFor(() => expect(document.querySelector("[data-usage-card]")).not.toBeNull());
     const card = document.querySelector<HTMLElement>("[data-usage-card]")!;
     expect(card.querySelector("[data-usage-rows] > div")?.textContent).toBe("Claude usagechecked just now");
     expect([...card.querySelectorAll("[data-usage-row]")].map((row) => row.textContent)).toEqual(["5-hour62% left · resets 3:40 PM", "Weekly20% left · resets Mon 9:00 AM"]);
@@ -387,7 +387,7 @@ describe("the bars", () => {
 
     flushSync(() => serve([windows(100, 80, { blocked: true })]));
     hover(spot, "mouse");
-    await wait(HOVER_MS);
+    await vi.waitFor(() => expect(document.querySelector("[data-usage-card]")).not.toBeNull());
     const blocked = document.querySelector<HTMLElement>("[data-usage-card]")!;
     expect(blocked.querySelector('[data-usage-row="5-hour"]')?.textContent).toBe("5-hourAt its limit · resets 3:40 PM");
     expect(blocked.querySelector<HTMLElement>('[data-usage-row="5-hour"] [data-usage-track]')?.style.width).toBe("100%");
@@ -402,7 +402,7 @@ describe("the bars", () => {
 
     flushSync(() => serve([windows(100, 80, { blocked: true, held: true })]));
     hover(spot, "mouse");
-    await wait(HOVER_MS);
+    await vi.waitFor(() => expect(document.querySelector("[data-usage-card]")).not.toBeNull());
     const held = document.querySelector<HTMLElement>("[data-usage-card]")!;
     fixture.api.mockClear();
     fixture.api.mockImplementation(async () => ({ checkedAt: NOW, engines: [windows(100, 80)] }));
