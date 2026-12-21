@@ -120,3 +120,16 @@ it("checks surviving captured workers even when the parent exits during interrup
   await expect(killCliTree(proc)).resolves.toBe(true);
   expect(proc.kill).not.toHaveBeenCalled();
 });
+
+it("keeps a snapshot taken while the parent was alive when it exits before the snapshot returns", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    Object.assign(proc, { exitCode: 0 });
+    callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile.mock.calls[1]![2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+});

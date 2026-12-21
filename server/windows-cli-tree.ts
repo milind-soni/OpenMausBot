@@ -52,10 +52,15 @@ export async function captureWindowsChildren(child: ChildProcess): Promise<void>
   if (!captures.has(child)) {
     const pid = child.pid;
     captures.set(child, run(snapshot, {}, 3000).then(output =>
-      output && child.exitCode === null && child.signalCode === null ? windowsChildren(output, pid, process.pid) : null,
+      output ? windowsChildren(output, pid, process.pid) : null,
     ).catch(() => null));
   }
   await captures.get(child);
+}
+
+/** Settles once the snapshot already started for this child, if any, has finished. */
+export function windowsCaptureSettled(child: ChildProcess): Promise<unknown> {
+  return captures.get(child) ?? Promise.resolve();
 }
 
 // Security invariant: retain an open process handle while comparing creation times and stopping it.
