@@ -25,9 +25,8 @@ export function useRoomSpeech(
       started = enabled;
       const mine = ++generation;
       const action = enabled ? api.listen(key, endpointMs.current) : api.pause(key);
-      void action.then(ok => {
-        if (!ok && generation === mine) end();
-      }, end);
+      const failed = () => { if (generation === mine) end(); };
+      void action.then(ok => { if (!ok) failed(); }, failed);
     };
     request.current = update;
     const unsubscribe = api.subscribe(key, status => {

@@ -169,12 +169,23 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
     expect(speechStart).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("preserves native consent through mute and stops on a card (activation %s)", async (active) => {
+  it.each([
+    [true, "success", "ok"], [false, "success", "ok"],
+    [true, "beforeResume", "reject"], [true, "beforeResume", "false"],
+    [true, "muted", "reject"], [true, "muted", "false"],
+    [true, "listen", "reject"], [true, "pause", "reject"], [true, "resume", "reject"],
+    [true, "listen", "false"], [true, "pause", "false"], [true, "resume", "false"],
+  ] as const)("handles native mic requests across mute and unmute (activation %s, %s, %s)", async (active, action, result) => {
+      const { promise: pending, resolve, reject } = Promise.withResolvers<boolean>();
       const roomSpeech = {
         begin: vi.fn(async (_key: string, _room: string, _thread: string) => true),
         listen: vi.fn(async () => true), pause: vi.fn(async () => true),
-        stop: vi.fn(async () => true), subscribe: vi.fn(() => vi.fn()),
+        stop: vi.fn(async () => true), subscribe: vi.fn((_key: string, _report: (status: "ended") => void) => vi.fn()),
       };
+      if (action === "beforeResume") roomSpeech.listen.mockReturnValueOnce(pending);
+      if (action === "resume") roomSpeech.listen.mockResolvedValueOnce(true).mockReturnValueOnce(pending);
+      if (action === "listen" || action === "pause") roomSpeech[action].mockReturnValueOnce(pending);
+      if (action === "muted") roomSpeech.pause.mockReturnValueOnce(pending);
       window.ogb = { ...original, app: { ownPage: false, version: "test" }, roomSpeech } as typeof window.ogb;
       const prior = Object.getOwnPropertyDescriptor(navigator, "userActivation");
       const activation = { isActive: active };
@@ -202,9 +213,39 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       await Promise.resolve();
       expect(roomSpeech.stop).not.toHaveBeenCalled();
       expect(roomSpeech.begin).toHaveBeenCalledOnce();
-      flushSync(() => button("Unmute")!.click());
-      expect(roomSpeech.listen).toHaveBeenCalledTimes(2);
-      expect(roomSpeech.listen).toHaveBeenLastCalledWith(key, 1700);
+      if (action !== "muted" && action !== "beforeResume") {
+        flushSync(() => button("Unmute")!.click());
+        expect(roomSpeech.listen).toHaveBeenCalledTimes(2);
+        expect(roomSpeech.listen).toHaveBeenLastCalledWith(key, 1700);
+      }
+      if (result === "false") {
+        resolve(false);
+        await expect(pending).resolves.toBe(false);
+      } else if (result === "reject") {
+        reject(new Error("microphone request failed"));
+        await expect(pending).rejects.toThrow("microphone request failed");
+      }
+      if (action === "resume" || action === "muted") {
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(currentCall()).toBeNull();
+        return;
+      }
+      expect(currentCall()).toBe("ada");
+      expect(roomSpeech.stop).not.toHaveBeenCalled();
+      if (action === "beforeResume") {
+        expect(roomSpeech.listen).toHaveBeenCalledOnce();
+        flushSync(() => button("Unmute")!.click());
+        expect(roomSpeech.listen).toHaveBeenCalledTimes(2);
+        expect(roomSpeech.listen).toHaveBeenLastCalledWith(key, 1700);
+      }
+      if (result === "reject") {
+        const [subscribedKey, report] = roomSpeech.subscribe.mock.calls[0]!;
+        expect(subscribedKey).toBe(key);
+        flushSync(() => report("ended"));
+        expect(currentCall()).toBeNull();
+        expect(dispatch).not.toHaveBeenCalled();
+        return;
+      }
       render([card()]);
       expect(roomSpeech.stop).toHaveBeenCalledWith(key);
       expect(container.textContent).toContain("Answer on screen");

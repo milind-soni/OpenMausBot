@@ -18,8 +18,9 @@ function fixture() {
     page, selected: () => controls.selected,
     speech: { start: sink => started.push(sink), stop: sink => stopped.push(sink), busy: () => false },
     fetch: async (url, init) => {
-      if (init.method !== "POST") return Response.json(room);
+      if (init.method !== "POST") return controls.onRead ? controls.onRead(init.signal) : Response.json(room);
       posts.push({ url, init });
+      if (controls.onPost) return controls.onPost(init.signal);
       return controls.busy ? Response.json({ code: "speech_busy" }, { status: 409 }) : Response.json({}, { status: 202 });
     },
     confirm: () => controls.confirmed,
@@ -98,6 +99,60 @@ test("stopping while the final audience lookup is pending prevents delivery", as
   assert.equal(f.posts.length, 0);
   assert.equal(f.controls.stop, null);
 });
+
+test("Stop during the audience check discards the transcript before sending", { timeout: 5000 }, async () => {
+  const f = fixture();
+  assert.ok(await f.session.begin("room", "task"));
+  assert.ok(await f.session.listen());
+  const checking = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  f.controls.onRead = signal => {
+    checking.resolve(signal);
+    return reply.promise;
+  };
+  const pending = f.started[0].transcript({ text: "private", partial: false });
+  const signal = await checking.promise;
+  assert.equal(signal.aborted, false);
+  f.controls.stop();
+  assert.equal(signal.aborted, true);
+  reply.resolve(Response.json(f.room));
+  await pending;
+  assert.equal(f.posts.length, 0);
+  assert.deepEqual(f.notices, ["ended"]);
+  assert.equal(await f.session.listen(), false);
+});
+
+for (const outcome of ["success", "failure"]) {
+  test("Stop aborts a room send and ignores late " + outcome + " after restart", { timeout: 5000 }, async () => {
+    const f = fixture();
+    const sending = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    f.controls.onPost = signal => {
+      sending.resolve(signal);
+      return reply.promise;
+    };
+    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.listen());
+    const pending = f.started[0].transcript({ text: "first", partial: false });
+    const signal = await sending.promise;
+    assert.equal(signal.aborted, false);
+    f.controls.stop();
+    assert.equal(signal.aborted, true);
+    assert.equal(f.controls.stop, null);
+
+    delete f.controls.onPost;
+    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.listen());
+    if (outcome === "success") reply.resolve(Response.json({}, { status: 202 }));
+    else reply.reject(new Error("disconnected"));
+    await pending;
+    assert.deepEqual(f.notices, ["ended"]);
+    await f.started[1].transcript({ text: "second", partial: false });
+    assert.deepEqual(f.posts.map(p => JSON.parse(p.init.body).text), ["first", "second"]);
+    assert.deepEqual(f.notices, ["ended", "sent"]);
+    f.session.stop();
+  });
+}
 
 test("a callback from a prior turn cannot stop or send into a later turn", async () => {
   const f = fixture();
@@ -230,3 +285,40 @@ test("direct calls need an explicit confirmation before reporting sent", async (
   assert.equal(posts.length, 2);
   assert.notEqual(posts[0].sendId, posts[1].sendId);
 });
+
+for (const result of ["unchanged", "changed", "offline", "restart"]) {
+  test("delayed audience check: " + result, { timeout: 5000 }, async () => {
+    const f = fixture();
+    assert.ok(await f.session.begin("room", "task"));
+    const pending = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    f.controls.onRead = () => {
+      delete f.controls.onRead;
+      entered.resolve();
+      return pending.promise;
+    };
+    const previous = f.session.listen();
+    await entered.promise;
+    const restarted = result === "restart";
+    if (restarted) {
+      f.session.stop();
+      assert.deepEqual(f.notices, ["ended"]);
+      f.room.audience = "c".repeat(64);
+      assert.ok(await f.session.begin("room", "task"));
+    } else {
+      f.session.pause();
+    }
+    assert.ok(await f.session.listen());
+    if (result === "offline" || restarted) pending.reject(new Error("offline"));
+    else pending.resolve(Response.json(result === "changed" ? { ...f.room, audience: "b".repeat(64) } : f.room));
+    assert.equal(await previous, false);
+    assert.equal(f.started.length, 1);
+    const valid = restarted || result === "unchanged";
+    assert.deepEqual(f.notices, result === "unchanged" ? [] : ["ended"]);
+    assert.equal(f.stopped.length, valid ? 0 : 1);
+    await f.started[0].transcript({ text: "after resume", partial: false });
+    assert.equal(f.posts.length, valid ? 1 : 0);
+    if (valid) assert.equal(JSON.parse(f.posts[0].init.body).audience, f.room.audience);
+    f.session.stop();
+  });
+}
