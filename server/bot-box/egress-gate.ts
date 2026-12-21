@@ -11,7 +11,7 @@ import { duplexPair, type Duplex } from "node:stream";
 
 import type { LinkOpened, LinkStream } from "../device-links.ts";
 import { connectChecked, resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
-import { refusalFor, type EgressRules } from "../browser/egress/policy.ts";
+import { allowList, refusalFor, type EgressRules } from "../browser/egress/policy.ts";
 import { guardedHandler } from "./broker-headers.ts";
 import type { NetworkRoute } from "../network-route.ts";
 
@@ -19,6 +19,11 @@ export interface EgressGateOptions {
   socketPath: string;
   /** Why `target` is refused, or null; the default is the Cloud policy: public addresses only. */
   decide?(target: { host: string; port: number }, addresses: readonly ResolvedAddress[]): Promise<string | null>;
+  /** Self-hosted servers: the owner's `browserEngine.egress.allow` entries; the default decide uses them in place of
+   * the Cloud policy. A Cloud home passes none, so it keeps the public-internet-only policy whatever its config says. */
+  allow?: () => readonly string[] | undefined;
+  /** The server's own listening ports, which the allow list never opens (the default decide with an allow list). */
+  ownPorts?: Pick<ReadonlySet<number>, "has">;
   resolve?(host: string): Promise<ResolvedAddress[]>;
   onRefusal?(target: { host: string; port: number }, reason: string): void;
   /** How long a CONNECT waits for the destination to answer before a 502. */
@@ -46,6 +51,20 @@ export const BOX_EGRESS_RULES: EgressRules = {
 
 export const boxRefusal = (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => refusalFor(target, addresses, BOX_EGRESS_RULES);
 
+/** On a self-hosted server the owner's `browserEngine.egress.allow` (the same list the browser gate honours) opens
+ * private destinations to a boxed bot's shell too: every address a destination resolves to must be listed, and
+ * OpenMausBot's own ports, the metadata service and link-local addresses stay closed. */
+export function boxAllowDecide(allow: readonly string[], ownPorts: Pick<ReadonlySet<number>, "has">) {
+  const rules: EgressRules = {
+    host: "server",
+    ownPort: (port) => ownPorts.has(port),
+    botPort: async () => false,
+    localNetwork: false,
+    allowed: allowList(allow),
+  };
+  return (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => refusalFor(target, addresses, rules);
+}
+
 const HOP_BY_HOP = new Set(["proxy-connection", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade"]);
 
 /** Why a listed site was not reached through its connector, as the answer's status and one line. */
@@ -71,7 +90,11 @@ function parseConnectTarget(raw: string | undefined): { host: string; port: numb
 }
 
 export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgressGate> {
-  const decide = options.decide ?? boxRefusal;
+  const decide: NonNullable<EgressGateOptions["decide"]> = options.decide ?? (async (target, addresses) => {
+    const allow = options.allow?.();
+    if (!allow?.length || !options.ownPorts) return boxRefusal(target, addresses);
+    return boxAllowDecide(allow, options.ownPorts)(target, addresses);
+  });
   const resolve = options.resolve ?? resolveTarget;
   const sockets = new Set<Socket | Duplex | ClientRequest>();
   const track = <T extends Socket | Duplex | ClientRequest>(socket: T): T => {
