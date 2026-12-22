@@ -20,17 +20,22 @@ const OWN_CHECK_MS = 30_000;
  */
 export function installServerLending({ ipcMain, guard, sharing, dialogs, validate, dialog, window, saved, candidate, flag, environments, active = () => null,
   openSettings = () => {}, now = Date.now, t = nativeText.englishText.t, log = () => {}, local = () => false, page = () => null, screen = async () => null,
-  allowScreen = async () => {} }) {
+  allowScreen = async () => {}, home = () => null }) {
   const checked = new Map();
+  /** The saved home whose bots moved here (own-home-main.mjs), when `env` is it: its fresh answer alone may grant it more. */
+  const savedHome = env => { const chosen = home(); return chosen && env?.id === chosen.id && env.origin === chosen.origin ? chosen : null; };
   /** A server of the person's own: one lent to before as theirs, else asked of the server, at most every 30 s. */
   const own = async env => {
     if (!candidate(env)) return false;
-    if (sharing().state(env.id).own === true) return true;
+    const chosen = savedHome(env), kept = sharing().state(env.id), expectedEnvironmentId = chosen?.environmentId ?? null;
+    if (!chosen && kept.own === true && kept.enabled === true) return true;
     const hit = checked.get(env.id);
-    if (hit && hit.origin === env.origin && now() - hit.at < OWN_CHECK_MS) return hit.own;
-    const answer = Boolean(await sharing().ownServer(env));
-    checked.set(env.id, { at: now(), origin: env.origin, own: answer });
-    return answer;
+    if (hit && hit.origin === env.origin && hit.expectedEnvironmentId === expectedEnvironmentId && now() - hit.at < OWN_CHECK_MS && !["not-sole-owner", "not-own", "machine-changed"].includes(kept.problem)) return hit.own;
+    const answer = await sharing().ownServer(env);
+    // Security: a different environment answering at the saved home's address is not that home, however it describes itself.
+    const sure = Boolean(answer) && (!chosen || answer.environmentId === chosen.environmentId);
+    checked.set(env.id, { at: now(), origin: env.origin, expectedEnvironmentId, own: sure });
+    return sure;
   };
   const requireOwnOrFlag = async env => {
     if (await own(env)) return true;
@@ -49,7 +54,8 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   ipcMain.handle("sharing:state", guard("sharing:state", async (_event, id) => {
     const env = saved(id);
     const mine = await requireOwnOrFlag(env);
-    return { ...sharing().state(env.id), ...(mine ? { own: true } : {}) };
+    const { own: _kept, ...current } = sharing().state(env.id);
+    return { ...current, ...(mine ? { own: true } : {}) };
   }));
   // Picking a folder lends nothing by itself: a save does, and is checked there.
   ipcMain.handle("sharing:folder", guard("sharing:folder", () => dialogs.chooseFolder(t("native.picker.shareFolder"))));
@@ -62,13 +68,17 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   }));
   ipcMain.handle("sharing:save", guard("sharing:save", async (_event, id, input) => {
     const env = saved(id);
+    const chosen = savedHome(env);
     const mine = await requireOwnOrFlag(env);
     const info = mine ? null : await sharing().identity(env);
+    if (!mine && chosen && info.environmentId !== chosen.environmentId) throw new Error(t("native.lend.savedHomeChanged"));
     // Edits on the home folder or the system drive are kept only because confirmServerAccess asks about them first.
     const grant = { folders: await validate(input?.folders, { homeEdits: true }), terminal: input?.terminal === true, computer: input?.computer === true };
     if (!(await dialogs.confirmServerAccess(env, grant))) return null;
     saved(id);
-    return mine ? sharing().lendOwn(env, grant, { homeEdits: true }) : sharing().save(env, grant, info, { homeEdits: true });
+    return mine
+      ? sharing().lendOwn(env, grant, { homeEdits: true, ...(chosen ? { expectedEnvironmentId: chosen.environmentId } : {}) })
+      : sharing().save(env, grant, info, { homeEdits: true, explicit: chosen !== null });
   }));
   /** Settings → Servers: each server of the person's own, and how lending to it is. */
   ipcMain.handle("sharing:servers", guard("sharing:servers", async () => {
@@ -82,9 +92,10 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** Settings' switch turned on: the same popup, then what Allow lends. */
   ipcMain.handle("sharing:allow", guard("sharing:allow", async (_event, id) => {
     const env = saved(id);
+    const chosen = savedHome(env);
     if (!(await own(env))) throw new Error(t("native.lend.notOwnServer"));
     if (!(await allows(env))) return null;
-    return sharing().lendOwn(env, firstGrant);
+    return chosen ? sharing().lendOwn(env, firstGrant, { expectedEnvironmentId: chosen.environmentId }) : sharing().lendOwn(env, firstGrant);
   }));
   ipcMain.handle("sharing:pause", guard("sharing:pause", () => { sharing().pause(); }));
   ipcMain.handle("sharing:resume", guard("sharing:resume", async () => { await sharing().resume(); }));
@@ -120,10 +131,15 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   // Only a server of the person's own is ever changed here: a Cloud's or a team's page (or any other) changes nothing.
   ipcMain.handle("lend:set", async (event, id, on) => {
     const { env, fromPage } = target(event, id);
-    if (!(await own(env))) { if (on === true) throw new Error(t("native.lend.notOwnServer")); return view(env); }
-    if (on !== true) { sharing().revoke(env); return view(env); }
+    const chosen = savedHome(env);
+    if (on !== true) {
+      const kept = sharing().state(env.id);
+      if (candidate(env) && (chosen ? kept.enabled === true : (kept.own === true && kept.enabled === true) || await own(env))) sharing().revoke(env);
+      return view(env);
+    }
+    if (!(await own(env))) throw new Error(t("native.lend.notOwnServer"));
     if (fromPage && !(await allows(env))) return view(env);
-    await sharing().lendOwn(env, firstGrant);
+    await (chosen ? sharing().lendOwn(env, firstGrant, { expectedEnvironmentId: chosen.environmentId }) : sharing().lendOwn(env, firstGrant));
     return view(env);
   });
   /** Choose what it can use: This computer's Settings with that server's folders and terminal open, once it is lent. On a
@@ -177,7 +193,8 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
         if (info !== false) {
           // A server of their own is no longer asked in a popup: the add form's switch said what they want (`wished`),
           // and the switch on its row, its card and its Screen panel says and changes it from then on.
-          if (info && wished(env) && showing(win, env)) await sharing().lendOwn(env, firstGrant);
+          const chosen = savedHome(env);
+          if (info && wished(env) && showing(win, env)) await (chosen ? sharing().lendOwn(env, firstGrant, { expectedEnvironmentId: chosen.environmentId }) : sharing().lendOwn(env, firstGrant));
           return;
         }
         if (!(await flag()) || win.isDestroyed()) return;

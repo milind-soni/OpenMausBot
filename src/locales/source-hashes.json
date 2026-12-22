@@ -5639,7 +5639,10 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "server.approvals.turnAllowGrant": "9e7263975d55a8bb774630a50db8f67cc40458a3795d82f4d0776437a7266a17",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "native.lend.notSoleOwner": "83d58bd2a8fe32c2ebbdd523269727d8b6fba95ede2af429f85f5aa6d790cc8f",
+      "native.lend.savedHomeChanged": "027c7f750b63dd7ee6c0494adc02f9a0d18f919f3630c2f5fae060332cc00608",
+      "native.lendTray.whyOwnership": "45992cd0c019ea22df7613a05f285e7f71489891ea5c4626748a971547304d0c"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -51450,7 +51453,10 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "native.lend.notSoleOwner": "83d58bd2a8fe32c2ebbdd523269727d8b6fba95ede2af429f85f5aa6d790cc8f",
+      "native.lend.savedHomeChanged": "027c7f750b63dd7ee6c0494adc02f9a0d18f919f3630c2f5fae060332cc00608",
+      "native.lendTray.whyOwnership": "45992cd0c019ea22df7613a05f285e7f71489891ea5c4626748a971547304d0c"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

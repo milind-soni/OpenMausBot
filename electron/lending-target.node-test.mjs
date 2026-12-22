@@ -30,6 +30,20 @@ test("another Cloud of the person's own is checked at its own address while the 
   assert.equal(target.cloud().origin, home.origin);
 });
 
+test("a saved home is lent automatically only while its own fresh answer still names the chosen environment", () => {
+  let owns = false, refreshes = 0;
+  const account = { state: () => ({ status: "signed-out", account: null, machine: null, clouds: [] }) };
+  const mini = { id: "mini", name: "Garage server", origin: "https://garage.example.test", kind: "remote" };
+  const own = { origin: mini.origin, environmentId: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f" };
+  const target = createLendingTarget({ account: () => account, environments: () => [mini], ownHome: () => own, owns: () => owns, refresh: () => { refreshes++; } });
+  assert.deepEqual(target.places(), [], "an unknown or failed answer never lends this computer by itself");
+  assert.ok(refreshes > 0, "the answer is asked for");
+  owns = true;
+  assert.deepEqual(target.places().map((place) => place.name), ["Garage server"]);
+  owns = false;
+  assert.deepEqual(target.places(), [], "once the answer stops naming it, automatic lending ends");
+});
+
 test("this computer is lent to the person's own Clouds only, My Cloud first: never a Team Cloud, a server that only signed in, or a Cloud the session dropped", () => {
   const home = { id: "home", name: "My Cloud", origin: "https://omb-u-1.fly.dev", home: true };
   const other = { id: "a", name: "Client A", origin: "https://omb-c-a.fly.dev", cloud: { id: "c-a", role: "owner" } };
@@ -58,7 +72,7 @@ test("a server of the person's own is lent only while it is their bots' home, bo
   const family = { id: "f", kind: "remote", name: "Family server", origin: "https://family.example.test" };
   const state = { status: "connected", account: { id: "acct-1" }, machine: { status: "ready", origin: home.origin } };
   let own = null;
-  const target = createLendingTarget({ account: () => ({ state: () => state, isOwnCloud: (origin) => origin === home.origin }), environments: () => [garage, family, home], ownHome: () => own });
+  const target = createLendingTarget({ account: () => ({ state: () => state, isOwnCloud: (origin) => origin === home.origin }), environments: () => [garage, family, home], ownHome: () => own, owns: () => true });
   assert.deepEqual(target.places().map((place) => place.name), ["My Cloud"], "connected by hand, never lent by itself");
   assert.equal(target.cloud(garage).origin, home.origin, "checked against My Cloud, so no lending of its own ever passes");
   own = { origin: garage.origin, environmentId: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f" };

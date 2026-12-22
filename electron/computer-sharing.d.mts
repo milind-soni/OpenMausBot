@@ -9,7 +9,7 @@ export interface SharingState {
   /** Lending is paused from the OpenMausBot icon's menu or Settings. */
   paused?: boolean;
   connected?: boolean;
-  /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
+  /** Why it is not connected: "paused"; "not-sole-owner" when the same server now has other people on it; "not-own" or "machine-changed" once lending to that server ended. */
   problem?: string;
   /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
   why?: string;
@@ -44,7 +44,7 @@ export interface CloudLendingState {
   busy: boolean;
   connected?: boolean;
   /** Why lending is not connected. */
-  problem?: "connect-first" | "not-cloud" | "waiting" | "paused" | "asleep" | "signed-out" | "account-changed" | "machine-changed";
+  problem?: "connect-first" | "not-cloud" | "waiting" | "paused" | "asleep" | "signed-out" | "account-changed" | "machine-changed" | "not-sole-owner";
   error?: string;
   /** Commands may be run on this computer as the person. */
   terminal?: boolean;
@@ -160,7 +160,7 @@ export function createComputerSharing(options: {
   identity(env: Workspace): Promise<Identity>;
   observe(env: Workspace): Promise<Identity | null>;
   decline(env: Workspace, identity: Identity): void;
-  save(env: Workspace, input: Pick<SharingState, "folders" | "terminal" | "computer">, identity: Identity, options?: { homeEdits?: boolean }): Promise<SharingState>;
+  save(env: Workspace, input: Pick<SharingState, "folders" | "terminal" | "computer">, identity: Identity, options?: { homeEdits?: boolean; explicit?: boolean }): Promise<SharingState>;
   revoke(env: Workspace): SharingState;
   /** `env` is a server of the person's own, checked now: its identity, else null. */
   ownServer(env: Workspace): Promise<Identity | null>;
@@ -170,7 +170,7 @@ export function createComputerSharing(options: {
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;
   /** The person allowed a server of their own to use this computer. */
-  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>, options?: { homeEdits?: boolean }): Promise<SharingState>;
+  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>, options?: { homeEdits?: boolean; expectedEnvironmentId?: string | null }): Promise<SharingState>;
   /** Not now: nothing is lent, and this pairing is not asked again. */
   declineOwn(env: Workspace, identity: Identity): void;
   forget(env: Workspace): void;

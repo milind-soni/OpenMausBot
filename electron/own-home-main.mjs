@@ -18,6 +18,8 @@ const ENVIRONMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const OWNER_KNOWN_MS = 10 * 60_000;
 /** How long a server that did not say who owns it is left alone before it is asked again. */
 export const OWNER_RETRY_MS = 60_000;
+/** How long the chosen home's own word is trusted: its automatic lending stops within a minute when others sign in there. */
+export const SAVED_HOME_OWNER_MS = 50_000;
 /** A chosen move that could not begin (this computer's server did not answer) looks again this often. */
 const START_RETRY_MS = 30_000;
 
@@ -98,7 +100,7 @@ function jsonStore(store) {
  *   openHome?(place: any): void,
  *   lastInput?(): number,
  *   version?: string,
- *   onChange?(): void,
+ *   onChange?(place?: { id: string, name: string, origin: string }): void,
  *   now?(): number,
  *   log?(line: string): void,
  * }} deps `localRequest`: this computer's server, as its owner. `fetch`: this window's own requests, with its sign-ins.
@@ -190,7 +192,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
         const known = { own: who.own && who.takesMove && who.environmentId !== null, environmentId: who.environmentId, at: now() };
         const before = owners.get(place.id);
         owners.set(place.id, known);
-        if (before?.own !== known.own) onChange();
+        if (before?.own !== known.own || (known.own && before?.environmentId !== known.environmentId)) onChange(place);
         return known;
       } catch (error) {
         log(`own home: ${place.name} did not say who owns it (${error?.message ?? error})`);
@@ -206,8 +208,9 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     return ask;
   }
   const owns = (place) => {
-    const known = handSaved(place) ? owners.get(place.id) : null;
-    return Boolean(known?.own) && now() - known.at < OWNER_KNOWN_MS;
+    const known = handSaved(place) ? owners.get(place.id) : null, picked = chosen();
+    const savedHome = picked && place.origin === picked.origin;
+    return Boolean(known?.own) && now() - known.at < OWNER_KNOWN_MS && (!savedHome || known.environmentId === picked.environmentId);
   };
   const moving = () => { const kept = parseJournal(journal.read()); return Boolean(kept) && kept.phase !== "back"; };
   // Home in a profile (one-home-stayed.mjs) counts too: its frozen copy is no copy to move from.
@@ -261,17 +264,19 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       return picked && place && home.away() ? { id: place.id, origin: picked.origin, environmentId: picked.environmentId, name: place.name } : null;
     },
     /** A server connected by hand whose own word, fresh, is that it is this person's alone (read again now and then,
-     * `refresh`). */
+     * `refresh`); for the chosen home also that the same environment still answers, never another server at its address. */
     owns,
     /** A server whose circle may offer "Make … my home": theirs alone, and no move under way or done, to it or to My Cloud. */
     offers(place) {
       return !moving() && !chosen() && !cloudMoving() && owns(place);
     },
-    /** Asks each server connected by hand who owns it, unless it said so lately. */
+    /** Asks each server connected by hand who owns it, unless it said so lately; the chosen home is asked again within
+     * a minute, so gaining other people stops this computer's automatic lending. */
     refresh() {
+      const picked = chosen();
       for (const place of environments().filter(handSaved)) {
-        const known = owners.get(place.id);
-        if (!known || now() - known.at >= (known.unanswered ? OWNER_RETRY_MS : OWNER_KNOWN_MS)) void owner(place);
+        const known = owners.get(place.id), lessSure = picked && place.origin === picked.origin ? SAVED_HOME_OWNER_MS : OWNER_KNOWN_MS;
+        if (!known || now() - known.at >= (known.unanswered ? OWNER_RETRY_MS : lessSure)) void owner(place);
       }
     },
     /** The person chose this server as their home: asked once more, then the move starts. */
