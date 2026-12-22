@@ -1,5 +1,5 @@
 import {
-  cancelEndedMeetingLines, createChannelDrain, drainChannelMessages, QUEUED_CHANNEL_START_FAILURE, queuedChannelInput,
+  createChannelDrain, drainChannelMessages, QUEUED_CHANNEL_START_FAILURE, queuedChannelInput,
   type ChannelQueueDrainResult, type ChannelQueueItem,
 } from "../channel-queue.ts";
 import { settleChatFollowups } from "../message-db.ts";
@@ -31,14 +31,14 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
 
   function drainNow(watchThreadId?: string): ChannelQueueDrainResult | undefined {
     let result: ChannelQueueDrainResult | undefined;
-    cancelEndedMeetingLines((meetingId) => {
-      const state = deps.meetingState(meetingId);
-      return state !== undefined && state !== "open";
-    });
+    // The first word on the watched thread is about the line it was watched for.
+    function report(threadId: string, outcome: ChannelQueueDrainResult): void {
+      if (threadId === watchThreadId) result ??= outcome;
+    }
     drainChannelMessages(deps.working, ({ groupId, threadId, items }) => {
       const group = store.group(groupId);
       if (!group || !(group.dm ? group.threadId === threadId : store.groupTaskByThread(group.id, threadId))) {
-        if (threadId === watchThreadId) result = "missing";
+        report(threadId, "missing");
         return;
       }
       const { head, last, text, mentions, pointed } = queuedChannelInput(items);
@@ -61,13 +61,19 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
           tool: { ...failedTurnTool(`${QUEUED_CHANNEL_START_FAILURE} — ${error instanceof Error ? error.message : String(error)}`), failedQueueIds: items.map((item) => item.id) },
         });
         try { settleChatFollowups(items.map((item) => item.id), null); } catch (settleError) { console.warn("channel-queue: could not settle reported start failure", settleError); }
-        if (threadId === watchThreadId) result = "failed";
+        report(threadId, "failed");
         queueMicrotask(drain);
         return;
       }
-      if (threadId === watchThreadId) result = "started";
+      report(threadId, "started");
       queueMicrotask(drain);
       return deps.running(threadId);
+    }, {
+      over: (meetingId) => {
+        const state = deps.meetingState(meetingId);
+        return state !== undefined && state !== "open";
+      },
+      dropped: (threadId) => report(threadId, "ended"),
     });
     return result;
   }

@@ -878,6 +878,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (drained === "started") return json(res, 200, { ok: true, started: true, threadId: targetThreadId });
           if (drained === "failed") return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
           if (drained === "missing") return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
+          if (drained === "ended") return json(res, 409, { error: "This meeting has ended.", code: "meeting_over" });
         }
         const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
         return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });

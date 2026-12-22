@@ -1,10 +1,12 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
-import { queueChannelMessage, queuedChannelSends } from "../channel-queue.ts";
+import { holdChannelQueue, queueChannelMessage, queuedChannelSends, restoreHeldChannelQueue } from "../channel-queue.ts";
 import * as journal from "../message-db.ts";
 import type { MeetingState } from "../room-meetings.ts";
 import type { Message, Store } from "../store.ts";
 import { createRoomQueueDrain } from "./room-queue-drain.ts";
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 function setup(name: string, meetings: Record<string, MeetingState>) {
   const groupId = `room-${name}`, threadId = `thread-${name}`;
@@ -19,7 +21,7 @@ function setup(name: string, meetings: Record<string, MeetingState>) {
     meetingState: (meetingId) => meetings[meetingId],
   });
   return {
-    drain, messages, threadId,
+    drain, messages, groupId, threadId,
     queue: (text: string, meetingId: string) => queueChannelMessage(groupId, threadId, text, { meetingId }).id,
     started: () => start.mock.calls.map(([, text]) => text),
   };
@@ -37,6 +39,39 @@ it("drops a line still waiting from a meeting that has ended, and goes on with t
   // A row marked as dispatched comes back as words in the thread after a restart.
   expect(settled.mock.calls.filter(([ids]) => ids.includes(over))).toEqual([[[over], "cancelled"]]);
   expect(settled).toHaveBeenCalledWith([open], "dispatching");
+});
+
+it("drops an ended meeting's line that a refused steer gave back only while draining, and says so to that steer", () => {
+  const { drain, messages, groupId, threadId, queue, started } = setup("held-line", { over: "ended" });
+  const held = holdChannelQueue(groupId, threadId, queue("Theo, one more thing", "over"))!;
+  vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+  expect(() => restoreHeldChannelQueue(held, { pending: true })).toThrow("disk full");
+  expect(drain(threadId)).toBe("ended");
+  expect([queuedChannelSends(threadId), started(), messages]).toEqual([0, [], []]);
+});
+
+it("lets other threads go on while an ended meeting's line cannot be dropped", () => {
+  const stuck = setup("stuck-meeting", {});
+  const free = setup("free-room", {});
+  stuck.queue("Theo, one more thing", "over");
+  queueChannelMessage(free.groupId, free.threadId, "Maya, are you there?");
+  const start = vi.fn();
+  const write = journal.settleChatFollowups;
+  const fail = vi.spyOn(journal, "settleChatFollowups").mockImplementation((ids, status) => {
+    if (status === "cancelled") throw new Error("disk full");
+    write(ids, status);
+  });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const drain = createRoomQueueDrain({
+    ready: () => true, working: () => false, replyTarget: () => undefined, start, running: () => undefined, meetingState: () => "ended",
+    store: { group: (id: string) => ({ id }), groupTaskByThread: () => ({}), messagesFor: () => [], appendMessage: vi.fn() } as unknown as Store,
+  });
+  drain();
+  expect(start.mock.calls.map(([, text]) => text)).toEqual(["Maya, are you there?"]);
+  expect(queuedChannelSends(stuck.threadId)).toBe(1);
+  fail.mockRestore();
+  drain();
+  expect([start.mock.calls.length, queuedChannelSends(stuck.threadId)]).toEqual([1, 0]);
 });
 
 it("keeps the words of a line whose meeting is lost, and says it did not start", () => {
