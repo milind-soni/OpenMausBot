@@ -18,6 +18,9 @@ export interface WorkerStart extends ScriptBindings {
 export type WorkerCall = { call: number; tool: "app" | "shell" | "browser" | "fetch"; input: unknown; name?: string };
 export type WorkerReply = { reply: number; ok: true; value: unknown } | { reply: number; ok: false; error: string };
 
+/** Sent once the start reaches the thread, before the program runs: the run's limit is counted from here. */
+export type WorkerStarted = { started: true };
+
 /** How the program ended, as plain data. */
 export type WorkerEnd =
   | { end: "returned"; value: unknown; logs: string[] }
@@ -58,6 +61,7 @@ const carried: ScriptTools = {
 };
 
 async function run(start: WorkerStart): Promise<void> {
+  port.postMessage({ started: true } satisfies WorkerStarted);
   const abort = new AbortController();
   const runtime = Runtime.make({
     limits: { timeoutMs: start.timeoutMs + 1_000, maxOutputBytes: start.resultBytes },
