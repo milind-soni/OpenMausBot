@@ -65,7 +65,7 @@ async function harness(stage: "grant" | "computer") {
   const routes = createMeetingRoutes({
     meetings: () => meetings, computerOwner: () => "bot", personName: () => "Person", sendsFreely: () => false,
     outbound: () => ({ hold: async () => ({ ok: true, approved: true }), beforeDispatch: () => {} }),
-    markOutside: () => {}, folder: () => null, postNotes: async () => null, createRoutine: () => "", dateLine: () => "",
+    folder: () => null, postNotes: async () => null, createRoutine: () => "", dateLine: () => "",
   });
   const server = createServer((req, res) => {
     void routes.internal({

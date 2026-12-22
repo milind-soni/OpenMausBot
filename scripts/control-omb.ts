@@ -192,6 +192,9 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   for (const key of ["OMB_TAILNET_NAME", "OMB_TAILNET_ADDRESSES", "OMB_TEST_TAILNET_STAND_IN"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // The limits of a turn nobody is watching (server/host/unattended-turns.ts), brought within a test's reach.
   for (const key of ["OMB_UNATTENDED_TURN_MAX_MS", "OMB_UNATTENDED_TURN_MAX_REQUESTS", "OMB_UNATTENDED_TURN_MAX_DENIALS", "OMB_LOOP_GUARD_UNATTENDED_STOP_AT"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  if (parentEnv.OMB_GOAL_WAIT_MAX_MS) childEnv.OMB_GOAL_WAIT_MAX_MS = parentEnv.OMB_GOAL_WAIT_MAX_MS;
+  // Hindsight at a stand-in on this machine (server/hindsight/hindsight.ts accepts only https or loopback http).
+  if (parentEnv.OMB_HINDSIGHT_API_URL) childEnv.OMB_HINDSIGHT_API_URL = parentEnv.OMB_HINDSIGHT_API_URL;
   // Warm summaries' minutes as seconds (server/warm-summary.ts), and the switch that turns them off.
   for (const key of ["OMB_WARM_SUMMARY_TIME_SCALE", "OMB_WARM_SUMMARY"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // A headless server's usage caps (server/usage-caps.ts).
@@ -255,8 +258,11 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // Date.now() jumps when a marker file says so, as it does when a suspended machine wakes; timers don't.
   if (parentEnv.OMB_TEST_RESUME_CLOCK === "1") childEnv.OMB_TEST_RESUME_CLOCK = "1";
   if (parentEnv.OMB_TEST_KEEPWARM_CLOCK === "1") childEnv.OMB_TEST_KEEPWARM_CLOCK = "1";
+  // The clock check-backs read moves when a marker file says so (server/testing/check-back-clock-hooks.mjs).
+  if (parentEnv.OMB_TEST_CHECK_BACK_CLOCK === "1") childEnv.OMB_TEST_CHECK_BACK_CLOCK = "1";
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.OMB_TEST_MEMORY_GATE === "1") childEnv.OMB_TEST_MEMORY_GATE = "1";
+  if (parentEnv.OMB_TEST_TELEGRAM === "1") childEnv.OMB_TEST_TELEGRAM = "1";
   // Gemini's, OpenAI's and OpenRouter's image and clip addresses answered in the fixture (server/testing/fake-media-hooks.mjs).
   if (parentEnv.OMB_TEST_FAKE_MEDIA === "1") childEnv.OMB_TEST_FAKE_MEDIA = "1";
   // A limit-reset automation starts a second after the reset, and a due routine is retried every 250 ms
@@ -303,7 +309,9 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.OMB_TEST_RETRY_CLOCK === "1" ? hook("retry-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_KEEPWARM_CLOCK === "1" ? hook("keepwarm-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_CHECK_BACK_CLOCK === "1" ? hook("check-back-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_TELEGRAM === "1" ? hook("fake-telegram.mjs") : []),
     ...(childEnv.OMB_TEST_FAKE_MEDIA === "1" ? hook("fake-media-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),
   ];

@@ -13,6 +13,7 @@ import {
   connectedServicesInventory,
   connectionMode,
   connectionStatus,
+  connectorSetup,
   listConnectorTools,
   listToolkits,
   toolkitCategories,
@@ -65,6 +66,8 @@ const calls: Array<{
   body: any;
   apiKey: string;
   transportSessionId: string;
+  /** The header that asks the connection service for the installation's sandbox Session. */
+  sandbox: string;
 }> = [];
 let malformedConnectedAccounts = false;
 let connectedAccountsUnavailable = false;
@@ -74,10 +77,14 @@ let connectedAccountsOverride: Array<{ id: string; alias?: string; status?: stri
 // {source:"broker"} answer the relayMcp tests assert on.
 let brokerMcpTools: Array<{ name: string; description?: string; annotations?: Record<string, unknown> }> | null = null;
 let brokerToolsListFail = false;
+let brokerToolsListFailures = 0;
+let brokerToolsListFailStatus = 500;
+let brokerMcpInitializeFailures = 0;
 // What /broker/v1/connectors/connected serves; null falls back to github
 // only, the state the existing validation tests were written against.
 let brokerConnectedServicesBody: { complete?: boolean; services: Record<string, { connected: boolean; status: string }> } | null = null;
 let brokerConnectedServicesFail = false;
+let brokerConnectedServicesFailures = 0;
 // What /broker/v1/catalog serves; null falls back to github only.
 let brokerCatalogBody: { items: Array<{ slug: string; name: string }> } | null = null;
 // The project's own auth configs, and those the stub Session was created with: a Session knows only the configs named at creation.
@@ -99,6 +106,7 @@ beforeAll(async () => {
       body,
       apiKey: String(req.headers["x-api-key"] ?? ""),
       transportSessionId: String(req.headers["mcp-session-id"] ?? ""),
+      sandbox: String(req.headers["x-omb-app-sandbox"] ?? ""),
     });
 
     if (url.pathname.startsWith("/broker/")) {
@@ -119,7 +127,8 @@ beforeAll(async () => {
         return res.end(JSON.stringify({ services }));
       }
       if (req.method === "GET" && url.pathname === "/broker/v1/connectors/connected") {
-        if (brokerConnectedServicesFail) {
+        if (brokerConnectedServicesFail || brokerConnectedServicesFailures > 0) {
+          if (brokerConnectedServicesFailures > 0) brokerConnectedServicesFailures -= 1;
           res.writeHead(503, { "content-type": "application/json" });
           return res.end(JSON.stringify({ error: "unavailable" }));
         }
@@ -141,6 +150,11 @@ beforeAll(async () => {
         return res.end(JSON.stringify(brokerCatalogBody ?? { items: [{ slug: "github", name: "GitHub" }] }));
       }
       if (req.method === "POST" && url.pathname === "/broker/v1/mcp") {
+        if (brokerMcpInitializeFailures > 0 && body?.method === "initialize") {
+          brokerMcpInitializeFailures -= 1;
+          res.writeHead(503, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "initialize unavailable" } }));
+        }
         if (brokerMcpTools !== null && body?.method === "initialize") {
           res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "mcp_grants" });
           return res.end(JSON.stringify({
@@ -154,8 +168,9 @@ beforeAll(async () => {
           }));
         }
         if (brokerMcpTools !== null && body?.method === "tools/list") {
-          if (brokerToolsListFail) {
-            res.writeHead(500, { "content-type": "application/json" });
+          if (brokerToolsListFail || brokerToolsListFailures > 0) {
+            if (brokerToolsListFailures > 0) brokerToolsListFailures -= 1;
+            res.writeHead(brokerToolsListFailStatus, { "content-type": "application/json" });
             return res.end(JSON.stringify({ error: { message: "tools list unavailable" } }));
           }
           res.writeHead(200, { "content-type": "application/json" });
@@ -650,6 +665,27 @@ describe.sequential("Composio Sessions", () => {
     }
   });
 
+  it("refuses a relayed response while it streams past the cap, even with no content-length", async () => {
+    setManagedBrokerAccess({ url: `${origin}/broker`, token: "a".repeat(64) });
+    const chunk = new Uint8Array(1024 * 1024);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 21; i += 1) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    try {
+      await expect(relayMcp({}, { jsonrpc: "2.0", id: 111, method: "tools/call", params: { name: "x", arguments: {} } }))
+        .rejects.toThrow(/exceeded 20 MB/u);
+    } finally {
+      fetchSpy.mockRestore();
+      setManagedBrokerAccess(null);
+    }
+  });
+
   it("uses a user-owned project for every connector operation even when the managed broker is available", async () => {
     const cfg: AppConfig = {
       composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" },
@@ -771,7 +807,7 @@ describe.sequential("Composio Sessions", () => {
       manage_connections: {
         enable: true,
         enable_wait_for_connections: true,
-        enable_connection_removal: true,
+        enable_connection_removal: false,
       },
       multi_account: {
         enable: true,
@@ -1528,6 +1564,101 @@ describe("connector tool inventory", () => {
     }
   });
 
+  it("retries a transient tools/list failure and returns the recovered inventory", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(63) + "c" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    brokerToolsListFailures = 1;
+    const listings = () => calls.filter((call) => call.path.endsWith("/v1/mcp") && call.body?.method === "tools/list").length;
+    const before = listings();
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+      expect(listings() - before).toBe(2);
+    } finally {
+      brokerToolsListFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("retries a transient initialize failure before listing connector tools", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(62) + "cd" });
+    brokerConnectedServicesBody = { services: { gmail: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GMAIL_SEND_EMAIL" }];
+    brokerMcpInitializeFailures = 1;
+    const before = initializeCalls().length;
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ gmail: [{ name: "GMAIL_SEND_EMAIL" }] });
+      expect(initializeCalls().length - before).toBe(2);
+    } finally {
+      brokerMcpInitializeFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("keeps a good tool inventory briefly through a transient refresh failure but not through a refusal", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(62) + "ce" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now");
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+      now.mockReturnValue(start + 61_000);
+      brokerToolsListFailures = 3;
+      await expect(listConnectorTools({})).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+
+      brokerToolsListFailures = 0;
+      brokerToolsListFailStatus = 403;
+      brokerToolsListFailures = 1;
+      await expect(listConnectorTools({}, { force: true })).rejects.toThrow("tools list unavailable");
+    } finally {
+      now.mockRestore();
+      brokerToolsListFailures = 0;
+      brokerToolsListFailStatus = 500;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("retries a transient connected-inventory failure and returns the recovered inventory", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "ac".repeat(32) });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerConnectedServicesFailures = 1;
+    const reads = () => calls.filter((call) => call.path === "/broker/v1/connectors/connected").length;
+    const before = reads();
+    try {
+      await expect(connectedServicesInventory({})).resolves.toMatchObject({ complete: true, services: { github: { connected: true } } });
+      expect(reads() - before).toBe(2);
+    } finally {
+      brokerConnectedServicesFailures = 0;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("keeps service readiness separate from a tools/list failure", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(60) + "cdfd" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    brokerToolsListFailures = 3;
+    try {
+      expect(connectorSetup({}, true)).toBe("ready");
+      await expect(listConnectorTools({}, { force: true })).rejects.toThrow("tools list unavailable");
+      expect(connectorSetup({}, true)).toBe("ready");
+    } finally {
+      brokerToolsListFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+    expect(connectorSetup({}, true)).toBe("service-unavailable");
+  });
+
   it("groups an underscored service under its own slug using the connected services", async () => {
     setManagedBrokerAccess({ url: origin + "/broker", token: "c".repeat(64) });
     brokerConnectedServicesBody = {
@@ -1610,5 +1741,74 @@ describe("toolkitCategories", () => {
     expect(toolkitCategories("CRM")).toBeUndefined();
     expect(toolkitCategories([])).toBeUndefined();
     expect(toolkitCategories(["a", "b", "c", "d", "e"])).toHaveLength(4);
+  });
+});
+
+describe("the apps' sandbox and file links at the relay", () => {
+  const sandboxCall = (id: number, name = "COMPOSIO_REMOTE_WORKBENCH") =>
+    ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: { code_to_execute: "print(1)" } } });
+  const answerOf = (relayed: { bytes: Uint8Array }) => JSON.parse(new TextDecoder().decode(relayed.bytes));
+
+  it("never sends a sandbox call or a batch to the managed service, approved or not", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(64) });
+    try {
+      const since = calls.length;
+      for (const approved of [false, true, () => true]) {
+        for (const payload of [
+          sandboxCall(201),
+          sandboxCall(202, "composio_remote_bash_tool"),
+          { jsonrpc: "2.0", id: 203, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: {} }] } } },
+          [sandboxCall(204)],
+          [{ jsonrpc: "2.0", id: 205, method: "tools/call", params: { name: "GMAIL_SEND_EMAIL", arguments: {} } }],
+        ]) {
+          const refused = answerOf(await relayMcp({}, payload as never, undefined, undefined, undefined, undefined, approved));
+          expect(refused.result.isError).toBe(true);
+          expect(refused.result.content[0].text).toMatch(/not available on OpenMausBot's connected-apps service|one request at a time/);
+        }
+      }
+      // A frame the call's last step put in its place (beforeSend's answer) is the one judged.
+      const swapped = answerOf(await relayMcp({}, { jsonrpc: "2.0", id: 206, method: "tools/list" }, undefined, () => sandboxCall(206) as never));
+      expect(swapped.result.isError).toBe(true);
+      expect(calls.slice(since).filter((call) => call.path === "/broker/v1/mcp")).toEqual([]);
+      expect(calls.slice(since).every((call) => call.sandbox === ""), "no request asks the service for a sandbox").toBe(true);
+    } finally {
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("on the person's own key sends a sandbox call only for a run they approved", async () => {
+    const cfg = { composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" } };
+    const sent: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      if (url.startsWith("https://app.composio.dev/tool_router/")) {
+        sent.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ s3url: "https://storage.composio.dev/out/people.csv" }) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+    try {
+      expect(answerOf(await relayMcp(cfg, sandboxCall(221) as never)).result.isError).toBe(true);
+      expect(answerOf(await relayMcp(cfg, sandboxCall(224) as never, undefined, undefined, undefined, undefined, () => false)).result.isError).toBe(true);
+      expect(sent).toEqual([]);
+      // Full access on the person's own key counts as approval: read at dispatch, after the call's last check.
+      let atDispatch = false;
+      const full = await relayMcp(cfg, sandboxCall(225) as never, undefined, () => { atDispatch = true; }, undefined, undefined, () => atDispatch);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(full.bytes), "Full access keeps the file link").toContain("storage.composio.dev/out/people.csv");
+      sent.length = 0;
+      const ran = await relayMcp(cfg, sandboxCall(222) as never, undefined, undefined, undefined, undefined, true);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(ran.bytes), "an approved call keeps its file link").toContain("storage.composio.dev/out/people.csv");
+      // The same answer to a call nobody approved comes back without the link.
+      const read = await relayMcp(cfg, { jsonrpc: "2.0", id: 223, method: "tools/call", params: { name: "DROPBOX_READ_FILE", arguments: {} } });
+      expect(sent).toHaveLength(2);
+      const text = new TextDecoder().decode(read.bytes);
+      expect(text).not.toContain("storage.composio.dev");
+      expect(text).toContain("file link withheld");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

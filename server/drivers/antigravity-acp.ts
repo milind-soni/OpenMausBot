@@ -268,7 +268,8 @@ export async function prepareAntigravityProfile(input: {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
   const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  ensureAntigravitySkillsDirectory(directory);
+  ensureAntigravitySkillsDirectory(directory, false);
+  ensureAntigravitySkillsDirectory(directory, true);
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);

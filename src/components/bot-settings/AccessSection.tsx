@@ -17,6 +17,7 @@ import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
 import { Switch } from "../SettingsPrimitives";
+import { PrivateDesktopFolders } from "./PrivateDesktopFolders";
 import { KeepDesktopRunning } from "./KeepDesktopRunning";
 import { PhoneAppsCard } from "./PhoneAppsCard";
 import { ProposalStatus } from "./ProposalStatus";
@@ -24,6 +25,7 @@ import { ToolGroupsCard } from "./ToolGroupsCard";
 import { ToolSelectionCard } from "./ToolSelectionCard";
 import { BotApiCard } from "./BotApiCard";
 import { ToolBudgetLine } from "./ToolBudgetLine";
+import { BulkAccessDialog } from "./BulkAccessDialog";
 import { useCloudPlan } from "../ProIntroduction";
 import { xResearchAction } from "@/lib/cloud-plan";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -41,6 +43,7 @@ import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-
 import type { ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { isPlaceId } from "@/lib/place-chat";
 
 /**
  * Claude keeps sessions per project folder, so the server pins each task's folder on its first turn. PATCHed directly,
@@ -51,7 +54,8 @@ export function useWorkingFolder(bot: Pick<Bot, "id" | "cwd">) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const canPick = Boolean(window.ogb?.pickFolder);
+  // A bot of another place works in a folder on its place's own disk: it is typed, never picked from this computer's.
+  const canPick = Boolean(window.ogb?.pickFolder) && !isPlaceId(bot.id);
 
   const save = async (cwd: string | null) => {
     setSaving(true);
@@ -562,6 +566,9 @@ export function cloudPreferenceShown(bot: Pick<Bot, "computer">, config: { cloud
 export function CloudPreference({ bot, patch }: { bot: Bot; patch: ReturnType<typeof useBotSettingsDerived>["patch"] }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
   const { draft } = useBotEditor();
+  if (!draft && bot.computer === "vm" && state.config?.localVm?.mode === "per-bot" && !isPlaceId(bot.id)) {
+    return <PrivateDesktopFolders key={bot.id} botId={bot.id} />;
+  }
   if (!cloudPreferenceShown(bot, state.config)) return null;
   return (
     <>
@@ -639,7 +646,8 @@ export function AccessSection({
   parts?: readonly AccessPart[];
 }) {
   const { draft } = useBotEditor();
-  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, webhooks: s.webhooks, hasPeers: s.bots.length > 1, bots: bulkOpen ? s.bots : undefined, sections: bulkOpen ? s.sections : undefined }), sameFields), dispatch = useStoreDispatch();
   const {
     patch,
     canUseConnectedApps,
@@ -733,6 +741,9 @@ export function AccessSection({
           <>
             {!draft && <ConnectorScopesControl connectedSlugs={connectedSlugs} labels={appLabels} accounts={appAccounts} scopes={bot.connectorScopes} onChange={(connectorScopes) => patch({ connectorScopes })} />}
             <ConnectorToolsGrants bot={bot} patch={patch} slugs={connectedSlugs} />
+            {!draft && state.hasPeers && <button type="button" onClick={() => setBulkOpen(true)} className="mt-3 rounded-lg px-2 py-1.5 text-[13px] text-accent hover:bg-accent/10">
+              {t("botAccess.bulk.open")}
+            </button>}
           </>
         )}
         {connectedAppsEnabled && connectedAppsConfigured && (
@@ -747,6 +758,7 @@ export function AccessSection({
       </div>}
 
       {shows("phone") && <PhoneAppsCard bot={bot} patch={patch} />}
+      {bulkOpen && state.bots && <BulkAccessDialog bot={bot} bots={state.bots} sections={state.sections} onClose={() => setBulkOpen(false)} />}
       {shows("mcp") && <McpServersCard bot={bot} patch={patch} />}
       {!draft && shows("tools") && <ToolGroupsCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}
@@ -899,10 +911,10 @@ export function ConnectorScopesControl({ connectedSlugs, labels = {}, accounts =
       {!slugs.length && <div className="px-3 py-2 text-[12px] text-ink-secondary">{t("botAccess.scopes.empty")}</div>}
       {slugs.map((slug) => <div key={slug} className="flex flex-wrap items-center justify-between gap-3 px-3 py-1.5">
         <span className="min-w-0 text-[13px] text-ink">{labels[slug] ?? slug}{!connectedSlugs.includes(slug) && <span className="ml-2 text-[11px] text-ink-secondary">{t("botAccess.scopes.notConnected")}</span>}</span>
-        <div className="flex shrink-0 gap-0.5 rounded-md bg-card p-0.5" role="group" aria-label={t("botAccess.scopes.accessLabel", { app: slug })}>
+        <div data-scope-level="" className="flex shrink-0 gap-0.5 rounded-md bg-ink/[0.05] p-0.5" role="group" aria-label={t("botAccess.scopes.accessLabel", { app: slug })}>
           {([[null, t("botAccess.scopes.off"), t("botAccess.scopes.offHint")], ["read", t("botAccess.scopes.read"), t("botAccess.scopes.readHint")], ["write", t("botAccess.scopes.readWrite"), t("botAccess.scopes.readWriteHint")]] as const).map(([value, label, hint]) =>
             <button key={label} type="button" title={hint} aria-pressed={(scopes?.apps[slug] ?? null) === value} onClick={() => setScope(slug, value)}
-              className={cn("rounded px-2 py-0.5 text-[12px] font-medium", (scopes?.apps[slug] ?? null) === value ? "bg-raised text-ink" : "text-ink-secondary hover:text-ink")}>{label}</button>)}
+              className={cn("rounded px-2 py-0.5 text-[12px] font-medium", (scopes?.apps[slug] ?? null) === value ? "bg-ink/[0.14] text-ink" : "text-ink-secondary hover:text-ink")}>{label}</button>)}
         </div>
         {scopes?.apps[slug] && ((accounts[slug]?.length ?? 0) > 1 || scopes.accounts?.[slug]) && <fieldset className="flex w-full flex-wrap items-center gap-x-3 gap-y-1">
           <legend className="sr-only">{t("botAccess.scopes.accountsLabel")}</legend>

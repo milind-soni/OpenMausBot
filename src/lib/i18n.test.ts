@@ -146,13 +146,16 @@ describe("t", () => {
 describe("activePackComplete", () => {
   it("is true only for a pack other than English that has every English key", () => {
     expect(activePackComplete()).toBe(false);
-    setLocale("pt-br");
-    expect(activePackComplete()).toBe(true);
+    // Built packs may trail English by the keys a change adds, so the complete pack is made here.
+    locales["zy"] = { ...en };
     locales["zz"] = { "approval.held.native": "x" };
     try {
+      setLocale("zy");
+      expect(activePackComplete()).toBe(true);
       setLocale("zz");
       expect(activePackComplete()).toBe(false);
     } finally {
+      delete locales["zy"];
       delete locales["zz"];
     }
   });
@@ -260,7 +263,7 @@ describe("page language", () => {
 
   it("names every picker language with a valid BCP-47 tag", () => {
     expect(localeChoices.map(({ code }) => documentLanguage(code))).toEqual([
-      "en", "de", "es", "fr", "hi", "id", "ja", "pt-BR", "zh", "zh-TW", "uk", "vi", "tr", "pl", "ru", "it", "ko", "th", "fa",
+      "en", "de", "es", "fr", "hi", "id", "ja", "pt-BR", "zh", "zh-TW", "uk", "vi", "tr", "pl", "ru", "it", "ko", "th", "fa", "nl",
     ]);
     for (const { code } of localeChoices) {
       expect(Intl.getCanonicalLocales(documentLanguage(code))).toEqual([documentLanguage(code)]);

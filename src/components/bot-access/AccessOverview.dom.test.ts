@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
-const server = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, bots: [] as unknown[], answer: {} as unknown,
+const server = vi.hoisted(() => ({ members: {} as Record<string, { email: string; lead?: boolean }[]>, calls: [] as Array<{ path: string; body: unknown }>, bots: [] as unknown[], answer: {} as unknown,
   team: { id: "team-acme", name: "Acme" } as { id: string; name: string; cloudPage?: string }, opened: [] as string[] }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
@@ -15,7 +15,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
     server.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     return server.answer;
   }),
-  useStore: () => ({ state: { config: { team: server.team }, bots: server.bots }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { config: { team: server.team }, bots: server.bots, departmentMeta: { members: server.members } }, dispatch: vi.fn() }),
 }));
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { server.opened.push(url); } }));
 vi.mock("../Avatar", () => ({ BotAvatar: () => null }));
@@ -66,6 +66,7 @@ const choose = async (label: string, key: string) => {
 
 beforeEach(() => {
   server.calls.length = 0;
+  server.members = {};
   server.bots = [payroll, helpdesk, bobsOwn];
   server.answer = {};
   server.team = { id: "team-acme", name: "Acme" };
@@ -88,6 +89,7 @@ it("lists each team bot once with its owner and a plain summary, leaving out eac
   expect(document.querySelector('[data-access-row="payroll"]')!.textContent).toContain("Owner: Cara");
   expect(summaryOf("payroll")).toBe("Only people added");
   expect(summaryOf("helpdesk")).toBe("Everyone can use it");
+  expect(document.querySelector("[data-access-overview]")!.textContent).toContain("Each person's own MausBot is theirs alone, hidden from admins too, so it is not listed here.");
   expect(document.querySelector("[data-access-overview] table, [data-access-overview] select")).toBeNull();
 });
 
@@ -152,9 +154,8 @@ it("shows a person's bots with a Remove on each they were added to, Undo after i
   await byPerson();
   await openPerson(BOB.email);
   expect([...document.querySelectorAll<HTMLElement>("[data-access-person-bot]")].map((row) => row.dataset.accessPersonBot)).toEqual(["helpdesk", "payroll"]);
-  expect(document.querySelector('[data-access-person-bot="payroll"]')!.textContent).not.toContain("Can view");
-  document.querySelector<HTMLElement>('button[aria-label="Remove Bob from Payroll"]')!.click();
-  await settle();
+  expect(document.querySelector('[data-access-person-bot="payroll"]')!.textContent).toContain("View only");
+  await choose("Bob’s access to Payroll", "remove");
   expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { everyone: "none", people: {} } });
   const toast = document.querySelector<HTMLElement>("[data-access-toast]")!;
   expect(toast.textContent).toContain("Payroll: removed Bob");
@@ -172,7 +173,13 @@ it("offers no Remove for access that comes from everyone, and marks the bots the
   await openPerson(BOB.email);
   const shared = document.querySelector('[data-access-person-bot="helpdesk"]')!;
   expect(shared.textContent).toContain("Everyone in Acme can use it");
-  expect(shared.querySelector("button")).toBeNull();
+  expect(shared.querySelector("button")?.textContent).toBe("Chat");
+  shared.querySelector("button")!.click();
+  await settle();
+  expect(document.querySelector('[data-menu-key="remove"], [data-menu-key="view"]')).toBeNull();
+  expect(document.querySelector('[data-menu-key="edit"]')).toBeTruthy();
+  shared.querySelector("button")!.click();
+  await settle();
   document.querySelector<HTMLElement>("[data-access-back]")!.click();
   await settle();
   await openPerson(CARA.email);
@@ -223,4 +230,49 @@ it("asks the bot's owner by name, then says it asked", async () => {
 it("asks the admins when nobody on the team owns the bot", () => {
   render(createElement(AskToChat, { bot: bot({ id: "orphan", createdBy: "gone@acme.test" }) }));
   expect(host.querySelector("[data-ask-to-chat]")!.textContent).toBe("Ask an admin to chat");
+});
+
+it("changes a person's access without changing everyone else and can undo the change", async () => {
+  await overview();
+  await byPerson();
+  await openPerson(BOB.email);
+  await choose("Bob’s access to Payroll", "chat");
+  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { everyone: "none", people: { [BOB.email]: "chat" } } });
+  document.querySelector<HTMLElement>("[data-access-toast] button")!.click();
+  await settle();
+  expect(server.calls.at(-1)!.body).toEqual(payroll.access);
+});
+
+it("can return an editor to the team default without removing anyone else's access", async () => {
+  server.bots = [{ ...helpdesk, access: { everyone: "chat", people: { [BOB.email]: "edit", [DAN.email]: "edit" } } }];
+  await overview();
+  await byPerson();
+  await openPerson(BOB.email);
+  await choose("Bob’s access to Helpdesk", "default");
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat", people: { [DAN.email]: "edit" } });
+});
+
+it("counts department bots and respects the access people inherit from a department or domain", async () => {
+  server.members = { Finance: [{ email: BOB.email, lead: true }] };
+  server.bots = [
+    { ...payroll, section: "Finance", access: { everyone: "none", people: {} } },
+    { ...helpdesk, access: { everyone: "none", people: { "@acme.test": "chat" } } },
+  ];
+  await overview();
+  await byPerson();
+  expect(document.querySelector('[data-access-person="bob@acme.test"]')?.textContent).toContain("2 bots");
+  await openPerson(BOB.email);
+  const lead = document.querySelector('[data-access-person-bot="payroll"]')!;
+  expect(lead.textContent).toContain("Edit and share");
+  expect(lead.querySelector("button")).toBeNull();
+  await choose("Bob’s access to Helpdesk", "edit");
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: { "@acme.test": "chat", [BOB.email]: "edit" } });
+});
+
+it("keeps the access level read-only for a non-admin even when the bot is editable", async () => {
+  setTeamPeople({ people: [ADA, BOB, CARA], me: CARA, admin: false, needsYou: [] });
+  await overview();
+  await byPerson();
+  await openPerson(BOB.email);
+  expect(document.querySelector("[data-access-person-bot] button")).toBeNull();
 });

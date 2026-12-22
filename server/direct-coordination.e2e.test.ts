@@ -667,6 +667,11 @@ it("lets a bot make one of its own threads its main thread, never a teammate's",
   expect(await mainOf(f.lead.id)).toBe(leadMain);
 }), 45_000);
 
+async function roomPostsIn(f: any, roomId: string) {
+  const room = (await f.api("/api/bots")).groups.find((group: any) => group.id === roomId);
+  return (await Promise.all(room.tasks.map((task: any) => f.messages(task.threadId)))).flat().filter((message: any) => message.peerPost);
+}
+
 it("does not treat self-opened work or an abandoned human branch as new human authority", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
@@ -695,7 +700,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   const attempt = f.evidence()[1].evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(attempt.response.result.isError).toBe(true);
   expect(attempt.response.result.content[0].text).toContain("nobody has answered");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(2);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(2);
   const secret = (await f.messages(child.threadId)).find((message: any) => message.kind === "secret");
   expect(secret).toBeDefined();
   const opening = (await f.messages(child.threadId)).find((message: any) => message.peerAsk?.botId === f.chief.id);
@@ -711,7 +716,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   await f.cli("send", "--bot", f.chief.id, "--task", child.threadId, "--text", "Now I want you to post one new update.");
   await providerFinished(5);
   expect((await childWait()).status).toBe("settled");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(3);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(3);
 }), 45_000);
 
 it("returns a nested coordinated result after Claude retries a transient provider exit", async () => {
@@ -1192,14 +1197,13 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "hold-gate");
-  // The hold's turn starts while the assigning turn is still open, so each turn picks its plan by its own text.
   f.plan[f.chief.id] = { script: [
+    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
+    { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
     { key: "assign", match: ["Assign the check, then open an independent job"], steps: [
       { tool: "coordinate_bots", arguments: { bot_ids: [f.specialist.id], message: "Independently verify the CSV export" } },
       { tool: "start_thread", arguments: { title: "Independent hold", message: "Run the long independent check." } },
     ], reply: "Assigned the check and opened the hold" },
-    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
-    { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
   ] };
   f.save();
   await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Assign the check, then open an independent job that runs long.");
@@ -1214,6 +1218,8 @@ it("runs the owed direct follow-up while the same bot works in another thread", 
   expect(tasks.find((task: any) => task.threadId === f.chief.activeTaskId).busy).toBe(false);
   writeFileSync(gate, "");
   await expect.poll(holdBusy, { timeout: 10_000 }).toBe(false);
+  const plans = f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.planKey);
+  expect(plans.sort()).toEqual(["assign", "hold", "resume"]);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The follow-up ran while the hold worked")).toBe(true);
 }), 45_000);
 

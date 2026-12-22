@@ -4,6 +4,7 @@ import { standInAmong } from "../host/stand-in-guard.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { routineModelRefusal, type RoutineModelChecks } from "../routine-input.ts";
 import { routineLendRefusal } from "../routine-lending.ts";
+import { simulateAutomation } from "../simulate-automation.ts";
 import { routineRunLimits } from "../routine-run-limits.ts";
 import { routineHistoryFor, routineRunsFor } from "../routine-run-window.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
@@ -64,9 +65,15 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       });
     }
     const routineBodyRefusal = (body: unknown, existing?: Routine): { status: number; error: string } | null => {
+      // Every bot a routine runs for passes the checks its first bot does.
+      const named = (body as { botIds?: unknown } | null)?.botIds;
+      // Trimmed as cleanRoutineBots stores them; a hidden extra bot is refused before any stand-in detail.
+      const others = (Array.isArray(named) ? named : []).map((botId: unknown) => ({ botId: typeof botId === "string" ? botId.trim() : botId }));
+      const hiddenOther = others.map((one) => deps.hiddenRoutineTarget(one, visible)).find(Boolean);
+      if (hiddenOther) return { status: 404, error: hiddenOther };
       const hidden = deps.hiddenRoutineTarget(body, visible);
-      const notYours = deps.teamRoutines.bodyRefusal(auth, body);
-      const elsewhere = standInAmong(deps.standIns(), [(body as { botId?: unknown } | null)?.botId]);
+      const notYours = [body, ...others].map((one) => deps.teamRoutines.bodyRefusal(auth, one)).find(Boolean);
+      const elsewhere = standInAmong(deps.standIns(), [(body as { botId?: unknown } | null)?.botId, ...others.map((one) => one.botId)]);
       if (elsewhere) return { status: 409, error: elsewhere.error };
       return hidden ? { status: 404, error: hidden } : notYours ?? routineLendRefusal(body, existing, deps.ownHomeOwner(auth), deps.routineLending() as never) ?? routineModelRefusal(body, deps.routineModelChecks, existing);
     };
@@ -83,6 +90,16 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     }
     if (path === "/api/routines/wake" && method === "GET") {
       return json(res, 200, deps.moveFrozen() ? { hold: false } : routines.wakeHold());
+    }
+    const eventMatch = path.match(/^\/api\/routines\/([\w-]+)\/(events|simulate)$/);
+    if (eventMatch && method === "POST") {
+      const event = await readBody(req as IncomingMessage);
+      const routine = routines.routineById(eventMatch[1]!);
+      if (!routine || !routineVisible(routine, visible)) return json(res, 404, { error: "no such routine" });
+      const refused = routineBodyRefusal(routine, routine);
+      if (refused) return json(res, refused.status, { error: refused.error });
+      if (eventMatch[2] === "simulate") return json(res, 200, await simulateAutomation(routine, event));
+      return json(res, 202, { run: routines.enqueueEvent(routine.id, event) });
     }
     let routineMatch = path.match(/^\/api\/routines\/([\w-]+)\/run$/);
     if (routineMatch && method === "POST") {

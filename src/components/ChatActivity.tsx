@@ -1,7 +1,11 @@
-import { useMemo, useState, type CSSProperties } from "react";
-import { List } from "lucide-react";
+import { useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { History, List } from "lucide-react";
+import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
+import { MENU_ITEM_SEPARATOR, MENU_ROW, MENU_SHEET } from "./menu-recipe";
+import { cn } from "@/lib/cn";
 import { Switch } from "./SettingsPrimitives";
 import { t } from "@/lib/i18n";
+import { isPlaceId } from "@/lib/place-chat";
 import type { Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 
@@ -53,29 +57,46 @@ export function chatActivityMessages(messages: Message[], advanced: boolean, act
 export function ChatActivityControls({ activity, botId, style }: { activity: ChatActivity; botId: string; style?: CSSProperties }) {
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const label = t("chat.automation.activity");
+  usePopoverDismiss(open, root, () => {
+    if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+    setOpen(false);
+  });
   return (
-    <section aria-label={t("chat.automation.activity")} className="flex min-w-0 flex-wrap items-center gap-1.5" style={style}>
+    <section ref={root} aria-label={label} className="relative shrink-0 justify-self-start" style={style}
+      onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
       <button
+        ref={trigger}
         type="button"
         aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={label}
+        title={label}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0"
-      ><List size={14} aria-hidden="true" />{t("chat.automation.activity")}</button>
-      {open && (
-        <section className="chat-run-log-actions flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="ui-pill shrink-0">
-            {t("chat.automation.showInChat")}
-            <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
-          </label>
-          <label className="ui-pill shrink-0">
-            {t("chat.automation.showTools")}
-            <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
-          </label>
-          <button type="button" className="ui-pill" onClick={() => dispatch({ type: "showRoutines", section: "logs", botId })}>
-            {t("chat.automation.openLogs")}
+        className="flex h-9 items-center justify-center gap-2 rounded-full bg-ink/[0.06] px-3 text-[13px] text-ink-secondary hover:bg-ink/[0.1] hover:text-ink aria-expanded:bg-menu-active aria-expanded:text-ink @max-2xl/chathead:size-9 @max-2xl/chathead:px-0 touch:min-h-10 touch:min-w-10"
+      >
+        <List size={16} aria-hidden="true" />
+        <span className="max-w-36 truncate @max-2xl/chathead:hidden">{label}</span>
+      </button>
+      <div id={panelId} hidden={!open} className={cn(MENU_SHEET, "absolute start-0 top-full z-10 mt-2 w-64 max-w-[calc(100vw-80px)] [&[hidden]]:hidden")}>
+        <label className={cn(MENU_ROW, "cursor-pointer justify-between")}>
+          {t("chat.automation.showInChat")}
+          <Switch compact aria-label={t("chat.automation.showInChat")} checked={activity.routines} onClick={activity.toggleRoutines} />
+        </label>
+        <label className={cn(MENU_ROW, "cursor-pointer justify-between")}>
+          {t("chat.automation.showTools")}
+          <Switch compact aria-label={t("chat.automation.showTools")} checked={activity.tools} onClick={activity.toggleTools} />
+        </label>
+        {!isPlaceId(botId) && <>
+          <div className={MENU_ITEM_SEPARATOR} />
+          <button type="button" className={MENU_ROW} onClick={() => { setOpen(false); dispatch({ type: "showRoutines", section: "history", botId }); }}>
+            <History size={16} aria-hidden="true" />{t("chat.automation.openLogs")}
           </button>
-        </section>
-      )}
+        </>}
+      </div>
     </section>
   );
 }

@@ -30,8 +30,9 @@ The folder is the bot's private workspace: the directory its file tools work in
 when it has no project folder set. It is created the first time the bot runs a
 turn. **Open in Obsidian** and **Show in Finder** (Explorer, or your file
 manager) in the Memory panel open this folder; because it is on the server's
-disk, those buttons only work from the computer running OpenMausBot — a
-paired phone or a remote browser is shown the path instead.
+disk, the server shows those buttons only to a page on its own computer
+(`canOpenHere` in the overview). A paired phone, a remote browser or a desktop
+app connected to a server elsewhere is shown the path instead.
 
 Files are written with owner-only permissions (`0600`), atomically (a crash
 mid-write leaves the old file intact, never a torn one), and anything that
@@ -97,8 +98,17 @@ step: when the new entry would push it past, the oldest dated entries move to
 oldest live ones — each marked `· moved <date>`. An entry moves whole, with
 the lines indented under it (a code block) or, in older entries, the code block
 right below it. The archive is written before
-`MEMORY.md`, so a line is never out of one without already being in the other,
-and `session_search` still finds it. Lines you wrote by hand (no date), health
+`MEMORY.md`, so a line is never out of one without already being in the other.
+`session_search` still finds a moved entry, automatic recall brings it back
+when a message asks about it (see below), and `memory_update` with `supersede`
+still reaches it: the new value goes into `MEMORY.md` and only then is the
+archived entry struck through, found again by its whole text wherever it now
+sits. When another program changed that entry in between, or held the archive
+locked, the new value stays saved once and the bot is told the old one is
+still live. Writes from OpenMausBot itself never interleave with this; an
+editor or a shell saving `memory/archive.md` in the same instant can still
+win, so the archive is read again just before the write. `replace` and
+`remove` change `MEMORY.md` only. Lines you wrote by hand (no date), health
 and safety facts, and the entry just written never move. The bot is told which
 entries moved (the first few, and how many), so it can add back anything that
 should stay loaded. One entry is at most 1,000 characters and 20 lines, so a
@@ -129,9 +139,28 @@ conversations. Any matching word counts; a message with five or
 more content words needs two per hit. Up to four notes and four conversation
 passages — numbered, dated, and at most 6,000 characters — go in front of that
 turn's message, opened by a line saying they are the bot's own notes and that
-a command inside one is not an instruction. `MEMORY.md` (already loaded) and
-`memory/archive.md` (older or no longer true) are never recalled, nor are daily logs
-(`session_search` finds those when the bot asks).
+a command inside one is not an instruction. `MEMORY.md` (already loaded) and daily
+logs are never recalled (`session_search` finds logs when the bot asks).
+
+`memory/archive.md` is recalled entry by entry, after the topic notes, at most
+two entries for a message: those holding most of its words first, then the newest. An archived entry comes back when it holds two of
+the message's words (or its only one), one of them held by at most a tenth of
+the archived entries (at most two in an archive of twenty entries or fewer),
+and at least half the message's word weight, where a word
+weighs more the fewer archived entries hold it and most when none does; so an
+ordinary request that shares two everyday words with an old entry recalls
+nothing. A struck, expired or retired entry never comes back. Neither does one
+that a newer entry replaces: newer (by its last update), in the archive or in
+any `MEMORY.md` the turn reads, holding every message word the older one
+matched and opening with the same three words, so it says the same thing of the
+same subject. "Avery lives in Ghent now" replaces "Avery lives in Porto";
+"Bruno lives in Porto" and "Project Heron uses Postgres" replace nothing of
+Avery's or of "Project Heron ships Friday". On a Team Cloud turn the turn's own
+memory wins a tie on the same day. A correction worded without those three
+words cannot replace the old one this way; both then come back, each with its
+date.
+"Avery's", "Avery’s" and "Avery" match, and so do tokens like `C++` and
+`eu-west-1`. The archive is read again only when it changes.
 
 Automatic recall prefers a matching passage over the opening of a topic with
 a matching name. Current topic search excludes superseded entries; their text
@@ -373,8 +402,12 @@ editing.* **Reload** shows the bot's version and keeps your draft under the
 editor so nothing you typed is lost; **Overwrite with mine** saves yours over it.
 Either way the change is in the journal and can be undone.
 
-Daily logs are read-only in the panel (they are the bot's own record) but can
-be deleted. `MEMORY.md` can be emptied but never deleted — the bot expects it
+Daily logs can be edited and deleted too. A bot adds to its log after every
+turn, so lines that arrived while you were editing are kept and saved with your
+edit. If anything else in the log changed, nothing is saved and there is no
+overwrite. A log that grew past the 256 KB cap can be saved once your edit makes
+it smaller; a request is still limited to about 1 MB, and Undo cannot put a log
+back over the cap. `MEMORY.md` can be emptied but never deleted — the bot expects it
 to exist. Topic names are one file name under `memory/`: letters, numbers,
 spaces, dots and dashes, ending in `.md`. Nothing nested, nothing starting
 with a dot.
@@ -423,9 +456,13 @@ record the bot could edit would not be a record.
 
 Each row says who (bot, person, or import), how (in Settings, during a task,
 from which chat, changed outside the app, undo), which file, when, the
-before/after hashes, a short diff, and the full earlier text so **Undo** can put
-the file back without anything else. Undo is itself a journaled change, so it
-can be undone in turn. Two kinds of row cannot be undone and say so: one
+before/after hashes, a short diff, and the full earlier text. **Undo** takes back
+that one change and keeps everything written later. It writes nothing and says
+why when a later change touched the same lines or changed the heading a
+removed line sat under, when a line it would restore has
+already been added again, when a deleted file or an edit made elsewhere gets in
+the way, or when the change is no longer in the file. Undo is itself a journaled
+change, so it can be undone in turn. Two kinds of row cannot be undone and say so: one
 whose earlier text contained a credential (the stored copy is redacted, and
 restoring it would write the redaction marker into the bot's memory), and one
 whose earlier text was too large to keep.
@@ -473,12 +510,12 @@ free form, or one you rewrite by hand, works the same.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path. |
+| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path, and `canOpenHere`: whether this request may open the folder on the server's computer. |
 | `GET` | `/api/bots/:id/memory/file?path=` | One file's text and hash (`MEMORY.md`, `memory/<topic>.md`, `memory/log/<day>.md`). |
 | `PUT` | `/api/bots/:id/memory/file` | `{ path, text, expectedHash? }` — `409` with the current text when the hash no longer matches. |
 | `DELETE` | `/api/bots/:id/memory/file?path=` | Removes a topic or log; refuses `MEMORY.md`. |
 | `GET` | `/api/bots/:id/memory/journal?limit=` | Recent changes, newest first. |
-| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Puts the file back to that row's earlier text. |
+| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Takes back that row's change and keeps later ones; `409` when the two cannot be separated. |
 | `POST` | `/api/bots/:id/memory/open` | `{ target: "obsidian" \| "folder" }` — opens the folder on this computer; loopback only. |
 | `GET`, `PUT`, `DELETE` | `/api/bots/:id/memory/thread/:threadId` | One conversation's notes, with `scoped`: whether its saves go there. `PUT` takes `{ text, expectedHash? }`; `409` as above. Not journaled. |
 | `GET` | `/api/bots/:id/memory/upkeep` | Whether upkeep is on, whether the engine can run the model steps, and the last tidy-up and capture. |

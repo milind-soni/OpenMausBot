@@ -170,6 +170,9 @@ describe("memory routes through an isolated HTTP fixture", () => {
     expect(reverted.body.entry).toMatchObject({ via: "revert", actor: "person", path: "memory/clients.md" });
     expect(readFileSync(join(workspace(), "memory", "clients.md"), "utf8")).toBe("# Clients\n- Acme (bot)\n");
     expect((await api("POST", `/api/bots/${botId}/memory/journal/nope/revert`)).status).toBe(404);
+    const again = await api("POST", `/api/bots/${botId}/memory/journal/${clientsEdit?.id}/revert`);
+    expect(again.status).toBe(409);
+    expect(again.body).toEqual({ error: "There is nothing left to undo: this change is no longer in the file.", errorKey: "serverError.memory.undoNothingLeft" });
   });
 
   it("validates the open target and never runs anything for a bad one", async () => {

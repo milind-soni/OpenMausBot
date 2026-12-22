@@ -5,7 +5,7 @@ import { t } from "@/lib/i18n";
 import { usePageVisible } from "@/lib/page-visible";
 import { api, type Bot } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
-import { BrowserProfilesManager } from "./BrowserProfilesManager";
+import { BrowserProfilesManager, mausbotStatusText } from "./BrowserProfilesManager";
 import { ChromeRow, type BrowserNav, type BrowserTab } from "./browser/ChromeRow";
 import { ExtensionsMenu, extensionsOf, type BrowserExtension } from "./browser/ExtensionsMenu";
 import { MoreMenu } from "./browser/MoreMenu";
@@ -24,6 +24,11 @@ import { browserScope, withBrowserScope } from "@/lib/team-browser";
 import { followBounds } from "@/lib/follow-bounds";
 import { useNativeViewObscured } from "@/lib/native-view-obscured";
 import { CookieImportDialog, cookieImportAvailable, siteOfAddress } from "./browser/cookie-import";
+import { AnnotateLayer } from "./browser/AnnotateLayer";
+import { givePick, pagePickFrom, useAnnotationTarget } from "./browser/annotation-target";
+import { randomUuid } from "@/lib/random-uuid";
+import type { PagePick } from "../../shared/browser-pick";
+import { BrowserChoice } from "./browser/BrowserChoice";
 
 const BrowserDesktop = lazy(() => import("./browser/BrowserDesktop").then((module) => ({ default: module.BrowserDesktop })));
 
@@ -36,6 +41,9 @@ const NO_NAV: BrowserNav = { url: "", loading: false, canGoBack: false, canGoFor
 export type BrowserSignIn = { url: string; site: string; nonce: number; expand?: boolean };
 /** A page to open in a new tab once the view is connected and awake: a published page's Open (usePageOpener). */
 export type BrowserPage = { url: string; nonce: number };
+
+/** How long the panel waits for the page to say what is under a point; past it the pick is dropped. */
+const PICK_ANSWER_MS = 3_000;
 
 function tabsOf(value: unknown): BrowserTab[] {
   if (!Array.isArray(value)) return [];
@@ -82,6 +90,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const [showProfiles, setShowProfiles] = useState(false);
   const [showTyping, setShowTyping] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const annotation = useAnnotationTarget(bot.id, bot.threadId);
   const [masked, setMasked] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -237,12 +246,26 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       setNotReaching(message.halted === true);
     } else if (message.type === "starting") {
       setStarting(true);
+    } else if (message.type === "picked" && typeof message.id === "string") {
+      pickAnswers.current.get(message.id)?.(pagePickFrom(message.pick));
     } else if (message.type === "asleep" || message.type === "awake") {
       if (message.type === "asleep") pageNow.current = null;
       setAsleep(message.type === "asleep" ? "asleep" : "");
     }
   }, []);
 
+  const pickAnswers = useRef(new Map<string, (pick: PagePick | null) => void>());
+  const askPage = useCallback((x: number, y: number, element: boolean) => new Promise<PagePick | null>((resolve) => {
+    const id = randomUuid();
+    const answer = (pick: PagePick | null) => {
+      clearTimeout(timer);
+      pickAnswers.current.delete(id);
+      resolve(pick);
+    };
+    const timer = setTimeout(() => answer(null), PICK_ANSWER_MS);
+    pickAnswers.current.set(id, answer);
+    if (!clientRef.current?.send({ type: "pick", id, x, y, element })) answer(null);
+  }), []);
   useEffect(() => { browserControl.current?.keep(kept || signInOpen); }, [kept, signInOpen]);
   const paneHold = usePaneHold(bot.id, scopedThread ?? null, paneMode, signInOpen);
   const takeControl = () => { setKept(true); browserControl.current?.keep(true); browserControl.current?.takeControl(); paneHold.set(true); };
@@ -354,6 +377,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const typingReady = connected && you;
   const obscured = useNativeViewObscured(showProfiles || showTyping || showImport, paneMode);
   const profile = config?.browserProfiles?.find((candidate) => candidate.id === bot.browserProfile);
+  const annotatable = shown && connected && !pageNotFromFrames.current && !asleep && !gone && !starting && !heldElsewhere;
   const importable = cookieImportAvailable(config) && bot.browserProfile !== "guest"
     && !(profile?.browser === "chrome" && config?.browserEngine?.myChrome === true);
   // A page's alert, confirm or prompt is answered in the panel's own card, under where the native pane would be.
@@ -440,6 +464,10 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
           />
         </Suspense>
       ) : null}
+      {annotatable && annotation.target ? <AnnotateLayer key={JSON.stringify([bot.browserProfile, tabs.find((tab) => tab.active)?.tabId, nav.url])}
+        frame={() => surface.current?.canvas() ?? null} viewport={() => surface.current?.viewport() ?? null}
+        ask={stream ? askPage : null} page={{ url: nav.url, title: tabs.find((tab) => tab.active)?.title ?? "" }} onClose={annotation.close}
+        onPick={(pick, picture) => givePick(annotation.target!, pick, picture)} /> : null}
       {asleep || heldElsewhere || gone || !connected || starting ? (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-card/95 p-6 text-center text-[13px] text-ink-secondary">
           {asleep ? <Moon size={24} /> : heldElsewhere ? <Hand size={24} /> : gone ? <Globe size={24} /> : <Loader2 size={24} className="animate-spin" />}
@@ -495,6 +523,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
         onType={() => { setMasked(false); setShowTyping(true); }}
         onSecret={() => { setMasked(true); setShowTyping(true); }}
         {...(importable ? { onImport: () => setShowImport(true) } : {})}
+        {...(annotatable ? { onAnnotate: annotation.open } : {})}
         onReconnect={reconnect}
         onRestart={restart}
       /></>}
@@ -520,7 +549,26 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   </div>;
 }
 
-export function BrowserPanel({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
+/** A bot on My Chrome (MausBot) works in the person's own Chrome: there is no page here to watch, only where it is. */
+function MausBotChrome({ bot }: { bot: Bot }) {
+  const mausbot = useStoreSelector((state) => state.config?.browserEngine?.mausbot);
+  const [profiles, setProfiles] = useState(false);
+  return <div className="flex min-h-0 flex-1 flex-col items-start gap-3 overflow-y-auto rounded-xl bg-card p-5">
+    <div className="flex items-center gap-2 text-[15px] font-medium text-ink"><Globe size={16} className="shrink-0 text-ink-secondary" />{t("settings.profiles.myChromeMausBot")}</div>
+    <p className="text-[13px] leading-relaxed text-ink-secondary">{t("browser.panel.mausbotWorks", { name: bot.name })}</p>
+    <p role="status" className="text-[13px] leading-relaxed text-ink-secondary">{mausbotStatusText(mausbot)}</p>
+    <button type="button" className="ui-button ui-button-md rounded-full" aria-expanded={profiles} onClick={() => setProfiles((open) => !open)}>{t("browser.panel.mausbotProfile")}</button>
+    {profiles && <div className="w-full"><BrowserProfilesManager bot={bot} onProfileChanged={() => setProfiles(false)} /></div>}
+  </div>;
+}
+
+/** `choice`: the browser the bot uses (its own, or the person's Chrome through MausBot) above it, as the bot's Browser tab
+ * shows it. */
+export function BrowserPanel({ choice, ...props }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage; choice?: boolean }) {
+  return choice ? <><BrowserChoice bot={props.bot} /><BrowserPanelBody {...props} /></> : <BrowserPanelBody {...props} />;
+}
+
+function BrowserPanelBody({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
   const config = useStoreSelector((state) => state.config);
   const engine = config?.browserEngine;
   const [requested, setRequested] = useState(false);
@@ -535,6 +583,7 @@ export function BrowserPanel({ bot, signIn, page }: { bot: Bot; signIn?: Browser
     finally { setRequested(false); }
   };
   if (bot.browser === false) return <div className="p-5 text-[13px] text-ink-secondary">{t("browser.panel.enableBot")}</div>;
+  if (config?.browserProfiles?.some((profile) => profile.id === bot.browserProfile && profile.browser === "mausbot")) return <MausBotChrome bot={bot} />;
   if (engine?.kind === "engine" && !installing && !engine.installError) return <LiveBrowser key={bot.id} bot={bot} signIn={signIn} page={page} />;
   return <div className="flex min-h-0 flex-1 flex-col items-start justify-center gap-3 rounded-xl bg-card p-5">
     <div className="text-[15px] font-medium text-ink">{engine?.kind === "engine" ? t("browser.panel.installIncomplete") : t("browser.panel.engineNotInstalled")}</div>

@@ -1,8 +1,9 @@
-import { Check, Plus, X, XCircle } from "lucide-react";
+import { Check, Play, Plus, X, XCircle } from "lucide-react";
 import { useEffect, useId, useState, type CSSProperties } from "react";
 
 import type { RunRow, RunView } from "../../../shared/skill-burger/run-view";
 import { cn } from "@/lib/cn";
+import { startComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { addBurgerPath, undoBurgerEdit } from "@/lib/skill-burger";
 import { BurgerPill, PILL_ACTION, pillMarks, Sheen, WithCount } from "./BurgerPill";
@@ -83,12 +84,13 @@ type Offer = { state: "idle" } | { state: "adding" } | { state: "added"; undo: s
 
 /** The burger card while a saved Skill Burger runs: its steps cook and stack as the run goes, and a case nobody saved steps
  * for ends with a quiet one-tap offer to keep what the bot did. */
-export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edited }: {
+export function RunBurger({ view, summary, botId, threadId, busy, canWrite, onDismiss, edited }: {
   view: RunView;
   summary: string;
   botId: string;
   threadId: string;
   busy: boolean;
+  canWrite: boolean;
   onDismiss: () => void;
   /** Set when the turn changed the burger's steps: its Undo. */
   edited?: { undo: string };
@@ -99,7 +101,8 @@ export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edi
   const [offer, setOffer] = useState<Offer>({ state: "idle" });
   const [editUndone, setEditUndone] = useState(false);
   const live = view.rows.some((row) => row.state === "running");
-  const failed = view.rows.some((row) => row.state === "failed");
+  const stoppedAt = view.rows.find((row) => row.state === "failed");
+  const failed = Boolean(stoppedAt);
   // The case offered stays named after its path is added, so its Undo stays in reach.
   const [offered, setOffered] = useState(view.missing);
   useEffect(() => { if (view.missing) setOffered(view.missing); }, [view.missing]);
@@ -139,6 +142,8 @@ export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edi
     : <WithCount template={t("skillBurger.layersMany")} count={ran} />;
   const pillAction = edited
     ? (editUndone ? undefined : <button type="button" onClick={() => void undo(edited.undo, () => setEditUndone(true))} className={PILL_ACTION}>{t("common.undo")}</button>)
+    : stoppedAt && view.run && canWrite && !busy && !live
+      ? <button type="button" onClick={() => startComposerDraft(`bot:${botId}:${threadId}`, t("skillBurger.run.goOnMessage", { step: stoppedAt.label, run: view.run }), [])} title={t("skillBurger.run.goOn", { step: stoppedAt.label })} className={PILL_ACTION}><Play size={12} aria-hidden="true" />{t("skillBurger.pill.goOn")}</button>
     : missing && !busy && !live && !added && offer.state !== "undone"
       ? <button type="button" onClick={() => void addPath()} disabled={offer.state === "adding"} title={t("skillBurger.run.addPath", { case: missing.case })} className={PILL_ACTION}><Plus size={12} aria-hidden="true" />{t("skillBurger.pill.addPath")}</button>
       : !live && !failed && view.run ? <span className="flex size-7 shrink-0 items-center justify-center text-success"><Check size={14} aria-label={t("skillBurger.run.done")} /></span> : undefined;

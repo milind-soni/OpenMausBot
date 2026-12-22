@@ -6,6 +6,13 @@ import { replySnippet } from "@/lib/replies";
 import { splitTranscriptCitations } from "@/lib/citations";
 
 const ATTACHMENT_TAG = /<attached-(?:image|file)\s/;
+const IMAGE_TAG = /<attached-image\s/;
+
+/** A queued head that carries an image can only steer when the engine takes images mid-turn. Otherwise the composer's
+ * "Send now" becomes "Stop and send": the queued message drains once the turn ends, instead of a dead action. */
+export function queuedImageNeedsStop(text: string | undefined, steerImages: boolean | undefined, group = false): boolean {
+  return !group && Boolean(text && IMAGE_TAG.test(text)) && steerImages !== true;
+}
 
 function queuedMessageLabel(text: string): string {
   return splitTranscriptCitations(text).citations.length || ATTACHMENT_TAG.test(text) ? replySnippet(text, 500) : text;
@@ -139,7 +146,7 @@ export function QueuedComposerMessages({
                 <CornerDownRight
                   size={13}
                   strokeWidth={2}
-                  className={steering ? "animate-pulse" : undefined}
+                  className={steering ? "animate-pulse motion-reduce:animate-none" : undefined}
                   aria-hidden="true"
                 />
                 {steerLabel}

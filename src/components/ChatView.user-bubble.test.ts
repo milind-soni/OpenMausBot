@@ -23,7 +23,7 @@ vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: () => null }));
 vi.mock("@/lib/user-bubble-preference", () => ({ useColorUserBubbles: () => fixture.colorMine }));
 
 const { ChatView } = await import("./ChatView");
-const { userBubbleTone } = await import("@/lib/user-bubble-tone");
+const { MAUS_COLORS } = await import("@/lib/mascot");
 
 const bot: Bot = {
   id: "bot", threadId: "selected", name: "Sample", title: "", description: "", color: "yellow",
@@ -49,20 +49,14 @@ describe("bot-colored user bubbles", () => {
     expect(html).toContain("hello from me");
   });
 
-  it("paints the person's bubble in one flat tone of the bot, with readable text", () => {
+  it("hands the person's bubble the bot's hue for the stylesheet to tint, and nothing to the bot's own", () => {
     fixture.colorMine = true;
-    const tone = userBubbleTone("yellow");
     const html = renderToStaticMarkup(createElement(ChatView, { bot }));
-    expect(html).toContain("user-bubble-colored");
-    expect(html).toContain(`background-color:${tone.background}`);
-    expect(html).toContain("background-image:none");
-    expect(html).not.toContain(tone.gradient);
-    expect(html).toContain(`--color-ink:${tone.ink}`);
+    const mine = html.match(/<div[^>]*data-look="user-bubble"[^>]*>/)?.[0] ?? "";
+    expect(mine).toContain("user-bubble-colored");
+    expect(mine).toContain(`style="--bubble-hue:${MAUS_COLORS.yellow}"`);
+    expect(html.match(/--bubble-hue/g)).toHaveLength(1);
     expect(html).toContain("hello from me");
-    const mine = html.indexOf("user-bubble-colored");
-    const reply = html.indexOf("hello back");
-    expect(mine).toBeGreaterThan(-1);
-    expect(html.slice(reply - 80, reply)).not.toContain(tone.background);
   });
 });
 
@@ -75,6 +69,25 @@ it("marks a steered message as sent mid-turn without claiming the bot read it", 
 
   expect(html).toContain(">sent mid-turn</div>");
   expect(html).not.toContain("It saw this before its next step");
+});
+
+it("shows an unconfirmed follow-up on its own line without claiming success or failure", () => {
+  const followUp: Bot = {
+    ...bot,
+    messages: [{ ...bot.messages[0]!, steered: true, steerUnconfirmed: true }, bot.messages[1]!],
+  };
+  const html = renderToStaticMarkup(createElement(ChatView, { bot: followUp }));
+  expect(html.match(/Delivery unconfirmed/g)).toHaveLength(1);
+  expect(html).not.toContain(">sent mid-turn</div>");
+  expect(html).not.toContain("tool-activity");
+});
+
+it.each([false, true])("shows an unconfirmed addition on the receiving bot's row (folded: %s)", (folded) => {
+  const text = folded ? "Include the results. ".repeat(10) : "Include the results.";
+  const message = { ...bot.messages[0]!, text, peerAsk: { botId: "lead", name: "Lead" }, steered: true, steerUnconfirmed: true } as const;
+  const html = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, messages: [message] } }));
+  expect(html.includes('data-testid="peer-compact"')).toBe(folded);
+  expect(html.match(/Delivery unconfirmed/g)).toHaveLength(1);
 });
 
 it.each([["Simple", false], ["Advanced", true]] as const)("finishes the bot's bubble with the sheen and inset line in %s mode, and not the person's", (_mode, advanced) => {

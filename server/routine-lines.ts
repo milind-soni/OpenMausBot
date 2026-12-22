@@ -1,6 +1,7 @@
 import { redactParams, redactSecretsInText } from "../shared/redact.ts";
 import { formatServerText, isReferenceParam, type ServerText, type ServerTextParams } from "../shared/server-text.ts";
 import { CHAT_NOTICE } from "./chat-notices.ts";
+import type { RoutineScriptRun } from "../shared/routines.ts";
 import type { RoutineCheckResult } from "./routines.ts";
 
 /** The client words each line by key and falls back to this English, which the server keeps storing for older clients. */
@@ -63,6 +64,11 @@ export const ROUTINE_LINE = {
   "routines.server.wakeRetry": "The cloud desktop did not wake, so this run has not started yet. It tries again at {resets}",
   "routines.server.noWakeRetried": "The cloud desktop did not wake, even after more tries, so this run did not start. The next scheduled run tries again.",
   "routines.server.noWakeRetriedLast": "The cloud desktop did not wake, even after more tries, so this run did not start.",
+  "routines.server.scriptQuiet": "The script found nothing for the AI, so no run started.",
+  "routines.server.scriptHeld": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up, so it kept nothing and asks again at its next run.",
+  "routines.server.scriptFailed": "The script failed: {failure}",
+  "routines.server.scriptHeldOnce": "The script asked to wake the bot while another run of this automation was going or its AI runs for the day were used up. It runs only once, so the bot was not woken.",
+  "routines.server.scriptDropped": "The automation changed while its script ran, so what the script found was not kept.",
 } as const;
 
 export type RoutineLineKey = keyof typeof ROUTINE_LINE;
@@ -145,11 +151,16 @@ export function nothingNewLine(routine: { deliver?: string }, read: readonly str
   return { output: routineLine(key, { checked }), outputCode: key, outputParams: { checked } };
 }
 
-export function applyCheckResult(routine: RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; checkedAt?: number }, result: RoutineCheckResult, now: number): void {
+type Checked = RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; checkedAt?: number; scriptRun?: RoutineScriptRun; enabled?: boolean; nextRunAt?: number | null; updatedAt?: number };
+
+/** A check's result kept on its routine, a script's run with it; a script's `done` ends the routine. */
+export function applyCheckResult(routine: Checked, result: RoutineCheckResult, now: number): void {
   for (const field of ["wakeAt", "checkTrouble", "checkTroubleCode"] as const) delete routine[field];
   Object.assign(routine, result.wakeAt === undefined ? {} : { wakeAt: result.wakeAt },
     result.trouble ? { checkTrouble: result.trouble.slice(0, 300), ...(result.troubleCode ? { checkTroubleCode: result.troubleCode } : {}) } : {},
-    result.trouble || result.run ? {} : { checkedAt: now });
+    result.trouble || result.run ? {} : { checkedAt: now },
+    result.script ? { scriptRun: result.script } : {});
+  if (result.done) Object.assign(routine, { enabled: false, nextRunAt: null, updatedAt: Math.max(now, (routine.updatedAt ?? 0) + 1) });
 }
 
 const CLOSING_QUESTION = /^\s*needs input:/i;

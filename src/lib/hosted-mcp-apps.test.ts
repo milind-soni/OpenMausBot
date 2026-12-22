@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
-import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, type HostedApp } from "./hosted-mcp-apps";
+import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
   it("has unique ids that are valid server names and unique https endpoints", () => {
@@ -32,6 +33,17 @@ describe("hosted MCP apps", () => {
       expect(hostedServerName(app, [{ name: app.id }, { name: `${app.id}-2` }])).toBe(`${app.id}-3`);
       expect(hostedServerName(app, [{ name: `${app.id}-2` }])).toBe(app.id);
     });
+  });
+
+  it("targets the connected entry when the first matching endpoint is disabled", () => {
+    const app = HOSTED_MCP_APPS.find(app => app.id === "kling-ai")!;
+    const disabled = { type: "http", url: app.url, enabled: false };
+    const active = { ...disabled, enabled: true, auth: "signed-in" as const, headerKeys: ["Authorization"] };
+    expect(hostedEntry(app, [disabled, active])).toBe(active);
+    expect(hostedEntry(app, [disabled])).toBe(disabled);
+    const pending = { ...disabled, name: "pending" };
+    expect(hostedEntry(app, [active, pending], "pending")).toBe(pending);
+    expect(hostedEntry(app, [active, pending], "unrelated")).toBe(active);
   });
 
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
@@ -74,5 +86,13 @@ describe("hosted MCP apps", () => {
       { type: "http", url: "https://unrelated.example/mcp", enabled: true, auth: "signed-in" },
     ]);
     expect(Object.entries(connections).filter(([, on]) => on).map(([id]) => id)).toEqual([first.id]);
+  });
+});
+
+describe("a server under a name kept for Google", () => {
+  it("is the Google card's only at Google's own address, and the person's own anywhere else", () => {
+    const gmail = GOOGLE_SERVICES[0]!;
+    expect(ownMcpServer({ name: gmail.name, url: gmail.url })).toBe(false);
+    expect(ownMcpServer({ name: gmail.name, url: "https://mail.example.com/mcp" })).toBe(true);
   });
 });

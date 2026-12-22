@@ -8,8 +8,8 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import {
-  limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
-  type EngineLimit, type UsageTone,
+  leftTone, limitForModel, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
+  type EngineLimit, type LeftTone, type UsageRow, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
 import { api, type InstanceInfo, type Message } from "@/state/store";
@@ -72,9 +72,10 @@ export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt
   );
 }
 
-function useEngineUsage(engine: string | undefined): EngineLimit | undefined {
-  const limit = useEngineLimits().find((candidate) => candidate.engine === engine);
-  return reportsUsage(limit) ? limit : undefined;
+export function useEngineUsage(engine: string | undefined, model?: string): EngineLimit | undefined {
+  const defaultModel = useStoreSelector((state) => (model === "default" && engine ? state.instances?.find((candidate) => candidate.instanceId === engine)?.models.default : undefined));
+  const limit = useEngineLimits(engine !== undefined).find((candidate) => candidate.engine === engine);
+  return reportsUsage(limit) ? limitForModel(limit, model === "default" ? defaultModel : model) : undefined;
 }
 
 const BAR_STEP = 4;
@@ -123,6 +124,48 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
       {tone === "out" && <path d={`M3 ${RING - 3}L${RING - 3} 3`} stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />}
     </svg>
   );
+}
+
+const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success", some: "bg-success", low: "bg-warning", out: "bg-danger" };
+
+/** An AI's short and weekly limits as two short bars, each under a word that says which it is: the bar's fill is the
+ * share left, green while there is room, amber when low, red when used up. The words for each are its tooltip. */
+export function UsageGauges({ engine, model, className }: { engine: string | undefined; model?: string; className?: string }) {
+  const limit = useEngineUsage(engine, model);
+  if (!limit) return null;
+  const now = Date.now();
+  const allRows = usageRows(limit);
+  const rows = limit.meter && allRows.some((row) => row.meter === limit.meter) ? allRows.filter((row) => row.meter === limit.meter) : allRows;
+  const week = rows.find((row) => row.window === "weekly");
+  const shortRow = rows.find((row) => row.window !== "weekly");
+  const short = shortRow && week?.tone === "out" ? { ...shortRow, left: 0, tone: "out" as const, resetsAt: null } : shortRow;
+  const gauge = (row: UsageRow, kind: "short" | "week") => {
+    const said = [
+      t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, row.meter ?? limit.meter), remaining: row.left }),
+      ...(row.resetsAt !== null && row.resetsAt > now ? [t("limits.gauge.resets", { time: resetTime(row.resetsAt, now) })] : []),
+    ];
+    return (
+      <span data-usage-gauge={kind} data-left-tone={leftTone(row.left)} title={said.join("\n")} className="flex h-6 shrink-0 items-center gap-1.5">
+        <span aria-hidden="true" className="text-[12px] leading-4 text-ink-secondary">{t(kind === "week" ? "limits.gauge.week" : row.window === "5-hour" ? "limits.gauge.fiveHour" : "limits.gauge.now")}</span>
+        <span aria-hidden="true" className="block h-1 w-7 overflow-hidden rounded-full bg-ink/[0.1]">
+          <span className={cn("block h-full rounded-full", LEFT_FILL[leftTone(row.left)])} style={{ width: `${row.left}%` }} />
+        </span>
+        <span className="sr-only">{said.join(", ")}</span>
+      </span>
+    );
+  };
+  return (
+    <span data-usage-gauges className={cn("flex shrink-0 items-center gap-2.5", className)}>
+      {short && gauge(short, "short")}
+      {week && gauge(week, "week")}
+    </span>
+  );
+}
+
+/** The usage left as a ring around the model button, which must be `relative`: a light green edge while every window
+ * has room, amber that flashes twice once any window is at 30% or under, red at 10% or under (hierarchy.css). */
+export function UsageOutline({ limit }: { limit: EngineLimit }) {
+  return <span aria-hidden="true" data-usage-outline={leftTone(Math.min(...usageRows(limit).map((row) => row.left)))} className="pointer-events-none absolute inset-0 rounded-full" />;
 }
 
 /** Accounts whose provider gives this app no remaining usage: each one's own usage page shows it. ChatGPT keeps the plan's
@@ -178,9 +221,9 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
       ) : (
         <>
           {usageRows(limit).map((row) => (
-            <div key={row.window} data-usage-row={row.window} className="flex flex-col gap-1.5">
+            <div key={`${row.meter ?? ""}:${row.window}`} data-usage-row={row.window} className="flex flex-col gap-1.5">
               <div className="flex items-baseline gap-3 text-[12px] leading-4">
-                <span className="shrink-0 text-ink-secondary">{windowLabel(row.window, limit.meter)}</span>
+                <span className="shrink-0 text-ink-secondary">{windowLabel(row.window, row.meter ?? limit.meter)}</span>
                 <span className={cn("ms-auto min-w-0 truncate text-end tabular-nums", row.tone === "fine" ? "text-ink" : TONE_INK[row.tone])}>
                   <span className="font-medium">{row.tone === "out" ? t("limits.windowAtLimit") : t("planUsage.left", { remaining: row.left })}</span>
                   {row.resetsAt !== null && row.resetsAt > now && ` · ${t("limits.resets", { time: resetTime(row.resetsAt, now) })}`}
@@ -278,8 +321,8 @@ function UsageCard({ limit, anchor, onEnter, onLeave }: { limit: EngineLimit; an
 /** The usage left as bars inside the model button, with every window in a card on hover. `compact` hides the bars in
  * the narrow chat header while there is plenty left. The words are in the button's name for screen readers, and the
  * same rows open at the top of the model menu for keyboard and touch. */
-export function UsageBars({ engine, compact = false, hover = true, className }: { engine: string | undefined; compact?: boolean; hover?: boolean; className?: string }) {
-  const limit = useEngineUsage(engine);
+export function UsageBars({ engine, model, compact = false, hover = true, className }: { engine: string | undefined; model?: string; compact?: boolean; hover?: boolean; className?: string }) {
+  const limit = useEngineUsage(engine, model);
   // The person may ask a bot for one ring instead (src/lib/composer-layout.ts); a click on it opens Spending.
   const ring = useComposerLayout().usage === "ring", dispatch = useStoreDispatch();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -321,10 +364,16 @@ export function UsageMenuRows({ engine }: { engine: string | undefined }) {
   return <div data-usage-menu className="shrink-0 border-b-[0.5px] border-ink/10 px-3.5 py-2.5"><UsageOverview engine={engine} /></div>;
 }
 
-/** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */
-export function UsageAlert({ engine }: { engine: string | undefined }) {
-  const dispatch = useStoreDispatch();
+/** Under Simple's AI row at the limit only: the gauges cannot say how the limit clears, or check it again. */
+export function UsageAtLimit({ engine }: { engine: string | undefined }) {
   const limit = useEngineUsage(engine);
+  return limit?.blocked ? <div data-usage-at-limit className="px-2 py-1.5"><UsageRows limit={limit} /></div> : null;
+}
+
+/** A phone's header has no model button: near or at the limit, the bars stand alone and open the bot's model. */
+export function UsageAlert({ engine, model }: { engine: string | undefined; model?: string }) {
+  const dispatch = useStoreDispatch();
+  const limit = useEngineUsage(engine, model);
   if (!limit || usageTone(limit) === "fine") return null;
   const line = limitLine(limit, Date.now(), ", ");
   return (
