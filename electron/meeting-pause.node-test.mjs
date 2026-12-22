@@ -187,7 +187,8 @@ check("a steady noise floor cannot add a second wait to a short greeting", () =>
   for (const mode of ["conversation", "decision"]) {
     for (const frame of [20, 50]) assert.equal(finish({ ...noisy, frame, mode }), 3200);
     // With so few sound levels a second, the noise is taken for a voice longer.
-    assert.ok(finish({ ...noisy, frame: 100, mode }) <= 4600);
+    const end = finish({ ...noisy, frame: 100, mode });
+    assert.ok(end >= 0 && end <= 4600, "ended at " + end);
   }
 });
 

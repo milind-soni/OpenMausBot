@@ -722,8 +722,10 @@ describe("a question the person left open", () => {
   it("does not count towards how many new questions a meeting takes, nor in a question's place", () => {
     const old = Array.from({ length: MEETING_LIMITS.perMeeting }, (_, at) => ({ ...before()[0]!, question: `Old ${at}?`, source: { ...before()[0]!.source, messageId: `old-${at}` } }));
     const f = fixture(old);
-    for (const { source } of old) f.olderCards.set(source.messageId, { ...f.cards.get("Pepper")!, id: source.messageId });
+    const card = f.cards.get("Pepper")!;
+    for (const { question, source } of old) f.olderCards.set(source.messageId, { ...card, id: source.messageId, card: { ...card.card!, subtitle: question } });
     expect(f.hear("Rocket, any blockers?")).toBe(true);
+    expect(f.meeting.blockers?.entries.filter(entry => entry.carried)).toHaveLength(MEETING_LIMITS.perMeeting);
     expect(f.view()).toMatchObject({ total: 1, current: { botId: "Rocket", place: 1 } });
   });
 
