@@ -175,7 +175,6 @@ export function fromBrowser(req: IncomingMessage): boolean {
 }
 
 const LOCAL_BROWSER_TRUST = "OMB_DEV_TRUST_LOCAL_BROWSER";
-
 /** Development only: a server run from a source checkout (`pnpm dev:server`, test fixtures) lets this machine's browsers in
  * as before, because Vite's dev proxy forwards them; a packaged, bundled, hosted or service-trust server ignores it. */
 function localBrowserTrust(env: NodeJS.ProcessEnv, fromSource: boolean, trust: LoopbackTrust): { trusted: boolean; warning?: string } {
@@ -446,8 +445,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots$/ },
   { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+$/ },
   { methods: ["PUT"], path: /^\/api\/bots\/order$/ }, // the fleet's display order; the handler accepts only bots the caller sees
-  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/respond$/ },
-  { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/respond$/ },
+  { methods: ["POST"], path: /^\/api\/(?:bots|threads)\/[\w-]+\/respond$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/undo$/ }, // whoever may answer the card: see the handler
   { methods: ["GET"], path: /^\/api\/bursts\/[\w-]+$/ }, // whoever sees the chat: see the handler
   { methods: ["POST"], path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ }, // whoever may answer the card: see the handler
@@ -486,7 +484,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["DELETE"], path: /^\/api\/groups\/[\w-]+\/queue\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/tasks$/ },
-  { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/threads\/summary$/ },
+  { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/(?:threads\/summary|browser-previews(?:\/[\w-]+\/[\w-]+)?)$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
   { methods: ["POST", "PATCH", "DELETE"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/ }, // display fields only: see clientGroupPatchViolation
@@ -569,6 +567,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   // a Team Cloud bot's sharing: the handler lets only someone who can edit the bot change it
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/access$/ },
+  // Bulk copy and Undo of connected-app access: the handler requires edit on the source and every target bot.
+  { methods: ["POST"], path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
   // a bot's API: anyone who sees the bot reads whether it is on; the handler lets only someone who can edit the bot change it
   { methods: ["GET", "POST"], path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },
@@ -857,6 +857,13 @@ export function hasAuthenticatedRequest(
   return true;
 }
 
+/** Creating, renaming or deleting one conversation folder, never their order. A Team Cloud
+ * phone needs only its client scope here: the folder handler checks edit access to the bot. */
+function isFolderEdit(method: string, path: string): boolean {
+  if (method === "POST") return /^\/api\/bots\/[\w-]+\/projects$/.test(path);
+  return (method === "PATCH" || method === "DELETE") && /^\/api\/bots\/[\w-]+\/projects\/(?!order$)[\w-]+$/.test(path);
+}
+
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {
   const method = req.method ?? "GET";
   const path = options.url.pathname;
@@ -901,7 +908,9 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
     }
-    const needed = session.installation ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    const teamPhoneFolder = session.membershipAuthority === "team" && session.memberCheckedAt !== undefined &&
+      !session.installation && isFolderEdit(method, path);
+    const needed = session.installation || teamPhoneFolder ? "client" : requiredScope(method, path, options.features ?? {}, member);
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
