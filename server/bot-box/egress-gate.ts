@@ -113,7 +113,6 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
       const [mine, theirs] = duplexPair();
       // A destroyed side only ends the other, so a client that left would keep the connector's stream open.
       mine.once("close", () => theirs.destroy());
-      // For the same reason a link that broke would pass for the end of an answer.
       theirs.once("close", () => { if (!theirs.writableFinished) mine.destroy(new Error("the connector closed the stream")); });
       opened.join(theirs);
       const headers: Record<string, string | string[]> = {};
@@ -140,6 +139,7 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
       lookup: pinnedLookup(verdict.addresses) as never,
     }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
+      answer.on("error", () => res.destroy());
       answer.pipe(res);
     }));
     res.on("close", () => { if (!res.writableFinished) upstream.destroy(); });

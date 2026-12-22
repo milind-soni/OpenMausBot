@@ -186,9 +186,9 @@ linuxBox("the box's egress gate", () => {
   });
 
   /** Whether a client of the gate got a whole answer; `onData` runs once its first bytes are in. */
-  function downloadIsWhole(socketPath: string, onData: () => void): Promise<boolean> {
+  function downloadIsWhole(socketPath: string, url: string, onData: () => void): Promise<boolean> {
     return new Promise((resolve, reject) => {
-      const req = request({ socketPath, path: "http://files.invalid/big", headers: { host: "files.invalid" } }, (res) => {
+      const req = request({ socketPath, path: url, headers: { host: new URL(url).host } }, (res) => {
         res.once("data", onData).on("error", () => {}).on("close", () => resolve(res.complete));
       });
       req.on("error", reject);
@@ -196,18 +196,31 @@ linuxBox("the box's egress gate", () => {
     });
   }
 
+  it("breaks off a plain HTTP download that a public site stops short", async () => {
+    let stop = () => {};
+    const site = createServer((req) => {
+      req.socket.write("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npart");
+      stop = () => req.socket.end();
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    const opened = await gate({ resolve: async () => [{ address: "127.0.0.1", family: 4 }], decide: async () => null });
+    expect(await downloadIsWhole(opened.socketPath, `http://files.example:${port}/big`, () => stop())).toBe(false);
+  });
+
   it("breaks off a plain HTTP download that the site behind a connector stops short", async () => {
     let stop = () => {};
     const { socketPath } = await office((req) => {
       req.socket.write("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npart");
       stop = () => req.socket.end();
     });
-    expect(await downloadIsWhole(socketPath, () => stop())).toBe(false);
+    expect(await downloadIsWhole(socketPath, "http://files.invalid/big", () => stop())).toBe(false);
   });
 
   it("breaks off a plain HTTP download when the connector's link ends", async () => {
     const { socketPath, link } = await office((req) => { req.socket.write("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\npart"); });
-    expect(await downloadIsWhole(socketPath, () => link.close())).toBe(false);
+    expect(await downloadIsWhole(socketPath, "http://files.invalid/big", () => link.close())).toBe(false);
   });
 
   it("with the real policy a public address passes the decision and a loopback one does not", async () => {
