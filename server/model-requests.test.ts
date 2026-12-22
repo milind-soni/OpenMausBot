@@ -319,9 +319,9 @@ describe("a thread's model", () => {
       selection: { instanceId: "codex", model: "gpt-new" }, reason: "asked",
     });
     shared = true;
-    expect(() => service.resolve({
+    expect(service.resolve({
       botId: bot.id, threadId: bot.threadId, requestId: proposal.requestId, behavior: "allow",
-    })).toThrow(/no longer exists/);
+    })).toMatchObject({ claimed: true, state: "invalid", status: 404 });
     expect(thread.modelSelection?.model).toBe("gpt-old");
   });
 
