@@ -6,6 +6,7 @@ import { speaker } from "@/lib/tts";
 import { api, type Bot, type ConfigStatus } from "@/state/store";
 import { useStoreActions } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
+import { Select } from "./Select";
 
 export function MeetingVoices({ members, enabled, onClose, onStart, onOther }: {
   members: Bot[]; enabled: boolean; onClose(): void; onStart(): void; onOther?(): void;
@@ -93,11 +94,11 @@ export function MeetingVoices({ members, enabled, onClose, onStart, onOther }: {
             {members.map(bot => <div key={bot.id} className="flex items-center gap-2 py-2 text-sm">
               <BotAvatar bot={bot} size={28} state="happy" />
               <span className="w-1/4 truncate font-medium" title={bot.name}>{bot.name}</span>
-              <select className="min-w-0 flex-1 rounded-lg bg-control p-2" aria-label={bot.name} value={pick(bot)} disabled={saving}
+              <Select className="min-w-0 flex-1" aria-label={bot.name} value={pick(bot)} disabled={saving}
                 onChange={e => setChoices({ ...choices, [bot.id]: e.target.value })}>
                 {voices.filter(v => v.id === pick(bot) || matches.includes(v)).map(v =>
                   <option key={v.id} value={v.id}>{v.label} · {voiceLocale(v)}</option>)}
-              </select>
+              </Select>
               <button type="button" disabled={saving} className="rounded-lg px-2 py-2 font-medium hover:bg-control"
                 onClick={() => {
                   if (playing === bot.id) { speaker.stop(); setPlaying(undefined); return; }
