@@ -171,7 +171,7 @@ function isPhoneHindsightPatch(body: unknown): boolean {
   const hindsight = (body as { hindsight: unknown }).hindsight;
   if (typeof hindsight !== "object" || hindsight === null || Array.isArray(hindsight)) return false;
   const fields = Object.entries(hindsight);
-  return fields.length > 0 && fields.every(([name, value]) => (name === "enabled" && typeof value === "boolean") || (name === "key" && typeof value === "string"));
+  return fields.length === 1 && fields[0][0] === "enabled" && typeof fields[0][1] === "boolean";
 }
 
 /** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address

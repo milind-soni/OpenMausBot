@@ -48,8 +48,8 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     const refused = await api("/api/config", "PUT", { hindsight: { key: "hsk_wrong_0123456789abcdefghij" } });
     expect(refused).toMatchObject({ status: 400, body: { code: "key_rejected" } });
     expect(refused.body.error).toContain("Hindsight didn't accept this key");
-    expect(await api("/api/config", "PUT", { hindsight: { key: "hsk_wrong_0123456789abcdefghij" } }, PHONE), "a phone's wrong key is refused the same way")
-      .toMatchObject({ status: 400, body: { code: "key_rejected" } });
+    expect(await api("/api/config", "PUT", { hindsight: { key: "hsk_wrong_0123456789abcdefghij" } }, PHONE), "a phone cannot bypass desktop credential storage")
+      .toMatchObject({ status: 403 });
 
     const saved = await api("/api/config?secretStorage=external", "PUT", { hindsight: { key: GOOD } });
     expect(saved.status).toBe(200);

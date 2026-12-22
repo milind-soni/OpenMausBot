@@ -155,14 +155,14 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
   it.each<Record<string, unknown>>([
     { hindsight: { enabled: true } },
     { hindsight: { enabled: false } },
-    { hindsight: { key: "hsk_k" } },
-    { hindsight: { key: "" } },
-    { hindsight: { enabled: true, key: "hsk_k" } },
-  ])("lets the switch and key past the guard: %j", async (body) => {
+  ])("lets only the switch past the guard: %j", async (body) => {
     expect((await put(phone, body, "PATCH"))?.status).toBe(409);
   });
 
   it.each<Record<string, unknown>>([
+    { hindsight: { key: "hsk_k" } },
+    { hindsight: { key: "" } },
+    { hindsight: { enabled: true, key: "hsk_k" } },
     { hindsight: {} },
     { hindsight: { enabled: "yes" } },
     { hindsight: { key: 5 } },
