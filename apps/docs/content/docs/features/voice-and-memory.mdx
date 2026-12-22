@@ -54,7 +54,7 @@ A note posted to a shared room works the same way: the agent records the note, t
 
 Voice notes can be turned off per agent. The switch sits with the voice settings in the agent profile; while it is off, the agent is not offered the voice-note tool at all, even with a voice configured.
 
-The audio itself is an mp3 file in the attachments directory on your computer, with a generated name and owner-only permissions. It counts against the same 512 MiB attachment quota as images and documents.
+The audio itself is an mp3 file in the attachments directory on your computer, with a generated name and owner-only permissions. It shares an upload quota with images and documents. The default is 4 GiB on local and self-hosted servers and 8 GiB on personal and team Cloud services. Server operators can set `OMB_ATTACHMENTS_MAX_BYTES` to a positive whole number of bytes and restart the server to change the quota.
 
 ## Call mode
 

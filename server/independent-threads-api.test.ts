@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
+import { openSse } from "./testing/sse.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { memoryDate } from "./workspace.ts";
 
@@ -108,6 +109,36 @@ describe("independent bot tasks through the isolated control surface", () => {
     console.info(JSON.stringify({ ...session.info, evidencePath }));
     await session.close();
   });
+
+  it("denies the permission from its desktop notification once and ignores a replay", async () => {
+    const bot = (await tool("create_bot", { name: "Scout", instance_id: "claude", model: models[0] })).bot;
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { approvalMode: "ask" });
+    const stream = await openSse(`${session.info.url}/api/events`);
+    try {
+      await control(["send", "--bot", bot.id, "--text", "Check the build."]);
+      const answers = await permission(models[0], "banner-request");
+      const { notification } = await stream.until((frame) => frame.kind === "notify" && frame.notification.kind === "approval", 10_000);
+      expect(notification.denial).toMatchObject({ threadId, requestId: "banner-request", messageId: expect.any(String) });
+      const tap = { requestId: notification.denial.requestId, notificationMessageId: notification.denial.messageId, behavior: "deny", message: "Denied by the user." };
+      const respond = () => api("POST", `/api/threads/${threadId}/respond`, tap);
+      expect((await respond()).status).toBe(200);
+      await expect.poll(() => answers).toMatchObject([{ id: "banner-request", behavior: "deny" }]);
+      expect((await respond()).body.outcome).toBe("unavailable");
+      expect(answers).toHaveLength(1);
+
+      const replacement = await permission(models[0], tap.requestId, { command: "pwd" });
+      const next = await stream.until((frame) => frame.kind === "notify" && frame.notification.denial?.requestId === tap.requestId
+        && frame.notification.denial.messageId !== tap.notificationMessageId, 10_000);
+      expect((await respond()).body.outcome).toBe("unavailable");
+      expect(replacement).toHaveLength(0);
+      const fresh = { ...tap, notificationMessageId: next.notification.denial.messageId };
+      expect((await api("POST", `/api/threads/${threadId}/respond`, fresh)).body.outcome).toBe("rejected");
+      await expect.poll(() => replacement).toMatchObject([{ id: tap.requestId, behavior: "deny" }]);
+    } finally {
+      stream.close();
+    }
+  }, 30_000);
 
   it("holds coordinated work behind a peer's approval only while that card holds its last slot, says so, and delivers it once", async () => {
     const chief = (await tool("create_bot", { name: "Mailbox Chief", instance_id: "claude", model: models[0] })).bot;
