@@ -4,7 +4,6 @@ import { canWorkOnCloud } from "../../shared/cloud-computer";
 import { viewerTargetId } from "../../shared/desktop-viewer";
 import { Switch } from "./SettingsPrimitives";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { z } from "zod";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
 import { CalendarClock, ChevronRight, Columns2, Globe, Hand, Loader2, Maximize2, Monitor, Moon, Power, X } from "lucide-react";
 import { api, ApiError, currentTaskBot, type Bot, type BotSettingsSection, type ConfigStatus } from "@/state/store"; import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
@@ -33,8 +32,8 @@ const DataPanel = lazy(() => import("./data/DataPanel").then((module) => ({ defa
 const loadLiveDesktop = () => import("./LiveDesktop").then((module) => ({ default: module.LiveDesktop }));
 const LiveDesktop = lazy(loadLiveDesktop);
 import { browserAvailable, browserUnavailableReason, builtInBrowserEnabled, usbPhoneTakeoverEnabled } from "@/lib/feature-flags";
-import { parseComputerHelp, transitionComputerControlLease, type ComputerControlAction } from "@/lib/computer-control";
-import { openProviderDesktop, useComputerTakeover } from "./computer-takeover";
+import { transitionComputerControlLease, type ComputerControlAction } from "@/lib/computer-control";
+import { computerControlSnapshotSchema, openProviderDesktop, useComputerTakeover } from "./computer-takeover";
 import { SignInBanner } from "./SignInRequestCard";
 import { FullScreenButton } from "./FullScreenButton"; import { LocalScreenPreview } from "./LocalScreenPreview";
 import { LinuxLocalControl } from "./LinuxLocalControl";
@@ -110,13 +109,6 @@ interface LocalVmStatus {
   viewer_url: string;
   target_key: string;
 }
-
-const computerControlSnapshotSchema = z.object({
-  held: z.boolean().optional().default(false),
-  helpReason: z.string().nullable().optional().default(null),
-  help: z.unknown().optional().transform(parseComputerHelp),
-  owned: z.boolean().optional(),
-}).passthrough();
 
 export function ComputerPanel({
   bot: profileBot,
@@ -1231,7 +1223,7 @@ export function ComputerPanel({
               return (
                 <button key={view} type="button" data-tour={tour} {...panelTabProps(view, view === panelView)} title={t(label)} onClick={() => chooseTab(view)} className={tabClass(view === panelView)}>
                   <Icon size={13} /> {t(label)}
-                  {live && <span className="size-1.5 animate-pulse rounded-full bg-success" role="img" aria-label={t("place.live")} data-testid={live} />}
+                  {live && <span className="size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" role="img" aria-label={t("place.live")} data-testid={live} />}
                 </button>
               );
             })}
@@ -1253,7 +1245,7 @@ export function ComputerPanel({
         <div {...tabPanelProps("browser")} className={cn("flex min-h-0 flex-1 flex-col px-4 pb-4", TAB_PANEL_FOCUS)}>
           {browserSwitchRow}
           {signInHelp?.place === "browser" && <div className="-mt-1 mb-3">{signInBanner()}</div>}
-          <BrowserPanel bot={bot} signIn={signInRequest} page={pageRequest} />
+          <BrowserPanel bot={bot} signIn={signInRequest} page={pageRequest} choice />
           {errorText && (
             <div role="alert" className="mt-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">
               {errorText}

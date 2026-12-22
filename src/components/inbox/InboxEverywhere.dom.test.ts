@@ -13,6 +13,7 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { closeInbox, currentInboxPanel, openInbox, readInboxLine, refreshInbox, setInboxView } from "@/state/inbox";
 import { setTeamPeople } from "@/state/team-people";
@@ -73,6 +74,7 @@ afterEach(() => {
   setTeamPeople(null);
   document.body.innerHTML = "";
   vi.useRealTimers();
+  setAdvancedMode(false);
 });
 
 describe("the Inbox row", () => {
@@ -118,13 +120,14 @@ describe("the Inbox row", () => {
     expect(document.querySelector("[data-inbox-running]")).toBeNull();
   });
 
-  it("marks unread activity alone with the accent dot on the Simple icon, no count", async () => {
+  it("marks unread activity alone by lighting the Simple icon in full ink, no count and no dot", async () => {
     const result: InboxRow = { id: "line-result", kind: "result", tab: "info", unread: true, at: AT - 2, from: news.from, origin: news.origin, text: "The report is ready." };
     setInboxView(placeView([result]));
     await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
     expect(inboxButton()!.hasAttribute("data-inbox-activity")).toBe(true);
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
-    expect(inboxButton()!.querySelector(".bg-accent")).not.toBeNull();
+    expect(inboxButton()!.classList.contains("text-ink")).toBe(true);
+    expect(inboxButton()!.querySelector(".bg-accent")).toBeNull();
   });
 
   it("keeps the row's green working dot on the Simple icon while any bot is at work", async () => {
@@ -260,6 +263,7 @@ describe("a place's inbox in the panel", () => {
   });
 
   it("lists the conversations at work with a jump to each and the pin, leaving out what the inbox already asks", async () => {
+    setAdvancedMode(true);
     const working = { threadId: "eli-work", title: "Writing the page", createdAt: 1, busy: true, activity: "working" as const };
     const asking = { threadId: "eli-pricing", title: "Pricing work", createdAt: 2, activity: "waiting-on-you" as const };
     const told = { threadId: "noa-main", title: "Told already", createdAt: 3, unread: true };

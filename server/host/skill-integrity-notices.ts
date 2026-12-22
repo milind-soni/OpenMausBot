@@ -67,15 +67,21 @@ export function createSkillIntegrityNotices(deps: SkillIntegrityNoticeDeps) {
     notice(bot: SkillIntegrityNoticeBot, skills: readonly BlockedSkill[]): void {
       const blocked = skills.filter((skill) => skill.blocked === true);
       const current = [...new Set(blocked.map(keyOf))].sort();
+      const currentSet = new Set(current);
       const previous = state[bot.id] ?? [];
-      if (current.length !== previous.length || current.some((key, index) => key !== previous[index])) {
-        if (current.length) state[bot.id] = current;
+      const kept = previous.filter((key) => currentSet.has(key));
+      const persist = (next: string[]) => {
+        if (next.length === previous.length && next.every((key, index) => key === previous[index])) return;
+        if (next.length) state[bot.id] = next;
         else delete state[bot.id];
         save();
-      }
+      };
       const known = new Set(previous);
       const names = [...new Set(blocked.filter((skill) => !known.has(keyOf(skill))).map((skill) => skill.name))].sort();
-      if (!names.length) return;
+      if (!names.length) {
+        persist(kept);
+        return;
+      }
       const shown = names.slice(0, NAMES_IN_NOTICE);
       const language = conversationLanguage(bot.threadId);
       const namesText = names.length > shown.length
@@ -84,10 +90,17 @@ export function createSkillIntegrityNotices(deps: SkillIntegrityNoticeDeps) {
       const line = serverLine(language, names.length === 1 ? "server.skillBlocked.one" : "server.skillBlocked.many", {
         name: names[0]!, names: namesText, count: names.length,
       });
+      let delivered = false;
       try {
         deps.store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${line}`, ok: true } });
+        delivered = true;
       } catch {
       }
+      if (!delivered) {
+        persist(kept);
+        return;
+      }
+      persist(current);
       if (bot.notifications !== false) {
         try {
           deps.notify(buildNoticeNotification(bot, bot.threadId, line));

@@ -486,11 +486,15 @@ describe("steer-queue module", () => {
 
       const held = holdSteeredQueue(bot.id, bot.threadId, queued.id);
       expect(held?.items.map((item) => item.text)).toEqual(["steer me", "second"]);
+      const statuses = () => chatFollowups("bot").filter((row) => row.threadId === bot.threadId).map((row) => row.status);
+      expect(statuses()).toEqual(["dispatching", "dispatching"]);
       expect(_queuedCount(bot.threadId)).toBe(0);
       drainSteeredMessages(store, run);
       expect(run).not.toHaveBeenCalled();
 
       restoreHeldSteeredQueue(held!);
+      expect(statuses()).toEqual(["pending", "pending"]);
+      restoreSteeredMessages();
       expect(_queuedCount(bot.threadId)).toBe(2);
       drainSteeredMessages(store, run);
       expect(run).toHaveBeenCalledTimes(1);
@@ -516,11 +520,13 @@ describe("steer-queue module", () => {
     }
   });
 
-  it("settling a held queue marks its durable rows delivered: a restart does not replay them", () => {
+  it("a restart cannot replay held words while awaiting a steer reply or after settlement", () => {
     const bot = fakeBot("bot-hold-settle", "thread-hold-settle", true);
     const first = queueSteeredMessage(bot.id, bot.threadId, "folded into the running turn");
     const second = queueSteeredMessage(bot.id, bot.threadId, "also folded");
     const held = holdSteeredQueue(bot.id, bot.threadId, first.id)!;
+    restoreSteeredMessages();
+    expect(_queuedCount(bot.threadId)).toBe(0);
     settleHeldSteeredQueue(held);
     restoreSteeredMessages();
     expect(_queuedCount(bot.threadId)).toBe(0);
@@ -945,6 +951,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(port),

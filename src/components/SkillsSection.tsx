@@ -106,8 +106,15 @@ export function SkillsSection() {
     let cancelled = false;
     setLoading(true);
     void refresh(() => cancelled);
+    const onFocus = () => { if (!cancelled && !busy.current) void refresh(() => cancelled); };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("focus", onFocus);
+    }
     return () => {
       cancelled = true;
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("focus", onFocus);
+      }
     };
   }, []);
 

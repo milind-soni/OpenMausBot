@@ -55,6 +55,14 @@ export function createPhoneLinkRoutes({ rememberRoute, routeOn, tailscaleRoute =
   const api = {
     setTailscale,
     setTailscaleComputers,
+    /** Read-only status check: asks Tailscale CLI without turning any route on or waking a sidecar. */
+    async probeTailscale() {
+      const result = await check();
+      return {
+        state: result.state,
+        ...(result.state === "ready" ? { name: result.name ?? null, https: result.https === true } : {}),
+      };
+    },
     /** Check again: asks Tailscale for the name only while the route is on, and starts nothing. */
     async checkTailscale() {
       if (!routeOn("tailscale")) return state();
@@ -91,6 +99,7 @@ export function createPhoneLinkRoutes({ rememberRoute, routeOn, tailscaleRoute =
     install(ipcMain, localOnly) {
       const handle = (channel, run) => ipcMain.handle(channel, localOnly(channel, run));
       handle("companion:refresh-tailscale", () => api.checkTailscale());
+      handle("companion:probe-tailscale", () => api.probeTailscale());
       handle("companion:tailscale", (_event, on) => api.setTailscale(on === true));
       handle("companion:tailscale-computers", (_event, on) => api.setTailscaleComputers(on === true));
       handle("companion:route", (_event, route, on) => api.setRoute(String(route), on === true));

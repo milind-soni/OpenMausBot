@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTeamChats } from "./team-chats";
-import { markedThread, openBotRow, openRoomThread } from "./thread-navigation";
+import { markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
 import type { Message } from "./store";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
@@ -118,6 +118,41 @@ describe("a click on a bot's row or tile", () => {
     setTeamChats({ teamId: "acme", member: true, opened: [] });
     const bot = { ...chief([work]), tasks: [{ threadId: "mine", private: true, createdAt: 3 }, work] };
     expect(opened(bot as ReturnType<typeof chief>, false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "mine" }]);
+  });
+});
+
+describe("a click on a thread's row in the sidebar", () => {
+  const rowOpened = (bot: Parameters<typeof openTaskRow>[1], threadId: string) => {
+    const dispatch = vi.fn();
+    openTaskRow(dispatch, bot, threadId);
+    return dispatch.mock.calls.map(([action]) => action);
+  };
+  const question: Message = { id: "question", at: 1, role: "bot", kind: "options", card: { title: "Which report?", subtitle: "", options: ["Weekly"], requestId: "request" } };
+  const waitingMain = { ...chief([]), tasks: [{ threadId: "main", activity: "waiting-on-you" }] };
+
+  it("switches to another thread waiting on the person and focuses its card", () => {
+    expect(rowOpened(chief([{ threadId: "work", activity: "waiting-on-you" }]), "work")).toEqual([
+      { type: "switchTask", botId: "cos", threadId: "work", focusWait: true },
+    ]);
+  });
+
+  it("focuses the card when the waiting thread is already open", () => {
+    expect(rowOpened({ ...waitingMain, messages: [question] }, "main")).toEqual([
+      { type: "select", id: "cos" },
+      { type: "focusMessage", threadId: "main", messageId: "question" },
+    ]);
+  });
+
+  it("reloads the open waiting thread when its card is not on the loaded page", () => {
+    expect(rowOpened({ ...waitingMain, messages: [], hasMore: true }, "main")).toEqual([
+      { type: "select", id: "cos" },
+      { type: "switchTask", botId: "cos", threadId: "main", focusWait: true },
+    ]);
+  });
+
+  it("opens a thread that is not waiting as ever", () => {
+    expect(rowOpened(chief([{ threadId: "work", unread: true }]), "work")).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
+    expect(rowOpened(chief([]), "main")).toEqual([{ type: "select", id: "cos" }]);
   });
 });
 

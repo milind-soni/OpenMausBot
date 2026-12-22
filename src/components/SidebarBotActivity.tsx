@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { openFeedThread, roomFeedShows } from "@/lib/room-feed";
 import { t } from "@/lib/i18n";
-import { isArchived, orderedSidebarThreads, orderedThreadList } from "./SidebarThreadRow";
+import { isArchived, isWorking, orderedSidebarThreads, orderedThreadList } from "./SidebarThreadRow";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { endedOnFailure } from "@/lib/mascot";
@@ -24,17 +24,18 @@ export function sidebarBotActivityTasks(bot: Bot, queued: Record<string, unknown
   }];
   return tasks.map((task) => ({ ...task, queued: Boolean(queued[task.threadId]?.length) }))
     .filter((task) => !task.routineRunId)
-    .filter((task) => !isArchived(task) || (archivedApprovals && task.activity === "waiting-on-you"))
-    .filter((task) => task.activity === "waiting-on-you" || task.activity === "working" || task.busy || task.waitingForTeammates === true || task.queued || task.unread);
+    .filter((task) => isWorking(task) || (isArchived(task)
+      ? archivedApprovals && task.activity === "waiting-on-you"
+      : task.activity === "waiting-on-you" || task.waitingForTeammates === true || task.queued || task.unread));
 }
 
 /** A routine run's thread stays out of the thread tree, but gets an activity row while it runs, so the person can open it and watch. */
 export function runningRoutineRun(task: Task): boolean {
-  return Boolean(task.routineRunId) && !isArchived(task) && (task.busy === true || task.activity === "working");
+  return Boolean(task.routineRunId) && !isArchived(task) && (task.busy === true || task.activity === "working" || task.activity === "parked.computer");
 }
 
 export function runningRoutineRuns(bot: Bot): Array<Task & { queued: boolean }> {
-  return orderedThreadList((bot.tasks ?? []).filter(runningRoutineRun).map((task) => ({ ...task, queued: false })));
+  return orderedThreadList((bot.tasks ?? []).filter(runningRoutineRun).map((task) => ({ ...task, busy: true, queued: false })));
 }
 
 /** `visible` is the bot's shown conversation: when it ended on an error (a turn that failed, or an engine that could not
@@ -122,7 +123,8 @@ export function attentionJump(dispatch: Dispatch<Action>, entry: AttentionThread
     dispatch(openFeedThread(entry.groupId, entry.task.threadId));
     return;
   }
-  dispatch(attentionJumpAction(entry));
+  const action = attentionJumpAction(entry);
+  dispatch(action.type === "switchGroupTask" ? { ...action, selectOnSuccess: true } : action);
 }
 
 export function attentionUnpinAction(entry: AttentionThread):

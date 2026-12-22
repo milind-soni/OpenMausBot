@@ -113,4 +113,30 @@ describe("blocked skill notices", () => {
     createSkillIntegrityNotices({ dataDir, store, notify: (notification) => sent.push(notification) }).notice(bot, [blocked("audit")]);
     expect(sent).toHaveLength(0);
   });
+
+  it("retries chat delivery on later listings when appendMessage fails", () => {
+    const { dataDir, sent } = setup();
+    let fail = true;
+    const rows: string[] = [];
+    const store = {
+      appendMessage: (_threadId: string, message: { tool?: { name?: string } }) => {
+        if (fail) throw new Error("disk full");
+        rows.push(message.tool?.name ?? "");
+        return { id: `m${rows.length}`, at: rows.length };
+      },
+    } as never;
+    const notices = createSkillIntegrityNotices({ dataDir, store, notify: (notification) => sent.push(notification) });
+    notices.notice({ ...bot, notifications: false }, [blocked("audit")]);
+    expect(rows).toHaveLength(0);
+
+    fail = false;
+    createSkillIntegrityNotices({ dataDir, store, notify: (notification) => sent.push(notification) })
+      .notice({ ...bot, notifications: false }, [blocked("audit")]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain("audit");
+
+    createSkillIntegrityNotices({ dataDir, store, notify: (notification) => sent.push(notification) })
+      .notice({ ...bot, notifications: false }, [blocked("audit")]);
+    expect(rows).toHaveLength(1);
+  });
 });

@@ -163,6 +163,25 @@ it("opens one ordinary pairing window for a correctly signed request", () => {
   expect(paired).toMatchObject({ ok: true, session: { label: "OpenMausBot app (Cloud)", scopes: ["admin", "client"] } });
 });
 
+it("binds a window to the copy of MausBot it names; refuses a renewal for a removed copy, which only a fresh signed pairing lifts", () => {
+  const f = fixture();
+  const installation = "mbx_" + "C".repeat(22);
+  const bound = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation })));
+  expect(bound.status).toBe(200);
+  expect(f.exchange(bound.body.code as string)).toMatchObject({ ok: false, code: "pairing_code_wrong" });
+  expect(f.sessions.exchange({ code: bound.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
+  f.sessions.revokeInstallation(installation);
+  expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true }))), "the Admin's renewal for a removed copy").toEqual({ status: 403, body: { error: "installation_removed" } });
+  expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation }))), "an Admin that says neither brings nothing back").toEqual({ status: 403, body: { error: "installation_removed" } });
+  const fresh = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, fresh: true })));
+  expect(fresh.status, "a fresh sign-in the Admin signed lifts the removal").toBe(200);
+  const renewal = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true })));
+  expect(f.sessions.exchange({ code: renewal.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
+  for (const body of [{ installation: "mbx_short" }, { installation, purpose: "browser", owner: "ada@example.test" }, { renewal: true }, { installation, renewal: "yes" }, { fresh: true }, { installation, fresh: true, renewal: true }, { installation, fresh: "yes" }]) {
+    expect(f.mint(f.sign(JSON.stringify(body))).status).toBe(400);
+  }
+});
+
 it("matches the Admin's signature byte for byte", () => {
   // printf 'v1\\n1800000000\\nnonce-fixture-0001\\nPOST\\n/api/cloud/pairing\\n<b64url sha256 of {}>' | openssl dgst -sha256 -hmac k -binary | base64url
   expect(cloudPairingSignature("k", "1800000000", "nonce-fixture-0001", "{}")).toBe("OlkaKFywjZ3VtoYxwTWpy025Itpl14gCeUrp8JYpX2o");
@@ -594,6 +613,11 @@ it("ships an edge and a Fly template that keep the server private", () => {
   expect(caddy.slice(homeStart, homeEnd)).toContain("handle /hooks/* {");
   expect(caddy.match(/header_up X-Forwarded-For \{client_ip\}/g)).toHaveLength(upstreams.length);
   expect(caddy.match(/lb_try_interval 50ms/g)).toHaveLength(upstreams.length);
+  // Only the edge marks a by-address health check for the server (CLOUD_PROBE_HEADER): any client's copy goes first, on every route.
+  expect(caddy).toMatch(/^request_header -X-Omb-Probe\r?\n@byAddress not host \{\$OMB_CLOUD_PUBLIC_HOST\}\r?$/m);
+  expect(caddy.indexOf("request_header -X-Omb-Probe")).toBeLessThan(caddy.indexOf("handle "));
+  expect(caddy).toMatch(/^handle \/api\/health \{\r?\n\trequest_header @byAddress X-Omb-Probe address\r?\n\treverse_proxy 127\.0\.0\.1:8799 \{/m);
+  expect(caddy.match(/X-Omb-Probe/g)).toHaveLength(2);
   // The root supervisor's code is root's, maus owns only the volume; the image's last step refuses to build otherwise.
   const dockerfile = readFileSync(join(import.meta.dirname, "../Dockerfile"), "utf8");
   const image = dockerfile.slice(dockerfile.indexOf("FROM runtime AS cloud-home"), dockerfile.indexOf("FROM runtime AS server"));

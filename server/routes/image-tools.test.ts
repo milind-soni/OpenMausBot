@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { createImageDailyCap } from "../image-daily-cap.ts";
+import { IMAGE_DEFAULT_MODELS } from "../../shared/image-generation.ts";
 import { recordMediaCards } from "../testing/media-card-recorder.ts";
 import { createImageToolRoutes, generateImageForTurn, IMAGE_MESSAGES } from "./image-tools.ts";
 
@@ -21,7 +21,7 @@ function okFetch(): typeof fetch {
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-image-tools-"));
 
-function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; dailyCap?: number; dataDir?: string; attached?: (file: string) => string | null } = {}) {
+function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImageForTurn>[1]["cfg"]; fetchImpl?: typeof fetch; parked?: number; live?: boolean; noTurn?: boolean; personTurn?: boolean; attached?: (file: string) => string | null } = {}) {
   const media = recordMediaCards();
   const live = overrides.live ?? true;
   let kept = 0;
@@ -30,7 +30,6 @@ function deps(overrides: { folder?: string; cfg?: Parameters<typeof generateImag
     deps: {
       cfg: overrides.cfg ?? CFG,
       personTurn: overrides.personTurn ?? true,
-      daily: createImageDailyCap(overrides.dataDir ?? scratch(), { cap: overrides.dailyCap }),
       fetchImpl: overrides.fetchImpl ?? okFetch(),
       inFlight: new Map<string, number>(),
       folders: async () => ({ roots: overrides.folder ? [overrides.folder] : [], vmWorkspace: null }),
@@ -49,8 +48,8 @@ describe("generate_image for a turn", () => {
   it("shows the base provider's image on the call's card and says which provider made it", async () => {
     const { deps: d, shown, files } = deps();
     const result = await generateImageForTurn({ prompt: "a navy owl" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2)") } });
-    expect(shown()).toEqual([{ tool: "generate_image", prompt: "a navy owl", status: "done", model: "gpt-image-2", width: 1, height: 1 }]);
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
+    expect(shown()).toEqual([{ tool: "generate_image", prompt: "a navy owl", status: "done", model: IMAGE_DEFAULT_MODELS.openai, width: 1, height: 1 }]);
     expect(files()).toEqual([{ kind: "image", path: "/store/1", mime: "image/png" }]);
   });
 
@@ -76,10 +75,10 @@ describe("generate_image for a turn", () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("{}", { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: PNG.toString("base64") }] })));
-    const cfg = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const }, fallback: { provider: "openai" as const, model: "gpt-image-1" } } };
+    const cfg = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const }, fallback: { provider: "openai" as const, model: "gpt-image-2.6-sunburst" } } };
     const { deps: d } = deps({ cfg, fetchImpl });
     const result = await generateImageForTurn({ prompt: "owl", provider: "openai" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-1), the person's backup image provider") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2.6-sunburst), the person's backup image provider") } });
   });
 
   it("keeps a failure outside the provider, such as saving the file, away from the model", async () => {
@@ -148,37 +147,33 @@ describe("generate_image for a turn", () => {
     expect(shown()).toEqual([]);
   });
 
-  it("stops at the day's image cap without calling a provider, across turns and restarts", async () => {
-    const dataDir = scratch();
-    const first = deps({ dataDir, dailyCap: 2 });
-    expect((await generateImageForTurn({ prompt: "owl" }, first.deps)).status).toBe(201);
+  it("has no daily limit: bots keep making images past a hundred in one day", async () => {
+    const folder = scratch();
     const fetchImpl = okFetch();
-    const restarted = deps({ dataDir, dailyCap: 2, fetchImpl, cfg: { ...CFG, imageGen: { ...CFG.imageGen, maxPerTurn: 9 } } });
-    expect((await generateImageForTurn({ prompt: "fox" }, restarted.deps)).status).toBe(201);
-    expect(await generateImageForTurn({ prompt: "cat" }, restarted.deps)).toEqual({ status: 429, body: { error: IMAGE_MESSAGES.dailyCap(2) } });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const { deps: d } = deps({ folder, fetchImpl });
+    for (let i = 0; i < 101; i++) expect((await generateImageForTurn({ prompt: "owl", save_as: `owl-${i}.png` }, d)).status).toBe(201);
+    expect(fetchImpl).toHaveBeenCalledTimes(101);
   });
 
   it("saves the image at save_as in the working folder with its real type, as a working file's card, and skips the per-reply limit", async () => {
     const folder = scratch();
     const { deps: d, shown, cards, files } = deps({ folder, parked: 4 });
     const result = await generateImageForTurn({ prompt: "an owl", save_as: "videos/cast/owl.jpg" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("Saved videos/cast/owl.png, made by OpenAI (gpt-image-2)") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`Saved videos/cast/owl.png, made by OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
     expect(readFileSync(join(folder, "videos/cast/owl.png"))).toEqual(PNG);
     expect(shown()).toEqual([]);
     expect(cards()).toEqual([expect.objectContaining({ status: "done", savedAs: "videos/cast/owl.png" })]);
     expect(files()).toEqual([{ kind: "image", path: "/store/1", mime: "image/png" }]);
   });
 
-  it("refuses a save_as outside the working folder or over an existing file before calling a provider, and still counts a saved image for the day", async () => {
+  it("refuses a save_as outside the working folder or over an existing file before calling a provider", async () => {
     const folder = scratch();
     const fetchImpl = okFetch();
-    const { deps: d } = deps({ folder, fetchImpl, dailyCap: 1 });
+    const { deps: d } = deps({ folder, fetchImpl });
     expect((await generateImageForTurn({ prompt: "an owl", save_as: "../owl.png" }, d)).status).toBe(400);
     expect(fetchImpl).not.toHaveBeenCalled();
     expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl.png" }, d)).status).toBe(201);
     expect(await generateImageForTurn({ prompt: "an owl", save_as: "owl.png" }, d)).toEqual({ status: 400, body: { error: "owl.png already exists, choose another name." } });
-    expect((await generateImageForTurn({ prompt: "an owl", save_as: "owl-two.png" }, d)).status).toBe(429);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -204,7 +199,7 @@ describe("generate_image for a turn", () => {
     const fetchImpl = okFetch();
     const { deps: d, shown, files } = deps({ folder, fetchImpl });
     const result = await generateImageForTurn({ prompt: "orb gladiators in the colosseum", references: ["orb.png", join(folder, "arena.jpg")] }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2)") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
     const form = vi.mocked(fetchImpl).mock.calls[0]![1]!.body as FormData;
     expect((form.getAll("image[]") as Blob[]).map((part) => part.type)).toEqual(["image/png", "image/jpeg"]);
     expect(shown()).toEqual([expect.objectContaining({ tool: "generate_image", status: "done" })]);
@@ -230,12 +225,12 @@ describe("generate_image for a turn", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a missing reference, one that is not an image, or more than four, before calling a provider or counting the day", async () => {
+  it("refuses a missing reference, one that is not an image, or more than four, before calling a provider", async () => {
     const folder = scratch();
     writeFileSync(join(folder, "notes.txt"), "hi");
     for (const name of ["a", "b", "c", "d", "e"]) writeFileSync(join(folder, `${name}.png`), PNG);
     const fetchImpl = okFetch();
-    const { deps: d } = deps({ folder, fetchImpl, dailyCap: 1 });
+    const { deps: d } = deps({ folder, fetchImpl });
     expect(await generateImageForTurn({ prompt: "owl", references: ["gone.png"] }, d)).toEqual({ status: 400, body: { error: "Nothing was found at gone.png." } });
     expect(await generateImageForTurn({ prompt: "owl", references: ["notes.txt"] }, d)).toEqual({ status: 400, body: { error: "notes.txt is not a PNG, JPEG or WebP image." } });
     expect(await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png", "e.png"] }, d)).toEqual({
@@ -249,8 +244,8 @@ describe("generate_image for a turn", () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("Bearer openai-secret", { status: 500 }));
     const { deps: d, cards } = deps({ fetchImpl });
     const result = await generateImageForTurn({ prompt: "owl" }, d);
-    expect(result).toEqual({ status: 502, body: { error: "OpenAI image generation failed (HTTP 500, model gpt-image-2)" } });
-    expect(cards()).toEqual([{ tool: "generate_image", prompt: "owl", status: "failed", reason: "OpenAI image generation failed (HTTP 500, model gpt-image-2)" }]);
+    expect(result).toEqual({ status: 502, body: { error: `OpenAI image generation failed (HTTP 500, model ${IMAGE_DEFAULT_MODELS.openai})` } });
+    expect(cards()).toEqual([{ tool: "generate_image", prompt: "owl", status: "failed", reason: `OpenAI image generation failed (HTTP 500, model ${IMAGE_DEFAULT_MODELS.openai})` }]);
   });
 });
 
@@ -260,7 +255,6 @@ describe("the generate_image route", () => {
     const media = recordMediaCards();
     const routes = createImageToolRoutes({
       config: () => ({ ...CFG, imageGen: { ...CFG.imageGen, maxPerTurn: 1 } }),
-      dataDir: scratch(),
       fetchImpl: options.fetchImpl,
       liveTurn: (threadId) => live.get(threadId),
       key: (threadId, turnId) => `${threadId}:${turnId}`,
@@ -324,7 +318,7 @@ describe("the generate_image route", () => {
   it("asks about attachments in the calling bot's own thread", async () => {
     const asked: Array<[string, string]> = [];
     const routes = createImageToolRoutes({
-      config: () => CFG, dataDir: scratch(), fetchImpl: okFetch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0,
+      config: () => CFG, fetchImpl: okFetch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0,
       card: recordMediaCards().open, keep: (image) => ({ path: "/store/image", mime: image.mime }),
       conversationImage: (threadId, file) => { asked.push([threadId, file]); return null; },
     });
@@ -339,7 +333,7 @@ describe("the generate_image route", () => {
   });
 
   it("leaves other requests to the next route", async () => {
-    const routes = createImageToolRoutes({ config: () => CFG, dataDir: scratch(), liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0, card: recordMediaCards().open, keep: (image) => ({ path: "/store/image", mime: image.mime }), conversationImage: () => null });
+    const routes = createImageToolRoutes({ config: () => CFG, liveTurn: () => "turn", key: (a, b) => a + b, images: () => 0, card: recordMediaCards().open, keep: (image) => ({ path: "/store/image", mime: image.mime }), conversationImage: () => null });
     const answered = vi.fn<(res: ServerResponse, status: number, body: unknown) => void>();
     const res = new ServerResponse(new IncomingMessage(new Socket()));
     const out = await routes.internal({ method: "POST", path: "/api/internal/voice-note", res, json: answered, readBody: async () => ({}), folders: async () => ({ roots: [], vmWorkspace: null }), threadId: "t", requireActive: () => {}, personTurn: true });
@@ -371,7 +365,7 @@ describe("the edit_image route", () => {
     const media = recordMediaCards();
     const routes = createImageToolRoutes({
       config: () => ({ imageGen: { key: "openai-secret", primary: { provider: "openai" as const, model: "gpt-image-2.6-sunburst" }, maxPerTurn: 1 } }),
-      dataDir: scratch(), fetchImpl, liveTurn: () => "turn", key: (a, b) => a + b, images: () => media.shown().length, card: media.open, keep: (image) => ({ path: "/store/image", mime: image.mime }),
+      fetchImpl, liveTurn: () => "turn", key: (a, b) => a + b, images: () => media.shown().length, card: media.open, keep: (image) => ({ path: "/store/image", mime: image.mime }),
       conversationImage: () => null,
     });
     const edit = async (body: Record<string, unknown>) => {

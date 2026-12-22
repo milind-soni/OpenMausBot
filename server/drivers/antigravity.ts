@@ -160,6 +160,13 @@ function trackNative(instanceId: string, child: ChildProcess): void {
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
+/** A native CLI process started outside a turn (the quota read) waits out a sign-out and is tracked like a turn's, so the
+ * next sign-out stops it first. Call right before starting it, with nothing awaited between. */
+export async function antigravityCliProcessGate(instanceId: string): Promise<(child: ChildProcess) => void> {
+  await nativeSignOutDone(instanceId);
+  return tracked(instanceId);
+}
+
 const nativeRuntimeKey = (runtime: AntigravityRuntime) => `${runtime.executablePath}\0${runtime.version}`;
 
 /** Whether the native CLI accepts a session for this instance, as last learned. Throws when the CLI could not say: that
@@ -208,6 +215,8 @@ const support: AcpSupport = {
   // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
   // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
   restartOnMcpChange: true,
+  // A new process resuming a session opened under an older bearer still gets 401s from it: rebuild that session instead.
+  freshSessionOnBearerChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.
@@ -298,7 +307,7 @@ const support: AcpSupport = {
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
     && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
-  promptOutcome: (instanceId, sessionId) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId),
+  promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
   // question, and its refusal ends the turn as a sign-in request.
@@ -439,7 +448,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          // The runtime this turn's process starts with. One that cannot be found fails the turn's launch instead.
+          const runtime = await resolveAntigravityRuntime(input.config.cli, environmentNow()).catch(() => null);
+          const nativeCli = runtime === null || runtime.harnessPath === null;
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), nativeCli));
+        },
       },
       get models() {
         return base.models;

@@ -119,6 +119,81 @@ describe("CalendarCallManager", () => {
     error.mockRestore();
   });
 
+  it.each([
+    { name: "daily", weekdays: [0, 1, 2, 3, 4, 5, 6], resumedDay: 2, nextDay: 3 },
+    { name: "selected weekdays", weekdays: [1, 3, 5], resumedDay: 7, nextDay: 9 },
+  ])("catches the current $name call after older occurrences were missed", async ({ weekdays, resumedDay, nextDay }) => {
+    const file = tempFile();
+    const created = manager(file, new Date(2026, 8, 1, 8).getTime()).create(input({
+      schedule: { type: "daily", time: "09:00", weekdays }, durationMinutes: 45,
+    }));
+    const now = new Date(2026, 8, resumedDay, 9, 10).getTime();
+    const scheduledFor = new Date(2026, 8, resumedDay, 9).getTime();
+    const due: number[] = [];
+    const resumed = new CalendarCallManager({ file, now: () => now, botExists: () => true,
+      onDue: (_call, at) => { due.push(at); },
+    });
+
+    await resumed.tick();
+    await resumed.tick();
+
+    expect(due).toEqual([scheduledFor]);
+    expect(resumed.get(created.id)?.nextRunAt).toBe(new Date(2026, 8, nextDay, 9).getTime());
+    expect(manager(file, now).get(created.id)?.nextRunAt).toBe(resumed.get(created.id)?.nextRunAt);
+  });
+
+  it.each([[8, 0], [9, 45], [10, 0]])("does not replay expired daily calls when the server returns at %i:%i", async (hour, minute) => {
+    const file = tempFile();
+    const created = manager(file, new Date(2026, 8, 1, 8).getTime()).create(input({
+      schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] }, durationMinutes: 45,
+    }));
+    const now = new Date(2026, 8, 2, hour, minute).getTime();
+    const due = vi.fn();
+    const resumed = new CalendarCallManager({ file, now: () => now, botExists: () => true, onDue: due });
+
+    await resumed.tick();
+
+    expect(due).not.toHaveBeenCalled();
+    expect(resumed.get(created.id)?.nextRunAt).toBe(new Date(2026, 8, hour < 9 ? 2 : 3, 9).getTime());
+  });
+
+  it("catches a call still in progress across midnight after an earlier missed occurrence", async () => {
+    const file = tempFile();
+    manager(file, new Date(2026, 7, 31, 23).getTime()).create(input({
+      schedule: { type: "daily", time: "23:30", weekdays: [2] }, durationMinutes: 60,
+    }));
+    const now = new Date(2026, 8, 9, 0, 10).getTime();
+    const due = vi.fn();
+    const resumed = new CalendarCallManager({ file, now: () => now, botExists: () => true, onDue: due });
+
+    await resumed.tick();
+
+    expect(due).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      nextRunAt: new Date(2026, 8, 8, 23, 30).getTime(),
+    }), new Date(2026, 8, 8, 23, 30).getTime());
+    expect(manager(file, now).list()[0]?.nextRunAt).toBe(new Date(2026, 8, 15, 23, 30).getTime());
+  });
+
+  it("retries the current recurring occurrence after a restart kickoff fails", async () => {
+    const file = tempFile();
+    manager(file, new Date(2026, 8, 1, 8).getTime()).create(input({
+      schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] },
+    }));
+    const now = new Date(2026, 8, 2, 9, 10).getTime();
+    const scheduledFor = new Date(2026, 8, 2, 9).getTime();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const due = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue(undefined);
+    const resumed = new CalendarCallManager({ file, now: () => now, botExists: () => true, onDue: due });
+    try {
+      await resumed.tick();
+      await resumed.tick();
+      await resumed.tick();
+
+      expect(due.mock.calls.map(([, at]) => at)).toEqual([scheduledFor, scheduledFor]);
+      expect(manager(file, now).list()[0]?.nextRunAt).toBe(new Date(2026, 8, 3, 9).getTime());
+    } finally { error.mockRestore(); }
+  });
+
   it("links a room until the event roster changes", () => {
     const calls = manager();
     const created = calls.create(input());

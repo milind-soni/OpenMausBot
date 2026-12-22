@@ -38,7 +38,7 @@ import { ClaudeAccountSelect, FollowBotModelRow, ModelEngineRail, ModelRow, Mode
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { Select } from "./Select";
-import { SimpleModelMenu, type SimpleThinking } from "./SimpleModelMenu";
+import { SimpleModelList, type SimpleThinking } from "./SimpleModelMenu";
 
 type Where = NonNullable<ReturnType<typeof placeOfBot>>;
 const FULL_WIDTH = 420, FULL_HEIGHT = 600, COMPACT_MODEL_COUNT = 5;
@@ -165,7 +165,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
       <PlaceIcon place={where} size={12} className="text-ink-tertiary" />
       <ChevronDown size={12} className={cn("text-ink-tertiary transition-transform", shown && "rotate-180")} />
     </button>
-  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={undefined} contained={false} size="md" folded={folded} summary={summary} badge={badge} />;
+  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={undefined} contained={false} size="md" folded={folded} summary={summary} badge={badge} usage={false} />;
 
   const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
@@ -207,14 +207,11 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
             {listed.length === 0 && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
-            {!query && !showAll && options.length > suggested.length && (
-              <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: options.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
-              </button>
-            )}
-            {!query && showAll && options.length > COMPACT_MODEL_COUNT && (
-              <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span><ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
+            {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
+            {!query && options.length > suggested.length && (
+              <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: options.length })}</span>
+                {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
               </button>
             )}
           </div>
@@ -243,8 +240,8 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
         <PlaceIcon place={where} size={14} />
         <span className="min-w-0 truncate" title={whose}>{whose}</span>
       </div>
-      {fullPane || <SimpleModelMenu
-        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false })}
+      {fullPane || <SimpleModelList
+        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false, expandVariants: true })}
         query={query} bot={profile} idPrefix={menuId} thinking={thinking}
         botModel={{ label: modelName(botEngine, botSelection.model, botSelection.variant), title: `${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}` }}
         onQuery={setQuery} onPick={pick} onPickCurrent={() => close(true)}

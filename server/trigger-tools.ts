@@ -44,6 +44,7 @@ function instructionsOf(text: string, full = false, botId?: string) {
 }
 
 function agentSchedule(schedule: Routine["schedule"]) {
+  if (schedule.type === "event") return { type: "event" as const };
   if (schedule.type === "once") return { type: "once" as const, at: new Date(schedule.at).toISOString() };
   if (schedule.type === "cron") return { ...schedule };
   if (schedule.type === "limit_reset") {
@@ -62,7 +63,34 @@ function agentSchedule(schedule: Routine["schedule"]) {
   return { type: "weekly" as const, time: schedule.time, weekdays: schedule.weekdays.map((day) => WEEKDAY_NAMES[day]) };
 }
 
-export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string) {
+/** A JSON value with each string's secrets redacted. */
+function redactedJson(value: unknown, botId?: string): unknown {
+  if (typeof value === "string") return redactSecretsInText(value, botId);
+  if (Array.isArray(value)) return value.map((item) => redactedJson(item, botId));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactedJson(item, botId)]));
+  return value;
+}
+
+/** A script's code and args as the bot reads them: any secret a person saved in them is redacted here, and stays in
+ * the stored script. */
+function scriptSource(script: NonNullable<Routine["script"]>, botId?: string) {
+  const code = redactSecretsInText(script.code, botId);
+  const args = script.args === undefined ? undefined : redactedJson(script.args, botId);
+  const redacted = code !== script.code || JSON.stringify(args) !== JSON.stringify(script.args);
+  return { code, ...(args === undefined ? {} : { args }), ...(redacted ? { redacted: "Secrets in this code or its args are hidden here; the saved script keeps them. Send them again only if you change them." } : {}) };
+}
+
+/** A routine's script as its bot reads it: what it uses and did last; with `full`, its code and args to change it. */
+function agentScript(routine: Routine, full: boolean, botId?: string) {
+  if (!routine.script) return {};
+  const run = routine.scriptRun;
+  const lastRun = run
+    ? { at: timestamp(run.at), outcome: run.outcome, runs: run.runs, failures: run.failures, ...(run.output ? { output: redactSecretsInText(run.output, botId).slice(0, full ? 4_000 : 500) } : {}) }
+    : null;
+  return { script: { uses: routine.script.uses, ...(full ? scriptSource(routine.script, botId) : {}), lastRun } };
+}
+
+export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string, full = false) {
   return {
     id: routine.id,
     kind: "schedule" as const,
@@ -81,13 +109,14 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     schedule: agentSchedule(routine.schedule),
     nextRunAt: timestamp(routine.nextRunAt),
+    ...agentScript(routine, full, botId),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
 
 export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, botId?: string) {
   return {
-    id: webhook.id,
+    id: webhook.id, ...(webhook.automationId ? { automation_id: webhook.automationId } : {}),
     kind: "webhook" as const,
     name: redactSecretsInText(webhook.name, botId),
     ...instructionsOf(webhook.prompt, false, botId),
@@ -109,7 +138,7 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, bot
     : trigger.problem?.text;
   const skipped = trigger.skipped ? trigger.skipped.dailyLimit + trigger.skipped.queueFull + trigger.skipped.expired + trigger.skipped.tooMany : 0;
   return {
-    id: trigger.id,
+    id: trigger.id, ...(trigger.automationId ? { automation_id: trigger.automationId } : {}),
     kind: "app_event" as const,
     name: redactSecretsInText(trigger.name, botId),
     ...instructionsOf(trigger.prompt, false, botId),
@@ -155,7 +184,9 @@ export function listTriggers(input: {
 }): TriggerListing {
   const latest = new Map<string, RoutineRun>();
   for (const run of input.runs) {
-    if (run.botId === input.botId && !latest.has(run.routineId)) latest.set(run.routineId, run);
+    if (run.botId !== input.botId) continue;
+    if (!latest.has(run.routineId)) latest.set(run.routineId, run);
+    if (run.webhookId && !latest.has(run.webhookId)) latest.set(run.webhookId, run);
   }
   const routines = input.routines.filter((routine) => routine.botId === input.botId);
   const webhooks = input.webhooks.filter((webhook) => webhook.botId === input.botId);
@@ -166,8 +197,8 @@ export function listTriggers(input: {
     const webhook = webhooks.find((candidate) => candidate.id === input.triggerId);
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
-    const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
-    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
+    const fires = input.runs.filter((run) => run.botId === input.botId && (run.routineId === input.triggerId || run.webhookId === input.triggerId)).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
+    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };
   }

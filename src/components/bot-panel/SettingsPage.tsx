@@ -11,6 +11,7 @@ import { callCapabilityHelp } from "@/lib/call-capability";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { requestNotificationPermission } from "@/lib/notify";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { isPlaceId, openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { currentTaskBot, type Bot } from "@/state/store";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
@@ -38,7 +39,7 @@ import { BackupAis } from "./BackupAis";
 import { useBotActions } from "./bot-actions";
 import { BrowserLogins } from "./browser-logins";
 import { useOpenComputer, usePlaceChoices, WherePage } from "./ComputerTab";
-import { ModelRows, useShownThread } from "./DetailsTab";
+import { ModelRows } from "./DetailsTab";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { BotKeeps } from "./Keeps";
 import { PAGES, type SettingPopupId, type SimplePageId } from "./page-registry";
@@ -61,17 +62,19 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, modelVariantSessions: s.modelVariantSessions }), sameFields), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
   const { capabilities, ready } = useDesktopCapabilities();
   const apps = useBotApps(bot);
-  const { servers: allServers } = useMcpServers();
+  const { servers: allServers } = useMcpServers(!isPlaceId(bot.id));
   const approval = useThreadApproval(currentTaskBot(bot));
   const storedCallMode = useCallMode();
   const slackUrl = useSlackManagementUrl(bot.id);
   const choosesVisibility = useChoosesVisibility();
   const ownerOrAdmin = useOwnerOrAdmin();
   const actions = useBotActions(bot);
-  const thread = useShownThread(bot);
   const openComputer = useOpenComputer(bot);
   const places = usePlaceChoices(bot);
-  const showsVault = useShowsBotVault();
+  // A bot of another place open in place: what would be this computer's own (its vault, its MCP servers and browser
+  // sign-ins, how it calls) is left out; the rest is the bot's own, at its place.
+  const placed = isPlaceId(bot.id);
+  const showsVault = useShowsBotVault() && !placed;
   const [jobDraft, setJobDraft] = useState<string | null>(null);
   const { patch, approvalMode, engine } = derived;
   const name = bot.name;
@@ -120,9 +123,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   };
   const alwaysAllow = bot.alwaysAllow ?? [];
 
-  const selection = thread.modelSelection;
+  const selection = bot.modelSelection;
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
-  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, thread.threadId));
+  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, bot.threadId));
 
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),
@@ -191,9 +194,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
         return {
           title: t("botPanel.page.voice"),
           body: <>
-            <PopupSection title={t("call.mode.menu")}>
+            {!placed && <PopupSection title={t("call.mode.menu")}>
               <Segmented attr="data-call-mode" label={t("call.mode.menu")} value={callMode} onChange={setCallMode} options={callOptions} />
-            </PopupSection>
+            </PopupSection>}
             <PopupSection title={t("botSettings.replyStyle.title")}>
               <Segmented attr="data-reply-style" label={t("botSettings.replyStyle.title")} value={replyStyle} onChange={(style) => patch({ replyStyle: style })} options={replyOptions} />
             </PopupSection>
@@ -211,9 +214,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
           title: t(PAGES.apps.title),
           body: <>
             {pageBody("apps")}
-            <PopupSection data-popup-section="browser" title={t("settings.sites.title")}>
+            {!placed && <PopupSection data-popup-section="browser" title={t("settings.sites.title")}>
               <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => { open(null); openComputer("browser"); }} />
-            </PopupSection>
+            </PopupSection>}
           </>,
         };
       case "access":
@@ -264,7 +267,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
                 </a>
               </Card>
             )}
-            <BotApiCard bot={bot} webhooksLink />
+            <BotApiCard bot={bot} webhooksLink={!placed} />
           </>,
         };
       default:
@@ -275,7 +278,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
 
   return (
     <div data-panel-settings className="flex flex-col gap-3">
-      <PackageProvenance bot={bot} />
+      {!placed && <PackageProvenance bot={bot} />}
       <HeavyBotRow bot={bot} />
 
       <SettingsGroup label={t("botPanel.group.how", { name })} anchor="model">
@@ -287,7 +290,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
           onClick={() => open("instructions")}
         />
         <NavRow data-panel-row="model" icon={Sparkles} title={t("model.simple.model")} value={modelLabel(instance, selection.model)} onClick={() => open("model")} />
-        <NavRow data-panel-row="voice" icon={AudioLines} title={t("botPanel.page.voice")} value={callOptions.find((option) => option.value === callMode)?.label} onClick={() => open("voice")} />
+        <NavRow data-panel-row="voice" icon={AudioLines} title={t("botPanel.page.voice")} value={placed ? replyOptions.find((option) => option.value === replyStyle)?.label : callOptions.find((option) => option.value === callMode)?.label} onClick={() => open("voice")} />
       </SettingsGroup>
 
       <SettingsGroup label={t("botPanel.group.uses")} anchor="computer">
@@ -318,6 +321,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       <SettingsGroup label={t("botPanel.group.manage")} anchor="manage">
         <NavRow data-panel-row="connect" icon={Plug} title={t("botPanel.connect.title")} onClick={() => open("connect")} />
         <DefaultBotHideNavRow bot={bot} />
+        {/* What stays on the place's own page (its vault, voices, apps it can reach, a live screen) is a click away. */}
+        {placed && <NavRow data-panel-row="open-there" icon={ExternalLink} title={placedWords(bot.id, "openThere")} drill={false}
+          onClick={() => { dispatch({ type: "toggleSettings", open: false }); openPlacedBotThere(bot.id); }} />}
         {manages && (
           <NavRow data-panel-row="archive" icon={Archive} title={t("sidebar.bot.archive")} disabled={actions.archiveBlocked} tooltip={actions.archiveHint} drill={false} onClick={actions.requestArchive} />
         )}

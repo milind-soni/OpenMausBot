@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api } from "@/state/store";
-import { t } from "@/lib/i18n";
+import { cloudAsleep } from "@/lib/cloud-power";
+import { intlLocale, t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
 import { UsageSummaryCard } from "./CloudUsageMeter";
@@ -31,6 +32,7 @@ interface PlanProvider {
   id: string;
   name: string;
   driver: string;
+  codexCredits?: true;
   plan: string | null;
   ok: boolean;
   error: string | null;
@@ -101,47 +103,147 @@ function providerLabel(provider: Pick<PlanProvider, "name">): string {
 function providerError(provider: Pick<PlanProvider, "error">): string | null {
   const message = provider.error?.trim();
   if (!message) return null;
+  if (message === "claude_access_expired") return t("planUsage.claudeExpired");
   const signIn = /^Sign in again in (.+)$/i.exec(message);
   return signIn ? t("planUsage.signInAgain", { provider: providerLabel({ name: signIn[1]! }) }) : message;
 }
 
+function allowanceLeft(window: PlanWindow): number | null {
+  if (!window.available) return null;
+  const { remainingPercent, usedPercent } = window;
+  if (remainingPercent != null && Number.isFinite(remainingPercent)) return Math.min(100, Math.max(0, remainingPercent));
+  return usedPercent != null && Number.isFinite(usedPercent) ? 100 - Math.min(100, Math.max(0, usedPercent)) : null;
+}
+
+function allowanceTone(left: number) {
+  return left >= 50 ? "text-success" : left >= 20 ? "text-warning" : "text-danger";
+}
+
+function shownFiveHour(weekly: PlanWindow, fiveHour: PlanWindow): PlanWindow {
+  return allowanceLeft(weekly) === 0 && allowanceLeft(fiveHour) !== null
+    ? { ...fiveHour, remainingPercent: 0, usedPercent: 100, resetsAt: null }
+    : fiveHour;
+}
+
+function toPlanWindow(entry: PlanExtra | undefined): PlanWindow {
+  return entry
+    ? { available: true, remainingPercent: entry.remainingPercent, usedPercent: entry.usedPercent, resetsAt: entry.resetsAt }
+    : { available: false, remainingPercent: null, usedPercent: null, resetsAt: null };
+}
+
+function antigravityGroups(provider: PlanProvider) {
+  if (provider.driver !== "antigravity" || !provider.models?.length) return null;
+  const groups = provider.models.map((model) => ({
+    name: model.name,
+    weekly: toPlanWindow(model.windows.find((entry) => entry.label === "Weekly")),
+    fiveHour: toPlanWindow(model.windows.find((entry) => entry.label === "5-hour")),
+  }));
+  return groups.some((group) => group.weekly.available || group.fiveHour.available) ? groups : null;
+}
+
+function AccountWindows({
+  weekly,
+  fiveHour,
+  now,
+  groupName,
+}: {
+  weekly: PlanWindow;
+  fiveHour: PlanWindow;
+  now: number;
+  groupName?: string;
+}) {
+  const shown = { weekly, fiveHour: shownFiveHour(weekly, fiveHour) };
+  const windows = [
+    { key: "weekly", label: t("planUsage.weekly"), radius: 26 },
+    { key: "fiveHour", label: t("planUsage.fiveHour"), radius: 17 },
+  ] as const;
+  return (
+    <div className="flex items-center gap-4">
+      {windows.some(({ key }) => allowanceLeft(shown[key]) !== null) && (
+        <svg viewBox="0 0 60 60" width="60" height="60" className="shrink-0" fill="none" aria-hidden="true">
+          {windows.map(({ key, radius }) => {
+            const left = allowanceLeft(shown[key]);
+            if (left === null) return null;
+            return (
+              <g key={key} data-plan-ring={key} className={allowanceTone(left)} stroke="currentColor" strokeWidth={6}>
+                <circle cx={30} cy={30} r={radius} opacity={0.16} />
+                {left > 0 && <circle cx={30} cy={30} r={radius} pathLength={100} strokeDasharray={`${left} 100`} transform="rotate(-90 30 30)" />}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {windows.map(({ key, label }) => (
+          <WindowRow
+            key={key}
+            label={label}
+            ariaLabel={groupName ? `${groupName} ${label}` : undefined}
+            window={shown[key]}
+            now={now}
+            ring={key}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function WindowRow({
   label,
+  ariaLabel,
   window,
   now,
-  usedHeadline = false,
+  ring,
   detail,
 }: {
   label: string;
+  ariaLabel?: string;
   window: PlanWindow;
   now: number;
-  usedHeadline?: boolean;
+  ring?: "weekly" | "fiveHour";
   detail?: string;
 }) {
   const when = window.available ? formatResetDistance(window.resetsAt, now) : null;
-  const used = window.usedPercent ?? 0;
-  const headline = usedHeadline
-    ? window.usedPercent == null ? null : t("planUsage.used", { used: Math.round(window.usedPercent) })
-    : window.remainingPercent == null ? null : t("planUsage.left", { remaining: Math.round(window.remainingPercent) });
+  const left = allowanceLeft(window);
+  const used = left === null ? null : 100 - left;
+  const rounded = used === null ? undefined : Math.round(used);
+  const headline = rounded === undefined ? null
+    : `${t("planUsage.used", { used: rounded })} · ${t("planUsage.left", { remaining: 100 - rounded })}`;
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
-      <div className="text-[12px] text-ink-secondary">{label}</div>
-      {window.available && headline ? (
+    <div className={cn("grid items-center gap-x-3 gap-y-1",
+      ring ? "grid-cols-[min(6.5rem,42%)_minmax(0,1fr)]" : "grid-cols-[4.5rem_minmax(0,1fr)]")}>
+      <div className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
+        {ring && (
+          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full",
+            left === null ? "invisible" : allowanceTone(left),
+            ring === "weekly" ? "border-2 border-current" : "bg-current")} />
+        )}
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+      </div>
+      {used !== null && headline ? (
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink">
             <span className="tabular-nums">{headline}</span>
             {detail && <span data-plan-spend className="text-[12px] tabular-nums text-ink-secondary">{detail}</span>}
-            {when && <span className="text-[12px] text-ink-secondary">{t("planUsage.resetsIn", { when })}</span>}
+            {when && window.resetsAt && (
+              <span className="text-pretty text-[12px] text-ink-secondary">
+                {t("planUsage.resetsIn", { when })}&nbsp;· <time dateTime={window.resetsAt}>
+                  {new Date(window.resetsAt).toLocaleString(intlLocale(), { dateStyle: "medium", timeStyle: "short" })}
+                </time>
+              </span>
+            )}
           </div>
           <div
-            className="mt-1 h-1.5 overflow-hidden rounded-full bg-inset"
+            className={ring ? "sr-only" : "mt-1 h-1.5 overflow-hidden rounded-full bg-inset"}
+            aria-valuetext={headline}
             role="meter"
-            aria-label={label}
+            aria-label={ariaLabel ?? label}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(Math.min(100, Math.max(0, used)))}
+            aria-valuenow={rounded}
           >
-            <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />
+            {!ring && <div className={cn("h-full rounded-full", usageTone(used))} style={{ width: `${used}%` }} />}
           </div>
         </div>
       ) : (
@@ -151,48 +253,79 @@ function WindowRow({
   );
 }
 
+export const PLAN_USAGE_REFRESH_MS = 5 * 60_000;
+const QUIET_READ_TIMEOUT_MS = 30_000;
+const SERVER_ANSWER_KEPT_MS = 45_000;
+
 function usePlanUsage() {
   const [report, setReport] = useState<PlanUsageReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const refreshedDeadlines = useRef(new Set<string>());
+  const readAt = useRef(0);
+  const latestRead = useRef(0);
+  const askedReads = useRef(0);
 
-  const load = useCallback(async (refresh = false) => {
-    setLoading(true);
-    setError("");
+  const load = useCallback(async (reason: "read" | "background" | "reset" | "manual" = "read") => {
+    const quiet = reason === "background";
+    if (quiet && askedReads.current > 0) return;
+    const read = ++latestRead.current;
+    readAt.current = Date.now();
+    if (!quiet) {
+      askedReads.current += 1;
+      setLoading(true);
+      setError("");
+    }
     try {
-      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage");
+      const query = reason === "manual" ? "?refresh=1&manual=1" : reason === "reset" ? "?refresh=1" : "";
+      const data = await api<PlanUsageReport>(`/api/plan-usage${query}`,
+        quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
+      if (read !== latestRead.current) return;
+      if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
       setReport(data);
+      setError("");
       setNow(Date.now());
     } catch (cause) {
+      if (read !== latestRead.current) return;
+      if (quiet && cloudAsleep()) {
+        readAt.current = 0;
+        return;
+      }
       setError(cause instanceof Error && cause.message ? cause.message : t("planUsage.fetchError"));
     } finally {
-      setLoading(false);
+      if (!quiet && --askedReads.current === 0) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load(false);
+    void load();
   }, [load]);
 
   useEffect(() => {
-    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
-    const timer = window.setInterval(tick, 30_000);
-    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    const tick = (back = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const at = Date.now();
+      setNow(at);
+      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load("background");
+    };
+    const timer = window.setInterval(() => tick(), 30_000);
+    const onBack = () => tick(true);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     return () => {
       window.clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     if (!report) return;
     const due = dueResetDeadlines(report, now, refreshedDeadlines.current);
     if (due.length === 0) return;
     for (const deadline of due) refreshedDeadlines.current.add(deadline);
-    void load(true);
+    void load("reset");
   }, [report, now, load]);
 
   return { report, loading, error, now, load };
@@ -247,7 +380,7 @@ export function PlanUsage() {
   if (settings && (!report || report.providers.length === 0)) {
     return (
       <SettingsGroup label={t("settings.spending.aiLimits")} block="plan-usage"
-        actions={<button type="button" onClick={() => void load(true)} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
+        actions={<button type="button" onClick={() => void load("manual")} disabled={loading} className="settings-quiet flex cursor-pointer items-center gap-1.5">
           {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{t("planUsage.refresh")}
         </button>}
         footnote={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
@@ -261,7 +394,7 @@ export function PlanUsage() {
       <div className="mb-3 flex justify-end">
         <button
           type="button"
-          onClick={() => void load(true)}
+          onClick={() => void load("manual")}
           disabled={loading}
           aria-label={t("planUsage.refresh")}
           title={t("planUsage.refresh")}
@@ -277,61 +410,65 @@ export function PlanUsage() {
       )}
       {report && report.providers.length > 0 && (
         <div className="flex flex-col gap-4">
-          {report.providers.map((provider) => (
-            <div key={provider.id} className="border-t border-hairline/30 pt-3 first:border-t-0 first:pt-0">
-              <div className="mb-2 flex min-w-0 items-baseline gap-2">
-                <span className="truncate text-[14px] font-medium text-ink">{providerLabel(provider)}</span>
-                {provider.plan && <span className="truncate text-[12px] text-ink-secondary">{provider.plan}</span>}
-              </div>
-              {provider.ok ? (
-                <div className="flex flex-col gap-2">
-                  <WindowRow label={t("planUsage.fiveHour")} window={provider.fiveHour} now={now} />
-                  <WindowRow label={t("planUsage.weekly")} window={provider.weekly} now={now} />
-                  {provider.extra.map((extra, index) => (
-                    <WindowRow
-                      key={`${extra.label}-${index}`}
-                      label={windowLabel(extra.label)}
-                      now={now}
-                      usedHeadline={Boolean(extra.spend)}
-                      detail={extra.spend ? formatPlanSpend(extra.spend) : undefined}
-                      window={{
-                        available: true,
-                        remainingPercent: extra.remainingPercent,
-                        usedPercent: extra.usedPercent,
-                        resetsAt: extra.resetsAt,
-                      }}
-                    />
-                  ))}
-                  {(provider.models ?? []).length > 0 && (
-                    <div className="mt-1 flex flex-col gap-2">
-                      <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t("planUsage.byModel")}</div>
-                      {(provider.models ?? []).map((model) => (
-                        <div key={model.name} className="flex flex-col gap-1">
-                          <div className="truncate text-[13px] font-medium text-ink">{model.name}</div>
-                          {model.windows.map((entry, index) => (
-                            <WindowRow
-                              key={`${model.name}-${entry.label}-${index}`}
-                              label={windowLabel(entry.label)}
-                              now={now}
-                              usedHeadline
-                              window={{
-                                available: true,
-                                remainingPercent: entry.remainingPercent,
-                                usedPercent: entry.usedPercent,
-                                resetsAt: entry.resetsAt,
-                              }}
-                            />
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+          {report.providers.map((provider) => {
+            const groups = provider.ok ? antigravityGroups(provider) : null;
+            return (
+              <div key={provider.id} className="border-t border-hairline/30 pt-3 first:border-t-0 first:pt-0">
+                <div className="mb-2 flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-[14px] font-medium text-ink">{providerLabel(provider)}</span>
+                  {provider.plan && <span className="truncate text-[12px] text-ink-secondary">{provider.plan}</span>}
                 </div>
-              ) : (
-                <p className="text-[13px] text-danger">{providerError(provider)}</p>
-              )}
-            </div>
-          ))}
+                {provider.ok ? (
+                  <div className="flex flex-col gap-2">
+                    {groups ? (
+                      <div className="flex flex-col gap-3">
+                        {groups.map((group) => (
+                          <div key={group.name} data-plan-group={group.name} className="flex flex-col gap-2">
+                            <div className="truncate text-[13px] font-medium text-ink">{group.name}</div>
+                            <AccountWindows weekly={group.weekly} fiveHour={group.fiveHour} now={now} groupName={group.name} />
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <AccountWindows weekly={provider.weekly} fiveHour={provider.fiveHour} now={now} />
+                    )}
+                    {provider.driver === "codex" && provider.codexCredits === true && (
+                      <div className="text-[13px] font-medium text-ink">{t("planUsage.creditsAvailable")}</div>
+                    )}
+                    {provider.extra.map((extra, index) => (
+                      <WindowRow
+                        key={`${extra.label}-${index}`}
+                        label={windowLabel(extra.label)}
+                        now={now}
+                        detail={extra.spend ? formatPlanSpend(extra.spend) : undefined}
+                        window={toPlanWindow(extra)}
+                      />
+                    ))}
+                    {!groups && (provider.models ?? []).length > 0 && (
+                      <div className="mt-1 flex flex-col gap-2">
+                        <div className="text-[12px] font-medium text-ink-secondary">{t("planUsage.byModel")}</div>
+                        {(provider.models ?? []).map((model) => (
+                          <div key={model.name} className="flex flex-col gap-1">
+                            <div className="truncate text-[13px] font-medium text-ink">{model.name}</div>
+                            {model.windows.map((entry, index) => (
+                              <WindowRow
+                                key={`${model.name}-${entry.label}-${index}`}
+                                label={windowLabel(entry.label)}
+                                now={now}
+                                window={toPlanWindow(entry)}
+                              />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-danger">{providerError(provider)}</p>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </Card>

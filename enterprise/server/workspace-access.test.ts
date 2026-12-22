@@ -15,6 +15,8 @@ import { HOSTED_CONTRACT_VERSION } from "../../server/hosted-contract.ts";
 
 const env = { OMB_ADMIN_URL: "https://admin.example.test", OMB_ADMIN_WORKSPACE: "acme", OMB_PUBLIC_URL: "https://acme.example.test" };
 const email = "member@example.test";
+const EXTENSION = "chrome-extension://gphcbacmfpoamenenhjhmpfdhikhghak";
+const MBX = "mbx_" + "H".repeat(22);
 const proof = () => randomBytes(32).toString("base64url");
 const digest = (value: string) => createHash("sha256").update(value).digest("base64url");
 let home: string;
@@ -25,7 +27,8 @@ let licensed: boolean;
 let member: { email: string; role: "admin" | "member" } | null;
 let outage: boolean;
 let contractVersion: unknown;
-let codes: Map<string, { workspace: string; challenge: string }>;
+let codes: Map<string, { workspace: string; challenge: string; installation?: string }>;
+let endedFor: "expired" | "device" | "membership" | null;
 let grants: Set<string>;
 let server: ReturnType<typeof createServer>;
 let port: number;
@@ -39,7 +42,7 @@ beforeEach(async () => {
   clock = Date.now(); licensed = true; outage = false;
   contractVersion = HOSTED_CONTRACT_VERSION;
   localScopes = ["admin", "client"]; member = { email, role: "admin" };
-  codes = new Map(); grants = new Set(); streams = new Map();
+  codes = new Map(); grants = new Set(); streams = new Map(); endedFor = null;
   sessions = new SessionRegistry({ file: join(home, "sessions.json"), emailScopes: () => localScopes });
   closed.mockReset().mockImplementation((id: string) => streams.get(id)?.end());
   sessions.onSessionRevoked(closed);
@@ -53,14 +56,17 @@ beforeEach(async () => {
     expect(body.contractVersion).toBe(HOSTED_CONTRACT_VERSION);
     if (String(url).endsWith("/consume")) {
       const code = codes.get(body.code);
-      if (!member || !code || code.workspace !== body.workspace || code.challenge !== digest(body.verifier)) return Response.json({}, { status: 401 });
+      if (!member || !code || code.workspace !== body.workspace || code.challenge !== digest(body.verifier)
+        || (code.installation !== undefined) !== (body.kind === "app") || (body.kind === "app" && code.installation !== body.installation)) return Response.json({}, { status: 401 });
       codes.delete(body.code);
       const grant = proof(); grants.add(grant);
       return Response.json({ ...member, grant, contractVersion });
     }
+    if (endedFor) return Response.json({ reason: endedFor }, { status: 401 });
     return member && grants.has(body.grant) ? Response.json({ ...member, contractVersion }) : Response.json({}, { status: 401 });
   });
-  access = createWorkspaceAccess({ sessions, cookieName: "session", closeSessionStreams: closed, entitled: () => licensed, env, now: () => clock, fetchImpl: remote });
+  access = createWorkspaceAccess({ sessions, cookieName: "session", closeSessionStreams: closed, entitled: () => licensed, env, now: () => clock, fetchImpl: remote,
+    extensionOrigins: () => new Set([EXTENSION]), environment: () => ({ environmentId: "env-acme" }) });
   server = createServer(async (req, res) => {
     const url = new URL(req.url!, env.OMB_PUBLIC_URL);
     if (await access.handlePublic(req, res, url)) return;
@@ -227,7 +233,7 @@ describe("hosted workspace handoff and continuous access", () => {
     expect(sessions.isLive(paired.session.id)).toBe(true);
     expect(await access.authorize({} as IncomingMessage, { kind: "loopback", scopes: ["admin", "client"] })).toBeNull();
   });
-  it.each(["removed", "demoted", "email changed"])("revokes an issued session when membership is %s", async (change) => {
+  it.each([["removed", "session_revoked"], ["demoted", "session_role_changed"], ["email changed", "session_revoked"]])("revokes an issued session when membership is %s", async (change, code) => {
     const { cookie, session } = await login();
     const ticket = sessions.issueStreamTicket(session.id);
     if (change === "removed") member = null;
@@ -236,7 +242,7 @@ describe("hosted workspace handoff and continuous access", () => {
     expect((await call("/api/auth/session", cookie)).status).toBe(401);
     expect(sessions.isLive(session.id)).toBe(false);
     expect(sessions.redeemStreamTicket(ticket.ticket)).toBeNull();
-    expect(closed).toHaveBeenCalledWith(session.id);
+    expect(closed).toHaveBeenCalledWith(session.id, code);
   });
   it("checks local membership too and never promotes an existing client session", async () => {
     member!.role = "member"; localScopes = ["client"];
@@ -321,3 +327,80 @@ describe("hosted workspace handoff and continuous access", () => {
     expect(await access.authorize({} as IncomingMessage, { kind: "loopback", scopes: ["admin", "client"] })).toBeNull();
   });
 });
+
+function post(path: string, body: unknown, headers: Record<string, string> = {}, host = "acme.example.test") {
+  return new Promise<{ status: number; cookies: string[]; body: any }>((resolve, reject) => {
+    const req = request({ hostname: "127.0.0.1", port, path, method: "POST", headers: {
+      host, "x-forwarded-for": "203.0.113.8", "content-type": "application/json", origin: EXTENSION, ...headers,
+    } }, (res) => {
+      let raw = ""; res.on("data", (chunk) => raw += chunk);
+      res.on("end", () => { let parsed: unknown = raw; try { parsed = JSON.parse(raw); } catch { /* text */ } resolve({ status: res.statusCode!, cookies: res.headers["set-cookie"] ?? [], body: parsed }); });
+    });
+    req.on("error", reject); req.end(JSON.stringify(body));
+  });
+}
+
+describe("MausBot's hosted app grant", () => {
+  const appCode = (installation = MBX) => {
+    const verifier = proof(), code = proof();
+    codes.set(code, { workspace: "acme", challenge: digest(verifier), installation });
+    return { code, verifier, installation, label: "MausBot (Chrome)" };
+  };
+  const redeem = async () => {
+    const answer = await post("/api/auth/hosted/app", appCode());
+    expect(answer.status).toBe(200);
+    return answer.body as { token: string; session: { id: string } };
+  };
+  const bearer = (token: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request({ hostname: "127.0.0.1", port, path: "/api/auth/session", headers: { host: "acme.example.test", "x-forwarded-for": "203.0.113.8", authorization: `Bearer ${token}` } }, (res) => {
+      let body = ""; res.on("data", (chunk) => body += chunk); res.on("end", () => resolve({ status: res.statusCode!, body }));
+    });
+    req.on("error", reject); req.end();
+  });
+
+  it("redeems a code for a bearer session with the member's role and installation, and no cookie", async () => {
+    const answer = await post("/api/auth/hosted/app", appCode());
+    expect(answer.status).toBe(200);
+    expect(answer.cookies).toEqual([]);
+    expect(answer.body).toMatchObject({ token: expect.stringMatching(/^omb_sess_/), role: "admin", environment: { environmentId: "env-acme" }, session: { label: "MausBot (Chrome)", installation: MBX } });
+    expect(sessions.authenticate(answer.body.token)).toMatchObject({ membershipAuthority: "portal", userId: expect.stringMatching(/^portal:/) });
+    expect((await bearer(answer.body.token)).status).toBe(200);
+  });
+
+  it("refuses the wrong host, a web page, a bad body, a spent or misbound code, and too many starts", async () => {
+    expect(await post("/api/auth/hosted/app", appCode(), {}, "evil.example.test")).toMatchObject({ status: 403, body: { code: "workspace_wrong_host" } });
+    expect(await post("/api/auth/hosted/app", appCode(), { origin: "https://acme.example.test" })).toMatchObject({ status: 403, body: { code: "workspace_not_extension" } });
+    expect(await post("/api/auth/hosted/app", { code: "x" })).toMatchObject({ status: 400, body: { code: "workspace_bad_request" } });
+    const once = appCode();
+    expect((await post("/api/auth/hosted/app", once)).status).toBe(200);
+    expect(await post("/api/auth/hosted/app", once)).toMatchObject({ status: 401, body: { code: "workspace_code_invalid" } });
+    expect(await post("/api/auth/hosted/app", { ...appCode(), installation: "mbx_" + "Z".repeat(22) })).toMatchObject({ status: 401, body: { code: "workspace_code_invalid" } });
+    outage = true;
+    expect(await post("/api/auth/hosted/app", appCode())).toMatchObject({ status: 503, body: { code: "workspace_unavailable" } });
+    outage = false;
+    let last = 0;
+    for (let i = 0; i < 25 && last !== 429; i++) last = (await post("/api/auth/hosted/app", { code: "x" }, { "x-forwarded-for": "198.51.100.5" })).status;
+    expect(last).toBe(429);
+  });
+
+  it("ends the session with the tombstone the portal's reason names, and keeps it through an outage", async () => {
+    const kept = await redeem();
+    outage = true;
+    expect((await bearer(kept.token)).status).toBe(503);
+    expect(sessions.isLive(kept.session.id)).toBe(true);
+    outage = false;
+    for (const [reason, code] of [["device", "installation_removed"], ["expired", "session_expired"], ["membership", "session_revoked"]] as const) {
+      endedFor = null;
+      const { token } = await redeem();
+      endedFor = reason;
+      expect((await bearer(token)).status).toBe(401);
+      expect(sessions.sessionEnd(token), reason).toBe(code);
+    }
+    endedFor = null;
+    const demoted = await redeem();
+    member!.role = "member";
+    expect((await bearer(demoted.token)).status).toBe(401);
+    expect(sessions.sessionEnd(demoted.token)).toBe("session_role_changed");
+  });
+});
+

@@ -30,8 +30,9 @@ The folder is the bot's private workspace: the directory its file tools work in
 when it has no project folder set. It is created the first time the bot runs a
 turn. **Open in Obsidian** and **Show in Finder** (Explorer, or your file
 manager) in the Memory panel open this folder; because it is on the server's
-disk, those buttons only work from the computer running OpenMausBot — a
-paired phone or a remote browser is shown the path instead.
+disk, the server shows those buttons only to a page on its own computer
+(`canOpenHere` in the overview). A paired phone, a remote browser or a desktop
+app connected to a server elsewhere is shown the path instead.
 
 Files are written with owner-only permissions (`0600`), atomically (a crash
 mid-write leaves the old file intact, never a torn one), and anything that
@@ -401,8 +402,12 @@ editing.* **Reload** shows the bot's version and keeps your draft under the
 editor so nothing you typed is lost; **Overwrite with mine** saves yours over it.
 Either way the change is in the journal and can be undone.
 
-Daily logs are read-only in the panel (they are the bot's own record) but can
-be deleted. `MEMORY.md` can be emptied but never deleted — the bot expects it
+Daily logs can be edited and deleted too. A bot adds to its log after every
+turn, so lines that arrived while you were editing are kept and saved with your
+edit. If anything else in the log changed, nothing is saved and there is no
+overwrite. A log that grew past the 256 KB cap can be saved once your edit makes
+it smaller; a request is still limited to about 1 MB, and Undo cannot put a log
+back over the cap. `MEMORY.md` can be emptied but never deleted — the bot expects it
 to exist. Topic names are one file name under `memory/`: letters, numbers,
 spaces, dots and dashes, ending in `.md`. Nothing nested, nothing starting
 with a dot.
@@ -451,9 +456,13 @@ record the bot could edit would not be a record.
 
 Each row says who (bot, person, or import), how (in Settings, during a task,
 from which chat, changed outside the app, undo), which file, when, the
-before/after hashes, a short diff, and the full earlier text so **Undo** can put
-the file back without anything else. Undo is itself a journaled change, so it
-can be undone in turn. Two kinds of row cannot be undone and say so: one
+before/after hashes, a short diff, and the full earlier text. **Undo** takes back
+that one change and keeps everything written later. It writes nothing and says
+why when a later change touched the same lines or changed the heading a
+removed line sat under, when a line it would restore has
+already been added again, when a deleted file or an edit made elsewhere gets in
+the way, or when the change is no longer in the file. Undo is itself a journaled
+change, so it can be undone in turn. Two kinds of row cannot be undone and say so: one
 whose earlier text contained a credential (the stored copy is redacted, and
 restoring it would write the redaction marker into the bot's memory), and one
 whose earlier text was too large to keep.
@@ -501,12 +510,12 @@ free form, or one you rewrite by hand, works the same.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path. |
+| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path, and `canOpenHere`: whether this request may open the folder on the server's computer. |
 | `GET` | `/api/bots/:id/memory/file?path=` | One file's text and hash (`MEMORY.md`, `memory/<topic>.md`, `memory/log/<day>.md`). |
 | `PUT` | `/api/bots/:id/memory/file` | `{ path, text, expectedHash? }` — `409` with the current text when the hash no longer matches. |
 | `DELETE` | `/api/bots/:id/memory/file?path=` | Removes a topic or log; refuses `MEMORY.md`. |
 | `GET` | `/api/bots/:id/memory/journal?limit=` | Recent changes, newest first. |
-| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Puts the file back to that row's earlier text. |
+| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Takes back that row's change and keeps later ones; `409` when the two cannot be separated. |
 | `POST` | `/api/bots/:id/memory/open` | `{ target: "obsidian" \| "folder" }` — opens the folder on this computer; loopback only. |
 | `GET`, `PUT`, `DELETE` | `/api/bots/:id/memory/thread/:threadId` | One conversation's notes, with `scoped`: whether its saves go there. `PUT` takes `{ text, expectedHash? }`; `409` as above. Not journaled. |
 | `GET` | `/api/bots/:id/memory/upkeep` | Whether upkeep is on, whether the engine can run the model steps, and the last tidy-up and capture. |

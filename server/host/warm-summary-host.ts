@@ -115,6 +115,7 @@ export function keptAfterSummary(messages: readonly Message[], session: string, 
     session,
     ...(before?.config !== undefined ? { config: before.config } : {}),
     ...(before?.effort !== undefined ? { effort: before.effort } : {}),
+    ...(before?.model !== undefined ? { model: before.model } : {}),
     ...(through !== undefined ? { through } : {}),
     ids: [],
   };

@@ -182,7 +182,8 @@ export function toolLabel(tool: Pick<TraceTool, "name" | "icon">): string {
   const step = toolStepLabel({ name: tool.name, summary: undefined });
   const agents = /^mcp__agents__([a-z0-9_]+)$/.exec(tool.name)?.[1];
   if (!agents || step !== sentence(agents.replace(/_+/g, " "))) return step;
-  const key = `activity.tool.team.${agents.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
+  // The swarm tool's label kept the key of its earlier name, burst.
+  const key = `activity.tool.team.${(agents === "swarm" ? "burst" : agents).replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
   return Object.hasOwn(en, key) ? t(key as LocaleKey) : step;
 }
 

@@ -97,3 +97,19 @@ export function mcpAppApprovalForm(params: unknown): McpApprovalForm | null {
   const tool = boundedLabel(appName) ?? boundedLabel(request.serverName) ?? "app_access";
   return { tool, ...summary, allowResult: { action: "accept", content } };
 }
+
+/** RequestPermissionProfile uses null for permission families that were not
+ * requested; GrantedPermissionProfile requires those keys to be absent. */
+export function grantedPermissions(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(([, value]) => value !== null && value !== undefined),
+  );
+}
+
+export function additionalPermissionSummary(permissions: unknown, reason: unknown): string {
+  const requested = grantedPermissions(permissions);
+  const exact = JSON.stringify(requested);
+  const prefix = typeof reason === "string" && reason.trim() ? `${reason.trim()} — ` : "";
+  return `${prefix}Requested permissions: ${exact}`;
+}

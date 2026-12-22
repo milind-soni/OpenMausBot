@@ -628,8 +628,27 @@ The grant (`automaticGrant`) is the same for every Cloud of the person's own:
   allow both in System Settings → Privacy & Security. Windows needs nothing;
   Linux lends them once its local control is on. Apps and screen follow
   computer control as it starts and stops.
-- **Never the terminal**: no command runs on this computer for a Cloud, and a
-  bot that asks is told not to run it another way.
+- **Never the terminal, unless the person turned it on**: while computer
+  sharing is off, no command starts on this computer on a Cloud's behalf, and a
+  bot that asks is told not to run it another way. A grant that lends the
+  terminal (`terminal: true`) is a standing decision by the person, and only
+  then does the `run_command` operation run. The command comes from the Cloud's
+  bot, so the desktop runs it through a shell on purpose
+  (`electron/shared-computer-access.mjs`), gated by the `terminal` grant alone
+  rather than by the grant fields that name shared folders. A lent MCP server
+  whose configured launch is a `.cmd` or `.bat` shim reaches a shell too:
+  Windows starts it through `cmd.exe` (`electron/lent-mcp.mjs`).
+
+  Screen control is its own grant, and it can still act on a terminal that is
+  already open. `computer_tools` and `computer_call` need `computer`, and a
+  call's tool name and arguments are checked against a fixed lent-screen
+  allowlist before the driver sees them (`electron/lent-screen-tools.mjs`).
+  That allowlist admits typing and key presses into whatever window has focus,
+  so a bot holding `computer` and not `terminal` can type a command into a
+  terminal the person left open and press Return — which runs it, without
+  `run_command` and without the `terminal` grant — and a capture can show one.
+  What `terminal` alone gates is the bot starting a shell of its own through
+  `run_command`; typing into one the person already started does not need it.
 
 Nothing asks for a confirmation: each bot's own approval level (Ask for approval
 or Full access) governs what it does with this computer, as with any tool. The move
@@ -859,9 +878,21 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   the Cloud advertises `lendingDetails`), how many folders it lends and whether
   apps and screen or a terminal, when it was last online (written at most once
   a minute) and last used (a page opened through its internet connection
-  counts, at most once a minute), and whether it stopped lending (paused there,
-  or signed out of MausBot Cloud). Never a
+  counts, at most once a minute), whether it stopped lending (paused there,
+  signed out of MausBot Cloud, or the paired session that lent it ended: Remove
+  in Devices or removing the server in the desktop app; another live session of
+  the person still serving it keeps it lent), and that session's id. Never a
   folder name or path, a secret or anything a job carried; kept 90 days.
+  Devices offers **Remove** for a lent computer that is away
+  (`POST /api/shared-computers/:id/forget`). The paired session it lent with
+  ends first, then its record is forgotten; a failure at either step answers
+  500 and keeps the record, so Remove can be tried again. A desktop that was
+  only asleep then pairs before it lends here. Three cases end no session: a
+  record saved before sessions were recorded, a computer lent with the very
+  session asking for the removal, and one whose session has since lent another
+  computer (ending it would cut that one off); their desktop can lend here
+  again without pairing. One online still lends; turning lending off on it stops
+  that.
 - **What bots are told.** `list_shared_computers` lists online computers with
   their `device` ("PC", "Mac" or "computer"). When none is online it adds
   `offline` and a `say` sentence naming the computer, its kind and when it was
@@ -1228,9 +1259,11 @@ provider outage. So on a Cloud home (`server/engine-memory.ts`):
   routine comes first. A paused bot's turn answers `409` `{"code":"bot_paused"}`, a hand-off to it
   is refused, and its daily memory upkeep waits. Every bot wakes as soon as the Admin tells the
   home its new plan, with no restart. An older server refuses a sixth bot with `409`
-  `{"code":"bot_limit"}`; the app still shows its upgrade popup for that. Every plan holds at most
+  `{"code":"bot_limit"}`; the app still shows its upgrade popup for that. Every Cloud plan holds at most
   100 bots (`MAX_WORKSPACE_BOTS`), counted on `POST /api/bots`, a package import and a Chief's
-  setup.
+  setup. A Cloud home or Cloud team machine ignores `OMB_MAX_WORKSPACE_BOTS` (logging one line
+  that it did); only a self-hosted server can raise its limit (`docs/self-hosting.md`, "How many
+  bots").
 - **A routine gets priority for its bot.** The limit never fails a routine, webhook, app-event or
   Run now run (`server/host/starter-routine-wake.ts`). When a routine (or a trigger that runs the
   bot; a webhook that only posts doesn't count) is made or switched on, or runs, for a bot only the
@@ -2146,8 +2179,10 @@ the last resume (noticed as a jump of the clock, by the tick or by a request).
 its kind as a fixed code by path alone (`events` the page's stream, `version`
 the desktop's version check, `sync`, `lending`, `phone`, `presence`, `session`,
 `pair`, `admin`, `health`, `webhook`, `sign-in`, `api`, `page`) and whether it
-was a background one; `null` otherwise. The Admin counts it for a wake by
-Fly's proxy, to tell which app reaches a sleeping home.
+was a background one; `null` otherwise. A health check that reached the edge
+by address rather than by the home's name (Fly's own machine check, which the
+edge marks for the server and no client can) is never taken for it. The Admin
+counts it for a wake by Fly's proxy, to tell which app reaches a sleeping home.
 
 **`POST /api/cloud/machines/woke`** on the Admin (additive, sent by the home,
 signed with its machine secret over `{"v":1,"wokeAt":<ms>}`, as
@@ -2227,6 +2262,9 @@ is on now (either or both). `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
 without one of them, or with a malformed one. The tier is kept across restarts
 (`server/host/cloud-plan-tier.ts`) and counts at once; a home that was never told
 is not Starter. Bot API uses it. The Admin does not send any of this yet.
+The same message may carry `limits`, alone or with the others: the limit on
+turns at once for this Cloud. Its shape, its answer and what an older home does
+with it are in [cloud-turn-cap.md](cloud-turn-cap.md).
 
 ## What the desktop reads from the Admin
 
@@ -2451,7 +2489,8 @@ launch: What's new comes first, and the card waits for a later one.
    website's Get Team with this slide's tag (the staging Admin's site for an app
    on staging), and for someone with a plan of their own, whom that page would
    only tell to write in, the Add a Cloud dialog with `source:
-   app_whats_new_team`, which lists the Team plan. A browser that won't open
+   app_whats_new_team`, which opens at the Team plan while the offer sells it. The account menu's **Create a
+   team** starts the same with its own tag, `app_team_menu`. A browser that won't open
    keeps the popup up and says so. Every
    button, Not now, its X, Escape (while focus is inside) and a click outside
    end it for good; until then it comes back on a later launch. It takes focus
@@ -2476,14 +2515,20 @@ launch: What's new comes first, and the card waits for a later one.
 4. **This computer's My Cloud card** (`CloudNotice`): a ready My Cloud for
    someone with a plan, or **Sign in again** where the sign-in ended (Not now
    kept per card).
-5. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
+5. **AdPlug, a partner** (`AdplugOfferCard`, id `adplug-offer-2026-12`): once
+   per person, after What's new and every notice to act on, ahead of ModelGo's
+   card, never in a launch another notice took. **Visit AdPlug** opens its
+   tracked page, **Set up in Apps** (where this person may save) opens Apps,
+   where AdPlug leads Suggested; either, Not now, its X or Escape end it for
+   good. Not on a branded build or with promotional messages off.
+6. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
    once per person, after What's new and every notice to act on, never in a
    launch another notice took. **Get a ModelGo key** opens its site, **Add
    key** (where this person may save one) opens Settings at its key; either,
    Not now, its X or Escape end it for good. Not for someone with ModelGo set
    up, a Team Cloud's members, a branded build, an organization that refuses
    ModelGo or with promotional messages off. What's new never counts it seen.
-6. **Star us on GitHub**, asked once.
+7. **Star us on GitHub**, asked once.
 
 None of them shows over setup (the welcome flow, the tour, and on My Cloud its
 engine sign-in and its setup checklist until that is done or hidden), a dialog,
@@ -2613,6 +2658,95 @@ only.
   nothing for two weeks. A new offer comes at most once a week. Both channels act only on the session's own Cloud, only from
   a click.
 
+### Upgrade prompts: the card in a chat, and the popup that comes back
+
+Two prompts say the same thing as the room card and the one-time MausBot Cloud popup, at the moment it matters and
+more than once. Both are display only: every button opens a flow that already exists (the Add a Cloud dialog, or the
+upgrade's preview and the person's confirmation). Their numbers are the Admin's: the next plan and its price from the
+session's `usage.upgrades`, and what each plan includes from the public catalog (`GET /api/public/config`, which main
+hands a page as `ogb.cloudPlan.plans()`: tier, price and allowances only; `electron/cloud-plan-ipc.mjs` `planSizes`),
+falling back to the memory and disk a room offer names. An allowance with no number, or one the next plan doesn't raise,
+is never worded.
+
+**The card in a chat** (`src/components/UpgradeCard.tsx`, `src/lib/upgrade-card.ts`; rules in `UPGRADE_CARD_RULES`) sits
+over the message box, never as a dialog, when the chat's latest turn met a limit:
+
+| Kind | What the app reads | Funnel source |
+| --- | --- | --- |
+| `wait` | the person's own message still waiting for memory after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` (`shared/room-wait.ts`; a plan's turns at once, `server.planTurns.wait`, has its own line and the bot limit popup), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
+| `memory` | a failed row coded `chat.notice.memoryReclaimed*` | `upgrade_card_memory` |
+| `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
+| `hours` | a failed row whose place is `cc-no-hours`, never during a free trial (its hours come with the first payment, on any plan) | `upgrade_card_hours` |
+| `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
+
+It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
+words), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the desktop app, with its plan read
+from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats, a
+browser or a phone; never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
+still ahead; an old end date on a paying account's record is no trial); never on a desktop an organization runs (main
+hands it no catalog: `plans()` answers null once the organization's saved connection has been restored, and also when
+that connection can't be read or needs signing in again) or from an
+app older than the catalog (whose main lets none of these upgrades through); never on the top plan or where the app
+can't move plans (no upgrade button without a plan to name); never over a live call, the welcome or the tour; never
+while the sidebar's room card says the same thing. Nothing shows until the catalog has been read.
+
+At most once in 24 hours per kind on that Cloud, and ✕ hides that kind for seven days, both in elapsed time. The disk
+card's cause is a standing state, so it shows once per billing period, ✕ hides it for that period, it never shows while
+the sidebar has storage on screen (its usage card with the storage meter, or its room card about the disk; folded into
+the icon rail or at a phone's width it shows nothing) or after the person hid the usage card for the period, and two
+chats on screen show it once. A mark dated after now (a clock that was ahead) is read as made now and saved so. The marks are
+kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<epoch ms>` and `upc-<kind>-x<epoch ms>`, one
+of each per kind, replaced, any older than 35 days dropped with the next save, so ten entries at most), so they follow
+the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses
+still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
+only the Admin), so they have no card.
+
+**Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
+counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
+(`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,
+no Cloud plan). It says how many scheduled runs were missed in the last 7 days because this computer was asleep or the app
+was not running: the runs' missed rows closed in that window for that reason, each counting only its occurrences inside
+the window (pro-rated, rounded down, when its downtime began before it), only when the computer was down at least an hour, and leaving out automations kept on this computer or the Local VM (or
+whose bot works on one). **Add a Cloud** opens the Add a Cloud dialog with source `app_missed_runs`; **Not now** hides it for
+good (`missed-runs-cloud` in the workspace record). Nothing shows at zero, and someone who already has a Cloud sees nothing.
+
+**The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
+`CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
+
+- **No plan**, on this computer's page: the same popup, with **Don't show again**. First no sooner than the third day
+  of use (from the welcome's end or the oldest conversation), then at most once in 14 full days (elapsed time). Someone
+  who saw the one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
+  opens the Add a Cloud dialog with source `cloud_popup`.
+- **A paid plan below the top one**, on the person's own Cloud's page: what the next plan raises (memory and CPUs,
+  cloud desktops at once, cloud desktop hours, storage), its price, **Upgrade to <plan>** (the usual preview and
+  confirmation, source `upgrade_popup`), **Not now** and **Don't show again**. First after a limit was met (a chat's
+  card shown at least a day ago, never one only hidden; the session's `room`; or cloud desktop hours or storage at 80%
+  where the next plan raises them) or seven days after the Cloud's first turn, then at most once in 14 full days. Never
+  on the day of a chat's card (one shown or hidden within 24 hours, or on screen now). Never in a free trial, on a
+  team's Cloud, a branded build, a desktop an organization runs, an app older than the catalog, or the top plan.
+
+It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
+Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
+again; one notice a launch). When it showed and **Don't show again** are kept in the page's workspace record
+(`cloud-popup-s<epoch ms>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
+brings it back at every launch. For someone with no plan that record is this computer's: there is no account to follow.
+
+**Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
+cards) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
+server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
+until it has that answer. A page asks at launch and hourly, and an ask that finds the server's copy past its hour
+waits up to three seconds for a new one, so a prompt switched off on main stops at each page's next ask: at once on a
+page just opened, within the hour on one left open. It fails open: a server that can't fetch the file keeps the copy it
+has, and the copy a release ships with has both prompts on. `scripts/check-announcements.mjs` refuses a name no install
+knows and an `updatedAt` in the future. The desktop app's own server has no environment to set: there the file and the
+setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+`OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
+`cloud-popup` off the one-time popup stays as it was.
+
+**A declined card.** An upgrade the payment provider declines says "Your payment didn't go through, so your plan hasn't
+changed", and now carries **Open the Plan page** under those words wherever an upgrade is offered (the usage meter, the
+room card, these prompts), which opens the Cloud page's billing as Manage does.
+
 ## Add a Cloud
 
 The one way to buy MausBot Cloud in the app, the same for every way in:
@@ -2716,7 +2850,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs`, `app_team_menu` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.
@@ -2727,6 +2861,44 @@ today. Analytics (the app's existing, optional PostHog) register `app_version`
 and `surface` (`local` or `server`) on every event, and count the card, its
 actions, the tip, the dialog's views and checkouts opened, with no content.
 [docs/analytics.md](analytics.md) lists every event and property.
+
+### Measuring free-to-Cloud conversion by entry point
+
+Use ordered PostHog funnels with unique users. Break down by the first step's
+`source` and hold `source` constant across steps. Start with a 24-hour window
+and restrict the cohort to app versions that send `cloud_funnel`. Each step
+below uses that event with the indicated `step` filter unless specified.
+
+| Question | Ordered steps | Filters |
+| --- | --- | --- |
+| Did people follow the offer? | `cloud_entry_shown` event → `entered` | Start with in-page offers. Exclude `app_menu` and `app_team_menu`, which start at entry. |
+| Where did desktop buyers stop? | `entered` → `screen` with `stage=offer` → `plan_selected` → `checkout_requested` → `activated` → `ready` | `via=desktop`, `intent=buy`. Split the offer step by `signed_in`. |
+| Did email verification work? | `screen` with `stage=email` → `code_requested` → `code_sent` → `screen` with `stage=code` → `code_submitted` → `signed_in` | `intent=buy`. Inspect `browser_requested` separately for people who switch to browser verification. |
+| Did checkout finish? | `checkout_requested` → `checkout_opened` → `activated` | Split by `plan` and `trial`. Browser sign-in may continue on the website without reporting a checkout page to the desktop. |
+| Did the Cloud open? | `ready` → `open_requested` → `opened` | Check `open_failed` and users who left setup before the Cloud was ready. |
+| Did a web-only route hand off? | `entered` → `web_handoff` | Separate `via=web` and `via=cloud_page`. Account links can lead to sign-in or management. |
+
+Inspect `screen` by `stage` and `reason`, plus `blocked`, `change_plan` and
+`retry` at the steepest drop. A close can follow a successful open, and a
+checkout can activate after dismissal. Use missing later steps to measure
+drop-off. Repeated attempts by one person from the same source can overlap
+within the chosen window.
+
+Only the running desktop page can attribute a matching active entitlement
+and ready machine to an observed checkout. Restarts, a purchase completed
+on another device, and opt-outs can leave gaps. Use the Cloud Admin's
+checkout source and settled payments for revenue and trial-to-paid reporting.
+The legacy `cloud_checkout_opened` event also counts browser sign-in launches
+and account links. Keep it separate from the new funnel.
+
+Someone who already has a Cloud buys the next one in another flow. From a
+dialog entry (`app_whats_new_team` or `app_team_menu` for a plan holder)
+`cloud_funnel` records `entered`, `screen` with `stage=has-cloud` and
+`closed`; the rail's ＋ → Buy a Cloud (`app_menu`) records no `cloud_funnel`
+step. Their plan, checkout and ready steps are `cloud_add_another`, which
+carries the same `source`. Links that open the Team checkout on the Cloud
+website directly (What's new's Start a Team, the account menu's Create a
+team) carry `src` in the address only.
 
 ## This computer's bots move to your Cloud
 

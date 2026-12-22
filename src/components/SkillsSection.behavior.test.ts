@@ -230,7 +230,7 @@ describe("Skills library review and assignment controls", () => {
     fixture.values = [[blocked], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
     const notice = blockedNotice(render(true));
     expect(notice.props.children).toContain("order-audit");
-    expect(notice.props.children).toContain("Restore the file");
+    expect(notice.props.children).toContain("Restore all changed files");
   });
   it("puts one of the bot's own skills on all bots, and marks one already there with this bot's own switch", async () => {
     const own = { name: "invoice-check", description: "Checks invoices", enabled: true, source: "learned:conversation", warnings: [], canUseOnAllBots: true };

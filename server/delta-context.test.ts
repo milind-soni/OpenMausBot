@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RuntimeEvent } from "./contracts.ts";
+import { selectReplay, type ReplayEntry } from "./context-rebuild.ts";
 import {
   Handoffs,
   UNSEEN_MAX_BYTES,
@@ -100,6 +101,71 @@ describe("sessionStart", () => {
     const order = ids(4);
     expect(sessionStart(order, [], ["m3"])).toEqual({ omitted: "m2", sent: ["m3"] });
     expect(sessionStart(order, ["m0", "m1"], [])).toEqual({ sent: ["m0", "m1"] });
+  });
+
+  it.each([
+    {
+      label: "full fold",
+      buildHistory: (post: ReplayEntry[]): ReplayEntry[] => [{ id: "f0", role: "user", text: "older" }, { id: "c0", role: "assistant", text: "Compaction summary" }, ...post],
+      firstKeptId: "",
+    },
+    {
+      label: "partial fold",
+      buildHistory: (post: ReplayEntry[]): ReplayEntry[] => [{ id: "f0", role: "user", text: "older" }, post[0]!, { id: "c0", role: "assistant", text: "Compaction summary" }, ...post.slice(1)],
+      firstKeptId: "m1",
+    },
+  ])("marks the dropped middle gap before a post-compaction tail ($label) as omitted", ({ buildHistory, firstKeptId }) => {
+    const post: ReplayEntry[] = [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `m${i + 1}`,
+        role: (i % 2 ? "assistant" : "user") as "user" | "assistant",
+        text: `message ${i + 1} ${"padding ".repeat(25)}`,
+      })),
+      { id: "m13", role: "user", text: "current turn" },
+    ];
+    const history = buildHistory(post);
+    const compacted = selectReplay(history, {
+      budgetBytes: 1_024,
+      maxMessages: 40,
+      excludedIds: new Set(["m13"]),
+      compaction: { id: "c0", firstKeptId, foldedThroughId: "f0", summary: "summary", by: "harness", tokensBefore: 100 },
+    });
+    expect(compacted.compacted).toBeGreaterThan(0);
+    expect(compacted.dropped).toBeGreaterThan(0);
+    expect(compacted.representedIds[0]).toBe("f0");
+    expect(compacted.representedIds).toContain("c0");
+
+    const order = history.map((entry) => entry.id);
+    const omittedMarkerIndex = compacted.transcript.findIndex((entry) => entry.id === "");
+    expect(omittedMarkerIndex).toBeGreaterThanOrEqual(0);
+    const tailFirst = compacted.transcript[omittedMarkerIndex + 1]!.id;
+    const expectedOmitted = order[order.indexOf(tailFirst) - 1]!;
+    const start = sessionStart(order, compacted.representedIds, ["m13"]);
+    expect(start.omitted).toBe(expectedOmitted);
+
+    const state = recordHanded({ session: "new", omitted: start.omitted, ids: [] }, order, start.sent);
+    expect(state).toEqual({ session: "new", omitted: expectedOmitted, through: "m13", ids: [] });
+    expect(unseenIds(order, state)).toEqual([]);
+    expect(unseenIds([...order, "m14"], state)).toEqual(["m14"]);
+  });
+
+  it("keeps post-window messages unseen while omitting an earlier middle gap", () => {
+    const order = ["c0", "m1", "m2", "m3", "m4", "m5", "m6"];
+    // window = compaction record c0 + kept tail [m3, m4]; m5 arrived after the window before carried m6.
+    const start = sessionStart(order, ["c0", "m3", "m4"], ["m6"]);
+    expect(start).toEqual({ omitted: "m2", sent: ["c0", "m3", "m4", "m6"] });
+    const state = recordHanded({ session: "new", omitted: start.omitted, ids: [] }, order, start.sent);
+    expect(unseenIds(order, state)).toEqual(["m5"]);
+  });
+
+  it("leaves omitted undefined when compaction retains every post-compaction message", () => {
+    const order = ["f0", "c0", "m1", "m2", "m3"];
+    expect(sessionStart(order, ["f0", "c0", "m1", "m2"], ["m3"])).toEqual({ sent: ["f0", "c0", "m1", "m2", "m3"] });
+  });
+
+  it("handles a compaction record placed after the kept tail with an earlier dropped gap", () => {
+    const order = ["m0", "m1", "m2", "m3", "m4", "c5", "m6"];
+    expect(sessionStart(order, ["m0", "m1", "m4", "c5"], ["m6"])).toEqual({ omitted: "m3", sent: ["m0", "m1", "m4", "c5", "m6"] });
   });
 });
 
@@ -201,10 +267,12 @@ describe("Handoffs", () => {
   const setup = (order: string[], record?: HandedState) => {
     const records = new Map<string, HandedState>(record ? [["claude", record]] : []);
     const replies = new Map<string, string[]>();
+    const invalidated: Array<{ botId: string; threadId: string; instanceId: string; session: string }> = [];
     const handoffs = new Handoffs({
       order: () => order,
       read: (_bot, _thread, instance) => records.get(instance),
       write: (_bot, _thread, instance, state) => { records.set(instance, state); },
+      invalidate: (botId, threadId, instanceId, session) => { invalidated.push({ botId, threadId, instanceId, session }); },
       replies: (_thread, turnId) => replies.get(turnId) ?? [],
     });
     let n = 0;
@@ -219,7 +287,7 @@ describe("Handoffs", () => {
       handoffs.dispatching("t", "claim");
       handoffs.bindTurn("t", "claim", "turn");
     };
-    return { records, replies, handoffs, event, start };
+    return { records, replies, invalidated, handoffs, event, start };
   };
   const output = { type: "content.delta", streamKind: "assistant_text", delta: "hi" };
 
@@ -398,6 +466,43 @@ describe("Handoffs", () => {
     f.event(output);
     f.event({ type: "turn.completed", ok: true });
     expect(f.records.get("claude")).toEqual({ session: "s", config: "c", effort: "high", through: "m2", ids: [] });
+  });
+
+  it("remembers the model a session ran on across starts and resumes", () => {
+    const f = setup(ids(4));
+    f.start({ model: "refused", carried: ["m0"], started: { sent: ["m0"] } });
+    f.event({ type: "session.started", sessionId: "s", selectedModel: "gpt-5.5" });
+    f.event(output);
+    f.event({ type: "turn.completed", ok: true });
+    expect(f.records.get("claude")).toEqual({ session: "s", config: "c", model: "gpt-5.5", through: "m0", ids: [] });
+
+    f.start({ resumeCursor: "s", model: "gpt-5.5+priority", carried: ["m1"] });
+    f.event(output);
+    f.event({ type: "turn.completed", ok: true });
+    expect(f.records.get("claude")).toEqual({ session: "s", config: "c", model: "gpt-5.5+priority", through: "m1", ids: [] });
+
+    const legacy = setup(ids(3), { session: "legacy", config: "c", through: "m0", ids: [] });
+    legacy.start({ resumeCursor: "legacy", model: "gw::model-a", carried: ["m1"] });
+    legacy.event(output);
+    legacy.event({ type: "turn.completed", ok: true });
+    expect(legacy.records.get("claude")).toEqual({ session: "legacy", config: "c", model: "gw::model-a", through: "m1", ids: [] });
+  });
+
+  it("clears a session only when its own failed turn invalidates it", () => {
+    const f = setup(ids(4), { session: "s", model: "gw::model-a", through: "m1", ids: [] });
+    f.start({ resumeCursor: "s", carried: ["m2"], own: ["m2"] });
+    f.event({ type: "turn.completed", ok: false, invalidatedSessionId: "different-session" });
+    expect(f.invalidated).toEqual([]);
+
+    f.start({ resumeCursor: "s", carried: ["m2"], own: ["m2"] });
+    f.event({ type: "turn.completed", ok: true, invalidatedSessionId: "s" });
+    expect(f.invalidated).toEqual([]);
+
+    f.start({ resumeCursor: "s", carried: ["m3"], own: ["m3"] });
+    f.event({ type: "session.started", sessionId: "s" });
+    f.event({ type: "turn.completed", ok: false, stopReason: "invalid_encrypted_content", invalidatedSessionId: "s" });
+    expect(f.invalidated).toEqual([{ botId: "b", threadId: "t", instanceId: "claude", session: "s" }]);
+    expect(f.records.get("claude")).toEqual({ ids: [] });
   });
 
   it("does not credit a steer written before a replacement session to that session", () => {

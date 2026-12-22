@@ -15,7 +15,7 @@ export function allow<const T extends string>(value: unknown, list: readonly T[]
 export const KEY_PROVIDER = [
   "anthropic", "openai", "openrouter", "openai_compat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "boat", "composio",
   "opencode_go", "custom_endpoint", "elevenlabs", "fish_audio", "gemini_tts", "cartesia_tts", "jev", "openrouter_decider", "openai_image", "custom_image",
-  "openai_live", "onepassword", "treg", "deepseek", "postiz",
+  "openai_live", "onepassword", "treg", "deepseek", "postiz", "hindsight",
 ] as const;
 export type KeyProvider = (typeof KEY_PROVIDER)[number];
 
@@ -68,7 +68,7 @@ export const KEY_VIA = ["settings", "computer_panel", "chat_request", "apps", "m
 export type KeyVia = (typeof KEY_VIA)[number];
 export const KEY_RESULT = ["ok", "rejected", "unverified", "error"] as const;
 export type KeyResult = (typeof KEY_RESULT)[number];
-export const SIGN_IN_ENGINE = ["claude", "codex", "grok", "kimi", "grok_build", "mistral_vibe"] as const;
+export const SIGN_IN_ENGINE = ["claude", "codex", "grok", "kimi", "grok_build", "mistral_vibe", "minimax_code"] as const;
 export const SIGN_IN_METHOD = ["code", "device_code", "browser"] as const;
 export type SignInMethod = (typeof SIGN_IN_METHOD)[number];
 export const BOT_SOURCE = ["blank", "template", "preset"] as const;
