@@ -30,25 +30,31 @@ const LEFT_OUT = {
   other: "fields a template doesn't carry",
 } as const;
 
-/** Its closing --- ends the line, unlike SKILL_FRONTMATTER's: a line like ---private: x is still a field to leave out. */
-const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?=[ \t]*(?:\r?\n|$))/;
+const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
+
+/** The fields and the length of a SKILL.md's frontmatter. It ends where the skill reader ends it, unless that --- has
+ * text after it: a line like ---private: x is a field to leave out, up to the next ---. */
+function frontmatter(instructions: string): { fields: string; length: number } | null {
+  const read = SKILL_FRONTMATTER.exec(instructions);
+  const lineEnd = read && /^[ \t]*(?:\r?\n|$)/.exec(instructions.slice(read[0].length));
+  if (lineEnd) return { fields: read[2]!, length: read[0].length + lineEnd[0].length };
+  const match = FRONTMATTER.exec(instructions);
+  return match && { fields: match[1]!, length: match[0].length };
+}
 
 /** A SKILL.md with only `name` and `description` in its frontmatter; unchanged when that is all it has. */
 function skillText(instructions: string, skill: Pick<PackageSkill, "name" | "description">): { text: string; trimmed: boolean } {
-  const match = FRONTMATTER.exec(instructions);
+  const match = frontmatter(instructions);
   let meta: unknown;
   try {
-    meta = match ? parseYaml(match[1]!, { maxAliasCount: 0 }) : null;
+    meta = match ? parseYaml(match.fields, { maxAliasCount: 0 }) : null;
   } catch {
     meta = null;
   }
-  const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : null;
-  if (keys?.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
-  // Fields that YAML can't read end where the skill reader ends them, so no instructions go with them.
-  const header = keys ? match : SKILL_FRONTMATTER.exec(instructions);
-  const body = header ? instructions.slice(header[0].length).replace(/^[ \t]*\r?\n/, "") : instructions;
-  // The reader takes one line per field, so never a block scalar.
-  const head = stringifyYaml({ name: skill.name, description: skill.description }, { lineWidth: 0, blockQuote: false }).trimEnd();
+  const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : [];
+  if (match && keys.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
+  const body = match ? instructions.slice(match.length) : instructions;
+  const head = stringifyYaml({ name: skill.name, description: skill.description }, { lineWidth: 0 }).trimEnd();
   return { text: `---\n${head}\n---\n${body.startsWith("\n") ? "" : "\n"}${body}`, trimmed: true };
 }
 
