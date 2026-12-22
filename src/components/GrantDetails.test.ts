@@ -58,6 +58,6 @@ describe("GrantDetails", () => {
   it("names a grant for an instance id with a colon once the ids are known", () => {
     const key = "provider-tool:team:ai:notes:search:0123456789abcdef";
     expect(renderToStaticMarkup(createElement(GrantDetails, { entry: key, aiName: (id) => id === "team:ai" ? "Team AI" : undefined, instances: ["team:ai"] }))).toContain("notes · Team AI");
-    expect(grantLabel(key, (id) => id === "team:ai" ? "Team AI" : undefined, ["team:ai"])).toBe("Search (notes · Team AI, search, 01234567)");
+    expect(grantLabel(key, (id) => id === "team:ai" ? "Team AI" : undefined, ["team:ai"])).toBe("Search (notes · Team AI, team:ai, search, 01234567)");
   });
 });
