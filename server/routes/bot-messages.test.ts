@@ -19,7 +19,7 @@ import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idemp
 import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
-import { ownWindowLine } from "../own-window-sends.ts";
+import { ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE } from "../browser-page.ts";
@@ -530,6 +530,15 @@ describe("running a request again where several people write", () => {
 
 describe("POST /api/bots/:id/messages and who typed it", () => {
   const words = "Look at this and /standup it";
+
+  it("binds a signed-in settings send to its sender without conferring desktop window access", async () => {
+    const { threadId, post } = await fixture({ messageSender: () => ({ id: "owner", name: "Owner" }) });
+    const plain = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "paired" });
+    expect(plain.status).toBe(202);
+    expect(settingsSessionLine(threadId, SEND, words, "owner")).toBe(true);
+    expect(settingsSessionLine(threadId, SEND, words, "other")).toBe(false);
+    expect(ownWindowLine(threadId, plain.body.message)).toBe(false);
+  });
 
   it("takes a plain send from the desktop's own page as a person's", async () => {
     const { threadId, post } = await fixture();
