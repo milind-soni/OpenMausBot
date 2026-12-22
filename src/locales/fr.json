@@ -1,4 +1,5 @@
 {
+  "serverError.secret.conversationOwnerOnly": "Ce compte ne peut pas saisir ce secret. Connectez-vous avec le compte destinataire de la demande. Ne collez jamais de secrets dans le chat.",
   "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
   "settings.voice.external": "{engine} (dossier lié)",
   "botPanel.jobs.title": "Tâches en attente",
@@ -4389,6 +4390,11 @@
   "settings.externalMemory.hindsight.needsKey": "Ajoutez votre clé Hindsight ci-dessous pour l'activer.",
   "settings.externalMemory.hindsight.on": "Activée pour tous les bots.",
   "settings.externalMemory.hindsight.rejected": "Hindsight n'a pas accepté cette clé. Ajoutez-en une nouvelle ci-dessous.",
+  "settings.externalMemory.hindsight.replace": "Utiliser à la place de la mémoire propre à chaque bot",
+  "settings.externalMemory.hindsight.replaceHint": "Désactivé : Hindsight complète la mémoire que chaque bot garde dans MausBot. Activé : les bots n'utilisent ni n'écrivent plus leurs propres notes de mémoire, et Hindsight est leur seule mémoire. Les notes déjà enregistrées restent sur cet ordinateur.",
+  "settings.externalMemory.hindsight.shared": "Une seule banque partagée pour tous les bots",
+  "settings.externalMemory.hindsight.sharedHint": "Désactivé : chaque bot a sa propre banque Hindsight.",
+  "settings.externalMemory.hindsight.sharedOn": "Activé : tous les bots lisent et écrivent dans la même banque. Les souvenirs enregistrés dans la banque propre à chaque bot restent dans votre compte Hindsight, mais ne sont pas utilisés tant que vous ne désactivez pas cette option.",
   "chat.botExchange.open": "Ouvrir l’échange entre {asker} et {helper}",
   "chat.botExchange.teammate": "Un coéquipier",
   "chat.botExchange.asking": "demande…",
