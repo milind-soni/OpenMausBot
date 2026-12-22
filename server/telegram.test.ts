@@ -149,12 +149,20 @@ it("sends HTML tags outside code as text, so Telegram neither applies nor drops 
   expect(telegramMarkdown("**plain** reply")).toBe("**plain** reply");
   expect(telegramMarkdown("<div>\nUse `<name>` here\n</div>")).toBe("&lt;div>\nUse `<name>` here\n&lt;/div>");
   expect(telegramMarkdown("  <div>\n```\n<fenced>\n```\n</div>")).toBe("  &lt;div>\n```\n<fenced>\n```\n&lt;/div>");
-  expect(telegramMarkdown("<p>line</p>\n".repeat(40))).toBe("&lt;p>line&lt;/p>\n".repeat(40));
+  const fenced = "```html\n<name>\n```";
+  expect(telegramMarkdown("<div>\n".repeat(8) + fenced)).toBe("&lt;div>\n".repeat(8) + fenced);
+  expect(telegramMarkdown("<div>\n".repeat(9) + fenced)).toBeUndefined();
   const { telegram, rich, disk } = fixture(() => ({ state: "ended", text: "Use <name> here" }), account());
   rich.mockImplementation(() => ok({ message_id: 1 }));
   telegram.start();
   await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
   expect(rich.mock.calls).toEqual([["Use &lt;name> here"]]);
+
+  const nested = fixture(() => ({ state: "ended", text: "<div>\n".repeat(9) + fenced }), account());
+  nested.telegram.start();
+  await expect.poll(() => nested.disk.load()?.members[0]!.pending).toEqual([]);
+  expect(nested.rich).not.toHaveBeenCalled();
+  expect(nested.sent).toEqual(["<div>\n".repeat(9) + fenced]);
 });
 
 it("retries a rate-limited rich message without sending the reply as plain text", async () => {

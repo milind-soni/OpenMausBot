@@ -44,24 +44,28 @@ type MarkdownNode = { type: string; children?: MarkdownNode[]; position?: { star
 /** In rich Markdown, Telegram applies the HTML tags it knows and drops the rest without an error.
  * A reply shows every tag as text everywhere else, so each tag outside code is sent as text.
  * Escaping the tag that opens an HTML block turns the rest of that block into Markdown, which is read again
- * so that code inside it stays as written; a block still nested after eight reads is escaped whole. */
+ * so that code inside it stays as written. Undefined means blocks were still nested after eight reads. */
 export function telegramMarkdown(text: string) {
-  for (let read = 0; read <= 8; read++) {
+  for (let read = 0; ; read++) {
     const pending: MarkdownNode[] = [fromMarkdown(text)];
-    const tags: Array<[number, number]> = [];
+    const tags: number[] = [];
     while (pending.length) {
       const node = pending.pop()!;
       if (node.children) pending.push(...node.children);
-      const start = node.position?.start.offset, end = node.position?.end.offset;
-      if (node.type === "html" && start !== undefined && end !== undefined) tags.push([start, end]);
+      const start = node.position?.start.offset;
+      if (node.type === "html" && start !== undefined) tags.push(text.indexOf("<", start));
     }
-    if (!tags.length) break;
-    for (const [start, end] of tags.sort((x, y) => y[0] - x[0])) {
-      const tag = text.slice(start, end);
-      text = text.slice(0, start) + (read < 8 ? tag.replace("<", "&lt;") : tag.replaceAll("<", "&lt;")) + text.slice(end);
+    if (!tags.length) return text;
+    if (read === 8) return undefined;
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const at of tags.sort((x, y) => x - y)) {
+      if (at < cursor) continue;
+      parts.push(text.slice(cursor, at), "&lt;");
+      cursor = at + 1;
     }
+    text = parts.join("") + text.slice(cursor);
   }
-  return text;
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
@@ -130,10 +134,12 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
       await call(wav ? "sendDocument" : "sendVoice", data, 30_000);
     },
     /** Sends Markdown as a rich message (Bot API 10.1), which Telegram renders with headings, lists and tables.
-     * False means Telegram refused the content, so the caller can still send it as plain text. */
-    async rich(chatId: number, markdown: string, topic?: number) {
+     * False means the reply cannot go out this way or Telegram refused it, so the caller can still send plain text. */
+    async rich(chatId: number, reply: string, topic?: number) {
+      const markdown = telegramMarkdown(reply);
+      if (markdown === undefined) return false;
       try {
-        await call("sendRichMessage", { chat_id: chatId, message_thread_id: topic, rich_message: { markdown: telegramMarkdown(markdown) } });
+        await call("sendRichMessage", { chat_id: chatId, message_thread_id: topic, rich_message: { markdown } });
         return true;
       } catch (error) {
         if (error instanceof TelegramError && error.issue === "delivery") return false;
