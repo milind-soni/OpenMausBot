@@ -103,6 +103,17 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
       data.set(wav ? "document" : "voice", new Blob([new Uint8Array(audio.bytes)], { type: audio.mime }), wav ? "MausBot.wav" : "MausBot.mp3");
       await call(wav ? "sendDocument" : "sendVoice", data, 30_000);
     },
+    /** Sends Markdown as a rich message (Bot API 10.1), which Telegram renders with headings, lists and tables.
+     * False means Telegram refused the content, so the caller can still send it as plain text. */
+    async rich(chatId: number, markdown: string, topic?: number) {
+      try {
+        await call("sendRichMessage", { chat_id: chatId, message_thread_id: topic, rich_message: { markdown } });
+        return true;
+      } catch (error) {
+        if (error instanceof TelegramError && error.issue === "delivery") return false;
+        throw error;
+      }
+    },
     async send(chatId: number, text: string, topic?: number) {
       await call("sendMessage", { chat_id: chatId, text, message_thread_id: topic, link_preview_options: { is_disabled: true } });
     },
