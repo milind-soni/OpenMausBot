@@ -307,7 +307,7 @@ import {
 } from "./store.ts";
 import * as tts from "./tts/index.ts";
 import { voiceNoteFailure } from "./tts/errors.ts";
-import { meetingReady, createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { priorTurnUsedTools, resolveTurnEffort, effortAsVariant, turnEffortMessage } from "./decider/turn-effort.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
+import { meetingReady, createDecider, deciderReady, describeDecider, describeMeetingDecisions } from "./decider/index.ts"; import { priorTurnUsedTools, resolveTurnEffort, effortAsVariant, turnEffortMessage } from "./decider/turn-effort.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
 import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { createSideQuestionRoutes, sideQuestionOwnerName } from "./routes/side-question.ts"; import { sideActor, sideConversations } from "./side-conversations.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { createBurgerDesk } from "./skill-burger/desk.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
 import { autoRoomDefault, lastAddressedBot, roomTurnMembers } from "./room-routing-members.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "./live-call.ts";
@@ -1480,7 +1480,7 @@ utilityParentPort?.on("message", (event) => {
     if (handleDesktopTrustedApprovalMessage(message) || linkLimits.receive(message)) return;
     if (browserCleanup.receive(message)) return;
     if (boatSignInHost.receive(message) || phoneSecrets.receive(message) || botLogins.receiveHandoff(message, postDesktopPrivateMessage, (what) => cloudConnections.handoff(what))) return;
-    if (applyMeetingAccess(message) || applyIncludedPagesMessage(message)) return; if (applyIncludedXMessage(message)) return void broadcast({ kind: "config", ...configStatus() }); if (applyPhoneLinkMessage(message) || phonePushAccess.receive(message)) return;
+    if (applyIncludedPagesMessage(message)) return; if (applyMeetingAccess(message) || applyIncludedXMessage(message)) return void broadcast({ kind: "config", ...configStatus() }); if (applyPhoneLinkMessage(message) || phonePushAccess.receive(message)) return;
     composio.applyManagedBrokerMessage(message);
   } catch (error) {
     console.error(`[desktop-sync] rejected private parent message: ${error instanceof Error ? error.message : String(error)}`);
@@ -11461,7 +11461,7 @@ function configStatus() {
     vps: { configured: Boolean(vpsSshAlias(cfg)), sshAlias: vpsSshAlias(cfg) ?? "", servers: cfg.vpsServers ?? [], ...vpsResources(cfg) },
     opencodeGo: { ...keyStatus(cfg.opencodeGo?.apiKey), providerKeys: Object.keys(openCodeProviderKeys(cfg)) },
     tts: tts.describeVoice(cfg),
-    decider: describeDecider(cfg), helpers: describeHelpers(cfg),
+    decider: { ...describeDecider(cfg), meetings: describeMeetingDecisions(cfg) }, helpers: describeHelpers(cfg),
     imageGen: avatarImageStatus(cfg), videoGen: videoGenStatus(cfg, videoProviders), savedKeys: nestedKeyStatus(cfg),
     live: liveSettingsFor(cfg),
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}) },
@@ -11941,7 +11941,7 @@ ROUTES.push(createGroupRoutes({
   groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup(defaultGroupsDeps) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
 }));
 const meetingItemSourceList = meetingItemSources({ store, openCards: openCardRows, parked: (botId) => coordinator.parkedFor(botId), runs: () => routines?.listRuns() ?? [], waits: (botId) => botWaits.list(botId), checkBacks: (botId) => checkBacks.forBot(botId), reaches: (meetingThreadId, id) => recentWorkFilter(meetingThreadId).include?.(id) ?? false, redact: redactSecretsInText });
-const meetingHost = createMeetingHost({ decision: () => cfg.decider?.jobs?.roomRouting === true && meetingReady(cfg) ? decider : null, dataDir: DATA_DIR, store, openItems: meetingItemSourceList, sender: messageSender, writer: (botId) => sideJobs.text("meeting-route", botId), userName: (threadId) => personOf(userNameFor(threadId), {}),
+const meetingHost = createMeetingHost({ decision: () => meetingReady(cfg) ? decider : null, dataDir: DATA_DIR, store, openItems: meetingItemSourceList, sender: messageSender, writer: (botId) => sideJobs.text("meeting-route", botId), userName: (threadId) => personOf(userNameFor(threadId), {}),
   director: { session: (botId, system) => sideJobs.session("meeting-director", botId, system), writer: (botId) => sideJobs.text("meeting-director", botId) },
   recent: (botId, threadId) => { const bot = store.bot(botId); return bot ? recentWork(recentWorkSources(bot), bot, { userName: personOf(userNameFor(threadId), {}), currentThreadId: threadId, ...recentWorkFilter(threadId) }).filter((line) => !line.private).slice(0, 4).map((line) => `${line.title ? `In "${line.title}": ` : ""}${line.said}`) : []; },
   startRefusal: () => { if (CLOUD_HOME || HOSTED_WORKSPACE) return { status: 409, code: "meetings_local_only", error: "Meetings run on This computer for now." }; const restarting = restartHold.refusal(); if (restarting) return { status: 409, code: "restarting", error: restarting }; try { assertWithinBudget(cfg, DATA_DIR); return null; } catch (error) { return { status: 409, code: "spend_cap", error: (error as Error).message }; } },

@@ -13,7 +13,7 @@ vi.mock("@/lib/analytics", () => ({ track: (...args: unknown[]) => track(...args
 vi.mock("./room-feed", () => ({ openRoomThreadThen: (...args: unknown[]) => openRoomThreadThen(...args) }));
 
 import { callThread, currentCall, endCall } from "./call";
-import { answerMeetingBlocker, meetingHearing, meetingTitle, openMeeting, spokenReply, startMeeting } from "./meeting";
+import { answerMeetingBlocker, endedMeetingThread, meetingHearing, meetingTitle, openMeeting, spokenReply, startMeeting } from "./meeting";
 
 const store = { dispatch: vi.fn(), state: () => ({ config: null, groups: [] }) as never };
 const posts = (action: string) => api.mock.calls.filter(([path]) => String(path).endsWith(`/${action}`));
@@ -61,6 +61,7 @@ describe("a room meeting from this window", () => {
     endCall("room-1");
     expect(posts("end")).toHaveLength(1);
     expect(openMeeting()).toBeNull();
+    expect(endedMeetingThread()).toBe("thread-m");
     await vi.advanceTimersByTimeAsync(0);
     expect(track).toHaveBeenCalledWith("meeting_ended", { botCount: 3, minutes: 4, itemsTaken: 2 });
     await vi.advanceTimersByTimeAsync(60_000);

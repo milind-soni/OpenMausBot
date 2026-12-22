@@ -4530,6 +4530,7 @@
   "decider.jobs.title": "ใช้ตัดสินใจเรื่องใดบ้าง",
   "decider.jobs.roomRouting": "ใครตอบในห้อง",
   "decider.jobs.roomRoutingDetail": "ในห้องที่ตั้งเป็นอัตโนมัติ จะเลือกบอทที่เหมาะกับแต่ละข้อความซึ่งไม่มีการ @ กล่าวถึงบอท หากโมเดลตัดสินใจไม่แน่ใจหรือเชื่อมต่อไม่ได้ หัวหน้าห้องจะตอบแทน",
+  "decider.meetings.title": "ใครตอบในการประชุม",
   "decider.jobs.browserClicks": "การคลิกในเบราว์เซอร์",
   "decider.jobs.toolSelection": "การเลือกเครื่องมือ",
   "decider.jobs.placement": "ตำแหน่งที่ทำงาน",

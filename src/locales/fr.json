@@ -3975,6 +3975,7 @@
   "decider.introShort": "De petits modèles rapides qui trient et lisent pour vos bots.",
   "decider.provider.title": "Fournisseur",
   "decider.status.notSetUpShort": "Non configuré",
+  "decider.meetings.title": "Qui répond dans les réunions",
   "imageGen.introShort": "Les bots s'en servent quand vous demandez une image, et pour leurs avatars.",
   "keys.row.pasteKey": "Collez votre clé",
   "settings.ai.needsAccountOrKey": "Avec votre compte ou une clé",

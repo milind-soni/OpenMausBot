@@ -69,8 +69,8 @@ selection, even with conversational quick replies enabled.
 
 If the director cannot take a line, named bots can answer directly and save
 work with `meeting_work`. For ambiguous speech, the lead's selected model
-can choose speakers. An explicit Jev room-routing setting can choose speakers
-for an open question. A failed warm-up or two failed lines in a row suspend
+can choose speakers. With **Who answers in meetings** on, Jev chooses speakers
+for an open question instead. A failed warm-up or two failed lines in a row suspend
 the director for one minute. The next line after that tries the director again.
 
 Saved work waits until the meeting ends, then starts in a new thread in the
@@ -385,7 +385,22 @@ at the next start: one work thread, one brief, one end line, one card. A
 further restart repeats none of them.
 
 The decision-model fixture checks that a spoken line offers only participants
-and the nobody option. Typed Auto room messages keep their own question.
+and the nobody option. Typed Auto room messages keep their own question, and
+their own switch.
+
+Whose Jev decides, under **Settings › AI › Routing and extraction › Who answers
+in meetings**. After a meeting, one tip under its thread says the same until
+**Set up** or **Not now** is pressed.
+
+| Person on This computer | What the row says | Switch |
+| --- | --- | --- |
+| Own Jev key saved | Uses your Jev key | On once the key is saved |
+| Signed in to paid Pro or Max | Included with your Cloud plan, no key | Theirs to turn on |
+| Starter, Personal or a trial | Comes with paid Pro and Max; add a key | Off, needs a key |
+| No plan, or signed out | Add a key, compare plans or sign in | Off, needs either |
+| Invited to a team, or in a browser | Add a key | Off, needs a key |
+
+Run `pnpm exec vitest run src/lib/meeting-decisions.test.ts src/components/MeetingDecisions.test.ts server/decider/meeting-routing.test.ts`.
 
 Run `pnpm exec vitest run src/components/CallView.journeys.test.ts` for the
 four-person picker and permission recovery. On macOS also try a fresh

@@ -4865,6 +4865,7 @@
   "decider.jobs.title": "Yang diputuskannya",
   "decider.jobs.roomRouting": "Siapa yang menjawab di ruang",
   "decider.jobs.roomRoutingDetail": "Di ruang yang disetel ke “Otomatis”, memilih bot yang paling cocok untuk setiap pesan tanpa sebutan @. Jika model keputusan ragu atau tidak dapat dijangkau, ketua ruang yang menjawab.",
+  "decider.meetings.title": "Siapa yang menjawab di rapat",
   "decider.jobs.turnEffort": "Tingkat penalaran per pesan",
   "decider.jobs.turnEffortDetail": "Untuk bot dengan tingkat penalaran “Otomatis”, memilih seberapa dalam AI berpikir untuk setiap pesan Anda, dari tingkat yang ditawarkan modelnya. Menggunakan kunci Anda sendiri, dapat menambah hingga satu setengah detik sebelum balasan dimulai, dan di Claude, tingkat baru akan memulai ulang sesinya.",
   "decider.jobs.turnEffortWait": "Untuk bot yang tingkat penalarannya Otomatis, memilih seberapa keras AI berpikir untuk setiap pesan. Memakai kunci Anda sendiri dan dapat menunda awal balasan. Di Claude, tingkat yang baru memulai ulang sesinya.",

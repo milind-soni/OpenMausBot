@@ -3831,6 +3831,7 @@
   "decider.introShort": "छोटे, तेज़ मॉडल जो आपके बॉट्स के लिए चीज़ें छाँटते और पढ़ते हैं।",
   "decider.provider.title": "प्रदाता",
   "decider.status.notSetUpShort": "सेट अप नहीं",
+  "decider.meetings.title": "मीटिंग में कौन जवाब देता है",
   "imageGen.introShort": "जब आप तस्वीर माँगते हैं तब बॉट्स इसका उपयोग करते हैं, और बॉट अवतार भी।",
   "keys.row.pasteKey": "अपनी कुंजी पेस्ट करें",
   "settings.ai.needsAccountOrKey": "अपना खाता या कुंजी इस्तेमाल करें",

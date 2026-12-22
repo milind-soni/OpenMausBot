@@ -1,19 +1,23 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { applyMeetingAccess } from "../included-services.ts";
-import { createDecider, meetingReady } from "./index.ts";
+import { createDecider, deciderReady, deciderSavePatch, describeMeetingDecisions, meetingReady } from "./index.ts";
 import { meetingPick } from "./meeting-routing.ts";
 
-const config = {} as Parameters<typeof meetingReady>[0];
+type Config = Parameters<typeof meetingReady>[0];
+const set = (decider: Config["decider"]) => ({ decider } as Config);
+const PLAN = { url: "https://relay.example.test/api/cloud/services/decider", token: "omb_md_" + "x".repeat(43) };
+const config = set({ jobs: { meetingRouting: true } });
+const ownKey = set({ key: "synthetic", enabled: true, jobs: { roomRouting: true } });
 const input = { person: "Alex", room: "Studio", line: "Check the layout and fix the code", history: [{ speaker: "Alex", text: "I am Alex" }],
   members: [{ id: "a", name: "Maya" }, { id: "b", name: "Theo" }] };
-const access = (value: unknown) => applyMeetingAccess({ type: "openmausbot:included-meeting", access: value });
+const access = (value: unknown, note = {}) => applyMeetingAccess({ type: "openmausbot:included-meeting", access: value, ...note });
 afterEach(() => { access(null); });
 
 it("uses the desktop relay only for meetings, honors opt-out and drops the grant on sign-out", async () => {
-  access({ url: "https://relay.example.test/api/cloud/services/decider", token: "omb_md_" + "x".repeat(43) });
+  access(PLAN);
   expect(meetingReady(config)).toBe(true);
-  expect(meetingReady({ ...config, decider: { enabled: false } })).toBe(false);
-  expect(meetingReady({ ...config, decider: { jobs: { roomRouting: false } } })).toBe(false);
+  expect(meetingReady(set({ jobs: { meetingRouting: false } }))).toBe(false);
+  expect(deciderReady(config, "roomRouting")).toBe(false);
   const pick = (choice: string) => ({ type: "choice", choice, probabilities: { [choice]: 0.98, __nobody__: 0.02 } });
   const request = vi.fn<typeof fetch>(async () => Response.json({ answers: { answer: pick("a"), several: { type: "noul", noul: 0.2 }, first: pick("a"), last: pick("b") } }));
   const decider = createDecider({ config: () => config, fetch: request });
@@ -31,7 +35,7 @@ it("uses the desktop relay only for meetings, honors opt-out and drops the grant
 it("falls back without waiting for an unresponsive provider beyond the meeting deadline", async () => {
   vi.useFakeTimers();
   try {
-    const decider = createDecider({ config: () => ({ ...config, decider: { key: "synthetic", enabled: true } }), fetch: () => new Promise(() => {}) });
+    const decider = createDecider({ config: () => ownKey, fetch: () => new Promise(() => {}) });
     const pending = meetingPick(decider, input, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(1500);
     expect(await pending).toEqual([]);
@@ -44,6 +48,39 @@ it("includes a fourth speaker when Jev picks the whole team", async () => {
     answer: { type: "choice", choice: "a", probabilities: { a: 0.28, b: 0.26, c: 0.24, d: 0.22 } },
     several: { type: "noul", noul: 0.99 },
   } }));
-  const decider = createDecider({ config: () => ({ ...config, decider: { key: "synthetic", enabled: true } }), fetch: request });
+  const decider = createDecider({ config: () => ownKey, fetch: request });
   expect(await meetingPick(decider, { ...input, line: "Thoughts from the whole team?", members }, new AbortController().signal)).toEqual(["a", "b", "c", "d"]);
+});
+
+it("lets a plan turn meetings on with no key saved, and waits for the person to do it", () => {
+  expect(describeMeetingDecisions(set(undefined))).toEqual({ enabled: false });
+  access(PLAN);
+  // Clearing the last key leaves the helper models' own switch off; a plan's meetings don't wait on it.
+  expect(describeMeetingDecisions(set({ enabled: false, jobs: { roomRouting: true } }))).toEqual({ by: "plan", enabled: false });
+  const saved = deciderSavePatch({ jobs: { meetingRouting: true } }, { enabled: false, jobs: { roomRouting: true } });
+  if (!saved.ok) throw new Error("refused");
+  expect(saved.patch.jobs).toEqual({ roomRouting: true, meetingRouting: true });
+  expect(describeMeetingDecisions(set({ enabled: false, ...saved.patch }))).toEqual({ by: "plan", enabled: true });
+});
+
+it("uses the person's own Jev key first, once they turned Jev on, with a switch of its own", () => {
+  access(PLAN);
+  expect(describeMeetingDecisions(ownKey)).toEqual({ by: "key", enabled: true });
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, jobs: { roomRouting: true, meetingRouting: false } }))).toEqual({ by: "key", enabled: false });
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, jobs: undefined }))).toEqual({ by: "key", enabled: false });
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, enabled: false }))).toEqual({ by: "key", enabled: false });
+  // Choosing a custom endpoint for rooms is no word about Jev; the meeting's own switch is.
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, provider: "custom" }))).toEqual({ by: "key", enabled: false });
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, provider: "custom", jobs: { meetingRouting: true } }))).toEqual({ by: "key", enabled: true });
+  expect(describeMeetingDecisions(set({ ...ownKey.decider, provider: "off" }))).toBeUndefined();
+  expect(meetingReady(set({ ...ownKey.decider, provider: "off" }))).toBe(false);
+});
+
+it("says when Cloud gives this sign-in no meeting decisions, until it does or the sign-in ends", () => {
+  access(null, { offered: false });
+  expect(describeMeetingDecisions(config)).toEqual({ enabled: false, refused: true });
+  access(PLAN);
+  expect(describeMeetingDecisions(config)).toEqual({ by: "plan", enabled: true });
+  access(null);
+  expect(describeMeetingDecisions(config)).toEqual({ enabled: false });
 });

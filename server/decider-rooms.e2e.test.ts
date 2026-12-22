@@ -189,7 +189,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
 
   it("reports only booleans in the config, and new rooms default to Auto", async () => {
     const config = await api("GET", "/api/config");
-    expect(config.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+    expect(config.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, meetings: { by: "key", enabled: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
     expect(config.text).not.toContain(KEY);
 
     for (const name of ["Maya", "Theo", "Ravi"]) {
@@ -309,9 +309,12 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     }, { timeout: 20_000, interval: 150 }).toEqual(["Maya", "Theo", "Ravi"]);
     expect(routeRequests()).toHaveLength(asked + 1);
     expect((await api("POST", `/api/groups/${room.id}/meetings/${meeting.id}/end`, { client })).status).toBe(200);
+    const meetingsOff = await api("PUT", "/api/config", { decider: { jobs: { meetingRouting: false } } });
+    expect(meetingsOff.body.decider).toMatchObject({ enabled: true, jobs: { roomRouting: true }, meetings: { by: "key", enabled: false } });
     const { replies } = await round(room.id, "The signup button overlaps the footer again.");
     expect(replies.map((reply) => reply.from!.name)).toEqual(["Theo"]);
     expect(routeRequests().length).toBe(asked + 2);
+    expect((await api("PUT", "/api/config", { decider: { jobs: { meetingRouting: true } } })).body.decider.meetings).toEqual({ by: "key", enabled: true });
   });
 
   it("engines never see the key; the decision log holds no text and no key", async () => {
@@ -337,7 +340,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     // the desktop's path: the key goes to its encrypted store, config.json keeps an empty placeholder
     const saved = await api("PUT", "/api/config?secretStorage=external", { decider: { key: "tsk_new_valid_key" } });
     expect(saved.status).toBe(200);
-    expect(saved.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+    expect(saved.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, meetings: { by: "key", enabled: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
     expect(keyChecks().at(-1)?.auth).toBe("Bearer tsk_new_valid_key");
     expect(saved.text).not.toContain("tsk_new_valid_key");
     const disk = readFileSync(join(data, "config.json"), "utf8");
@@ -413,7 +416,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
 
       const saved = await api("PUT", "/api/config?secretStorage=external", { decider: { provider: "openrouter", openrouterModel: MODEL, openrouterKey: OR_KEY } });
       expect(saved.status).toBe(200);
-      expect(saved.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+      expect(saved.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       expect(saved.text).not.toContain(OR_KEY);
       const check = openrouterRequests.at(-1)!;
       expect(check.auth).toBe(`Bearer ${OR_KEY}`);
@@ -473,7 +476,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
       const keyed = await api("PUT", "/api/config", { openrouter: { key: SHARED } });
       expect(keyed.status).toBe(200);
       // OpenRouter stays the chosen provider in Settings, still with no key of its own.
-      expect(keyed.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: false, enabled: false, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+      expect(keyed.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: false, enabled: false, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       expect((await api("PUT", "/api/config", { decider: { enabled: true } })).status).toBe(400);
       expect(await api("POST", "/api/decider/test", {})).toMatchObject({ body: { ok: false, reason: "no_key" } });
 
