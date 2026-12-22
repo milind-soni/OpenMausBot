@@ -52,6 +52,16 @@ it("includes a fourth speaker when Jev picks the whole team", async () => {
   expect(await meetingPick(decider, { ...input, line: "Thoughts from the whole team?", members }, new AbortController().signal)).toEqual(["a", "b", "c", "d"]);
 });
 
+it("keeps the likeliest teammate when a big room leaves everyone under the cutoff", async () => {
+  const members = ["a", "b", "c", "d", "e", "f"].map(id => ({ id, name: id.toUpperCase() }));
+  const request = vi.fn<typeof fetch>(async () => Response.json({ answers: {
+    answer: { type: "choice", choice: "b", probabilities: { a: 0.16, b: 0.19, c: 0.16, d: 0.16, e: 0.16, f: 0.16 } },
+    several: { type: "noul", noul: 0.9 },
+  } }));
+  const decider = createDecider({ config: () => ownKey, fetch: request });
+  expect(await meetingPick(decider, { ...input, line: "Thoughts from a few of you?", members }, new AbortController().signal)).toEqual(["b"]);
+});
+
 it("lets a plan turn meetings on with no key saved, and waits for the person to do it", () => {
   expect(describeMeetingDecisions(set(undefined))).toEqual({ enabled: false });
   access(PLAN);

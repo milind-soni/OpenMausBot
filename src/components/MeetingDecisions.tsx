@@ -54,8 +54,9 @@ export function MeetingJevTip({ threadId }: { threadId: string | undefined }) {
   const dispatch = useStoreDispatch();
   const config = useStoreSelector((state) => state.config);
   const view = meetingDecisionsView(config, useCloudPlan());
-  const [answered, setAnswered] = useState(meetingTipAnswered);
-  if (answered || !threadId || endedMeetingThread() !== threadId) return null;
+  const [answered, setAnswered] = useState(false);
+  // Read again each time: the switch in Settings answers the tip as well.
+  if (answered || meetingTipAnswered() || !threadId || endedMeetingThread() !== threadId) return null;
   if (!view || !(view.ready || view.addKey) || config?.decider?.meetings?.enabled) return null;
   const answer = () => { answerMeetingTip(); setAnswered(true); };
   const setUp = () => {

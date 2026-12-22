@@ -18,6 +18,9 @@
 // the sign-in is verified again after its reads failed.
 import { createBackoff, TOKEN_RETRY_MS } from "./cloud-cadence.mjs";
 
+/** A no to meeting access is asked again this much later: Cloud may have started to offer it while the app ran. */
+const MEETING_REFUSAL_MS = 60 * 60_000;
+
 const paidDevice = (state) =>
   state?.status === "connected" && state.entitlement?.plan === "pro" && state.entitlement.status === "active" && typeof state.deviceId === "string"
     ? state.deviceId : null;
@@ -25,20 +28,21 @@ const paidDevice = (state) =>
 /**
  * @param {{ fetchAccess: () => Promise<{ url: string; token: string } | null>,
  *   send: (access: { url: string; token: string } | null, note?: { offered: false }) => void,
- *   device?: (state: any) => string | null, now?: () => number, random?: () => number,
+ *   device?: (state: any) => string | null, now?: () => number, random?: () => number, refusalMs?: number,
  *   timers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void } }} options
  *   `fetchAccess` asks the Admin (null: the plan is not active there, or X research is not offered); `send` posts to the server.
  *   `device`: the sign-in that gets access, or null for none (default: one on an active paid plan). `timers`: the wait
- *   before asking again after a failure (setTimeout's by default).
+ *   before asking again after a failure (setTimeout's by default). `refusalMs`: how long a no stands before the next
+ *   state asks again (default: as long as the sign-in and its plan version do).
  */
-export function createIncludedXSync({ fetchAccess, send, device = paidDevice, now = Date.now, random = Math.random,
+export function createIncludedXSync({ fetchAccess, send, device = paidDevice, now = Date.now, random = Math.random, refusalMs = Infinity,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) } }) {
   /** The sign-in and the plan's version: a changed plan asks again after a no. */
   const planKey = (state) => `${device(state)}@${state?.entitlement?.version ?? ""}`;
   /** @type {{ deviceId: string; access: { url: string; token: string } } | null} */
   let held = null;
-  /** The plan key the Admin last said no to. */
-  let refused = null;
+  /** The plan key the Admin last said no to, and when. */
+  let refused = null, refusedAt = 0;
   /** The newest state, so an answer that arrives after it changed is never sent. */
   let latest = null;
   /** @type {Promise<void> | null} */
@@ -67,7 +71,7 @@ export function createIncludedXSync({ fetchAccess, send, device = paidDevice, no
       if (held || refused) { held = null; refused = null; send(null); }
       return;
     }
-    if (held?.deviceId === deviceId || refused === planKey(state)) return;
+    if (held?.deviceId === deviceId || (refused === planKey(state) && now() - refusedAt < refusalMs)) return;
     if (parked?.deviceId === deviceId) { held = parked; parked = null; send(held.access); return; }
     parked = null;
     const key = planKey(state);
@@ -82,7 +86,7 @@ export function createIncludedXSync({ fetchAccess, send, device = paidDevice, no
         // The sign-in or plan changed while asking: this answer is for a state that is gone.
         if (planKey(latest) !== key) return;
         if (access) { held = { deviceId, access }; refused = null; send(access); }
-        else { held = null; refused = key; send(null, { offered: false }); }
+        else { held = null; refused = key; refusedAt = now(); send(null, { offered: false }); }
       } catch (error) {
         // Offline or the Admin is down: asked again after a wait, longer each time. Another sign-in's token never stays with
         // the server meanwhile: the account in use just changed, and its bots would run on the one before.
@@ -120,6 +124,7 @@ export function createIncludedXSync({ fetchAccess, send, device = paidDevice, no
  */
 export function createDesktopIncludedX({ account, server, log, meeting = false, ...cadence }) {
   return createIncludedXSync({
+    ...(meeting ? { refusalMs: MEETING_REFUSAL_MS } : {}),
     ...cadence,
     fetchAccess: () => account()?.xResearchAccess(meeting) ?? Promise.resolve(null),
     send: (access, note) => {

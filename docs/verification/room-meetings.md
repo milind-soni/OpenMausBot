@@ -394,7 +394,7 @@ in meetings**. After a meeting, one tip under its thread says the same until
 
 | Person on This computer | What the row says | Switch |
 | --- | --- | --- |
-| Own Jev key saved | Uses your Jev key | On once the key is saved |
+| Own Jev key saved | Uses your Jev key | With Jev on, follows **Who answers in rooms** until it is set here; off here stays off |
 | Signed in to paid Pro or Max | Included with your Cloud plan, no key | Theirs to turn on |
 | Starter, Personal or a trial | Comes with paid Pro and Max; add a key | Off, needs a key |
 | No plan, or signed out | Add a key, compare plans or sign in | Off, needs either |

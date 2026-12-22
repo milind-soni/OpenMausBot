@@ -38,6 +38,8 @@ export async function meetingPick(decider: Pick<Decider, "ask">, input: MeetingR
   }
   if (!input.members.some(m => m.id === answer.choice)) return [];
   if (several.p < 0.5) return answer.pTop >= 0.5 ? [answer.choice] : [];
-  return input.members.map(m => m.id).filter(id => (answer.probabilities[id] ?? 0) >= 0.2)
+  const asked = input.members.map(m => m.id).filter(id => (answer.probabilities[id] ?? 0) >= 0.2)
     .sort((a, b) => answer.probabilities[b]! - answer.probabilities[a]!);
+  // In a big room no one may reach the cutoff; the likeliest one still answers.
+  return asked.length ? asked : [answer.choice];
 }
