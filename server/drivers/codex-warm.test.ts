@@ -87,6 +87,36 @@ describe("a Codex app-server's launch contract", () => {
   });
 });
 
+describe("a Codex app-server's replies", () => {
+  it("reads a reply split across many chunks, and several replies in one chunk", async () => {
+    const child = spawn(process.execPath, ["-e", `let pending = ""; process.stdin.on("data", (chunk) => { pending += chunk; let at;
+      while ((at = pending.indexOf("\\n")) !== -1) { const message = JSON.parse(pending.slice(0, at)); pending = pending.slice(at + 1);
+        if (message.method === "big") { const reply = JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { text: "x".repeat(message.params.size) } }) + "\\n";
+          for (let i = 0; i < reply.length; i += 65536) process.stdout.write(reply.slice(i, i + 65536)); }
+        else process.stdout.write("\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id, result: 1 }) + "\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id + 1, result: 2 }) + "\\n"); } });
+      setInterval(() => {}, 1000);`], { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    const connection = new CodexConnection(child);
+    const big = await connection.ask("big", { size: 32 * 1024 * 1024 }) as { text: string };
+    expect(big.text.length).toBe(32 * 1024 * 1024);
+    expect(await Promise.all([connection.ask("pair", null), connection.ask("second", null)])).toEqual([1, 2]);
+  }, 20_000);
+
+  it("keeps the replies after one whose handler threw, and reads them with the next chunk", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    const connection = new CodexConnection(child) as unknown as { asked: Map<number, (result: unknown) => void>; read(chunk: string): void };
+    const got: unknown[] = [];
+    connection.asked.set(1, () => { throw new Error("handler failed"); });
+    connection.asked.set(2, (result) => got.push(result));
+    connection.asked.set(3, (result) => got.push(result));
+    expect(() => connection.read('{"id":1,"result":"a"}\n{"id":2,"result":"b"}\n{"id":3,')).toThrow("handler failed");
+    expect(got).toEqual([]);
+    connection.read('"result":"c"}\n');
+    expect(got).toEqual(["b", "c"]);
+  });
+});
+
 describe("kept Codex app-servers", () => {
   it("hand a process back only to its own conversation, contract and native thread", async () => {
     const warm = codexWarmSessions<null>("instance-a");
