@@ -289,7 +289,7 @@ const appConfigSchema = z.object({
     phone: z.enum(["ios", "android"]).optional(),
   }).optional(),
   mistral: z.object({ key: secretText }).optional(), minimax: z.object({ key: secretText }).optional(),
-  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(), hindsight: z.object({ enabled: z.boolean().optional(), key: secretText }).optional(),
+  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(), hindsight: z.object({ enabled: z.boolean().optional(), key: secretText, replaceMemory: z.boolean().optional(), bank: z.enum(["perBot", "shared"]).optional() }).optional(),
   groq: z.object({ key: secretText, url: optionalText }).optional(),
   greenference: z.object({ key: secretText }).optional(), modelgo: z.object({ key: secretText }).optional(),
   meta: z.object({ key: secretText, url: optionalText }).optional(),
@@ -410,7 +410,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   language?: string; computerName?: string;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string }; minimax?: { key?: string };
-  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string }; /** Hindsight Cloud as every bot's outside memory: on only with `enabled` and a key. */ hindsight?: { enabled?: boolean; key?: string };
+  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string }; /** Hindsight Cloud as every bot's outside memory: on only with `enabled` and a key. `replaceMemory` (off by default) uses it instead of each bot's built-in memory; `bank` picks one bank per bot (`perBot`, the default) or one for all bots (`shared`). */ hindsight?: { enabled?: boolean; key?: string; replaceMemory?: boolean; bank?: "perBot" | "shared" };
   groq?: { key?: string; url?: string };
   greenference?: { key?: string }; modelgo?: { key?: string };
   meta?: { key?: string; url?: string };
