@@ -24,6 +24,8 @@ export interface FillCandidate extends LoginPlace {
   acceptsPage?(pageUrl: string): boolean;
   /** Reads the login again right before filling on `pageUrl` so username, rules and secrets come from one item; null when `pageUrl` does not match. */
   prepare?(pageUrl: string): Promise<{ login: FillCandidate; secrets: { password: string; totp: TotpKey | null } } | null>;
+  /** Checked before writing a previously prepared secret on a later step; returns a refusal message when the source is no longer available. */
+  revalidate?(): string | null;
 }
 
 export interface FillLoginDeps {
@@ -818,6 +820,10 @@ class LoginRun {
       this.checkActive();
       this.deps.remember(this.secrets.password, "password", this.login.bots);
       if (this.secrets.totp) this.deps.remember(this.secrets.totp.secret, "password", this.login.bots);
+    }
+    if (!moved && this.secrets && (fields.password || (fields.code > 0 && Boolean(this.secrets.totp)))) {
+      const refusal = this.login.revalidate?.();
+      if (refusal) return { kind: "rejected", text: refusal };
     }
     if (!moved && fields.password && this.secrets && await fill("password", this.secrets.password)) typed.push(["password", "password"]);
     if (!moved && fields.code > 0 && this.secrets?.totp) {

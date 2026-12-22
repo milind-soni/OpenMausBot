@@ -184,7 +184,9 @@ export class BitwardenLogins implements VaultProvider {
   private refreshedAt: number | null = null;
   private fillCheckedAt: number | null = null;
   private syncedAt: number | null = null;
-  private syncing: { credentials: string; run: Promise<void> } | null = null;
+  private syncChain: Promise<void> = Promise.resolve();
+  private syncing: { credentials: string; generation: number; run: Promise<void> } | null = null;
+  private fillSyncFailed: { at: number; error: BitwardenProblem; credentials: string; generation: number } | null = null;
   private error: BitwardenProblem | undefined;
   private refreshing: Promise<BitwardenStatus> | null = null;
   /** Bumped on disconnect, clear, or a new connection so in-flight reads from an earlier connection are ignored. */
@@ -261,6 +263,7 @@ export class BitwardenLogins implements VaultProvider {
     this.fillCheckedAt = null;
     this.syncedAt = null;
     this.syncing = null;
+    this.fillSyncFailed = null;
     this.error = undefined;
     this.lastUsed.clear();
   }
@@ -276,6 +279,7 @@ export class BitwardenLogins implements VaultProvider {
       this.syncing = null;
       this.syncedAt = null;
       this.fillCheckedAt = null;
+      this.fillSyncFailed = null;
     }
     const active = () => generation === this.generation && (Boolean(candidate) || sameCredentials(this.credentials(), credentials));
     try {
@@ -332,7 +336,10 @@ export class BitwardenLogins implements VaultProvider {
       // tool failing to install, whose own message names the download and never the account.
       const problem = problemOf(error);
       if (candidate) throw problem;
-      if (active()) this.error = problem;
+      if (active()) {
+        this.error = problem;
+        this.fillSyncFailed = { at: this.now(), error: problem, credentials: credentialKey(credentials), generation };
+      }
       return this.status();
     }
   }
@@ -360,6 +367,7 @@ export class BitwardenLogins implements VaultProvider {
         this.signedInAs = null;
         this.syncedAt = null;
         this.fillCheckedAt = null;
+        this.fillSyncFailed = null;
       }
       signedOut = true;
     }
@@ -398,16 +406,34 @@ export class BitwardenLogins implements VaultProvider {
 
   private sync(credentials: BitwardenCredentials, options: { force?: boolean; maxAgeMs?: number } = {}): Promise<void> {
     const maxAgeMs = options.maxAgeMs ?? SYNC_EVERY_MS;
-    if (!options.force && this.syncedAt !== null && this.now() - this.syncedAt < maxAgeMs) return Promise.resolve();
     const key = credentialKey(credentials);
-    if (!options.force && this.syncing?.credentials === key) return this.syncing.run;
-    const prior = this.syncing?.credentials === key ? this.syncing.run : null;
     const generation = this.generation;
-    const run = (prior ? prior.catch(() => {}) : Promise.resolve())
+    if (!options.force && this.syncedAt !== null && this.now() - this.syncedAt < maxAgeMs) return Promise.resolve();
+    if (!options.force && this.fillSyncFailed !== null
+      && this.fillSyncFailed.credentials === key
+      && this.fillSyncFailed.generation === generation
+      && this.now() - this.fillSyncFailed.at < Math.min(maxAgeMs, FILL_FRESH_MS)) {
+      return Promise.reject(this.fillSyncFailed.error);
+    }
+    if (!options.force && this.syncing?.credentials === key && this.syncing.generation === generation) return this.syncing.run;
+    const prior = this.syncChain;
+    const run = prior
       .then(() => { if (generation === this.generation) return this.call(credentials, ["sync"]); })
-      .then(() => { if (this.syncing?.run === run && generation === this.generation) this.syncedAt = this.now(); })
+      .then(() => {
+        if (generation === this.generation) {
+          this.syncedAt = this.now();
+          this.fillSyncFailed = null;
+        }
+      }, (error) => {
+        const problem = problemOf(error);
+        if (generation === this.generation && sameCredentials(this.credentials(), credentials)) {
+          this.fillSyncFailed = { at: this.now(), error: problem, credentials: key, generation };
+        }
+        throw problem;
+      })
       .finally(() => { if (this.syncing?.run === run) this.syncing = null; });
-    this.syncing = { credentials: key, run };
+    this.syncChain = run.catch(() => {});
+    this.syncing = { credentials: key, generation, run };
     return run;
   }
 
@@ -479,11 +505,17 @@ export class BitwardenLogins implements VaultProvider {
         id: entry.id, site: place.site, hosts: [...place.hosts], exactHost: place.exactHost, username: entry.username, source: "bitwarden", bots: "all",
         acceptsPage: (url) => bitwardenItemMatches(uris, url),
         prepare: async (url) => {
+          const credentials = this.credentials();
+          const generation = this.generation;
+          if (!credentials) throw new Error(`This login is no longer in ${this.label}, or has no password there.`);
           const live = await this.readLogin(entry.itemId, url);
           if (!live.place) return null;
           const login: FillCandidate = {
             id: entry.id, site: live.place.site, hosts: [...live.place.hosts], exactHost: live.place.exactHost, username: live.username, source: "bitwarden", bots: "all",
             acceptsPage: (next) => bitwardenItemMatches(live.rules, next),
+            revalidate: () => generation === this.generation && sameCredentials(this.credentials(), credentials)
+              ? null
+              : `This login is no longer in ${this.label}, or has no password there.`,
             secrets: readSecrets,
           };
           return { login, secrets: live.secrets };

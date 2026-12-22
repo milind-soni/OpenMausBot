@@ -849,4 +849,32 @@ describe("fill_login re-reads a login before typing", () => {
     expect(outcome.text).toContain("has the username");
     expect(current.typed).toEqual([]);
   });
+
+  it("refuses step two when a previously prepared vault login becomes unavailable before the password step", async () => {
+    let available = true;
+    const { page: current, fill } = runWithCandidate(
+      "https://app.example.com/login",
+      `<form><input name="username" autocomplete="username"><button type="submit">Next</button></form>`,
+      {
+        ...exactAppLogin("alice"),
+        prepare: async () => ({
+          login: {
+            ...exactAppLogin("alice", "fake-live-password"),
+            acceptsPage: (url) => url.startsWith("https://app.example.com/"),
+            revalidate: () => available ? null : "This login is no longer in Bitwarden, or has no password there.",
+          },
+          secrets: { password: "fake-live-password", totp: null },
+        }),
+      },
+    );
+    current.answer = () => {
+      available = false;
+      return { navigate: { url: "https://app.example.com/password", html: `<form><input name="password" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>` } };
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("no longer in Bitwarden");
+    expect(current.typed).toEqual(["alice"]);
+    expectNoSecret(outcome, current, ["fake-live-password"]);
+  });
 });
