@@ -36,6 +36,8 @@ type MeetingRound = {
   after?: () => void;
 };
 type SpokenPlan = MeetingRound & { route: ((signal: AbortSignal) => Promise<MeetingRound | "cancelled">) | null };
+/** Says who answers a line, from the room's active members and those of them that can take a turn. */
+export type MeetingPlanner = (members: BotRecord[], routable: BotRecord[]) => SpokenPlan;
 
 export interface MeetingHostDeps {
   dataDir: string;
@@ -53,8 +55,10 @@ export interface MeetingHostDeps {
   held(groupId: string, botId: string): boolean;
   /** Why this bot may not start a turn now (the spend limit, a usage cap), or null. */
   capRefusal(botId: string, language: string | undefined): string | null;
-  /** One turn in this thread for exactly this bot, on this line from the person. Throws when it cannot start. */
-  turn(input: { groupId: string; threadId: string; botId: string; text: string; sendId?: string; sender: MeetingRecord["starter"]["sender"] }): void;
+  /** One turn in this thread on this line: for exactly this bot, or in a running meeting for whoever its plan names.
+   * Throws when it cannot start. */
+  turn(input: { groupId: string; threadId: string; text: string; sendId?: string; sender: MeetingRecord["starter"]["sender"] }
+    & ({ botId: string } | { meetingId: string; plan: MeetingPlanner })): void;
   /** Starts a bot's turn on a piece of meeting work, in that bot's own chat. Throws when it cannot start. */
   work(input: { botId: string; threadId: string; text: string; sendId: string; sender: MeetingRecord["starter"]["sender"] }): Promise<unknown>;
   answerQuestion(input: { auth: RequestAuth; threadId: string; requestId: string; behavior: "answer"; message: string }): Promise<{ ok: boolean }>;
@@ -216,23 +220,28 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     return true;
   }
 
-  function consult(meeting: MeetingRecord, botId: string, question: string): void {
+  /** Puts a line to the room while the meeting runs. */
+  function putToRoom(meeting: MeetingRecord, text: string, sender: MeetingRecord["starter"]["sender"], plan: MeetingPlanner): void {
     try {
-      deps.turn({ groupId: meeting.groupId, threadId: meeting.threadId, botId, text: question, sender: { name: serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.recapSender") } });
+      deps.turn({ groupId: meeting.groupId, threadId: meeting.threadId, meetingId: meeting.id, text, sender, plan });
     } catch (error) {
-      console.warn("room meetings: a teammate could not answer a question", error);
+      console.warn("room meetings: a line could not be put to the room", error);
     }
+  }
+
+  function consult(meeting: MeetingRecord, botId: string, question: string): void {
+    const sender = { name: serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.recapSender") };
+    putToRoom(meeting, question, sender, (_members, routable) => ({
+      responders: routable.filter((bot) => bot.id === botId), route: null, parts: new Map([[botId, [question]]]), consult: true,
+    }));
   }
 
   /** The director failed on a line it had held for more: it goes to whoever is named in it, as any other failed line. */
   function unanswered(meeting: MeetingRecord, text: string): void {
     const room = store.group(meeting.groupId);
     if (!room || meeting.state !== "open" || blockers.hear(meeting, text)) return;
-    const round = planByName(meeting.threadId, text, membersOf(meeting), onCall(meeting), room.defaultResponder, room.name);
-    if (round.route || round.responders.length) round.after?.();
-    for (const bot of round.responders) {
-      if (!round.idleIds?.includes(bot.id)) consult(meeting, bot.id, round.parts?.get(bot.id)?.join("\n") ?? text);
-    }
+    putToRoom(meeting, text, meeting.starter.sender, (members, routable) =>
+      planByName(meeting.threadId, text, members, routable, room.defaultResponder, room.name));
   }
 
   function brainFor(meeting: MeetingRecord): MeetingBrain | null {

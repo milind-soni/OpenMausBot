@@ -700,6 +700,22 @@ describe("talking over a bot on a Mac that takes its voice out of the microphone
     await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
   });
 
+  it("takes no yes for an approval whose voice failed, and asks it again after the next line", async () => {
+    show([]);
+    speak.mockImplementationOnce(async (_text: string, options: { onError?: (error: string) => void }) => { options.onError?.("no voice"); });
+    show([{ id: "ask", at: 3, kind: "options", role: "bot", card: {
+      requestId: "request", tool: "Bash", title: "Confirm", subtitle: "Run it?", options: ["Yes", "No"],
+    } } as Message]);
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledOnce());
+    await settle();
+    say("yes");
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "sendGroup", text: "yes" }));
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
+    await settle();
+    say("yes");
+    expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "decideRequest", behavior: "allow" }));
+  });
+
   it("keeps listening while another bot is still working on its answer", async () => {
     show([]);
     show([{ ...reply }], true);

@@ -80,7 +80,7 @@ export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: 
       return;
     }
     if (open) finish();
-    open = { id: made.meeting.id, groupId: group.id, threadId: made.meeting.threadId };
+    const started = open = { id: made.meeting.id, groupId: group.id, threadId: made.meeting.threadId };
     beat = setInterval(() => {
       const meeting = open;
       if (!meeting) return;
@@ -88,7 +88,9 @@ export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: 
         if (error instanceof ApiError && error.status >= 400 && error.status < 500 && open === meeting) endCall(meeting.groupId);
       });
     }, BEAT_MS);
-    openRoomThreadThen(store.dispatch, store.state(), group.id, made.meeting.threadId, (id) => store.dispatch({ type: "select", id }));
+    openRoomThreadThen(store.dispatch, store.state(), group.id, made.meeting.threadId, (id) => store.dispatch({ type: "select", id }),
+      // The call shows only in its own thread, so without that thread nobody could see or end it.
+      () => { if (open === started) endCall(group.id); });
     startCall(group.id, made.meeting.threadId);
   } catch (error) {
     if (starting === mine) store.dispatch({ type: "error", message: refusal(error) });

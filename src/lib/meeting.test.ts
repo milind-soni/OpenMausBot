@@ -39,9 +39,17 @@ describe("a room meeting from this window", () => {
     expect(path).toBe("/api/groups/room-1/meetings");
     expect(JSON.parse(init.body)).toMatchObject({ sendId: expect.stringMatching(/^meeting-[\w-]{16,}$/), title: expect.stringMatching(/^Meeting · /), client: expect.stringMatching(/^window-/) });
     expect(store.dispatch).toHaveBeenCalledWith({ type: "groupPatched", group: { id: "room-1" } });
-    expect(openRoomThreadThen).toHaveBeenCalledWith(store.dispatch, expect.anything(), "room-1", "thread-m", expect.any(Function));
+    expect(openRoomThreadThen).toHaveBeenCalledWith(store.dispatch, expect.anything(), "room-1", "thread-m", expect.any(Function), expect.any(Function));
     expect([currentCall(), callThread()]).toEqual(["room-1", "thread-m"]);
     expect(openMeeting()).toEqual({ id: "meeting-1", groupId: "room-1", threadId: "thread-m" });
+  });
+
+  it("ends a meeting whose thread could not be opened, since its call would show nowhere", async () => {
+    api.mockResolvedValueOnce({ meeting: { id: "meeting-1", threadId: "thread-m" } });
+    await startMeeting({ id: "room-1" }, store);
+    openRoomThreadThen.mock.calls[0]!.at(-1)();
+    expect([currentCall(), openMeeting()]).toEqual([null, null]);
+    expect(posts("end")).toHaveLength(1);
   });
 
   it("keeps the meeting alive with a beat and ends it when the call ends for any reason", async () => {

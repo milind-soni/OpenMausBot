@@ -426,19 +426,22 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
         const prompt = linePrompt(run.text, { room, lineIds, mode, fresh: talk.fresh || !remembers, blocker, previous, left });
         const reader = createDirectorReader(room.members, deps.limits);
         const seen: Seen = { consults: [], waits: false, acted: 0, token: target, blocker, previous, left };
-        let started = false;
-        const first = setTimeout(() => { if (!started) run.controller.abort(new DOMException("the director did not start answering", "TimeoutError")); }, remembers ? DIRECTOR_FIRST_MS : DIRECTOR_WRITE_MS);
+        let streamed = false;
+        const first = setTimeout(() => run.controller.abort(new DOMException("the director did not start answering", "TimeoutError")), remembers ? DIRECTOR_FIRST_MS : DIRECTOR_WRITE_MS);
         try {
           asked += 1;
           const whole = await talk.ask(prompt, {
             signal: run.controller.signal,
             timeoutMs: DIRECTOR_TOTAL_MS,
             onDelta: (chunk) => {
-              started = true;
-              for (const action of reader.push(chunk)) apply(action, run, seen);
+              streamed = true;
+              for (const action of reader.push(chunk)) {
+                clearTimeout(first);
+                apply(action, run, seen);
+              }
             },
           });
-          if (!started) for (const action of reader.push(whole)) apply(action, run, seen);
+          if (!streamed) for (const action of reader.push(whole)) apply(action, run, seen);
           for (const action of reader.end()) apply(action, run, seen);
         } catch (error) {
           if (run.superseded) return { kind: "done", consults: [] };

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TextSession, TextSessionAsk } from "./contracts.ts";
-import { createMeetingBrain, DIRECTOR_READY, DIRECTOR_RETRY_MS, WAIT_PATIENCE_MS, type BrainLine, type MeetingBrainDeps } from "./meeting-brain.ts";
+import { createMeetingBrain, DIRECTOR_FIRST_MS, DIRECTOR_READY, DIRECTOR_RETRY_MS, WAIT_PATIENCE_MS, type BrainLine, type MeetingBrainDeps } from "./meeting-brain.ts";
 
 type Answer = string | Error | ((prompt: string, options: TextSessionAsk) => Promise<string>);
 const script = (...actions: unknown[]) => actions.map((action) => JSON.stringify(action)).join("\n");
@@ -507,6 +507,18 @@ describe("a line the person has not finished", () => {
     expect(m.unanswered).toEqual(["Hazel look at pricing"]);
     expect(await m.hear("Orbit, are you there?")).toMatchObject({ kind: "failed", reason: "failed" });
     expect(await m.hear("Orbit?")).toMatchObject({ kind: "failed", reason: "no_model" });
+  });
+
+  it("gives up on an answer that starts but never gets to a first action", async () => {
+    vi.useFakeTimers();
+    const stuck: Answer = (_prompt, ask) => new Promise((_resolve, reject) => {
+      ask.onDelta?.('{"say":"Haz');
+      ask.signal?.addEventListener("abort", () => reject(ask.signal!.reason), { once: true });
+    });
+    const m = meeting([stuck]);
+    const heard = m.hear("Hazel look at pricing");
+    await vi.advanceTimersByTimeAsync(DIRECTOR_FIRST_MS + 100);
+    expect(await heard).toMatchObject({ kind: "failed", text: "Hazel look at pricing" });
   });
 
   it("joins words said while the director still starts to the line before them", async () => {

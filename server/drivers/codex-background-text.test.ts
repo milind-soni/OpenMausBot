@@ -320,9 +320,12 @@ describe("Codex generateMemoryText (fake CLI)", () => {
 
   it("keeps a bot's own Fast tier in its meeting, and never makes other background work fast", async () => {
     const codex = await create();
-    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high" });
-    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high" });
-    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback });
+    const usage: TextGenerationUsage[] = [];
+    const onUsage = (entry: TextGenerationUsage) => usage.push(entry);
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high", onUsage });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high", onUsage });
+    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback, onUsage });
+    expect(usage.map(entry => entry.model)).toEqual(["gpt-fake-default+priority", "gpt-fake-default", "gpt-fake-default"]);
     expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
     expect(calls().map(call => call.argv.filter(arg => arg.startsWith("service_tier=")))).toEqual([['service_tier="priority"'], [], []]);
   });

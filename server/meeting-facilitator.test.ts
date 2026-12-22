@@ -52,9 +52,11 @@ describe("silent meeting facilitator", () => {
     const picked = interpret(line, [[2, "draft the brief"], [3, "build the site"]]);
     expect(picked?.parts.get("t")).toEqual(["build the site with a dark theme"]);
     expect(picked?.parts.get("m")?.[0]).toContain("draft the brief for the launch");
-    const split = interpret(line, [[2, "draft the brief for the launch"], [3, "build the site"], [4, "a dark theme"]]);
+    const unclear = "Maya draft the brief and Theo build the site then the outreach should go to sales";
+    expect(local(unclear).parts?.get("t")).toEqual(["build the site then the outreach should go to sales"]);
+    const split = interpret(unclear, [[2, "draft the brief"], [3, "build the site"], [4, "the outreach"]]);
     expect(split?.parts.get("t")).toEqual(["build the site"]);
-    expect(split?.parts.get("r")).toEqual(["a dark theme"]);
+    expect(split?.parts.get("r")).toEqual(["the outreach"]);
   });
   it("does not stand down someone the line gives work to", () => {
     const line = "Maya draft the brief";

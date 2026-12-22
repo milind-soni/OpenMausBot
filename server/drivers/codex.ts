@@ -1431,10 +1431,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     if (!route) { authBridge?.close(); throw new Error("Codex lists no model for background calls. Refresh models in Settings → AI → Providers, on Codex."); }
     try { return await runCodexBackgroundRoute(route, (id) => {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
+      const serviceTier = options.model && !planAuth && !routed ? codexTierOf(id)?.tier : undefined;
       return runCodexOneShot({
-        spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
-        model: selection.model ?? id, modelProvider: selection.modelProvider,
-        /* A bot's own Fast row stays fast; the app's own background work never is. */ serviceTier: options.model && !planAuth && !routed ? codexTierOf(id)?.tier : undefined,
+        spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options: serviceTier ? { ...options, onUsage: (usage) => options.onUsage?.({ ...usage, model: id }) } : options,
+        model: selection.model ?? id, modelProvider: selection.modelProvider, serviceTier,
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
         describeError: (message) => {
           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";

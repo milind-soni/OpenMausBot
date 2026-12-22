@@ -168,6 +168,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       if (msg?.id !== undefined && msg.method === undefined) {
         const waiter = pending.get(msg.id);
         pending.delete(msg.id);
+        if (Array.isArray(msg.result?.configOptions)) settings = msg.result;
         if (!waiter) return;
         if (msg.error) waiter.reject(Object.assign(new Error(`${name} background ${typeof msg.error?.message === "string" ? msg.error.message.slice(0, 200) : "request failed"}`), { code: msg.error?.code, data: msg.error?.data }));
         else waiter.resolve(msg.result);
@@ -250,7 +251,6 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       const session = await request("session/new", { cwd: input.cwd, mcpServers: [] }).catch((error: unknown) => { throw input.signInRefused?.(error) ? new Error(input.loginNote) : error; });
       if (typeof session?.sessionId !== "string") throw new Error(`${name} background session/new returned no sessionId`);
       sessionId = session.sessionId;
-      settings = session;
       model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
         : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
       const wanted = input.model;
@@ -260,7 +260,6 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
           const reply = await request("session/set_config_option", { sessionId, configId: offered.configId, value: wanted.id });
           // Some engines confirm a switch with an empty reply; one that names another model did not switch.
           const now = acpModelOption(reply, offered.configId)?.currentValue;
-          if (Array.isArray(reply?.configOptions)) settings = reply;
           if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
         }
         model = wanted.id;
@@ -268,6 +267,8 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         if ((offered?.currentValue ?? model) !== wanted.id) throw unavailable(wanted.id);
         model = wanted.id;
       }
+      await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
+      if (!input.model && input.configuredModel) model = input.configuredModel;
       if (input.variant) {
         const variant = acpVariantOption(settings);
         if (variant?.options.some(({ id }) => id === input.variant)) {
@@ -280,8 +281,6 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
           throw unavailable(`${model ?? input.defaultModel} (${input.variant})`);
         }
       }
-      await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
-      if (!input.model && input.configuredModel) model = input.configuredModel;
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
       const reported = result?.usage ?? result?._meta ?? {};
       const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);

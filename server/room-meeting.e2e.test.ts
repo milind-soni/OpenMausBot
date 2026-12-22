@@ -1039,6 +1039,36 @@ describe.skipIf(process.platform === "win32")("a room meeting with its director"
     }
   }, 120_000);
 
+  it("treats a line it held as any other: each teammate its own question, and the facilitator when the director fails", async () => {
+    const f = await meetingFixture(false, true);
+    try {
+      const { channel } = await f.team(["Drew", "Maya", "Theo", "Ravi"]);
+      const { meeting } = await f.startMeeting(channel.id);
+      const speakers = async () => (await f.messages(meeting.threadId)).filter(botText).map((message) => message.from!.name);
+      const settled = async (names: string[]) => {
+        await expect.poll(speakers, POLL).toEqual(names);
+        await expect.poll(() => f.idle(channel.id, meeting.threadId), POLL).toBe(true);
+      };
+      f.direct({ "said nothing more": script({ consult: "Maya", question: "What is left on the banner?" }, { consult: "Theo", question: "Is the API up?" }), "Maya and Theo I": script({ wait: true }) });
+      await f.post(channel.id, meeting, "Maya and Theo I");
+      await settled(["Maya", "Theo"]);
+      expect(f.prompt()).toContain('You are only asked this, as heard from User: [\\"Is the API up?\\"]');
+
+      const line = "the one doing visuals could own the banner and for the API that's Theo then the outreach needs someone while Drew sits this out";
+      f.direct({ "said nothing more": "I am not a script.", "Ravi": "I am not a script.", "the one doing visuals": script({ wait: true }) });
+      f.facilitate([[2, "own the banner"], [3, "for the API"], [0, "the outreach"], [1, null]]);
+      await f.post(channel.id, meeting, line);
+      await settled(["Maya", "Theo", "Maya", "Theo", "Drew", "Drew"]);
+      expect(f.facilitatorCalls()).toHaveLength(1);
+      expect((await f.messages(meeting.threadId)).filter(botText).at(-1)?.text).toContain("the outreach");
+      expect(await f.say(channel.id, meeting, "Ravi")).toEqual(["Ravi"]);
+      expect(f.prompt()).toContain('The host assigned you only these parts (quoted speech): [\\"the outreach\\"]');
+      await f.endMeeting(channel.id, meeting);
+    } finally {
+      await f.close();
+    }
+  }, 120_000);
+
   it("lets a teammate answer for themselves, withdraws dropped work, and carries on by name when the director cannot be read", async () => {
     const f = await meetingFixture(false, true);
     try {

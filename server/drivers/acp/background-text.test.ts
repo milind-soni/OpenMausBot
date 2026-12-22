@@ -15,7 +15,7 @@ import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_VARIANTS", "FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
+const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_VARIANTS", "FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_CONFIG_UPDATES", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
 
 describe("ACP memory one-shot (generateMemoryText)", () => {
   let instance: ProviderInstance | undefined;
@@ -185,6 +185,23 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
 
       it("runs on the level picked for the bot's model", async () => {
         const engine = await create(createAcpDriver(levels));
+        await engine.generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "low" });
+      });
+
+      it.each([["session/new", "m-default"], ["model", "m-bot"]])("goes by the levels sent right behind the answer to %s, not the ones in it", async (after, model) => {
+        const effort = (...ids: string[]) => ({ id: "effort", currentValue: "low", options: ids.map((value) => ({ value, name: value })) });
+        process.env.FAKE_ACP_VARIANTS = JSON.stringify({ [model]: effort("low", "high") });
+        process.env.FAKE_ACP_CONFIG_UPDATES = JSON.stringify([{ after, configOptions: [{ type: "select", ...effort("low") }] }]);
+        const engine = await create(createAcpDriver(levels));
+        await expect(engine.generateMemoryText!("meeting", { model, variant: "high", requireModel: true })).rejects.toThrow(`${model} (high) is unavailable`);
+      });
+
+      it("picks the level once the engine's own setup has picked the model", async () => {
+        const engine = await create(createAcpDriver({
+          ...levels, selectModel: undefined,
+          configureSession: async ({ request, sessionId, turn }) => { await request("session/set_config_option", { sessionId, configId: "model", value: turn.model }); },
+        }));
         await engine.generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true });
         expect(ranOn()).toMatchObject({ model: "m-bot", variant: "low" });
       });

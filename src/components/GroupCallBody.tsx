@@ -307,14 +307,19 @@ export default function GroupCall({ group, members }: { group: Group; members: B
         through.current = false;
         openMic(true);
       } else hush();
-      await speaker.speak(text, { botId: member?.id, voiceId: member?.voice, playbackRate: member?.voicePlaybackRate ?? defaultPlaybackRate.current, followCaptions: !!meeting });
-      return alive.current && ownsCall() && sayGeneration.current === mine;
+      let played = true;
+      await speaker.speak(text, {
+        botId: member?.id, voiceId: member?.voice, playbackRate: member?.voicePlaybackRate ?? defaultPlaybackRate.current, followCaptions: !!meeting,
+        onError: () => { played = false; },
+      });
+      if (!alive.current || !ownsCall() || sayGeneration.current !== mine) return false;
+      return played ? "played" : "failed";
     },
     [ownsCall, hush, move, meeting, finishPartial, openMic],
   );
 
   const enqueueSpeech = useCallback(
-    (text: string, member?: Bot, answerAfter = false, read?: () => void, id?: string) => {
+    (text: string, member?: Bot, answerAfter = false, read?: (played: boolean) => void, id?: string) => {
       const generation = queueGeneration.current;
       const jobId = ++nextJobId.current;
       queuedJobs.current.add(jobId);
@@ -327,10 +332,11 @@ export default function GroupCall({ group, members }: { group: Group; members: B
           while (partial.current && generation === queueGeneration.current) await partial.current.done;
           if (generation !== queueGeneration.current) return;
           if (member) setToRead((ids) => withoutFirst(ids, member.id));
-          if (!await say(text, member, id)) return;
+          const said = await say(text, member, id);
+          if (!said) return;
           unread.current = unread.current.filter((one) => one !== id);
           reading.current = null;
-          read?.();
+          read?.(said === "played");
         })
         .finally(() => {
           if (generation !== queueGeneration.current) return;
@@ -682,8 +688,15 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       const skillPrompt = approval.message.card?.skillRequest?.action === "update"
         ? `${name} wants to update a learned skill. Open the group thread to review the complete skill before replacing the current version. You can say no to deny it.`
         : `${name} wants to enable a new learned skill. Open the group thread to review the complete skill before enabling it. You can say no to deny it.`;
-      enqueueSpeech(isSkillApproval(approval) && !titledCard(approval.message.card) ? skillPrompt : spokenApprovalPrompt(approval, name), member, true, () => {
-        if (askedApproval.current === asked) asked.armed = true;
+      enqueueSpeech(isSkillApproval(approval) && !titledCard(approval.message.card) ? skillPrompt : spokenApprovalPrompt(approval, name), member, true, (played) => {
+        if (askedApproval.current !== asked) return;
+        if (played) {
+          asked.armed = true;
+          return;
+        }
+        // Nobody heard it, so no "yes" can be meant for it. It is asked again after the person's next line.
+        deferred.current = asked.requestId;
+        askedApproval.current = null;
       });
     }
 

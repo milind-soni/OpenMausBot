@@ -78,6 +78,26 @@ describe("room meetings", () => {
     expect(first.meeting.threadId).toMatch(/^thread-start-key-1-/);
   });
 
+  it("does not hand a meeting to another window that repeats its start", () => {
+    const { meetings } = setup();
+    started(meetings);
+    expect(meetings.start({ groupId: "room-1", title: "Again", startKey: "start-key-1", starter: { ...starter, client: "window-bbbbbbbb" } })).toMatchObject({ code: "meeting_elsewhere" });
+    expect(started(meetings).created).toBe(false);
+  });
+
+  it("finishes an ended meeting that failed at the next sweep, for the person who ended it, and only once", () => {
+    const { meetings, ended } = setup();
+    const { meeting } = started(meetings);
+    const auth = { kind: "owner" } as never;
+    ended.mockImplementationOnce(() => { throw new Error("bots.json could not be written"); });
+    meetings.end(meeting.id, "hung_up", auth);
+    expect(ended).toHaveBeenCalledOnce();
+    meetings.sweep();
+    expect(ended).toHaveBeenLastCalledWith(meeting, auth);
+    meetings.sweep();
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses a second window while one holds the room, and the same window ends its old meeting", () => {
     const { meetings, ended } = setup();
     const first = started(meetings);

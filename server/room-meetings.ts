@@ -95,6 +95,8 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   const path = join(deps.dataDir, FILE);
   let meetings: MeetingRecord[] = [];
   let unsaved = false;
+  /** Ended meetings whose work or record is not finished, with who ended them. */
+  const unsettled = new Map<string, RequestAuth | undefined>();
 
   function load(): void {
     if (!existsSync(path)) return;
@@ -135,11 +137,12 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
 
   function start(input: { groupId: string; title: string; startKey: string; starter: MeetingStarter; auth?: RequestAuth }): { meeting: MeetingRecord; created: boolean } | MeetingRefusal {
     const again = meetings.find((meeting) => meeting.startKey === input.startKey && meeting.groupId === input.groupId);
-    if (again) return live(again) ? { meeting: again, created: false } : refusal(409, "meeting_over", "That meeting has already ended.");
-    const busy = openIn(input.groupId);
+    if (again && !live(again)) return refusal(409, "meeting_over", "That meeting has already ended.");
+    const busy = again ?? openIn(input.groupId);
     if (busy && (busy.starter.actor !== input.starter.actor || busy.starter.client !== input.starter.client)) {
       return refusal(409, "meeting_elsewhere", "This room already has a meeting going in another window.");
     }
+    if (again) return { meeting: again, created: false };
     const title = oneLine(input.title, MEETING_LIMITS.threadTitle);
     if (!title) return refusal(400, "bad_title", "A meeting needs a title.");
     const made = deps.thread(input.groupId, title, input.startKey);
@@ -216,12 +219,19 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   }
 
   function settle(meeting: MeetingRecord, auth?: RequestAuth): void {
-    try { deps.ended(meeting, auth); } catch (error) { console.warn("room meetings: could not finish an ended meeting", error); }
+    try {
+      deps.ended(meeting, auth);
+      unsettled.delete(meeting.id);
+    } catch (error) {
+      unsettled.set(meeting.id, auth);
+      console.warn("room meetings: could not finish an ended meeting; it is tried again", error);
+    }
   }
 
-  /** Ends every meeting whose app has gone quiet. */
+  /** Ends every meeting whose app has gone quiet, and finishes what failed before. */
   function sweep(): void {
     if (unsaved) save();
+    for (const [id, auth] of unsettled) settle(byId(id)!, auth);
     const cutoff = now() - MEETING_LOST_MS;
     for (const meeting of meetings.filter((one) => one.state === "open" && one.lastBeatAt < cutoff)) end(meeting.id, "lost");
   }

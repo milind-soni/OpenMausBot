@@ -251,7 +251,7 @@ import {
   restoreSteeredMessages,
 } from "./steer-queue.ts"; import { createDoneNotice } from "./done-notice.ts";
 import { cancelMeetingLines, channelQueueRecoveryPending, reportedQueueFailure, restoreChannelMessages, type ChannelQueueItem } from "./channel-queue.ts"; import { createRoomQueueDrain } from "./host/room-queue-drain.ts";
-import { createMeetingHost } from "./meeting-host.ts"; import { meetingTurnNote } from "./meeting-turn.ts"; import { meetingOpenItems, meetingOpenItemsPrompt } from "./meeting-open-items.ts"; import { MEETING_REFUSAL } from "./meeting-fence.ts"; import { meetingItemSources } from "./host/meeting-item-sources.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
+import { createMeetingHost, type MeetingPlanner } from "./meeting-host.ts"; import { meetingTurnNote } from "./meeting-turn.ts"; import { meetingOpenItems, meetingOpenItemsPrompt } from "./meeting-open-items.ts"; import { MEETING_REFUSAL } from "./meeting-fence.ts"; import { meetingItemSources } from "./host/meeting-item-sources.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import {
   sendFingerprint,
   SendSequencer,
@@ -10504,7 +10504,7 @@ type StartGroupTurnOptions = {
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
   queuedGroup?: ChannelQueueItem[]; /** What the person pointed at in a member's page: the page's bot reads it on its turn, and the line shows the chips. */ pointed?: RoomPick;
-  /** Spoken in this room meeting (meeting-host.ts plans who answers). */ meetingId?: string; /** Exactly these bots answer, once each, with no routing: work a meeting handed out, its recap. */ responderIds?: string[];
+  /** Spoken in this room meeting (meeting-host.ts plans who answers). */ meetingId?: string; /** Who answers it, where that is not for the meeting's director to say. */ meetingPlan?: MeetingPlanner; /** Exactly these bots answer, once each, with no routing: work a meeting handed out, its recap. */ responderIds?: string[];
 };
 
 function startGroupTurn(
@@ -10605,7 +10605,7 @@ function startGroupTurn(
     });
   }
   const pageBots = channelMode === "chat" ? pointedResponders(options.pointed, availableMembers, () => roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions)) : [];
-  const meetingLine = meetingId ? meetingHost.plan(threadId, text, availableMembers, routableMembers, group.defaultResponder, group.name, replyTo?.id) : null;
+  const meetingLine = meetingId ? options.meetingPlan?.(availableMembers, routableMembers) ?? meetingHost.plan(threadId, text, availableMembers, routableMembers, group.defaultResponder, group.name, replyTo?.id) : null;
   let responders = options.responderIds ? options.responderIds.flatMap((id) => routableMembers.filter((member) => member.id === id)) : meetingLine ? meetingLine.responders : pageBots.length ? pageBots : roomResponders(text, members, !group.dm && channelMode === "chat" ? autoRoomDefault(group.defaultResponder, routableMembers, replyBot) : group.defaultResponder, options.mentions);
   if (!group.dm) {
     const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
@@ -11949,7 +11949,7 @@ const meetingHost = createMeetingHost({ dataDir: DATA_DIR, store, openItems: mee
   groupWire: (groupId, auth) => { const room = store.group(groupId); return room ? personRooms.groupForAuth(auth, groupWithThread(room)) : null; }, broadcastRoom: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); },
   stopThread: (groupId, threadId, meetingId) => { try { cancelMeetingLines(threadId, meetingId); } finally { cancelGroupTurnOperations(groupId, threadId); revokeInternalCapabilitiesForThread(threadId); const speaker = groupSpeakers.get(threadId), bot = speaker && store.bot(speaker.botId); void (bot ? runningTurnInstance(bot, threadId) : undefined)?.adapter.interruptTurn(threadId).catch(() => {}); closeOpenApprovals(threadId); } },
   held: (groupId, botId) => roomHeld(store.group(groupId), botId) || botHolds.held(botId), capRefusal: (botId, language) => { try { assertWithinBudget(cfg, DATA_DIR); } catch (error) { return (error as Error).message; } return usageCapGate.refusal(botId, false, language); },
-  turn: ({ groupId, threadId, botId, text, sendId, sender }) => { startGroupTurn(groupId, text, undefined, sendId, "chat", undefined, { threadId, responderIds: [botId], sender }); },
+  turn: ({ groupId, threadId, text, sendId, sender, ...who }) => { startGroupTurn(groupId, text, undefined, sendId, "chat", undefined, { threadId, sender, ...("plan" in who ? { meetingId: who.meetingId, meetingPlan: who.plan } : { responderIds: [who.botId] }) }); },
   answerQuestion: respondToCard,
   work: ({ botId, threadId, text, sendId, sender }) => new Promise((_resolve, reject) => { startTurn(botId, text, { threadId, sendId, sender, meetingWork: true, allowRoomTurnElsewhere: true, onDispatchError: (message) => reject(new Error(message)) }).catch(reject); }),
 }); ROUTES.push(meetingHost.routes);
