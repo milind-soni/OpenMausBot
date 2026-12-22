@@ -193,9 +193,9 @@ const scenarios: Scenario[] = [
   { name: "misheard-cut-off", room: four, steps: [
     { line: "Hi guys", check: { maxSpeakers: 1, tasks: [] } },
     { line: "Okay you are listening", check: { maxSpeakers: 1, says: /yes|listening|here|hear/i } },
-    { line: "Okay I want Hazel to research some open source get up report about calendars give me fiveI want Orbit to tell me how are people automating their were close with AI want On finding some tips how a bakery can start a podcast and which topic it should talk about bread coffee local suppliers so around that past I want you to research About how the bakery can get custom",
+    { line: "Okay I want Hazel to research some open source get up report about calendars give me fiveI want Orbit to tell me how are people automating their were close with AI want On finding some tips how a bakery can start a podcast and which topic it should talk about bread coffee local suppliers so around that past I want you to research About how the bakery can find its first",
       note: "cut off mid-sentence; misheard: Mochi as On, Pesto as past", check: { silent: true } },
-    { line: "customers for its first week like early regulars", check: { tasks: ["Hazel", "Orbit", "Mochi", "Pesto"], about: { Hazel: /github|repo/i, Orbit: /automat|workflow/i, Mochi: /podcast/i, Pesto: /customer|regular/i } } },
+    { line: "customers like early regulars from around the corner", check: { tasks: ["Hazel", "Orbit", "Mochi", "Pesto"], about: { Hazel: /github|repo/i, Orbit: /automat|workflow/i, Mochi: /podcast/i, Pesto: /customer|regular/i } } },
   ] },
   { name: "misheard-attendance", room: four, steps: [
     { line: "Hello", check: { maxSpeakers: 1 } },
