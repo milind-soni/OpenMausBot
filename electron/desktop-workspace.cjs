@@ -36,6 +36,19 @@ function desktopWorkspaceContextId(value) {
   return value;
 }
 
+/**
+ * The panel measures its box in CSS pixels; setBounds and the window's content size are in DIPs, which differ by the
+ * app window's zoom. Each edge is scaled, so the box keeps its right and bottom edges where the panel's are.
+ */
+function panelBoundsInWindow(bounds, factor) {
+  if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return bounds;
+  if (Object.prototype.toString.call(bounds) !== "[object Object]") return bounds;
+  if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return bounds;
+  const x = Math.round(bounds.x * factor);
+  const y = Math.round(bounds.y * factor);
+  return { x, y, width: Math.round((bounds.x + bounds.width) * factor) - x, height: Math.round((bounds.y + bounds.height) * factor) - y };
+}
+
 function normalizeDesktopWorkspaceBounds(rawBounds, contentSize) {
   if (Object.prototype.toString.call(rawBounds) !== "[object Object]") {
     throw new Error("Desktop workspace bounds are invalid");
@@ -68,6 +81,10 @@ function normalizeDesktopWorkspaceBounds(rawBounds, contentSize) {
  * `toWindow(bounds)` for where they are in the window. Without it, the window's whole content area.
  */
 function createDesktopWorkspaceManager({ owner, createView, notify, partitionPrefix, page = { size: () => owner.getContentSize(), toWindow: (bounds) => bounds } }) {
+  function windowBounds(raw) {
+    const scaled = panelBoundsInWindow(raw, page.zoom?.());
+    return page.toWindow(normalizeDesktopWorkspaceBounds(scaled, page.size()));
+  }
   if (!owner || owner.isDestroyed?.()) throw new Error("The OpenMausBot window is unavailable");
   if (createView?.constructor !== Function) throw new Error("The desktop workspace viewer is unavailable");
   const emit = notify?.constructor === Function ? notify : () => {};
@@ -167,7 +184,7 @@ function createDesktopWorkspaceManager({ owner, createView, notify, partitionPre
       if ([...entries.values()].some((entry) => entry.identity === identity)) {
         throw new Error("That Local VM desktop is already open");
       }
-      const bounds = page.toWindow(normalizeDesktopWorkspaceBounds(input.bounds, page.size()));
+      const bounds = windowBounds(input.bounds);
       const partition = `${partitionPrefix}-${++partitionCounter}`;
       const view = createView({
         webPreferences: {
@@ -215,7 +232,7 @@ function createDesktopWorkspaceManager({ owner, createView, notify, partitionPre
         seen.add(contextId);
         const entry = entries.get(contextId);
         if (!entry) throw new Error("That desktop workspace slot is not open");
-        const bounds = page.toWindow(normalizeDesktopWorkspaceBounds(item.bounds, page.size()));
+        const bounds = windowBounds(item.bounds);
         entry.view.setBounds(bounds);
         entry.view.setVisible(item.visible === true);
       }
@@ -276,4 +293,5 @@ module.exports = {
   desktopWorkspaceContextId,
   desktopWorkspaceUrl,
   normalizeDesktopWorkspaceBounds,
+  panelBoundsInWindow,
 };

@@ -1354,7 +1354,7 @@ function ensureDesktopWorkspace(owner) {
 
   desktopWorkspaceOwner = owner;
   const manager = createDesktopWorkspaceManager({
-    owner, page: { size: () => pageSize(owner), toWindow: (bounds) => pageToWindow(owner, bounds) },
+    owner, page: { zoom: () => pageOf(owner)?.getZoomFactor(), size: () => pageSize(owner), toWindow: (bounds) => pageToWindow(owner, bounds) },
     createView: (options) => new WebContentsView(options),
     partitionPrefix: `openmausbot-desktop-workspace-${randomUUID()}`,
     notify: (state) => {

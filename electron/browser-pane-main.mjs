@@ -14,7 +14,8 @@ import { createDialogGate } from "./browser-pane-under-dialog.mjs";
 import { captureUndrawn, windowDraws } from "./browser-pane-capture.mjs";
 import { fromPageOf, pageOf, pageSize, pageToWindow } from "./place-page.mjs";
 
-const { normalizeDesktopWorkspaceBounds } = desktopWorkspace;
+const { normalizeDesktopWorkspaceBounds, panelBoundsInWindow } = desktopWorkspace;
+export { panelBoundsInWindow };
 const PERSON_INPUT = new Set(["mouseDown", "keyDown", "rawKeyDown", "char", "mouseWheel", "gestureScrollBegin", "touchStart"]);
 const PING_MS = 250;
 const RESOLVE_MS = 5_000;
@@ -42,17 +43,6 @@ export function fromAppWindow(event, window) {
   if (!fromPageOf(event, window)) {
     throw new Error("Sign-in import belongs to the main app window");
   }
-}
-
-/**
- * The panel measures its box in CSS pixels; setBounds and the window's content size are in DIPs, which differ by the
- * app window's zoom. Each edge is scaled, so the box keeps its right and bottom edges where the panel's are.
- */
-export function panelBoundsInWindow(bounds, factor) {
-  if (!isObject(bounds) || !Number.isFinite(factor) || factor <= 0 || factor === 1) return bounds;
-  const x = Math.round(bounds.x * factor);
-  const y = Math.round(bounds.y * factor);
-  return { x, y, width: Math.round((bounds.x + bounds.width) * factor) - x, height: Math.round((bounds.y + bounds.height) * factor) - y };
 }
 
 const NO_PANEL = Object.freeze({ botId: null, threadId: null, profile: null, wanted: false, bounds: null, browser: null });
