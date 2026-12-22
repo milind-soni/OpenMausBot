@@ -519,7 +519,7 @@ import { readLastWorkspaceRestore, type WorkspaceRestoreResult } from "./workspa
 import { repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
 import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-signin.ts";
-import { pairingLinkBase, signInMailTarget } from "./pairing-base.ts"; import { lanUrl, listenHost, reachableAddresses } from "./lan-address.ts"; import { createLanShare } from "./lan-share.ts"; import { createShareComputerRoutes } from "./routes/share-computer.ts"; import { createTailnetShare } from "./tailnet-listener.ts";
+import { pairingLinkBase, signInMailTarget } from "./pairing-base.ts"; import { lanUrl, listenHost, listenLine, reachableAddresses } from "./lan-address.ts"; import { createLanShare } from "./lan-share.ts"; import { createShareComputerRoutes } from "./routes/share-computer.ts"; import { createTailnetShare } from "./tailnet-listener.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts"; import { createSignInTrace } from "./sign-in-trace.ts";
 import {
   hasAuthenticatedRequest,
@@ -14245,9 +14245,9 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
   maintenance: () => workspaceMaintenance.active || providerFleetReloading || providerAuthSessions.active || browserEngineInstall !== null } }));
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
-server.listen(PORT, listenHost(server), async () => {
+const listenAddress = listenHost(server); server.listen(PORT, listenAddress, async () => {
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
-  console.log(`openmausbot server on http://127.0.0.1:${PORT}`); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
+  console.log(listenLine(listenAddress, PORT)); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
   personWaits.boot(); handoffRequests.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); if (CLOUD_TEAM) { let rosterModels: { engine: string; id: string; label: string }[] = []; const readModels = () => void registry.describe({ known: true }).then((all) => { rosterModels = selectableInstances<SelectableInstance>(all).filter((one) => one.enabled !== false).flatMap((one) => one.models.options.filter((option) => !option.custom).map((option) => ({ engine: one.driverKind, id: option.id, label: option.label || option.id }))); }, () => {}); readModels(); setTeamModels(() => { readModels(); return rosterModels; }); } startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startCloudHomeConnectedApps({ cloudHome: CLOUD_HOME !== null, dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.OMB_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
   void afterFirstEngineRead().then(() => { if (builtInBrowserEnabled(cfg)) chromeLauncher.start(); checkpointSeeds.start(); });
   followupsReady = true; afterLaunchSettles(() => engineUpdates.start());
