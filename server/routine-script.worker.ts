@@ -19,8 +19,8 @@ export type WorkerCall = { call: number; tool: "app" | "shell" | "browser" | "fe
 export type WorkerReply = { reply: number; ok: true; value: unknown } | { reply: number; ok: false; error: string };
 
 /** Sent once the start reaches the thread, before the program runs: the run's limit is counted from `started`, the
- * thread's clock (ms since the epoch) at that moment. */
-export type WorkerStarted = { started: number };
+ * process's monotonic clock (`process.hrtime.bigint()`, shared by its threads) at that moment. */
+export type WorkerStarted = { started: bigint };
 
 /** How the program ended, as plain data. */
 export type WorkerEnd =
@@ -62,7 +62,7 @@ const carried: ScriptTools = {
 };
 
 async function run(start: WorkerStart): Promise<void> {
-  port.postMessage({ started: Date.now() } satisfies WorkerStarted);
+  port.postMessage({ started: process.hrtime.bigint() } satisfies WorkerStarted);
   const abort = new AbortController();
   const runtime = Runtime.make({
     limits: { timeoutMs: start.timeoutMs + 1_000, maxOutputBytes: start.resultBytes },

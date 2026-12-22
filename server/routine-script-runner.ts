@@ -327,14 +327,14 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
       timer = setTimeout(() => setImmediate(() => {
         if (!started) resolve({ ok: false, error: NOT_STARTED });
       }), THREAD_START_MS);
-      const startClock = (at: number) => {
+      const startClock = (at: bigint) => {
         if (abort.signal.aborted) return;
         started = true;
         clearTimeout(timer);
         timer = setTimeout(() => {
           const output = describe();
           resolve({ ok: false, error: outOfTime(timeoutMs), ...(output === undefined ? {} : { output }) });
-        }, Math.max(0, timeoutMs - Math.max(0, Date.now() - at)));
+        }, Math.max(0, timeoutMs - Number((process.hrtime.bigint() - at) / 1_000_000n)));
       };
       try {
         // Not the parent's flags (no test loader or inspector port); its heap is capped.
