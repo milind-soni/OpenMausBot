@@ -2,7 +2,6 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
-import hindsightLogo from "@/assets/hindsight/logo.png";
 import klingAiLogo from "@/assets/kling-ai/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
@@ -46,13 +45,10 @@ export const ADPLUG_OFFER_SIGN_UP = adplugSignUp("popup");
 /** Poppy's tracked sign-up page for this partnership. */
 export const POPPY_SIGN_UP = "https://getpoppy.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
 
-/** Hindsight's tracked sign-up page for this partnership. */
-export const HINDSIGHT_SIGN_UP = "https://hindsight.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
-
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
-  // AdPlug is a partner: its all-platforms card leads the list. AdPlug supplies its logo for its cards
+  // AdPlug and Poppy are partners: AdPlug's all-platforms card leads the list. AdPlug supplies its logo for its cards
   // (src/assets/adplug/README.md); each is one of its hosted MCP endpoints, and the others sit at the end of the table.
   {
     id: "adplug",
@@ -66,7 +62,7 @@ export const HOSTED_MCP_APPS = [
     notice: "adplug.notice",
     keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
   },
-  // Poppy is a partner too, so its card follows AdPlug's; AdPlug's keeps the Suggested slot. Poppy's logo is used under
+  // Poppy is a partner too, so its card follows AdPlug's. Poppy's logo is used under
   // the partnership (src/assets/poppy/README.md).
   {
     id: "poppy",
@@ -79,19 +75,6 @@ export const HOSTED_MCP_APPS = [
     description: "poppy.description",
     notice: "poppy.notice",
     keywords: "poppy viral content social media posts instagram tiktok youtube linkedin facebook x twitter reels shorts scripts captions carousels schedule publish creator marketing trends outliers analytics ads",
-  },
-  // Hindsight is our memory partner, so its card follows Poppy's. Its logo is supplied by Hindsight for this
-  // integration (src/assets/hindsight/README.md).
-  {
-    id: "hindsight",
-    label: "Hindsight",
-    partner: true,
-    url: "https://api.hindsight.ai/mcp",
-    icon: { image: hindsightLogo },
-    signUp: HINDSIGHT_SIGN_UP,
-    description: "hindsight.description",
-    notice: "hindsight.notice",
-    keywords: "hindsight memory remember recall retain reflect notes knowledge long-term bank banks",
   },
   {
     id: "whop",
@@ -271,8 +254,8 @@ export const HOSTED_MCP_APPS = [
 export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
 
-/** The partner whose card the Apps page's Suggested section offers. */
-export const PARTNER_APP: HostedApp | undefined = HOSTED_MCP_APPS.find((app) => "partner" in app);
+/** The partners whose cards the Apps page's Suggested section offers, in table order. */
+export const PARTNER_APPS: readonly HostedApp[] = HOSTED_MCP_APPS.filter((app) => "partner" in app);
 
 export type HostedConnections = Readonly<Record<HostedMcpAppId, boolean>>;
 
