@@ -318,6 +318,15 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(calls()[1]!.argv.join(" ")).not.toContain("model_reasoning_effort");
   });
 
+  it("keeps a bot's own Fast tier in its meeting, and never makes other background work fast", async () => {
+    const codex = await create();
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high" });
+    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback });
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
+    expect(calls().map(call => call.argv.filter(arg => arg.startsWith("service_tier=")))).toEqual([['service_tier="priority"'], [], []]);
+  });
+
   it("falls back to the account's default model when no small one is listed", async () => {
     const codex = await create();
     await codex.generateMemoryText!("hello");

@@ -97,6 +97,8 @@ export interface CodexBackgroundArgsInput {
   /** A bare id, as `-m` takes it; a provider rides separately. */
   model: string;
   effort?: TextGenerationOptions["effort"];
+  /** The tier of a Fast row; without one the run is Standard. */
+  serviceTier?: string;
   modelProvider?: string | null;
   providerArgs: readonly string[];
   cwd: string;
@@ -113,6 +115,7 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
     "--cd", input.cwd,
     "--model", input.model,
     ...(input.effort === null ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(input.effort ?? CODEX_BACKGROUND_EFFORT)}`]),
+    ...(input.serviceTier ? ["-c", `service_tier=${JSON.stringify(input.serviceTier)}`] : []),
     "-c", 'approval_policy="never"',
     "-c", 'web_search="disabled"',
     ...(input.modelProvider ? ["-c", `model_provider=${JSON.stringify(input.modelProvider)}`] : []),
@@ -132,6 +135,7 @@ export interface CodexOneShotInput {
   env: Record<string, string | undefined>;
   prompt: string;
   model: string;
+  serviceTier?: string;
   modelProvider?: string | null;
   providerArgs: readonly string[];
   options?: TextGenerationOptions;
@@ -145,7 +149,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
   const cwd = mkdtempSync(join(tmpdir(), "omb-codex-background-"));
   try {
     return await new Promise<string>((resolve, reject) => {
-      const argv = codexBackgroundArgs({ model: input.model, effort: input.options?.effort, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
+      const argv = codexBackgroundArgs({ model: input.model, effort: input.options?.effort, serviceTier: input.serviceTier, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
       const child = input.spawn(input.cli, argv, { cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"], botWork: true });
       const describe = input.describeError ?? ((message: string) => message.slice(0, 400));
       let settled = false;

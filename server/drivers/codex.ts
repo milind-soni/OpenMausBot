@@ -1433,8 +1433,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
       return runCodexOneShot({
         spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
-        model: selection.model ?? id,
-        modelProvider: selection.modelProvider,
+        model: selection.model ?? id, modelProvider: selection.modelProvider,
+        /* A bot's own Fast row stays fast; the app's own background work never is. */ serviceTier: options.model && !planAuth && !routed ? codexTierOf(id)?.tier : undefined,
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
         describeError: (message) => {
           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";
