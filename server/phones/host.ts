@@ -133,9 +133,10 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
         assertActive,
         authorize,
         desktopLocation: requester && read ? async () => {
-          const point = await read(requester.name);
+          const requesterName = requester.name;
+          const point = await read(requesterName);
           assertActive();
-          if (!point || deps.turnOwner(capability) !== owner || locationBot()?.name !== requester.name) {
+          if (!point || deps.turnOwner(capability) !== owner || locationBot()?.name !== requesterName) {
             return phoneErrorResult("Desktop location was not shared.");
           }
           return { content: [{ type: "text", text: JSON.stringify(point) }], structuredContent: point };

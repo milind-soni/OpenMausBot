@@ -130,9 +130,10 @@ describe("desktop location", () => {
     expect(calls).toBe(0);
   });
 
-  it.each(["owner", "grant", "denial"])("drops the result on %s changes", async reason => {
+  it.each(["owner", "grant", "name", "denial"])("drops the result on %s changes", async reason => {
     const h = fixture(async () => {
       if (reason === "grant") h.state.bot!.phoneApps = {};
+      if (reason === "name") h.state.bot!.name = "Renamed";
       if (reason === "owner") h.state.owner = "other";
       return reason === "denial" ? null : point;
     });
