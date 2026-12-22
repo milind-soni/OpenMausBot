@@ -157,6 +157,18 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(promptedModels()).toEqual(["m-default"]);
     });
 
+    it("declines a meeting before sending it to an unselected model", async () => {
+      const engine = await create(createAcpDriver(support));
+      await expect(engine.generateMemoryText!("private meeting", { model: "m-gone", requireModel: true })).rejects.toThrow(/m-gone/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it("does not silently substitute the default if a meeting model can no longer be resolved", async () => {
+      const engine = await create(createAcpDriver({ ...support, resolveTurnModel: () => { throw new Error("removed"); } }));
+      await expect(engine.generateMemoryText!("private meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/m-bot/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
     it("stops before the prompt when the session stays on another model after the switch", async () => {
       process.env.FAKE_ACP_MODEL_STICKS = "1";
       const engine = await create(createAcpDriver(support));
@@ -269,6 +281,12 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       await (await create(GeminiAgentDriver)).generateMemoryText!("prompt", { model: "omni-combo-fast", fallback: botModel("omni-combo-fast") });
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).not.toContain("-m");
+    });
+
+    it("passes the chosen Gemini model on the same command line as a normal turn for meetings", async () => {
+      await (await create(GeminiAgentDriver)).generateMemoryText!("prompt", { model: "gemini-2.5-pro", requireModel: true });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv.slice(-2)).toEqual(["-m", "gemini-2.5-pro"]);
     });
 
     it("ignores a throwing oneShotModel hook and falls back to the stock turn", async () => {

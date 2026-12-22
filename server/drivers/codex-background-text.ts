@@ -96,6 +96,7 @@ const BACKGROUND_FEATURES_OFF = [
 export interface CodexBackgroundArgsInput {
   /** A bare id, as `-m` takes it; a provider rides separately. */
   model: string;
+  effort?: TextGenerationOptions["effort"];
   modelProvider?: string | null;
   providerArgs: readonly string[];
   cwd: string;
@@ -111,7 +112,7 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
     "--sandbox", "read-only",
     "--cd", input.cwd,
     "--model", input.model,
-    "-c", `model_reasoning_effort=${JSON.stringify(CODEX_BACKGROUND_EFFORT)}`,
+    ...(input.effort === null ? [] : ["-c", `model_reasoning_effort=${JSON.stringify(input.effort ?? CODEX_BACKGROUND_EFFORT)}`]),
     "-c", 'approval_policy="never"',
     "-c", 'web_search="disabled"',
     ...(input.modelProvider ? ["-c", `model_provider=${JSON.stringify(input.modelProvider)}`] : []),
@@ -144,7 +145,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
   const cwd = mkdtempSync(join(tmpdir(), "omb-codex-background-"));
   try {
     return await new Promise<string>((resolve, reject) => {
-      const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
+      const argv = codexBackgroundArgs({ model: input.model, effort: input.options?.effort, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
       const child = input.spawn(input.cli, argv, { cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"], botWork: true });
       const describe = input.describeError ?? ((message: string) => message.slice(0, 400));
       let settled = false;

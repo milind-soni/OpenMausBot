@@ -9,6 +9,10 @@ export const BACKGROUND_TEXT_TIMEOUT_MS = 120_000;
 export const BACKGROUND_TEXT_MAX_CHARS = 200_000;
 const MAX_STDOUT_BYTES = 4_000_000;
 
+function unavailable(model: string): Error {
+  return Object.assign(new Error(`The selected model ${model} is unavailable for this background call`), { code: "model_unavailable" });
+}
+
 /** Resolves a one-shot turn model for drivers that accept it outside `selectModel` (for example `-m` and `session/set_model`). */
 export function oneShotTurnModel(
   support: Pick<AcpSupport, "oneShotModel" | "selectModel">,
@@ -17,12 +21,17 @@ export function oneShotTurnModel(
   models: ModelCatalog,
 ): string | undefined {
   const requested = options.model ?? options.fallback?.model;
-  if (!support.oneShotModel || support.selectModel || !requested) return undefined;
+  if (support.selectModel || !requested) return undefined;
+  if (!support.oneShotModel) return options.requireModel ? requested : undefined;
+  let resolved: string | undefined;
   try {
-    return support.oneShotModel(requested, env, models) || undefined;
+    resolved = support.oneShotModel(requested, env, models);
   } catch {
+    if (options.requireModel) throw unavailable(requested);
     return undefined;
   }
+  if (!resolved && options.requireModel && requested !== models.default) throw unavailable(requested);
+  return resolved || undefined;
 }
 
 /** Sets a one-shot's env for the bot's own model, not the engine's default (a local model server may hold only the
@@ -41,6 +50,7 @@ export function applyOneShotEnv(
       ? resolveOneShotModel(support, requestedModel, env, models)
       : undefined)
     : ctx.model;
+  if (options.requireModel && requestedModel && selection && !model && requestedModel !== selection.agentDefault) throw unavailable(requestedModel);
   support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
   return model && selection ? { configId: selection.configId, id: model } : undefined;
 }
@@ -238,6 +248,9 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
           const now = acpModelOption(reply, offered.configId)?.currentValue;
           if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
         }
+        model = wanted.id;
+      } else if (wanted && input.options?.requireModel) {
+        if ((offered?.currentValue ?? model) !== wanted.id) throw unavailable(wanted.id);
         model = wanted.id;
       }
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
