@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,8 +19,8 @@ vi.mock("./attachments.ts", async (original) => {
 });
 
 import { BotApiManager } from "./bot-api.ts";
-import { deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
+import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
+import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, platformAdminReachable, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
@@ -77,6 +77,7 @@ function fakeStore() {
       return line;
     },
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
+    activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
     onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
   };
@@ -261,8 +262,27 @@ describe("the Bot API door on the webhook receiver", () => {
     const attachment = (answer.body as { attachments: Array<{ message: string; index: number }> }).attachments[0]!;
     const response = await fetch(`${h.base}/hooks/api/bots/b1/messages?thread=${answer.body.thread}&message_id=${attachment.message}&attachment_index=${attachment.index}`, { headers: { authorization: `Bearer ${key}` } });
     expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(Buffer.from(await response.arrayBuffer()).equals(png)).toBe(true);
     expect((await fetch(`${h.base}/hooks/api/bots/b1/messages?thread=${answer.body.thread}&message_id=${attachment.message}&attachment_index=1`, { headers: { authorization: `Bearer ${key}` } })).status).toBe(404);
+    deleteAttachment(path);
+  });
+
+  it("serves a text attachment with the charset its file type carries", async () => {
+    const path = join(ATTACHMENTS_DIR, "bot-api-charset.txt");
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    writeFileSync(path, "café — naïve", "utf8");
+    const h = await harness((fake, _botId, _prompt, opts) => {
+      fake.store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: "here", attachments: [{ kind: "file", path, mime: "text/plain", name: "notes.txt" }] });
+      opts.onSettled({ ok: true, text: "here" });
+    });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const answer = await h.call("b1", key, { message: "hi" });
+    const attachment = (answer.body as { attachments: Array<{ message: string; index: number }> }).attachments[0]!;
+    const response = await fetch(`${h.base}/hooks/api/bots/b1/messages?thread=${answer.body.thread}&message_id=${attachment.message}&attachment_index=${attachment.index}`, { headers: { authorization: `Bearer ${key}` } });
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     deleteAttachment(path);
   });
 
@@ -776,5 +796,21 @@ describe("Retry in the app on a line a caller sent", () => {
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
     expect(h.fake.bots.get("b1")!.tasks[0]!).not.toHaveProperty("rewound", true);
     expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toEqual({ status: 200, body: { reply: "", thread: threadId } });
+  });
+});
+
+describe("the embedded platform's admin route", () => {
+  type Probe = Parameters<typeof platformAdminReachable>[0];
+  const request = (headers: Record<string, string>, socket: { remoteAddress?: string } = { remoteAddress: "127.0.0.1" }) => ({ headers, socket }) as unknown as Probe;
+
+  it("answers this machine directly and refuses a proxied, socket or network request unless it arrives on the named admin origin", () => {
+    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }), undefined)).toBe(true);
+    const edge = request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" });
+    expect(platformAdminReachable(edge, undefined)).toBe(false);
+    expect(platformAdminReachable(edge, "https://admin.example.test")).toBe(false);
+    expect(platformAdminReachable(edge, "https://maus.example.test")).toBe(true);
+    expect(platformAdminReachable(edge, "not an origin")).toBe(false);
+    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }, { remoteAddress: "192.0.2.4" }), undefined)).toBe(false);
+    expect(platformAdminReachable(request({ host: "localhost" }, {}), undefined)).toBe(false);
   });
 });

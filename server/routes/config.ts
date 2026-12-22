@@ -1,4 +1,6 @@
 import { liveSavePatch } from "../live-config.ts";
+import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
+import { ABOUT_ME_MAX, normalizeAboutMe } from "../people-about.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
@@ -54,6 +56,7 @@ import { vpsHostLimitProblem } from "../vps-host-limits.ts";
 import { refusalBody, userError, userErrorFields } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import type { Postiz } from "../postiz/service.ts";
+import { checkHindsightKey } from "../hindsight/hindsight.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -69,7 +72,9 @@ export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | ({ o
 export type ConfigStatus = Record<string, unknown>;
 
 export interface ConfigRouteDeps {
-  store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
+  /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
+  mausbotAvailable?(): boolean;
+  store: Pick<Store, "bots" | "botsUnreadable" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
   sessions: Pick<SessionRegistry, "revalidateEmailSessions">;
@@ -116,9 +121,12 @@ export interface ConfigRouteDeps {
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
-  /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
-   * signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
+  /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
+   * a member of a self-hosted server. A function: the profile is this caller's own, and calling it saves it, which the
+   * route does only once the rest of the patch has passed. `"server"`: this caller is the server's owner, so the patch
+   * goes on to the one profile. `"bad-name"`: the name given is not one a person may go by. False: nobody signed in to
+   * save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): (() => void) | false | "server" | "bad-name";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -131,14 +139,60 @@ export interface ConfigRouteDeps {
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
 }
 
-/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
-function isPhoneProfilePhotoPatch(body: unknown): boolean {
+const PHONE_PROFILE_FIELDS: ReadonlySet<string> = new Set(["avatarUrl", "aboutMe"]);
+/** The switches of the desktop's Privacy and Features settings: on or off, each one the owner's own choice. */
+const PHONE_SWITCHES: Readonly<Record<string, ReadonlySet<string>>> = {
+  privacy: new Set(["offTheGrid", "usageData", "dailyCheckin"]),
+  features: new Set(["skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions"]),
+};
+
+/** True when `body` sets only named privacy and feature switches, each to true or false. */
+function isPhoneSwitchPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const groups = Object.entries(body);
+  return groups.length > 0 && groups.every(([group, switches]) => {
+    const names = Object.hasOwn(PHONE_SWITCHES, group) ? PHONE_SWITCHES[group] : undefined;
+    if (!names || typeof switches !== "object" || switches === null || Array.isArray(switches)) return false;
+    const entries = Object.entries(switches);
+    return entries.length > 0 && entries.every(([name, value]) => names.has(name) && typeof value === "boolean");
+  });
+}
+
+const PHONE_IMAGE_SLOT_FIELDS: ReadonlySet<string> = new Set(["provider", "model"]);
+const PHONE_MEDIA_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  imageGen: new Set(["primary", "fallback", "provider", "maxPerTurn", "complexity"]),
+  videoGen: new Set(["provider", "model", "maxPerTurn", "dailyUsd"]),
+};
+
+/** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address
+ * and every other field stay closed (`provider` only as null, which puts Automatic back): a choice reaches only an address the computer already holds. Values go on to the
+ * same schemas as the desktop's save. */
+function isPhoneMediaPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const groups = Object.entries(body);
+  return groups.length > 0 && groups.every(([group, fields]) => {
+    const names = Object.hasOwn(PHONE_MEDIA_FIELDS, group) ? PHONE_MEDIA_FIELDS[group] : undefined;
+    if (!names || typeof fields !== "object" || fields === null || Array.isArray(fields)) return false;
+    const entries = Object.entries(fields);
+    return entries.length > 0 && entries.every(([name, value]) => names.has(name) && (
+      group === "imageGen" && name === "provider"
+        ? value === null
+        : group === "imageGen" && (name === "primary" || name === "fallback")
+        ? value === null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => PHONE_IMAGE_SLOT_FIELDS.has(key)))
+        : true
+    ));
+  });
+}
+
+/** True when `body` is exactly `{ profile }` with the owner's own photo and/or About me as strings: the settings besides keys a paired phone may change. */
+function isPhoneProfilePatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const keys = Object.keys(body);
   if (keys.length !== 1 || keys[0] !== "profile") return false;
   const profile = (body as { profile: unknown }).profile;
-  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
-    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
+  if (typeof profile !== "object" || profile === null || Array.isArray(profile)) return false;
+  const entries = Object.entries(profile);
+  return entries.length > 0 && entries.every(([field, value]) => PHONE_PROFILE_FIELDS.has(field) && typeof value === "string");
 }
 
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
@@ -164,8 +218,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body) && !isPhoneMediaPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -184,14 +238,29 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         if (model?.orgBlocked || model?.needsCliUpdate) return json(res, 400, { error: "This model is unavailable for thread titles." });
         patch.threadTitles.model = checked.selection;
       }
+      // Set when the profile in this patch is the caller's own: held until the rest of the patch has passed, so a
+      // refused patch saves no part of the profile it asked for. Telling whose profile it is does write one field of
+      // its own, the address of the caller's verified claim (host/cloud-team-host.ts selfHostedPerson), which the
+      // Settings read writes anyway and which the patch does not name.
+      let saveOwnProfile: (() => void) | null = null;
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
-        if (!ownProfile(auth, own)) return json(res, 403, { error: "Sign in to this team to have a profile." });
-        delete patch.profile;
-        if (!Object.keys(patch).length) {
-          broadcast({ kind: "config", ...configStatus() });
-          return json(res, 200, configForAccess(configStatus(), auth));
+        const taken = ownProfile(auth, own);
+        if (taken === "bad-name") return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
+        if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
+        if (taken !== "server") {
+          // As the writer will keep it (people-about.ts), so the length refused here is the length that reaches disk.
+          if (own.aboutMe !== undefined && normalizeAboutMe(own.aboutMe).length > ABOUT_ME_MAX) {
+            return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+          }
+          saveOwnProfile = taken;
+          delete patch.profile;
+          if (!Object.keys(patch).length) {
+            saveOwnProfile();
+            broadcast({ kind: "config", ...configStatus() });
+            return json(res, 200, configForAccess(configStatus(), auth));
+          }
         }
       }
       if (patch.onboarding?.hintsSeen && ownHints) {
@@ -261,11 +330,19 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
       const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
+      const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
+      if (mausbotNow && deps.mausbotAvailable?.() !== true) {
+        return json(res, 400, { error: `My Chrome (MausBot) isn't available here, so "${mausbotNow.name}" can't use it. Bots on a Team Cloud or in a hosted workspace never use the person's Chrome, and elsewhere MausBot must be allowed on this place.`, code: "mausbot_unavailable" });
+      }
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])
             .map((profile) => profile.id)
             .filter((id) => !patch.browserProfiles!.some((profile) => profile.id === id));
+      if (removedBrowserProfileIds.length && store.botsUnreadable) {
+        return json(res, 409, { error: "The bot list could not be read at startup, so a browser profile cannot be removed yet: a bot that uses it may only be hidden by that. Repair or restore bots.json and restart first." });
+      }
       const browserChoiceChanged = (patch.browserProfiles ?? []).filter((profile) => {
         const current = cfg.browserProfiles?.find((candidate) => candidate.id === profile.id);
         return current !== undefined && (current.browser ?? null) !== (profile.browser ?? null);
@@ -480,6 +557,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const postizRefusal = await postiz?.configCheck(patch);
       if (postizRefusal) return json(res, postizRefusal.status, { error: postizRefusal.error, code: postizRefusal.code, ...userErrorFields(postizRefusal) });
+      const hindsightKey = patch.hindsight?.key?.trim();
+      if (hindsightKey) {
+        const check = await checkHindsightKey(hindsightKey);
+        if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+      }
       const newBoatToken = patch.box?.token;
       if (newBoatToken?.trim()) {
         const check = await boat.verifyToken(newBoatToken);
@@ -641,6 +723,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Only the desktop's own save has put the key in the encrypted store; a phone's must land in config.json.
       const externalSecretStorage = !pairedDevice && url.searchParams.get("secretStorage") === "external";
       try {
+        // Every check on the rest of the patch has passed, so the profile goes first. A failure after it leaves the
+        // profile saved and the settings beside it unsaved: a member's own two fields, never a setting of this server's.
+        saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
         if (changingVoiceProvider) store.clearVoiceSelections();
@@ -677,6 +762,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
           if (persisted.postiz?.key !== undefined) persisted.postiz.key = "";
+          if (persisted.hindsight?.key !== undefined) persisted.hindsight.key = "";
           saveConfig(persisted);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;

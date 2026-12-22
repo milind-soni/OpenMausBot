@@ -58,6 +58,8 @@ it("Remove from list shows only where the Admin says so and the app can; a Cloud
   expect(offline.retry.mock.calls.length).toBe(looks + 1);
   // Only the press says so: the looks (opening, focus, back online) never clear the wait for the next sign-in code.
   expect(offline.retry.mock.calls.map((call: unknown[]) => call[0] === true)).toEqual([...Array(looks).fill(false), true]);
+  // The window coming to the front says so (a new ask of the person's); the look as it opens and back online do not.
+  expect(offline.retry.mock.calls.slice(0, looks).map((call: unknown[]) => call[0] ?? null)).toEqual([null, "focus", null]);
 });
 
 it("a checkout that wasn't finished continues where this app keeps its page, else on the Cloud page", async () => {
@@ -89,4 +91,42 @@ it("Try again is pressed once at a time: off while its look runs, so a held key 
   expect(button().disabled).toBe(false);
   await click("[data-home-action='retry']");
   expect(offline.retry.mock.calls.length).toBe(before + 2);
+});
+
+it("the person's own server their bots moved to doesn't answer: Use this computer instead, asked first, and a failure is said", async () => {
+  const view: HomeView = { screen: "offline", name: "Garage server", reason: "Your bots are on Garage server.", here: true };
+  const useHere = vi.fn(async () => false);
+  await mount({ ...bridgeOf(view), useHere });
+  expect(host.querySelector("[data-home-action='retry']")?.textContent, "Try again stays").toBe("Try again");
+  expect(host.querySelector("[data-home-use-here-ask]")?.textContent).toBe("Use this computer instead");
+  await click("[data-home-use-here-ask]");
+  expect(host.querySelector("[data-home-use-here] [role='alertdialog'] p")?.textContent)
+    .toBe("Use this computer instead of Garage server? Your bots open here as they were when they moved. Anything they did on Garage server since stays there, and their automations stay off here until you turn them on.");
+  expect(useHere, "nothing changes before the person says yes").not.toHaveBeenCalled();
+  expect(document.activeElement, "the question takes focus, on Cancel").toBe(host.querySelector("[data-home-use-here-cancel]"));
+  await click("[data-home-use-here-cancel]");
+  expect(document.activeElement, "Cancel gives focus back to the choice").toBe(host.querySelector("[data-home-use-here-ask]"));
+  await click("[data-home-use-here-ask]");
+  await click("[data-home-use-here-confirm]");
+  expect(useHere).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-home-use-here] [role='alert']")?.textContent).toBe("This computer couldn't open your bots. Try again in a moment.");
+  await act(async () => root?.unmount());
+  await mount(bridgeOf(view));
+  expect(host.querySelector("[data-home-use-here]"), "an older app without the channel: no such choice").toBeNull();
+  await act(async () => root?.unmount());
+  await mount({ ...bridgeOf({ screen: "offline", name: "Acme" }), useHere });
+  expect(host.querySelector("[data-home-use-here]"), "a Cloud that didn't answer: Try again only").toBeNull();
+});
+
+it("My Cloud left asleep: no promise of how fast it wakes, and Wake it now asks main as a press, which wakes it", async () => {
+  const asleep = bridgeOf({ screen: "asleep" });
+  await mount(asleep);
+  expect(host.querySelector("[role='status']")?.textContent).toBe("My Cloud");
+  expect(host.textContent).toContain("Asleep or off");
+  expect(host.textContent).not.toContain("about a second");
+  expect(host.querySelector("[role='status'] span"), "nothing spins: it waits for the person").toBeNull();
+  const looks = asleep.retry.mock.calls.length;
+  await click("[data-home-action='wake']");
+  expect(host.querySelector("[data-home-action='wake']")?.textContent).toBe("Wake it now");
+  expect(asleep.retry.mock.calls.slice(looks)).toEqual([[true]]);
 });

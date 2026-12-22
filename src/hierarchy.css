@@ -1,0 +1,78 @@
+/* Visual hierarchy: the message box or the latest answer leads each screen, and chrome steps back. */
+
+/* An empty chat's message box calls the person in: a thin ring in the bot's colour breathes out until they click or type
+   (ChatWelcome.tsx sets data-call and --call-ring). Reduced motion keeps a still, faint ring. */
+[data-chat-welcome][data-call] [data-tour="composer"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--call-ring);
+  opacity: 0.25;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-chat-welcome][data-call] [data-tour="composer"]::after {
+    animation: composer-call 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  }
+}
+@keyframes composer-call {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(1.04, 1.32); opacity: 0; }
+}
+
+/* The header model's usage ring (EngineUsage.tsx UsageOutline): a status, not a button. Light green while every window has
+   room; amber once any is at 30% or under, flashing twice as it turns; red at 10% or under. */
+[data-usage-outline] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-success) 30%, transparent);
+}
+[data-usage-outline="low"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-warning);
+}
+[data-usage-outline="out"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-usage-outline="low"] {
+    animation: usage-low-flash 3.2s ease-in-out;
+  }
+}
+@keyframes usage-low-flash {
+  0%, 40%, 100% { box-shadow: inset 0 0 0 1.5px var(--color-warning); }
+  20%, 60% { box-shadow: inset 0 0 0 1.5px var(--color-warning), 0 0 0 4px color-mix(in srgb, var(--color-warning) 28%, transparent); }
+}
+
+/* The Skill Burger above the message box (BurgerPill.tsx) is quiet grey words; hovering it, or the latest exchange it
+   belongs to, brings it to full ink. */
+:is([data-burger-pill]:is(:hover, :focus-within), main:has([role="log"] [data-mid]:not([data-earlier]):hover) [data-burger-pill]) :is([data-burger-quiet], .burger-action:enabled) {
+  color: var(--color-ink);
+}
+
+/* Text stays selectable; only app chrome opts out, so a drag across the chat picks up message text alone. In
+   `@layer base` at zero specificity, so Tailwind v4's `select-text` / `select-all` (in `@layer utilities`) still win. */
+@layer base {
+  :where(
+    [data-look="sidebar"], [data-sidebar-bot-row], [data-sidebar-thread-row], [data-sidebar-phone-bar],
+    [data-look="chat-header"], [data-roomhead-row],
+    [data-look="rail"], [data-chrome-rail], [data-window-frame-bar], [data-page-frame-bar],
+    nav, [role="tab"], [role="toolbar"],
+    [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"],
+    :is([role="dialog"], [role="alertdialog"]) header :is(h1, h2, h3),
+    [data-message-actions], [data-message-time],
+    button
+  ) {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* Typing and copying come back inside chrome: fields, editable text, error lines, and the inline buttons a message's
+     own text is made of (file paths, thread links), so a drag across a sentence keeps every word. A tabled reply holds its
+     action tray, which stays out. */
+  :where(
+    input, textarea, [contenteditable]:not([contenteditable="false"]),
+    [role="alert"],
+    :is([data-citation-source], [data-point-line]) button:not([data-message-actions] button)
+  ) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}

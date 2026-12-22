@@ -3,8 +3,9 @@ import { lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 
-import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import { nativeSkillFolders, readFileNoFollow, skillIndexBlock, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
+import { modelInvocableSkills } from "./skill-model-invocation.ts";
 import { isInside, resolveThroughLinks } from "./sentinel/paths.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { VM_WORKSPACE_GUEST } from "./container-computer.ts";
@@ -45,11 +46,13 @@ function readNativeSkill(root: string, name: string, modelOnly = false, folder =
   const frontmatter = readSkillFrontmatter(text);
   const notInvocable = /^(?:false|no|off|0)$/i.test(frontmatter?.fields["user-invocable"] ?? "");
   if (notInvocable && !modelOnly) return null;
+  const disableModelInvocation = isTruthyFrontmatterFlag(frontmatter?.fields["disable-model-invocation"]);
   const firstParagraph = (frontmatter?.body ?? text).trim().split(/\r?\n\s*\r?\n/)[0]!.replace(/\s+/g, " ");
   const description = (frontmatter?.fields.description || firstParagraph).slice(0, DESCRIPTION_MAX);
   return {
     name, description, folder, file, source: root, sha256: createHash("sha256").update(text).digest("hex"),
     ...(notInvocable ? { modelOnly: true as const } : {}),
+    ...(disableModelInvocation ? { disableModelInvocation: true as const } : {}),
   };
 }
 
@@ -118,10 +121,11 @@ export function projectSkills(engine: SkillTurnEngine, options: { cwd: string; d
 
 /** After the skills from this computer, in a turn's skills index. */
 export function projectSkillsPrompt(skills: readonly NativeSkill[], vmWorkspace?: string): string {
+  const invocable = modelInvocableSkills(skills);
   const vmRoot = vmWorkspace && resolveThroughLinks(vmWorkspace);
-  const listed = vmRoot ? skills.filter(skill => isInside(skill.file, vmRoot)).map(skill => ({
+  const listed = vmRoot ? invocable.filter(skill => isInside(skill.file, vmRoot)).map(skill => ({
     ...skill, file: posix.join(VM_WORKSPACE_GUEST, relative(vmRoot, skill.file).split(sep).join("/")),
-  })) : skills;
+  })) : invocable;
   return skillIndexBlock({
     intro: "Skills in this project:",
     guidance: "The project you are working in ships these for any AI agent. Before starting a task one of them covers, read " +
@@ -146,6 +150,7 @@ export function nativeSkillListing(skill: NativeSkill, enabled = true): SkillLis
     warnings: [],
     skippedFiles: [],
     origin: "native",
+    ...(skill.disableModelInvocation ? { disableModelInvocation: true as const } : {}),
   };
 }
 

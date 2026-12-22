@@ -3,6 +3,7 @@
 // walking up to ./node_modules.
 import { execFile, spawn } from "node:child_process";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -289,7 +290,23 @@ if (listening) {
     const bytes = Buffer.from(await download.arrayBuffer());
     assert.equal(bytes.length, archive.bytes);
     assert.equal(bytes.subarray(0, 16).toString(), "OMB-WORKSPACE-1\n");
-    backupReport = { ok: true, bytes: bytes.length };
+    // The way back in: the same file uploaded in parts and opened by the bundled worker, as a job asked after.
+    const upload = `http://127.0.0.1:${port}/api/workspace-backup/uploads/${randomUUID()}`, half = Math.ceil(bytes.length / 2);
+    for (const offset of [0, half]) {
+      const part = await fetch(`${upload}?offset=${offset}&total=${bytes.length}`, { method: "PUT", headers: { "content-type": "application/octet-stream" },
+        body: bytes.subarray(offset, offset + half), signal: AbortSignal.timeout(30_000) });
+      assert.equal(part.status, 200, `Packaged server did not take an upload part: ${await part.text()}`);
+    }
+    const check = `http://127.0.0.1:${port}/api/workspace-backup/preview-jobs/${randomUUID()}`;
+    let opened = await (await fetch(check, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: upload.split("/").at(-1), password: "packaged-fixture-password-only" }), signal: AbortSignal.timeout(30_000) })).json();
+    for (const until = Date.now() + 60_000; opened.state === "running" && Date.now() < until;) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      opened = await (await fetch(check, { signal: AbortSignal.timeout(30_000) })).json();
+    }
+    assert.equal(opened.state, "ready", `Packaged backup worker did not open an uploaded backup: ${JSON.stringify(opened)}`);
+    assert.equal(opened.summary.format, "openmaus.workspace-backup");
+    backupReport = { ok: true, bytes: bytes.length, opened: true };
   } catch (error) { backupReport = { error: String(error) }; }
 }
 

@@ -4,6 +4,8 @@ import { boatHealth } from "../boat-health.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, perBotLocalVmLimitProblem, type AppConfig } from "../config.ts";
 import {
+  containerRuntimeStatus,
+  sh,
   containerComputerAction,
   containerComputerExists,
   containerComputerScreenshot,
@@ -13,13 +15,15 @@ import {
   type LocalVmTarget,
   type Runtime,
 } from "../container-computer.ts";
+import { localDocker, savedFolders, saveDesktopFolders } from "../local-vm-folders.ts";
 import { viewerTargetId } from "../../shared/desktop-viewer.ts";
-import { localVmViewerStatus } from "../desktop-viewer-targets.ts";
+import { localVmSetupCommandsForAuth, localVmViewerStatus } from "../desktop-viewer-targets.ts";
 import { keepFirefoxProfileBeforeRemove } from "../local-vm-profiles.ts";
 import type { ComputerIdleTimer } from "../computer-idle.ts";
 import type { LocalVmLease } from "../local-vm-lease.ts";
 import { redactSecretsInText } from "../redact.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { sectionKey, type BotRecord, type Store } from "../store.ts";
@@ -28,7 +32,9 @@ import * as vps from "../vps-computer.ts";
 import { vpsAliasesInPlay } from "../vps-hosts.ts";
 import type { BusyFlag, RemoteComputerProvider } from "./config.ts";
 import { createBotComputersRoute, type BotComputersHost } from "./bot-computers.ts";
+import { createCloudComputerAsideRoutes } from "./cloud-computer-aside.ts";
 import { createCloudComputerRecoveryRoutes, type CloudComputerRecoveryRouteDeps } from "./cloud-computer-recovery.ts";
+import type { BoatRecovery } from "../boat-recovery.ts";
 import { createComputerBrowsingRoutes, type ComputerBrowsingRouteDeps } from "./computer-browsing.ts";
 import { createComputerFramesRoutes, createMapFrames } from "./computer-frames.ts";
 import { createComputerUsageRoutes } from "./computer-usage.ts";
@@ -83,11 +89,13 @@ export interface ComputerRouteDeps {
   claimManagedVpsMutation(containerName: string): () => void;
   /** A cloud computer was just woken, created or opened: its idle window starts again. */
   cloudComputerUsed(owner: string): void;
-  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"];
+  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain" | "opened" | "asideUntil">;
   /** Whose cloud computer a bot uses: its own id, or its team computer's key. */
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;
   browserPageUrl: ComputerBrowsingRouteDeps["browserPageUrl"];
+  /** A member's level on a bot: a per-bot Local VM opens to one who may chat with it or edit it, as its viewer does. */
+  levelOf?(auth: RequestAuth, botId: string): BotAccessLevel;
 }
 
 export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
@@ -109,12 +117,14 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
   const botComputers = createBotComputersRoute({ ...deps, frames: mapFrames });
   const recovery = createCloudComputerRecoveryRoutes({ ...deps, botComputerControlKey: deps.cloudComputerOwner });
   const browsing = createComputerBrowsingRoutes(deps);
+  const aside = createCloudComputerAsideRoutes(deps);
   return async (context) => {
     if (await usage(context) !== PASS) return;
     if (await frames(context) !== PASS) return;
     if (await botComputers(context) !== PASS) return;
     if (await recovery(context) !== PASS) return;
     if (await browsing(context) !== PASS) return;
+    if (await aside(context) !== PASS) return;
     const { req, res, url, path, method, auth, json, readBody } = context;
     const routines = deps.routines();
     let m: RegExpMatchArray | null = null;
@@ -150,11 +160,11 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         if (parsed.data.action === "take" && boatLifecycleBusyBots.has(key)) return json(res, 409, { error: "Wait for this computer's action to finish before taking control" });
         if (parsed.data.controlLeaseId) {
           const result = parsed.data.action === "take"
-            ? computerControl.acquireLease(key, parsed.data.controlLeaseId)
+            ? computerControl.acquireLease(key, parsed.data.controlLeaseId, { computer: "boat" })
             : computerControl.releaseLease(key, parsed.data.controlLeaseId);
           return json(res, 200, { ...result.snapshot, ...result });
         }
-        return json(res, 200, parsed.data.action === "take" ? computerControl.take(key) : computerControl.release(key));
+        return json(res, 200, parsed.data.action === "take" ? computerControl.take(key, "boat") : computerControl.release(key));
       }
       if (method === "PATCH" && found && !action) {
         const parsed = teamComputerAssignment.safeParse(body);
@@ -223,8 +233,13 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       res.setHeader("cache-control", "private, no-store");
       const inventory = await boat.listManagedBoats(cfg, managedBoatOwners());
       // A computer that stopped answering is not shown running, whatever the provider still says.
-      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) =>
-        boatHealth.notRespondingSince(instance.boxId) === null ? instance : { ...instance, state: "error" }) });
+      // A set-aside computer says when it is to be deleted.
+      return json(res, 200, { ...inventory, instances: inventory.instances.map((instance) => {
+        // Only while it has the name it was recorded with: a swap cut short leaves a record on the bot's own computer.
+        const until = deps.boatRecovery.asideUntil(instance.boxId, instance.name);
+        const dated = until === null ? instance : { ...instance, asideUntil: until };
+        return boatHealth.notRespondingSince(instance.boxId) === null ? dated : { ...dated, state: "error" };
+      }) });
     }
     m = path.match(/^\/api\/computers\/boxes\/([\w-]+)\/(sleep|delete)$/);
     if (m && method === "POST") {
@@ -239,7 +254,10 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       try {
         const owners = managedBoatOwners();
         if (m[2] === "sleep") {
-          return json(res, 200, await boat.sleepManagedBoat(cfg, owners, m[1], claimManagedBoatMutation));
+          const slept = await boat.sleepManagedBoat(cfg, owners, m[1], claimManagedBoatMutation);
+          // A set-aside computer the person opened frees its place at the relay again once stopped.
+          await deps.boatRecovery.asideAgain(m[1]);
+          return json(res, 200, slept);
         }
         if (typeof body?.confirmName !== "string" || body.confirmName.length > 100) {
           return json(res, 400, { error: "confirmName must be the cloud computer name shown in Settings" });
@@ -360,23 +378,77 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       });
     }
 
+    const memberPerBotVmAllowed = (caller: RequestAuth, bot?: { id: string; hidden?: boolean }): boolean =>
+      ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot" && !bot?.hidden
+        && (!bot || !deps.levelOf || ["chat", "edit"].includes(deps.levelOf(caller, bot.id))));
+
+    m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/folders$/);
+    if (m && (method === "GET" || method === "PUT")) {
+      res.setHeader("cache-control", "private, no-store");
+      if (auth.kind !== "loopback" || !auth.desktopViewer || auth.trust || !ownerOrAdmin(auth)) {
+        return json(res, 403, { error: "Local desktop owner required" });
+      }
+      if (method === "PUT" && !/^application\/json(?:;|$)/i.test(String(req.headers["content-type"]))) {
+        return json(res, 415, { error: "Expected JSON" });
+      }
+      const body = method === "PUT" ? await readBody(req) : null;
+      const bot = store.bot(m[1]);
+      if (!bot || bot.hidden) return json(res, 404, { error: "No such bot" });
+      const target = localVmTargetForBot(bot.id);
+      if (localVmMode(cfg) !== "per-bot" || target.botId !== bot.id || bot.computer !== "vm") {
+        return json(res, 409, { error: "Choose a dedicated Private desktop" });
+      }
+      const busy = () => boatLifecycleBusyBots.has(bot.id) || localVmImageBusy.get() || localVmModeChangeBusy.get() ||
+        localVmActiveThreads.has(target.key) || localVmLeaseFor(target).current(localVmOwnerBusy);
+      if (method === "PUT") {
+        if (busy() || localVmLifecycleBusy.has(target.key)) return json(res, 409, { error: "Desktop busy" });
+        localVmLifecycleBusy.add(target.key);
+      }
+      try {
+        const { runtime, daemonUp } = await containerRuntimeStatus();
+        if (runtime !== "docker" || !daemonUp || !(await localDocker(sh))) {
+          return json(res, 409, { error: "Local Docker required" });
+        }
+        const { stdout } = await sh("docker", ["ps", "-aq", "--filter", "name=^/" + target.containerName + "$"]);
+        const locked = Boolean(stdout.trim());
+        if (method === "PUT") {
+          const previous = await savedFolders(target);
+          const canSave = () => !busy() && store.bot(bot.id)?.computer === "vm" && localVmMode(cfg) === "per-bot";
+          if (locked || !canSave() || JSON.stringify(previous) !== JSON.stringify(body?.previous)) {
+            return json(res, 409, { error: "Desktop already exists or is changing" });
+          }
+          await saveDesktopFolders(target, body?.folders, canSave);
+        }
+        return json(res, 200, { folders: await savedFolders(target), locked });
+      } catch {
+        return json(res, 400, { error: "Could not load or save desktop folders" });
+      } finally {
+        if (method === "PUT") localVmLifecycleBusy.delete(target.key);
+      }
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer$/);
     if (m && method === "GET") {
+      if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       return json(res, 200, await localVmPayload(localVmTargetForStatus(bot.id, bot.threadId), auth));
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/(run|start|stop|remove)$/);
     if (m && method === "POST") {
+      const action = z.enum(["run", "start", "stop", "remove"]).parse(m[2]);
+      if (!ownerOrAdmin(auth) && !(action === "start" && memberPerBotVmAllowed(auth))) {
+        return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+      }
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (boatLifecycleBusyBots.has(bot.id)) {
         return json(res, 409, { error: "this bot's computer is being changed or deleted — wait for it to finish" });
       }
-      const action = z.enum(["run", "start", "stop", "remove"]).parse(m[2]);
       const target = localVmTargetForBot(bot.id);
       if (target.key === SHARED_LOCAL_VM_TARGET.key) {
         return json(res, 409, { error: "Shared mode manages this desktop in Settings → Desktops & browser" });
@@ -413,7 +485,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         if (action === "stop" || action === "remove") localVmIdleFor(target).cancel();
         return json(res, 200, {
           ...localVmViewerStatus(status, auth),
-          commands: setupCommands(status.runtime, process.platform, target),
+          commands: localVmSetupCommandsForAuth(setupCommands(status.runtime, process.platform, target), auth),
           idle_timeout_ms: localVmIdleMs(),
           mode: localVmMode(cfg),
           max_instances: localVmMaxInstances(cfg),
@@ -425,8 +497,10 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/screenshot$/);
     if (m && method === "POST") {
+      if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (url.searchParams.has("threadId") && await computerPreviewSurface(bot, bot.threadId) !== "vm") {
         return json(res, 409, { error: "This conversation is not using the Local VM" });
       }
@@ -437,15 +511,17 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
         image: await containerComputerScreenshot(undefined, undefined, target),
       });
     }
-    // Granted only to the control lease holding this bot's computer, and only with admin scope. The loopback companion
-    // sidecar gets the noVNC address (VNC password included); a directly paired phone gets only the lease-bound proxy.
+    // Granted only to the control lease holding this bot's computer (admin, or a signed-in member on a per-bot Local VM).
+    // The loopback companion sidecar gets the noVNC address (VNC password included); a directly paired phone gets only the lease-bound proxy.
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/join$/);
     if (m && method === "POST") {
+      if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const threadId = url.searchParams.has("threadId") ? bot.threadId : undefined;
       if (threadId && await computerPreviewSurface(bot, threadId) !== "vm") {
         return json(res, 409, { error: "This conversation is not using the Local VM" });

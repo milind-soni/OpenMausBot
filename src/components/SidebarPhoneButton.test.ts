@@ -54,6 +54,12 @@ describe("sidebar phone status", () => {
     });
   });
 
+  it("reads an answer without a device list as unavailable instead of breaking the page", () => {
+    expect(deriveSidebarPhoneStatus({ enabled: true } as never, now)).toEqual({
+      kind: "unavailable", label: "Device status unavailable", pairedCount: 0, connectedCount: 0,
+    });
+  });
+
   it("turns green only for a paired device with a live authenticated stream", () => {
     const recent = device(now - SIDEBAR_PHONE_RECENT_MS);
     expect(deriveSidebarPhoneStatus({

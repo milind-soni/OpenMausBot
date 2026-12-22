@@ -18,6 +18,7 @@ import { streamedReply, StreamingReplyContext } from "@/state/live-reply";
 import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
+import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-math";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
@@ -27,7 +28,7 @@ import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
 import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
-import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe";
+import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
 import { ThreadLink, ThreadRefsContext, threadLinkFromProps, type ThreadRefsValue } from "./ThreadRefs";
 import { MarkdownTable } from "./MarkdownTable";
@@ -37,8 +38,8 @@ import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat";
 
-const mermaidCache = new Map<string, string>();
-const MERMAID_CACHE_MAX = 50;
+import { mermaidCache, rememberDiagram } from "./diagram-cache";
+export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
 // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
 let mermaidRenderId = 0;
 const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
@@ -273,11 +274,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       })
       .then((out) => {
         if (!alive) return;
-        if (mermaidCache.size >= MERMAID_CACHE_MAX) {
-          const first = mermaidCache.keys().next().value;
-          if (first) mermaidCache.delete(first);
-        }
-        mermaidCache.set(key, out.svg);
+        rememberDiagram(key, out.svg);
         setSvg(out.svg);
         setSvgCode(code);
         setError(null);
@@ -388,11 +385,12 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
 function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
   const save = useLocalFileSave(filePath, name, message);
   const revealMenu = useRevealOriginalMenu();
-  const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
+  const { outside: fileOutsideWorkspace, canOpenOutside: probedCanOpenOutside } = useMessageFileOutsideWorkspace(filePath, message);
   const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active && !isPlaceId(message?.threadId); // a My Cloud path is never one on this computer
   // A text or code file outside the chat's folder keeps Show in folder, so where the desktop app checks, the preview waits for it.
   const inReach = fileOutsideWorkspace === false || !(revealHere && canRevealHostPath(filePath)), preview = useHtmlPreview(filePath, shownName, message, shownPath, inReach, inReach);
   const revealOnClick = fileOutsideWorkspace === true && canRevealHostPath(shownPath) && revealHere;
+  const offersOutsideFile = revealOnClick && !preview.opens && probedCanOpenOutside;
   const [revealProblem, setRevealProblem] = useState("");
   if (!message) {
     return <span title={t("chat.file.legacy")} className="max-w-full min-w-0 break-all [overflow-wrap:anywhere] text-ink-secondary">{children}</span>;
@@ -417,7 +415,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
     ? t("common.saving")
     : save.state === "saved"
       ? t("common.saved")
-      : save.state === "failed" && (!revealOnClick || save.canOpenOutside)
+      : save.state === "failed" && (!revealOnClick || save.canOpenOutside || offersOutsideFile)
         ? t("chat.retry")
         : null;
   const pathTitle = preview.opens ? preview.label : revealOnClick ? t("attach.showInFolder") : t("chat.file.saveCopy");
@@ -452,6 +450,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
           <Download size={12} className="shrink-0" aria-hidden="true" />
         )}
       </button>
+      {offersOutsideFile && <OutsideFileSaveButton save={save} />}
       {revealProblem && <span role="alert" className="text-[12px] text-danger">{revealProblem}</span>}
       {label && (
         <span
@@ -518,43 +517,6 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
 
 const MARKDOWN_IMAGE = "![";
 
-const CURRENCY_DOLLAR = /(?<![$\p{L}\p{N}])(?:R|US|AU|A|CA|C|NZ|HK|SG|S|MX|NT|BZ|Z)\$(?=[ \t\u00a0]?\d)/gu;
-
-/**
- * Pandoc's rule: an opening `$` is followed by non-space, a closing `$` is preceded by non-space and not followed by a
- * digit, and the pair stays inside one paragraph.
- */
-function escapeLiteralDollars(text: string): string {
-  const display: string[] = [];
-  const hidden = text
-    .replace(/\$\$[\s\S]*?\$\$/g, (math) => `\u0000OMB_MATH_${display.push(math) - 1}\u0000`)
-    .replace(CURRENCY_DOLLAR, (sign) => `${sign.slice(0, -1)}\\$`);
-  const literal = new Set<number>();
-  const singles: number[] = [];
-  for (let i = 0; i < hidden.length; i++) {
-    if (hidden[i] === "\\") i++;
-    else if (hidden[i] === "$") singles.push(i);
-  }
-  let open: number | null = null;
-  for (const at of singles) {
-    if (open !== null) {
-      const closes = !/\s/.test(hidden[at - 1]) && !/\d/.test(hidden[at + 1] ?? "")
-        && !/\n[ \t]*\n/.test(hidden.slice(open, at));
-      if (closes) { open = null; continue; }
-      literal.add(open);
-    }
-    open = /\S/.test(hidden[at + 1] ?? "") ? at : null;
-    if (open === null) literal.add(at);
-  }
-  if (open !== null) literal.add(open);
-  let escaped = "";
-  for (let i = 0; i < hidden.length; i++) escaped += literal.has(i) ? "\\$" : hidden[i];
-  display.forEach((math, index) => {
-    escaped = escaped.split(`\u0000OMB_MATH_${index}\u0000`).join(math);
-  });
-  return escaped;
-}
-
 export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
   const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
@@ -579,14 +541,24 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     node.children?.forEach((child) => visit(child, protectedParent || (protectedNode && labelEnd === undefined)));
   };
   visit(fromMarkdown(text, normalizationParseOptions));
-  for (const { start, end } of spans.sort((a, b) => b.start - a.start)) {
-    text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
+  // One pass: splicing each span into the whole text again would copy the text once per span.
+  const pieces: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of spans.sort((a, b) => a.start - b.start)) {
+    pieces.push(text.slice(cursor, start), protect(text.slice(start, end), start));
+    cursor = end;
   }
+  pieces.push(text.slice(cursor));
+  text = pieces.join("");
   let normalized = text
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_match, math: string) => `$$\n${math}\n$$`)
+    .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    )
     .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
     // remark-math treats flow math as a block only when the fences occupy their own lines.
-    .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+    .replace(/(?:(^|\n)([ \t]*))?\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    );
   // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
   const fences = [...normalized.matchAll(/\$\$/g)];
   if (fences.length % 2 === 1) {
@@ -680,6 +652,8 @@ export function messageNeedsKatex(text: string): boolean {
 interface MessageScope {
   message?: MessageAttachmentContext;
   imageOffsets?: Map<number, number>;
+  /** Where the rendered text starts in the message, when it is one part of it. */
+  sourceStart?: number;
   threads: ThreadRefsValue["threads"];
   currentBotId?: string;
   delivered?: DeliveredFiles;
@@ -716,7 +690,7 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
 }
 
 function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
-  const { message, imageOffsets } = useContext(MessageScopeContext);
+  const { message, imageOffsets, sourceStart = 0 } = useContext(MessageScopeContext);
   const { src, alt } = props;
   if (!src) {
     return <span className="text-[12px] text-danger" role="alert">{t("attach.imageUnavailable")}</span>;
@@ -729,8 +703,8 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
       name={markdownImageName(src, alt)}
       openUrl={markdownImageOpenUrl(typeof (props as Record<string, unknown>)["data-open-url"] === "string" ? String((props as Record<string, unknown>)["data-open-url"]) : src)}
       filePath={filePath}
-      message={filePath ? message : undefined}
-      sourceOffset={sourceOffset === undefined ? undefined : imageOffsets?.get(sourceOffset) ?? sourceOffset}
+      message={message}
+      sourceOffset={sourceOffset === undefined ? undefined : sourceStart + (imageOffsets?.get(sourceOffset) ?? sourceOffset)}
     />
   );
 }
@@ -914,8 +888,11 @@ function markdownParts(text: string, streaming: boolean, streamed: boolean): Mar
   });
 }
 
-function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
-  text: string; message?: MessageAttachmentContext;
+function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
+  text: string;
+  /** Where `text` starts in the message's text, when it is one part of the message. */
+  sourceStart?: number;
+  message?: MessageAttachmentContext;
   mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
   /** Delivered copies by file name, and the originals those copies came from (copy path -> original). */
   delivered?: DeliveredFiles; originals?: DeliveredFiles;
@@ -978,7 +955,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
   };
   // A message still streaming has no saved files to fetch yet.
-  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
+  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
@@ -1001,7 +978,7 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
 }
 
 export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
-  previous.text === next.text
+  previous.text === next.text && previous.sourceStart === next.sourceStart
   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
   && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
   && previous.message?.threadId === next.message?.threadId

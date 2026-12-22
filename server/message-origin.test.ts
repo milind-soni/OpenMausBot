@@ -85,10 +85,28 @@ describe("message origin", () => {
       { id: "legacy-line", at: 1_000, parentId: null, role: "user", kind: "text", text: "an older record" },
     ], "legacy-line");
 
-    expect(store.messagesFor(bot.threadId).find((message) => message.id === "legacy-line")?.origin).toBeUndefined();
+    const stored = store.messagesFor(bot.threadId).find((message) => message.id === "legacy-line");
+    expect(stored).toBeDefined();
+    expect(Object.hasOwn(stored!, "origin")).toBe(false);
     const base = await serve(store);
     const exported = await (await fetch(`${base}/api/threads/${bot.threadId}/export?format=json`)).json() as { messages: Array<{ id: string; origin?: string }> };
-    expect(exported.messages.find((message) => message.id === "legacy-line")?.origin).toBeUndefined();
+    const exportedLegacy = exported.messages.find((message) => message.id === "legacy-line");
+    expect(exportedLegacy).toBeDefined();
+    expect(Object.hasOwn(exportedLegacy!, "origin")).toBe(false);
+  });
+
+  it("keeps a bot handoff's origin on unchanged retry and reclassifies edited text", () => {
+    const store = new Store(() => sonnet);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const recovered = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Handed off task", peerAsk: { botId: "helper", name: "Helper" } });
+    expect(recovered.origin).toBe("bot");
+
+    const retried = store.branchMessage(bot.threadId, recovered.id, "Handed off task")!;
+    const edited = store.branchMessage(bot.threadId, recovered.id, "Different instructions")!;
+    expect(retried.origin).toBe("bot");
+    expect(retried.peerAsk).toEqual({ botId: "helper", name: "Helper" });
+    expect(edited.origin).toBe("client");
+    expect(edited.peerAsk).toBeUndefined();
   });
 
   it("gives a message ID the same origin in the live event and the JSON export", async () => {

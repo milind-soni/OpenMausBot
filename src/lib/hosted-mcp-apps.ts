@@ -1,8 +1,13 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
+import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
+import hindsightLogo from "@/assets/hindsight/logo.png";
+import klingAiLogo from "@/assets/kling-ai/logo.png";
+import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
+import { googleService } from "../../shared/google-mcp";
 import { POSTIZ_SERVER } from "../../shared/postiz";
 
 export interface HostedMcpApp {
@@ -22,11 +27,72 @@ export interface HostedMcpApp {
   readonly notice: LocaleKey;
   /** Search words besides the label and the description. */
   readonly keywords: string;
+  /** A paying partner: labelled Partner, and offered in the Apps page's Suggested section. */
+  readonly partner?: true;
+  /** The catalog category the card also shows under, as a word the catalog's own name for it starts with. */
+  readonly category?: string;
+  /** Where someone without an account makes one, linked from the card until it connects. */
+  readonly signUp?: string;
 }
+
+/** AdPlug's tracked sign-up page for this partnership, tagged with the place it was opened from so AdPlug can count each. */
+const adplugSignUp = (place: "apps" | "popup") =>
+  `https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=${place}`;
+/** Linked from every AdPlug card in Apps. */
+export const ADPLUG_SIGN_UP = adplugSignUp("apps");
+/** Linked from AdPlug's one-time partner card. */
+export const ADPLUG_OFFER_SIGN_UP = adplugSignUp("popup");
+
+/** Poppy's tracked sign-up page for this partnership. */
+export const POPPY_SIGN_UP = "https://getpoppy.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
+
+/** Hindsight's tracked sign-up page for this partnership. */
+export const HINDSIGHT_SIGN_UP = "https://hindsight.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
 
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
+  // AdPlug, Poppy and Hindsight are partners: AdPlug's all-platforms card leads the list. AdPlug supplies its logo for its cards
+  // (src/assets/adplug/README.md); each is one of its hosted MCP endpoints, and the others sit at the end of the table.
+  {
+    id: "adplug",
+    label: "AdPlug Ads",
+    partner: true,
+    url: "https://api.adplug.app/mcp",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplug.description",
+    notice: "adplug.notice",
+    keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
+  },
+  // Poppy is a partner too, so its card follows AdPlug's. Poppy's logo is used under
+  // the partnership (src/assets/poppy/README.md).
+  {
+    id: "poppy",
+    label: "Poppy",
+    partner: true,
+    url: "https://api.getpoppy.ai/api/mcp",
+    icon: { image: poppyLogo },
+    category: "marketing",
+    signUp: POPPY_SIGN_UP,
+    description: "poppy.description",
+    notice: "poppy.notice",
+    keywords: "poppy viral content social media posts instagram tiktok youtube linkedin facebook x twitter reels shorts scripts captions carousels schedule publish creator marketing trends outliers analytics ads",
+  },
+  // Hindsight is our memory partner, so its card follows Poppy's. Its logo is supplied by Hindsight for this
+  // integration (src/assets/hindsight/README.md).
+  {
+    id: "hindsight",
+    label: "Hindsight",
+    partner: true,
+    url: "https://api.hindsight.ai/mcp",
+    icon: { image: hindsightLogo },
+    signUp: HINDSIGHT_SIGN_UP,
+    description: "hindsight.description",
+    notice: "hindsight.notice",
+    keywords: "hindsight memory remember recall retain reflect notes knowledge long-term bank banks",
+  },
   {
     id: "whop",
     label: "Whop",
@@ -105,6 +171,24 @@ export const HOSTED_MCP_APPS = [
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
   },
   {
+    id: "kling-ai",
+    label: "Kling AI (Global)",
+    url: "https://kling.ai/mcp/plugin",
+    icon: { image: klingAiLogo },
+    description: "klingAi.description",
+    notice: "klingAi.notice",
+    keywords: "kling klingai kling-ai kling 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
+    id: "kling-ai-cn",
+    label: "Kling AI (China)",
+    url: "https://klingai.com/mcp/plugin",
+    icon: { image: klingAiLogo },
+    description: "klingAiCn.description",
+    notice: "klingAiCn.notice",
+    keywords: "kling klingai kling-ai-cn china kling 4.5 preview 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
     id: "composio-connect",
     label: "Composio Connect",
     url: "https://connect.composio.dev/mcp",
@@ -114,11 +198,81 @@ export const HOSTED_MCP_APPS = [
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
   },
+  // AdPlug's single-service endpoints.
+  {
+    id: "adplug-google-ads",
+    label: "AdPlug Google Ads",
+    url: "https://api.adplug.app/mcp/google-ads",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugGoogleAds.description",
+    notice: "adplugGoogleAds.notice",
+    keywords: "google ads adwords ppc paid search search ads sem performance max pmax shopping ads demand gen display youtube campaigns ad groups keywords search terms negative keywords budgets bidding bids conversions keyword planner keyword research forecast recommendations mcc manager account ad spend roas cpa cpc",
+  },
+  {
+    id: "adplug-linkedin-ads",
+    label: "AdPlug LinkedIn Ads",
+    url: "https://api.adplug.app/mcp/linkedin-ads",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugLinkedinAds.description",
+    notice: "adplugLinkedinAds.notice",
+    keywords: "linkedin ads linkedin campaign manager b2b ppc paid social sponsored content message ads conversation ads lead gen forms leads campaign groups campaigns ad sets audiences matched audiences targeting retargeting conversions insight tag demographics reach ad library competitor ads",
+  },
+  {
+    id: "adplug-merchant-center",
+    label: "AdPlug Merchant Center",
+    url: "https://api.adplug.app/mcp/google-merchant-center",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugMerchantCenter.description",
+    notice: "adplugMerchantCenter.notice",
+    keywords: "google merchant center gmc shopping feed product feed products feed audit disapproved products disapprovals item issues gtin free listings google shopping ecommerce price competitiveness best sellers performance max catalog catalogue",
+  },
+  {
+    id: "adplug-search-console",
+    label: "AdPlug Search Console",
+    url: "https://api.adplug.app/mcp/google-search-console",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugSearchConsole.description",
+    notice: "adplugSearchConsole.notice",
+    keywords: "google search console gsc seo organic search rankings average position clicks impressions ctr queries keywords pages indexing index coverage url inspection sitemaps core web vitals webmaster tools",
+  },
+  {
+    id: "adplug-google-analytics",
+    label: "AdPlug Google Analytics",
+    url: "https://api.adplug.app/mcp/google-analytics",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugGoogleAnalytics.description",
+    notice: "adplugGoogleAnalytics.notice",
+    keywords: "google analytics ga4 web analytics traffic sessions users engagement landing pages channels sources utm campaigns key events conversions ecommerce revenue funnels realtime ai referrals chatgpt tracking audit",
+  },
+  {
+    id: "adplug-hubspot",
+    label: "AdPlug HubSpot",
+    url: "https://api.adplug.app/mcp/hubspot",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugHubspot.description",
+    notice: "adplugHubspot.notice",
+    keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
+  },
 ] as const satisfies readonly HostedMcpApp[];
 
 /** A row of the table, with its own literal id. */
 export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
+
+/** The partners whose cards the Apps page's Suggested section offers, in table order. */
+export const PARTNER_APPS: readonly HostedApp[] = HOSTED_MCP_APPS.filter((app) => "partner" in app);
 
 export type HostedConnections = Readonly<Record<HostedMcpAppId, boolean>>;
 
@@ -147,21 +301,34 @@ export function hostedServerName(app: HostedMcpApp, servers: ReadonlyArray<{ nam
 
 export const HOSTED_KEY_HEADER = "Authorization";
 
+type HostedEntry = ServerAddress & { name?: string; enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
+
+function activeEntry(app: HostedApp, server: HostedEntry): boolean {
+  return server.enabled && ("key" in app
+    ? server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true
+    : server.auth === "signed-in");
+}
+
+export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[], signingIn?: string | null): T | undefined {
+  const matches = servers.filter(server => hostedMcpApp(server) === app);
+  const pending = signingIn ? matches.find(server => server.name === signingIn) : undefined;
+  return pending ?? matches.find(server => activeEntry(app, server)) ?? matches[0];
+}
+
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
  * in, or for a key app, on and holding its key. */
 export function hostedConnections(
-  servers: ReadonlyArray<ServerAddress & { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] }>,
+  servers: readonly HostedEntry[],
 ): HostedConnections {
-  const holdsKey = (server: (typeof servers)[number]) => server.headerKeys?.some((name) => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true;
   return Object.fromEntries(HOSTED_MCP_APPS.map((app) => [
     app.id,
-    servers.some((server) => hostedMcpApp(server) === app && server.enabled && ("key" in app ? holdsKey(server) : server.auth === "signed-in")),
+    servers.some((server) => hostedMcpApp(server) === app && activeEntry(app, server)),
   ])) as HostedConnections;
 }
 
-/** A server of the person's own: a hosted app's, and Postiz's, show as their own cards instead. */
+/** A server of the person's own: a hosted app's, Postiz's and the Google services show as their own cards instead. */
 export function ownMcpServer(server: ServerAddress & { name: string }): boolean {
-  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER);
+  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER || googleService(server.name, server.url));
 }
 
 /** The one rule for "connected" for such a server: on, and signed in if it takes a sign-in. */
