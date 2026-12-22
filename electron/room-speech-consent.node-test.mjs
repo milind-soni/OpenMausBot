@@ -335,3 +335,19 @@ test("a second page on the same origin cannot approve another page's captures", 
   assert.equal(await gate.begin(fixture().page, "ada", "active", "capture_123456789"), null);
   assert.equal(prompts, 0);
 });
+
+test("direct speech explains missing reader names without hiding named readers", async () => {
+  const { confirmRoomSpeech } = await import("./room-speech-consent.mjs");
+  const prompts = [];
+  const dialog = { showMessageBox: async (_, options) => {
+    prompts.push(options.detail);
+    return { response: 0 };
+  } };
+  for (const people of [[], ["Pat"]]) {
+    const destination = { direct: true, server: "https://self.invalid", room: "Ada", threadId: "chat", members: [], people };
+    await confirmRoomSpeech(dialog, {}, key => key, destination, new AbortController().signal);
+  }
+  assert.match(prompts[0], /native\.directSpeech\.readersUnknown/);
+  assert.match(prompts[1], /• Pat/);
+  assert.doesNotMatch(prompts[1], /readersUnknown/);
+});

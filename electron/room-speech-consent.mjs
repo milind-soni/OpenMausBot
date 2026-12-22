@@ -166,9 +166,14 @@ export function confirmRoomSpeech(dialog, parent, t, destination, signal) {
   return confirmDestination(dialog, parent, t, destination, signal, false);
 }
 
+function readerLines(t, { members, people }) {
+  const names = [...members, ...people];
+  return names.length ? names.map(name => "• " + name) : [t("native.directSpeech.readersUnknown")];
+}
+
 async function confirmDestination(dialog, parent, t, destination, signal, point) {
   if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
-  const { server, room, threadId, members, people } = destination;
+  const { server, room, threadId } = destination;
   const ask = point ? "native.pointConsent.ask" : destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask";
   const where = point
     ? (destination.paired ? "native.pointConsent.destination" : "native.pointConsent.signedInDestination")
@@ -176,7 +181,7 @@ async function confirmDestination(dialog, parent, t, destination, signal, point)
   const detail = [
     ...(destination.paired && !point ? [t("native.roomSpeech.paired")] : []),
     t(where, { server, room, threadId }),
-    ...[...members, ...people].map(name => "• " + name),
+    ...readerLines(t, destination),
   ].join("\n");
   const { response } = await dialog.showMessageBox(parent, {
     type: "question", message: t(ask), detail, signal,
@@ -194,10 +199,10 @@ export function createQuickAskConsent({ page, paired, signedIn, fetch, dialog, p
       paired, signedIn, fetch,
       async confirm(destination, active) {
         if (active.aborted || !parent || parent.isDestroyed?.()) return false;
-        const { server, room, threadId, people } = destination;
+        const { server, room, threadId } = destination;
         const detail = [
           t("native.directSpeech.destination", { server, room, threadId }),
-          ...people.map(name => "• " + name),
+          ...readerLines(t, destination),
           "", t("native.quickAsk.transcript"), text,
         ].join("\n");
         const { response } = await dialog.showMessageBox(parent, {

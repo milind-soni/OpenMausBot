@@ -5659,6 +5659,7 @@
   "native.quickAsk.confirm": "Diese Worte an diesen Chat senden?",
   "native.quickAsk.transcript": "Transkript",
   "native.directSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Bot senden?",
+  "native.directSpeech.readersUnknown": "Dieser Server zeigt nicht an, wer Zugriff auf diesen Chat hat.",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
   "call.turns.repeatBusy": "Der Bot war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie."
 }

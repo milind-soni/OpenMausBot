@@ -14372,6 +14372,7 @@
   "native.quickAsk.confirm": "Enviar estas palavras para esta conversa?",
   "native.quickAsk.transcript": "Transcrição",
   "native.directSpeech.ask": "Permitir que este Mac escute e envie suas palavras para este bot durante a chamada?",
+  "native.directSpeech.readersUnknown": "Este servidor não informa quem tem acesso a esta conversa.",
   "native.directSpeech.destination": "Servidor: {server}\nBot: {room}\nConversa: {threadId}\nQuem pode ler suas palavras:",
   "call.turns.repeatBusy": "O bot estava ocupado. Suas palavras não foram enviadas. Repita, por favor."
 }
