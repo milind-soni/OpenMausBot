@@ -42,22 +42,26 @@ export function telegramChunks(text: string) {
 type MarkdownNode = { type: string; children?: MarkdownNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
 
 /** In rich Markdown, Telegram applies the HTML tags it knows and drops the rest without an error.
- * A reply shows every tag as text everywhere else, so each tag outside code is sent as text. */
+ * A reply shows every tag as text everywhere else, so each tag outside code is sent as text.
+ * Escaping the tag that opens an HTML block turns the rest of that block into Markdown, which is read again
+ * so that code inside it stays as written; a block still nested after eight reads is escaped whole. */
 export function telegramMarkdown(text: string) {
-  const pending: MarkdownNode[] = [fromMarkdown(text)];
-  const tags: Array<[number, number]> = [];
-  while (pending.length) {
-    const node = pending.pop()!;
-    if (node.children) pending.push(...node.children);
-    const start = node.position?.start.offset, end = node.position?.end.offset;
-    if (node.type === "html" && start !== undefined && end !== undefined) tags.push([start, end]);
+  for (let read = 0; read <= 8; read++) {
+    const pending: MarkdownNode[] = [fromMarkdown(text)];
+    const tags: Array<[number, number]> = [];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (node.children) pending.push(...node.children);
+      const start = node.position?.start.offset, end = node.position?.end.offset;
+      if (node.type === "html" && start !== undefined && end !== undefined) tags.push([start, end]);
+    }
+    if (!tags.length) break;
+    for (const [start, end] of tags.sort((x, y) => y[0] - x[0])) {
+      const tag = text.slice(start, end);
+      text = text.slice(0, start) + (read < 8 ? tag.replace("<", "&lt;") : tag.replaceAll("<", "&lt;")) + text.slice(end);
+    }
   }
-  let result = "", cursor = 0;
-  for (const [start, end] of tags.sort((a, b) => a[0] - b[0])) {
-    result += text.slice(cursor, start) + text.slice(start, end).replaceAll("<", "&lt;");
-    cursor = end;
-  }
-  return result + text.slice(cursor);
+  return text;
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {

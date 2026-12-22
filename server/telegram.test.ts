@@ -147,6 +147,9 @@ it("sends HTML tags outside code as text, so Telegram neither applies nor drops 
   const reply = "Set <your-token>, keep `<code>` and a < b.\n\n<div>\nblock\n</div>\n\n| A |\n|---|\n| <b>x</b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.";
   expect(telegramMarkdown(reply)).toBe("Set &lt;your-token>, keep `<code>` and a < b.\n\n&lt;div>\nblock\n&lt;/div>\n\n| A |\n|---|\n| &lt;b>x&lt;/b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.");
   expect(telegramMarkdown("**plain** reply")).toBe("**plain** reply");
+  expect(telegramMarkdown("<div>\nUse `<name>` here\n</div>")).toBe("&lt;div>\nUse `<name>` here\n&lt;/div>");
+  expect(telegramMarkdown("  <div>\n```\n<fenced>\n```\n</div>")).toBe("  &lt;div>\n```\n<fenced>\n```\n&lt;/div>");
+  expect(telegramMarkdown("<p>line</p>\n".repeat(40))).toBe("&lt;p>line&lt;/p>\n".repeat(40));
   const { telegram, rich, disk } = fixture(() => ({ state: "ended", text: "Use <name> here" }), account());
   rich.mockImplementation(() => ok({ message_id: 1 }));
   telegram.start();
