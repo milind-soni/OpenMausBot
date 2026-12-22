@@ -97,7 +97,7 @@ export type RoomReads = ReturnType<typeof createRoomReads>;
 
 /** A bot's shared conversation's key in `room-reads.json`, apart from every room's id. */
 export const threadReadKey = (threadId: string) => `thread:${threadId}`;
-/** A person's "marked unread with it open" on a bot's shared conversation: the newest message then. */
+/** A person's "marked unread with it open" on a shared conversation, scoped to the room for a room thread. */
 const threadHoldKey = (threadId: string) => `held:${threadId}`;
 
 /** One stream frame's `group` payload as a person's own room, built once per person for that frame; null: theirs is the
@@ -132,7 +132,8 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     const tasks = group.tasks?.map((task) => {
       const path = deps.store().activePath(task.threadId);
       const readUpTo = task.threadId === group.threadId ? currentRead : reads.readUpTo(group.id, person, task.threadId);
-      const unread = roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
+      const marked = reads.readUpTo(group.id, person, threadHoldKey(task.threadId)) !== undefined;
+      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
       return { ...task, unread };
     });
     const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId));
@@ -177,10 +178,15 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       if (auth.kind !== "session") return null;
       const person = personKey(auth.session);
       const newest = deps.newestMessageId(threadId);
-      if (unread) {
+      const hold = threadHoldKey(threadId);
+      if (unread && !room.dm) reads.read(room.id, person, newest ?? "", hold);
+      else if (unread) {
         reads.forget(room.id, person, threadId);
-        if (threadId === room.threadId) reads.forget(room.id, person);
-      } else if (newest) reads.read(room.id, person, newest, threadId);
+        reads.forget(room.id, person);
+      } else {
+        reads.forget(room.id, person, hold);
+        if (newest) reads.read(room.id, person, newest, threadId);
+      }
       const group = deps.publicGroupState(room);
       deps.broadcast({ kind: "group", group }, { person });
       return groupForPerson(group, person);

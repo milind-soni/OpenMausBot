@@ -401,6 +401,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const room = store.group(m[1]);
       if (!room) return json(res, 404, { error: "no such room" });
       const body = await readBody(req);
+      if (body?.unread === true) {
+        const { threadId } = body;
+        const current = store.group(room.id);
+        if (!current) return json(res, 404, { error: "no such room" });
+        if (current.dm || typeof threadId !== "string" || body.threadIds !== undefined) return json(res, 400, { error: "expected one room thread" });
+        if (!store.groupTaskByThread(room.id, threadId)) return json(res, 404, { error: "no such channel task" });
+        const personal = deps.personMarkRoom?.(auth, current, true, threadId);
+        if (personal) return json(res, 200, { group: personal });
+        const group = store.markGroupThreadUnread(room.id, threadId, true)!;
+        broadcast({ kind: "group", group: publicGroupState(group) });
+        return json(res, 200, { group: own(publicGroupState(group)) });
+      }
       // Several of the room's threads in one request and one frame: the feed reads marks older than itself this way.
       if (Array.isArray(body?.threadIds)) {
         const asked: unknown[] = body.threadIds;
