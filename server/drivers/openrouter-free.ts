@@ -19,6 +19,7 @@ export const OPENROUTER_FAILURES = {
   credits: "This model needs OpenRouter credit (HTTP 402). Pick a model marked (free), or add credit at openrouter.ai/credits.",
   privacy: "OpenRouter's privacy settings block this free model (HTTP 404). Allow free model endpoints at openrouter.ai/settings/privacy, or pick another model.",
   tools: "This model can't use tools, which bots need (HTTP 404). Pick another model, such as one marked (free).",
+  images: "This model can't read images, which this turn needs (HTTP 404). Pick a model that takes images, or send the message without one.",
   freeLimit: "OpenRouter's limit for free models is used up for now (HTTP 429). Free models allow a set number of requests each day: wait for it to reset, or add credit at openrouter.ai/credits to raise it.",
 } as const;
 
@@ -111,6 +112,7 @@ export function openRouterFailure(text: string, model: string): string | null {
     return OPENROUTER_FAILURES.privacy;
   }
   if (/\bno endpoints found that support tool use\b/i.test(text)) return OPENROUTER_FAILURES.tools;
+  if (/\bno endpoints found that support image input\b/i.test(text)) return OPENROUTER_FAILURES.images;
   if ((status === 429 || /\brate limit exceeded\b/i.test(text)) && (free || /\bfree-models-per-/i.test(text))) {
     return OPENROUTER_FAILURES.freeLimit;
   }
@@ -125,24 +127,37 @@ export function openRouterModelUnavailable(error: unknown, model: string): boole
     detail === `no endpoints found for ${model.toLowerCase()}`);
 }
 
-/** A turn or helper call without a chosen model waits briefly for `loading` (the key's tier and the catalog), so it
- * runs on the free default; OpenRouter's refusals reach the chat in plain words. */
 export function withOpenRouterTurns(instance: ProviderInstance, loading: Promise<unknown>): ProviderInstance {
-  const settled = async () => {
+  const settled = async (released?: Promise<unknown>) => {
     let timer: NodeJS.Timeout | undefined;
-    await Promise.race([loading, new Promise((resolve) => { timer = setTimeout(resolve, FIRST_TURN_WAIT_MS); })]);
-    clearTimeout(timer);
+    try {
+      await Promise.race([loading, new Promise((resolve) => { timer = setTimeout(resolve, FIRST_TURN_WAIT_MS); }), ...(released ? [released] : [])]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const { adapter } = instance;
   const send = adapter.sendTurn;
   const listen = adapter.onEvent;
   const generate = instance.generateText;
   const turnModels = new Map<string, string>();
+  let disposed = false;
+  let releaseDisposed!: () => void;
+  const disposal = new Promise<void>((resolve) => { releaseDisposed = resolve; });
+  const dispose = instance.dispose.bind(instance);
+  instance.dispose = async () => {
+    if (!disposed) {
+      disposed = true;
+      releaseDisposed();
+    }
+    await dispose();
+  };
   listen((event) => {
     if (event.type === "turn.completed") turnModels.delete(event.threadId);
   });
   adapter.sendTurn = async (turn) => {
-    if (!turn.model) await settled();
+    if (!turn.model || turn.images?.length) await settled(disposal);
+    if (disposed) throw new Error("OpenRouter provider is disposed");
     turnModels.set(turn.threadId, turn.model || instance.models.default);
     return send(turn);
   };

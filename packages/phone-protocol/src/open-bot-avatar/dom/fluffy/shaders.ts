@@ -13,6 +13,11 @@ export const PASS = { body: 0, shell: 1, strand: 2 } as const;
 /** MausBot: the values of the `finish` uniform. Matte and metallic draw the body pass alone. */
 export const FINISH = { fluffy: 0, matte: 1, metallic: 2 } as const;
 
+/** MausBot: cross-sections per strand; enough to let a strand wave. */
+export const STRAND_SECTIONS = 6;
+/** MausBot: the pile's shape. */
+export const PILE = { lift: 2.6, lean: 1.6, strandMin: 3.0, strandMax: 5.6, wave: 0.3, root: 1.1, stand: 0.55, frizz: 0.42, fine: 0.8, shade: 1, tuft: 0.34, form: 1 };
+
 /** A number as a GLSL float literal. */
 const float = (n: number) => (Number.isInteger(n) ? `${n}.` : `${n}`);
 
@@ -62,24 +67,32 @@ vec3 bareSurface(vec3 n, vec3 light, float d) {
     lit = mix(lit * lit, lit, .55 + .45 * wrap);
     return lit * (1. - .22 * socket);
   }
-  // Polished metal: the body color tints everything it reflects. The surroundings are looked up
-  // by the normal, not the mirrored view: a flat front face would otherwise swing from sky to
-  // ground with every small turn.
-  float up = -n.y;
-  // A light body (all three channels high) would mirror the white page: soften its horizon,
-  // narrow its range and darken its rim so it reads as silver, not as a hole in the page.
+  // Studio metal: the body color is the metal's reflectance, so everything it mirrors is tinted,
+  // turning to white only at the grazing rim (Schlick). The studio is looked up by the normal, not
+  // the mirrored view, so a flat front face never swings from sky to floor with a small turn.
   float pale = smoothstep(.62, .92, min(color.r, min(color.g, color.b)));
-  float sky = mix(1., .58, smoothstep(.08, .95, up));
-  float ground = mix(.46, .68, smoothstep(.12, .95, -up));
-  float surroundings = mix(ground, sky, smoothstep(mix(-.24, -.75, pale), mix(.08, .50, pale), up));
-  surroundings = mix(surroundings, .70, .40 * pale);
-  float fresnel = pow(1. - clamp(n.z, 0., 1.), 3.);
-  vec3 tint = mix(color, vec3(1.), (.10 + .45 * fresnel) * (1. - .6 * pale));
-  vec3 metal = tint * (.14 + .20 * clamp(lambert, 0., 1.) + .90 * surroundings);
+  vec3 f0 = mix(color, vec3(.78), .35 * pale);
+  float facing = clamp(n.z, 0., 1.);
+  float fresnel = pow(1. - facing, 4.);
+  vec3 reflectance = f0 + (vec3(1.) - f0) * fresnel;
+  float up = -n.y;
+  // A studio: bright overhead fading to a dim floor, cut by a crisp darker horizon, with a large
+  // softbox up to the left and a tall strip light on the right.
+  float sky = mix(.44, .72, smoothstep(-.30, .60, up));
+  float horizon = 1. - .30 * (1. - smoothstep(.0, .14, abs(up + .12)));
+  vec2 box = (n.xy - vec2(-.32, -.46)) / vec2(.46, .30);
+  float key = 1. - smoothstep(.25, 1., max(abs(box.x), abs(box.y)));
+  vec2 strip = (n.xy - vec2(.72, -.10)) / vec2(.16, .60);
+  float stripLight = 1. - smoothstep(.45, 1., max(abs(strip.x), abs(strip.y)));
+  // Fine brushing across the face: the room breaks up a little along the grain.
+  float grain = texture(brushedPile, pilePosition * vec3(.012, .9, .012)).r - .5;
+  float room = (sky * horizon + .95 * key + .70 * stripLight) * (1. + .14 * grain);
+  vec3 metal = reflectance * room + color * .06 * clamp(lambert, 0., 1.);
   vec3 halfway = normalize(light + vec3(0., 0., 1.));
-  float highlight = pow(clamp(dot(n, halfway), 0., 1.), 48.);
-  metal += mix(color, vec3(1.), .75) * (.85 * highlight + .22 * fresnel * (1. - .7 * pale));
-  metal *= 1. - .28 * pale * fresnel;
+  float lobe = clamp(dot(n, halfway), 0., 1.);
+  metal += mix(color, vec3(1.), .55) * (.9 * pow(lobe, 160.) + .10 * pow(lobe, 16.));
+  // The rim: the edge turning away catches the room in the body's own color, lightened.
+  metal += mix(color, vec3(1.), .40) * .45 * pow(1. - facing, 2.2) * (1. - .5 * pale);
   return metal * (1. - .30 * socket);
 }`;
 
@@ -133,18 +146,18 @@ void main() {
   variation = .5;
   across = 0.;
   if (pass == SHELL) {
-    p += n * shell * 1.10 * loft;
-    p += lean * (1.05 * shell * loft);
+    p += n * shell * ${float(PILE.lift)} * loft;
+    p += lean * (${float(PILE.lean)} * shell * loft);
   }
   if (pass == STRAND) {
-    // Four cross-sections make a bent, tapered strand. Roots are fixed in model space.
-    tip = float(gl_VertexID / 2) / 3.;
+    // Cross-sections make a bent, tapered strand. Roots are fixed in model space.
+    tip = float(gl_VertexID / 2) / ${float(STRAND_SECTIONS - 1)};
     across = float(gl_VertexID % 2) * 2. - 1.;
     vec3 tangent = normalize(cross(n, abs(n.y) < .93 ? vec3(0, 1, 0) : vec3(1, 0, 0)));
     vec3 bitangent = cross(n, tangent);
     float flow = 2.3 * sin(.24 * p.x + .13 * p.z + sin(.22 * p.y)) + 1.3 * sin(.32 * p.y - .15 * p.x);
     float angle = flow + (seed.x - .5) * 2.6;
-    vec3 comb = lean + .24 * (tangent * cos(angle) + bitangent * sin(angle));
+    vec3 comb = lean + ${float(PILE.frizz)} * (tangent * cos(angle) + bitangent * sin(angle));
     if (d < 3.5) {
       // Around a socket the strands lie along its edge.
       vec2 radial = normalize(local.xy * vec2(1.7, 1.) + vec2(.001));
@@ -152,11 +165,19 @@ void main() {
       comb.xy = mix(comb.xy, alongEdge * (dot(comb.xy, alongEdge) < 0. ? -1. : 1.), .88 * (1. - smoothstep(.4, 3.5, d)));
     }
     vec3 bend = cross(n, comb);
-    float len = mix(1.6, 3.8, seed.y) * loft;
-    vec3 direction = n * (.30 + .18 * tip) + comb * (.93 - .12 * tip) + bend * (seed.x - .5) * .45 * tip;
+    float len = mix(${float(PILE.strandMin)}, ${float(PILE.strandMax)}, seed.y) * loft;
+    // Longer strands rooted just past a socket would reach over the eye: shorten them near it.
+    if (n.z > .03 && position.z > -.05) for (int i = 0; i < 2; i++) {
+      if (eyeRegion[i].z <= 0.) continue;
+      vec2 off = max(abs(position.xy - eyeRegion[i].xy) - .5 * eyeSize[i], 0.);
+      len *= mix(.4, 1., smoothstep(1., 6.5, length(off)));
+    }
+    vec3 direction = n * (${float(PILE.stand)} + .18 * tip) + comb * (.93 - .12 * tip) + bend * (seed.x - .5) * .45 * tip;
     pilePosition += comb * (.7 * len * tip);
-    p += n * .52 * loft;
-    float width = (.073 + .11 * seed.y) * strandWidth;
+    p += n * ${float(PILE.root)} * loft;
+    // A soft wave along the strand, its phase per root.
+    p += bend * len * ${float(PILE.wave)} * tip * sin(5.5 * tip + 6.283 * seed.y);
+    float width = (.073 + .11 * seed.y) * ${float(PILE.fine)} * strandWidth;
     p += .065 * n + len * tip * direction;
     vec3 screenDir = view * (direction + .06 * comb);
     vec2 widthDir = normalize(vec2(-screenDir.y, screenDir.x) + vec2(.0001, 0));
@@ -208,7 +229,7 @@ float brushedHeight() {
     locks += (4. - float(i)) * (texture(brushedPile, uvw + delta).r + texture(brushedPile, uvw - delta).r);
   }
   float tuft = texture(brushedPile, uvw * .42).r;
-  return clamp(.5 + 1.65 * (locks / 16. - .5) + .16 * (tuft - .5), 0., 1.);
+  return clamp(.5 + 1.65 * (locks / 16. - .5) + ${float(PILE.tuft)} * (tuft - .5), 0., 1.);
 }
 
 ${bareSurface}
@@ -237,7 +258,7 @@ void main() {
     // MSAA can evaluate a subpixel ribbon outside its edges at the pixel center.
     float edge = min(1., abs(across));
     float glint = smoothstep(.08, .82, tip) * (1. - .32 * edge * edge);
-    diffuseLevel *= .935 + .11 * variation + .035 * clamp(tip, 0., 1.);
+    diffuseLevel *= .935 - .09 * ${float(PILE.shade)} + .11 * variation + (.035 + .12 * ${float(PILE.shade)}) * clamp(tip, 0., 1.);
     sheen += (.012 + .20 * glint) * (.44 + .56 * variation) * facingLight;
   } else {
     float layer = pass == SHELL ? shell : 0.;
@@ -245,7 +266,7 @@ void main() {
     if (pass == SHELL && height < .21 + .59 * layer) discard;
     // The solid backing is dyed as brightly as the roots. Relief is mostly from the softly lit
     // crests of neighboring locks.
-    diffuseLevel *= .895 + .16 * height + .035 * layer;
+    diffuseLevel *= .895 - .10 * ${float(PILE.shade)} + .16 * height + (.035 + .12 * ${float(PILE.shade)}) * layer;
     sheen += (.012 + .13 * smoothstep(.41, .86, height) + .022 * layer) * facingLight;
     rimExposure = .80 + .34 * layer;
   }
@@ -285,7 +306,7 @@ void main() {
   // Light falling on the body reveals its curvature. Light caught by raised fibers can carry on
   // above the nominal exposure of the dye.
   float backing = diffuseLevel * pileFill;
-  float exposure = backing * backing * (.72 + .39 * wrap) + 1.45 * fiberLight * pileFill;
+  float exposure = backing * backing * (.72 - .12 * ${float(PILE.form)} + (.39 + .16 * ${float(PILE.form)}) * wrap) + 1.45 * fiberLight * pileFill;
   vec4 ramp = texture(dyeRamp, vec2(exposure / ${float(DYE_RAMP_RANGE)}, .5));
   vec3 base = ramp.rgb;
   if (ramp.a > 0.) {

@@ -55,24 +55,33 @@ export const RELAY_STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, r
 /** Each stream must send complete request headers within `headersMs` of opening or of its last response, and a request's
  * whole body within `requestMs`; otherwise the stream is destroyed. */
 function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2EOriginDeadlines) {
-  const timers = new WeakMap<object, { arm(): void; clear(): void }>();
-  const onRequest = (req: IncomingMessage, res?: ServerResponse) => {
+  const timers = new WeakMap<object, { arm(): void; clear(): void; request: IncomingMessage | null }>();
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     const guard = timers.get(req.socket);
     if (!guard) return;
+    guard.request = req;
     guard.clear();
     // Only an unfinished request: a handler that never reads a GET (an event stream, a download) leaves it unconsumed.
     const body = setTimeout(() => {
       if (!req.complete) req.socket.destroy();
     }, deadlines.requestMs);
     body.unref?.();
-    const done = () => clearTimeout(body);
+    const responseDone = () => {
+      if (guard.request !== req || !req.complete || !res.writableFinished) return;
+      guard.request = null;
+      guard.arm();
+    };
+    const done = () => { clearTimeout(body); responseDone(); };
     req.once("end", done);
     req.once("close", done);
-    res?.once("finish", () => guard.arm());
+    res.once("finish", responseDone);
   };
   server.on("request", onRequest);
   server.on("upgrade", (req: IncomingMessage) => {
-    timers.get(req.socket)?.clear();
+    const guard = timers.get(req.socket);
+    if (!guard) return;
+    guard.request = null;
+    guard.clear();
   });
   return (socket: Duplex) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -82,11 +91,12 @@ function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2
     };
     const arm = () => {
       clear();
+      if (socket.destroyed) return;
       timer = setTimeout(() => socket.destroy(), deadlines.headersMs);
       timer.unref?.();
     };
     socket.once("close", clear);
-    timers.set(socket, { arm, clear });
+    timers.set(socket, { arm, clear, request: null });
     arm();
   };
 }

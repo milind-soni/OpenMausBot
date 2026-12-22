@@ -63,10 +63,27 @@ describe("the Gmail draft card", () => {
   it("shows the sent state once the message carries it", async () => {
     await shown();
     await click("Send");
+    expect(container.textContent).toContain("Ready to go.");
     await shown({ ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } });
+    expect(container.textContent).not.toContain("Ready to go.");
     expect(container.textContent).toContain("Sent from Gmail");
     expect(buttonNamed("Send")).toBeUndefined();
     expect(buttonNamed("Edit")).toBeUndefined();
+  });
+
+  it("folds a sent copy and reopens its read-only details without sending", async () => {
+    await shown({ ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } }, true);
+    const toggle = container.querySelector("button")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("ana@example.com");
+    for (const part of ["cy@example.com", "Launch", "Ready to go."]) expect(container.textContent).not.toContain(part);
+    await act(async () => { toggle.click(); });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    for (const part of ["cy@example.com", "Launch", "Ready to go."]) expect(container.textContent).toContain(part);
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+    await act(async () => { toggle.click(); });
+    expect(container.textContent).not.toContain("Ready to go.");
+    expect(posted).toEqual([]);
   });
 
   it("offers no Send for an HTML draft, whose body the card cannot compare with Gmail's", async () => {
@@ -119,6 +136,7 @@ describe("the Gmail draft card", () => {
     expect(buttonNamed("Edit")).toBeUndefined();
     expect(buttonNamed("Send")).toBeUndefined();
     await shown(draft, true);
+    expect(container.textContent).toContain("Ready to go.");
     expect(buttonNamed("Edit")).toBeUndefined();
     expect(buttonNamed("Send")).toBeUndefined();
     expect(buttonNamed("Open in Gmail")).toBeDefined();
@@ -144,6 +162,7 @@ describe("the Gmail draft card", () => {
     await shown({ ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } });
     expect(container.querySelectorAll("input, textarea")).toHaveLength(0);
     expect(buttonNamed("Save")).toBeUndefined();
+    expect(container.textContent).not.toContain("Ready to go.");
     expect(container.textContent).toContain("Sent from Gmail");
   });
 

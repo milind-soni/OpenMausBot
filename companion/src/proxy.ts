@@ -73,8 +73,11 @@ const UPDATE_APP = { error: "update_app" } as const;
 
 const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 
-/** Requests whose body carries a provider key. */
-const KEY_CARRYING = new Set(["PUT /api/config", "POST /api/keys/test"]);
+/** Requests whose body carries a provider key or an engine server's token. */
+const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
+
+/** Requests whose body can carry a Vault secret's value or a login's password. */
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
 
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 
@@ -96,10 +99,24 @@ const HEADERS_TIMEOUT_MS = 30_000;
 // the hosted proxy's.
 const PHONE_SECRET_HEADERS_TIMEOUT_MS = 105_000;
 const PHONE_SECRET_PROVIDE_PATH = /^\/api\/bots\/[\w-]+\/secret-cards\/[\w-]+\/provide(?:\?|$)/;
+// The harness answers an engine install only once npm or the download is done; the phone waits 11 minutes for it.
+const ENGINE_INSTALL_HEADERS_TIMEOUT_MS = 11 * 60_000;
+const ENGINE_INSTALL_PATH = /^\/api\/instances\/[\w.-]+\/install(?:\?|$)/;
+
+// The harness answers an Antigravity sign-in's code only once the engine confirms it, which can take up to 90 seconds.
+const ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS = 105_000;
+const ENGINE_SIGN_IN_COMPLETE_PATH = /^\/api\/instances\/[\w.-]+\/auth\/complete(?:\?|$)/;
+
+// Voice providers can take 60 seconds after the last audio byte arrives.
+const VOICE_MEMO_HEADERS_TIMEOUT_MS = 105_000;
+const VOICE_MEMO_PATH = /^\/api\/tts\/voice-memo(?:\?|$)/;
 
 export function proxyHeadersTimeoutMs(url: string, override?: number): number {
   return override
-    ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
+    ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS
+      : ENGINE_INSTALL_PATH.test(url) ? ENGINE_INSTALL_HEADERS_TIMEOUT_MS
+        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS
+          : VOICE_MEMO_PATH.test(url) ? VOICE_MEMO_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
 }
 
 /** A JSON reply up to this size is scrubbed whole; past it, it is scrubbed as it streams, so a long history reaches a
@@ -399,9 +416,21 @@ export function createProxyHandler(options: ProxyOptions) {
   const version = options.version !== undefined && RELEASE_VERSION.test(options.version) ? options.version : undefined;
   const endpointsFor = (deviceId: string | null) => {
     const descriptor = options.e2eDescriptor?.(deviceId) ?? null;
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}) };
+    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
+    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
+    // threads: the forks, title and side-question routes.
+    // notices: a paired phone may read the notification history and the announcements.
+    // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
+    // botDepth: a bot's settings history and undo, the prompt preview, the Bot API, library skills and Skill Burgers.
+    // integrations: a hosted bot's Slack link, Composio users, the VPS computers list, and the image and video models.
+    // templates: the community and organization template libraries and adding a template as new bots (never a folder, backup or publish).
+    // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
+    // githubSignIn: the owner's GitHub sign-in routes.
+    // storage: the attachments store's size and its clear.
+    // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 } };
   };
-  const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan"): void {
+  const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);
     if (!target) return sendJson(res, 400, { error: "invalid request target" });
     const path = (req.url ?? "/").split("?")[0];
@@ -445,8 +474,12 @@ export function createProxyHandler(options: ProxyOptions) {
     if (denial) return sendJson(res, denial.status, { error: denial.error });
 
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
-    if (!e2e && listener === "lan" && KEY_CARRYING.has(`${method} ${path}`)) {
+    if (!e2e && listener === "lan" && KEY_CARRYING.test(`${method} ${path}`)) {
       return sendJson(res, 403, { error: "API keys can only be sent over an encrypted connection. Update the app and try again." });
+    }
+    // Nor does a Vault secret or password.
+    if (!e2e && listener === "lan" && VAULT_VALUE_CARRYING.test(`${method} ${path}`)) {
+      return sendJson(res, 403, { error: "Passwords and secrets can only be sent over an encrypted connection. Update the app and try again." });
     }
 
     // Pairing grants the ordinary companion surface, not a computer's browser
@@ -515,9 +548,17 @@ export function createProxyHandler(options: ProxyOptions) {
     }
 
     const { saveProviderKey } = options;
-    if (device && saveProviderKey && method === "PUT" && path === "/api/config") {
-      readJson(req, 8 * 1024).then(
-        (body) => saveProviderKey(body).then((reply) => sendJson(res, reply.status, scrub(reply.body))),
+    if (device && saveProviderKey && method === "PUT" && path === "/api/config" && settings === undefined) {
+      readJson(req, 2 * 1024 * 1024).then(
+        async (body) => {
+          const fields = Object.keys(body), payload = JSON.stringify(body);
+          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field))) {
+            return handle(req, res, listener, payload);
+          }
+          if (Buffer.byteLength(payload) > 8 * 1024) return sendJson(res, 400, { error: "body too large" });
+          const reply = await saveProviderKey(body);
+          sendJson(res, reply.status, scrub(reply.body));
+        },
         (error: Error) => sendJson(res, 400, { error: error.message }),
       ).catch(() => sendJson(res, 502, { error: "the key could not be saved on this computer" }));
       return;
@@ -527,13 +568,18 @@ export function createProxyHandler(options: ProxyOptions) {
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
+    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
+    if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
+    // Without a fixed length the server cannot finish reading until pairing is rechecked.
+    if (memo) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
         port: options.harnessPort,
         path: req.url,
         method,
-        headers: forwardHeaders(req, device?.id, mutationToken ?? undefined),
+        headers,
       },
       (harness) => {
         clearTimeout(headersDeadline);
@@ -815,7 +861,23 @@ export function createProxyHandler(options: ProxyOptions) {
           : { error: "OpenMausBot is not running on this computer" },
       );
     });
-    req.pipe(upstream);
+    if (settings !== undefined) {
+      upstream.end(settings);
+    } else if (memo) {
+      req.once("end", () => {
+        if (!device || options.authenticate(token)?.id !== device.id) {
+          upstream.destroy();
+          if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
+          return;
+        }
+        if (timedOut || upstream.destroyed) return;
+        headersDeadline.refresh();
+        upstream.end();
+      });
+      req.pipe(upstream, { end: false });
+    } else {
+      req.pipe(upstream);
+    }
   };
 
   handle.upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer, listener: ProxyListener = "lan"): void => {

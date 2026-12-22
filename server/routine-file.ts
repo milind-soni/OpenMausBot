@@ -1,7 +1,7 @@
+import { readAutomationMain, withAutomationState } from "./automation-storage.ts";
 // routines.json as it is read at start, and again while it cannot be read. A file that is there but unreadable is never
 // taken for an empty one: the caller refuses every save while it stays so, a copy is set aside the first time each
 // unreadable content is seen, and the read is tried again until it works.
-import { readFileSync } from "node:fs";
 
 import type { RoutineHoldCause } from "../shared/routines.ts";
 import { attachmentsMalformed } from "./routine-attachments.ts";
@@ -28,6 +28,8 @@ export interface RoutineFileContents {
   startupLaunchId: string | undefined;
   /** The one look for routines an earlier version switched off (routine-no-start.ts) was taken. */
   noStartOffsChecked: boolean;
+  /** The one look that turned on keeping one conversation for routines saved before it was the default was taken. */
+  oneConversationDefaulted: boolean;
 }
 
 /** `reason` never quotes the file: a JSON error can echo a fragment of it. */
@@ -35,7 +37,8 @@ export type RoutineFileRead = { state: "missing" } | { state: "unreadable"; reas
 
 export function readRoutineFile(file: string, now: number): RoutineFileRead {
   try {
-    const text = readFileSync(file, "utf8"), disk = JSON.parse(text) as Record<string, unknown> | null;
+    const text = readAutomationMain(file, "routines"), raw = JSON.parse(text) as Record<string, unknown> | null;
+    const disk = raw && withAutomationState(file, raw, ["routines", "runs", "routineRequestReceipts", "webhookRunReceipts"]);
     if (disk === null || typeof disk !== "object" || Array.isArray(disk)) throw new Error("Invalid routines file");
     for (const key of ["routines", "runs", "routineRequestReceipts", "webhookRunReceipts"]) {
       if (key in disk && !Array.isArray(disk[key])) throw new Error(`Invalid routines file: ${key} is not a list`);
@@ -59,6 +62,7 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       holds: holdCauses(disk.holds),
       startupLaunchId: typeof disk.startupLaunchId === "string" ? disk.startupLaunchId : undefined,
       noStartOffsChecked: disk.noStartOffsChecked === true,
+      oneConversationDefaulted: disk.oneConversationDefaulted === true,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" };

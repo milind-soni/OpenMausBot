@@ -250,6 +250,7 @@ export function extractSteerImages(
   try {
     for (const text of texts) {
       const item = extractTurnImages(text, options);
+      if (item.videos.length > 0) return null;
       resolved.push(item.text);
       images.push(...item.images);
     }
@@ -281,7 +282,7 @@ export function extractReplayImages<T extends { role: "user" | "assistant"; text
     const encoded = mediaUrlBytes(item.images);
     if (item.images.length > maxCount || bytes > maxBytes || encoded > room) break;
     replayed[index] = { ...entry, text: item.text };
-    images.unshift(...item.images);
+    images.unshift(...item.images.map(image => ({ ...image, source: "replay" as const })));
     maxCount -= item.images.length;
     maxBytes -= bytes;
     room -= encoded;

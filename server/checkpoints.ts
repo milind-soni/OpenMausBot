@@ -9,17 +9,20 @@
 // snapshot-before-every-turn cadence follows Cline.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMessage, insideDirSet, removeStagedExclusions, untrackedExcludes, type ExcludedFile } from "./checkpoints-excludes.ts";
 import { DATA_DIR } from "./config.ts";
+import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
+import { GIT_TIMEOUT_MS, GitTimeoutError, UntrackedScanError, runGitPaths, runGitStream } from "./checkpoints-paths.ts";
 
 export const CHECKPOINTS_DIR = join(DATA_DIR, "checkpoints");
 
@@ -128,13 +131,9 @@ Thumbs.db
 // gpgsign off so a user's global signing config never blocks on a passphrase; auto GC off because GC runs in the per-folder queue.
 const GITCONFIG = "[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n[gc]\n\tauto = 0\n";
 
-const GIT_TIMEOUT_MS = 120_000;
-
 export const GC_EVERY_COMMITS = 25;
 const GC_LOOSE_OBJECTS = 6_700;
 const GC_NEW_DATA_KIB = 262_144;
-
-class GitTimeoutError extends Error {}
 
 const disabledFolders = new Set<string>();
 
@@ -249,11 +248,11 @@ function gitEnv(shadow: string, cwd: string): NodeJS.ProcessEnv {
 }
 
 /** A timeout reports a killed child; a `signal` cancellation also stops the child, and is told apart by the signal. */
-function gitFailure(command: string, err: Error & { killed?: boolean }, stderr: string, signal?: AbortSignal): Error {
+function gitFailure(command: string, err: Error & { killed?: boolean; code?: number | string | null }, stderr: string, signal?: AbortSignal): Error & { exitCode?: number } {
   if (err.killed && err.name !== "AbortError" && !signal?.aborted) {
     return new GitTimeoutError(`git ${command} timed out after ${GIT_TIMEOUT_MS / 1000} s`);
   }
-  return new Error(`git ${command}: ${(stderr || err.message).trim().slice(0, 400)}`);
+  return Object.assign(new Error(`git ${command}: ${(stderr || err.message).trim().slice(0, 400)}`), typeof err.code === "number" ? { exitCode: err.code } : {});
 }
 
 function runGit(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, input?: string): Promise<string> {
@@ -292,6 +291,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 // A pin keeps a running turn's pre-turn commit reachable until release(): a collection after a sibling's snapshot would discard it.
 const LIVE_REFS = "refs/omb-live/";
+export const KEPT_REFS = "refs/omb-keep/";
 function liveRef(pin: string): string {
   return LIVE_REFS + createHash("sha256").update(pin).digest("hex").slice(0, 16);
 }
@@ -316,8 +316,8 @@ const SHORT_LOCKS = ["HEAD.lock", "packed-refs.lock", "config.lock", "gc.pid.loc
 async function clearStaleLocks(shadow: string, staleMs = STALE_LOCK_MS): Promise<void> {
   if (staleMs > 0 && locksCleared.has(shadow)) return;
   const dir = join(shadow, ".git");
-  const pins = await readdir(join(dir, LIVE_REFS)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(LIVE_REFS, name)), () => []);
-  for (const name of [...SHORT_LOCKS, ...pins]) {
+  const refLocks = (refs: string) => readdir(join(dir, refs)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(refs, name)), () => []);
+  for (const name of [...SHORT_LOCKS, ...(await refLocks(LIVE_REFS)), ...(await refLocks(KEPT_REFS))]) {
     const path = join(dir, name);
     for (let stat = statSync(path, { throwIfNoEntry: false }); stat; stat = statSync(path, { throwIfNoEntry: false })) {
       const age = Date.now() - stat.mtimeMs;
@@ -434,17 +434,22 @@ function dropIndexLock(env: NodeJS.ProcessEnv): void {
 }
 
 /** `base`: the empty marker HEAD was made on, or null for legacy multi-commit history the next snapshot compacts. */
-type Head = { hash: string; tree: string; base: string | null };
+type Head = { hash: string; tree: string; base: string | null; excluded: ExcludedFile[] };
+
+export async function excludedAt(cwd: string, env: NodeJS.ProcessEnv, hash: string, signal?: AbortSignal): Promise<ExcludedFile[]> {
+  return excludedFromMessage(await runGitStream(["show", "-s", "--format=%b", hash], cwd, env, signal));
+}
 
 async function readHead(cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Head> {
-  const out = await runGit(["log", "-2", "--format=%H %T %P", "HEAD"], cwd, env, signal);
-  const [head, parent] = out.split("\n").filter(Boolean).map((line) => line.trim().split(" "));
+  const out = await runGitStream(["log", "-2", "--format=%H %T %P%x00%b%x00", "HEAD"], cwd, env, signal);
+  const records = out.split("\0");
+  const [head, parent] = [records[0], records[2]].map((line) => line?.trim().split(" "));
   const [hash, tree, ...parents] = head ?? [];
   if (!hash || !tree) throw new Error(`git log: unexpected output ${JSON.stringify(out.slice(0, 200))}`);
   let base: string | null = null;
   if (parents.length === 0) base = hash;
   else if (parents.length === 1 && parent?.length === 2) base = parents[0]!;
-  return { hash, tree, base };
+  return { hash, tree, base, excluded: excludedFromMessage(records[1] ?? "") };
 }
 
 /** The empty commit every snapshot is made on. */
@@ -458,50 +463,27 @@ const TAG_LISTING = ["ls-files", "--cached", "--others", "--exclude-standard", "
 const STAGED_LISTING = ["ls-files", "--stage", "-z"];
 const IGNORED_LISTING = ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"];
 
-/** Cargo and other tools put caches outside target/ or build/; honour the standard CACHEDIR.TAG. */
-function cacheTagged(cwd: string, directory: string): boolean {
-  try {
-    const path = join(cwd, directory, CACHE_TAG);
-    const stat = lstatSync(path);
-    return stat.isFile() && stat.size <= 4096 && readFileSync(path, "utf8").startsWith("Signature: 8a477f597d28d172789f06886806bc55");
-  } catch {
-    return false;
-  }
-}
-
-function cacheDirsIn(cwd: string, listing: string): string[] {
-  const dirs = new Set<string>();
-  for (const tag of listing.split("\0")) {
-    if (!tag.includes("/") || /[\r\n]/.test(tag)) continue;
-    const directory = tag.slice(0, -CACHE_TAG.length);
-    if (cacheTagged(cwd, directory)) dirs.add(directory);
-  }
-  return [...dirs].sort();
-}
-
 function excludeFile(shadow: string): string {
   return join(shadow, ".git", "info", "exclude");
 }
 
-/** The exclude file with only the fixed list, the scan under it, then the file with what the scan found. */
-async function scanCacheDirs(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<string[]> {
-  writeFileSync(excludeFile(shadow), EXCLUDES);
-  const dirs = cacheDirsIn(cwd, await runGit(TAG_LISTING, cwd, env, signal));
-  writeFileSync(excludeFile(shadow), EXCLUDES + dirs.map((directory) => "/" + directory.replace(/[\\*?[\]#! ]/g, "\\$&")).join("\n") + "\n");
-  return dirs;
+function writeExcludes(shadow: string, paths: readonly Buffer[]): void {
+  const entries = paths.map((path) => {
+    const bytes: number[] = [47];
+    for (const byte of path) {
+      if ([92, 42, 63, 91, 93, 35, 33, 32].includes(byte)) bytes.push(92);
+      bytes.push(byte);
+    }
+    bytes.push(10);
+    return Buffer.from(bytes);
+  });
+  writeFileSync(excludeFile(shadow), Buffer.concat([Buffer.from(EXCLUDES), ...entries]));
 }
 
-/** The cache directories the shadow's exclude file names, once this process has written it. */
-const excludedCacheDirs = new Map<string, readonly string[]>();
+const excludedPaths = new Map<string, readonly Buffer[]>();
+type Prepared = { head: Head; staged: string | null; ignored: string | null; excluded: ExcludedFile[] };
 
-/** What a capture reads before it stages: HEAD, and the index's paths (`staged`) and its ignored ones (`ignored`), each null
- * when it could not be listed. */
-type Prepared = { head: Head; staged: string | null; ignored: string | null };
-
-/** The first use in a process writes the shadow's exclude file, so a new exclude list reaches existing shadows.
- * Later uses find the exclude file naming the cache directories of the pass before, so the listings that read it run
- * beside the scan that checks it, and run again only when the scan disagrees. */
-async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<Prepared> {
+async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal, includeOversized: readonly string[] = []): Promise<Prepared> {
   signal?.throwIfAborted();
   await takeOver(shadow, cwd, env);
   await clearStaleLocks(shadow);
@@ -511,24 +493,39 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
     if (e instanceof GitTimeoutError || signal?.aborted) throw e;
     return null;
   });
-  const known = excludedCacheDirs.get(shadow);
-  if (known !== undefined) {
-    const [tags, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
-    const head = read ?? (await baseHead(cwd, env, signal));
-    // The scan skips what the file already excludes, so those are checked where they stand.
-    const dirs = [...new Set([...cacheDirsIn(cwd, tags), ...known.filter((directory) => cacheTagged(cwd, directory))])].sort();
-    if (dirs.length === known.length && dirs.every((directory, at) => directory === known[at])) return { head, staged, ignored };
-    excludedCacheDirs.delete(shadow);
-    excludedCacheDirs.set(shadow, await scanCacheDirs(cwd, env, shadow, signal));
-    return { head, staged, ignored: await list(IGNORED_LISTING) };
+  const known = excludedPaths.get(shadow);
+  if (known === undefined) {
+    mkdirSync(join(shadow, ".git", "info"), { recursive: true });
+    writeFileSync(excludeFile(shadow), EXCLUDES);
   }
-  mkdirSync(join(shadow, ".git", "info"), { recursive: true });
-  const headRead = readHead(cwd, env, signal).catch(() => null);
-  const dirs = await scanCacheDirs(cwd, env, shadow, signal);
-  const head = (await headRead) ?? (await baseHead(cwd, env, signal));
-  const [staged, ignored] = await Promise.all([list(STAGED_LISTING), list(IGNORED_LISTING)]);
-  excludedCacheDirs.set(shadow, dirs);
-  return { head, staged, ignored };
+  const [tags, scanned, read, staged, ignored] = await Promise.all([
+    runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal, known),
+    readHead(cwd, env, signal).catch((e: unknown) => {
+      if (e instanceof GitTimeoutError || signal?.aborted) throw e;
+      return null;
+    }), list(STAGED_LISTING), list(IGNORED_LISTING),
+  ]);
+  const head = read ?? (await baseHead(cwd, env, signal));
+  let untracked = scanned;
+  let dirs = checkpointExcludes(cwd, tags, untracked.map(({ path }) => path), known ?? []);
+  const changed = known === undefined || dirs.length !== known.length || dirs.some((path, at) => !path.equals(known[at]!));
+  if (known !== undefined && changed) {
+    excludedPaths.delete(shadow);
+    writeFileSync(excludeFile(shadow), EXCLUDES);
+    const [freshTags, freshUntracked] = await Promise.all([
+      runGit(TAG_LISTING, cwd, env, signal), untrackedExcludes(cwd, env, includeOversized, signal),
+    ]);
+    untracked = freshUntracked;
+    dirs = checkpointExcludes(cwd, freshTags, freshUntracked.map(({ path }) => path));
+  }
+  if (changed) {
+    excludedPaths.delete(shadow);
+    writeExcludes(shadow, dirs);
+    excludedPaths.set(shadow, dirs);
+  }
+  const inCacheDir = insideDirSet(dirs.filter((path) => path[path.length - 1] === 47));
+  const excluded = untracked.filter(({ path }) => !inCacheDir(path));
+  return { head, staged, ignored: changed ? await list(IGNORED_LISTING) : ignored, excluded };
 }
 
 type FolderNames = { exact: Set<string>; folded: Set<string> };
@@ -606,6 +603,7 @@ async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prep
   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
   const unread = prepared.staged === "" && prepared.head.hash === prepared.head.base;
   await runGit(["add", "-A", "--ignore-errors", "."], cwd, unread ? { ...env, ...WHOLE_PROJECT } : env, signal);
+  prepared.excluded = await removeStagedExclusions(cwd, env, prepared.excluded, signal);
 }
 
 /** The checksum git ends its index file with: equal checksums are the same index, so the same tree. Null when there is none. */
@@ -665,13 +663,13 @@ async function commitAll(cwd: string, env: NodeJS.ProcessEnv, shadow: string, pr
     const staged = indexChecksum(env);
     const last = snapshotIndex.get(shadow);
     const tree = staged !== null && last?.checksum === staged ? last.tree : await writeTree(cwd, env, signal);
-    const changed = tree !== head.tree;
+    const changed = tree !== head.tree || excludedMessage(prepared.excluded) !== excludedMessage(head.excluded);
     let hash = head.hash;
     if (changed || head.base === null) {
       const base = head.base ?? (await runGit(["rev-list", "--max-parents=0", "HEAD"], cwd, env, signal)).trim();
-      const message = changed ? label : (await runGit(["show", "-s", "--format=%B", "HEAD"], cwd, env, signal)).trim();
+      const message = changed ? label : (await runGit(["show", "-s", "--format=%s", "HEAD"], cwd, env, signal)).trim();
       // Parent only the empty marker: keeping the previous commit as an ancestor would retain every old tree.
-      hash = (await runGit(["commit-tree", tree, "-p", base, "-m", message], cwd, env, signal)).trim();
+      hash = (await runGit(["commit-tree", tree, "-p", base, "-F", "-"], cwd, env, signal, message + excludedMessage(prepared.excluded))).trim();
     }
     const advanced = hash !== head.hash;
     const updates = [advanced ? `update HEAD ${hash} ${head.hash}\n` : "", pin && (advanced || !early) ? `update ${liveRef(pin)} ${hash}\n` : ""].join("");
@@ -843,7 +841,7 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
         sweepStalePackTemps(shadow);
         const capture = async () => commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), label, opts?.pin, signal);
         return capture().catch(async (e: unknown) => {
-          if (e instanceof GitTimeoutError || signal?.aborted) throw e;
+          if (e instanceof GitTimeoutError || e instanceof UntrackedScanError || signal?.aborted) throw e;
           // Once more, without whatever lock a git stopped by force left behind.
           await clearStaleLocks(shadow, 0);
           return capture();
@@ -862,7 +860,8 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
   } catch (e) {
     if (signal?.aborted) return null;
     const message = e instanceof Error ? e.message : String(e);
-    if (e instanceof GitTimeoutError) disableFolder(shadow, botId, worktree, message);
+    if (e instanceof UntrackedScanError) console.warn(`workspace checkpoint not taken: ${message}`);
+    else if (e instanceof GitTimeoutError) disableFolder(shadow, botId, worktree, message);
     else snapshotFailed(shadow, botId, worktree, message);
     return null;
   } finally {
@@ -938,11 +937,7 @@ export async function release(botId: string, cwd: string, pin: string): Promise<
   }
 }
 
-export interface CheckpointDiff {
-  changed: string[];
-  added: string[];
-  deleted: string[];
-}
+export type CheckpointDiff = Pick<DigestFiles, "changed" | "added" | "deleted" | "truncated">;
 
 export async function diffWorkingTree(botId: string, cwd: string, fromHash: string, signal?: AbortSignal): Promise<CheckpointDiff | null> {
   if (signal?.aborted || !COMMIT_HASH.test(fromHash)) return null;
@@ -955,22 +950,29 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
     const env = gitEnv(shadow, worktree);
     const run = serialize(shadow, async () =>
       serializeWorktree(worktree, signal, async () => {
+        const prepared = await prepare(worktree, env, shadow, signal);
         try {
-          await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
+          await stageWorkTree(worktree, env, prepared, signal);
         } catch (e) {
           dropIndexLock(env);
           throw e;
         }
-        const out = await runGit(["diff", "--cached", "--name-status", "--no-renames", "-z", fromHash], worktree, env, signal);
+        const before = prepared.head.hash === fromHash ? prepared.head.excluded : await excludedAt(worktree, env, fromHash, signal);
+        const omitted = new Set(before.map(({ path }) => path.toString("hex")));
         const diff: CheckpointDiff = { changed: [], added: [], deleted: [] };
-        const fields = out.split("\0").filter((field) => field.length > 0);
-        for (let i = 0; i + 1 < fields.length; i += 2) {
-          const status = fields[i]!;
-          const path = fields[i + 1]!;
-          if (status.startsWith("A")) diff.added.push(path);
+        const truncated = changedExclusions(before, prepared.excluded);
+        let status: string | undefined;
+        await runGitPaths(["diff", "--cached", "--name-status", "--no-renames", "-z", fromHash], worktree, env, async (field) => {
+          if (status === undefined) { status = field.toString("utf8"); return; }
+          const path = field.toString("utf8");
+          if (omitted.has(field.toString("hex")) || !Buffer.from(path).equals(field)) truncated.add(field.toString("hex"));
+          else if (status.startsWith("A")) diff.added.push(path);
           else if (status.startsWith("D")) diff.deleted.push(path);
           else diff.changed.push(path);
-        }
+          status = undefined;
+        }, signal);
+        if (status !== undefined) throw new Error("git diff ended without a path");
+        if (truncated.size) diff.truncated = truncated.size;
         return diff;
       }),
     );
@@ -984,3 +986,5 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
     releaseCollection(shadow, worktree);
   }
 }
+
+export { COMMIT_HASH, GitTimeoutError, commitAll, disableFolder, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize, usableFolder, yieldCollection };

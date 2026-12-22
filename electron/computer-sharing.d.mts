@@ -160,7 +160,7 @@ export function createComputerSharing(options: {
   identity(env: Workspace): Promise<Identity>;
   observe(env: Workspace): Promise<Identity | null>;
   decline(env: Workspace, identity: Identity): void;
-  save(env: Workspace, input: Pick<SharingState, "folders" | "terminal" | "computer">, identity: Identity, options?: { homeEdits?: boolean }): Promise<SharingState>;
+  save(env: Workspace, input: Pick<SharingState, "folders" | "terminal" | "computer">, identity: Identity, options?: { homeEdits?: boolean; explicit?: boolean }): Promise<SharingState>;
   revoke(env: Workspace): SharingState;
   /** `env` is a server of the person's own, checked now: its identity, else null. */
   ownServer(env: Workspace): Promise<Identity | null>;
@@ -170,7 +170,7 @@ export function createComputerSharing(options: {
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;
   /** The person allowed a server of their own to use this computer. */
-  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>, options?: { homeEdits?: boolean }): Promise<SharingState>;
+  lendOwn(env: Workspace, input: Partial<Pick<SharingState, "folders" | "terminal" | "computer">>, options?: { homeEdits?: boolean; expectedEnvironmentId?: string | null }): Promise<SharingState>;
   /** Not now: nothing is lent, and this pairing is not asked again. */
   declineOwn(env: Workspace, identity: Identity): void;
   forget(env: Workspace): void;

@@ -28,8 +28,21 @@ export function savedHomeIdentityError(auth, environmentId, expectedEnvironmentI
   return Object.assign(new Error(message), { problem });
 }
 
-/** An automatic grant ended because the saved home was no longer single-owner: nothing it lent stays on the record, so
+/** An automatic grant ended because the saved home lost single-owner status: nothing it lent stays on the record, so
  * the fresh per-person flow starts with folders, terminal, apps and screen, Chrome and the internet all off. */
-export function stoppedForOwnership(record, at) {
-  return { ...record, enabled: false, folders: [], terminal: false, computer: false, internet: false, chrome: false, stopped: { reason: NOT_SOLE_OWNER, at } };
+export function stoppedForOwnership(record, at, reason = NOT_SOLE_OWNER) {
+  return { ...record, enabled: false, folders: [], terminal: false, computer: false, internet: false, chrome: false, stopped: { reason, at } };
+}
+
+/** Declining a server offer clears capabilities while preserving explicit-consent and not-sole-owner stop markers. */
+export function declinedGrant(prev, info) {
+  return {
+    ...info,
+    enabled: false,
+    folders: [],
+    terminal: false,
+    computer: false,
+    ...(prev?.explicit === true ? { explicit: true } : {}),
+    ...(prev?.stopped?.reason === NOT_SOLE_OWNER ? { stopped: prev.stopped } : {}),
+  };
 }

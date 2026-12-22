@@ -285,6 +285,40 @@ describe("after connecting an app", () => {
 });
 
 describe("changing which bots use an app", () => {
+  it("filters the list by name and deselects only the matches", async () => {
+    fixture.state.bots = ["scout", "ada", "bob"].map((id) => bot(id, { connectorScopes: { apps: { apollo: "write" } } }));
+    fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_old", status: "ACTIVE" }] } };
+    await open();
+    await click(button(tile(), "Which bots can use Apollo?"));
+    await type(prompt()!.querySelector<HTMLInputElement>('input[type="search"]')!, "ad");
+    expect(switchOf("Ada")).not.toBeNull();
+    expect(prompt()!.querySelector('[aria-label="Scout can use Apollo"]')).toBeNull();
+    await click(button(prompt()!, "Deselect all"));
+    await click(button(prompt()!, "Done"));
+    expect(writes()).toEqual([{ type: "updateBot", botId: "ada", patch: { connectorScopes: { apps: {} } } }]);
+  });
+
+  it("selects only the bots matching the search", async () => {
+    fixture.state.bots = ["scout", "ada", "bob"].map((id) => bot(id, { connectorScopes: { apps: {} } }));
+    fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_old", status: "ACTIVE" }] } };
+    await open();
+    await click(button(tile(), "Which bots can use Apollo?"));
+    await type(prompt()!.querySelector<HTMLInputElement>('input[type="search"]')!, "ad");
+    await click(button(prompt()!, "Select all"));
+    await click(button(prompt()!, "Done"));
+    expect(writes()).toEqual([{ type: "updateBot", botId: "ada", patch: { connectorScopes: { apps: { apollo: "write" } } } }]);
+  });
+
+  it("says when no bot matches the search", async () => {
+    fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } })];
+    fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_old", status: "ACTIVE" }] } };
+    await open();
+    await click(button(tile(), "Which bots can use Apollo?"));
+    await type(prompt()!.querySelector<HTMLInputElement>('input[type="search"]')!, "zzz");
+    expect(prompt()!.textContent).toContain("No bots match.");
+    expect(button(prompt()!, "Select all").hasAttribute("disabled")).toBe(true);
+  });
+
   it.each(["Close", "Escape", "the backdrop"])("changes nothing when dismissed by %s", async (how) => {
     fixture.state.bots = [bot("scout", { connectorScopes: { apps: {} } }), bot("ada", { connectorScopes: { apps: {} } })];
     fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_old", status: "ACTIVE" }] } };

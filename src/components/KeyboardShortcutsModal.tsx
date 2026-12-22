@@ -117,7 +117,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
           ) : (
             groups.map((group) => (
               <div key={group.category} className="space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                <div className="text-[12px] font-medium text-ink-tertiary">
                   {shortcutCategory(group)}
                 </div>
                 <div className="divide-y divide-hairline/20 rounded-xl bg-card/40 px-3 py-1 border border-hairline/30">

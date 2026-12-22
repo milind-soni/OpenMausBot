@@ -6,12 +6,12 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { DATA_DIR, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
-import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow, carryUnconfirmedModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeSignIn, readClaudeAccount, type ClaudeAccountRead } from "./claude-sign-in.ts";
+import { claudeSignIn, readClaudeAccount, readClaudePlanUsage, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts";
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
@@ -19,9 +19,9 @@ import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
-import { claudeOwnMcpOverHttp, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
+import { withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
-import { claudeCostSnapshot, readCostHistory, recordCostState, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
+import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
 
@@ -36,8 +36,8 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { appMountFor, customServerGate, gateQueryTools, gateServer, limitUngatedOutput } from "../mcp-gate-config.ts"; import { withListCaches } from "../mcp-list-cache.ts";
-import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
+import { gateQueryTools, limitUngatedOutput } from "../mcp-gate-config.ts";
+import { allowsTool } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts"; import { todoChecklist } from "./plan-checklist.ts";
@@ -61,7 +61,7 @@ import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeFor
 import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated } from "./claude-background.ts"; import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
 import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
-import { extractMcpImages, isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts";
+import { isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts"; import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
 import {
   ASK_USER_QUESTION_TOOL,
   ASK_USER_TOOL,
@@ -428,16 +428,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null;
-    let cliVersionChecked = false;
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
     const refreshModels = async () => {
       if (config.managed || config.endpointModels) return;
       try {
-        const resolved = await mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv);
-        if (resolved.options.length) models = withCliVersionGate(resolved, "claude", cliVersion); else unconfirmedModelCatalog(models);
+        const resolved = await withClaudeAccountModels(mergeLocalInject(readClaudeModelCatalog(catalogEnv), catalogEnv), { cli: config.cli, env: catalogEnv, hardened: botBox.hardensServerReads(), fallback: () => models });
+        if (resolved.catalog.options.length) models = withCliVersionGate(resolved.catalog, "claude", cliVersion);
+        if (resolved.rows === null || !resolved.catalog.options.length) unconfirmedModelCatalog(models);
         await orgBlocks.refresh(true);
       } catch { unconfirmedModelCatalog(models); }
       try { writeStartupModelCache(instanceId, models); } catch {}
@@ -545,7 +545,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       tools?: ClaudePrestartTools;
       /** The engine could not start the `agents` MCP server, or a configured one (the CLI connects them only when a process starts): retired after this turn so the next one reconnects. */ teamToolsFailed?: boolean; customMcpFailed?: boolean;
       stderr: string;
-      costTotal: number | null | undefined;
+      costs: ClaudeCostRun;
       /** Root close can precede a failed group stop; retry its finalization. */
       finishClose?: () => Promise<void>;
       /** A dead root's surviving group members cannot take the session back; warns, then settles the stopRequested turn. */
@@ -712,7 +712,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const replaysUserMessages = turnCliVersion === null || versionAtLeast(turnCliVersion, CLAUDE_REPLAY_FLOOR);
       if (replaysUserMessages) extraArgs["replay-user-messages"] = null;
       const isolated = !inheritsUserConfig(turnEnvironment); const projectSettingsOnly = isolated && claudeCliSupports(turnCliVersion, "--setting-sources");
-      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: shellOff(turn), askUser: allowsQuestions(turn.toolScope), configured: config.disallowedTools, cwd: turn.cwd, env: turnEnvironment }), ...claudeDisabledNativeSkillRules(botId)];
+      const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: shellOff(turn), askUser: allowsQuestions(turn.toolScope), configured: config.disallowedTools, cwd: turn.cwd, env: turnEnvironment }), ...claudeDisabledNativeSkillRules(botId), ...claudeNativeDenies(turn.toolScope)];
       if (turn.toolScope !== undefined && (!isolated || turn.mcpFromUserConfig || turnCliVersion === null || !claudeCliSupports(turnCliVersion, "--strict-mcp-config"))) {
         throw new Error("Claude cannot confirm a restricted MCP configuration for this account. Disable inherited Claude MCP servers and use a current, identifiable Claude CLI before using tool selection.");
       }
@@ -771,10 +771,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           : { ...turn.integrations.browser };
         allowed.push("mcp__browser");
       }
-      for (const name of ["data", "device"] as const) {
-        if (turn.integrations?.[name]) { mcpServers[name] = { ...turn.integrations[name] }; allowed.push(`mcp__${name}`); }
-      }
+      for (const name of ["data", "device"] as const) { if (turn.integrations?.[name]) { mcpServers[name] = { ...turn.integrations[name] }; allowed.push(`mcp__${name}`); } }
       if (turn.integrations?.email) { mcpServers.email = { ...turn.integrations.email }; allowed.push(...EMAIL_READ_TOOL_NAMES.map((tool) => `mcp__email__${tool}`)); } // Only its reads: a send or move asks as any tool of a person's own server does.
+      if (turn.integrations?.icloudcalendar) { mcpServers.icloudcalendar = { ...turn.integrations.icloudcalendar }; allowed.push(...ICLOUD_CALENDAR_READ_TOOL_NAMES.map((tool) => `mcp__icloudcalendar__${tool}`)); } // Likewise: adding or changing an event asks.
       if (turn.integrations?.dweb) {
         mcpServers.dweb = {
           command: process.execPath,
@@ -804,13 +803,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           botOwned.add(name);
         }
       }
-      for (const name of turn.toolScope === undefined ? botOwned : Object.keys(mcpServers)) {
-        if (!canUseMcpServer(turn.toolScope, name)) { delete mcpServers[name]; continue; }
-        const gated = gateServer({ name, server: mcpServers[name], threadId, nodeEnv: NODE_ENV_FLAG, toolScope: turn.toolScope, ...customServerGate(name, botOwned.has(name), turn.integrations?.customResultBudgets, turnEnvironment), apps: appMountFor(name, turn) });
-        if (gated) mcpServers[name] = { ...gated, ...((mcpServers[name] as { alwaysLoad?: unknown })?.alwaysLoad === true ? { alwaysLoad: true } : {}) };
-      }
-      withListCaches(mcpServers, turn, botOwned); allowed.splice(0, allowed.length, ...allowed.filter((name) => Object.hasOwn(mcpServers, name.slice("mcp__".length).split("__")[0]!)));
-      const ownHttp = claudeOwnMcpOverHttp(mcpServers); // OpenMausBot's own servers by URL where that setting is on: no proxy process each; slow ones answer from their last answers while they start (mcp-list-cache.ts)
+      const ownHttp = configureClaudeMcp(mcpServers, turn, botOwned, turnEnvironment, NODE_ENV_FLAG);
+      allowed.splice(0, allowed.length, ...allowed.filter((name) => Object.hasOwn(mcpServers, name.slice("mcp__".length).split("__")[0]!)));
       // Questions (ask_user) work in every mode; Full access skips approvals, not questions.
       allowed.push(`mcp__${ASK_SERVER}`, ...gateQueryTools(mcpServers));
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
@@ -1078,9 +1072,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         idleTimer: null,
         closing: false, spare, take: (taker) => { turnId = taker; }, ...(spare ? { tools: spareTools.forProcess(query, started), spareMs, spareAt: Date.now(), ...(sessionId ? { resumed: sessionId } : {}) } : {}),
         stderr: "",
-        costTotal: undefined,
+        costs: { total: undefined, base: undefined, latest: null },
       };
       sessions.set(threadId, session);
+
+      const subagents = createClaudeSubagents((event) => {
+        const eventTurnId = "turnId" in event ? event.turnId : undefined;
+        const { turnId: _turnId, ...rest } = event as typeof event & { turnId?: string };
+        emit({ ...base(threadId, eventTurnId ?? currentTurnId()), ...rest });
+      });
 
       const settle = (
         ok: boolean,
@@ -1114,9 +1114,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         // `claude update` cannot change code this child already loaded, and a signed-out child can keep holding the shared OAuth refresh lock: retire both before completing.
         if (stopReason === "update_required" || stopReason === "auth_required") closeSession(threadId, stopReason === "auth_required" ? "authentication required" : "update required");
         else if (session.teamToolsFailed || session.customMcpFailed) closeSession(threadId, session.teamToolsFailed ? "team tools did not connect" : "an MCP server did not connect");
-        const cost = turnCostFromRunningTotal(total, session.costTotal ?? null);
-        if (total !== null) session.costTotal = total;
-        emit({ ...base(threadId, t.turnId), type: "turn.completed", ok, stopReason, cost, ...(usage ? { usage } : {}), ...(unsent ? { unsent } : {}) });
+        const { cost, modelUsage } = settleTurnCost(session.costs, total, usage);
+        subagents.settle(t.turnId);
+        emit({ ...base(threadId, t.turnId), type: "turn.completed", ok, stopReason, cost, ...(usage ? { usage } : {}), ...(modelUsage ? { modelUsage } : {}), ...(unsent ? { unsent } : {}) });
         if (session.child.exitCode === null && !session.closing) armIdle(threadId);
       };
       const settleResult = (result: NativeTurnResult) => settle(result.ok, result.stopReason, result.cost, result.usage, result.unsent);
@@ -1132,25 +1132,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         const said = typeof words === "string" && USAGE_LIMIT.test(words) ? words : undefined;
         emit({ ...base(threadId, currentTurnId()), type: "runtime.error", ...claudeLimitError(t.limit ?? null, said), ...claudeLimitFacts(t.limit) });
       };
-      const noteCostState = (total: unknown, modelUsage: unknown, usage: Parameters<typeof restoredCostBase>[2]) => {
-        const state = claudeCostSnapshot(total, modelUsage);
-        if (!state) return;
-        if (session.costTotal === undefined) {
-          session.costTotal = session.sessionId
-            ? restoredCostBase(readCostHistory()[session.sessionId] ?? [], state, usage)
-            : null;
-        }
-        if (session.sessionId) recordCostState(session.sessionId, state);
-      };
       const ownScreenToolIds = new Set<string>(), ownScreen = ownScreenMounts(Object.keys(mcpServers).filter((name) => !botOwned.has(name))); // OpenMausBot's own computer/browser calls: their screenshots stay out of the chat
       const unshownTools = new Set<string>();
       const handleMessage = (o: any) => {
         if (session.closing || session.spare) return;
         // A replayed input message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
-        if (o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type)) return;
-        authRecovery.frame(threadId, o, session.costTotal);
-        if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
+        if (o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type)) { // a subagent's frame: its own row, never the parent's turn, session, sign-in or refusal
+          if (o.type === "user") handleClaudeUserFrame({ frame: o, pendingSteers: session.turn?.pendingSteers, unshownTools, subagents, ownScreenToolIds, emit: (event) => emit({ ...base(threadId, currentTurnId()), ...event }) });
+          else if (!session.turn?.stopRequested) claudeSubagentFrame(subagents, o);
+          return;
+        }
+        authRecovery.frame(threadId, o, session.costs.total);
+        if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costs.total);
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
@@ -1160,6 +1154,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
           return;
         }
+        if (claudeSubagentFrame(subagents, o)) return;
         switch (o.type) {
           case "system":
             if (o.subtype === "init") {
@@ -1254,6 +1249,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             for (const b of Array.isArray(msg.content) ? msg.content : []) {
               if (b.type === "tool_use") {
                 emit({ ...base(threadId, currentTurnId()), type: "item.started", itemType: "tool", itemId: b.id, title: b.name, summary: commandSummary(b.input), input: toolDetailPreview(todoChecklist(b.name, b.input) ?? b.input) }); if (isOwnScreenToolName(b.name, ownScreen)) ownScreenToolIds.add(b.id);
+                subagents.start(b);
               }
             }
             if (msg.usage) {
@@ -1271,22 +1267,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             break;
           }
-          case "user": {
-            // --replay-user-messages: a model call took this input message in.
-            if (o.isReplay === true) {
-              if (typeof o.uuid === "string") session.turn?.pendingSteers.delete(o.uuid);
-              break;
-            }
-            for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
-              if (b.type === "tool_result" && !unshownTools.delete(b.tool_use_id)) {
-                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
-                for (const img of ownScreenToolIds.delete(b.tool_use_id) ? [] : extractMcpImages(b.content)) {
-                  emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true });
-                }
-              }
-            }
+          case "user":
+            handleClaudeUserFrame({ frame: o, pendingSteers: session.turn?.pendingSteers, unshownTools, subagents, ownScreenToolIds, emit: (event) => emit({ ...base(threadId, currentTurnId()), ...event }) });
             break;
-          }
           case "rate_limit_event":
             if (session.turn) session.turn.limit = claudeLimitRefusal(o.rate_limit_info);
             break;
@@ -1305,7 +1288,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               break;
             }
             if (session.turn?.stopRequested) {
-              noteCostState(o.total_cost_usd, o.modelUsage, { input: o.usage?.input_tokens || 0, cacheRead: o.usage?.cache_read_input_tokens || 0, cacheWrite: o.usage?.cache_creation_input_tokens || 0, output: o.usage?.output_tokens || 0 });
+              noteCostState(session.costs, session.sessionId, o.total_cost_usd, o.modelUsage, { input: o.usage?.input_tokens || 0, cacheRead: o.usage?.cache_read_input_tokens || 0, cacheWrite: o.usage?.cache_creation_input_tokens || 0, output: o.usage?.output_tokens || 0 });
               settle(false, "interrupted", o.total_cost_usd ?? null);
               break;
             }
@@ -1318,7 +1301,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (!config.managed) void orgBlocks.refresh();
             // result.usage is per turn "in streaming-input sessions" (2.1.282) even on a retained
             // process; total_cost_usd is the process's running total.
-            noteCostState(o.total_cost_usd, o.modelUsage, {
+            noteCostState(session.costs, session.sessionId, o.total_cost_usd, o.modelUsage, {
               input: o.usage?.input_tokens || 0,
               cacheRead: o.usage?.cache_read_input_tokens || 0,
               cacheWrite: o.usage?.cache_creation_input_tokens || 0,
@@ -1626,7 +1609,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!("version" in probe)) return { state: "unavailable", ...probe }; // `busy` when the check could not finish
       const { version } = probe;
       [cliVersion, cliVersionChecked, cliProbedAt] = [parseClaudeCliVersion(version), true, findCliCandidates(config.cli, env.PATH ?? "")[0]];
-      if (!config.managed && !config.endpointModels) models = withCliVersionGate(models, "claude", cliVersion);
+      if (!config.managed && !config.endpointModels) models = carryUnconfirmedModelCatalog(models, withCliVersionGate(models, "claude", cliVersion));
       if (version !== cliHelpVersion || helpRead) await readCliHelp(version, env);
       const update = claudeCliUpdate(version, config.cli, claudeToolSearchOn(claudeToolSearchSetting(homedir(), env)));
       const warning = claudeInheritWarning(env);
@@ -1693,7 +1676,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
       snapshot,
       ...signIn.calls,
-      forgetAuthentication: () => { lastAuth = {}; },
+      forgetAuthentication: () => { lastAuth = {}; }, readPlanUsage: () => config.requireApiKey || config.managed || config.endpointModels ? Promise.resolve(null) : readClaudePlanUsage({ cli: config.cli, env: environment(), hardened: botBox.hardensServerReads() }),
       adapter: {
         provider: DRIVER_KIND,
         capabilities: {

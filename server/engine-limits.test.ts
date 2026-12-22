@@ -43,22 +43,27 @@ describe("usage limits a bot reads", () => {
     });
   });
 
-  it("never reads an Antigravity account's limits: Google's allowances are not this app's to read", () => {
+  it("reads an Antigravity account's limits from its CLI report", () => {
     const antigravity = instance("antigravity", "antigravityAgent", "Antigravity");
-    const unsupported = { account: "Antigravity", engine: "antigravityAgent", status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." };
-    expect(read({ instances: [antigravity] })).toEqual([unsupported]);
-    expect(read({ instances: [antigravity], report: report(row("antigravity", { name: "Antigravity" })) })).toEqual([unsupported]);
-    expect(read({ instances: [antigravity], status: () => ({ ...ready, authenticated: false }) })).toEqual([]);
+    const base = { account: "Antigravity", engine: "antigravityAgent" };
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { name: "Antigravity", driver: "antigravity", plan: null })) })).toEqual([{
+      ...base, status: "ok", checkedAt: AT,
+      windows: [{ name: "5-hour", usedPercent: 40.3, resetsAt: "2026-11-02T12:00:00.000Z" }, { name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances: [antigravity] })).toEqual([{ ...base, status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." }]);
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { driver: "antigravity", ok: false, error: "Sign in again in Antigravity", fiveHour: closed, weekly: closed })) }))
+      .toEqual([{ ...base, status: "unknown", checkedAt: AT, windows: [], why: "Sign in again in Antigravity" }]);
   });
 
   it("tells unknown from unsupported", () => {
     const accounts = read({
-      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key")],
-      status: (id) => id === "key" ? { ...ready, billing: "metered" } : ready,
+      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key"), instance("local", "codex", "Local")],
+      status: (id) => id === "key" ? { ...ready, billing: "metered" } : id === "local" ? { ...ready, billing: "local" } : ready,
       report: report(
         row("signed-out", { ok: false, error: "Sign in again in Claude", fiveHour: closed, weekly: closed }),
         row("quiet", { fiveHour: closed, weekly: closed, plan: null }),
         row("key"),
+        row("local"),
       ),
     });
     expect(accounts.map(({ account, status, checkedAt, windows, why }) => ({ account, status, checkedAt, windows: windows.length, why }))).toEqual([
@@ -66,6 +71,7 @@ describe("usage limits a bot reads", () => {
       { account: "Quiet", status: "unknown", checkedAt: AT, windows: 0, why: "The account answered but reported no usage windows." },
       { account: "Kimi", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
       { account: "Key", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Local", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
     ]);
   });
 
@@ -173,6 +179,15 @@ describe("the internal route", () => {
     expect(status).toBe(200);
     expect(JSON.parse(body!.text!).accounts[0]).toMatchObject({ account: "Claude", status: "ok" });
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" })]);
+  });
+
+  it("asks for the Antigravity account's usage too", async () => {
+    const { run, load } = route({
+      instances: () => [instance("claude"), instance("antigravity", "antigravityAgent", "Antigravity")],
+      configs: () => ({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } }) as InstanceConfigMap,
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" }), expect.objectContaining({ id: "antigravity", driver: "antigravity" })]);
   });
 
   it("refuses a turn someone else started, without reading anything", async () => {

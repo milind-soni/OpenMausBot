@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { soulFile, soulHash } from "./bot-folder.ts";
+import { ensureDefaultBot } from "./default-bot.ts";
 import { flushProfileHistory, readHistory, recordProfileChange } from "./profile-versions.ts";
 import { DATA_DIR } from "./config.ts";
 import {
@@ -70,6 +71,31 @@ describe("Store", () => {
     loaded.patchBot(bot.id, { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } });
     loaded.patchBot(bot.id, { connectorScopes: { apps: { gmail: "read", github: "write" } } });
     expect(loaded.bot(bot.id)?.connectorTools, "a list already chosen for an app stays").toEqual({ gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, github: { tools: "*" } });
+  });
+
+  it("copies connector access to several bots in one save and can clear it again", () => {
+    const store = new Store(selection);
+    const first = store.createBot({ name: "First" });
+    const second = store.createBot({ name: "Second" });
+    const third = store.createBot({ name: "Untouched" });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    const changed = store.patchBotsConnectorAccess([
+      { id: first.id, patch: { composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: {} } },
+      { id: second.id, patch: { composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: {} } },
+    ]);
+    expect(new Set(changed.map((bot) => bot.id))).toEqual(new Set([first.id, second.id]));
+    expect(save).toHaveBeenCalledOnce();
+    expect(new Store(selection).bot(first.id)).toMatchObject({
+      composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: { gmail: { tools: "*" } },
+    });
+    expect(new Store(selection).bot(third.id)).not.toHaveProperty("connectorScopes");
+
+    store.patchBotsConnectorAccess([
+      { id: first.id, patch: { composio: null, connectorScopes: null, connectorTools: null } },
+      { id: second.id, patch: { composio: null, connectorScopes: null, connectorTools: null } },
+    ]);
+    expect(new Store(selection).bot(first.id)).not.toHaveProperty("connectorScopes");
+    expect(new Store(selection).bot(first.id)).not.toHaveProperty("composio");
   });
 
   it("loads a bot saved with the retired HighLevel app, dropping it from its scopes and tool grants", () => {
@@ -1927,6 +1953,55 @@ describe("Store", () => {
     expect(reloaded.bots).toEqual([]);
   });
 
+  it("tolerates bots.json or groups.json holding valid JSON that is not a list by starting empty", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = new Store(selection);
+      store.createBot();
+      for (const text of ["{}", "null", "[null]"]) {
+        writeFileSync(join(DATA_DIR, "bots.json"), text);
+        expect(new Store(selection).bots, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+      }
+      writeFileSync(join(DATA_DIR, "bots.json"), "[]");
+      writeFileSync(join(DATA_DIR, "groups.json"), "{}");
+      expect(new Store(selection).groups).toEqual([]);
+      expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8")).toBe("{}");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not seed over an unreadable bots.json, nor mark the grant recovery done against it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = new Store(selection);
+      store.createBot();
+      for (const text of ["[{}]", "{not json", "{}"]) {
+        writeFileSync(join(DATA_DIR, "bots.json"), text);
+        rmSync(join(DATA_DIR, "always-allow-recovered"), { force: true });
+        const reloaded = new Store(selection);
+        expect(reloaded.bots, text).toEqual([]);
+        expect(reloaded.botsUnreadable, text).toBe(true);
+        expect(reloaded.needsSeed(), text).toBe(false);
+        reloaded.seedIfEmpty();
+        expect(ensureDefaultBot(reloaded, { dataDir: DATA_DIR }), text).toBeNull();
+        expect(reloaded.bots, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+        expect(existsSync(join(DATA_DIR, "always-allow-recovered")), "the recovery is not marked done").toBe(false);
+      }
+      writeFileSync(join(DATA_DIR, "bots.json"), "[]");
+      for (const text of ["[{}]", '[{"id":"g"}]', '[{"id":"g","memberIds":"a"}]']) {
+        writeFileSync(join(DATA_DIR, "groups.json"), text);
+        const groupsUnreadable = new Store(selection);
+        expect(groupsUnreadable.groups, text).toEqual([]);
+        expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8"), "the unreadable file is left as it is").toBe(text);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("busy is wiped even when bots.json says otherwise", () => {
     const store = new Store(selection);
     const bot = store.createBot();
@@ -2564,6 +2639,15 @@ describe("Store task usage", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     expect(store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
+  });
+
+  it("tracks cost-bearing turn billing and marks mixed when priced turns differ", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null, billing: "local" })?.billing).toBeUndefined();
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.05, billing: "metered" })?.billing).toBe("metered");
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null, billing: "local" })?.billing).toBe("metered");
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.02, billing: "local" })?.billing).toBe("mixed");
   });
 });
 

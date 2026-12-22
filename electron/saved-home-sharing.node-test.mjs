@@ -312,3 +312,113 @@ test("a different server at the saved address never receives an own grant, even 
   assert.deepEqual(channel.calls.saved, []);
   assert.equal(channel.calls.confirm.length, 0, "no question names the saved home for another machine");
 });
+
+test("classifies saved-home ownership loss even when the public descriptor omits sharedComputers", async t => {
+  const server = savedHomeServer();
+  const baseFetch = server.fetch;
+  let publicSharing = false;
+  server.fetch = async (url, init) => {
+    if (new URL(url).pathname === "/.well-known/openmausbot/environment") {
+      const body = { environmentId: server.environmentId, capabilities: publicSharing ? { sharedComputers: true } : {} };
+      return { ok: true, status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(body)); })() };
+    }
+    return baseFetch(url, init);
+  };
+  let owns = true;
+  const mac = await savedHome(t, server, { owns: () => owns });
+  mac.sharing.start();
+  await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "automatic lending to start");
+
+  server.own = false;
+  owns = false;
+  mac.sharing.cloudChanged();
+  await until(() => mac.sharing.state(garage.id).problem === NOT_SOLE_OWNER && mac.sharing.state(garage.id).enabled === false, "NOT_SOLE_OWNER to persist without public sharedComputers");
+  const connects = server.connects.length;
+
+  server.own = true;
+  owns = true;
+  mac.sharing.cloudChanged();
+  await mac.sharing.goodbyesDone();
+  assert.equal(server.connects.length, connects, "returning to sole owner never reconnects without fresh consent");
+});
+
+test("same-home not-own stops clear automatic capabilities so fresh consent starts all off", async t => {
+  const server = savedHomeServer();
+  const baseFetch = server.fetch;
+  let clientOnly = false;
+  server.fetch = async (url, init) => {
+    if (clientOnly && new URL(url).pathname === "/api/auth/session") {
+      const body = { kind: "session", id: server.sessionId, scopes: ["client"] };
+      return { ok: true, status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(body)); })() };
+    }
+    return baseFetch(url, init);
+  };
+  let owns = true;
+  const mac = await savedHome(t, server, { owns: () => owns });
+  mac.sharing.start();
+  await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "automatic lending to start");
+
+  clientOnly = true;
+  owns = false;
+  mac.sharing.cloudChanged();
+  await until(() => mac.sharing.state(garage.id).problem === "not-own" && mac.sharing.state(garage.id).enabled === false, "not-own stop to persist");
+  const record = JSON.parse(await readFile(mac.file, "utf8")).records.garage;
+  assert.deepEqual(record.folders, []);
+  assert.deepEqual({ terminal: record.terminal, computer: record.computer }, { terminal: false, computer: false });
+});
+
+test("decline preserves explicit and NOT_SOLE_OWNER markers, and paused summaries deduplicate explicit saved homes", async t => {
+  const server = savedHomeServer();
+  let owns = true;
+  const mac = await savedHome(t, server, { allowed: () => true, owns: () => owns });
+  mac.sharing.start();
+  await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "automatic lending to start");
+
+  server.own = false;
+  owns = false;
+  mac.sharing.cloudChanged();
+  await until(() => mac.sharing.state(garage.id).problem === NOT_SOLE_OWNER, "NOT_SOLE_OWNER stop");
+  mac.sharing.decline(garage, { sessionId: randomUUID(), environmentId: server.environmentId });
+  const afterDecline = JSON.parse(await readFile(mac.file, "utf8")).records.garage;
+  assert.equal(afterDecline.stopped?.reason, NOT_SOLE_OWNER);
+
+  const connects = server.connects.length;
+  server.own = true;
+  owns = true;
+  mac.sharing.cloudChanged();
+  await mac.sharing.goodbyesDone();
+  assert.equal(server.connects.length, connects, "declining after NOT_SOLE_OWNER never lets automaticPass re-grant");
+
+  const info = await mac.sharing.identity(garage);
+  await mac.sharing.save(garage, { folders: [], terminal: false, computer: true }, info, { explicit: true });
+  await until(() => mac.sharing.state(garage.id).connected, "explicit consent to connect");
+  mac.sharing.pause();
+  assert.deepEqual(mac.summaries.at(-1).clouds, ["Garage server"], "paused summary lists the saved home once");
+  mac.sharing.decline(garage, { sessionId: randomUUID(), environmentId: server.environmentId });
+  assert.equal(JSON.parse(await readFile(mac.file, "utf8")).records.garage.explicit, true);
+});
+
+test("own-grant creation checks expected saved-home environmentId even after a cached own() check", async t => {
+  const server = savedHomeServer();
+  const chosenEnvironment = server.environmentId;
+  const mac = await savedHome(t, server, { owns: () => true });
+  const handlers = new Map();
+  installServerLending({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: (_channel, handler) => handler, sharing: () => mac.sharing,
+    dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true },
+    validate: async folders => folders ?? [], dialog: { showMessageBox: async () => ({ response: 0 }) }, window: () => ({ isDestroyed: () => false }),
+    saved: id => { if (id !== garage.id) throw new Error("unknown server"); return garage; },
+    candidate: env => !env.home, flag: async () => false, environments: () => [garage], active: () => garage, openSettings: () => {},
+    home: () => ({ id: garage.id, origin: GARAGE, name: garage.name, environmentId: chosenEnvironment }), now: () => 1_000, local: () => true,
+  });
+
+  const firstState = await handlers.get("sharing:state")({}, garage.id);
+  assert.equal(firstState.own, true);
+
+  server.environmentId = randomUUID();
+  await assert.rejects(handlers.get("sharing:save")({}, garage.id, { folders: [], terminal: false, computer: true }), /different server answers at this address/u);
+  await assert.rejects(handlers.get("sharing:allow")({}, garage.id), /different server answers at this address/u);
+  await assert.rejects(handlers.get("lend:set")({}, garage.id, true), /different server answers at this address/u);
+  assert.equal(mac.sharing.state(garage.id).enabled, false);
+  assert.equal(server.connects.length, 0);
+});
