@@ -54,9 +54,7 @@ export class CodexConnection {
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
-  /** The pieces of a line not yet ended, joined only once its newline arrives. */
   private pending: string[] = [];
-  /** What a throwing handler left of a chunk: read before the next chunk, so no reply in it is lost. */
   private carried = "";
   private readonly asked = new Map<number, (result: unknown) => void>();
   readonly child: ChildProcessWithoutNullStreams;
@@ -105,8 +103,7 @@ export class CodexConnection {
     } catch {}
   }
 
-  // Only the new chunk is searched for a newline: searching an appended string makes V8 flatten and rescan all of it,
-  // which on a reply of hundreds of MB in 64 KiB chunks takes minutes.
+  // V8 (Node 24) flattens an appended string before each search, so searching the whole line costs quadratic time.
   private read(input: string): void {
     const chunk = this.carried ? this.carried + input : input;
     this.carried = "";
