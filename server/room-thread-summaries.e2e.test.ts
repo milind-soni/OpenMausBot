@@ -36,7 +36,7 @@ beforeAll(async () => {
   }
   const levels = { everyone: "none", people: { [BOB.email]: "chat" } };
   for (const name of ["Kiwi", "Pip"]) {
-    const created = await as("ada", "POST", "/api/bots", { name });
+    const created = await as("ada", "POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     roomBots.push(created.body.bot.id);
     expect((await as("ada", "PUT", `/api/bots/${created.body.bot.id}/access`, levels)).status).toBe(200);
