@@ -134,13 +134,20 @@ export function managedTaskSkillLink(source: string, path: string, roots: string
   });
 }
 
-/** A folder a project installs and can install again, never carried: node_modules, and a Python virtual environment (any
- * folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them), whose bin/python links to the
- * Python it was made with, outside the workspace. Either may itself be a link. */
+/** A folder a project installs and can install again, never carried: node_modules, conversation-local .pnpm-store, and a
+ * Python virtual environment (any folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them),
+ * whose bin/python links to the Python it was made with, outside the workspace. Either may itself be a link. */
 export function installedDependencyFolder(source: string, name: string, stat: Stats): boolean {
   if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
-  if (name === "node_modules") return true;
+  if (name === "node_modules" || name === ".pnpm-store") return true;
   try { return lstatSync(join(source, "pyvenv.cfg")).isFile(); } catch { return false; }
+}
+
+/** Disposable cache directories nested inside bot, conversation, or Linux VM home trees (top-level `.cache` is in EXCLUDED). */
+export function nestedCacheFolder(path: string, name: string, stat: Stats): boolean {
+  if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
+  if (name === ".cache" && /^(?:workspaces|task-workspaces|vm-home|vm-homes)\//.test(path)) return true;
+  return /^(?:vm-home|vm-homes\/[^/]+)\/(?:\.dbus|\.local\/share\/Trash)(?:\/|$)/.test(path);
 }
 
 /** A Chromium browser's own profile folder (it holds "Local State"), as a bot's project may keep one: its sign-ins and

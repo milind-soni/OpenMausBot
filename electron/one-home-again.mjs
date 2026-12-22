@@ -100,8 +100,25 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
         if (!state.ok) throw new Error(said ?? "My Cloud could not make its backup.");
         started = true;
         if (state.body?.state === "ready" && typeof state.body.id === "string") return state.body.id;
-        if (state.body?.state === "failed") throw new Error(said ?? "My Cloud could not make its backup.");
-        if (state.body?.state !== "running") throw new Error("My Cloud could not make its backup.");
+        if (state.body?.state === "paused" || state.body?.state === "paused_needs_key") {
+          let resumed = null;
+          try { resumed = await session.call("POST", `${job}/resume`, { password }); } catch (error) { lost = error; }
+          if (resumed && resumed.status < 500) {
+            lostSince = null;
+            const resumeSaid = sentence(resumed.body?.error);
+            if (resumeSaid && BUSY.test(resumeSaid) && (resumed.status === 409 || resumed.body?.state === "failed")) throw busy(resumeSaid);
+            if (!resumed.ok) throw new Error(resumeSaid ?? "My Cloud could not resume its backup.");
+            if (resumed.body?.state === "ready" && typeof resumed.body.id === "string") return resumed.body.id;
+          } else {
+            lostSince ??= now();
+            if (resumed) lost = new Error(sentence(resumed.body?.error) ?? `My Cloud answered ${resumed.status}.`);
+            if (now() - lostSince >= UNANSWERED_MS) throw lost;
+          }
+        } else if (state.body?.state === "failed") {
+          throw new Error(said ?? "My Cloud could not make its backup.");
+        } else if (state.body?.state !== "running") {
+          throw new Error("My Cloud could not make its backup.");
+        }
       } else {
         lostSince ??= now();
         if (state) lost = new Error(sentence(state.body?.error) ?? `My Cloud answered ${state.status}.`);
