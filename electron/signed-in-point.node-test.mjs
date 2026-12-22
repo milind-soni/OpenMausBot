@@ -444,6 +444,7 @@ test("closing the popup cancels a recipient lookup without ending the sign-in", 
 test("picker replies belong to the confirmed send and expire on close or refresh", { timeout: 5000 }, async () => {
   const { options, owner } = fixture();
   const { page, botId, threadId } = options;
+  let paged = false;
   let capture, reads = 0, started, laterUser = true;
   let pending;
   page.session.fetch = async (url, init) => {
@@ -457,8 +458,15 @@ test("picker replies belong to the confirmed send and expire on close or refresh
       capture = body.captureId;
       return Response.json({ ok: true }, { status: 202 });
     }
+    if (url === origin + "/api/threads/active/messages?limit=100&before=first") {
+      return Response.json({ messages: [{ role: "user", sendId: capture }] });
+    }
     assert.equal(url, origin + "/api/threads/active/messages?limit=100");
     reads++;
+    if (paged) return Response.json({ hasMore: true, messages: [
+      { id: "first", role: "bot", kind: "tool" },
+      { id: "reply", role: "bot", kind: "text", text: "paged" },
+    ] });
     if (pending) { started.resolve(); return pending.promise; }
     const bot = { role: "bot", kind: "text", text: "answer", id: "reply", metadata: {} };
     return Response.json({ messages: [
@@ -483,6 +491,9 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.deepEqual(await picker.replies(popup.signal), { state: "idle", messages: [{ id: "reply", text: "answer" }] });
   laterUser = false;
   assert.deepEqual(await picker.replies(popup.signal), { state: "working", messages: [{ id: "reply", text: "answer" }] });
+  paged = true;
+  assert.deepEqual(await picker.replies(popup.signal), { state: "working", messages: [{ id: "reply", text: "paged" }] });
+  paged = false;
   const sent = capture;
   capture = "not-this-send";
   assert.equal(await picker.replies(popup.signal), false);

@@ -40,7 +40,7 @@
     "control:omb": "node --experimental-strip-types scripts/control-omb.ts",
     "shots": "node --experimental-strip-types scripts/shots.ts",
     "eval": "node --experimental-strip-types evals/runners/run-evals.ts",
-    "dev:desktop": "node scripts/prepare-cloudflared.mjs --current && electron .",
+    "dev:desktop": "pnpm build:companion && node scripts/prepare-cloudflared.mjs --current && electron .",
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "typecheck": "tsc -b && tsc -p tsconfig.server.json && tsc -p packages/phone-protocol/tsconfig.json",
     "test": "vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server",

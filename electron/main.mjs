@@ -2821,7 +2821,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   if (desktopRemoteAccess) {
     try {
       desktopCompanionRelay = await startDesktopCompanionRelay({
-        access: desktopRemoteAccess, session: await pairedDesktopSession(app, desktopRemoteAccess),
+        access: desktopRemoteAccess, session: await pairedDesktopSession(app, desktopRemoteAccess, () => talk.placeChanged()),
         staticDir: app.isPackaged
           ? path.join(process.resourcesPath, "ui")
           : path.join(app.getAppPath(), "dist"),

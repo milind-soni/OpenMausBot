@@ -14,6 +14,7 @@ interface Connection {
 export function desktopSession(
   access: { endpoint: string; token: string; e2e: unknown },
   connect: (options: DialOptions) => Promise<Connection> = dial,
+  onReconnect?: () => void,
 ) {
   const descriptor = parseDescriptor(access.e2e);
   const target = new URL(access.endpoint);
@@ -28,7 +29,7 @@ export function desktopSession(
     url: target.href, remoteStatic, transportByte: TRANSPORT_DIRECT, app: "desktop/1",
     psk: psk(credentialHash(access.token), keyId(remoteStatic)),
   } as const;
-  let stopped = false;
+  let stopped = false, disconnected = false;
   let lifetime = new AbortController();
   let pending: Promise<Connection> | undefined;
   function start() {
@@ -36,11 +37,18 @@ export function desktopSession(
     const clear = () => {
       if (pending !== attempt) return;
       pending = undefined;
+      disconnected = true;
       const previous = lifetime;
       lifetime = new AbortController();
       previous.abort();
     };
-    void attempt.then(connection => connection.closed.then(clear), clear);
+    void attempt.then(connection => {
+      void connection.closed.then(clear, clear);
+      if (disconnected && !stopped && pending === attempt) {
+        disconnected = false;
+        onReconnect?.();
+      }
+    }, clear);
     return attempt;
   }
   return {

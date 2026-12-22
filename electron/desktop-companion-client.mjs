@@ -130,7 +130,7 @@ async function errorMessage(response) {
   return `The remote computer answered HTTP ${response.status}`;
 }
 
-export async function pairedDesktopSession(app, access) {
+export async function pairedDesktopSession(app, access, onReconnect) {
   if (access.e2e === undefined) return undefined;
   const directory = app.isPackaged
     ? path.join(process.resourcesPath, "companion")
@@ -143,7 +143,7 @@ export async function pairedDesktopSession(app, access) {
     if (!app.isPackaged) throw new Error("Encrypted pairing needs the companion bundle: run pnpm build:companion", { cause: error });
     throw error;
   }
-  return bundle.desktopSession(access);
+  return bundle.desktopSession(access, undefined, onReconnect);
 }
 
 export async function pairDesktopCompanion({

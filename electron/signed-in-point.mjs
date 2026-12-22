@@ -131,13 +131,25 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
       if (confirmed !== sent || status?.bot?.id !== sent.botId || !Array.isArray(status.bot.tasks)) return false;
       const task = status.bot.tasks.find(each => each?.threadId === sent.threadId);
       if (!task) return false;
-      const page = await request(`/api/threads/${sent.threadId}/messages?limit=100`, undefined, 8000, delivery);
-      if (confirmed !== sent || !Array.isArray(page?.messages)) return false;
-      const start = page.messages.findIndex(row => row?.role === "user" && row.sendId === sent.captureId);
-      if (start < 0) return false;
+      const path = '/api/threads/' + sent.threadId + '/messages?limit=100';
+      const visited = new Set();
+      const messages = [];
+      let before = "", start = -1;
+      while (start < 0) {
+        const page = await request(path + before, undefined, 8000, delivery);
+        if (confirmed !== sent || delivery.aborted || !current() || !Array.isArray(page?.messages)) return false;
+        const rows = page.messages;
+        start = rows.findLastIndex(row => row?.role === "user" && row.sendId === sent.captureId);
+        messages.unshift(...rows);
+        if (start >= 0) break;
+        const id = rows[0]?.id;
+        if (!page.hasMore || !validId(id) || visited.has(id) || visited.size >= 19) return false;
+        visited.add(id);
+        before = "&before=" + encodeURIComponent(id);
+      }
       let state = task.activity === "waiting-on-you" ? "needs-you" : task.busy ? "working" : "idle";
       const replies = [];
-      for (const row of page.messages.slice(start + 1)) {
+      for (const row of messages.slice(start + 1)) {
         if (row?.role === "user") { state = "idle"; break; }
         if (row?.role === "bot" && row.kind === "text" && typeof row.id === "string" && typeof row.text === "string") {
           replies.push({ id: row.id, text: row.text });

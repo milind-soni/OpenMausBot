@@ -20,11 +20,13 @@ it("shares one dial and opens a fresh stream per request, including after discon
   const openStream = vi.fn();
   const shutdown = vi.fn();
   const connect = vi.fn(async () => ({ closed, openStream, shutdown }));
-  const session = desktopSession(access, connect);
+  const restored = vi.fn();
+  const session = desktopSession(access, connect, restored);
   await Promise.all([session.openStream(), session.openStream()]);
   expect(connect).toHaveBeenCalledTimes(1);
   expect(connect).toHaveBeenCalledWith(expect.objectContaining({ url: "ws://host.example.ts.net:8810/v1/e2e" }));
   expect(openStream).toHaveBeenCalledTimes(2);
+  expect(restored).not.toHaveBeenCalled();
   const original = session.signal;
   disconnect(1000);
   await closed;
@@ -32,6 +34,7 @@ it("shares one dial and opens a fresh stream per request, including after discon
   expect(session.signal.aborted).toBe(false);
   await session.openStream();
   expect(connect).toHaveBeenCalledTimes(2);
+  expect(restored).toHaveBeenCalledTimes(1);
   session.shutdown();
   await expect(session.openStream()).rejects.toThrow();
 });
