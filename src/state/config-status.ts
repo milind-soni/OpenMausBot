@@ -46,8 +46,8 @@ export interface ConfigStatus {
   treg?: SavedKey;
   /** The Postiz organisation API key, and the Postiz server it belongs to when it is not Postiz Cloud. */
   postiz?: SavedKey & { url?: string };
-  /** Hindsight as every bot's outside memory: on or off, its key's saved status, and `rejected` once Hindsight refused it. Absent on a Team Cloud. */
-  hindsight?: SavedKey & { enabled: boolean; rejected?: true };
+  /** Hindsight as every bot's outside memory: on or off, whether it replaces each bot's own memory, one shared bank instead of one per bot, its key's saved status, `rejected` once Hindsight refused it, and `connect` where Connect with Hindsight is offered. Absent on a Team Cloud. */
+  hindsight?: SavedKey & { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true; connect?: true };
   /** `everyClaudeBot`: the key runs every Claude bot, not only "Claude (API key)". */
   anthropic?: SavedKey & { everyClaudeBot?: boolean };
   openai?: SavedKey;

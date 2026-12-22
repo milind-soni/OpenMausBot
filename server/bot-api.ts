@@ -256,6 +256,11 @@ export class BotApiManager {
    * `recover`. */
   onPlatformHeld?: (botId: string, id: string) => void;
 
+  /** The tenant of every installation in bot-api.json, held ones included, null for one without (counted, platform/tenants.ts). */
+  platformTenants(): (string | null)[] {
+    return this.bots.flatMap(record => record.platform ? [record.platform.tenant ?? null] : []);
+  }
+
   platform(botId: string) {
     const record = this.bots.find(candidate => candidate.botId === botId);
     return record?.actsAsOwner ? undefined : record?.platform;

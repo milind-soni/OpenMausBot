@@ -779,8 +779,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 25230,
-    "sha256": "0ac9cf39871c55567bb1a937d6cab15b3eeb979f86d7bc9e41dc664fecc49de6",
+    "bytes": 25285,
+    "sha256": "92b5a08cdca514467f919198637f9b59b3b78553f96645aa6910eafe4efb3537",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -809,6 +809,31 @@
   "default+video": {
     "bytes": 18991,
     "sha256": "76cd84e5cd66d4dd2b4dff977372006d228a4ab007c336c975828449917a4603",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "select_computer",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
+  "default+hindsight": {
+    "bytes": 19030,
+    "sha256": "c8509d3eca2bf7c0488cb05b48790be6db5fa2867818a684f850449bd57a4770",
     "tools": [
       "tool_result_read",
       "list_room_targets",
