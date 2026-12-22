@@ -80,12 +80,13 @@ export async function denyNotification(
  * decision, so a second response (a banner Deny while the in-chat answer is on its way) would see "unavailable" and
  * dismiss a card that the first response still owns. The second response gets "unavailable" and changes nothing.
  */
-export function oneAnswerPerRequest(): (threadId: string, requestId: string, answer: () => Promise<RequestOutcome>) => Promise<RequestOutcome> {
+export function oneAnswerPerRequest(deliver: RequestAnswers["answerRequest"]): RequestAnswers["answerRequest"] {
   const inFlight = new Set<string>();
-  return async (threadId, requestId, answer) => {
+  return async (...args) => {
+    const [threadId, , requestId] = args;
     const key = JSON.stringify([threadId, requestId]);
     if (inFlight.has(key)) return "unavailable";
     inFlight.add(key);
-    try { return await answer(); } finally { inFlight.delete(key); }
+    try { return await deliver(...args); } finally { inFlight.delete(key); }
   };
 }
