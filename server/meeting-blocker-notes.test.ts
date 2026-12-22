@@ -131,7 +131,7 @@ describe("decisions in ordinary work replies", () => {
 
   it.each([
     ["Should I undeploy it or wait?", ["deploy", "wait"], false], ["Should I deploy it or wait?", ["deploy", "wait"], true],
-    ["東京と大阪のどちらにしますか？", ["東京", "大阪"], true],
+    ["東京と大阪のどちらにしますか？", ["東京", "大阪"], true], ["Which decimal separator should I use: . or ,?", [".", ","], true],
   ])("takes the choices inside a sentence as whole words: %s", (ask, labels, taken) => {
     const { check, threads, director } = setup();
     threads.set("Pepper", [user("task"), bot(ask)]);

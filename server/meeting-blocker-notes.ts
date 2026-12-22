@@ -21,7 +21,8 @@ const REVIEW_ITEMS = 20;
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 const plain = (text: string) => text.replace(/(\*\*|__)([^\n]+?)\1/g, "$2");
 const item = /^(?:(\d+|[a-z])[.):]|[-*•])\s+(.+)$/i;
-const label = (text: string) => flat(text).replace(/\.$/, "").trim();
+/** A choice without its closing full stop; a choice that is only a full stop keeps it. */
+const label = (text: string) => flat(text).replace(/(.)\.$/, "$1").trim();
 
 function sourceLists(markdown: string): SourceList[] {
   const lines = markdown.split(/\r?\n/);
