@@ -417,16 +417,17 @@ export function createMeetingHost(deps: MeetingHostDeps) {
 
     const decision = facilitate ? null : deps.decision?.();
     const id = meeting ? directorId(meeting) : roster[0]?.id;
-    const writer = decision || !id ? null : deps.writer(id);
+    const writer = id ? deps.writer(id) : null;
     if (!decision && !writer) return immediate();
     const membersById = new Map(roster.map(m => [m.id, m]));
     const route = async (signal: AbortSignal): Promise<MeetingRound | "cancelled"> => {
       if (decision) {
         const ids = await meetingPick(decision, input, signal);
         if (signal.aborted) return "cancelled";
-        return ids.length ? round(ids.map(id => membersById.get(id)!)) : fallback;
+        if (ids) return ids.length ? round(ids.map(id => membersById.get(id)!)) : fallback;
       }
-      const ask = (prompt: string, stop: AbortSignal) => writer!.generateText(prompt, {
+      if (!writer) return fallback;
+      const ask = (prompt: string, stop: AbortSignal) => writer.generateText(prompt, {
         signal: stop, finalTextOnly: true, maxOutputTokens: facilitate ? 768 : 96,
       });
       const picked = await routeMeetingLine(input, ask, {

@@ -32,13 +32,13 @@ it("uses the desktop relay only for meetings, honors opt-out and drops the grant
   expect(meetingReady(config)).toBe(false);
 });
 
-it("falls back without waiting for an unresponsive provider beyond the meeting deadline", async () => {
+it("gives no answer, without waiting for an unresponsive provider beyond the meeting deadline", async () => {
   vi.useFakeTimers();
   try {
     const decider = createDecider({ config: () => ownKey, fetch: () => new Promise(() => {}) });
     const pending = meetingPick(decider, input, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(1500);
-    expect(await pending).toEqual([]);
+    expect(await pending).toBeNull();
   } finally { vi.useRealTimers(); }
 });
 

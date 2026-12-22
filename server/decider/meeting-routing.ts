@@ -7,7 +7,8 @@ export const FIRST_PART = "Which teammate's role covers the FIRST part of new_li
 export const LAST_PART = "Which teammate's role covers the SECOND part of new_line, after 'and'? Choose __nobody__ if it is only a continuation or unclear.";
 export const SEVERAL_INSTRUCTIONS = "Does `new_line` clearly ask more than one teammate to answer or act?";
 
-export async function meetingPick(decider: Pick<Decider, "ask">, input: MeetingRouteInput, signal: AbortSignal): Promise<string[]> {
+/** Who should answer the line: nobody when Jev can't tell, null when it gave no answer. */
+export async function meetingPick(decider: Pick<Decider, "ask">, input: MeetingRouteInput, signal: AbortSignal): Promise<string[] | null> {
   const person = "Host";
   const clean = (text: string) => (input.person ? text.replaceAll(input.person, person) : text).trim().slice(0, 200);
   const recent = input.history.slice(-8).map(({ speaker, text }) => ({
@@ -29,7 +30,7 @@ export async function meetingPick(decider: Pick<Decider, "ask">, input: MeetingR
     first: { ...questions.answer, instructions: FIRST_PART },
     last: { ...questions.answer, instructions: LAST_PART },
   } : questions, { signal, timeoutMs: 1500 });
-  if (!result.ok || signal.aborted) return [];
+  if (!result.ok || signal.aborted) return null;
   const { answer, several } = result.answers;
   if ("first" in result.answers && "last" in result.answers) {
     const { first, last } = result.answers;

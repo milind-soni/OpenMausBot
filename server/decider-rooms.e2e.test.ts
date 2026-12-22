@@ -31,6 +31,7 @@ let data = "";
 let base = "";
 let output = "";
 let engineDump = "";
+let titleFile = "";
 let titleDump = "";
 let fallbackTitleDump = "";
 const jevRequests: JevRequest[] = [];
@@ -106,7 +107,7 @@ beforeAll(async () => {
   engineDump = join(home, "engine-dump.json");
   titleDump = join(home, "title-dump.json");
   fallbackTitleDump = join(home, "fallback-title-dump.json");
-  const titleFile = join(home, "title.txt");
+  titleFile = join(home, "title.txt");
   writeFileSync(titleFile, "Safari footer fix");
   writeFileSync(join(data, "config.json"), JSON.stringify({
     // a room task's first message is titled by the engine of whoever answers it
@@ -308,12 +309,22 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
       return messages.filter(message => message.kind === "text" && message.role === "bot").slice(1).map(message => message.from!.name);
     }, { timeout: 20_000, interval: 150 }).toEqual(["Maya", "Theo", "Ravi"]);
     expect(routeRequests()).toHaveLength(asked + 1);
+    // Jev refuses the line, so the lead's own model chooses.
+    script = { status: 402 };
+    writeFileSync(titleFile, '{"answer":[2]}');
+    const refused = await api("POST", `/api/groups/${room.id}/messages`, { text: "What is holding up the budget?", threadId: meeting.threadId, meetingId: meeting.id, sendId: "decider-refused-0003" });
+    expect(refused.status, refused.text).toBe(202);
+    await expect.poll(async () => {
+      const messages = (await api("GET", `/api/threads/${meeting.threadId}/messages?limit=50`)).body.messages as RoomMessage[];
+      return messages.filter(message => message.kind === "text" && message.role === "bot").slice(4).map(message => message.from!.name);
+    }, { timeout: 20_000, interval: 150 }).toEqual(["Theo"]);
+    script = { choice: bots.Theo!.id, p: 0.95 };
     expect((await api("POST", `/api/groups/${room.id}/meetings/${meeting.id}/end`, { client })).status).toBe(200);
     const meetingsOff = await api("PUT", "/api/config", { decider: { jobs: { meetingRouting: false } } });
     expect(meetingsOff.body.decider).toMatchObject({ enabled: true, jobs: { roomRouting: true }, meetings: { by: "key", enabled: false } });
     const { replies } = await round(room.id, "The signup button overlaps the footer again.");
     expect(replies.map((reply) => reply.from!.name)).toEqual(["Theo"]);
-    expect(routeRequests().length).toBe(asked + 2);
+    expect(routeRequests().length).toBe(asked + 3);
     expect((await api("PUT", "/api/config", { decider: { jobs: { meetingRouting: true } } })).body.decider.meetings).toEqual({ by: "key", enabled: true });
   });
 
