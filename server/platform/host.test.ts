@@ -235,6 +235,96 @@ it("deletes an installation's history only on explicit disable or bot deletion",
   await expect(createPlatformClient({ endpoint: f.endpoint, token: next.key! }).get(run.id)).rejects.toMatchObject({ status: 404 });
 });
 
+function journalRows(home: string) {
+  const db = new DatabaseSync(join(home, "platform-v1", "runs.db"));
+  try {
+    return Object.fromEntries(["installations", "runs", "changes", "protection"]
+      .map(table => [table, Number(db.prepare("SELECT count(*) n FROM " + table).get()!.n)]));
+  } finally { db.close(); }
+}
+
+it("holds a legacy installation with its executing step when the Bot API is switched off, until recover", async () => {
+  const f = await fixture();
+  const run = await f.client.propose(f.proposal, key("off"));
+  const { user } = await f.session();
+  await user.decide(run.id, "approve", action.version);
+  await f.client.claim(run.id, action.version, key("off-step"));
+  expect(() => f.host.configure("bot", "disable")).toThrow("reconcile_before_disable");
+  const before = journalRows(f.home);
+  expect(f.manager.disable("bot")).toBe(true);
+  expect(journalRows(f.home)).toEqual(before);
+  for (const client of [f.client, user]) await expect(client.list()).rejects.toMatchObject({ status: 401 });
+  f.restart();
+  expect(journalRows(f.home)).toEqual(before);
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  // Switched on again: a new Bot API key, and the installation's old credentials stay refused.
+  f.manager.enable("bot");
+  expect(f.manager.platform("bot")).toBeUndefined();
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  for (const change of ["enable", "rotate", "disable"] as const) expect(() => f.host.configure("bot", change)).toThrow("recovery_required");
+  expect(() => f.host.configure("bot", "recover", "owner", "north")).toThrow("tenant_mismatch");
+  const fresh = f.host.configure("bot", "recover", "owner");
+  expect(fresh.id).toBe(f.installed.id);
+  expect(journalRows(f.home)).toMatchObject({ installations: 1, runs: before.runs });
+  await expect(f.client.list()).rejects.toMatchObject({ status: 401 });
+  expect(await createPlatformClient({ endpoint: f.endpoint, token: fresh.key! }).get(run.id)).toMatchObject({ status: "executing" });
+});
+
+it("recovers a journal row that bot-api.json no longer names, instead of failing every enable", async () => {
+  const f = await fixture();
+  await f.client.propose(f.proposal, key("older"));
+  const stored = JSON.parse(readFileSync(f.file, "utf8"));
+  delete stored.bots[0].platform;
+  writeFileSync(f.file, JSON.stringify(stored));
+  f.restart();
+  expect(() => f.host.configure("bot", "enable")).toThrow("recovery_required");
+  const fresh = f.host.configure("bot", "recover", "owner");
+  expect(fresh.id).toBe(f.installed.id);
+  expect((await createPlatformClient({ endpoint: f.endpoint, token: fresh.key! }).list()).runs).toHaveLength(1);
+});
+
+it("deletes a held installation's journal with its bot", async () => {
+  const f = await fixture();
+  await f.client.propose(f.proposal, key("bot-gone"));
+  f.manager.disable("bot");
+  f.host.forget("bot");
+  expect(journalRows(f.home)).toMatchObject({ installations: 0, runs: 0 });
+});
+
+it("backs up and restores a switched-off installation, which recover then reopens", async () => {
+  const f = await fixture();
+  const run = await f.client.propose(f.proposal, key("off-backup"));
+  f.manager.disable("bot");
+  const store = scratch();
+  expect(await backupPlatform(f.home, store.key, store.archive)).toMatchObject({ installations: 1, runs: 1 });
+  await f.restore(store.key, store.archive);
+  f.manager.enable("bot");
+  const fresh = f.host.configure("bot", "recover", "owner");
+  expect(fresh.id).toBe(f.installed.id);
+  expect(await createPlatformClient({ endpoint: f.endpoint, token: fresh.key! }).get(run.id)).toMatchObject({ id: run.id });
+});
+
+it("still refuses a backup naming an installation bot-api.json does not, unless held without a tenant", async () => {
+  const bound = await fixture("north");
+  bound.manager.disable("bot");
+  await expect(backupPlatform(bound.home, scratch().key, scratch().archive)).rejects.toThrow("Installation count mismatch");
+  const older = await fixture();
+  const stored = JSON.parse(readFileSync(older.file, "utf8"));
+  delete stored.bots[0].platform;
+  writeFileSync(older.file, JSON.stringify(stored));
+  await expect(backupPlatform(older.home, scratch().key, scratch().archive)).rejects.toThrow("Installation count mismatch");
+});
+
+it("opens no journal to forget a deleted bot on a server that has none", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
+  const host = createPlatformHost({ home, manager: new BotApiManager({ file: join(home, "bot-api.json") }), available: () => true,
+    ready() {}, dispatch: async () => {}, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
+  host.forget("bot");
+  host.close();
+  expect(existsSync(join(home, "platform-v1"))).toBe(false);
+  await removeTempDir(home);
+});
+
 it("refuses to recover over a journal that holds another installation for the bot, and still allows disable", async () => {
   const f = await fixture("north");
   await f.client.propose(f.proposal, key("theirs"));

@@ -2,6 +2,31 @@ import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
 import { botShowsUnread } from "@/lib/bot-unread";
 import type { Action, AppState, Bot, Group, Message, Task } from "./store";
 
+export function advancesSelection(action: Action, state: AppState): boolean {
+  switch (action.type) {
+    case "toggleComputer":
+      return action.open ?? !state.computerOpen;
+    case "toggleInspector":
+      return action.open ?? !state.inspectorOpen;
+    case "toggleActivity":
+      return action.open ?? !state.activityOpen;
+    case "toggleSettings":
+      if (action.botId !== undefined && !state.bots.some(bot => bot.id === action.botId && !bot.hidden)) return false;
+      return action.open ?? (action.botId !== undefined || !state.settingsOpen);
+    case "openDataResult": case "openSignIn":
+      return action.botId !== undefined && state.bots.some(bot => bot.id === action.botId);
+    case "botAdded":
+      return !action.preserveSelection;
+    case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
+    case "showChat": case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
+    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeamBots":
+    case "showDirect": case "showAnnouncements": case "showSkills": case "openForkPanel":
+      return true;
+    default:
+      return false;
+  }
+}
+
 export function switchedBot(previous: Bot, snapshot: Bot): Bot {
   return {
     ...previous, ...snapshot,

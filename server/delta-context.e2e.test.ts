@@ -222,6 +222,7 @@ it("resumes the source session and gives it each of three results exactly once, 
 
   const returned = f.turns().at(-1);
   const text = f.prompt(returned);
+  expect(count(text, "check claims against what was observed")).toBe(1);
   expect(returned.resumed).toBe(true);
   expect(f.nativeSession()).toBe(f.launches()[0].sessionId);
   for (const tag of ["LEAD", "QA", "OPS"]) {
