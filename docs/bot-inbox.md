@@ -39,10 +39,20 @@ self-hosted edge that forwards `/hooks/*`, or `OMB_WEBHOOK_PUBLIC_URL`).
 - `sender` (required, up to 200 characters): who the message is from.
 - `message` (required, up to 20,000 characters): the text. It is stored as
   written; only plain text is accepted, no attachments.
+- `deliveryId` (optional, 1-128 characters of letters, digits, `_` and `-`):
+  the id the message is stored under, and the id of the `bot.inbox.message`
+  event it queues.
 
 A new message answers `202 {"id": "…", "at": <epoch ms>, "status": "stored"}`.
 Storing a message never starts a model turn, creates a thread or writes to a
 conversation.
+
+If that answer gets lost, send the same `deliveryId`, `sender` and `message`
+again: the inbox answers `202` with the id and time it already stored, keeps one
+entry and does not queue the automation a second time. A `deliveryId` already
+used for a different sender or message answers `409`. Without a `deliveryId`
+every post is a new message, so two messages with the same text are both
+stored.
 
 To read a reply, poll the message with the same key:
 
@@ -55,8 +65,9 @@ It answers `200 {"id": "…", "sender": "…", "at": …, "status": "unread" | "
 
 Other answers: `400` bad body or missing message id, `401` wrong key, `403`
 the inbox is off or the sender is not on the allowlist, `404` no such message,
-`413` body over the receiver's limit, `415` not JSON, `429` more than 60
-messages a minute for this bot's inbox.
+`409` another message already has that `deliveryId`, `413` body over the
+receiver's limit, `415` not JSON, `429` more than 60 messages a minute for this
+bot's inbox.
 
 ## Allowlist, notifications and automation
 

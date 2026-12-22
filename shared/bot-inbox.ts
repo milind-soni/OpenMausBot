@@ -7,6 +7,8 @@ export const BOT_INBOX_MAX_SENDERS = 200;
 export const BOT_INBOX_MAX_ENTRIES = 1_000;
 /** Messages one bot's inbox takes in a minute. */
 export const BOT_INBOX_RATE_LIMIT = 60;
+/** What a sender may name its own delivery, so a retry after a lost answer repeats one message: letters, digits, `_` and `-`. */
+export const BOT_INBOX_ID_PATTERN = /^[\w-]{1,128}$/;
 
 export type BotInboxEntryStatus = "unread" | "read" | "replied" | "done";
 

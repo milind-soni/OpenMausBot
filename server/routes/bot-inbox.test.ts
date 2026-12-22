@@ -160,6 +160,35 @@ describe("the bot inbox app routes", () => {
     expect(h.queued).toHaveLength(1);
   });
 
+  it("answers a retried delivery with the message it already stored, without a second entry, notice or automation run", async () => {
+    const h = harness({ rateLimit: 3 });
+    const on = await h.app("POST", "/api/bots/b1/bot-inbox", { enabled: true });
+    await h.app("PATCH", "/api/bots/b1/bot-inbox", { automationId: "auto-1" });
+    const body = { sender: "advisor", message: "Check the draft.", deliveryId: "draft-1" };
+    const first = await h.call(on.body.key, body);
+    const retry = await h.call(on.body.key, body);
+    expect(first.status).toBe(202);
+    expect(first.body).toMatchObject({ id: "draft-1", status: "stored" });
+    expect(retry).toEqual(first);
+    expect(h.notifications).toHaveLength(1);
+    expect(h.queued).toEqual([
+      { botId: "b1", automationId: "auto-1", event: { id: "draft-1", type: "bot.inbox.message", data: { entryId: "draft-1", sender: "advisor", at: first.body.at, text: "Check the draft." } } },
+    ]);
+    expect((await h.app("GET", "/api/bots/b1/bot-inbox")).body.entries).toEqual([
+      expect.objectContaining({ id: "draft-1", sender: "advisor", text: "Check the draft.", status: "unread", seq: 1 }),
+    ]);
+    expect(await h.call(on.body.key, { sender: "advisor", message: "A different message.", deliveryId: "draft-1" })).toMatchObject({ status: 409 });
+    expect(await h.call(on.body.key, { sender: "advisor", message: "Check the draft.", deliveryId: "not a path id" })).toMatchObject({ status: 400 });
+    expect(h.queued).toHaveLength(1);
+
+    expect((await h.call(on.body.key, { sender: "advisor", message: "Check the draft." })).status).toBe(202);
+    expect((await h.call(on.body.key, { sender: "advisor", message: "Check the draft." })).status).toBe(202);
+    expect((await h.app("GET", "/api/bots/b1/bot-inbox")).body.entries).toHaveLength(3);
+    expect(h.queued).toHaveLength(3);
+    expect(h.notifications).toHaveLength(3);
+    expect(await h.call(on.body.key, { sender: "advisor", message: "Check the draft." })).toMatchObject({ status: 429 });
+  });
+
   it("bounds deliveries per minute and validates the public door and the owner's entry actions", async () => {
     const h = harness({ rateLimit: 2 });
     const on = await h.app("POST", "/api/bots/b1/bot-inbox", { enabled: true });

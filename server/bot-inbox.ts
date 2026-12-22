@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
+  BOT_INBOX_ID_PATTERN,
   BOT_INBOX_MAX_ENTRIES,
   BOT_INBOX_MAX_MESSAGE_CHARS,
   BOT_INBOX_MAX_REPLY_CHARS,
@@ -69,7 +70,7 @@ export interface BotInboxManagerOptions {
 }
 
 export type BotInboxDelivery =
-  | { ok: true; entry: BotInboxEntry }
+  | { ok: true; entry: BotInboxEntry; duplicate: boolean }
   | { ok: false; status: number; error: string };
 
 export const BOT_INBOX_WHO = "another agent, through this bot's inbox";
@@ -246,7 +247,7 @@ export class BotInboxManager {
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
 
-  deliver(botId: string, input: { sender: string; message: string }): BotInboxDelivery {
+  deliver(botId: string, input: { sender: string; message: string; deliveryId?: string }): BotInboxDelivery {
     const record = this.record(botId);
     if (!record?.enabled) return { ok: false, status: 403, error: "The bot inbox is off for this bot" };
     const sender = input.sender.trim();
@@ -257,15 +258,24 @@ export class BotInboxManager {
     if (record.allowSenders.length && !record.allowSenders.some((allowed) => allowed.toLowerCase() === sender.toLowerCase())) {
       return { ok: false, status: 403, error: "This inbox does not accept messages from that sender." };
     }
+    const { deliveryId } = input;
+    if (deliveryId !== undefined) {
+      if (!BOT_INBOX_ID_PATTERN.test(deliveryId)) return { ok: false, status: 400, error: "A delivery id is 1-128 characters of letters, digits, - or _" };
+      const stored = record.entries.find((entry) => entry.id === deliveryId);
+      if (stored) {
+        if (stored.sender !== sender || stored.text !== input.message) return { ok: false, status: 409, error: "Another message in this inbox already has that delivery id." };
+        return { ok: true, entry: cloneEntry(stored), duplicate: true };
+      }
+    }
     this.assertWritable();
     const at = this.now();
-    const entry: StoredEntry = { id: randomUUID(), seq: record.nextSeq, sender, text: input.message, at, status: "unread" };
+    const entry: StoredEntry = { id: deliveryId ?? randomUUID(), seq: record.nextSeq, sender, text: input.message, at, status: "unread" };
     record.nextSeq += 1;
     record.entries.push(entry);
     record.lastMessageAt = at;
     trimEntries(record.entries);
     this.save();
-    return { ok: true, entry: cloneEntry(entry) };
+    return { ok: true, entry: cloneEntry(entry), duplicate: false };
   }
 
   list(botId: string, status?: BotInboxEntryStatus): BotInboxEntry[] {

@@ -62,6 +62,28 @@ describe("the durable bot inbox", () => {
     expect(manager.deliver("b1", { sender: "stranger", message: "now allowed" }).ok).toBe(true);
   });
 
+  it("stores a sender's own delivery id once: a retry changes nothing, another message under it is refused", () => {
+    const { file } = tempFile();
+    const manager = new BotInboxManager({ file, now: () => 3_000 });
+    manager.enable("b1");
+    const first = manager.deliver("b1", { sender: "advisor", message: "same text", deliveryId: "delivery-1" });
+    expect(first).toMatchObject({ ok: true, duplicate: false, entry: { id: "delivery-1", seq: 1, at: 3_000, status: "unread" } });
+    expect(manager.deliver("b1", { sender: "advisor", message: "same text", deliveryId: "delivery-1" })).toEqual({ ok: true, duplicate: true, entry: first.ok ? first.entry : undefined });
+    expect(manager.status("b1")).toMatchObject({ unread: 1, total: 1, lastMessageAt: 3_000 });
+    expect(manager.deliver("b1", { sender: "advisor", message: "other text", deliveryId: "delivery-1" })).toMatchObject({ ok: false, status: 409 });
+    expect(manager.deliver("b1", { sender: "ops", message: "same text", deliveryId: "delivery-1" })).toMatchObject({ ok: false, status: 409 });
+    expect(manager.deliver("b1", { sender: "advisor", message: "same text", deliveryId: "not a path id" })).toMatchObject({ ok: false, status: 400 });
+    expect(manager.status("b1")).toMatchObject({ unread: 1, total: 1 });
+
+    const again = manager.deliver("b1", { sender: "advisor", message: "same text" });
+    const twice = manager.deliver("b1", { sender: "advisor", message: "same text" });
+    expect(again.ok && twice.ok && again.entry.id !== twice.entry.id).toBe(true);
+    expect(manager.status("b1")).toMatchObject({ unread: 3, total: 3 });
+    const reopened = new BotInboxManager({ file });
+    expect(reopened.get("b1", "delivery-1")).toMatchObject({ sender: "advisor", text: "same text", seq: 1 });
+    expect(reopened.deliver("b1", { sender: "advisor", message: "same text", deliveryId: "delivery-1" })).toMatchObject({ ok: true, duplicate: true });
+  });
+
   it("reads, replies and finishes messages, keeps them through restart, and keeps done status after a reply", () => {
     const { file } = tempFile();
     let at = 2_000;

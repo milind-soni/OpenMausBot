@@ -5,18 +5,19 @@ Verify the durable local bot inbox against isolated fixtures:
 - `shared/bot-inbox.test.ts` checks the local address and the pasted command.
 - `server/bot-inbox.test.ts` checks `BotInboxManager` (`server/bot-inbox.ts`):
   off by default, key hashing and rotation, allowlist, read/reply/done state,
-  persistence across reload, deletion, corrupt-file refusal and untrusted
-  message framing.
+  a sender's own delivery id, persistence across reload, deletion, corrupt-file
+  refusal and untrusted message framing.
 - `server/routes/bot-inbox.test.ts` checks the app routes under
   `/api/bots/:id/bot-inbox`, the local ingress door and the `bot_inbox` tool
   route (`server/routes/bot-inbox.ts`): delivery stores without a model call,
-  notification, automation event, rate limit, validation, manager-only
-  access and deletion.
+  notification, automation event, a retried delivery that stores once, rate
+  limit, validation, manager-only access and deletion.
 - `server/bot-inbox.e2e.test.ts` runs the real server with a scripted fake
   engine: a message delivered with the card's key waits unread without
   running the bot, then the bot reads, replies to and finishes it from an
   ordinary chat through `bot_inbox` (`server/drivers/agents-bot-inbox-tool.ts`),
-  and the sender polls the reply.
+  the sender polls the reply, and a delivery retried under one id is stored
+  once.
 - `src/components/bot-settings/BotInboxCard.dom.test.ts` checks the Bot inbox
   settings card in a real DOM.
 

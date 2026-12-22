@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import {
+  BOT_INBOX_ID_PATTERN,
   BOT_INBOX_MAX_MESSAGE_CHARS,
   BOT_INBOX_MAX_SENDERS,
   BOT_INBOX_RATE_LIMIT,
@@ -27,7 +28,7 @@ import type { Store } from "../store.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-const ID = /^[\w-]{1,128}$/;
+const ID = BOT_INBOX_ID_PATTERN;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-inbox(?:\/(new-key))?$/;
 const ENTRY_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-inbox\/entries\/([\w-]{1,128})\/(read|done|reply)$/;
 const INGRESS_PATH = /^\/hooks\/bot-inbox\/([\w-]{1,128})\/messages(?:\/([\w-]{1,128}))?$/;
@@ -47,6 +48,7 @@ const replySchema = z.object({ text: z.string().trim().min(1).max(BOT_INBOX_MAX_
 const deliverySchema = z.object({
   sender: z.string().trim().min(1).max(200),
   message: z.string().min(1).max(BOT_INBOX_MAX_MESSAGE_CHARS),
+  deliveryId: z.string().regex(BOT_INBOX_ID_PATTERN).optional(),
 }).strict();
 const toolSchema = z.object({
   action: z.enum(["list", "read", "reply", "done"]),
@@ -247,7 +249,7 @@ export function createBotInboxHost(deps: BotInboxHostDeps) {
     try {
       parsed = deliverySchema.parse(parseJson(raw));
     } catch {
-      json(res, 400, { error: 'Send {"sender": "…", "message": "…"}' });
+      json(res, 400, { error: 'Send {"sender": "…", "message": "…"}; an optional "deliveryId" is letters, digits, - or _' });
       return true;
     }
     const recent = (deliveries.get(botId) ?? []).filter((at) => now() - at < RATE_WINDOW_MS);
@@ -267,10 +269,12 @@ export function createBotInboxHost(deps: BotInboxHostDeps) {
       json(res, delivered.status, { error: delivered.error });
       return true;
     }
-    deliveries.set(botId, [...recent, now()]);
-    const status: BotInboxStatusView = manager.status(botId);
-    announce(bot, delivered.entry, status.notify);
-    automations(botId, delivered.entry, status.automationId);
+    if (!delivered.duplicate) {
+      deliveries.set(botId, [...recent, now()]);
+      const status: BotInboxStatusView = manager.status(botId);
+      announce(bot, delivered.entry, status.notify);
+      automations(botId, delivered.entry, status.automationId);
+    }
     json(res, 202, { id: delivered.entry.id, at: delivered.entry.at, status: "stored" });
     return true;
   };

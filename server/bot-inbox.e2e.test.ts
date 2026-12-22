@@ -88,6 +88,18 @@ it("stores messages without running the bot, and the bot handles one from any ch
     const refused = await fetch(on.url, { method: "POST", headers: { authorization: `Bearer ${on.key}`, "content-type": "application/json" },
       body: JSON.stringify({ sender: "stranger", message: "Not allowed." }) });
     expect(refused.status).toBe(403);
+
+    const send = (body: unknown) => fetch(on.url, { method: "POST", headers: { authorization: `Bearer ${on.key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const first = await send({ sender: "advisor", message: "Retry me.", deliveryId: "retry-1" });
+    const again = await send({ sender: "advisor", message: "Retry me.", deliveryId: "retry-1" });
+    expect(first.status).toBe(202);
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual(await first.json());
+    expect((await api("GET", `/api/bots/${bot.id}/bot-inbox`)).entries.filter((entry: any) => entry.id === "retry-1")).toHaveLength(1);
+    expect((await send({ sender: "advisor", message: "A different message.", deliveryId: "retry-1" })).status).toBe(409);
+    await send({ sender: "advisor", message: "Twice." });
+    await send({ sender: "advisor", message: "Twice." });
+    expect((await api("GET", `/api/bots/${bot.id}/bot-inbox`)).entries.filter((entry: any) => entry.text === "Twice.")).toHaveLength(2);
     expect(providerTurns()).toHaveLength(1);
   } finally {
     await fixture.close();
