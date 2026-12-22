@@ -1084,7 +1084,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     OMB_EXTENSION_IDS: extensionIds(process.env, app.isPackaged),
     OMB_DESKTOP_LAUNCH_ID: desktopLaunchId, ...(nativeText.prefs.analytics() === false ? { OMB_USAGE_DATA_OPTED_OUT: "1" } : {}),
     OMB_STATIC_DIR: path.join(process.resourcesPath, "ui"),
-    OMB_RESOURCES_PATH: process.resourcesPath,
+    OMB_RESOURCES_PATH: process.resourcesPath, OMB_DESKTOP_PACKAGED: app.isPackaged ? "1" : "0",
     OMB_SKILLS_DIR: path.join(process.resourcesPath, "skills"),
     OMB_PORT: String(port),
     OMB_APP_VERSION: app.getVersion(),
