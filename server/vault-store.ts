@@ -296,7 +296,8 @@ export class VaultStore {
   private unreadableWarned = false;
   /** The file that exists but could not be opened, so a save refuses rather than writing over it. */
   private unreadable: string | null = null;
-  version = 0;
+  private revision = 0;
+  get version(): number { this.read(); return this.revision; }
 
   /** `secretChanged`: a saved secret's value or who may use it changed, or it is gone. */
   constructor(options: { dataDir: string; now?: () => number; secretChanged?: (id: string) => void; writeFile?: typeof writeFileAtomic }) {
@@ -344,7 +345,7 @@ export class VaultStore {
     // A file that could not be opened is read again next time, so a repaired or moved-aside one is picked up without a restart.
     if (this.unreadable) return data;
     this.cache = data;
-    this.version++;
+    this.revision++;
     return data;
   }
 
@@ -389,7 +390,7 @@ export class VaultStore {
       }
     }
     this.cache = { ...next.team, logins: next.team.logins.map(fromDisk), ...(next.member.secrets.length ? { secrets: [...next.team.secrets ?? [], ...next.member.secrets] } : {}) };
-    this.version++;
+    this.revision++;
   }
 
   /** The two files are one save: when the one written last fails, the first goes back, so a restart applies exactly what
@@ -818,21 +819,53 @@ const ESC = String.fromCharCode(27);
 const ESCAPE = new RegExp(String.raw`(?:${ESC}|\\(?:u001b|x1b|033|e))\[[0-9;]*[a-z]|\\[nrtbfv0]|\\x[\da-f]{2}|\\u[\da-f]{4}|%(?:25)*[\da-f]{2}|=[\da-f]{2}`, "gi");
 const WORD_CHAR = /[A-Za-z0-9_]/u;
 
-function maskWord(text: string, form: string): string {
-  let escapes: Set<number> | undefined;
-  let start = 0;
-  const parts: string[] = [];
-  for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, Math.max(start, at + 1))) {
-    const end = at + form.length;
-    if (end < text.length && WORD_CHAR.test(text[end]!)) continue;
-    if (at && WORD_CHAR.test(text[at - 1]!)) {
-      escapes ??= new Set(Array.from(text.matchAll(ESCAPE), match => match.index + match[0].length));
-      if (!escapes.has(at)) continue;
+function escapeEnds(text: string): Set<number> {
+  const ends = new Set<number>();
+  for (const match of text.matchAll(ESCAPE)) {
+    const end = match.index + match[0].length;
+    if (match[0][0] === "%") {
+      for (let at = match.index + 3; at < end; at += 2) ends.add(at);
     }
-    parts.push(text.slice(start, at), HELD_SECRET_MASK);
-    start = end;
+    ends.add(end);
   }
-  return start ? parts.join("") + text.slice(start) : text;
+  return ends;
+}
+
+function maskMatches(text: string, forms: MaskForm[], words: boolean): string {
+  if (!words && !forms.some(f => !f.custom && text.includes(f.text))) return text;
+  let escapes: Set<number> | undefined;
+  let starts: Int32Array | undefined;
+  for (const form of forms) {
+    if (words && !form.custom) continue;
+    for (let at = text.indexOf(form.text); at !== -1; at = text.indexOf(form.text, at + 1)) {
+      const end = at + form.text.length;
+      if (form.wholeWord) {
+        if (end < text.length && WORD_CHAR.test(text[end]!)) continue;
+        if (at && WORD_CHAR.test(text[at - 1]!) && !(escapes ??= escapeEnds(text)).has(at)) continue;
+      }
+      starts ??= new Int32Array(text.length);
+      // Negative ends are word-only matches. An overlap with a credential must be masked in full before other scrubbers run.
+      const prior = starts[at]!;
+      starts[at] = Math.max(end, Math.abs(prior)) * (form.custom && prior <= 0 ? -1 : 1);
+    }
+  }
+  if (!starts) return text;
+  const parts: string[] = [];
+  let last = 0;
+  for (let i = 0; i < starts.length; ) {
+    if (!starts[i]) { i++; continue; }
+    const begin = i;
+    let end = Math.abs(starts[i]!), hide = words;
+    while (i < end) {
+      const match = starts[i++]!;
+      if (match > 0) hide = true;
+      end = Math.max(end, Math.abs(match));
+    }
+    if (!hide) continue;
+    parts.push(text.slice(last, begin), HELD_SECRET_MASK);
+    last = end;
+  }
+  return parts.join("") + text.slice(last);
 }
 
 /** `custom`: the form comes only from a custom word, so it is masked after every credential. */
@@ -893,9 +926,8 @@ export class HeldSecrets {
       for (const value of this.stored.secretValuesFor(botId, false)) add(value, false);
       for (const [value, bots] of this.filled) if (visibleTo(bots, botId)) add(value, false);
       for (const value of this.stored.wordValuesFor?.(botId) ?? []) add(value, true);
-      // Longest first, so a password that contains another is masked whole.
       if (!this.forms.has(key) && this.forms.size >= FORMS_CACHE_LIMIT) this.forms.delete(this.forms.keys().next().value!);
-      this.forms.set(key, { forms: [...all.values()].sort((a, b) => b.text.length - a.text.length), builtFor: this.stored.version, builtFilled: this.filledVersion });
+      this.forms.set(key, { forms: [...all.values()], builtFor: this.stored.version, builtFilled: this.filledVersion });
     }
     return this.forms.get(key)!.forms;
   }
@@ -929,12 +961,7 @@ export class HeldSecrets {
   }
 
   private maskForms(text: string, botId: string | undefined, custom: boolean): string {
-    let out = text;
-    for (const form of this.currentForms(botId)) {
-      if (form.custom !== custom || !out.includes(form.text)) continue;
-      out = form.wholeWord ? maskWord(out, form.text) : out.split(form.text).join(HELD_SECRET_MASK);
-    }
-    return out;
+    return maskMatches(text, this.currentForms(botId), custom);
   }
 
   scrubWords(text: string, botId?: string): string {

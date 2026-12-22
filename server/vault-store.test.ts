@@ -88,8 +88,11 @@ describe("the saved logins store", () => {
     expect(readFileSync(join(dir, LOGINS_FILE))).toEqual(sealed);
     // A use is only bookkeeping, so it never throws while the file can't be opened.
     expect(() => store.markUsed("anything")).not.toThrow();
+    const held = new HeldSecrets(store);
+    expect(held.scrub(PASSWORD)).toBe(PASSWORD);
     // Once the right key is back, the same store reads the file again and saves on top of what it holds.
     writeFileSync(join(dir, LOGINS_KEY_FILE), rightKey);
+    expect(held.scrub(PASSWORD)).toBe(HELD_SECRET_MASK);
     store.create({ ...at("other.com"), username: "b", password: PASSWORD, source: "card", bots: ["b1"] });
     expect(store.list().map((login) => login.username).sort()).toEqual(["a", "b"]);
     warn.mockRestore();
@@ -448,6 +451,13 @@ describe("the held-secret scrubber", () => {
   };
   const M = HELD_SECRET_MASK;
 
+  it("covers the complete word where it overlaps a credential", () => {
+    const held = heldWith(["word", "abcdefgh"]);
+    held.remember("abcd", "password");
+    expect(held.scrub("one abcdefgh two")).toBe("one " + M + " two");
+    expect(held.scrub("xabcdefgh")).toBe("x" + M + "efgh");
+  });
+
   it("always masks credentials even when a short custom word also matches", () => {
     const store = new VaultStore({ dataDir: dir });
     const held = new HeldSecrets(store);
@@ -463,6 +473,8 @@ describe("the held-secret scrubber", () => {
     expect(held.scrub("xabc%23y")).toBe("x" + M + "y");
     const word = encodeURIComponent("a#####z");
     expect(held.scrub("x" + word + "y")).toBe("x" + word + "y");
+    expect(held.scrub("%25demo")).toBe("%25" + M);
+    expect(held.scrub("%2525demo")).toBe("%2525" + M);
     const lead = "%" + "25".repeat(25000) + "2F";
     expect(held.scrub(lead + "demo")).toBe(lead + M);
   });

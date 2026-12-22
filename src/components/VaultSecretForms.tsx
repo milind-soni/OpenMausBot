@@ -56,7 +56,7 @@ function maskWarning(value: string, githubLogin: string | undefined): MaskWarnin
   const typed = value.trim().toLowerCase();
   if (!typed) return null;
   if (githubLogin?.trim() && typed === githubLogin.trim().toLowerCase()) return "login";
-  return typed.length < SHORT_VALUE ? "short" : null;
+  return value.trim().length < SHORT_VALUE ? "short" : null;
 }
 
 /** Adds a secret, or changes one: its name, its value (empty keeps the saved one) and who may use it. `githubLogin`, the
