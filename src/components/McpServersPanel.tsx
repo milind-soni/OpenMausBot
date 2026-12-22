@@ -35,7 +35,7 @@ import type { McpMessage } from "./McpResultBudgetField";
 import { McpServerEditor, type McpServerSubmission } from "./McpServerEditor";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
-import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 import { openBotSettings } from "./bot-panel/panel-link";
 
@@ -107,8 +107,8 @@ export interface HostedCardsProps {
   onServers?(servers: McpServerListing[]): void;
   /** Set in the Connected view: which of the person's own switched-on servers show as tiles beside the apps. */
   ownServers?: { shown(server: McpServerListing): boolean; manage(): void };
-  /** Where the partner's card shows a second time, in the Suggested section: the same card, sign-in and state. */
-  suggested?: HTMLElement | null;
+  /** Where each partner's card shows a second time, in the Suggested section: the same card, sign-in and state. */
+  suggested?: Partial<Record<HostedMcpAppId, HTMLElement | null>>;
 }
 
 /** `hostedCards`: render the one-click card of each hosted MCP app (one instance, one server load, one sign-in at a time)
@@ -658,7 +658,10 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     }
     return <>
       {HOSTED_MCP_APPS.map((app) => <div key={app.id} className={hostedCards.shown(app.id) ? "contents" : "hidden"}>{renderHostedCard(app)}</div>)}
-      {PARTNER_APP && hostedCards.suggested && createPortal(renderHostedCard(PARTNER_APP, true), hostedCards.suggested)}
+      {PARTNER_APPS.map((app) => {
+        const slot = hostedCards.suggested?.[app.id];
+        return slot ? createPortal(renderHostedCard(app, true), slot, app.id) : null;
+      })}
       {own && servers?.filter((server) => server.enabled && ownMcpServer(server) && own.shown(server)).map((server) => renderOwnServer(server, own.manage))}
     </>;
   }
