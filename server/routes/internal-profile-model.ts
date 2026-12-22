@@ -13,6 +13,7 @@ export interface InternalProfileModelDeps {
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   validateProfileTarget(proposerBotId: string, targetBotId: string): string | null;
   profileRequests: Pick<ProfileRequestService, "submit">;
+  ownerOnlyTarget: boolean;
   threadVisible(threadId: string): boolean;
   modelRequests: Pick<ModelRequestService, "submit">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
@@ -137,6 +138,7 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
         threadId: body.fromThreadId,
         targetBotId: body.forBotId?.trim() || from.id,
         targetThreadId: targetThreadId || undefined,
+        ...(targetThreadId && deps.ownerOnlyTarget ? { ownerOnlyTarget: true } : {}),
         selection: body.modelSelection,
         reason: body.reason,
         from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,

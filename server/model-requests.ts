@@ -57,7 +57,7 @@ export interface ModelRequestServiceOptions {
   driverCapabilities?: (instanceId: string) => DriverCapabilities | undefined;
   /** The patch a thread switch carries when its model changes, as the thread route applies it. */
   threadBusy?: (botId: string, threadId: string) => boolean;
-  threadVisible?: (source: string, target: string) => boolean;
+  threadVisible?: (source: string, target: string, ownerOnly: boolean) => boolean;
   modelSwitched?: (botId: string, threadId: string, from: ModelSelection, to: ModelSelection, follows: boolean) => void;
   resetTask?: (from: ModelSelection, to: ModelSelection) => TaskPatch;
 }
@@ -175,6 +175,7 @@ export class ModelRequestService {
     threadId: string;
     targetBotId?: string;
     targetThreadId?: string;
+    ownerOnlyTarget?: boolean;
     selection: unknown;
     reason: unknown;
     from?: { botId: string; name: string; color: string };
@@ -204,7 +205,7 @@ export class ModelRequestService {
       if (refusal) throw new ModelRequestError(refusal, 403);
     }
     const targetThreadId = args.targetThreadId?.trim() || undefined;
-    if (targetThreadId && this.options.threadVisible?.(args.threadId, targetThreadId) === false) throw new ModelRequestError(NO_SUCH_THREAD, 404);
+    if (targetThreadId && this.options.threadVisible?.(args.threadId, targetThreadId, !!args.ownerOnlyTarget) === false) throw new ModelRequestError(NO_SUCH_THREAD, 404);
     const thread = targetThreadId ? this.threadTarget(targetBotId, targetThreadId) : undefined;
     if (targetThreadId && !thread) throw new ModelRequestError(NO_SUCH_THREAD, 404);
     // A thread's own proposal is checked against the bot as that thread runs it: its effective model and permissions.
@@ -231,6 +232,7 @@ export class ModelRequestService {
       threadId: args.threadId,
       targetBotId,
       targetName,
+      ...(thread && args.ownerOnlyTarget ? { ownerOnlyTarget: true } : {}),
       ...(thread ? { targetThreadId: thread.threadId, targetThreadName: thread.name, beforePinned: thread.pinned } : {}),
       createdAt: this.now(),
       reason,
@@ -288,7 +290,7 @@ export class ModelRequestService {
 
   /** The bot as the card's target runs it: the target bot, or that bot projected onto its target thread. */
   private currentBotOf(payload: ModelRequestCardData): BotRecord | undefined {
-    if (payload.targetThreadId && this.options.threadVisible?.(payload.threadId, payload.targetThreadId) === false) return undefined;
+    if (payload.targetThreadId && this.options.threadVisible?.(payload.threadId, payload.targetThreadId, !!payload.ownerOnlyTarget) === false) return undefined;
     return payload.targetThreadId
       ? this.store.projectBotForTask(payload.targetBotId, payload.targetThreadId) ?? undefined
       : this.store.bot(payload.targetBotId) ?? undefined;

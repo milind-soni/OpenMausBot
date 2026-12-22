@@ -18,6 +18,8 @@ export interface ModelRequestCardData {
   /** One thread of the target bot whose own model changes instead of its default, and its name as shown on the card. */
   targetThreadId?: string;
   targetThreadName?: string;
+  /** Restrict confirmation and undo to owner-only targets for requests from a lent computer. */
+  ownerOnlyTarget?: boolean;
   /** With a target thread: whether it had its own model pinned, rather than following the bot's default. */
   beforePinned?: boolean;
   createdAt: number;

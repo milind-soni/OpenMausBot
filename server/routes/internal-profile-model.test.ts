@@ -43,6 +43,7 @@ function buildDeps(options: {
     connectorThread: () => (options.owned === false ? null : (options.group ? { group: { id: "room-1" } } : {})),
     validateProfileTarget,
     profileRequests: { submit: profileSubmit },
+    ownerOnlyTarget: true,
     threadVisible: id => id !== "hidden",
     modelRequests: { submit: modelSubmit },
     appendDecision: (row) => decisions.push(row),

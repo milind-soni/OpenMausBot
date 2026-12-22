@@ -9029,7 +9029,7 @@ const modelRequests = new ModelRequestService({
   canPersist: proposalPersistence,
   validateTarget: chiefPeerTargetRule("model"),
   validateModel: validateModelProposal,
-  threadBusy, modelSwitched: noTerminal.modelSwitched, threadVisible: (source, target) => turnSeesThread(source, false)(target),
+  threadBusy, modelSwitched: noTerminal.modelSwitched, threadVisible: (source, target, ownerOnly) => turnSeesThread(source, ownerOnly)(target),
   driverCapabilities: driverCapabilitiesFor, resetTask: (from, to) => hostedModels?.resetTask(from, to) ?? {},
 });
 const teamSetupTeams = () => [...new Set(["", ...readSections(), ...store.bots.map((bot) => sectionKey(bot.section)), ...store.groups.map((group) => sectionKey(group.section))])];
@@ -13137,7 +13137,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         connectorThread,
         validateProfileTarget: chiefPeerTargetRule("profile"),
         profileRequests,
-        modelRequests, threadVisible: turnSeesThread(internalCapability.threadId, !CLOUD_TEAM && cloudLendingView(internalCapability)),
+        modelRequests, ownerOnlyTarget: !CLOUD_TEAM && cloudLendingView(internalCapability), threadVisible: turnSeesThread(internalCapability.threadId, !CLOUD_TEAM && cloudLendingView(internalCapability)),
         appendDecision: (row) => appendDecision(DATA_DIR, row),
       }), createInternalTeamSetupRoutes({
         readBody: readInternalBody,

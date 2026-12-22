@@ -306,6 +306,25 @@ describe("a bot's model changes below Full access", () => {
 });
 
 describe("a thread's model", () => {
+  it("keeps the owner-only restriction when a pending thread becomes shared", () => {
+    const store = new MemoryStore();
+    const bot = addBot(store, "Ada");
+    const thread = addThread(bot, "Outreach", { instanceId: "codex", model: "gpt-old" });
+    let shared = false;
+    const service = new ModelRequestService({
+      store, threadVisible: (_source, _target, ownerOnly) => !ownerOnly || !shared,
+    });
+    const proposal = service.propose({
+      botId: bot.id, threadId: bot.threadId, targetThreadId: thread.threadId, ownerOnlyTarget: true,
+      selection: { instanceId: "codex", model: "gpt-new" }, reason: "asked",
+    });
+    shared = true;
+    expect(() => service.resolve({
+      botId: bot.id, threadId: bot.threadId, requestId: proposal.requestId, behavior: "allow",
+    })).toThrow(/no longer exists/);
+    expect(thread.modelSelection?.model).toBe("gpt-old");
+  });
+
   it("changes only the named thread, checked against its effective model, leaving the bot default alone", () => {
     const store = new MemoryStore();
     const chief = addBot(store, "Clive");
