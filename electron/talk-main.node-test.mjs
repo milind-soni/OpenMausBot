@@ -1,9 +1,11 @@
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import nativeText from "./native-text.cjs";
 import { createDesktopPrefs } from "./desktop-prefs.mjs";
 import { installPlacePage } from "./place-page.mjs";
 import { installTalk, isTalkPanel } from "./talk-main.mjs";
@@ -18,8 +20,8 @@ const json = body => Promise.resolve(new Response(JSON.stringify(body), { status
 const names = windows => windows.map(win => win?.name ?? null);
 const englishLabels = { labels: TALK_LABELS, dismiss: "Dismiss", release: "Let go to send" };
 
-function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
-  const h = { handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
+function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
+  const h = { notices: [], handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
     registered: new Map(), windows: [], busy: false, fail: {}, away: false, starting: false };
   const owners = new Map();
   class FakeBrowserWindow {
@@ -51,8 +53,9 @@ function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, r
   // The window a sender belongs to comes from place-page.mjs, as main installs it.
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
+    dialog: { showErrorBox: (_title, message) => h.notices.push(message) },
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
-    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: "linux",
+    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
     speech: {
       start: (target, options) => { h.started.push([target, options]); },
       stop: failing("stop", owner => { h.stopped.push(owner); }),
@@ -91,7 +94,7 @@ test("every list of the app's windows leaves the talk box out", () => {
 test("main hands the talk wiring its speech sinks, this computer's own server and window, and closes it first on quit", () => {
   assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
   assert.match(main, /packaged: app\.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell\.openExternal\(url\), systemPreferences \}\);/);
-  assert.match(main, /talk\.start\(\{ globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer" && !homeWindow\.profile\(\), starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu \}\);/);
+  assert.match(main, /talk\.start\(\{ pointPlace: \(\) => \(\{ account: cloudAccount, active: activeRemote\(environmentsState\), page: placePage\(\) \}\),\s*cookies: session\.defaultSession\.cookies, cloudFetch: [^\n]+\n\s*unavailable: [^\n]+\n\s*globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer" && !homeWindow\.profile\(\), starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu \}\);/);
   assert.match(main, /onOpenSettings: \(\) => \{ placePage\(\)\?\.send\("app:open-settings"\); \}, pointAt: pointAtMenu\(\),/, "the app's menu asks for Point at something each time it is built");
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\);/);
   assert.doesNotMatch(main, /ipcMain\.handle\("(?:speech|talk-shortcut|call):/);
@@ -339,4 +342,33 @@ test("quitting while listening logs a failure to stop speech and still lets the 
   assert.doesNotThrow(() => h.talk.close());
   assert.deepEqual(h.log, ["talk close failed: stop broke"]);
   assert.deepEqual([...h.registered.keys()], []);
+});
+
+test("a Mac without the model helper respects a newer profile and exempts only the calling page", t => {
+  const userData = mkdtempSync(join(tmpdir(), "voice-rollback-"));
+  t.after(() => rmSync(userData, { recursive: true, force: true }));
+  mkdirSync(join(userData, "models"));
+  writeFileSync(join(userData, "models", "voice.json"), JSON.stringify({ external: { engine: "whisper", folder: "fixture" } }));
+  const h = harness({ userData });
+  t.after(() => h.talk.close());
+  h.start();
+  const call = { sender: h.page("call").webContents };
+  const page = { sender: h.page("composer").webContents };
+  h.handle("call:active", call, true);
+  h.handle("speech:start", page, { endpointMs: 900, inCall: true });
+  assert.equal(h.started.length, 0);
+  assert.deepEqual(page.sender.sent.at(-1), ["speech:end", { code: 2, reason: "missing-local-model" }]);
+  assert.deepEqual(h.notices, [nativeText.englishText.t("native.voice.missing")]);
+  h.away = true;
+  h.handle("speech:start", page);
+  assert.deepEqual(page.sender.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
+  assert.equal(h.notices.length, 1);
+  h.away = false;
+  h.handle("speech:start", call);
+  h.handle("speech:start", call, { endpointMs: 800 });
+  assert.deepEqual(names(h.started.map(([win]) => win)), ["call", "call"]);
+  assert.equal(h.notices.length, 1);
+  call.sender.emit("did-navigate");
+  h.handle("speech:start", call, { endpointMs: 800 });
+  assert.equal(h.started.length, 2);
 });

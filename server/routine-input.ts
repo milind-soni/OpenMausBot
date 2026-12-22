@@ -130,9 +130,10 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (sameConversation && roomTarget) throw new Error(target === "room-goal" ? "Room goals do not keep one conversation" : "Room messages do not keep one conversation");
   if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
-  if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
+  if (input.modelSelection != null && (!modelSelection || modelSelection.effort === "persistent")) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
+  if (schedule.type === "event" && (!input.script && !kept || input.runOnStartup || input.target && input.target !== "bot" || input.botIds && input.botIds.length > 1)) throw new Error("Event automations require a script, one bot, and no startup run");
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
   if (useLentComputer && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine continues its conversation, so it can't use your lent computer");
@@ -143,7 +144,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
   if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
   const accounts = loadCheckAccounts(input.accounts, checks);
-  const script = input.script == null ? kept : cleanScript(input.script);
+  const script = input.script == null ? kept : cleanScript(input.script, schedule.type === "event");
   if (script && (target !== "bot" || checks || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.script");
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
@@ -187,12 +188,12 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
 
 /** A script as a routine keeps it: its code read for the tools it uses (routine-script.ts), its args as JSON, and the
  * hash its approval is bound to. Throws a sentence the person or the bot can act on. */
-export function cleanScript(input: RoutineScriptInput): RoutineScript {
+export function cleanScript(input: RoutineScriptInput, eventOnly = false): RoutineScript {
   const refused = scriptsRefused();
-  if (refused) throw Object.assign(new Error(refused), { status: 400 });
   const code = typeof input?.code === "string" ? input.code.replace(/\r\n?/g, "\n").trim() : "";
   const scan = scanScript(code);
   if (!scan.ok) throw Object.assign(new Error(scan.error), { status: 400 });
+  if (refused && (!eventOnly || scan.uses.length)) throw Object.assign(new Error(refused), { status: 400 });
   const args = input.args === undefined || input.args === null ? undefined : jsonWithin(input.args, SCRIPT_ARGS_BYTES, "The script's args");
   if (args && !args.ok) throw Object.assign(new Error(args.error), { status: 400 });
   return { code, ...(args ? { args: args.value } : {}), sha256: scriptSha256(code), uses: scan.uses };

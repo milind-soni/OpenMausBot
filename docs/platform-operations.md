@@ -1,0 +1,71 @@
+# Operate an embedded installation
+
+Start with the [SDK guide](platform.md). Use one persistent writer per workspace and separate workspaces for customers needing separate administrators, storage or backups. The journal backup covers **every platform installation in one workspace**.
+
+## Monitor each tenant
+
+Store the one-time `monitorKey` separately from the backend and worker secrets. Rotate an older installation once to obtain it. A monitor can only read `GET /health` at its tenant endpoint. Check once a minute and alert on failed requests or a degraded response.
+
+```ts
+import { createMonitorClient } from "@mausbot/sdk"
+
+const monitor = createMonitorClient({ endpoint, tenant, token: monitorKey })
+const health = await monitor.health()
+if (health.status === "degraded") console.warn(health.alerts)
+```
+
+| Alert | What to check |
+| --- | --- |
+| `worker_offline` | Work is pending and no worker polled in two minutes or since restart. Check worker credentials, logs and connectivity. |
+| `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
+| `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
+| `capacity` | At least 200 open or 16,000 stored runs. Limits are 250 and 20,000. Review stuck work and retention. |
+| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
+| `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
+
+Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
+
+## Back up
+
+Use Node 24 and the packaged `dist-server/platform-backup.js` from `pnpm build:server`. Run as the workspace owner. Provide a private key path and a new archive path **outside** the data directory. Protect the key separately from the archives. Provision and escrow the key once.
+
+```sh
+node dist-server/platform-backup.js keygen "$KEY"
+```
+
+Schedule these commands with a unique archive name at your required recovery interval. Check the exit status and copy verified files to protected off-host storage.
+
+```sh
+node dist-server/platform-backup.js backup "$OMB_DATA_DIR" "$KEY" "$ARCHIVE"
+node dist-server/platform-backup.js verify "$KEY" "$ARCHIVE"
+```
+
+The tool takes a consistent SQLite snapshot, encrypts it with AES-256-GCM, verifies the encrypted copy and refuses overwrites. Allow space for two temporary copies on the workspace disk. Use encrypted storage for staging and temporary files. The archive holds the workflow journal only. Keep a corresponding private workspace backup including `bot-api.json`, bot records and conversations. Portable workspace exports omit the journal. Verify after transfer and rehearse restoration on a separate host.
+
+## Restore without replaying writes
+
+1. Stop both writers and workers, block ingress and preserve the existing data. Restore the matching workspace backup into an isolated directory. Keep the original home untouched. The target must contain matching `bot-api.json` settings and no `platform-v1/runs.db` or SQLite sidecars.
+2. Run the command below. Authentication, database integrity and installation checks must succeed. The command prints counts and a snapshot timestamp. It leaves every installation on hold.
+3. Compare downstream receipts and upstream deliveries since that timestamp. Reconcile any work missing from the snapshot **before** allowing new submissions. Decide how to handle any partial actions. Do not replay an input stream blindly.
+4. Start the restored server and keep its main origin unreachable from outside until recovery is done. On the server's machine or its admin origin (`OMB_PLATFORM_ADMIN_ORIGIN`), send `POST /api/bots/<botId>/bot-api/platform` with `{"action":"recover","tenant":"north"}` per installation. Omit `tenant` for legacy installations. Save all newly issued credentials, discard old sessions and restart consumers with reset cursors. Normal rotation cannot clear a restore hold.
+5. Start supervised workers. Executing steps require read-only receipt lookup. Unconfirmed writes stay unresolved. Unstarted approvals and subsequent steps after reconciliation require fresh review. Interrupted chat turns become failed. Verify known receipts and health, take a new backup and reopen ingress only after confirming the old writer remains stopped.
+
+```sh
+node dist-server/platform-backup.js restore "$RECOVERED_DATA_DIR" "$KEY" "$ARCHIVE"
+```
+
+After recovery or credential rotation, review both ends of each delegation and reapply approved sender lists. Reconcile browser and Boat actions with the destination before releasing workers. Neither a closed browser context nor a lost remote response proves the action was rolled back.
+
+A missing journal, mismatched key generation or pending recovery returns 503. Investigate the workspace and key files before taking action. Never disable and reinstall as a recovery shortcut. Disabling deletes platform history.
+
+## Recover without a journal
+
+A workspace moved or restored without `platform-v1/runs.db` keeps its installations in `bot-api.json`, and every platform request answers 503 `missing_journal`. If an archive exists, restore it first with the steps above: `restore` refuses a workspace that already has a journal. A tenant request that reached the moved server may already have created an empty `platform-v1/runs.db`: stop the server and move that `platform-v1` folder out of the data directory before restoring. Without one, send `{"action":"recover","tenant":"north"}` (or call `admin.bots.recover(botId, "north")`) per installation. It keeps the installation ID and tenant binding, issues new credentials and starts an empty journal. The earlier runs, receipts and sender lists are gone: reconcile with your own records and reapply sender lists before resuming.
+
+## Installations on hold
+
+When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then.
+
+## Tenants and the licence
+
+One tenant is free. A second tenant needs a licence key that allows more, and the SDK plan includes 25. A tenant counts while it has an installation on the server, on hold or not. All installations without a tenant together count as one tenant, so without a licence a server has either those or one named tenant. At the limit, an `enable` that would start a new tenant answers 409 with `tenant_licence_required` (one tenant without a licence) or `tenant_limit` (the licence's tenants are in use), with `limit` and `used`; the SDK throws `TenantLimitError`. Tenants already on the server keep working at or over the limit, also after the licence lapses or is renewed with fewer tenants, and after a restore, and they can have more installations. Disabling a tenant's last installation, or deleting its bot, gives up the tenant's place: at or over the limit it cannot come back until there is room, so add a replacement installation before removing the old one. An installation on hold must be recovered before it can be disabled. `GET /api/license` reports `tenants` and `tenantsUsed`.

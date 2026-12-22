@@ -103,7 +103,7 @@ export const isAddress = (value: string): boolean => ADDRESS.test(value);
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
 export class ToolAnswerError extends Error {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
-class ShortenedAnswerError extends Error {}
+export class ShortenedAnswerError extends Error {}
 
 /** Whether a Gmail tool's own error says the message asked for is missing, while naming no account, connection, token,
  * permission or tool. */

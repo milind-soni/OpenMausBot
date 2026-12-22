@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { register } from "./index.ts";
-import { claimsSchema, issueLicenseKey, LICENSE_PUBLIC_KEYS, validateClaims, verifyLicenseKey, type LicenseClaims } from "./license.ts";
+import { claimsSchema, issueLicenseKey, LICENSE_PUBLIC_KEYS, tenantsClaimMalformed, validateClaims, verifyLicenseKey, type LicenseClaims } from "./license.ts";
 
 function keypair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -149,6 +149,46 @@ describe("subscription claims: seats, plan, sub, server", () => {
   });
 });
 
+describe("the tenants claim", () => {
+  const read = (value: unknown) => {
+    const { x, privateJwk } = keypair();
+    const raw = value === undefined ? claims : { ...claims, tenants: value };
+    return verifyLicenseKey(signRaw(raw, privateJwk), { publicKeys: [x], now: new Date("2026-12-01") });
+  };
+
+  it("reads a whole number of at least 1, and anything else as absent, never as zero, without refusing the licence", () => {
+    expect(read(undefined).tenants).toBeUndefined();
+    expect(read(25).tenants).toBe(25);
+    expect(read(1).tenants).toBe(1);
+    expect(read(Number.MAX_SAFE_INTEGER).tenants).toBe(Number.MAX_SAFE_INTEGER);
+    for (const bad of [0, -1, 2.5, "25", null, true, [25], 1e21, Number.MAX_SAFE_INTEGER + 1]) {
+      const verified = read(bad);
+      expect(verified.tenants, JSON.stringify(bad)).toBeUndefined();
+      expect(verified.customer).toBe(claims.customer);
+    }
+    const { privateJwk } = keypair();
+    for (const bad of [0, -1, 2.5, "25", null, 1e21]) expect(tenantsClaimMalformed(signRaw({ ...claims, tenants: bad }, privateJwk)), String(bad)).toBe(true);
+    for (const fine of [undefined, 1, 25]) expect(tenantsClaimMalformed(signRaw({ ...claims, tenants: fine }, privateJwk)), String(fine)).toBe(false);
+  });
+
+  it("is refused before signing when malformed, so an issuer never ships one", () => {
+    const { privateJwk } = keypair();
+    for (const bad of [0, -1, 2.5, "25", 1e21]) {
+      expect(() => validateClaims({ ...claims, tenants: bad }), String(bad)).toThrow("licence claims are malformed (tenants:");
+      expect(() => issueLicenseKey({ ...claims, tenants: bad } as LicenseClaims, privateJwk), String(bad)).toThrow();
+    }
+    expect(validateClaims({ ...claims, tenants: 25 })).toEqual({ ...claims, tenants: 25 });
+  });
+
+  it("is ignored by a server that predates it", () => {
+    const { x, privateJwk } = keypair();
+    const older = claimsSchema.omit({ tenants: true });
+    const claimsPart = issueLicenseKey({ ...claims, tenants: 25 }, privateJwk).split(".")[1]!;
+    expect(older.parse(JSON.parse(Buffer.from(claimsPart, "base64url").toString("utf8")))).toEqual(claims);
+    expect(verifyLicenseKey(issueLicenseKey({ ...claims, tenants: 25 }, privateJwk), { publicKeys: [x], now: new Date("2026-12-01") }).tenants).toBe(25);
+  });
+});
+
 describe("issue-license.mjs, the reference issuer", () => {
   const script = join(import.meta.dirname, "..", "scripts", "issue-license.mjs");
   const run = (args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 60_000 });
@@ -165,13 +205,13 @@ describe("issue-license.mjs, the reference issuer", () => {
       const privateD = String(JSON.parse(readFileSync(keyPath, "utf8")).d);
       expect(made.stdout).not.toContain(privateD);
       const args = ["issue", "--key", keyPath, "--customer", "Acme", "--features", "admin,budgets", "--issued", "2026-11-27",
-        "--expires", "2026-12-30", "--seats", "20", "--plan", "business-server", "--sub", "sub_123", "--server", "srv_456", "--iat", "1795000000000"];
+        "--expires", "2026-12-30", "--tenants", "25", "--seats", "20", "--plan", "business-server", "--sub", "sub_123", "--server", "srv_456", "--iat", "1795000000000"];
       const issued = run(args);
       expect(issued.status, issued.stderr).toBe(0);
       const key = issued.stdout.trim();
       expect(verifyLicenseKey(key, { publicKeys: [publicX!], now: new Date("2026-12-01") })).toEqual({
         v: 1, customer: "Acme", features: ["admin", "budgets"], issued: "2026-11-27", expires: "2026-12-30",
-        seats: 20, plan: "business-server", sub: "sub_123", server: "srv_456", iat: 1_795_000_000_000,
+        seats: 20, tenants: 25, plan: "business-server", sub: "sub_123", server: "srv_456", iat: 1_795_000_000_000,
       });
       expect(run(args).stdout.trim()).toBe(key);
       const plain = run(["issue", "--key", keyPath, "--customer", "Acme", "--features", "admin", "--issued", "2026-11-27"]);
@@ -179,6 +219,9 @@ describe("issue-license.mjs, the reference issuer", () => {
       const badSeats = run([...args.slice(0, -10), "--seats", "twenty"]);
       expect(badSeats.status).toBe(1);
       expect(badSeats.stderr).toContain("--seats must be a whole number of at least 1");
+      const badTenants = run([...args.slice(0, -12), "--tenants", "0"]);
+      expect(badTenants.status).toBe(1);
+      expect(badTenants.stderr).toContain("--tenants must be a whole number of at least 1");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

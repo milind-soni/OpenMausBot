@@ -105,7 +105,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       label: t("model.simple.model"),
       icon: <Cpu size={16} />,
       value: modelName,
-      trailing: <UsageBars engine={selection?.instanceId} hover={false} />,
+      trailing: <UsageBars engine={selection?.instanceId} model={selection?.model} hover={false} />,
       onSelect: () => openBotSettings(dispatch, "model"),
     } satisfies SidebarMenuItem]),
     {
