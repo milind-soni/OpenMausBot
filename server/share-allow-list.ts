@@ -6,7 +6,6 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import type { PackageAgent, PackageDefinition, PackageDocument, PackageSkill } from "../shared/package-format.ts";
-import { SKILL_FRONTMATTER } from "../shared/skill-md.ts";
 import { withoutPictureMetadata } from "./workspace-banner.ts";
 
 type Picked<T> = { [K in keyof T]?: T[K] };
@@ -30,18 +29,21 @@ const LEFT_OUT = {
   other: "fields a template doesn't carry",
 } as const;
 
+/** The closing --- must end its line: a line like ---private: x is still a field to leave out. */
+const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/;
+
 /** A SKILL.md with only `name` and `description` in its frontmatter; unchanged when that is all it has. */
 function skillText(instructions: string, skill: Pick<PackageSkill, "name" | "description">): { text: string; trimmed: boolean } {
-  const match = SKILL_FRONTMATTER.exec(instructions);
+  const match = FRONTMATTER.exec(instructions);
   let meta: unknown;
   try {
-    meta = match ? parseYaml(match[2]!, { maxAliasCount: 0 }) : null;
+    meta = match ? parseYaml(match[1]!, { maxAliasCount: 0 }) : null;
   } catch {
     meta = null;
   }
   const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : null;
   if (keys?.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
-  const body = match ? instructions.slice(match[0].length).replace(/^\r?\n/, "") : instructions;
+  const body = match ? instructions.slice(match[0].length) : instructions;
   const head = stringifyYaml({ name: skill.name, description: skill.description }, { lineWidth: 0 }).trimEnd();
   return { text: `---\n${head}\n---\n${body.startsWith("\n") ? "" : "\n"}${body}`, trimmed: true };
 }

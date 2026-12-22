@@ -317,9 +317,9 @@ function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
   const fields = fm[2]!;
   if (fields.search(SKILL_NAME_LINES) !== -1) {
     const updated = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${nextName}`);
-    return `${text.slice(0, fm.index)}---\n${updated}\n---${text.slice(fm.index + fm[0].length)}`;
+    return `${fm[1]}${updated}${fm[3]}${text.slice(fm[0].length)}`;
   }
-  return `${text.slice(0, fm.index)}---\nname: ${nextName}\n${fields}\n---${text.slice(fm.index + fm[0].length)}`;
+  return `${fm[1]}name: ${nextName}\n${fields}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {

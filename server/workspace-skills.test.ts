@@ -197,12 +197,16 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
       .toEqual([name, first, second].sort());
   });
 
-  it("keeps the skill's own name when a saved SKILL.md starts with a byte order mark", () => {
+  it.each([
+    ["starts with a byte order mark", "\uFEFF---\nname: other\ndescription: Review pull requests\n---\n\nCheck tests.\n"],
+    ["has Windows line endings", "---\r\nname: other\r\ndescription: Review pull requests\r\n---\r\n\r\nCheck tests.\r\n"],
+    ["has text on the closing line", "---\nname: other\ndescription: Review pull requests\n---draft\n\nname: kept\n---\nCheck tests.\n"],
+  ])("changes only the name when a saved SKILL.md %s", (_, content) => {
     const dataDir = makeTempDir("omb-ws-skills-");
     createWorkspaceSkill({ name: "code-review", description: "Review pull requests", instructions: "Check tests.", dataDir });
-    const saved = writeWorkspaceSkillFile("code-review", "SKILL.md", "\uFEFF---\nname: other\ndescription: Review pull requests\n---\n\nCheck tests.\n", dataDir);
+    const saved = writeWorkspaceSkillFile("code-review", "SKILL.md", content, dataDir);
     expect(saved).not.toHaveProperty("error");
-    expect(readSkillItemFile("ws:code-review", "SKILL.md", { dataDir })).toContain("name: code-review\n");
+    expect(readSkillItemFile("ws:code-review", "SKILL.md", { dataDir })).toBe(content.replace("other", "code-review"));
   });
 
   it("creates, edits, duplicates, renames, scopes, and resolves skills across bots and departments", () => {

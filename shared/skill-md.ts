@@ -137,9 +137,9 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
   return { fields, body: match[2] ?? "" };
 }
 
-/** Opening line, fields and closing line of a SKILL.md's frontmatter, for code that rewrites it. Like
- * readSkillFrontmatter it finds the block behind a byte order mark or with spaces after the closing ---. */
-export const SKILL_FRONTMATTER = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?=\r?\n|$))/;
+/** Opening line, fields and closing --- of a SKILL.md's frontmatter, for code that renames a skill. The block ends
+ * where readSkillFrontmatter ends it, whatever follows the --- on that line, and may sit behind a byte order mark. */
+export const SKILL_FRONTMATTER = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---)/;
 
 /** Every frontmatter line readSkillFrontmatter takes the name from: it keeps the last, so a rename changes them all. */
 export const SKILL_NAME_LINES = /^(name[ \t]*:[ \t]*)[^\r\n]*/gim;
