@@ -499,8 +499,14 @@ function fromUpstream(line: string): void {
   }
   if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME);
-    if (result.nextCursor === undefined && TOOL_LIMIT !== undefined && TOOL_LIMIT > 1) {
-      result.tools = [...tools.slice(0, TOOL_LIMIT - 1), QUERY_TOOL];
+    const names = new Set(tools.map((tool: unknown) => (isRecord(tool) ? tool.name : undefined)));
+    const directory = [SEARCH_TOOL, CALL_TOOL, DESCRIBE_TOOL].every((name) => names.has(name));
+    const limit = result.nextCursor === undefined ? TOOL_LIMIT : undefined;
+    if (limit !== undefined && (directory ? limit >= 3 : limit > 1)) {
+      const ordered = directory
+        ? [SEARCH_TOOL, CALL_TOOL, DESCRIBE_TOOL].flatMap((name) => tools.filter((tool: unknown) => isRecord(tool) && tool.name === name))
+        : tools;
+      result.tools = [...ordered.slice(0, limit - 1), QUERY_TOOL];
     } else {
       if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
       result.tools = tools;

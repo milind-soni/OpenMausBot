@@ -563,6 +563,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return JSON.parse(await nextLine());
   };
 
+  it("keeps call_tool with query_result under a tool count cap in directory mode", async () => {
+    const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };
+    start({}, { ...scope, OMB_GATE_DIRECTORY: "1", OMB_TOOL_LIMIT: "3" }, DIRECTORY_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search_tools", "call_tool", "query_result"]);
+  });
+
   it("checks call_tool against the tool it runs only when its upstream is the tool directory", async () => {
     const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };
     start({}, { ...scope, OMB_GATE_DIRECTORY: "1" }, DIRECTORY_UPSTREAM);
