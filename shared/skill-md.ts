@@ -137,6 +137,10 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
   return { fields, body: match[2] ?? "" };
 }
 
+/** Opening line, fields and closing line of a SKILL.md's frontmatter, for code that rewrites it: it finds the block
+ * wherever readSkillFrontmatter does, behind a byte order mark or with spaces after the closing ---. */
+export const SKILL_FRONTMATTER = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---)/;
+
 /** Wire-stable ids for `scanSkillText` findings; UI maps them through i18n. */
 export type SkillScanWarningCode = "base64-blob" | "curl-pipe-sh" | "invisible-unicode";
 
