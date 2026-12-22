@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { contextLookup } from "./context-command.ts";
+import { contextLookup, contextRequestLine } from "./context-command.ts";
 import { addHeldSecretScrubber } from "./redact.ts";
 
 const posix = it.skipIf(process.platform === "win32");
@@ -56,4 +56,16 @@ posix("kills descendants holding stdout after the parent exits", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("uses only the initiating line of a queued goal, while it remains active", () => {
+  const controller = new AbortController();
+  const goal = { messageId: "one", signal: controller.signal };
+  const first = { id: "one", role: "user", kind: "text", text: "start a goal" };
+  const next = { ...first, id: "two", text: "unrelated private details" };
+  expect(contextRequestLine(goal, [first, next])).toBe(first);
+  expect(contextRequestLine(goal, [next])).toBeUndefined();
+  expect(contextRequestLine(goal, [{ ...first, role: "bot" }])).toBeUndefined();
+  controller.abort();
+  expect(contextRequestLine(goal, [first, next])).toBeUndefined();
 });

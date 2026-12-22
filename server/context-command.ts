@@ -2,6 +2,13 @@ import { spawn } from "node:child_process";
 import { dirname, isAbsolute } from "node:path";
 import { redactSecretsInText } from "./redact.ts";
 
+export type ContextRequest = { messageId: string; signal: AbortSignal };
+
+export function contextRequestLine<T extends { id: string; role: string; kind: string }>(request: ContextRequest, path: readonly T[]): T | undefined {
+  if (request.signal.aborted) return;
+  return path.find(line => line.id === request.messageId && line.role === "user" && line.kind === "text");
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }

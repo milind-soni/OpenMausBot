@@ -116,7 +116,7 @@ import * as composio from "./composio.ts"; import { createConnectorListingRoutes
 import { appSandboxRule, connectorCallFromFrame, connectorRefusalText, connectorScopeRefusalText, connectorVerdictRows, connectorUnrecognizedText, evaluateConnectorTools } from "./connector-verdict.ts";
 import { signInCardText } from "./connector-card-text.ts";
 import { BOT_HELD_CODE, BOT_PAUSED_CODE } from "../shared/bot-limit.ts"; import { createBotHolds } from "./host/bot-holds.ts"; import { createBotHoldRoutes } from "./routes/bot-holds.ts"; import { createCliLogin } from "./routes/cli-login.ts"; import { createExtensionLogin } from "./routes/extension-login.ts"; import { extensionOrigins } from "../shared/mausbot-protocol.ts"; import { EXTENSION_LINK_PATH } from "../shared/browser-link.ts"; import { createChromeLinkHost } from "./host/chrome-link.ts"; import { createStarterAwake } from "./host/starter-awake.ts"; import { useCloudTurnCap } from "./host/cloud-turn-cap.ts"; import { heldKind } from "./perf/turn-record.ts"; import { createStarterCaps } from "./host/starter-caps.ts"; import { createStarterRoutineWake, workInFlight, type StarterRoutineWake } from "./host/starter-routine-wake.ts"; import { createStarterAwakeRoutes } from "./routes/starter-awake.ts"; import { chiefOfStaffPrompt, chiefOfStaffSystemPrompt } from "./chief-of-staff.ts"; import { coordinateMessageMax, coordinateTooLong, reportBackTooLong } from "./too-long.ts"; import { chiefAbsentFrom, createChiefRooms } from "./host/chief-rooms.ts"; import { chiefLevel, readTeamRolesWith } from "./chief-level.ts"; import { defaultBotRefusal, ensureDefaultBot } from "./default-bot.ts";
-import { contextLookup } from "./context-command.ts";
+import { contextLookup, contextRequestLine, type ContextRequest } from "./context-command.ts";
 import { workOrigin } from "./peer-provenance.ts";
 import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
@@ -3461,6 +3461,7 @@ const publicBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
 const publicBotQueuedMessages = () => queuedSteerSnapshot((botId, threadId) => Boolean(store.taskByThread(botId, threadId)), waitWords.queued, runOwners.shownSender);
 
 type GroupTurnOperation = {
+  contextRequest?: ContextRequest;
   id: string;
   threadId: string;
   botIds: Set<string>;
@@ -9311,7 +9312,7 @@ type GroupMemberTurnOutcome = GoalStepOutcome;
 type GroupTurnOrchestration = {
   roomHandoffId?: string;
   resumed?: boolean;
-  lookupPersonStarted?: boolean;
+  contextRequest?: ContextRequest;
   systemInstructions: string;
   turnInstructions?: string;
   liveRoster?: string;
@@ -9948,12 +9949,11 @@ async function runClaimedGroupMemberTurn(
 
   // Never launch a replacement into a stopped handshake's pre-id window.
   await pendingCancelledProviderHandshakes.waitForClear(threadId); const hindsightRoomRecall = cardContinuation || operation?.routineRunId || (orchestration?.goalRunId && routines?.runById(orchestration.goalRunId)) || isUnattended(bot.id, threadId) ? "" : await recallHindsight(hindsightUseHere(threadId), bot, resolvedLatestImages.text);
-  const roomRequest = operation?.requestMessageId
-    ? store.activePath(threadId).find((message) => message.id === operation.requestMessageId) ?? latestUser
-    : latestUser;
-  const roomLookup = externalContext && (operation?.personStarted || orchestration?.lookupPersonStarted) && !hop && !orchestration?.roomHandoffId && !cardContinuation &&
-    !roomGuestConfined && !roomLinkLimited && !isCancelled?.() && workOrigin(roomRequest).kind === "user"
-    ? await externalContext(bot.id, roomRequest?.text ?? "", group.id, operation?.cancellation.signal) : "";
+  const contextRequest = operation?.contextRequest ?? orchestration?.contextRequest;
+  const roomRequest = externalContext && contextRequest && !hop && !orchestration?.roomHandoffId && !cardContinuation &&
+    !roomGuestConfined && !roomLinkLimited && !isCancelled?.() ? contextRequestLine(contextRequest, store.activePath(threadId)) : undefined;
+  const roomLookup = externalContext && roomRequest && workOrigin(roomRequest).kind === "user"
+    ? await externalContext(bot.id, roomRequest.text ?? "", group.id, contextRequest?.signal) : "";
   const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
   if (
     heldBeforeDispatch ||
@@ -9967,11 +9967,11 @@ async function runClaimedGroupMemberTurn(
       groupSpeakers.delete(threadId);
       const remaining = activeGroupSpeaker(group.id);
       markGroupThreadUnreadAfterTurn(store, group.id, threadId, remaining?.botId ?? null);
-      if (store.bot(bot.id)?.busy) {
-        store.setActivity(bot.id, "idle", threadId);
-      }
       watchdog.settle(threadId);
       heldInterrupts.delete(`${threadId}:${bot.id}`);
+    }
+    if (!groupSpeakers.has(threadId) && store.roomActivities.of(bot.id, threadId).busy) {
+      store.setActivity(bot.id, "idle", threadId);
     }
     if (heldBeforeDispatch && !isCancelled?.()) {
       if (orchestration) {
@@ -10427,7 +10427,7 @@ async function runGroupGoalStep(args: {
           followMentions: false,
           result,
           goalRunId: run.runId,
-          lookupPersonStarted: args.operation.personStarted === true,
+          contextRequest: args.operation.contextRequest,
           onClaimed: () => {
             if (claimed) return;
             claimed = true;
@@ -10656,7 +10656,10 @@ function startGroupTurn(
   if (options.routineRunId) operation.routineRunId = options.routineRunId;
   // Only a person's own chat line; cloudHomeLendingRefusal still proves it is the owner's.
   operation.personStarted = message.role === "user" && !message.via && !options.scheduled && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner");
-  if (!goalCoordinator && operation.personStarted) operation.requestMessageId = message.id;
+  if (operation.personStarted) {
+    if (!goalCoordinator) operation.requestMessageId = message.id;
+    operation.contextRequest = { messageId: message.id, signal: operation.cancellation.signal };
+  }
   const routing = autoRoute
     ? decideRoomResponder(decider, roomRoutingInput(group.name, text, routableMembers, historyBeforeSend, userNameFor(group.threadId), options.sender), {
         signal: operation.cancellation.signal,
