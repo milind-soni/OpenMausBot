@@ -94,9 +94,9 @@ describe("a meeting's record", () => {
     expect(written.at(-1)).toBe("activity: No recap: Maya is on hold.");
   });
 
-  it("lists saved work in the recap request", () => {
+  it("lists saved work in the recap request, not yet as started: its chat can still refuse it", () => {
     const text = recapInstruction(meeting(5, [{ title: "Fix the footer" }, { title: "Gone", state: "dropped" }]), (id) => (id === "theo" ? "Theo" : id));
-    expect(text).toContain("\n- Theo: Fix the footer · Started in its own thread");
+    expect(text).toContain("\n- Theo: Fix the footer · Starting…");
     expect(text).not.toContain("Gone");
     expect(recapInstruction(meeting(5), (id) => id)).toContain("No work was saved in the meeting.");
   });
@@ -109,7 +109,7 @@ describe("a meeting's record", () => {
       { title: blocker.question, details: "Not needed", blocker: { ...blocker, withdrawn: true }, state: "refused", reason: "It changed." },
     ]), () => "Theo");
     expect(text).toContain("- Theo: Fix the footer · Didn't start: Theo is on hold.");
-    expect(text).toContain("- Theo: Which repo? · A · Answered in its original chat");
+    expect(text).toContain("- Theo: Which repo? · A · Starting…");
     expect(text).toContain("- Theo: Which repo? · Not needed · Closed without further work · Didn't start: It changed.");
   });
 

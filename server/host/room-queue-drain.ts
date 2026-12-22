@@ -18,6 +18,8 @@ export interface RoomQueueDrainDeps {
   start(groupId: string, text: string, replyTo: Message | undefined, sendId: string | undefined, mode: "chat" | "goal", queueId: string, options: {
     threadId: string; sender?: ResolvedSender; trigger?: UsageTrigger; queuedGroup: ChannelQueueItem[]; mentions: string[]; pointed?: RoomPick; meetingId?: string;
   }): void;
+  /** A line spoken in a meeting that has ended is never answered, also when dropping it at the end failed. */
+  meetingOver?(meetingId: string): boolean;
   /** The thread's running turn, which the next drain waits behind. */
   running(threadId: string): Promise<void> | undefined;
 }
@@ -35,6 +37,10 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
         return;
       }
       const { head, last, text, mentions, pointed } = queuedChannelInput(items);
+      if (head.meetingId && deps.meetingOver?.(head.meetingId)) {
+        queueMicrotask(drain);
+        return;
+      }
       try {
         deps.start(groupId, text, deps.replyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
           threadId, sender: head.sender, trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),

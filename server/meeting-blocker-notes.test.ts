@@ -285,6 +285,42 @@ describe("decisions in ordinary work replies", () => {
     expect(director.current()).toMatchObject({ question: ask, choices: [] });
   });
 
+  it.each([
+    ["free", "Which region should we launch in?", []], ["inline", "Should I deploy or wait?", ["deploy", "wait"]],
+  ])("does not take findings after a %s question for its options", (_kind, ask, labels) => {
+    for (const between of ["\n", "\n\n"]) {
+      const { check, threads, director } = setup();
+      threads.set("Pepper", [user("task"), bot(ask + between + "Completed checks:\n1. Build passed\n2. Tests passed")]);
+      expect(check().complete(results({ id: 1, question: ask, choices: labels }))).toBeUndefined();
+      expect(director.current()).toMatchObject({ question: ask, choices: labels });
+    }
+  });
+
+  it("asks again when a question's own numbered options were left out", () => {
+    const { check, threads, director } = setup();
+    const ask = "What happens to the release?";
+    const rows = ["Keep the current one active", "Restore the last one"].map((text, i) => `${i + 1}. ${`${text} `.repeat(6)}`);
+    threads.set("Pepper", [user("task"), bot([ask, "", ...rows].join("\n"))]);
+    expect(check().complete(results({ id: 1, question: ask, choices: [] }))).toBeDefined();
+    expect(director.current()).toBeUndefined();
+  });
+
+  it("takes options named in the text only from the lines it quotes", () => {
+    const ask = "Who should own the migration?";
+    const { check, threads, director } = setup();
+    threads.set("Pepper", [user("task"), bot("We can deploy or wait during maintenance.\n" + ask)]);
+    const retry = check().complete(results({ id: 1, question: ask, choices: ["deploy", "wait"] }));
+    expect(retry).toBeDefined();
+    expect(director.current()).toBeUndefined();
+    retry!.complete(results({ id: 1, question: ask, choices: [] }));
+    expect(director.current()).toMatchObject({ question: ask, choices: [] });
+
+    const near = setup();
+    near.threads.set("Pepper", [user("task"), bot("The build is ready.\nWe can deploy or wait. Which one?")]);
+    near.check().complete(results({ id: 1, question: "Which one?", choices: ["deploy", "wait"] }));
+    expect(near.director.current()).toMatchObject({ question: "Which one?", choices: ["deploy", "wait"] });
+  });
+
   it.each(["-", "•", "1.", "A)"])("reads each label just once when a model quotes the whole %s list in the question", marker => {
     const { check, threads, director, speech } = setup();
     const ask = "Which format should I use?";
