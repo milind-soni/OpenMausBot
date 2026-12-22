@@ -39,6 +39,10 @@ pnpm control:omb doctor --url http://127.0.0.1:PORT
 Mutating commands refuse silent port discovery. This prevents a verification
 recipe from sending messages to the user's running app by accident.
 
+Run `pnpm demo:team` for a disposable two-bot handoff and approved inventory check. Pass a Playwright Chromium browser to `runTeam` in `examples/embedded-team.mjs` to use a local test page instead of the in-memory handler.
+
+For the headless platform, run `pnpm demo:platform` from the repository root. It launches and closes its own fixture, simulates user approval and verifies a two-step workflow with a local MCP server. Run `pnpm demo:recovery` to include the packaged backup, verification and restore drill.
+
 ## Drive
 
 Use only mapped, tested commands:

@@ -81,7 +81,7 @@ Talk to them like contacts. Watch them work. Approve what matters.
   </picture>
 </a>
 <br>
-<sub>Long-term memory your bots share: connect it in Apps and choose which bots remember with it.</sub>
+<sub>Long-term memory with a separate bank for each bot: turn it on in Settings and connect your Hindsight account.</sub>
 
 <br>
 <br>
@@ -298,7 +298,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
-| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory your bots share, connected in Apps · our memory partner |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory for your bots, each with its own bank or all on one shared bank, switched on in Settings · our memory partner |
 | **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
@@ -365,6 +365,10 @@ openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --expor
 ```
 
 See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
+
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. Run `pnpm demo:team` to create two bots and delegate a question. See the [self-hosted onboarding guide](docs/platform-onboarding.md) and [operator SDK](docs/platform-operators.md).
 
 ## Quick start
 

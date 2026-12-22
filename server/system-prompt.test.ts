@@ -716,6 +716,7 @@ describe("how every bot replies", () => {
 
   it("at Full access still asks first when the person says to, all at once", () => {
     expect(JUST_DO_IT_PROMPT).toContain("do not stop to ask the person to confirm a step or choose between options");
+    expect(JUST_DO_IT_PROMPT).toContain("The exception is a step that cannot be undone, such as booking, buying, paying, sending, signing up, or cancelling: it waits until they pick an option or say go");
     expect(JUST_DO_IT_PROMPT).toContain("If they ask (here or in your instructions) that you check with them first, ask clarifying questions or not assume, do that instead: ask everything in one message and wait for their answers before starting.");
   });
 });
