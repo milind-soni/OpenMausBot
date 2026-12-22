@@ -88,6 +88,12 @@ export class LiveV1 {
     if (viewer.res.headersSent) return;
     viewer.res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no", Connection: "keep-alive" });
     viewer.res.flushHeaders();
+    viewer.heartbeat = setInterval(() => {
+      if (!this.#current(viewer) || (viewer.sent && Date.now() - viewer.sent.at > 2 * HEARTBEAT_MS)) { this.#close(viewer); return; }
+      if (viewer.ready) this.#control(viewer);
+      this.#send(viewer, { type: "heartbeat" });
+    }, HEARTBEAT_MS);
+    viewer.heartbeat.unref?.();
   }
 
   #send(viewer: V1Viewer, message: ObjectValue): void {
@@ -194,6 +200,7 @@ export class LiveV1 {
     const waiting = setTimeout(() => {
       if (viewer.ready || viewer.closed) return;
       this.#startEvents(viewer);
+      this.#send(viewer, { type: "heartbeat" });
       this.#send(viewer, BROWSER_WAITING);
     }, WAITING_AFTER_MS);
     waiting.unref?.();
@@ -214,12 +221,6 @@ export class LiveV1 {
       this.#send(viewer, { type: "ready", viewerId: viewer.id });
       this.#controlAll(viewer.session);
       await core.refresh();
-      viewer.heartbeat = setInterval(() => {
-        if (!this.#current(viewer) || (viewer.sent && Date.now() - viewer.sent.at > 2 * HEARTBEAT_MS)) { this.#close(viewer); return; }
-        this.#control(viewer);
-        this.#send(viewer, { type: "heartbeat" });
-      }, HEARTBEAT_MS);
-      viewer.heartbeat.unref?.();
     } catch (error) {
       clearTimeout(waiting);
       console.warn("browser-live:", error);

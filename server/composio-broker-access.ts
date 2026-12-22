@@ -4,6 +4,7 @@
 import { z } from "zod";
 
 import { managedComposioBrokerOff } from "../electron/managed-composio.mjs";
+import { freshConnectionHeaders } from "./transient-retry.ts";
 
 export { managedComposioBrokerOff };
 
@@ -72,7 +73,7 @@ export async function eraseManagedBrokerInstallation(clearStored?: () => void): 
   for (let call = 0; call < ERASE_MAX_CALLS; call += 1) {
     const response = await fetch(`${access.url}/v1/installation`, {
       method: "DELETE",
-      headers: { authorization: `Bearer ${access.token}` },
+      headers: freshConnectionHeaders({ authorization: `Bearer ${access.token}` }),
       redirect: "error",
       signal: AbortSignal.timeout(ERASE_CALL_TIMEOUT_MS),
     });
