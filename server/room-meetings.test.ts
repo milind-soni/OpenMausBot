@@ -144,14 +144,35 @@ describe("room meetings", () => {
     expect(meetings.get(meeting.id)).toMatchObject({ state: "ended", endReason: "hung_up" });
   });
 
-  it("goes on when a save fails: work is taken once, the end still starts it, and a later sweep writes the file", () => {
+  it("refuses an unsaved task and takes it exactly once after storage recovers", () => {
     const { meetings, dataDir, ended } = setup();
     const { meeting } = started(meetings);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     renameSync(dataDir, dataDir + "-away");
     writeFileSync(dataDir, "not a folder");
     try {
-      expect(meetings.take(meeting.threadId, "lena", { title: "Fix the footer", details: "" })).toMatchObject({ item: { n: 1 } });
+      expect(meetings.take(meeting.threadId, "lena", { title: "Fix the footer", details: "" })).toMatchObject({ status: 503, code: "save_failed" });
+      expect(meeting.items).toEqual([]);
+      expect(ended).not.toHaveBeenCalled();
+    } finally {
+      renameSync(dataDir, dataDir + "-file");
+      renameSync(dataDir + "-away", dataDir);
+      error.mockRestore();
+    }
+    const onDisk = () => JSON.parse(readFileSync(join(dataDir, "room-meetings.json"), "utf8")).meetings[0];
+    expect(onDisk()).toMatchObject({ state: "open", items: [] });
+    expect(meetings.take(meeting.threadId, "lena", { title: "Fix the footer", details: "" })).toMatchObject({ item: { n: 1 } });
+    expect(onDisk().items).toEqual([expect.objectContaining({ n: 1, title: "Fix the footer" })]);
+  });
+
+  it("goes on when a save fails: work is taken once, the end still starts it, and a later sweep writes the file", () => {
+    const { meetings, dataDir, ended } = setup();
+    const { meeting } = started(meetings);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(meetings.take(meeting.threadId, "lena", { title: "Fix the footer", details: "" })).toMatchObject({ item: { n: 1 } });
+    renameSync(dataDir, dataDir + "-away");
+    writeFileSync(dataDir, "not a folder");
+    try {
       meetings.end(meeting.id, "hung_up");
       expect(ended).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ items: [expect.objectContaining({ title: "Fix the footer" })] }), undefined);
       expect(error).toHaveBeenCalled();
@@ -161,7 +182,7 @@ describe("room meetings", () => {
       error.mockRestore();
     }
     const onDisk = () => JSON.parse(readFileSync(join(dataDir, "room-meetings.json"), "utf8")).meetings[0];
-    expect(onDisk()).toMatchObject({ state: "open", items: [] });
+    expect(onDisk()).toMatchObject({ state: "open", items: [{ title: "Fix the footer" }] });
     meetings.sweep();
     expect(onDisk()).toMatchObject({ state: "ended", items: [{ title: "Fix the footer" }] });
   });
