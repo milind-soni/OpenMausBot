@@ -903,14 +903,14 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
      * when there is no sign-in, the Admin says the plan is not active (402) or
      * it does not offer X research (404). Never kept on disk. The relay must
      * be on the Cloud's own origin: the token goes nowhere else. */
-    async xResearchAccess() {
+    async xResearchAccess(meeting = false) {
       const current = grant; if (quiet) throw new Error("Another account is taking over."); if (!current) return null; // never the account before's sign-in
       let result;
-      try { result = await request("services/x", { method: "POST", body: {}, token: current.token }); }
+      try { result = await request(meeting ? "services/meeting" : "services/x", { method: "POST", body: {}, token: current.token }); }
       catch (error) { if (error?.status === 402 || error?.status === 404) return null; throw error; }
       let relay = null;
       try { relay = typeof result?.url === "string" ? new URL(result.url) : null; } catch { relay = null; }
-      if (result?.cloudContractVersion !== 1 || !relay || relay.origin !== origin || typeof result.token !== "string" || !/^omb_xd_[A-Za-z0-9_-]{43}$/.test(result.token)) {
+      if (result?.cloudContractVersion !== 1 || !relay || relay.origin !== origin || typeof result.token !== "string" || !(meeting ? /^omb_md_[A-Za-z0-9_-]{43}$/ : /^omb_xd_[A-Za-z0-9_-]{43}$/).test(result.token)) {
         throw new Error("Invalid Cloud X research response.");
       }
       return { url: result.url, token: result.token };

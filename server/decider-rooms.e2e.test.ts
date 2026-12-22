@@ -88,7 +88,7 @@ beforeAll(async () => {
       const other = keys.find((key) => key !== choice)!;
       send(200, {
         model: "jev-1.13.0",
-        answers: { answer: { type: "choice", choice, confidence: current.p, probabilities: { [choice]: current.p, [other]: Math.round((1 - current.p!) * 100) / 100 } } },
+        answers: { ...(body.questions.several ? { several: { type: "noul", noul: 0.01 } } : {}), answer: { type: "choice", choice, confidence: current.p, probabilities: { [choice]: current.p, [other]: Math.round((1 - current.p!) * 100) / 100 } } },
         usage: { input_tokens: 700 },
       });
     });
@@ -284,6 +284,34 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
     expect(routeRequests().length).toBe(asked);
     expect((await api("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "auto", fallbackBotId: bots.Ravi!.id } })).body.group.defaultResponder)
       .toEqual({ kind: "auto", fallbackBotId: bots.Ravi!.id });
+  });
+
+  it("routes speech with the meeting question and typed lines with the room question", async () => {
+    script = { choice: bots.Theo!.id, p: 0.95 };
+    const asked = routeRequests().length;
+    const client = "decider-window-0001";
+    const started = await api("POST", `/api/groups/${room.id}/meetings`, { sendId: "decider-meeting-0001", title: "Meeting · 18 Dec", client });
+    expect(started.status, started.text).toBe(201);
+    const meeting = started.body.meeting as { id: string; threadId: string };
+    const spoken = await api("POST", `/api/groups/${room.id}/messages`, { text: "Where are we on the launch email?", threadId: meeting.threadId, meetingId: meeting.id, sendId: "decider-meeting-line-0001" });
+    expect(spoken.status, spoken.text).toBe(202);
+    await expect.poll(async () => {
+      const messages = (await api("GET", `/api/threads/${meeting.threadId}/messages?limit=50`)).body.messages as RoomMessage[];
+      return messages.filter((message) => message.kind === "text" && message.role === "bot").map((message) => message.from!.name);
+    }, { timeout: 20_000, interval: 150 }).toEqual(["Theo"]);
+    expect(routeRequests().length).toBe(asked + 1);
+    expect(routeRequests().at(-1)?.body.questions.answer.criteria).not.toHaveProperty("__everyone__");
+    const check = await api("POST", `/api/groups/${room.id}/messages`, { text: "So are there any pending", threadId: meeting.threadId, meetingId: meeting.id, sendId: "decider-pending-0002" });
+    expect(check.status, check.text).toBe(202);
+    await expect.poll(async () => {
+      const messages = (await api("GET", `/api/threads/${meeting.threadId}/messages?limit=50`)).body.messages as RoomMessage[];
+      return messages.filter(message => message.kind === "text" && message.role === "bot").slice(1).map(message => message.from!.name);
+    }, { timeout: 20_000, interval: 150 }).toEqual(["Maya", "Theo", "Ravi"]);
+    expect(routeRequests()).toHaveLength(asked + 1);
+    expect((await api("POST", `/api/groups/${room.id}/meetings/${meeting.id}/end`, { client })).status).toBe(200);
+    const { replies } = await round(room.id, "The signup button overlaps the footer again.");
+    expect(replies.map((reply) => reply.from!.name)).toEqual(["Theo"]);
+    expect(routeRequests().length).toBe(asked + 2);
   });
 
   it("engines never see the key; the decision log holds no text and no key", async () => {

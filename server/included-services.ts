@@ -110,6 +110,22 @@ export function deciderCredential(
   return resolve(own?.trim(), ownBaseUrl?.trim() || JEV_DEFAULT_BASE_URL, (held ?? includedFrom(env)).decider);
 }
 
+let meetingAccess: ServiceCredential | null = null;
+/** Security invariant: a signed-in desktop's meeting token is held in memory only, never written to config. */
+export function desktopMeetingCredential(): ServiceCredential | null {
+  return meetingAccess;
+}
+
+export function applyMeetingAccess(message: unknown): boolean {
+  if (!message || typeof message !== "object" || !("type" in message) || message.type !== "openmausbot:included-meeting") return false;
+  const access = (message as { access?: { url?: string; token?: string } | null }).access;
+  if (access === null) { meetingAccess = null; return true; }
+  const service = relayOnlyService(access?.url, access?.token);
+  if (!service || !/^omb_md_[A-Za-z0-9_-]{43}$/.test(service.token)) throw new Error("Invalid meeting access");
+  meetingAccess = service;
+  return true;
+}
+
 /** X research's relay token on a signed-in desktop: the desktop's main process
  * fetches it with its MausBot Cloud sign-in while the plan is paid
  * (electron/main.mjs) and hands it over on the private parent port. Held in

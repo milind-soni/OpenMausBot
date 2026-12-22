@@ -221,4 +221,13 @@ describe("main.mjs's wiring of included X research access", () => {
     x.serverStarted();
     expect(logged).toEqual(["X research access sync failed: port closed"]);
   });
+
+  it("asks for meeting routing with its own grant and message", async () => {
+    const posted = [];
+    const account = { xResearchAccess: vi.fn(async () => access) };
+    const x = createDesktopIncludedX({ account: () => account, server: () => ({ postMessage: (message) => posted.push(message) }), log: () => {}, meeting: true });
+    await x.onState(paid());
+    expect(account.xResearchAccess).toHaveBeenCalledWith(true);
+    expect(posted).toEqual([{ type: "openmausbot:included-meeting", access }]);
+  });
 });

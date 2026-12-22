@@ -115,18 +115,18 @@ export function createIncludedXSync({ fetchAccess, send, device = paidDevice, no
 
 /**
  * The sync posting this sign-in's access to whichever local server is running, over the private parent port.
- * @param {{ account: () => { xResearchAccess(): Promise<{ url: string; token: string } | null> } | null,
- *   server: () => { postMessage(message: unknown): void } | null, log: (line: string) => void }} options
+ * @param {{ account: () => { xResearchAccess(meeting?: boolean): Promise<{ url: string; token: string } | null> } | null,
+ *   server: () => { postMessage(message: unknown): void } | null, log: (line: string) => void, meeting?: boolean }} options
  */
-export function createDesktopIncludedX({ account, server, log, ...cadence }) {
+export function createDesktopIncludedX({ account, server, log, meeting = false, ...cadence }) {
   return createIncludedXSync({
     ...cadence,
-    fetchAccess: () => account()?.xResearchAccess() ?? Promise.resolve(null),
+    fetchAccess: () => account()?.xResearchAccess(meeting) ?? Promise.resolve(null),
     send: (access, note) => {
       const proc = server();
       if (!proc) return;
-      try { proc.postMessage({ type: "openmausbot:included-x", access, ...(note?.offered === false ? { offered: false } : {}) }); }
-      catch (error) { log(`X research access sync failed: ${error?.message ?? error}`); }
+      try { proc.postMessage({ type: meeting ? "openmausbot:included-meeting" : "openmausbot:included-x", access, ...(note?.offered === false ? { offered: false } : {}) }); }
+      catch (error) { log(`${meeting ? "Meeting routing" : "X research"} access sync failed: ${error?.message ?? error}`); }
     },
   });
 }

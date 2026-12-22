@@ -3,7 +3,7 @@ import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/dec
 // Never throws into a turn: every failure comes back as { ok: false, reason }. The included relay
 // token goes only to the relay's URL, and only with requests the relay accepts.
 import type { AppConfig, ConfigPatch } from "../config.ts";
-import { deciderCredential } from "../included-services.ts";
+import { deciderCredential, desktopMeetingCredential } from "../included-services.ts";
 import {
   customAccount, geminiAccount, helpersOn, includedAccount, jevAccount, openrouterAccount, sharedOpenRouterKey, workersAiAccount, type HelperAccount,
 } from "./accounts.ts";
@@ -58,8 +58,16 @@ export function deciderApi(cfg: AppConfig): OpenRouterApi {
 export function deciderAccount(cfg: AppConfig, seam?: DeciderSeam): HelperAccount | null {
   if (cfg.decider?.provider === "custom") return customAccount(cfg);
   const jev = jevAccount(cfg);
+  if (seam === "meetingRouting") {
+    const desktop = desktopMeetingCredential();
+    return jev ?? (desktop ? { ...desktop, provider: "jev" } : includedAccount());
+  }
   const candidates = [jev, workersAiAccount(cfg), jev?.included ? null : includedAccount(), openrouterAccount(cfg), geminiAccount(cfg)];
   return candidates.find((account): account is HelperAccount => Boolean(account) && !(account!.included && seam && !relaySeam(seam))) ?? null;
+}
+
+export function meetingReady(cfg: AppConfig): boolean {
+  return deciderJobOn(cfg, "roomRouting") && cfg.decider?.provider !== "custom" && helpersOn(cfg, deciderAccount(cfg, "meetingRouting"));
 }
 
 export function deciderConfigured(cfg: AppConfig): boolean {
@@ -284,6 +292,7 @@ export function createDecider(deps: DeciderDeps): Decider {
   function gate(cfg: AppConfig, seam: DeciderSeam): DeciderFailure | null {
     if (cfg.decider?.provider === "off") return "disabled";
     if (seam === "keyCheck") return null;
+    if (seam === "meetingRouting") return meetingReady(cfg) ? null : "disabled";
     if (!deciderConfigured(cfg)) return cfg.decider?.enabled === true ? "no_key" : "disabled";
     if (!deciderEnabled(cfg)) return "disabled";
     if (isJob(seam) && !deciderJobOn(cfg, seam)) return "job_off";

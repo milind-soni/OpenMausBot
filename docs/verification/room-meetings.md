@@ -69,7 +69,8 @@ selection, even with conversational quick replies enabled.
 
 If the director cannot take a line, named bots can answer directly and save
 work with `meeting_work`. For ambiguous speech, the lead's selected model
-can choose speakers. A failed warm-up or two failed lines in a row suspend
+can choose speakers. An explicit Jev room-routing setting can choose speakers
+for an open question. A failed warm-up or two failed lines in a row suspend
 the director for one minute. The next line after that tries the director again.
 
 Saved work waits until the meeting ends, then starts in a new thread in the
@@ -89,7 +90,7 @@ Meetings run on This computer only; a Cloud refuses with `meetings_local_only`.
 ```sh
 pnpm exec vitest run server/room-meetings.test.ts server/meeting-turn.test.ts server/meeting-router.test.ts server/meeting-work.test.ts
 pnpm exec vitest run server/meeting-record.test.ts server/meeting-open-items.test.ts server/meeting-address.test.ts server/routes/room-meeting.test.ts
-pnpm exec vitest run server/room-meeting.e2e.test.ts
+pnpm exec vitest run server/room-meeting.e2e.test.ts server/decider-rooms.e2e.test.ts
 pnpm exec vitest run server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts
 pnpm exec vitest run server/meeting-clarification.test.ts server/meeting-facilitator.test.ts src/components/GroupCallBody.test.ts
 pnpm exec vitest run src/lib/meeting.test.ts src/lib/meeting-seats.test.ts src/components/MeetingSeats.test.ts src/lib/call.test.ts
@@ -382,6 +383,9 @@ folder. A meeting open at the kill is still open after it. A meeting caught
 ending (its saved state set to `closing` while the server is down) is ended
 at the next start: one work thread, one brief, one end line, one card. A
 further restart repeats none of them.
+
+The decision-model fixture checks that a spoken line offers only participants
+and the nobody option. Typed Auto room messages keep their own question.
 
 Run `pnpm exec vitest run src/components/CallView.journeys.test.ts` for the
 four-person picker and permission recovery. On macOS also try a fresh
