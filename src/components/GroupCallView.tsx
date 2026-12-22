@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@/lib/i18n";
 import { onHelper, speechBridge } from "@/lib/speech";
@@ -17,6 +17,20 @@ import { GroupCall } from "./lazy-views";
 const ACCESS_NEEDED = {
   mic: "call.group.allowMic", speech: "call.group.allowSpeech", dictation: "call.group.allowDictation", error: "call.turns.micFailed",
 } as const;
+
+function AccessDialog({ label, onCancel, children }: { label: string; onCancel(): void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => { el.close(); };
+  }, []);
+  return createPortal(
+    <dialog ref={dialog} aria-label={label} onCancel={(event) => { event.preventDefault(); onCancel(); }}
+      className="m-auto w-[min(384px,94vw)] rounded-2xl bg-app p-5 text-sm text-ink shadow-xl backdrop:bg-black/30">
+      {children}
+    </dialog>, document.body);
+}
 
 /** `fill` (Simple composer): a round button in that colour, with its glyph in `ink`. */
 export function GroupCallButton({ group, members, placement, fill, ink }: { group: Group; members: Bot[]; placement?: CallButtonPlacement; fill?: string; ink?: string }) {
@@ -47,6 +61,7 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
     window.addEventListener("focus", resume, { once: true });
     return () => window.removeEventListener("focus", resume);
   });
+  const cancel = () => { request.current++; setBlocked(null); setChecking(false); };
   if (group.dm) return null;
   if (ready && !capabilities.dictation.available) return null;
   return (
@@ -64,16 +79,15 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
       onStart={() => track("group_call_started", { memberCount: members.length })}
       startTurns={() => { if (!checking) void check(); }}
     />
-    {(checking || blocked) && createPortal(
-      <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4">
-        <div role="dialog" aria-modal="true" aria-label={t("call.group.with", { name: groupDisplayName(group) })} className="w-full max-w-sm rounded-2xl bg-app p-5 text-sm text-ink shadow-xl">
-          <p role="status">{t(blocked && !checking ? ACCESS_NEEDED[blocked] : "call.group.checkAccess")}</p>
-          <div className="mt-4 flex justify-end gap-3">
-            <button type="button" onClick={() => { request.current++; setBlocked(null); setChecking(false); }}>{t("common.cancel")}</button>
-            {blocked && <button type="button" className="rounded-lg bg-accent px-3 py-2 text-accent-ink" onClick={() => void check()}>{t("call.group.retry")}</button>}
-          </div>
+    {(checking || blocked) && (
+      <AccessDialog label={t("call.group.with", { name: groupDisplayName(group) })} onCancel={cancel}>
+        <p role="status">{t(blocked && !checking ? ACCESS_NEEDED[blocked] : "call.group.checkAccess")}</p>
+        <div className="mt-4 flex justify-end gap-3">
+          <button type="button" onClick={cancel}>{t("common.cancel")}</button>
+          {blocked && <button type="button" className="rounded-lg bg-accent px-3 py-2 text-accent-ink" onClick={() => void check()}>{t("call.group.retry")}</button>}
         </div>
-      </div>, document.body)}
+      </AccessDialog>
+    )}
     </>
   );
 }

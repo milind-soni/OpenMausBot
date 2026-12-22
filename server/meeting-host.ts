@@ -111,6 +111,8 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     say,
     card,
     recap: (meeting, botId, text) => {
+      const why = unavailable(meeting.groupId, botId);
+      if (why) return serverLine(conversationLanguage(meeting.threadId), why, { bot: botName(botId) });
       try {
         deps.turn({ groupId: meeting.groupId, threadId: meeting.threadId, botId, text, sender: { name: serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.recapSender") } });
         return null;
@@ -192,8 +194,9 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     return { person: deps.userName(meeting.threadId), room: store.group(meeting.groupId)?.name, members, away, canReviewBlockers: true };
   }
 
-  function dropped(meeting: MeetingRecord, botId: string, title: string): boolean {
+  function dropped(meeting: MeetingRecord, botId: string, title: string): boolean | "asked" {
     const mine = meeting.items.filter((item) => item.botId === botId && item.state === "saved");
+    if (!mine.length) return false;
     const words = (text: string) => new Set(text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
     const wanted = words(title);
     const overlap = (other: string) => {
@@ -202,12 +205,34 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     };
     const exact = mine.find((item) => item.title.toLocaleLowerCase() === title.toLocaleLowerCase());
     const closest = [...mine].sort((a, b) => overlap(b.title) - overlap(a.title))[0];
-    const item = exact ?? (mine.length === 1 ? mine[0] : closest && overlap(closest.title) >= 0.5 ? closest : undefined);
-    if (!item) return false;
+    const item = exact ?? (closest && overlap(closest.title) >= 0.5 ? closest : undefined);
+    if (!item) {
+      say(meeting.threadId, botId, serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.askDrop", { list: mine.map((one) => one.title).join(", ") }));
+      return "asked";
+    }
     const done = meetings.drop(meeting.threadId, botId, item.title);
     if ("status" in done) return false;
     activity(meeting.threadId, serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.dropped", { bot: botName(botId), title: item.title }));
     return true;
+  }
+
+  function consult(meeting: MeetingRecord, botId: string, question: string): void {
+    try {
+      deps.turn({ groupId: meeting.groupId, threadId: meeting.threadId, botId, text: question, sender: { name: serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.recapSender") } });
+    } catch (error) {
+      console.warn("room meetings: a teammate could not answer a question", error);
+    }
+  }
+
+  /** The director failed on a line it had held for more: it goes to whoever is named in it, as any other failed line. */
+  function unanswered(meeting: MeetingRecord, text: string): void {
+    const room = store.group(meeting.groupId);
+    if (!room || meeting.state !== "open" || blockers.hear(meeting, text)) return;
+    const round = planByName(meeting.threadId, text, membersOf(meeting), onCall(meeting), room.defaultResponder, room.name);
+    if (round.route || round.responders.length) round.after?.();
+    for (const bot of round.responders) {
+      if (!round.idleIds?.includes(bot.id)) consult(meeting, bot.id, round.parts?.get(bot.id)?.join("\n") ?? text);
+    }
   }
 
   function brainFor(meeting: MeetingRecord): MeetingBrain | null {
@@ -246,13 +271,8 @@ export function createMeetingHost(deps: MeetingHostDeps) {
         return true;
       },
       drop: (botId, title) => dropped(current(), botId, title),
-      consult: (botId, question) => {
-        try {
-          deps.turn({ groupId: meeting.groupId, threadId: meeting.threadId, botId, text: question, sender: { name: serverLine(conversationLanguage(meeting.threadId), "server.roomMeetings.recapSender") } });
-        } catch (error) {
-          console.warn("room meetings: a teammate could not answer a question", error);
-        }
-      },
+      consult: (botId, question) => consult(meeting, botId, question),
+      unanswered: (text) => unanswered(current(), text),
       limits: { title: MEETING_LIMITS.title, brief: MEETING_LIMITS.details },
       log: (line) => console.warn(line),
     });

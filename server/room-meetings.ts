@@ -124,16 +124,16 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   const byId = (id: string) => meetings.find((meeting) => meeting.id === id);
   const openIn = (groupId: string) => meetings.find((meeting) => meeting.groupId === groupId && live(meeting));
 
-  function start(input: { groupId: string; title: string; startKey: string; starter: MeetingStarter }): { meeting: MeetingRecord; created: boolean } | MeetingRefusal {
+  function start(input: { groupId: string; title: string; startKey: string; starter: MeetingStarter; auth?: RequestAuth }): { meeting: MeetingRecord; created: boolean } | MeetingRefusal {
     const again = meetings.find((meeting) => meeting.startKey === input.startKey && meeting.groupId === input.groupId);
     if (again) return live(again) ? { meeting: again, created: false } : refusal(409, "meeting_over", "That meeting has already ended.");
     const busy = openIn(input.groupId);
     if (busy && (busy.starter.actor !== input.starter.actor || busy.starter.client !== input.starter.client)) {
       return refusal(409, "meeting_elsewhere", "This room already has a meeting going in another window.");
     }
-    if (busy) end(busy.id, "hung_up");
     const title = oneLine(input.title, MEETING_LIMITS.threadTitle);
     if (!title) return refusal(400, "bad_title", "A meeting needs a title.");
+    if (busy) end(busy.id, "hung_up", input.auth);
     const made = deps.thread(input.groupId, title, input.startKey);
     if (!made) return refusal(500, "no_thread", "Couldn't make the meeting's thread.");
     const at = now();

@@ -7398,7 +7398,7 @@ async function beginTurn(
     onGoalRoot?: (id: string) => void;
     coordination?: { id: string; resumed: boolean; settle: (outcome: HostTurnResult) => void };
     /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it (usage-caps.ts). */ continuesRun?: boolean;
-    /** A person's own send: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean;
+    /** A person's own send, or work they gave out in a meeting: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean;
   },
 ) {
   workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns(); restartHold.assertTurns();
@@ -11947,11 +11947,11 @@ const meetingHost = createMeetingHost({ dataDir: DATA_DIR, store, openItems: mee
   startRefusal: () => { if (CLOUD_HOME || HOSTED_WORKSPACE) return { status: 409, code: "meetings_local_only", error: "Meetings run on This computer for now." }; const restarting = restartHold.refusal(); if (restarting) return { status: 409, code: "restarting", error: restarting }; try { assertWithinBudget(cfg, DATA_DIR); return null; } catch (error) { return { status: 409, code: "spend_cap", error: (error as Error).message }; } },
   actor: (auth) => auth.kind === "session" ? actorKey(auth) : "owner", threadStarted: (threadId, auth) => { if (auth?.kind === "session") threadStarters.set(threadId, actorKey(auth)); },
   groupWire: (groupId, auth) => { const room = store.group(groupId); return room ? personRooms.groupForAuth(auth, groupWithThread(room)) : null; }, broadcastRoom: (groupId) => { const room = store.group(groupId); if (room) broadcast({ kind: "group", group: publicGroupState(room) }); },
-  stopThread: (groupId, threadId, meetingId) => { cancelMeetingLines(threadId, meetingId); cancelGroupTurnOperations(groupId, threadId); revokeInternalCapabilitiesForThread(threadId); const speaker = groupSpeakers.get(threadId), bot = speaker && store.bot(speaker.botId); void (bot ? runningTurnInstance(bot, threadId) : undefined)?.adapter.interruptTurn(threadId).catch(() => {}); closeOpenApprovals(threadId); },
+  stopThread: (groupId, threadId, meetingId) => { try { cancelMeetingLines(threadId, meetingId); } finally { cancelGroupTurnOperations(groupId, threadId); revokeInternalCapabilitiesForThread(threadId); const speaker = groupSpeakers.get(threadId), bot = speaker && store.bot(speaker.botId); void (bot ? runningTurnInstance(bot, threadId) : undefined)?.adapter.interruptTurn(threadId).catch(() => {}); closeOpenApprovals(threadId); } },
   held: (groupId, botId) => roomHeld(store.group(groupId), botId) || botHolds.held(botId), capRefusal: (botId, language) => { try { assertWithinBudget(cfg, DATA_DIR); } catch (error) { return (error as Error).message; } return usageCapGate.refusal(botId, false, language); },
   turn: ({ groupId, threadId, botId, text, sendId, sender }) => { startGroupTurn(groupId, text, undefined, sendId, "chat", undefined, { threadId, responderIds: [botId], sender }); },
   answerQuestion: respondToCard,
-  work: ({ botId, threadId, text, sendId, sender }) => startTurn(botId, text, { threadId, sendId, sender, meetingWork: true }),
+  work: ({ botId, threadId, text, sendId, sender }) => startTurn(botId, text, { threadId, sendId, sender, meetingWork: true, allowRoomTurnElsewhere: true }),
 }); ROUTES.push(meetingHost.routes);
 ROUTES.push(createChannelRoutes({
   store, threadRead: teamMessages.seen, runOwners, runActor, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,

@@ -62,7 +62,7 @@ export function createRoomMeetingRoutes(deps: RoomMeetingRouteDeps): RouteHandle
       const again = deps.meetings.openInRoom(group.id);
       const refused = again?.startKey === `${actor}:${sendId}` ? null : deps.refusal(group);
       if (refused) return refuse(json, res, refused);
-      const started = deps.meetings.start({ groupId: group.id, title: parsed.data.title, startKey: `${actor}:${sendId}`, starter: { actor, client: parsed.data.client, sender: deps.sender(auth) } });
+      const started = deps.meetings.start({ groupId: group.id, title: parsed.data.title, startKey: `${actor}:${sendId}`, starter: { actor, client: parsed.data.client, sender: deps.sender(auth) }, auth });
       if ("status" in started) return refuse(json, res, started);
       if (started.created) deps.opened(auth, started.meeting.threadId);
       const room = deps.groupWire(group.id, auth);

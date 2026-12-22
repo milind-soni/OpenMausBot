@@ -44,15 +44,26 @@ function itemState(item: MeetingItem): ServerLineKey {
   return item.blocker.withdrawn ? "server.roomMeetings.choiceWithdrawn" : "server.roomMeetings.choiceSent";
 }
 
-/** The work card: one row per piece of work with its bot, its state and, once its thread exists, a link to it. */
+/** The work card: one row per piece of work with its bot, its state and, once its thread exists, a link to it. Long
+ * answers are shortened until the whole card is one the thread takes. */
 export function meetingWorkCard(meeting: MeetingRecord, botName: (botId: string) => string): { root: WidgetRoot; fallback: string } {
+  let card = workCard(meeting, botName, WIDGET_LIMITS.text);
+  for (const maxChars of [400, 200, 80]) {
+    if (JSON.stringify(card.root).length <= WIDGET_LIMITS.bytes) break;
+    card = workCard(meeting, botName, maxChars);
+  }
+  return card;
+}
+
+function workCard(meeting: MeetingRecord, botName: (botId: string) => string, maxChars: number): { root: WidgetRoot; fallback: string } {
   const language = conversationLanguage(meeting.threadId);
   const items = kept(meeting);
   const rows: Node[] = items.slice(0, CARD_ROWS).map((item) => {
     const bot = botName(item.botId);
     const stateKey = itemState(item);
-    const state = serverLine(language, stateKey, { reason: item.reason ?? "" });
-    const title = itemTitle(item);
+    const reason = clip(item.reason ?? "", Math.min(160, maxChars));
+    const state = serverLine(language, stateKey, { reason });
+    const title = clip(itemTitle(item), maxChars);
     const line = serverLine(language, "server.roomMeetings.card.row", { bot, title });
     const open = item.threadId && (item.state === "sent" || item.state === "thread_made" || item.state === "interrupted" || item.blocker)
       ? [{ type: "Button", label: serverLine(language, "server.roomMeetings.card.open"), style: "secondary", onClickAction: { type: "open_thread", payload: { botId: item.botId, threadId: item.threadId } }, i18n: { label: words("server.roomMeetings.card.open") } }]
@@ -61,7 +72,7 @@ export function meetingWorkCard(meeting: MeetingRecord, botName: (botId: string)
       type: "Row", gap: 3, align: "center", children: [
         { type: "Col", flex: 1, children: [
           { type: "Text", value: clip(line, WIDGET_LIMITS.text), weight: "medium", i18n: { value: words("server.roomMeetings.card.row", { bot, title }) } },
-          { type: "Caption", value: clip(state, 160), i18n: { value: words(stateKey, { reason: item.reason ?? "" }) } },
+          { type: "Caption", value: clip(state, 160), i18n: { value: words(stateKey, { reason }) } },
         ] },
         ...open,
       ],

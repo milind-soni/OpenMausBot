@@ -88,7 +88,8 @@ export function dispatchMeetingWork(deps: MeetingWorkDeps, meeting: MeetingRecor
         continue;
       }
       if (requestId) {
-        if (!auth || !deps.answerQuestion) { update({ state: "refused", reason }); continue; }
+        // A call that ended by itself has nobody's say-so to answer with; the card sends the person to the question.
+        if (!auth || !deps.answerQuestion) { update({ state: "refused", reason: serverLine(language, "server.roomMeetings.choiceNotSent") }); continue; }
         const questions = lines.find(line => line.id === messageId)?.card?.questionRequest?.questions;
         const message = questions ? formatQuestionAnswers(questions, [[item.details]]) : item.details;
         // A live provider answer has no send id. Never retry one that may already have resumed the original turn.

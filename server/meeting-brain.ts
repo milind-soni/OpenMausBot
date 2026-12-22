@@ -47,9 +47,12 @@ export interface MeetingBrainDeps {
   /** Posts what a teammate says; returns the line's id. */
   say(botId: string, text: string): string;
   take(botId: string, title: string, brief: string): boolean;
-  drop(botId: string, title: string): boolean;
+  /** `asked`: none of the bot's work has that title, and the person was asked which one they mean. */
+  drop(botId: string, title: string): boolean | "asked";
   /** A teammate answers a question themselves, outside a spoken line's own turn. */
   consult(botId: string, question: string): void;
+  /** A held line the director could not answer once the person stayed silent, with no spoken line's turn to hand it to. */
+  unanswered?(text: string): void;
   limits: { title: number; brief: number };
   log?(line: string): void;
   now?(): number;
@@ -328,9 +331,14 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
       case "task":
       case "consult":
         return teamAction(action, run, seen);
-      case "drop":
-        if (deps.drop(action.botId, action.title)) { run.quiet = false; seen.acted += 1; }
+      case "drop": {
+        const dropped = deps.drop(action.botId, action.title);
+        if (!dropped) return;
+        run.quiet = false;
+        seen.acted += 1;
+        if (dropped === "asked") seen.handled = true;
         return;
+      }
       case "wait":
         seen.waits = true;
         return;
@@ -503,9 +511,20 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
   async function settle(text: string): Promise<void> {
     const run: Run = { controller: new AbortController(), text, quiet: true, superseded: false };
     running = run;
-    const outcome = await enqueue(() => direct(run, [], "complete"));
+    const outcome = away() ? { kind: "failed", reason: "no_model", text } satisfies BrainOutcome
+      : counted(await enqueue(() => direct(run, [], "complete")));
     if (running === run) running = null;
+    if (closed) return;
     if (outcome.kind === "done") for (const one of outcome.consults) deps.consult(one.botId, one.question);
+    else if (outcome.kind === "failed") deps.unanswered?.(outcome.text);
+  }
+
+  /** After a few lines in a row that it could not take, the meeting goes on without the director for a while. */
+  function counted(outcome: BrainOutcome): BrainOutcome {
+    if (outcome.kind === "failed") failures += 1;
+    else if (outcome.kind === "done") failures = 0;
+    if (failures >= FAILED_LINES && !offUntil) leave("it could not take the last lines");
+    return outcome;
   }
 
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -557,18 +576,15 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
         return { kind: "done", consults: [] };
       }
       const target = reviewToken();
-      await warm;
-      if (closed || signal.aborted) return { kind: "cancelled" };
-      if (target !== reviewToken()) return { kind: "done", consults: [] };
-      if (!check && away()) return { kind: "failed", reason: "no_model", text: parts.join(" ") };
+      // Running from here on, so words that follow while the director still starts are joined to this line.
       const run: Run = { controller: new AbortController(), text: parts.join(" "), quiet: true, superseded: false };
       running = run;
       try {
-        const outcome = await enqueue(() => run.superseded ? Promise.resolve<BrainOutcome>({ kind: "done", consults: [] }) : direct(run, [lineId], parts.length > 1 ? "continued" : "line", signal, target, check || undefined));
-        if (outcome.kind === "failed") failures += 1;
-        else if (outcome.kind === "done") failures = 0;
-        if (failures >= FAILED_LINES && !offUntil) leave("it could not take the last lines");
-        return outcome;
+        await warm;
+        if (closed || signal.aborted) return { kind: "cancelled" };
+        if (run.superseded || target !== reviewToken()) return { kind: "done", consults: [] };
+        if (!check && away()) return { kind: "failed", reason: "no_model", text: run.text };
+        return counted(await enqueue(() => run.superseded ? Promise.resolve<BrainOutcome>({ kind: "done", consults: [] }) : direct(run, [lineId], parts.length > 1 ? "continued" : "line", signal, target, check || undefined)));
       } finally {
         if (running === run) running = null;
       }

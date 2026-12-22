@@ -57,6 +57,12 @@ describe("meeting routing answer", () => {
     expect(await routeMeetingLine(input, async () => { throw Object.assign(new Error("cap"), { code: "spend_cap" }); }, options)).toEqual({ kind: "fallback", reason: "cap" });
   });
 
+  it("takes a model's own words for an answer, never for its own signal", async () => {
+    for (const word of ["stopped", "deadline"]) {
+      expect(await routeMeetingLine(input, async () => word, { deadlineMs: 1_000, signal: signal() })).toEqual({ kind: "fallback", reason: "unreadable" });
+    }
+  });
+
   it("stops waiting at the deadline and aborts the call", async () => {
     let aborted = false;
     const ask = (_prompt: string, callSignal: AbortSignal) => new Promise<string>(() => { callSignal.addEventListener("abort", () => { aborted = true; }); });

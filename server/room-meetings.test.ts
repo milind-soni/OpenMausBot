@@ -11,7 +11,7 @@ function setup(dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"))) {
   let clock = 1_000_000;
   let threads = 0;
   const calls: string[] = [];
-  const ended = vi.fn((meeting: MeetingRecord) => { calls.push(`ended:${meeting.state}`); });
+  const ended = vi.fn((meeting: MeetingRecord, _auth?: unknown) => { calls.push(`ended:${meeting.state}`); });
   const meetings = createRoomMeetings({
     dataDir,
     now: () => clock,
@@ -86,6 +86,18 @@ describe("room meetings", () => {
     expect(second.meeting.id).not.toBe(first.meeting.id);
     expect(meetings.get(first.meeting.id)?.state).toBe("ended");
     expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a replaced meeting for the person replacing it, and only once the new one can start", () => {
+    const { meetings, ended } = setup();
+    const { meeting } = started(meetings);
+    const auth = { kind: "loopback", scopes: [] } as const;
+    const next = { groupId: "room-1", startKey: "start-key-2", starter, auth };
+    expect(meetings.start({ ...next, title: "  " })).toMatchObject({ status: 400 });
+    expect(meetings.get(meeting.id)?.state).toBe("open");
+    expect(ended).not.toHaveBeenCalled();
+    expect("status" in meetings.start({ ...next, title: "Meeting" })).toBe(false);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: meeting.id }), auth);
   });
 
   it("takes spoken lines from the person who started it, from any of their windows, in its thread only", () => {

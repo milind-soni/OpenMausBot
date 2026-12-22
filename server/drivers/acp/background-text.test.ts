@@ -15,7 +15,7 @@ import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
+const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_VARIANTS", "FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
 
 describe("ACP memory one-shot (generateMemoryText)", () => {
   let instance: ProviderInstance | undefined;
@@ -174,6 +174,31 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       const engine = await create(createAcpDriver(support));
       await expect(engine.generateMemoryText!("prompt", { fallback: { model: "m-bot", refused: new Set<string>(), onRefused: () => {} } })).rejects.toThrow("did not switch to m-bot (still m-default)");
       expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    describe("with reasoning levels per model", () => {
+      const levels = { ...support, modelVariants: true };
+      const ranOn = () => JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.selection.json`, "utf8"));
+      beforeEach(() => {
+        process.env.FAKE_ACP_VARIANTS = JSON.stringify({ "m-bot": { id: "effort", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] } });
+      });
+
+      it("runs on the level picked for the bot's model", async () => {
+        const engine = await create(createAcpDriver(levels));
+        await engine.generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "low" });
+      });
+
+      it("declines a meeting when the level is gone or does not take, and leaves other work on the model's own", async () => {
+        const engine = await create(createAcpDriver(levels));
+        await expect(engine.generateMemoryText!("meeting", { model: "m-bot", variant: "max", requireModel: true })).rejects.toThrow(/m-bot \(max\) is unavailable/);
+        process.env.FAKE_ACP_VARIANT_STICKS = "1";
+        await engine.dispose();
+        await expect((await create(createAcpDriver(levels))).generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true })).rejects.toThrow("did not switch to low (still high)");
+        expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+        await instance!.generateMemoryText!("memory", { model: "m-bot", variant: "max" });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "high" });
+      });
     });
 
     it("sends authenticate with its _meta before the one-shot session/new", async () => {

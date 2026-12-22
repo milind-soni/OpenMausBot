@@ -10,6 +10,7 @@ export type MeetingInterpretation = {
 };
 
 const normalized = (s: string) => s.trim().replace(/\s+/g, " ");
+const escaped = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 const tokens = (s: string) => " " + s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_]+/gu, " ").trim() + " ";
 
 export function needsSplitClarification(input: MeetingRouteInput, local: Plan) {
@@ -50,6 +51,22 @@ export function facilitatorPrompt(input: MeetingRouteInput): string {
   ].join("\n");
 }
 
+const holds = (text: string, part: string) => tokens(text).includes(tokens(part));
+
+/** Everyone the line gives work to by name would be told to do nothing. */
+const standsDownWorker = (local: Plan) => !local.open && !local.teamIntro && local.responders.some(m => !local.idleIds?.includes(m.id));
+
+const othersParts = (parts: ReadonlyMap<string, string[]>, id: string, missing: readonly string[]) =>
+  [...[...parts].flatMap(([owner, list]) => owner === id ? [] : list), ...missing];
+
+/** The model may quote only the start of a task: the whole of it is kept then. A task that also holds someone else's
+ * quote was split by the model where the words alone did not show it, and stays split. */
+function wholeTask(quotes: readonly string[], task: string, others: readonly string[]): string[] {
+  if (quotes.some(quote => holds(quote, task)) || others.some(quote => holds(task, quote))) return [...quotes];
+  const at = quotes.findIndex(quote => holds(task, quote));
+  return quotes.flatMap((quote, i) => i === at ? [task] : holds(task, quote) ? [] : [quote]);
+}
+
 export function interpretMeeting(raw: string, input: MeetingRouteInput, local: Plan): MeetingInterpretation | null {
   let parsed: unknown;
   try { parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch { return null; }
@@ -59,7 +76,8 @@ export function interpretMeeting(raw: string, input: MeetingRouteInput, local: P
 
   const line = normalized(input.line);
   const botIds = new Set<string>(), idle = new Set<string>();
-  const parts = new Map<string, string[]>(), missing = new Set<string>();
+  const parts = new Map<string, string[]>();
+  let missing: string[] = [];
   for (const entry of turns) {
     if (!Array.isArray(entry) || entry.length !== 2) return null;
     const [number, quote] = entry;
@@ -73,28 +91,38 @@ export function interpretMeeting(raw: string, input: MeetingRouteInput, local: P
     }
     if (typeof quote !== "string" || !quote.trim()) return null;
     const fragment = normalized(quote);
-    const start = line.toLowerCase().indexOf(fragment.toLowerCase());
-    if (start < 0) return null;
-    const original = line.slice(start, start + fragment.length);
-    if (!member) { missing.add(original); continue; }
+    const original = new RegExp(escaped(fragment), "iu").exec(line)?.[0];
+    if (!original) return null;
+    if (!member) {
+      if (!missing.includes(original)) missing.push(original);
+      continue;
+    }
     if (idle.has(member.id) || local.idleIds?.includes(member.id)) return null;
     botIds.add(member.id);
     const list = parts.get(member.id) ?? [];
     if (!list.includes(original)) list.push(original);
     parts.set(member.id, list);
   }
-  if (!parts.size && !missing.size && needsSplitClarification(input, local)) return null;
+  if (!parts.size && !missing.length && (needsSplitClarification(input, local) || standsDownWorker(local))) return null;
   if (!local.open && !local.teamIntro && local.responders.some(m => !botIds.has(m.id))) return null;
   for (const task of local.missing ?? []) {
-    const covers = (part: string) => tokens(part).includes(tokens(task)) || tokens(task).includes(tokens(part));
-    if ([...missing].some(covers)) continue;
-    const byRole = input.members.some(member => member.title?.trim() && tokens(line).includes(tokens(member.title)) && parts.get(member.id)?.some(covers));
+    const covers = (part: string) => holds(part, task) || holds(task, part);
+    if (missing.some(covers)) {
+      missing = wholeTask(missing, task, [...parts.values()].flat());
+      continue;
+    }
+    const byRole = input.members.find(member => member.title?.trim() && holds(line, member.title) && parts.get(member.id)?.some(covers));
     if (!byRole) return null;
+    parts.set(byRole.id, wholeTask(parts.get(byRole.id)!, task, othersParts(parts, byRole.id, missing)));
   }
   for (const [id, tasks] of local.parts ?? []) {
     if (local.idleIds?.includes(id)) continue;
     if (idle.has(id)) return null;
-    if (tasks.some(task => !parts.get(id)?.some(part => tokens(task).includes(tokens(part)) || tokens(part).includes(tokens(task))))) return null;
+    for (const task of tasks) {
+      const own = parts.get(id);
+      if (!own?.some(part => holds(task, part) || holds(part, task))) return null;
+      parts.set(id, wholeTask(own, task, othersParts(parts, id, missing)));
+    }
   }
-  return { botIds: [...botIds], parts, idleIds: [...idle], missing: [...missing] };
+  return { botIds: [...botIds], parts, idleIds: [...idle], missing };
 }

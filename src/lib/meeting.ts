@@ -21,7 +21,8 @@ const BEAT_MS = 20_000;
 const client = `window-${randomUuid()}`;
 
 let open: OpenMeeting | null = null;
-let starting: string | null = null;
+/** The latest start asked for: an earlier one still on its way to the server is no longer wanted. */
+let starting: { groupId: string } | null = null;
 let beat: ReturnType<typeof setInterval> | null = null;
 
 export function openMeeting(): OpenMeeting | null {
@@ -32,7 +33,7 @@ export function meetingTitle(now: Date, locale = intlLocale()): string {
   return t("call.group.threadTitle", { date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(now) });
 }
 
-const path = (meeting: OpenMeeting, action: "beat" | "end" | "hearing" | "blockers") => `/api/groups/${meeting.groupId}/meetings/${meeting.id}/${action}`;
+const path = (meeting: Pick<OpenMeeting, "id" | "groupId">, action: "beat" | "end" | "hearing" | "blockers") => `/api/groups/${meeting.groupId}/meetings/${meeting.id}/${action}`;
 
 export async function answerMeetingBlocker(meeting: OpenMeeting, token: string, action: MeetingBlockerAction): Promise<Message[]> {
   if (open !== meeting) return [];
@@ -65,14 +66,18 @@ function refusal(error: unknown): string {
 
 /** Starts a meeting in `group`, opens its thread and starts the call there. A second press while it starts does nothing. */
 export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: (action: Action) => void; state: () => Pick<AppState, "config" | "groups"> }): Promise<void> {
-  if (starting === group.id || open?.groupId === group.id) return;
-  starting = group.id;
+  if (starting?.groupId === group.id || open?.groupId === group.id) return;
+  const mine = starting = { groupId: group.id };
   try {
     const made = await api<Started>(`/api/groups/${group.id}/meetings`, {
       method: "POST",
       body: JSON.stringify({ sendId: `meeting-${randomUuid()}`, title: meetingTitle(new Date()), client }),
     });
     if (made.group) store.dispatch({ type: "groupPatched", group: made.group });
+    if (starting !== mine) {
+      void api(path({ id: made.meeting.id, groupId: group.id }, "end"), { method: "POST", body: JSON.stringify({ client }) }).catch(() => {});
+      return;
+    }
     if (open) finish();
     open = { id: made.meeting.id, groupId: group.id, threadId: made.meeting.threadId };
     beat = setInterval(() => {
@@ -85,9 +90,9 @@ export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: 
     openRoomThreadThen(store.dispatch, store.state(), group.id, made.meeting.threadId, (id) => store.dispatch({ type: "select", id }));
     startCall(group.id, made.meeting.threadId);
   } catch (error) {
-    store.dispatch({ type: "error", message: refusal(error) });
+    if (starting === mine) store.dispatch({ type: "error", message: refusal(error) });
   } finally {
-    starting = null;
+    if (starting === mine) starting = null;
   }
 }
 

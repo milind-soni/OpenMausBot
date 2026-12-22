@@ -5749,7 +5749,9 @@
       "call.group.member": "fb4aed5d633f5541cc970ee2a68539ed4c67e78ea20875778e5e606f22658573",
       "call.group.working": "bb62fa944fabb832c602e75d92ca475ca51357d1ed947c0732d81d3de4b2935c",
       "call.group.inTurn": "6a3f0adf66c59ee7b478675d9b7d4df9b7daa43e52f4c284ff044d40bb2b9e74",
-      "call.group.bringingIn": "6fd17662d49ef0e549308f04599ef792dbfa1627a1f94df29ec9cc6594b6b5a0"
+      "call.group.bringingIn": "6fd17662d49ef0e549308f04599ef792dbfa1627a1f94df29ec9cc6594b6b5a0",
+      "server.roomMeetings.choiceNotSent": "17b406ec059fbac2f326f84db5958596a187cdee262db7e78e0b6613f7d20afc",
+      "server.roomMeetings.askDrop": "030ffeec9aa707f56cec8eb8703269d68cb4d25783e85a29ce940956eb39a6a5"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",

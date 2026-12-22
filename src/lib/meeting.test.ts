@@ -105,6 +105,21 @@ describe("a room meeting from this window", () => {
     expect(posts("hearing")).toHaveLength(3);
   });
 
+  it("opens only the meeting asked for last when two starts overlap, and ends the other", async () => {
+    const waiting = new Map<string, (value: unknown) => void>();
+    api.mockImplementation((path: string) => path.endsWith("/meetings") ? new Promise((resolve) => { waiting.set(path, resolve); }) : Promise.resolve({}));
+    const first = startMeeting({ id: "room-1" }, store);
+    const second = startMeeting({ id: "room-2" }, store);
+    waiting.get("/api/groups/room-2/meetings")!({ meeting: { id: "meeting-2", threadId: "thread-2" } });
+    await second;
+    waiting.get("/api/groups/room-1/meetings")!({ meeting: { id: "meeting-1", threadId: "thread-1" } });
+    await first;
+    expect(openMeeting()).toMatchObject({ id: "meeting-2" });
+    expect([currentCall(), callThread()]).toEqual(["room-2", "thread-2"]);
+    expect(openRoomThreadThen).toHaveBeenCalledOnce();
+    expect(posts("end").map(([path]) => path)).toEqual(["/api/groups/room-1/meetings/meeting-1/end"]);
+  });
+
   it("starts once for a double press and says why a start was refused", async () => {
     let answer: (value: unknown) => void = () => {};
     api.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));

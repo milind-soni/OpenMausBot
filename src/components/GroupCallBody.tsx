@@ -10,7 +10,7 @@ import { useCallLevel } from "@/lib/call-level";
 import { answerMeetingBlocker, meetingHearing, meetingOpenItems, openMeeting, spokenReply } from "@/lib/meeting";
 import { roomThreadQueue, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { normalizeState } from "@/lib/mascot";
-import { echoes, heardSoFar } from "@/lib/talk-over";
+import { echoes, followReading } from "@/lib/talk-over";
 import { speaker } from "@/lib/tts";
 import { useSpeech } from "@/lib/tts/useSpeech";
 import { pushToTalkKeys, usePushToTalk } from "@/lib/push-to-talk";
@@ -144,6 +144,8 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     armed: boolean;
   } | null>(null);
   const askedQuestion = useRef<{ requestId: string; member?: Bot } | null>(null);
+  const openQuestionId = useRef(question?.card?.requestId);
+  openQuestionId.current = question?.card?.requestId;
   /** A request whose reading was stopped, or talked over: asked again once the person's next line is sent. */
   const deferred = useRef<string | null>(null);
   const [reask, setReask] = useState(0);
@@ -176,7 +178,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   const falseStops = useRef<number[]>([]);
   const wordsOnly = useRef(false);
   const deviceChanges = useRef<number[]>([]);
-  const reading = useRef<{ id?: string; text: string } | null>(null);
+  const reading = useRef<{ id?: string; line: ReturnType<typeof followReading> } | null>(null);
   const unread = useRef<string[]>([]);
   /** What the person did not hear; goes with their next line. */
   const cut = useRef<MeetingCutOff | null>(null);
@@ -298,7 +300,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       move("speaking");
       setSpeakingMemberId(member?.id ?? null);
       setReadingText(text);
-      reading.current = { id, text };
+      reading.current = { id, line: followReading(text) };
       cut.current = null;
       if (talkOverRef.current && !mutedRef.current && !micFailed.current) {
         finishPartial();
@@ -389,9 +391,10 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   /** Ends the reading for the person's own words; a request that was being read is asked again after them. */
   const takeFloor = useCallback(() => {
     const at = reading.current;
+    at?.line.reached(speaker.state.caption);
     const unheard = [...cut.current?.unheard ?? [], ...unread.current.filter((id) => id !== at?.id)];
     cut.current = !meeting || (!at?.id && !unheard.length) ? null
-      : { ...(at?.id ? { messageId: at.id, heard: heardSoFar(at.text, speaker.state.caption) } : {}), unheard };
+      : { ...(at?.id ? { messageId: at.id, heard: at.line.heard() } : {}), unheard };
     clearSpeech();
     allowBargeIn.current = true;
     const asked = askedApproval.current;
@@ -475,6 +478,8 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       deferCallCleanup(group.id, () => alive.current || !ownsCall());
     };
   }, [group.id, finishPartial, letGo, ownsCall]);
+
+  useEffect(() => speaker.subscribe(({ caption }) => reading.current?.line.reached(caption)), []);
 
   useEffect(() => {
     if (!bridge) return;
@@ -579,6 +584,8 @@ export default function GroupCall({ group, members }: { group: Group; members: B
           message: said,
           onError: (error: string) => {
             if (!alive.current || !ownsCall()) return;
+            // Another question may be open by now: that one is not to be answered with this one's repeat.
+            if ((askedQuestion.current?.requestId ?? openQuestionId.current) !== openQuestion.requestId) return;
             askedQuestion.current = openQuestion;
             const detail = error.trim().slice(0, 240);
             enqueueSpeech(`I couldn't send that answer${detail ? `: ${detail}` : "."} Please say it again.`, openQuestion.member, true);
@@ -606,7 +613,14 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     });
     const offEnd = bridge.onSpeechEnd(({ code, reason, message }) => {
       if (!alive.current || !ownsCall() || mutedRef.current) return;
-      if (session.current && code === 1 && !NO_MICROPHONE.has(reason ?? "")) return sessionLost(reason);
+      if (session.current && code === 1) {
+        if (!NO_MICROPHONE.has(reason ?? "")) return sessionLost(reason);
+        // Said at once, over a bot's voice too: the call would otherwise look as if it still listened.
+        letGo();
+        speaker.resume();
+        stopDictation(message ?? t(callSpeechEndNote(reason)), callSpeechEndFix(reason));
+        return;
+      }
       if (code !== 0) session.current = false;
       if (!micLive.current) return;
       // The end of the session a newer one replaced can still be on its way here.
@@ -633,7 +647,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       if (ownsCall()) void bridge.speechStop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, dispatch, enqueueSpeech, finishPartial, group.id, group.threadId, heardVoice, hush, keepListening, listen, meeting, move, ownsCall, scheduleListen, sessionLost, spokenOver, stopDictation]);
+  }, [bridge, dispatch, enqueueSpeech, finishPartial, group.id, group.threadId, heardVoice, hush, keepListening, letGo, listen, meeting, move, ownsCall, scheduleListen, sessionLost, spokenOver, stopDictation]);
 
   useEffect(() => {
     let resumeAfterRoutine = false;

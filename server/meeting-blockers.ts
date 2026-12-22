@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { MeetingBlockerAction, MeetingBlockersView } from "../shared/wire.ts";
-import { meetingChoice } from "../shared/meeting-choice.ts";
+import { meetingChoices } from "../shared/meeting-choice.ts";
 import { meetingAddress } from "./meeting-address.ts";
 import type { MeetingBrainDeps } from "./meeting-brain.ts";
 import type { BlockerResolution } from "./meeting-director.ts";
@@ -57,10 +57,11 @@ export function blockerView(round: BlockerRound): MeetingBlockersView {
     const last = round.last + 1;
     results.sort((a, b) => Number(a.number === last) - Number(b.number === last));
   }
+  const counted = (entry: Entry) => !entry.carried && Boolean(current || !entry.unavailable);
   return {
-    token: round.token, total: round.entries.filter(e => !e.carried && (current || !e.unavailable)).length,
+    token: round.token, total: round.entries.filter(counted).length,
     current: current && round.active !== null ? {
-      number: round.active + 1, botId: current.botId, question: current.question, choices: current.choices,
+      number: round.active + 1, place: round.entries.slice(0, round.active + 1).filter(counted).length, botId: current.botId, question: current.question, choices: current.choices,
       allowsCustom: !current.source.fixedOptions,
       nextBotId: round.entries[next(round)]?.botId,
     } : null,
@@ -69,7 +70,7 @@ export function blockerView(round: BlockerRound): MeetingBlockersView {
 }
 
 function spoken(question: BlockerQuestion): string {
-  const labels = question.choices.map(meetingChoice).map(({ key, text }) => key + ". " + text);
+  const labels = meetingChoices(question.choices).map(({ key, text }) => key + ". " + text);
   return [question.question, labels.join(". ")].filter(Boolean).join(" ");
 }
 
@@ -217,7 +218,7 @@ export function createMeetingBlockers(deps: BlockerDeps) {
       },
     })
       .filter(q => !previous.some(e => e.source.messageId === q.source.messageId && e.source.threadId === q.source.threadId && e.source.textHash === q.source.textHash))
-      .slice(0, MEETING_LIMITS.perMeeting - previous.length);
+      .slice(0, Math.max(0, MEETING_LIMITS.perMeeting - previous.filter(entry => !entry.carried).length));
     if (inspect && reviewed && pending.length) {
       const token = old?.token;
       const current = () => meeting.state === "open" && meeting.blockers?.token === token;
@@ -336,7 +337,7 @@ export function createMeetingBlockers(deps: BlockerDeps) {
     if (follow === "check") for (const entry of round.entries) entry.answer ??= null;
     const aside = index !== round.active;
     const at = aside ? round.active ?? -1 : next(round);
-    show(meeting, { ...round, active: at < 0 ? null : at }, { botId: current.botId, text: acknowledgement, keepFloor: aside && Boolean(resolution) }, follow);
+    show(meeting, { ...round, active: at < 0 ? null : at }, { botId: current.botId, text: acknowledgement, keepFloor: aside }, follow);
     return null;
   }
 

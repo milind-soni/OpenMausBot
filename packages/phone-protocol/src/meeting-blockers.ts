@@ -5,7 +5,8 @@ export interface MeetingBlockersView {
   /** This acknowledgement is followed by other replies to the same spoken line. */
   continuing?: true;
   total: number;
-  current: { number: number; botId: string; question: string; choices: string[]; nextBotId?: string; allowsCustom?: boolean } | null;
+  /** `number` names the question in an action; `place` is where it comes among the `total` this meeting counts. */
+  current: { number: number; place?: number; botId: string; question: string; choices: string[]; nextBotId?: string; allowsCustom?: boolean } | null;
   results: Array<{ number: number; botId: string; question: string; answer: string | null; withdrawn?: true }>;
 }
 

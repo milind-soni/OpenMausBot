@@ -1,5 +1,5 @@
 import type { MeetingBlockerAction } from "../shared/wire.ts";
-import { meetingChoice } from "../shared/meeting-choice.ts";
+import { meetingChoices } from "../shared/meeting-choice.ts";
 
 const fold = (text: string) => text.toLocaleLowerCase().replace(/['’]/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -58,7 +58,7 @@ function pick(words: string, choices: readonly string[]): { pick: number } | nul
   const selection = words.replace(/^(?:(?:lets |ill |i |we can )?(?:go with|take|choose|pick|select|prefer|want|do|use)|id like|my answer is) /, "").replace(/^the /, "");
   let position = selection.replace(/^(?:option|choice|number|letter) /, "").replace(/ (?:one|option|choice)$/, "");
   if (position !== selection) position = ({ bee: "b", be: "b", see: "c", sea: "c", dee: "d", won: "one", too: "two", to: "two", for: "four" } as Record<string, string>)[position] ?? position;
-  const options = choices.map(meetingChoice);
+  const options = meetingChoices(choices);
   if (position === "i" && position === selection) return null;
   // "Two" can be a displayed key. "The second one" always refers to the order we read them in.
   const cardinal = ordinals.findIndex(keys => keys[1] === position);

@@ -254,10 +254,10 @@ struct SpeechPause {
   }
 
   mutating func heard(_ level: Double, at now: Int) {
+    guard meeting != nil else { return }
     background += (level - background) * (level < background ? 0.2 : 0.01)
     consecutive = level > max(0.003 * scale, background * 2.5) ? consecutive + 1 : 0
     if consecutive >= 2 { lastVoice = now }
-    guard meeting != nil else { return }
     if let lastBuffer, now - lastBuffer > 250 {
       clearSpeech = false
       consecutive = 0
@@ -282,6 +282,8 @@ struct SpeechPause {
       let trailing = lastText.last.map { ",，、:：;；…—-".contains($0) } == true || lastText.hasSuffix("...")
       let complete = meeting == .conversation && utteranceEnded && !pausedMidTurn && !trailing
       if quiet >= (complete ? 1200 : gapMs) && stable >= (complete ? 350 : 600) { return true }
+      // Where the room falls silent the pause is measured; the clocks below are for a room that never does.
+      if quiet > 250 { return false }
       if pausedMidTurn, let voice = lastVoice, voice > lastChange && now - voice < gapMs { return false }
     }
     guard stable >= gapMs else { return false }

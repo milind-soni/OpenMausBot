@@ -73,7 +73,8 @@ export function workNote(botId: string, threadId: string, messages: readonly Mes
       (reply.from && reply.from.botId !== botId) || (reply.requestMessageId && reply.requestMessageId !== request.id)) return;
   if (redact(reply.text) !== reply.text) return;
   const textHash = createHash("sha256").update(JSON.stringify([botId, threadId, reply.id, reply.text])).digest("hex");
-  const markdown = reply.text.replace(/\[([^\]\n]*)\]\([^\n)]*\)/g, "$1").trim();
+  // Bounded, so a long reply full of brackets cannot hold up the server.
+  const markdown = reply.text.replace(/\[([^[\]\n]{0,400})\]\([^\n)]{0,2000}\)/g, "$1").trim();
   const clipped = markdown.length > NOTE_CHARS;
   const tail = clipped ? markdown.slice(1_000 - NOTE_CHARS) : markdown;
   const text = plain(clipped ? markdown.slice(0, 1_000) + "\n[…]\n" + tail : markdown);
@@ -96,7 +97,8 @@ function quotedQuestion(note: WorkNote, row: Record<string, unknown>): BlockerQu
   if (questionAt < 0) return;
   const labels = choices.map(flat);
   if (new Set(labels).size !== labels.length) return;
-  const lists = note.lists.filter(list => list.question.endsWith(quote) || quote.startsWith(list.question + " "));
+  // A quote with choices belongs to the list its question introduces, however little of that question it repeats.
+  const lists = note.lists.filter(list => list.question.endsWith(quote) || quote.startsWith(list.question + " ") || (labels.length > 0 && list.question.includes(quote)));
   if (lists.length) {
     const matches = lists.filter(list => list.choices.length === labels.length && labels.every((value, i) =>
       label(value) === list.choices[i] || label(value) === label(list.rows[i]!)));

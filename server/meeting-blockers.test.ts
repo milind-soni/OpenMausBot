@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createMeetingBrain } from "./meeting-brain.ts";
 import type { MeetingBlockersView } from "../shared/wire.ts";
 import { createMeetingBlockers } from "./meeting-blockers.ts";
-import type { BlockerRound, MeetingRecord } from "./room-meetings.ts";
+import { MEETING_LIMITS, type BlockerRound, type MeetingRecord } from "./room-meetings.ts";
 import type { Message } from "./store.ts";
 
 function fixture(earlier: BlockerRound["entries"] = []) {
@@ -17,12 +17,14 @@ function fixture(earlier: BlockerRound["entries"] = []) {
   }]));
   const said: Array<{ by: string; text: string; view?: MeetingBlockersView }> = [];
   const work = new Map<string, string>();
+  /** More of Pepper's questions, from earlier meetings. */
+  const olderCards = new Map<string, Message>();
   const blockers = createMeetingBlockers({
     seats: () => seats,
     sources: () => ({
       cards: () => [...cards.keys()].map(id => ({ threadId: id, messageId: id, botId: id, copyOf: null })),
       work: () => [...work.keys()].map(id => ({ botId: id, threadId: id })), owner: id => id, reads: () => true, redact: text => text,
-      messages: id => cards.has(id) ? [cards.get(id)!] : work.has(id) ? [
+      messages: id => cards.has(id) ? [cards.get(id)!, ...(id === "Pepper" ? olderCards.values() : [])] : work.has(id) ? [
         { id: "job-" + id, at: 1, role: "user", kind: "text", text: "Brief" },
         { id: "reply-" + id, at: 2, role: "bot", kind: "text", text: work.get(id), turnTerminal: true, turnSucceeded: true },
       ] : [],
@@ -34,7 +36,7 @@ function fixture(earlier: BlockerRound["entries"] = []) {
   });
   const hear = (line: string) => blockers.hear(meeting, line);
   const view = () => said.findLast(line => line.view)!.view!;
-  return { hear, view, cards, meeting, said, blockers, seats, work };
+  return { hear, view, cards, olderCards, meeting, said, blockers, seats, work };
 }
 
 const spoken = "Okay just leave this open right now I will come back to this later but rocket and tango do you guys have any blocker";
@@ -681,6 +683,14 @@ describe("a question the person left open", () => {
     await other.speak("Rocket any blockers", script({ blockers: "Rocket" }));
     expect(other.view()).toMatchObject({ total: 1, current: { number: 1, botId: "Rocket" }, results: [] });
     expect(other.meeting.blockers?.entries.find(entry => entry.botId === "Pepper")).toMatchObject({ carried: true, answer: null });
+  });
+
+  it("does not count towards how many new questions a meeting takes, nor in a question's place", () => {
+    const old = Array.from({ length: MEETING_LIMITS.perMeeting }, (_, at) => ({ ...before()[0]!, question: `Old ${at}?`, source: { ...before()[0]!.source, messageId: `old-${at}` } }));
+    const f = fixture(old);
+    for (const { source } of old) f.olderCards.set(source.messageId, { ...f.cards.get("Pepper")!, id: source.messageId });
+    expect(f.hear("Rocket, any blockers?")).toBe(true);
+    expect(f.view()).toMatchObject({ total: 1, current: { botId: "Rocket", place: 1 } });
   });
 
   it("is forgotten once it was dealt with in its own chat", async () => {

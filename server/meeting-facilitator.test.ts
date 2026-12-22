@@ -46,6 +46,24 @@ describe("silent meeting facilitator", () => {
     expect(local(line).idleIds).toEqual(["d"]);
     expect(interpret(line, [[2, "draft the brief"], [3, "build the site"], [4, "research tools"], [1, "do nothing"]])).toBeNull();
   });
+  it("keeps the whole of a task the model quoted only the start of, unless it gave the rest to someone else", () => {
+    const line = "Maya draft the brief for the launch and Theo build the site with a dark theme";
+    expect(local(line).parts?.get("t")).toEqual(["build the site with a dark theme"]);
+    const picked = interpret(line, [[2, "draft the brief"], [3, "build the site"]]);
+    expect(picked?.parts.get("t")).toEqual(["build the site with a dark theme"]);
+    expect(picked?.parts.get("m")?.[0]).toContain("draft the brief for the launch");
+    const split = interpret(line, [[2, "draft the brief for the launch"], [3, "build the site"], [4, "a dark theme"]]);
+    expect(split?.parts.get("t")).toEqual(["build the site"]);
+    expect(split?.parts.get("r")).toEqual(["a dark theme"]);
+  });
+  it("does not stand down someone the line gives work to", () => {
+    const line = "Maya draft the brief";
+    expect(interpret(line, [[2, null]])).toBeNull();
+  });
+  it("quotes the line as it was said after letters that change length in lower case", () => {
+    const line = "İİİİ then Maya could own the BANNER and sales could book demos";
+    expect(interpret(line, [[2, "own the banner"], [4, "book demos"]])?.parts.get("m")).toEqual(["own the BANNER"]);
+  });
   it("never invents work, accepts an invalid index, or combines an idle and active turn", () => {
     for (const turns of [[[5, "visuals"]], [[1, "send payment"]], [[2, "visuals"], [2, null]], [[0, null]], [["2", "visuals"]], []]) {
       expect(interpret(input.line, turns)).toBeNull();

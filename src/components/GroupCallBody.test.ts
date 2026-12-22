@@ -438,6 +438,27 @@ it("lets the user retry by voice or button after a failed click without losing t
   expect(answerBlocker).toHaveBeenLastCalledWith(expect.anything(), "round-1", { pick: 2 });
 });
 
+it("takes a failed answer again only while its question is still the one open", async () => {
+  const ask = (id: string) => ({ id, at: 3, kind: "options", role: "bot", from: { botId: "Maya" }, card: { requestId: id, title: "Q", subtitle: `Which ${id}?`, options: [] } } as unknown as Message);
+  const answered = (message: Message) => ({ ...message, card: { ...message.card!, answered: "yes" } } as Message);
+  show([]);
+  show([ask("q1")]);
+  await vi.waitFor(() => expect(listening()).not.toBeNull());
+  say("the first");
+  const failed = () => flushSync(() => dispatch.mock.calls[0]![0].onError("offline"));
+  failed();
+  await vi.waitFor(() => expect(speak).toHaveBeenLastCalledWith(expect.stringContaining("I couldn't send that answer"), expect.anything()));
+
+  show([answered(ask("q1")), ask("q2")]);
+  await vi.waitFor(() => expect(speak).toHaveBeenLastCalledWith(expect.stringContaining("Which q2?"), expect.anything()));
+  speak.mockClear();
+  failed();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  expect(speak).not.toHaveBeenCalled();
+  say("the second");
+  expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: "q2", message: "the second" }));
+});
+
 it("invites a different plan only where the original question accepts one", () => {
   show([blocker]);
   expect(screen.textContent).not.toContain("say what to do instead");
@@ -709,6 +730,17 @@ describe("talking over a bot on a Mac that takes its voice out of the microphone
     press("Interrupt");
     ends("speech-not-authorized");
     expect(control("Try microphone again")).toBeTruthy();
+  });
+
+  it("says at once that the microphone was taken away while a bot speaks, and lets the bot finish", async () => {
+    await reading();
+    hears({ voice: true });
+    ends("speech-not-authorized");
+    expect(control("Try microphone again")).toBeTruthy();
+    expect(resume).toHaveBeenCalledOnce();
+    speechStart.mockClear();
+    await settle();
+    expect(speechStart).not.toHaveBeenCalled();
   });
 
   it("opens another session when the one it had is gone", async () => {

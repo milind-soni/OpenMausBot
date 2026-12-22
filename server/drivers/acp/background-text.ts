@@ -2,7 +2,7 @@
 // folder. It fails closed: any agent request, or any tool call it reports, ends the call.
 import type { ModelCatalog, TextGenerationOptions, TextGenerationUsage } from "../../contracts.ts";
 import type { BoxSpawnOptions, killCliTree, spawnCli } from "../../procs.ts";
-import { acpModelOption } from "./config-options.ts";
+import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
 
 export const BACKGROUND_TEXT_TIMEOUT_MS = 120_000;
@@ -86,6 +86,8 @@ export interface AcpOneShotInput {
   defaultModel: string;
   /** Picked through this session config option when the session offers it; otherwise the session's own model runs. */
   model?: { configId: string; id: string } | undefined;
+  /** The model's reasoning level or mode, picked the same way, among those the session offers for that model. */
+  variant?: string;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
   configuredModel?: string;
   pickAuthMethod: (methods: Array<{ id?: string }>) => string | null;
@@ -115,6 +117,8 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
     let sessionId: string | null = null;
     let model: string | undefined;
     let usage: TextGenerationUsage | undefined;
+    /** The latest message that listed the session's options: a model's reasoning levels show once it is picked. */
+    let settings: unknown;
     let nextId = 1;
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
 
@@ -179,6 +183,10 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         finish(new Error(`${name} background call tried to use a tool`));
         return;
       }
+      if (kind === "config_option_update") {
+        if (Array.isArray(update.configOptions)) settings = update;
+        return;
+      }
       if (kind === "agent_message_chunk") {
         const text = update?.content?.text;
         if (typeof text !== "string") return;
@@ -237,6 +245,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       const session = await request("session/new", { cwd: input.cwd, mcpServers: [] }).catch((error: unknown) => { throw input.signInRefused?.(error) ? new Error(input.loginNote) : error; });
       if (typeof session?.sessionId !== "string") throw new Error(`${name} background session/new returned no sessionId`);
       sessionId = session.sessionId;
+      settings = session;
       model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
         : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
       const wanted = input.model;
@@ -246,12 +255,25 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
           const reply = await request("session/set_config_option", { sessionId, configId: offered.configId, value: wanted.id });
           // Some engines confirm a switch with an empty reply; one that names another model did not switch.
           const now = acpModelOption(reply, offered.configId)?.currentValue;
+          if (Array.isArray(reply?.configOptions)) settings = reply;
           if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
         }
         model = wanted.id;
       } else if (wanted && input.options?.requireModel) {
         if ((offered?.currentValue ?? model) !== wanted.id) throw unavailable(wanted.id);
         model = wanted.id;
+      }
+      if (input.variant) {
+        const variant = acpVariantOption(settings);
+        if (variant?.options.some(({ id }) => id === input.variant)) {
+          if (variant.currentValue !== input.variant) {
+            const reply = await request("session/set_config_option", { sessionId, configId: variant.configId, value: input.variant });
+            const now = acpVariantOption(reply)?.currentValue;
+            if (now !== undefined && now !== input.variant) throw new Error(`${name} background call did not switch to ${input.variant} (still ${now})`);
+          }
+        } else if (input.options?.requireModel) {
+          throw unavailable(`${model ?? input.defaultModel} (${input.variant})`);
+        }
       }
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
       if (!input.model && input.configuredModel) model = input.configuredModel;

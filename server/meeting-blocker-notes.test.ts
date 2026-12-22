@@ -107,6 +107,23 @@ describe("decisions in ordinary work replies", () => {
     expect(speech).toHaveLength(1);
   });
 
+  it("refuses choices that are not the ones under the question they quote", () => {
+    for (const labels of [choices.slice(0, 2), choices.toReversed()]) {
+      const { check, speech, director } = setup();
+      const retry = check().complete(results({ id: 1, question: "The build passes locally but fails on CI.", choices: labels }));
+      expect(retry).toBeDefined();
+      expect([speech, director.current()]).toEqual([[], undefined]);
+    }
+  });
+
+  it("reads a reply full of brackets without holding up the server", () => {
+    const { check, threads } = setup();
+    threads.set("Pepper", [user("task"), bot("[a](".repeat(40_000) + "\n" + prose)]);
+    const from = performance.now();
+    check();
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
   it("does not send a retry after access is withdrawn or the source changes", () => {
     for (const change of ["hide", "edit", "close", "card"]) {
       const { check, threads, sources, meeting, live, director } = setup();

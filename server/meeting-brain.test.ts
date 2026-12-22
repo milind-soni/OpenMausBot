@@ -25,6 +25,7 @@ function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: bo
   const systems: string[] = [];
   const sessions: Array<{ closed: boolean }> = [];
   const logs: string[] = [];
+  const unanswered: string[] = [];
   let lineIds = 0;
   const answer = async (prompt: string, ask: TextSessionAsk): Promise<string> => {
     prompts.push(prompt);
@@ -55,7 +56,9 @@ function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: bo
       return id;
     },
     take: (botId, title, brief) => { tasks.push({ botId, title, brief }); return true; },
+    unanswered: (text) => { unanswered.push(text); },
     drop: (botId, title) => {
+      if (title === "unclear") return "asked";
       const at = tasks.findIndex((task) => task.botId === botId && task.title === title);
       if (at === -1) return false;
       tasks.splice(at, 1);
@@ -78,7 +81,7 @@ function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: bo
     return brain.hear(id, text, signal);
   };
   const spoken = () => lines.filter((line) => line.id.startsWith("bot-")).map((line) => `${line.speaker}: ${line.text}`);
-  return { brain, hear, person, lines, tasks, consulted, prompts, systems, sessions, logs, spoken };
+  return { brain, hear, person, lines, tasks, consulted, prompts, systems, sessions, logs, unanswered, spoken };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -388,6 +391,12 @@ describe("a meeting's director at work", () => {
     expect(m.prompts).toHaveLength(1);
   });
 
+  it("takes a teammate's question about which work to drop for the answer to the line", async () => {
+    const m = meeting([script({ drop: "Hazel", title: "unclear" })]);
+    expect(await m.hear("Hazel, never mind that one")).toEqual({ kind: "done", consults: [] });
+    expect(m.prompts).toHaveLength(1);
+  });
+
   it("keeps one conversation and tells it only what it has not heard", async () => {
     const m = meeting([PASS, script({ say: "Hazel", text: "Hi." }), script({ consult: "Orbit", question: "Status?" }), script({ say: "Hazel", text: "Noted." })]);
     m.brain.prepare();
@@ -482,6 +491,31 @@ describe("a line the person has not finished", () => {
     expect(m.prompts).toHaveLength(3);
     expect(m.brain.waiting).toBe(false);
     expect(m.spoken()).toEqual([]);
+  });
+
+  it("goes to whoever it names when the director fails after the person stayed silent", async () => {
+    vi.useFakeTimers();
+    const m = meeting([script({ wait: true }), new Error("down"), new Error("down"), new Error("down"), new Error("down")]);
+    await m.hear("Hazel look at pricing");
+    await vi.advanceTimersByTimeAsync(WAIT_PATIENCE_MS + 500);
+    expect(m.unanswered).toEqual(["Hazel look at pricing"]);
+    expect(await m.hear("Orbit, are you there?")).toMatchObject({ kind: "failed", reason: "failed" });
+    expect(await m.hear("Orbit?")).toMatchObject({ kind: "failed", reason: "no_model" });
+  });
+
+  it("joins words said while the director still starts to the line before them", async () => {
+    const start = pending();
+    const m = meeting([start.answer, script({ say: "Hazel", text: "Both, on it." })]);
+    void m.brain.prepare();
+    const early = m.hear("Hazel look at pricing");
+    await Promise.resolve();
+    const late = m.hear("and the onboarding too");
+    start.finish(PASS);
+    expect(await early).toEqual({ kind: "done", consults: [] });
+    await late;
+    expect(m.prompts).toHaveLength(2);
+    expect(m.prompts[1]).toContain("Hazel look at pricing and the onboarding too");
+    expect(m.spoken()).toEqual(["b1: Both, on it."]);
   });
 
   it("gives way while the director is still silent, and the next line carries its words", async () => {

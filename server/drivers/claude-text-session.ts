@@ -24,6 +24,15 @@ type Pending = {
   stopped?: Error;
 };
 
+/** `promise`, or a rejection with the signal's reason once `signal` aborts first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 /** One long-lived `claude` process with no tools, fed a message per `ask`. `launch` runs once, at the first ask. */
@@ -118,17 +127,17 @@ export function openClaudeTextSession(input: { launch: () => Promise<ClaudeTextL
       },
     }));
     void read(query);
-  })();
+  })().catch((error: unknown) => {
+    shut(error instanceof Error ? error.message : String(error));
+    throw error;
+  });
 
   const ask = async (text: string, options: TextSessionAsk = {}): Promise<string> => {
     if (closed) throw new Error("the Claude text session is closed");
     options.signal?.throwIfAborted();
-    try {
-      await start();
-    } catch (error) {
-      shut(error instanceof Error ? error.message : String(error));
-      throw error;
-    }
+    // A question given up meanwhile ends alone: the session goes on starting for the next one.
+    await (options.signal ? untilAborted(start(), options.signal) : start());
+    options.signal?.throwIfAborted();
     if (closed) throw new Error("the Claude text session is closed");
     return new Promise<string>((resolve, reject) => {
       const mine: Pending = { resolve, reject, onDelta: options.onDelta, text: "" };

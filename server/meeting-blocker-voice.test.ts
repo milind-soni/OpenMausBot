@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { meetingChoices } from "../shared/meeting-choice.ts";
 import { askedForBlockers, spokenBlockerAction } from "./meeting-blocker-voice.ts";
 
 const choices = ["A: Fastest-growing this week", "B: Most total stars", "C: Most relevant to AI agents", "D: Skip, just send a summary"];
@@ -33,7 +34,13 @@ describe("a short spoken answer", () => {
     expect(spokenBlockerAction("go with the first one", ["B: Beta", "C: Charlie"])).toEqual({ pick: 1 });
     expect(spokenBlockerAction("B", ["B: Beta", "C: Charlie"])).toEqual({ pick: 1 });
     expect(spokenBlockerAction("option C", ["B: Beta", "C: Charlie"])).toEqual({ pick: 2 });
-    expect(spokenBlockerAction("B", ["B: Beta", "B: Backend"])).toBeNull();
+  });
+
+  it("matches the labels on screen where the bot gave two choices the same one, or only some a label", () => {
+    expect(meetingChoices(["B: Beta", "B: Backend"])).toEqual([{ key: "A", text: "Beta" }, { key: "B", text: "Backend" }]);
+    expect(spokenBlockerAction("B", ["B: Beta", "B: Backend"])).toEqual({ pick: 2 });
+    expect(meetingChoices(["B: Beta", "Something else"]).map(choice => choice.key)).toEqual(["B", "A"]);
+    expect(spokenBlockerAction("option A", ["B: Beta", "Something else"])).toEqual({ pick: 2 });
   });
 
   it("matches the number read aloud, and keeps ordinals separate from custom numbering", () => {
@@ -43,7 +50,7 @@ describe("a short spoken answer", () => {
     expect(spokenBlockerAction("my answer is five", numbered)).toEqual({ pick: 3 });
     expect(spokenBlockerAction("the second one", numbered)).toEqual({ pick: 2 });
     expect(spokenBlockerAction("option one", numbered)).toBeNull();
-    expect(spokenBlockerAction("number 2", ["2: Tuesday", "2: Wednesday"])).toBeNull();
+    expect(spokenBlockerAction("number 2", ["2: Tuesday", "2: Wednesday"])).toEqual({ pick: 2 });
     expect(spokenBlockerAction("My answer is B", choices)).toEqual({ pick: 2 });
   });
 

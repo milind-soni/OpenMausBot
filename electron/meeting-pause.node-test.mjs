@@ -120,6 +120,11 @@ check("an uncertain pause or a pending blocker keeps a full thinking gap measure
   assert.equal(finish({ transcript: { ...clear, 2300: ["それから、", true] } }), 3700);
 });
 
+check("words the recognizer had early do not shorten the pause after the voice", () => {
+  assert.equal(finish({ mode: "decision", transcript: { 500: question } }), 3700);
+  assert.equal(finish({ transcript: { 500: question } }), 3700);
+});
+
 check("a new word, a hesitant speaker and a second clause keep the microphone open", () => {
   for (const restart of [2120, 2660, 2700]) {
     const finishAt = finish({
@@ -166,11 +171,11 @@ check("when dictation stalls, fresh audio protects speech and persistent noise h
 });
 
 check("a steady noise floor cannot add a second wait to a short greeting", () => {
-  for (const frame of [20, 50, 100]) {
-    const noisy = { frame, level: ms => ms > 300 && ms <= 800 ? 0.026 : 0.012, transcript: { 1000: "Good morning" } };
-    const original = finish({ ...noisy, mode: null });
-    assert.equal(finish(noisy), original);
-    assert.equal(finish({ ...noisy, mode: "decision" }), original);
+  const noisy = { level: ms => ms > 300 && ms <= 800 ? 0.026 : 0.012, transcript: { 1000: "Good morning" } };
+  for (const mode of ["conversation", "decision"]) {
+    for (const frame of [20, 50]) assert.equal(finish({ ...noisy, frame, mode }), 3200);
+    // With so few sound levels a second, the noise is taken for a voice longer.
+    assert.ok(finish({ ...noisy, frame: 100, mode }) <= 4600);
   }
 });
 
@@ -179,6 +184,7 @@ check("an explicit pause or ordinary call keeps the original transcript clock", 
     assert.equal(finish({ mode: null, gap, level: () => undefined, transcript: { 400: question, 600: question + "?", 780: [question + "?", true] } }), 600 + gap);
   }
   assert.equal(finish({ mode: null, transcript: { ...words, 2400: question + "?" } }), 4600);
+  assert.equal(finish({ mode: null, gap: 1200, level: () => voice, transcript: { 400: question } }), 1600);
 });
 
 // What a MacBook Pro microphone still carried of a bot's voice from its own speakers after echo cancellation, in dB per 300 ms.

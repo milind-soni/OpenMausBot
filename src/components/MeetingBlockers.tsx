@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { MeetingBlockerAction, MeetingBlockersView } from "../../shared/wire";
-import { meetingChoice } from "../../shared/meeting-choice";
+import { meetingChoices } from "../../shared/meeting-choice";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { blockerSummary } from "@/lib/meeting";
@@ -77,15 +77,15 @@ export function MeetingBlockers({ members, view, sending, error, stage = false, 
               <div className="flex items-center gap-2">
                 {owner && <BotAvatar bot={owner} state="thinking" size={stage ? 36 : 28} />}
                 <bdi className="min-w-0 flex-1 truncate text-sm font-medium">{owner?.name ?? t("call.group.member")}</bdi>
-                <span className="text-xs text-ink-secondary tabular-nums">{t("call.group.blocker.progress", { number: current.number, total: view.total })}</span>
+                <span className="text-xs text-ink-secondary tabular-nums">{t("call.group.blocker.progress", { number: current.place ?? current.number, total: view.total })}</span>
               </div>
               <p className={cn("[overflow-wrap:anywhere]", stage ? "text-[17px] leading-6 font-semibold tracking-[-0.01em]" : "text-[15px] font-medium leading-[22px]")} dir="auto">{current.question}</p>
             </div>
             {stage && <p role="status" className="pb-3 text-[13px] leading-[18px] text-ink-secondary">{choiceHint()}</p>}
             {current.choices.length > 0 && (
               <div role="group" aria-label={current.question} className={cn("grid min-w-0 grid-cols-1 py-1 @sm:grid-cols-2", stage ? "gap-2" : "gap-1.5")}>
-                {current.choices.map((choice, i) => {
-                  const { key, text } = meetingChoice(choice, i);
+                {meetingChoices(current.choices).map(({ key, text }, i) => {
+                  const choice = current.choices[i]!;
                   const selected = results.some(r => r.number === current.number && r.answer === choice);
                   return (
                     <button key={view.token + i} type="button" disabled={sending} onClick={choose({ pick: i + 1 })}

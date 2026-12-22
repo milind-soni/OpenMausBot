@@ -122,6 +122,18 @@ describe("work a meeting took", () => {
     expect(deps.answerQuestion).not.toHaveBeenCalled();
     expect(deps.start).not.toHaveBeenCalled();
   });
+
+  it("says where to answer when a call ended by itself, before a saved answer could be sent", () => {
+    const blocker = { botId: "theo", question: "Which repo?", choices: ["Stars", "Growth"], source: { threadId: "src", messageId: "msg", requestId: "req" } };
+    const record = meeting([{ blocker, details: "Growth" }]);
+    const { deps } = setup(record);
+    deps.stillOpen = () => true;
+    deps.answerQuestion = vi.fn(async () => ({ ok: true }));
+    dispatchMeetingWork(deps, record);
+    expect(deps.answerQuestion).not.toHaveBeenCalled();
+    expect(record.items[0]).toMatchObject({ state: "refused", reason: "The call ended before this answer was sent. Answer it in the bot’s chat." });
+  });
+
   it("makes one thread per piece and starts it for the bot that took it", () => {
     const record = meeting([{ botId: "theo", title: "Fix the footer", details: "Safari only" }, { botId: "maya", title: "Draft the email" }]);
     const { deps, tasks } = setup(record);

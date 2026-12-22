@@ -62,6 +62,8 @@ export function parseMeetingRoute(raw: string, count: number): number[] | null {
   return new Set(answer).size === answer.length ? answer as number[] : null;
 }
 
+const DEADLINE = Symbol("deadline"), STOPPED = Symbol("stopped");
+
 function failureReason(error: unknown): "cap" | "failed" {
   return error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "spend_cap" ? "cap" : "failed";
 }
@@ -77,16 +79,16 @@ export async function routeMeetingLine(input: MeetingRouteInput, ask: MeetingRou
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => controller.abort(options.signal.reason);
   options.signal.addEventListener("abort", cancel, { once: true });
-  const deadline = new Promise<"deadline">((resolve) => {
-    timer = setTimeout(() => { timedOut = true; controller.abort(new DOMException("meeting routing timed out", "TimeoutError")); resolve("deadline"); }, options.deadlineMs);
+  const deadline = new Promise<typeof DEADLINE>((resolve) => {
+    timer = setTimeout(() => { timedOut = true; controller.abort(new DOMException("meeting routing timed out", "TimeoutError")); resolve(DEADLINE); }, options.deadlineMs);
   });
-  const stopped = new Promise<"stopped">((resolve) => controller.signal.addEventListener("abort", () => resolve("stopped"), { once: true }));
+  const stopped = new Promise<typeof STOPPED>((resolve) => controller.signal.addEventListener("abort", () => resolve(STOPPED), { once: true }));
   try {
     const prompt = options.plan ? facilitatorPrompt(input) : meetingRoutePrompt(input);
     const raw = await Promise.race([ask(prompt, controller.signal), deadline, stopped]);
     if (options.signal.aborted) return { kind: "cancelled" };
-    if (raw === "deadline" || timedOut) return { kind: "fallback", reason: "timeout" };
-    if (raw === "stopped") return { kind: "cancelled" };
+    if (raw === DEADLINE || timedOut) return { kind: "fallback", reason: "timeout" };
+    if (raw === STOPPED) return { kind: "cancelled" };
     if (options.plan) {
       const interpretation = interpretMeeting(raw, input, options.plan);
       return interpretation ? { kind: "members", botIds: interpretation.botIds, interpretation } : { kind: "fallback", reason: "unreadable" };

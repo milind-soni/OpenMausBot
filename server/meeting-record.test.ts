@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { meetingWorkCard, recapInstruction, refreshMeetingCard, writeMeetingRecord, type MeetingRecordDeps } from "./meeting-record.ts";
 import type { MeetingItem, MeetingRecord } from "./room-meetings.ts";
+import { WIDGET_LIMITS } from "../shared/widget.ts";
+import { readWidgetText } from "../shared/widget-text.ts";
 
 function meeting(spokenLines: number, items: Array<Partial<MeetingItem>> = []): MeetingRecord {
   return {
@@ -111,6 +113,18 @@ describe("a meeting's record", () => {
     expect(json).toContain('"threadId":"thread-1"');
     expect(fallback).toContain("Didn't start: Theo is archived.");
     expect(json).toContain("More not shown: 3");
+  });
+
+  it("shortens long answers until the thread takes the card, and keeps its words translatable", () => {
+    const record = meeting(5, Array.from({ length: 20 }, (_, at) => ({ title: `Question ${at}?`, details: "Long answer. ".repeat(300), state: "refused" as const, reason: "Because. ".repeat(100),
+      blocker: { botId: "theo", source: { threadId: "src", messageId: "m" }, question: `Question ${at}?`, choices: [] } })));
+    const { root, fallback } = meetingWorkCard(record, () => "Theo");
+    expect(JSON.stringify(root).length).toBeLessThanOrEqual(WIDGET_LIMITS.bytes);
+    expect(fallback).toContain("Question 19?");
+    const texts: unknown[] = [];
+    JSON.stringify(root, (key, value) => { if (key === "i18n") texts.push(value); return value; });
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) expect(readWidgetText(text)).toEqual(text);
   });
 
   it("updates the posted card as its work moves on", () => {

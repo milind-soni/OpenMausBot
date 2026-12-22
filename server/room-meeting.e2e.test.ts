@@ -354,6 +354,25 @@ describe.skipIf(process.platform === "win32")("a room meeting", () => {
     }
   }, 180_000);
 
+  it("starts the work of a bot that was still speaking when the call ended", async () => {
+    const f = await meetingFixture();
+    try {
+      const { channel } = await f.team(["Maya", "Theo"]);
+      const { meeting } = await f.startMeeting(channel.id);
+      const held = await f.holdTurn(channel.id, meeting, "Theo, please fix the footer.");
+      await f.take(held.tool, "Fix the footer", "It overlaps on Safari.");
+      await f.endMeeting(channel.id, meeting);
+      f.gate.close();
+      await expect.poll(async () => {
+        const [work] = await f.work("Fix the footer");
+        return work ? (await f.messages(work.threadId)).filter(botText).length : 0;
+      }, POLL).toBe(1);
+      expect(cards(await f.messages(meeting.threadId))[0]?.text).not.toContain("Didn't start");
+    } finally {
+      await f.close();
+    }
+  }, 90_000);
+
   it("leaves the room's other threads alone, answers each quick line, and starts each bot's work once", async () => {
     const f = await meetingFixture();
     try {

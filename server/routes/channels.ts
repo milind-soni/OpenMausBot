@@ -595,7 +595,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
           // A spoken line never holds or releases anyone: "Maya, stop" in a meeting is talk, not a command for every thread.
           if (channelMode === "chat" && !meetingId && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
-          if (meetingId) { deps.meetingLineTaken?.(meetingId); deps.meetingHearing?.(meetingId, parseMeetingCutOff(body.cutOff)); }
+          if (meetingId) deps.meetingHearing?.(meetingId, parseMeetingCutOff(body.cutOff));
           const board = channelMode === "chat" && !via && !meetingId && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
           const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
@@ -612,10 +612,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ...(pick ? { pointed: pick } : {}),
               ...(meetingId ? { meetingId } : {}),
             });
+            if (meetingId) deps.meetingLineTaken?.(meetingId);
             board?.resume();
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
           const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(meetingId ? { meetingId } : {}), ...(pick ? { pointed: pick } : {}) });
+          if (meetingId) deps.meetingLineTaken?.(meetingId);
           board?.resume();
           return { ok: true as const, threadId, message };
         },
