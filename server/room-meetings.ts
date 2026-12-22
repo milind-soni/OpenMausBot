@@ -142,9 +142,9 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     }
     const title = oneLine(input.title, MEETING_LIMITS.threadTitle);
     if (!title) return refusal(400, "bad_title", "A meeting needs a title.");
-    if (busy) end(busy.id, "hung_up", input.auth);
     const made = deps.thread(input.groupId, title, input.startKey);
     if (!made) return refusal(500, "no_thread", "Couldn't make the meeting's thread.");
+    if (busy) end(busy.id, "hung_up", input.auth);
     const at = now();
     const meeting: MeetingRecord = {
       id: `meeting-${randomUUID()}`, groupId: input.groupId, threadId: made.threadId, title, startKey: input.startKey, starter: input.starter,

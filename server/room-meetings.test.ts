@@ -12,14 +12,15 @@ function setup(dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"))) {
   let threads = 0;
   const calls: string[] = [];
   const ended = vi.fn((meeting: MeetingRecord, _auth?: unknown) => { calls.push(`ended:${meeting.state}`); });
+  const thread = vi.fn((_groupId: string, _title: string, key: string): { threadId: string } | null => ({ threadId: `thread-${key}-${++threads}` }));
   const meetings = createRoomMeetings({
     dataDir,
     now: () => clock,
-    thread: (_groupId, _title, key) => ({ threadId: `thread-${key}-${++threads}` }),
+    thread,
     stopThread: (_groupId, threadId, meetingId) => { calls.push(`stop:${threadId}:${meetingId}`); },
     ended,
   });
-  return { meetings, dataDir, calls, ended, tick: (ms: number) => { clock += ms; } };
+  return { meetings, dataDir, calls, ended, thread, tick: (ms: number) => { clock += ms; } };
 }
 
 function started(meetings: ReturnType<typeof setup>["meetings"], key = "start-key-1", who = starter) {
@@ -89,11 +90,13 @@ describe("room meetings", () => {
   });
 
   it("ends a replaced meeting for the person replacing it, and only once the new one can start", () => {
-    const { meetings, ended } = setup();
+    const { meetings, ended, thread } = setup();
     const { meeting } = started(meetings);
     const auth = { kind: "loopback", scopes: [] } as const;
     const next = { groupId: "room-1", startKey: "start-key-2", starter, auth };
     expect(meetings.start({ ...next, title: "  " })).toMatchObject({ status: 400 });
+    thread.mockReturnValueOnce(null);
+    expect(meetings.start({ ...next, title: "Meeting" })).toMatchObject({ code: "no_thread" });
     expect(meetings.get(meeting.id)?.state).toBe("open");
     expect(ended).not.toHaveBeenCalled();
     expect("status" in meetings.start({ ...next, title: "Meeting" })).toBe(false);
