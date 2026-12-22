@@ -49,6 +49,7 @@ import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { parseMeetingCutOff, type MeetingCutOff } from "../../shared/meeting-cut-off.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
@@ -117,8 +118,16 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string },
   ): Message;
+  /** A spoken line for a room meeting: taken only from whoever started it, in its thread, while it is open. */
+  meetingLine?(auth: RequestAuth, groupId: string, threadId: string, meetingId: string): { status: number; code: string; error: string } | null;
+  /** The meeting took a new spoken line (a retry of the same send is not one). */
+  meetingLineTaken?(meetingId: string): void;
+  /** The person spoke again in this meeting: what its director was still silently deciding goes with the new line. */
+  meetingHearing?(meetingId: string, cutOff?: MeetingCutOff | null): void;
+  /** A meeting is going on in this thread: none of its lines is steered into a running turn. */
+  meetingOpen?(threadId: string): boolean;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
    * the move that takes the item back to work once it is sent. Null for every other thread (board/wiring.ts). */
@@ -494,6 +503,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const mentions = parseMentionPicks(body.mentions);
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
+      if (body.meetingId !== undefined && (typeof body.meetingId !== "string" || !/^meeting-[\w-]{1,80}$/.test(body.meetingId) || channelMode !== "chat")) {
+        return json(res, 400, { error: "meetingId must be a meeting's id, on a chat line" });
+      }
+      const meetingId: string | undefined = body.meetingId;
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
       try {
@@ -507,6 +520,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!ownsThread) {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
       }
+      const meetingRefused = !meetingId ? null : deps.meetingLine ? deps.meetingLine(auth, group.id, threadId, meetingId) : { status: 409, code: "meeting_over", error: "Meetings are not held here." };
+      if (meetingRefused) return json(res, meetingRefused.status, { error: meetingRefused.error, code: meetingRefused.code });
       // What the person pointed at in a member's page: only a typed chat line carries it, and it goes to the page's bot.
       const pointing = body.pointed !== undefined && body.pointed !== null;
       if (pointing && channelMode === "goal") return json(res, 400, { error: "a goal is a plain typed message" });
@@ -573,12 +588,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             throw Object.assign(new Error("the bot that made this page is on hold in this room; let it answer again first"), { status: 409 });
           }
           // A program on this machine (a bot's shell, a script) reads the ids it can send again with; a person never sees them.
-          const sameName = auth.kind === "loopback" && !browserOrigin
+          // A spoken line is never sent back: the meeting says the shared name out loud instead.
+          const sameName = meetingId ? null : auth.kind === "loopback" && !browserOrigin
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
-          if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
-          const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
+          // A spoken line never holds or releases anyone: "Maya, stop" in a meeting is talk, not a command for every thread.
+          if (channelMode === "chat" && !meetingId && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
+          if (meetingId) { deps.meetingLineTaken?.(meetingId); deps.meetingHearing?.(meetingId, parseMeetingCutOff(body.cutOff)); }
+          const board = channelMode === "chat" && !via && !meetingId && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
           const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
@@ -592,11 +610,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               trigger,
               mentions: lineMentions,
               ...(pick ? { pointed: pick } : {}),
+              ...(meetingId ? { meetingId } : {}),
             });
             board?.resume();
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
-          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(meetingId ? { meetingId } : {}), ...(pick ? { pointed: pick } : {}) });
           board?.resume();
           return { ok: true as const, threadId, message };
         },
@@ -640,6 +659,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const current = store.group(group.id);
       if (!current) return json(res, 404, { error: "no such room" });
+      if (deps.meetingOpen?.(targetThreadId)) return json(res, 409, { error: "a meeting is going on in this thread, so each line waits its turn", code: "meeting_open" });
       const speakerBotId =
         groupSpeakers.get(targetThreadId)?.botId ??
         (targetThreadId === current.threadId ? current.busyBotId : undefined);

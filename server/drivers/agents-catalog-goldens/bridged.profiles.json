@@ -699,6 +699,30 @@
       "use_tool"
     ]
   },
+  "default+room+meeting": {
+    "bytes": 17683,
+    "sha256": "f0131c41ce88774f4a2398111968fc7aba3da1860f71736226bd9bd9dcbb84aa",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
   "default+images": {
     "bytes": 19003,
     "sha256": "e990b9c7c2721dc0ebc9a868f30920d64a461643a1a3e3f7e45f08cc2efc7c6f",
