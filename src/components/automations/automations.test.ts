@@ -354,6 +354,26 @@ describe("the Automations list switch", () => {
       expect(statuses()).toEqual({ "routine-1": "working", "routine-2": "working", "hook-1": "working" });
     });
 
+    it("Undo leaves a schedule paused by hand in the automation panel", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      flushSync(() => row(routine.id).querySelector("button")!.click());
+      const panel = container.querySelector<HTMLElement>('aside[aria-label="Automation"]')!;
+      for (const label of ["Resume", "Pause"]) {
+        await vi.waitFor(() => expect(button(panel, label).disabled).toBe(false));
+        flushSync(() => button(panel, label).click());
+        await vi.waitFor(() => expect(statuses()[routine.id]).toBe(label === "Resume" ? "working" : "paused"));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()[routine.id]).toBe("paused");
+      expect(sorted(writes().slice(before))).toEqual([["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
+    });
+
     it("Undo respects a manual pause even after leaving and returning to the same switch state", async () => {
       fixture.state.routines = [routine, evening];
       mountPage();

@@ -103,6 +103,11 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
     } else { setPinnedRunId(run.id); setOpenId(automation.id); }
   };
   const setAll = usePauseAll(view === "list" && !history ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
+  const toggle = (automation: Automation) => {
+    if (actions.busy) return;
+    setAll.forget(automation.id);
+    return actions.toggle(automation);
+  };
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -221,7 +226,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {!!automation.noStartStreak && <div className="mt-1 text-[13px] text-warning" data-automation-no-start="">{t("routines.noStartStreak", { count: automation.noStartStreak })}</div>}
                           {!open && actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <p role="alert" className="mt-1 text-[12px] text-danger">{actions.error}</p>}
                         </div>
-                        {!automation.readOnly && status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} title={actions.busy ? t("common.busy") : undefined} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => { setAll.forget(automation.id); void actions.toggle(automation); }} className="relative z-10 mt-0.5 shrink-0" />}
+                        {!automation.readOnly && status.state !== "done" && <Switch checked={automation.enabled} disabled={actions.busy === `toggle:${automation.id}` || actions.busy === SET_ALL_BUSY} title={actions.busy ? t("common.busy") : undefined} aria-label={t("automations.toggle", { name: automation.name })} onClick={() => void toggle(automation)} className="relative z-10 mt-0.5 shrink-0" />}
                       </li>
                     );
                   })}
@@ -238,7 +243,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
         )}
         {open && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
-            <AutomationPanel key={`${open.id}:${pinnedRunId ?? ""}`} pinnedRunId={pinnedRunId} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => { setOpenId(null); setPinnedRunId(undefined); }} onDeleted={() => { setOpenId(null); setPinnedRunId(undefined); }} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
+            <AutomationPanel key={`${open.id}:${pinnedRunId ?? ""}`} pinnedRunId={pinnedRunId} automation={open} sentence={sentenceOf(open)} actions={{ ...actions, toggle }} onClose={() => { setOpenId(null); setPinnedRunId(undefined); }} onDeleted={() => { setOpenId(null); setPinnedRunId(undefined); }} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
           </div>
         )}
       </div>
