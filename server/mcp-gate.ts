@@ -311,6 +311,7 @@ async function createChildUpstream(
         signalTree(tree, "SIGTERM");
       }
     },
+    forcedExitCode: () => 0,
   };
 }
 
@@ -555,5 +556,5 @@ process.on("exit", () => upstream.stopSync());
 readStdioLines(process.stdin, (line) => front.fromClient(line));
 process.stdin.on("end", () => {
   upstream.endInput();
-  setTimeout(() => leave(0), END_OF_INPUT_GRACE_MS);
+  setTimeout(() => leave(upstream.forcedExitCode()), END_OF_INPUT_GRACE_MS);
 });

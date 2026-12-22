@@ -10,6 +10,8 @@ export interface GateUpstream {
   endInput(): void;
   stop(): Promise<void>;
   stopSync(): void;
+  /** Exit code to report if a forced shutdown ends the gate before pending work drains. */
+  forcedExitCode(): number;
 }
 
 export type BuiltinUpstreamTarget =
@@ -30,6 +32,7 @@ export interface BuiltinUpstreamOptions {
 }
 
 const MAX_PENDING = 16;
+const GATE_HARNESS_KINDS: ReadonlySet<HarnessMcpKind> = new Set(["browser", "data", "email", "device", "icloudcalendar"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -49,7 +52,7 @@ export function matchBuiltinUpstream(spec: BuiltinUpstreamSpec, ownExecPath = pr
   if (spec.args.length === 1 && spec.args[0] === SPAWNED_PROXIES.agents) return { kind: "agents" };
   if (spec.args.length === 2 && spec.args[0] === SPAWNED_PROXIES.harnessMcp) {
     const family = parseHarnessMcpKind(spec.args[1]);
-    return family ? { kind: "harnessMcp", family } : null;
+    return family && GATE_HARNESS_KINDS.has(family) ? { kind: "harnessMcp", family } : null;
   }
   return null;
 }
@@ -214,5 +217,6 @@ export function createBuiltinUpstream(
       return Promise.resolve();
     },
     stopSync: close,
+    forcedExitCode: () => (violated ? 1 : 0),
   };
 }

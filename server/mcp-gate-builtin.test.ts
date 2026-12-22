@@ -122,7 +122,7 @@ function startGate(env: Record<string, string>, extraArgs: string[] = []) {
 }
 
 describe("matchBuiltinUpstream", () => {
-  it("matches agents and every harness-MCP kind with OMB_* and ELECTRON_RUN_AS_NODE=1 env", () => {
+  it("matches agents and eligible harness-MCP kinds with OMB_* and ELECTRON_RUN_AS_NODE=1 env", () => {
     expect(matchBuiltinUpstream({
       command: process.execPath,
       args: [SPAWNED_PROXIES.agents],
@@ -131,13 +131,18 @@ describe("matchBuiltinUpstream", () => {
 
     expect(matchBuiltinUpstream({ command: process.execPath, args: [SPAWNED_PROXIES.agents] })).toEqual({ kind: "agents" });
 
-    for (const kind of HARNESS_KINDS) {
+    for (const kind of HARNESS_KINDS.filter((kind) => kind !== "computer")) {
       expect(matchBuiltinUpstream({
         command: process.execPath,
         args: [SPAWNED_PROXIES.harnessMcp, kind],
         env: { OMB_HARNESS_URL: "http://127.0.0.1:8799", [harnessMcpTokenEnv(kind)]: "tok", ELECTRON_RUN_AS_NODE: "1" },
       })).toEqual({ kind: "harnessMcp", family: kind });
     }
+    expect(matchBuiltinUpstream({
+      command: process.execPath,
+      args: [SPAWNED_PROXIES.harnessMcp, "computer"],
+      env: { OMB_HARNESS_URL: "http://127.0.0.1:8799", [harnessMcpTokenEnv("computer")]: "tok", ELECTRON_RUN_AS_NODE: "1" },
+    })).toBeNull();
   });
 
   it("falls back for other commands, extra args, invalid env, and runtime env overrides", () => {
@@ -479,6 +484,26 @@ describe("mcp-gate in-process built-ins", () => {
     gate.write(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"data_query","arguments":{"pad":"${"x".repeat(1_100_000)}"}}}`);
     expect(await gate.waitExit()).toBe(1);
   });
+
+  it("keeps the violation status when EOF shutdown interrupts the drain", async () => {
+    let markSiblingArrived!: () => void;
+    const siblingArrived = new Promise<void>((resolve) => { markSiblingArrived = resolve; });
+    onRequest = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      markSiblingArrived();
+    };
+    const gated = gateServer({ name: "data", server: dataServer(), threadId: "t-eof-violation", budget: 8_000 })!;
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-eof-violation") });
+    gates.push(gate.proc);
+
+    const sibling = gate.rpc(1, "tools/call", { name: "data_query", arguments: {} });
+    void sibling.catch(() => {});
+    await within(siblingArrived, "sibling arrival");
+    gate.write(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"data_query","arguments":{"pad":"${"x".repeat(1_100_000)}"}}}`);
+    gate.proc.stdin.end();
+
+    expect(await within(gate.waitExit(), "forced EOF exit")).toBe(1);
+  }, 15_000);
 
   it("answers a request sent immediately before input ends", async () => {
     onRequest = (_req, res) => {
