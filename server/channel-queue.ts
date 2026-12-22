@@ -393,6 +393,16 @@ export function cancelMeetingLines(threadId: string, meetingId: string): number 
   return dropped.length;
 }
 
+/** Drops what still waits from meetings that are over, also when dropping it at their end failed. The rows never count as
+ * dispatched, so a restart does not bring their words back. */
+export function cancelEndedMeetingLines(over: (meetingId: string) => boolean): void {
+  for (const [threadId, { items }] of queues) {
+    for (const meetingId of new Set(items.flatMap((item) => item.meetingId ?? []))) {
+      if (over(meetingId)) cancelMeetingLines(threadId, meetingId);
+    }
+  }
+}
+
 export function queuedChannelSends(threadId: string): number {
   return queues.get(threadId)?.items.length ?? 0;
 }

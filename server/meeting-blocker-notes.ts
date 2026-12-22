@@ -121,12 +121,13 @@ function around(text: string, quoteStart: number, quoteEnd: number) {
     return start;
   });
   const startOf = (rows: ListRow[]) => starts[rows[0]!.line]!;
+  const below = listRows(lines).filter(rows => startOf(rows) > quoteStart);
   return {
     startOf,
     quoted: flat(text).slice(starts.findLast(start => start <= quoteStart), starts.find(start => start > quoteEnd)),
-    below: listRows(lines).filter(rows => startOf(rows) > quoteStart),
-    /** Nothing but the quote's own line leads into this list. */
-    introduces: (rows: ListRow[]) => quoteEnd > starts.findLast(start => start < startOf(rows))!,
+    below,
+    /** The lists below that the quote reaches: no line stands between them. */
+    introduced: below.filter(rows => quoteEnd > starts.findLast(start => start < startOf(rows))!),
   };
 }
 
@@ -152,14 +153,14 @@ function quotedQuestion(note: WorkNote, row: Record<string, unknown>): BlockerQu
     value === list.choices[i] || value === label(list.rows[i]!)));
   if (matches.length || lists.some(asks)) return matches.length === 1 ? selected(matches[0]!) : undefined;
   if (labels.some(c => c.length > 120)) return;
-  const { startOf, quoted, below, introduces } = around(note.text, questionAt, questionAt + quote.length);
+  const { startOf, quoted, below, introduced } = around(note.text, questionAt, questionAt + quote.length);
+  // A heading may stand between a question and its options, but not another list.
   const options = labels.length
-    ? [below.flat(), ...below].find(rows => rows.length === labels.length && rows.every((row, i) => offers(row, labels[i]!)))
+    ? [below.flat(), ...below.slice(0, 1)].find(rows => rows.length === labels.length && rows.every((row, i) => offers(row, labels[i]!)))
     : undefined;
   if (!options) {
-    const verified = labels.length ? holdsAll(quoted, labels)
-      : !below.some(rows => rows.length > 1 && rows[0]!.marker !== "bullet" && introduces(rows));
-    if (!verified) return;
+    const passedOver = introduced.some(rows => rows.length > 1 && (labels.length > 0 || rows[0]!.marker !== "bullet"));
+    if (passedOver || !holdsAll(quoted, labels)) return;
   }
   const stem = (options ? quote.slice(0, startOf(options) - questionAt) : quote).trim();
   if (!stem || stem.length > 400) return;

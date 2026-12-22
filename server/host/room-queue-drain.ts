@@ -1,5 +1,5 @@
 import {
-  createChannelDrain, drainChannelMessages, QUEUED_CHANNEL_START_FAILURE, queuedChannelInput,
+  cancelEndedMeetingLines, createChannelDrain, drainChannelMessages, QUEUED_CHANNEL_START_FAILURE, queuedChannelInput,
   type ChannelQueueDrainResult, type ChannelQueueItem,
 } from "../channel-queue.ts";
 import { settleChatFollowups } from "../message-db.ts";
@@ -7,6 +7,7 @@ import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { Message, Store } from "../store.ts";
 import { queuedTurnTrigger, type UsageTrigger } from "../usage-ledger.ts";
+import type { MeetingState } from "../room-meetings.ts";
 import type { RoomPick } from "../room-pointed.ts";
 
 export interface RoomQueueDrainDeps {
@@ -18,8 +19,8 @@ export interface RoomQueueDrainDeps {
   start(groupId: string, text: string, replyTo: Message | undefined, sendId: string | undefined, mode: "chat" | "goal", queueId: string, options: {
     threadId: string; sender?: ResolvedSender; trigger?: UsageTrigger; queuedGroup: ChannelQueueItem[]; mentions: string[]; pointed?: RoomPick; meetingId?: string;
   }): void;
-  /** A line spoken in a meeting that has ended is never answered, also when dropping it at the end failed. */
-  meetingOver?(meetingId: string): boolean;
+  /** Undefined when the meeting's record is lost. */
+  meetingState(meetingId: string): MeetingState | undefined;
   /** The thread's running turn, which the next drain waits behind. */
   running(threadId: string): Promise<void> | undefined;
 }
@@ -30,6 +31,10 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
 
   function drainNow(watchThreadId?: string): ChannelQueueDrainResult | undefined {
     let result: ChannelQueueDrainResult | undefined;
+    cancelEndedMeetingLines((meetingId) => {
+      const state = deps.meetingState(meetingId);
+      return state !== undefined && state !== "open";
+    });
     drainChannelMessages(deps.working, ({ groupId, threadId, items }) => {
       const group = store.group(groupId);
       if (!group || !(group.dm ? group.threadId === threadId : store.groupTaskByThread(group.id, threadId))) {
@@ -37,11 +42,9 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
         return;
       }
       const { head, last, text, mentions, pointed } = queuedChannelInput(items);
-      if (head.meetingId && deps.meetingOver?.(head.meetingId)) {
-        queueMicrotask(drain);
-        return;
-      }
       try {
+        // Without its meeting the line would run as ordinary room work, above the level meetings keep to.
+        if (head.meetingId && !deps.meetingState(head.meetingId)) throw new Error("its meeting could not be found");
         deps.start(groupId, text, deps.replyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
           threadId, sender: head.sender, trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
           queuedGroup: items, mentions, pointed, ...(head.meetingId ? { meetingId: head.meetingId } : {}),

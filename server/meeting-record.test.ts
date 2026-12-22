@@ -107,9 +107,11 @@ describe("a meeting's record", () => {
       { title: "Fix the footer", state: "refused", reason: "Theo is on hold." },
       { title: blocker.question, details: "A", blocker },
       { title: blocker.question, details: "Not needed", blocker: { ...blocker, withdrawn: true }, state: "refused", reason: "It changed." },
+      { title: blocker.question, details: "B", blocker: { ...blocker, source: { ...blocker.source, requestId: "live" } } },
     ]), () => "Theo");
     expect(text).toContain("- Theo: Fix the footer · Didn't start: Theo is on hold.");
     expect(text).toContain("- Theo: Which repo? · A · Starting…");
+    expect(text).toContain("- Theo: Which repo? · B · Answered in its original chat");
     expect(text).toContain("- Theo: Which repo? · Not needed · Closed without further work · Didn't start: It changed.");
   });
 

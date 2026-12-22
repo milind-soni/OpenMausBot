@@ -94,7 +94,8 @@ export function recapInstruction(meeting: MeetingRecord, botName: (botId: string
   const language = conversationLanguage(meeting.threadId);
   const promised = kept(meeting).map((item) => {
     // Handed over a moment ago, and its chat can still refuse it: only the card, which follows it, says it started.
-    const states = [item.state === "sent" && !item.blocker?.withdrawn ? STATE_KEY.thread_made : itemState(item)];
+    const unconfirmed = item.state === "sent" && !item.blocker?.withdrawn && !item.blocker?.source.requestId;
+    const states = [unconfirmed ? STATE_KEY.thread_made : itemState(item)];
     if (item.blocker?.withdrawn && item.state !== "sent") states.unshift("server.roomMeetings.choiceWithdrawn");
     const standing = states.map((state) => serverLine(language, state, { reason: item.reason ?? "" })).join(" · ");
     return `- ${botName(item.botId)}: ${itemTitle(item)} · ${standing}`;

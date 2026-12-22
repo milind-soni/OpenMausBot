@@ -296,6 +296,25 @@ describe("decisions in ordinary work replies", () => {
     }
   });
 
+  it.each([
+    ["a later list", "Which region should we launch in?", "\nCompleted checks:\n1. Build passed\n2. Tests passed\nOther findings:\n1. Docs updated\n2. API checked", ["Docs updated", "API checked"]],
+    ["parts of its numbered options", "Should I deploy to Production or Staging?", " Choose a safety policy:\n1. Never deploy to Production\n2. Never deploy to Staging", ["Production", "Staging"]],
+    ["parts of its bulleted options", "Should I deploy to Production or Staging?", " Choose a safety policy:\n- Never deploy to Production\n- Never deploy to Staging", ["Production", "Staging"]],
+  ])("does not offer %s as a question's choices", (_kind, ask, rest, labels) => {
+    const { check, threads, speech, director } = setup();
+    threads.set("Pepper", [user("task"), bot(ask + rest)]);
+    expect(check().complete(results({ id: 1, question: ask, choices: labels }))).toBeDefined();
+    expect([speech, director.current()]).toEqual([[], undefined]);
+  });
+
+  it("takes the options under a question's heading, whatever is listed after them", () => {
+    const { check, threads, director } = setup();
+    const ask = "How should I store the files?", labels = ["Local disk", "A bucket"];
+    threads.set("Pepper", [user("task"), bot(`${ask}\n\nOptions:\n1. Local disk\n2. A bucket\n\nNext steps:\n1. Move the files\n2. Tell the team`)]);
+    expect(check().complete(results({ id: 1, question: ask, choices: labels }))).toBeUndefined();
+    expect(director.current()).toMatchObject({ question: ask, choices: labels });
+  });
+
   it("asks again when a question's own numbered options were left out", () => {
     const { check, threads, director } = setup();
     const ask = "What happens to the release?";
