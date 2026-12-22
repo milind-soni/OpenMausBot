@@ -15,7 +15,7 @@ import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgres
 import { compareVersions, versionOf } from "./profile.ts";
 import { chromeHost, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
-import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
+import { browserLanguage, browserTimeZone, buildWindowsLauncher, checkWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherFlagsPath, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir } from "../memory-cgroup.ts";
 
 type Ready = { kind: "ready"; chrome: FoundChrome; identity: ChromeIdentity; product: string; fingerprint: string; launcher?: LauncherSettings };
@@ -78,6 +78,7 @@ export interface ChromeLauncherOptions {
 
 export class ChromeLauncher implements BrowserLaunch {
   private readonly windowless: string | null;
+  private readonly packagedFlags?: string;
   private unbuildable = false;
   private given: string | null = null;
   private state: State = { kind: "idle" };
@@ -97,7 +98,12 @@ export class ChromeLauncher implements BrowserLaunch {
     this.language = options.language;
     this.host = options.host ?? chromeHost({ dataDir: options.dataDir, env, platform, arch: options.arch });
     this.sidecars = options.sidecars ?? new IdentitySidecars();
-    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(options.dataDir) : null;
+    const resources = env.OMB_DESKTOP_PACKAGED === "1" ? env.OMB_RESOURCES_PATH : undefined;
+    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(resources || options.dataDir) : null;
+    if (this.windowless && resources) {
+      this.packagedFlags = windowsLauncherFlagsPath(options.dataDir);
+      this.unbuildable = !existsSync(this.windowless);
+    }
   }
 
   /** The executable agent-browser is given; the same path for every browser this data dir starts. */
@@ -111,7 +117,7 @@ export class ChromeLauncher implements BrowserLaunch {
     this.box = box;
     if (this.state.kind === "ready" && this.state.launcher) {
       const launcher = { ...this.state.launcher, ...this.boxed() };
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...this.state, launcher };
     }
   }
@@ -152,7 +158,10 @@ export class ChromeLauncher implements BrowserLaunch {
     void this.prepare();
     this.followTimeZone();
     this.followLanguage();
-    return { AGENT_BROWSER_EXECUTABLE_PATH: this.path, AGENT_BROWSER_HIDE_SCROLLBARS: "0" };
+    return {
+      AGENT_BROWSER_EXECUTABLE_PATH: this.path, AGENT_BROWSER_HIDE_SCROLLBARS: "0",
+      ...(this.packagedFlags && this.path === this.windowless ? { OMB_CHROME_LAUNCHER_ARGS: this.packagedFlags } : {}),
+    };
   }
 
   /** The owner's app can give a Cloud its time zone at any time (server/time-zone.ts): the next Chrome this starts tells
@@ -164,7 +173,7 @@ export class ChromeLauncher implements BrowserLaunch {
     if (timeZone === state.launcher.timeZone) return;
     const launcher = { ...state.launcher, timeZone };
     try {
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...state, launcher };
       this.log(`browser: the next browser started tells time in ${timeZone ?? "the system's zone"}`);
     } catch (error) {
@@ -179,7 +188,7 @@ export class ChromeLauncher implements BrowserLaunch {
     if (language === state.launcher.language) return;
     const launcher = { ...state.launcher, language };
     try {
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...state, launcher };
       this.log(`browser: the next browser started uses ${language ?? "the system's language"}`);
     } catch (error) {
@@ -264,7 +273,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private launcherMissing(state: State): boolean {
-    return state.kind === "ready" && state.launcher !== undefined && !launcherFiles(this.path, this.options.platform).every((file) => existsSync(file));
+    return state.kind === "ready" && state.launcher !== undefined && !launcherFiles(this.path, this.options.platform, this.packagedFlags).every((file) => existsSync(file));
   }
 
   private fingerprintOr(state: Ready): string {
@@ -312,16 +321,18 @@ export class ChromeLauncher implements BrowserLaunch {
         ...this.boxed(),
         ...(platform === "linux" && browserCgroupDir(env[BROWSER_CGROUP_ENV]) ? { memoryGroup: browserCgroupDir(env[BROWSER_CGROUP_ENV])! } : {}),
       };
-      if (this.windowless) {
-        await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless).catch((error: unknown) => {
-          this.log(`browser: the windowless launcher could not be built (${message(error)}); Chrome starts through cmd.exe`);
-        });
-        if (!existsSync(this.windowless)) {
+      if (this.windowless && !this.unbuildable) {
+        try {
+          if (this.packagedFlags) await (this.options.checkLauncher ?? checkWindowsLauncher)(this.windowless, env);
+          else if (!existsSync(this.windowless)) await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless);
+        } catch (error) {
           this.unbuildable = true;
-          if (this.given === this.windowless) this.given = null;
+          this.log(`browser: the windowless launcher is unavailable (${message(error)}); Chrome starts through cmd.exe`);
         }
+        if (!existsSync(this.windowless)) this.unbuildable = true;
+        if (this.unbuildable && this.given === this.windowless) this.given = null;
       }
-      writeLauncher(this.path, launcher, platform);
+      writeLauncher(this.path, launcher, platform, this.packagedFlags);
       if (platform !== "win32") await (this.options.checkLauncher ?? runsLauncher)(this.path, this.chromeEnv());
     }
     return { kind: "ready", chrome, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, fingerprint: chromeFingerprint(chrome.path), ...(launcher ? { launcher } : {}) };
