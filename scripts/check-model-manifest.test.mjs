@@ -14,6 +14,10 @@ describe("the committed model manifest", () => {
     expect(fable).toMatchObject({ contextWindow: 1_000_000, minCliVersion: "2.1.321" });
     expect(doc().engines.claude.default).toBe("claude-sonnet-5-5");
     expect(doc().prices["claude-fable-5-2"]).toMatchObject({ inputPerMillion: 8, cachedInputPerMillion: 0.2, outputPerMillion: 40 });
+    for (const [id, inputPerMillion, cachedInputPerMillion, outputPerMillion] of [["claude-opus-5-6", 4, 0.2, 20], ["claude-sonnet-5-6", 2, 0.1, 10]]) {
+      expect(doc().engines.claude.models.find((model) => model.id === id), id).toMatchObject({ contextWindow: 1_000_000, minCliVersion: "2.1.354" });
+      expect(doc().prices[id], id).toMatchObject({ inputPerMillion, cachedInputPerMillion, outputPerMillion });
+    }
   });
 });
 
