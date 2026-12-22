@@ -4,7 +4,7 @@ import type { Routine } from "./routines.ts";
 import { nextCronRuns } from "../shared/routine-schedule.ts";
 import { nextOccurrence, type RoutineSchedule } from "./routine-schedules.ts";
 import { capTokens, effectiveCaps, type UsageCapsConfig } from "./usage-caps.ts";
-import type { UsageRow } from "./usage-ledger.ts";
+import { flushUsageLedger, readUsage, type UsageRow } from "./usage-ledger.ts";
 
 export const COST_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
@@ -103,6 +103,11 @@ export function routineCostSummary(
 
 /** The ledger's rows from the last 30 days, read for `routineCosts`. */
 export const costWindow = (now: number): { from: Date; to: Date } => ({ from: new Date(now - WINDOW_MS), to: new Date(now) });
+
+export async function readRoutineUsage(dataDir: string, now: number): Promise<UsageRow[]> {
+  await flushUsageLedger(dataDir);
+  return readUsage(dataDir, costWindow(now));
+}
 
 /** `GET /api/routines` → `costs` for these routines, from the ledger rows of `costWindow`. `caps` only for the owner. */
 export function routineCosts(

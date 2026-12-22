@@ -1,8 +1,12 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { costWindow, routineCosts, routineCostSummary, runsPerMonth, runUsage } from "./routine-cost.ts";
+import { costWindow, readRoutineUsage, routineCosts, routineCostSummary, runsPerMonth, runUsage } from "./routine-cost.ts";
 import type { Routine } from "./routines.ts";
-import type { UsageRow } from "./usage-ledger.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
+import { appendUsage, type UsageRow } from "./usage-ledger.ts";
 
 const NOW = Date.parse("2026-12-01T00:00:00Z");
 const HOUR = 60 * 60_000;
@@ -16,6 +20,18 @@ const row = (extra: Partial<UsageRow> = {}): UsageRow => ({
 
 type Projected = Pick<Routine, "id" | "botId" | "botIds" | "enabled" | "schedule" | "checks" | "script">;
 const routine = (extra: Partial<Projected> = {}): Projected => ({ id: "brief", botId: "scout", enabled: true, schedule: weekdays9am, ...extra });
+
+it("includes a completed run whose ledger write is still pending", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "routine-cost-"));
+  try {
+    const pending = appendUsage(dir, row());
+    const rows = await readRoutineUsage(dir, NOW);
+    expect(await pending).toBe(true);
+    expect(runUsage(rows).get("run-1")?.costUsd).toBe(0.1);
+  } finally {
+    await removeTempDir(dir);
+  }
+});
 
 describe("runUsage", () => {
   it("adds up every turn of a run, counting fresh input plus output like the caps do", () => {

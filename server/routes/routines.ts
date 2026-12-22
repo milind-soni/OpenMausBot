@@ -51,7 +51,7 @@ export interface RoutineRouteDeps {
   moveFrozen(): boolean;
   recordOwnerStartedRun(runId: string): void;
   /** What these routines' runs cost lately, as this viewer may read the usage ledger. */
-  routineCosts?(auth: RequestAuth, routines: readonly Routine[]): RoutineCosts;
+  routineCosts?(auth: RequestAuth, routines: readonly Routine[]): Promise<RoutineCosts>;
 }
 
 export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
@@ -65,7 +65,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
         runs: routineRunsFor((from, to) => routines.listRuns(from, to), url.searchParams).filter((run) => routineRunVisible(run, visible)),
         ...routineHistoryFor(routines, url.searchParams, (routine) => routineVisible(routine, visible)),
         runLimits: routineRunLimits(),
-        ...(deps.routineCosts ? { costs: deps.routineCosts(auth, listed) } : {}),
+        ...(deps.routineCosts ? { costs: await deps.routineCosts(auth, listed) } : {}),
       });
     }
     const routineBodyRefusal = (body: unknown, existing?: Routine): { status: number; error: string } | null => {
