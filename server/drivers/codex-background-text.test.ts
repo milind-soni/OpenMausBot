@@ -316,6 +316,46 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(call!.argv[call!.argv.indexOf("--model") + 1]).toBe(codex.models.default);
   });
 
+  const pendingCatalog = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+
+  it("keeps the latest endpoint labels and resets them when discovery fails", async () => {
+    const startup = pendingCatalog();
+    const catalog = (display_name: string) => Response.json({ models: [{ slug: "gateway-model", display_name }] });
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise)
+      .mockResolvedValueOnce(catalog("Current")).mockResolvedValueOnce(new Response(null, { status: 502 }));
+    try {
+      const codex = await create({}, false, true);
+      const raw = { default: "gateway-model", options: [{ id: "gateway-model", label: "gateway-model", custom: true }] };
+      expect(codex.models).toEqual(raw);
+      await codex.refreshModels!();
+      startup.resolve(catalog("Stale"));
+      await codex.startupModelRefresh;
+      expect(codex.models.options[0]?.label).toBe("Current");
+      await codex.refreshModels!();
+      expect(codex.models).toEqual(raw);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("runs endpoint background calls without waiting for labels", async () => {
+    const startup = pendingCatalog();
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise);
+    try {
+      const codex = await create({}, false, true);
+      expect(codex.startupModelRefresh).toBeDefined();
+      await codex.generateMemoryText!("hello");
+      expect(modelsRun()).toEqual(["gateway-model"]);
+    } finally {
+      startup.resolve(Response.json({ models: [] }));
+      request.mockRestore();
+    }
+  });
+
   it("uses only the direct endpoint for background calls and refuses a missing key", async () => {
     const codex = await create({}, false, true);
     await codex.generateMemoryText!("hello");

@@ -24,6 +24,7 @@ import { toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { noteToolsListed } from "./mcp-start-clock.ts";
 import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues, type ListingNote } from "./mcp-list-front.ts";
 import { readStdioLines } from "./stdio-lines.ts";
+import { FRESH_CONNECTION } from "./transient-retry.ts";
 
 type Json = Record<string, unknown>;
 
@@ -158,6 +159,7 @@ async function relayOnce(message: Json, timeoutMs: number): Promise<Json | null>
   const response = await relayFetch(UPSTREAM, {
     method: "POST",
     headers: {
+      ...FRESH_CONNECTION,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       ...upstreamHeaders,
