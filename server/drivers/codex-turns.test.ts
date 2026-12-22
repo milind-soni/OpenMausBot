@@ -68,7 +68,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     const dump = join(fx.scratch, "resume-exclude-turns.json"); process.env.FAKE_CODEX_DUMP = dump;
     await fx.create({ mode: "resume", environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
     await fx.instance.adapter.sendTurn({ threadId: "resume-exclude-turns", text: "Continue", resumeCursor: "codex-thread-1" });
-    await fx.recorder.until((event) => event.type === "turn.completed");
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.calls.find((call: { method: string }) => call.method === "thread/resume").params.excludeTurns).toBe(true);
   });
