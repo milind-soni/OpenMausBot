@@ -55,6 +55,7 @@ const SEARCH = gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH =
 const RECORD = gateEnv.OMB_GATE_RECORD || undefined;
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1" || SEARCH !== undefined;
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
+const TOOL_LIMIT = toolLimitFromEnv(process.env);
 /** Read from the process env, so the plain (non --config-env) mounts an ACP engine spawns carry it. */
 const TEXT_ONLY_TOOLS = textOnlyToolsFromEnv(process.env);
 
@@ -236,20 +237,17 @@ const observer = (() => {
 const appOnly = new Set<string>();
 const outputSchemas = new Map<string, boolean>();
 const spec = upstreamSpec();
-const outerToolLimit = toolLimitFromEnv(process.env);
-const upstreamToolLimit = toolLimitFromEnv(spec.env ?? {});
-const TOOL_LIMIT = outerToolLimit === undefined ? upstreamToolLimit
-  : upstreamToolLimit === undefined ? outerToolLimit : Math.min(outerToolLimit, upstreamToolLimit);
 if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 const childEnv: NodeJS.ProcessEnv = { ...process.env, ...spec.env };
 for (const key of Object.keys(childEnv)) if (key.startsWith("OMB_GATE_")) delete childEnv[key];
-// The gate fits, caps and records the list; a relay behind it must not do so first.
+// The gate fits, caps and records the list; a relay behind it must not do so first. A count limit set explicitly on
+// the upstream descriptor stays with that upstream, as before.
 delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
 delete childEnv[MCP_CLOCK_ENV];
 delete childEnv[LIST_CACHE_ENV];
-delete childEnv[TOOL_LIMIT_ENV];
+if (spec.env?.[TOOL_LIMIT_ENV] === undefined) delete childEnv[TOOL_LIMIT_ENV];
 
 const END_OF_INPUT_GRACE_MS = 5_000;
 const TREE_STOP_GRACE_MS = 1_500;

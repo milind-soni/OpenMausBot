@@ -92,7 +92,7 @@ describe("mcp-gate", () => {
   let lines: string[];
   let waiting: Array<(line: string) => void>;
 
-  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = []) => {
+  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = [], upstreamEnv: Record<string, string> = {}) => {
     const script = join(scratch, "reply.json");
     writeFileSync(script, JSON.stringify(reply));
     const upstreamJs = join(scratch, "upstream.cjs");
@@ -106,7 +106,7 @@ describe("mcp-gate", () => {
         OMB_GATE_UPSTREAM: JSON.stringify({
           command: process.execPath,
           args: [upstreamJs],
-          env: { SCRIPT: script, UPSTREAM_ONLY: "yes" },
+          env: { SCRIPT: script, UPSTREAM_ONLY: "yes", ...upstreamEnv },
         }),
         ...env,
       },
@@ -412,6 +412,12 @@ describe("mcp-gate", () => {
     expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
     send({ jsonrpc: "2.0", id: 8, method: "peek" });
     expect(JSON.parse(await nextLine()).result).toEqual({ limit: null });
+  });
+
+  it("keeps a tool count limit configured on the upstream descriptor", async () => {
+    start({ tools: [] }, {}, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "2" });
+    send({ jsonrpc: "2.0", id: 9, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "2" });
   });
 
   it("spawns an upstream named as a bare command on PATH", async () => {
