@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
-import { telegramApi, telegramChunks } from "./telegram-api.ts";
+import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
 import { telegramMessage } from "./telegram-messages.ts";
 import { voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
@@ -141,6 +141,17 @@ it("sends a reply once as a rich message and as plain text only when Telegram re
   await expect.poll(() => refused.disk.load()?.members[0]!.pending).toEqual([]);
   expect(refused.rich).toHaveBeenCalledTimes(1);
   expect(refused.sent).toEqual(telegramChunks(reply.trim()));
+});
+
+it("sends HTML tags outside code as text, so Telegram neither applies nor drops them", async () => {
+  const reply = "Set <your-token>, keep `<code>` and a < b.\n\n<div>\nblock\n</div>\n\n| A |\n|---|\n| <b>x</b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.";
+  expect(telegramMarkdown(reply)).toBe("Set &lt;your-token>, keep `<code>` and a < b.\n\n&lt;div>\nblock\n&lt;/div>\n\n| A |\n|---|\n| &lt;b>x&lt;/b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.");
+  expect(telegramMarkdown("**plain** reply")).toBe("**plain** reply");
+  const { telegram, rich, disk } = fixture(() => ({ state: "ended", text: "Use <name> here" }), account());
+  rich.mockImplementation(() => ok({ message_id: 1 }));
+  telegram.start();
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
+  expect(rich.mock.calls).toEqual([["Use &lt;name> here"]]);
 });
 
 it("retries a rate-limited rich message without sending the reply as plain text", async () => {

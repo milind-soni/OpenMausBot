@@ -1,3 +1,4 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 import { IMAGE_MAX_BYTES } from "./attachments.ts";
 import type { TelegramIssue } from "../shared/telegram.ts";
@@ -36,6 +37,27 @@ export function telegramChunks(text: string) {
     start = end;
   }
   return parts;
+}
+
+type MarkdownNode = { type: string; children?: MarkdownNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+
+/** In rich Markdown, Telegram applies the HTML tags it knows and drops the rest without an error.
+ * A reply shows every tag as text everywhere else, so each tag outside code is sent as text. */
+export function telegramMarkdown(text: string) {
+  const pending: MarkdownNode[] = [fromMarkdown(text)];
+  const tags: Array<[number, number]> = [];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.children) pending.push(...node.children);
+    const start = node.position?.start.offset, end = node.position?.end.offset;
+    if (node.type === "html" && start !== undefined && end !== undefined) tags.push([start, end]);
+  }
+  let result = "", cursor = 0;
+  for (const [start, end] of tags.sort((a, b) => a[0] - b[0])) {
+    result += text.slice(cursor, start) + text.slice(start, end).replaceAll("<", "&lt;");
+    cursor = end;
+  }
+  return result + text.slice(cursor);
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
@@ -107,7 +129,7 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
      * False means Telegram refused the content, so the caller can still send it as plain text. */
     async rich(chatId: number, markdown: string, topic?: number) {
       try {
-        await call("sendRichMessage", { chat_id: chatId, message_thread_id: topic, rich_message: { markdown } });
+        await call("sendRichMessage", { chat_id: chatId, message_thread_id: topic, rich_message: { markdown: telegramMarkdown(markdown) } });
         return true;
       } catch (error) {
         if (error instanceof TelegramError && error.issue === "delivery") return false;
