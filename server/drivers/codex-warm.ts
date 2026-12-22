@@ -56,6 +56,8 @@ export class CodexConnection {
   private link: CodexTurnLink | null = null;
   /** The pieces of a line not yet ended, joined only once its newline arrives. */
   private pending: string[] = [];
+  /** What a throwing handler left of a chunk: read before the next chunk, so no reply in it is lost. */
+  private carried = "";
   private readonly asked = new Map<number, (result: unknown) => void>();
   readonly child: ChildProcessWithoutNullStreams;
 
@@ -105,29 +107,37 @@ export class CodexConnection {
 
   // Only the new chunk is searched for a newline: searching an appended string makes V8 flatten and rescan all of it,
   // which on a reply of hundreds of MB in 64 KiB chunks takes minutes.
-  private read(chunk: string): void {
-    let start = 0, newline: number;
-    while ((newline = chunk.indexOf("\n", start)) !== -1) {
-      const tail = chunk.slice(start, newline);
-      const line = this.pending.length ? this.pending.join("") + tail : tail;
-      this.pending = [];
-      start = newline + 1;
-      if (!line.trim()) continue;
-      let message: any;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
+  private read(input: string): void {
+    const chunk = this.carried ? this.carried + input : input;
+    this.carried = "";
+    let start = 0, newline: number, finished = false;
+    try {
+      while ((newline = chunk.indexOf("\n", start)) !== -1) {
+        const tail = chunk.slice(start, newline);
+        const line = this.pending.length ? this.pending.join("") + tail : tail;
+        this.pending = [];
+        start = newline + 1;
+        if (!line.trim()) continue;
+        let message: any;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        this.stderrSinceOutput = "";
+        const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
+        if (answer) {
+          this.asked.delete(message.id);
+          answer(message.result);
+        } else if (this.link) this.link.message(message);
+        else this.absorb(message);
       }
-      this.stderrSinceOutput = "";
-      const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
-      if (answer) {
-        this.asked.delete(message.id);
-        answer(message.result);
-      } else if (this.link) this.link.message(message);
-      else this.absorb(message);
+      finished = true;
+    } finally {
+      const rest = start < chunk.length ? (start ? chunk.slice(start) : chunk) : "";
+      if (!finished) this.carried = rest;
+      else if (rest) this.pending.push(rest);
     }
-    if (start < chunk.length) this.pending.push(start ? chunk.slice(start) : chunk);
   }
 
   /** For a message no turn answers for: a request from the app-server is refused, and the token total of this connection's thread

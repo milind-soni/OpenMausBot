@@ -101,6 +101,20 @@ describe("a Codex app-server's replies", () => {
     expect(big.text.length).toBe(32 * 1024 * 1024);
     expect(await Promise.all([connection.ask("pair", null), connection.ask("second", null)])).toEqual([1, 2]);
   }, 20_000);
+
+  it("keeps the replies after one whose handler threw, and reads them with the next chunk", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    const connection = new CodexConnection(child) as unknown as { asked: Map<number, (result: unknown) => void>; read(chunk: string): void };
+    const got: unknown[] = [];
+    connection.asked.set(1, () => { throw new Error("handler failed"); });
+    connection.asked.set(2, (result) => got.push(result));
+    connection.asked.set(3, (result) => got.push(result));
+    expect(() => connection.read('{"id":1,"result":"a"}\n{"id":2,"result":"b"}\n{"id":3,')).toThrow("handler failed");
+    expect(got).toEqual([]);
+    connection.read('"result":"c"}\n');
+    expect(got).toEqual(["b", "c"]);
+  });
 });
 
 describe("kept Codex app-servers", () => {
