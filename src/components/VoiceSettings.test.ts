@@ -129,8 +129,17 @@ describe("VoiceSettings", () => {
     fixture.platform = "win32";
     fixture.advanced = false;
     fixture.config = { tts: { configured: true, ready: true, provider: "system", voice: "" } };
-    fixture.api.mockResolvedValue({ voices: [{ id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop" }] });
-    await render(bot("pepper"), vi.fn());
+    fixture.api.mockResolvedValue({ voices: [
+      { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop", locale: "en-US", description: "en-US — Female" },
+      { id: "Alex", label: "Alex", description: "Male" },
+    ] });
+    const onPatch = vi.fn();
+    await render(bot("pepper"), onPatch);
+    const picker = host.querySelector<HTMLSelectElement>("select[data-voice-picker]")!;
+    expect([...picker.options].slice(1).map((option) => option.textContent)).toEqual(["Microsoft Zira Desktop (en-US)", "Alex"]);
+    picker.value = "Microsoft Zira Desktop";
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onPatch).toHaveBeenCalledWith({ voice: "Microsoft Zira Desktop" });
     const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent === "Built-in Windows voices");
     expect(builtIn?.disabled).toBe(false);
     expect(builtIn?.getAttribute("aria-checked")).toBe("true");
