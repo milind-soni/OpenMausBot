@@ -44,12 +44,17 @@ describe("included X research access on the desktop", () => {
     }
   });
 
-  it("fetches a new token for a new sign-in on this computer", async () => {
+  it("fetches a new token for a new sign-in on this computer, and clears the one before while it asks", async () => {
     const { x, sent, fetchAccess } = sync();
     await x.onState(paid("device-1"));
-    await x.onState(paid("device-2"));
+    let answer;
+    fetchAccess.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const switched = x.onState(paid("device-2"));
+    expect(sent).toEqual([access, null]);
+    answer(access);
+    await switched;
     expect(fetchAccess).toHaveBeenCalledTimes(2);
-    expect(sent).toEqual([access, access]);
+    expect(sent).toEqual([access, null, access]);
   });
 
   it("a change of account with the Admin down: the account before's token doesn't stay with the server", async () => {
