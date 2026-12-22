@@ -28,6 +28,19 @@ export function parkedFilesKey(threadId: string, turnId?: string): string {
   return `${threadId}:${turnId ?? "active"}`;
 }
 
+/** Unstamped engine events belong to the thread's live turn; stamped events retain their own turn. */
+export function parkTurnFile(
+  parked: Map<string, ParkedTurnAttachment[]>,
+  event: { threadId: string; turnId?: string },
+  liveTurnId: string | undefined,
+  file: ParkedTurnAttachment,
+): void {
+  const key = parkedFilesKey(event.threadId, event.turnId ?? liveTurnId);
+  const files = parked.get(key) ?? [];
+  files.push(file);
+  parked.set(key, files);
+}
+
 /** Takes what a settling turn parked, and with it anything parked on the thread under another turn: a thread runs one
  * turn at a time, so a file parked under any other key would otherwise never reach the person. */
 export function takeParkedFiles(

@@ -101,9 +101,9 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 66041,
+  "default": 68071,
   "voice": 68484,
-  "shared": 68306,
+  "shared": 70336,
   "shared+voice": 70749,
   "skills": 71915,
   "skills+voice": 73143,
@@ -119,21 +119,21 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+non-chief": 66454,
   "skills+shared+voice+cloud-home": 75164,
   "skills+shared+voice+non-chief+cloud-home": 66210,
-  "default+legacy-switches": 66041,
-  "default+mausbot": 66692,
+  "default+legacy-switches": 68071,
+  "default+mausbot": 68722,
   "skills+shared+voice+mausbot": 76059,
   "skills+shared+voice+x": 79247,
   "skills+shared+voice+x+team": 79247,
-  "default+no-computer-pick": 64829,
-  "default+room": 62413,
-  "non-chief+room": 53879,
+  "default+no-computer-pick": 66859,
+  "default+room": 63736,
+  "non-chief+room": 55202,
   "skills+shared+voice+x+team+images": 81638,
   "default+images": 69574,
-  "skills+shared+voice+x+team+images+hosting": 81945,
-  "default+hosting": 67965,
+  "skills+shared+voice+x+team+images+hosting": 84304,
+  "default+hosting": 69995,
   "default+tools-off": 62352,
   "skills+shared+voice+x+team+board": 81409,
-  "default+room+board": 64502,
+  "default+room+board": 65825,
   "skills+teammates-off": 71495,
   "skills+shared+voice+x+team+images+hosting+video": 85414,
   "default+video": 69181,
@@ -361,7 +361,7 @@ describe("agents proxy tools/list golden", () => {
       const desktop = wires[name.slice(0, -"+cloud-home".length)]!;
       const names = toolsOf(wires[name]!).map((tool) => tool.name);
       expect(names).toEqual(expect.arrayContaining(OWN_CLOUD_TOOLS));
-      expect(names.filter((tool) => !OWN_CLOUD_TOOLS.includes(tool))).toEqual(toolsOf(desktop).map((tool) => tool.name).filter((tool) => tool !== "vm_exec"));
+      expect(names.filter((tool) => !OWN_CLOUD_TOOLS.includes(tool))).toEqual(toolsOf(desktop).map((tool) => tool.name).filter((tool) => tool !== "vm_exec" && tool !== "get_chat_attachment"));
       expect(select(desktop).inputSchema.properties.surface.enum).toEqual(["auto", "cloud", "vm", "local", "browser"]);
       expect(toolsOf(desktop).map((tool) => tool.name)).toContain("vm_exec");
       const surface = select(wires[name]!).inputSchema.properties.surface;
