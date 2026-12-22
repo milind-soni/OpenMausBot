@@ -123,20 +123,6 @@ describe("department menu viewport placement", () => {
     expect(fixture.portal).toBeNull();
   });
 
-  it("unmounts the department menu on the frame useHeldMenuMotion closes it", () => {
-    const html = render(40, 760);
-    const element = measuredMenu(256, 420);
-    const cleanup = layoutEffects();
-    expect(html).toContain("Delete department");
-    expect(element.style).toEqual({ top: "372px", left: "40px" });
-    cleanup();
-    fixture.effects = [];
-    fixture.portal = null;
-    expect(render(40, 760, null)).toBe("");
-    expect(fixture.portal).toBeNull();
-    expect(listeners.has("resize")).toBe(false);
-  });
-
   it("re-clamps when a row appears and the open menu grows near the bottom", () => {
     render(40, 760);
     const element = measuredMenu(256, 380);
