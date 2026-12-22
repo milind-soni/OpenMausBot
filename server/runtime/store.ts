@@ -50,6 +50,7 @@ const assignmentSchema = z.object({
   brief: z.string(),
   doneWhen: z.string().optional(),
   goalRunId: z.string().optional(),
+  sourceMessageId: z.string().min(1).optional(),
   status: z.enum(["queued", "running", "needs_input", "waiting", "resume", "completed", "failed", "cancelled"]),
   outcome: z.enum(["done", "needs_input", "cap_continued", "stalled", "interrupted", "budget", "provider_error", "denied",
     "expired", "stopped", "refused", "duplicate"]).optional(),

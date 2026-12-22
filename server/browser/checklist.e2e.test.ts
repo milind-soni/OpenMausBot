@@ -5,6 +5,8 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { loginPlace } from "../../shared/logins.ts";
+import { fillLogin } from "../login-fill.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 import { FixtureServer } from "./cdp/testing/fixtures.ts";
@@ -82,6 +84,28 @@ suite("the bots' browser service on real Chrome", () => {
     expect(real.text(await real.call(target, "agent_browser_click", { selector: "#same" }))).toContain(`The page is now ${url}`);
     expect(Date.now() - started).toBeLessThan(5_000);
   }, hostTimeout(120_000));
+
+  it("blocks room previews after fill_login and a failed clear on another active tab", async () => {
+    const target = bot();
+    const url = page("/room-login", `<form><input autocomplete="username"><input id="pw" type="password" autocomplete="current-password"></form>
+      <script>
+        const box = document.getElementById("pw");
+        box.addEventListener("change", () => { if (!box.value) box.value = "restored"; });
+      </script>`);
+    await real.call(target, "agent_browser_open", { url });
+    const login = { ...loginPlace("127.0.0.1"), id: "room", username: "fixture", source: "settings" as const, secrets: async () => ({ password: "fixture-only", totp: null }) };
+    const result = await real.service.withSecretInput(target, () => fillLogin({
+      submit: false, candidates: async () => [login], available: async () => [],
+    }, { ...real.service.loginDeps(target), remember: () => {} }));
+    expect(result.ok).toBe(true);
+    expect(result.filled).toContain("password");
+    await expect(real.service.previewFrame(target.session, "room")).rejects.toThrow("A filled secret");
+    await real.call(target, "agent_browser_tabs", { action: "new", url: page("/other-room-tab", "<p>Other</p>") });
+    expect((await status(target)).url).toContain("/other-room-tab");
+    await expect(result.held!.clear!()).rejects.toThrow("Could not clear");
+    await expect(real.service.previewFrame(target.session, "room")).rejects.toThrow("A filled secret");
+    await real.service.close(target.session);
+  }, hostTimeout(90_000));
 
   it("keeps a bot's sign-in when its browser closes and starts again", async () => {
     const target = bot();
