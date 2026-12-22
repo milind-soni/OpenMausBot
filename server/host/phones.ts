@@ -1,3 +1,4 @@
+import { desktopLocation } from "../phones/desktop-location.ts";
 // The owner's paired phones as bot tools, wired once by server/index.ts: the registry and the jobs a phone polls, which
 // sends came from a phone, whose turn may reach the phones, what a turn mounts and is told, and the /api/phones routes.
 import { randomUUID } from "node:crypto";
@@ -128,6 +129,7 @@ export function createPhones(deps: PhonesDeps) {
   };
 
   const host = createPhoneHost({
+    desktopLocation: deps.shared || deps.cloudHome ? undefined : desktopLocation,
     registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
     inRoom: (threadId) => Boolean(store.groupByThread(threadId)),
     appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); },
