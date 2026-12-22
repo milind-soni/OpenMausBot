@@ -65,7 +65,10 @@ function check(db: DatabaseSync) {
 function checkTarget(db: DatabaseSync, home: string) {
   const { bots } = settings.parse(JSON.parse(readFileSync(join(home, "bot-api.json"), "utf8")));
   const installed = bots.filter(bot => bot.platform);
-  const rows = db.prepare("SELECT i.id,i.bot,b.tenant FROM installations i LEFT JOIN bindings b ON i.bot=b.bot").all();
+  // A held installation without a tenant whose Bot API was switched off: only the journal names it, until `recover`.
+  const rows = db.prepare("SELECT i.id,i.bot,b.tenant,p.held FROM installations i LEFT JOIN bindings b ON i.bot=b.bot " +
+    "LEFT JOIN protection p ON p.installation=i.id").all()
+    .filter(row => row.held !== 1 || row.tenant !== null || installed.some(item => item.botId === row.bot));
   ensure(installed.length === rows.length, "Installation count mismatch");
   for (const row of rows) {
     const target = installed.find(item => item.botId === row.bot)?.platform;
