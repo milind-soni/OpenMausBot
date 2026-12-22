@@ -2,6 +2,7 @@ import { track } from "@/lib/analytics";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError, type Action, type AppState, type Group, type Message } from "@/state/store";
 import { callThread, currentCall, endCall, onCallChange, startCall } from "./call";
+import { randomUuid } from "./random-uuid";
 import { openRoomThreadThen } from "./room-feed";
 import type { MeetingBlockerAction, MeetingBlockersView } from "../../shared/wire";
 
@@ -17,7 +18,7 @@ type Ended = { summary?: { minutes: number; bots: number; items: number } };
 
 const BEAT_MS = 20_000;
 /** This window, so a second window on the same room is told the meeting is held elsewhere. */
-const client = `window-${crypto.randomUUID()}`;
+const client = `window-${randomUuid()}`;
 
 let open: OpenMeeting | null = null;
 let starting: string | null = null;
@@ -69,7 +70,7 @@ export async function startMeeting(group: Pick<Group, "id">, store: { dispatch: 
   try {
     const made = await api<Started>(`/api/groups/${group.id}/meetings`, {
       method: "POST",
-      body: JSON.stringify({ sendId: `meeting-${crypto.randomUUID()}`, title: meetingTitle(new Date()), client }),
+      body: JSON.stringify({ sendId: `meeting-${randomUuid()}`, title: meetingTitle(new Date()), client }),
     });
     if (made.group) store.dispatch({ type: "groupPatched", group: made.group });
     if (open) finish();

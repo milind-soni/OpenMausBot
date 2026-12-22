@@ -153,7 +153,7 @@ export function CallTargetButton({
   const cloudHome = config?.cloudHome === true;
   const [helpOpen, setHelpOpen] = useState(false);
   const [roomSetup, setRoomSetup] = useState(false);
-  const canSetRoom = meetingMembers?.length && !remoteClient && !cloudHome && capabilities.host.platform === "darwin" && (!configured || config?.tts?.provider === "system");
+  const canSetRoom = voiceSetupRequired && meetingMembers?.length && !remoteClient && !cloudHome && capabilities.host.platform === "darwin" && (!configured || config?.tts?.provider === "system");
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [voiceSetupBotId, setVoiceSetupBotId] = useState(setupBotId);
   if (voiceSetupRequired && setupBotId !== voiceSetupBotId) setVoiceSetupBotId(setupBotId);
@@ -242,7 +242,7 @@ export function CallTargetButton({
       } else void live(liveThreadId);
       return;
     }
-    if (voiceSetupRequired && canSetRoom) { setRoomSetup(true); return; }
+    if (canSetRoom) { setRoomSetup(true); return; }
     if (!turnsReady) {
       setHelpOpen(true);
       return;
@@ -306,7 +306,7 @@ export function CallTargetButton({
             closePopovers();
             return;
           }
-          if (voiceSetupRequired && canSetRoom) { start("turns"); return; }
+          if (canSetRoom) { start("turns"); return; }
           if (unavailable) {
             setMenuOpen(false);
             setHelpOpen((open) => !open);
