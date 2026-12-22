@@ -527,6 +527,6 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   await assert.rejects(closing, { name: "AbortError" });
   assert.equal(await picker.replies(popup.signal), false);
   assert.equal(picker.canOpen(draft, popup.signal), false);
-  assert.equal(reads, 6);
+  assert.equal(reads, 7);
   owner.abort();
 });
