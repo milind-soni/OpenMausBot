@@ -335,6 +335,58 @@ describe("mcp-gate in-process built-ins", () => {
     expect(await gate.waitExit()).toBe(0);
   });
 
+  it("caps a built-in list after selection when only the descriptor sets OMB_TOOL_LIMIT", async () => {
+    onRequest = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ result: { tools: [
+        { name: "data_drop", description: "Drop", inputSchema: { type: "object", properties: {} } },
+        { name: "data_query", description: "Query", inputSchema: { type: "object", properties: {} } },
+        { name: "data_extra", description: "Extra", inputSchema: { type: "object", properties: {} } },
+      ] } }));
+    };
+
+    const gated = gateServer({
+      name: "data",
+      server: dataServer({ OMB_TOOL_LIMIT: "1" }),
+      threadId: "t-nested-limit",
+      budget: 0,
+      toolScope: { deny: ["mcp:data:data_drop"] },
+    })!;
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-nested-limit") });
+    gates.push(gate.proc);
+
+    expect(toolNames(await gate.rpc(1, "tools/list"))).toEqual(["data_query"]);
+
+    gate.proc.stdin.end();
+    expect(await gate.waitExit()).toBe(0);
+  });
+
+  it("uses the tighter descriptor tool limit when the outer limit is looser", async () => {
+    onRequest = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ result: { tools: [
+        { name: "data_drop", description: "Drop", inputSchema: { type: "object", properties: {} } },
+        { name: "data_query", description: "Query", inputSchema: { type: "object", properties: {} } },
+        { name: "data_extra", description: "Extra", inputSchema: { type: "object", properties: {} } },
+      ] } }));
+    };
+
+    const gated = gateServer({
+      name: "data",
+      server: dataServer({ OMB_TOOL_LIMIT: "1" }),
+      threadId: "t-tighter-limit",
+      budget: 0,
+      toolScope: { deny: ["mcp:data:data_drop"] },
+    })!;
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-tighter-limit"), OMB_TOOL_LIMIT: "5" });
+    gates.push(gate.proc);
+
+    expect(toolNames(await gate.rpc(1, "tools/list"))).toEqual(["data_query"]);
+
+    gate.proc.stdin.end();
+    expect(await gate.waitExit()).toBe(0);
+  });
+
   it("caps in-flight harness-MCP requests at 16", async () => {
     const held: Array<() => void> = [];
     let allHeld!: () => void;

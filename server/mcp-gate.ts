@@ -55,7 +55,6 @@ const SEARCH = gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH =
 const RECORD = gateEnv.OMB_GATE_RECORD || undefined;
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1" || SEARCH !== undefined;
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
-const TOOL_LIMIT = toolLimitFromEnv(process.env);
 /** Read from the process env, so the plain (non --config-env) mounts an ACP engine spawns carry it. */
 const TEXT_ONLY_TOOLS = textOnlyToolsFromEnv(process.env);
 
@@ -237,6 +236,10 @@ const observer = (() => {
 const appOnly = new Set<string>();
 const outputSchemas = new Map<string, boolean>();
 const spec = upstreamSpec();
+const outerToolLimit = toolLimitFromEnv(process.env);
+const upstreamToolLimit = toolLimitFromEnv(spec.env ?? {});
+const TOOL_LIMIT = outerToolLimit === undefined ? upstreamToolLimit
+  : upstreamToolLimit === undefined ? outerToolLimit : Math.min(outerToolLimit, upstreamToolLimit);
 if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 const childEnv: NodeJS.ProcessEnv = { ...process.env, ...spec.env };
