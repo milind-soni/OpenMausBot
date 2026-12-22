@@ -323,6 +323,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
       let describe: () => string | undefined = () => undefined;
       timer = setTimeout(() => resolve({ ok: false, error: NOT_STARTED }), THREAD_START_MS);
       const startClock = () => {
+        if (abort.signal.aborted) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
           const output = describe();
