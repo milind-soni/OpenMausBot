@@ -10188,8 +10188,6 @@
   "call.turns.saySomething": "Zeg iets…",
   "call.turns.tryMicrophone": "Microfoon opnieuw proberen",
   "call.turns.keysHint": "Houd {keys} ingedrukt om te praten · Spatie onderbreekt · Esc hangt op",
-  "call.group.sayNameOf": "Noem de naam van een lid — {names} — of zeg iedereen.",
-  "call.group.sayName": "Noem de naam van een lid — of zeg iedereen.",
   "call.group.bringingIn": "Groep wordt erbij gehaald",
   "call.group.speaking": "{name} spreekt",
   "call.group.member": "Groepslid",

@@ -9996,8 +9996,6 @@
   "call.turns.saySomething": "Katakan sesuatu…",
   "call.turns.tryMicrophone": "Coba mikrofon lagi",
   "call.turns.keysHint": "Tahan {keys} untuk bicara · Spasi untuk menyela · Esc untuk menutup panggilan",
-  "call.group.sayNameOf": "Sebutkan nama anggota — {names} — atau ucapkan “semua”.",
-  "call.group.sayName": "Sebutkan nama anggota — atau ucapkan “semua”.",
   "call.group.bringingIn": "Menghubungkan grup",
   "call.group.speaking": "{name} sedang berbicara",
   "call.group.member": "Anggota grup",

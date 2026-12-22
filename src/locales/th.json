@@ -9343,8 +9343,6 @@
   "call.turns.saySomething": "พูดได้เลย…",
   "call.turns.tryMicrophone": "ลองใช้ไมโครโฟนอีกครั้ง",
   "call.turns.keysHint": "กด {keys} ค้างไว้เพื่อพูด · Space เพื่อขัดจังหวะ · Esc เพื่อวางสาย",
-  "call.group.sayNameOf": "พูดชื่อสมาชิก — {names} — หรือพูดว่าทุกคน",
-  "call.group.sayName": "พูดชื่อสมาชิกหรือพูดว่าทุกคน",
   "call.group.bringingIn": "กำลังเชิญกลุ่มเข้าร่วม",
   "call.group.speaking": "{name} กำลังพูด",
   "call.group.member": "สมาชิกกลุ่ม",

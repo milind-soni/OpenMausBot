@@ -407,9 +407,15 @@ const __APP_VERSION__: string;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
-      /** Start native dictation. Call mode supplies endpointMs so silence
-       * finalizes a turn; composer dictation omits it and remains manual. */
-      speechStart(options?: { endpointMs?: number }): Promise<void>;
+      meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
+      /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
+       * Decisions retain the full pause. Manual dictation omits both settings.
+       * `talkOver`: one session for the whole meeting, which also hears the person while a bot's voice plays
+       * (`playing`). It ends with `no-echo-cancel` where this Mac cannot take that voice out of the microphone, and with
+       * `audio-changed` when the sound device changed under it. */
+      speechStart(options?: { endpointMs?: number; meetingNames?: string[]; meetingPause?: "conversation" | "decision"; talkOver?: boolean; playing?: boolean }): Promise<void>;
+      /** Tells a `talkOver` session whether a bot's voice is playing; false when no such session is on. */
+      speechTurn?(turn: { playing: boolean; meetingPause?: "conversation" | "decision" }): Promise<boolean>;
       speechStop(): Promise<void>;
       /** Finish capture and emit the recognizer's final transcript. */
       speechFinish?(): Promise<void>;
@@ -420,7 +426,9 @@ const __APP_VERSION__: string;
       /** A call holds the microphone, so the talk shortcut waits. */
       callActive?(active: boolean): Promise<void>;
       onSpeechTranscript(
-        cb: (line: { partial?: boolean; text?: string; error?: string }) => void,
+        /** A `talkOver` session sends `voice`: true when someone is heard over a bot's voice (`sustained` once they go on
+         * after it is held), false when that ended without words. */
+        cb: (line: { partial?: boolean; text?: string; error?: string; voice?: boolean; sustained?: boolean }) => void,
       ): () => void;
       onSpeechEnd(cb: (info: { code: number | null; reason?: string; message?: string }) => void): () => void;
       /** Absolute path of a dropped File ("" when the drag carried no
@@ -436,7 +444,7 @@ const __APP_VERSION__: string;
       /** Triggers the macOS microphone prompt; resolves true when granted. */
       permRequestMic(): Promise<boolean>;
       /** Opens System Settings on a privacy pane: mic|screen|speech|accessibility. */
-      permOpenSettings(pane: "mic" | "screen" | "speech" | "accessibility"): Promise<void>;
+      permOpenSettings(pane: "mic" | "dictation" | "screen" | "speech" | "accessibility"): Promise<void>;
       /** Relaunch the local desktop app through its normal shutdown cleanup. */
       relaunch?(): Promise<boolean>;
       /** Copies an engine install command and opens a blank terminal. False

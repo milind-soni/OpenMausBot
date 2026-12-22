@@ -9566,8 +9566,6 @@
   "call.turns.saySomething": "何か話してください…",
   "call.turns.tryMicrophone": "マイクをもう一度試す",
   "call.turns.keysHint": "{keys} を押したまま話す · Space で割り込み · Esc で通話終了",
-  "call.group.sayNameOf": "メンバーの名前（{names}）か「全員」と言ってください。",
-  "call.group.sayName": "メンバーの名前か「全員」と言ってください。",
   "call.group.bringingIn": "グループを呼び出しています",
   "call.group.speaking": "{name} が話しています",
   "call.group.member": "グループのメンバー",

@@ -9295,8 +9295,6 @@
   "call.turns.saySomething": "Di' qualcosa…",
   "call.turns.tryMicrophone": "Prova il microfono di nuovo",
   "call.turns.keysHint": "Tieni premuto {keys} per parlare · Spazio interrompe · Esc chiude la chiamata",
-  "call.group.sayNameOf": "Di' il nome di un membro ({names}), oppure di' “everyone”.",
-  "call.group.sayName": "Di' il nome di un membro, oppure di' “everyone”.",
   "call.group.bringingIn": "Collegamento del gruppo in corso",
   "call.group.speaking": "{name} sta parlando",
   "call.group.member": "Membro del gruppo",

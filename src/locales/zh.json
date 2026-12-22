@@ -9324,8 +9324,6 @@
   "call.turns.saySomething": "说点什么…",
   "call.turns.tryMicrophone": "重试麦克风",
   "call.turns.keysHint": "按住 {keys} 说话 · 空格键打断 · Esc 挂断",
-  "call.group.sayNameOf": "说出成员的名字——{names}——或说“全体”。",
-  "call.group.sayName": "说出成员的名字——或者说“全体”。",
   "call.group.bringingIn": "正在接入群组",
   "call.group.speaking": "{name} 正在说话",
   "call.group.member": "群组成员",

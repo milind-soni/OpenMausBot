@@ -9835,8 +9835,6 @@
   "call.turns.saySomething": "Diga alguma coisa…",
   "call.turns.tryMicrophone": "Tentar usar o microfone novamente",
   "call.turns.keysHint": "Segure {keys} para falar · Space interrompe · Esc desliga",
-  "call.group.sayNameOf": "Diga o nome de um membro — {names} — ou diga “everyone”.",
-  "call.group.sayName": "Diga o nome de um membro — ou diga “everyone”.",
   "call.group.bringingIn": "Chamando o grupo",
   "call.group.speaking": "{name} está falando",
   "call.group.member": "Membro do grupo",
