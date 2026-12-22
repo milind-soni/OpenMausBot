@@ -91,10 +91,19 @@ describe("skills library store", () => {
     writeFileSync(join(library.skillsLibraryRoot(), "skills", "audit", "SKILL.md"), SKILL("audit", "Tampered."), { mode: 0o600 });
     const [listing] = library.listLibrarySkills().filter((skill) => skill.name === "audit");
     expect(listing.enabled).toBe(false);
+    expect(listing.blocked).toBe(true);
     expect(listing.warnings).toContain("stored skill files changed after review — enablement is blocked");
     expect(library.readLibrarySkillFile("audit")).toBeNull();
     const approve = library.setLibrarySkillReviewState("audit", "approved");
     expect(approve).toEqual({ error: "stored skill files changed after review — the library entry cannot be approved" });
+  });
+
+  it("an unapproved library entry never becomes blocked", () => {
+    library.installLibrarySkill({ name: "draft", instructions: SKILL("draft"), source: "a", reviewState: "disabled" });
+    writeFileSync(join(library.skillsLibraryRoot(), "skills", "draft", "SKILL.md"), SKILL("draft", "Edited."), { mode: 0o600 });
+    const [listing] = library.listLibrarySkills().filter((skill) => skill.name === "draft");
+    expect(listing).toMatchObject({ enabled: false, warnings: ["stored skill files changed after review — enablement is blocked"] });
+    expect(listing.blocked).toBeUndefined();
   });
 
   it("stores a whole skill folder, records its GitHub origin and blocks it once a file beside SKILL.md changes", () => {
@@ -123,7 +132,7 @@ describe("skills library store", () => {
 
     writeFileSync(join(folder, "scripts", "run.sh"), "#!/bin/sh\necho changed\n");
     const [changed] = library.listLibrarySkills(root);
-    expect(changed).toMatchObject({ enabled: false, warnings: ["stored skill files changed after review — enablement is blocked"] });
+    expect(changed).toMatchObject({ enabled: false, blocked: true, warnings: ["stored skill files changed after review — enablement is blocked"] });
     expect(library.installLibrarySkill({ name: "escapes", instructions: SKILL("escapes"), source: "a", files: [{ path: "../x.md", content: "x" }], root }))
       .toEqual({ error: expect.stringContaining("outside the skill folder") });
     expect(existsSync(join(root, "skills", "x.md"))).toBe(false);

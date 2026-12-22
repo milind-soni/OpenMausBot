@@ -80,6 +80,8 @@ export interface SkillsLibraryHostDeps {
   instanceOf?(instanceId: string): TurnInstance | undefined;
   /** A configured Local VM workspace for the Skills page, without starting or reserving a VM. */
   projectVmWorkspace?(bot: BotRecord, threadId: string): string | undefined;
+  /** Each listing, so a skill blocked because its files changed after review is reported once. */
+  blockedSkills?(bot: BotRecord, skills: readonly SkillListing[]): void;
   /** The computers and clouds a bot runs on by default, which device-scoped workspace skills follow. */
   skillDeviceIds?(bot: BotRecord): string[];
   /** False for a folder on a drive macOS would ask about first: a listing never reads it until a turn has asked. */
@@ -131,10 +133,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const natives = nativesFor(bot, threadId).filter((skill) => !names.has(skill.name));
     for (const skill of natives) names.add(skill.name);
     const project = (includeVm ? projectForListing(bot, threadId) : projectFor(bot, threadId)).filter((skill) => !names.has(skill.name));
-    return [
+    const answer = [
       ...listed, ...natives.map((skill) => nativeSkillListing(skill, isNativeSkillEnabled(bot.id, skill.name))),
       ...project.map(projectSkillListing),
     ];
+    try {
+      deps.blockedSkills?.(store.bot(bot.id) ?? bot, answer);
+    } catch {
+    }
+    return answer;
   };
   const readBotSkillFile = (bot: BotRecord, name: string): string | null => {
     const own = readSkillFile(bot.id, name);
@@ -420,6 +427,16 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
 
     skillsIndex(bot: BotRecord, threadId: string | undefined, instance?: TurnInstance, cwd?: string | null): string {
       const assigned = threadId === undefined ? (skillsLibraryEnabled(cfg) ? bot.assignedSkills ?? [] : undefined) : conversationSkills(bot, threadId);
+      // A turn is where a skill blocked by a changed file is first missed; say so once, in the bot's own chat. The settings
+      // preview also builds this index with no thread, and a read must not write to the chat.
+      if (threadId !== undefined) {
+        try {
+          const current = liveBot(bot);
+          const own = ownSkills(current);
+          deps.blockedSkills?.(current, [...own, ...importedSkillListings(bot.id, new Set(own.map((skill) => skill.name)), aboutBot(current))]);
+        } catch {
+        }
+      }
       const resolvedNames = new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name));
       const ws = workspaceSkillsForBot(wsBot(bot), resolvedNames);
       const available = modelInvocableSkills(importsFor(bot, assigned, instance)).filter((skill) => !ws.some((one) => one.name === skill.name));
