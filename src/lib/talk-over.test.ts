@@ -27,4 +27,6 @@ it("suspects an echo only when every word is in the phrase being read", () => {
   expect(echoes("stop", undefined)).toBe(false);
   expect(echoes("待って", "どのリポジトリですか")).toBe(false);
   expect(echoes("...", "Which repo?")).toBe(false);
+  expect(echoes("not now", "We should ship now, not tomorrow.")).toBe(false);
+  expect(echoes("should ship not tomorrow", "We should ship now, not tomorrow.")).toBe(true);
 });

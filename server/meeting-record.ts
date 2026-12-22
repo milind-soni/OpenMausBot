@@ -93,8 +93,10 @@ function workCard(meeting: MeetingRecord, botName: (botId: string) => string, ma
 export function recapInstruction(meeting: MeetingRecord, botName: (botId: string) => string): string {
   const language = conversationLanguage(meeting.threadId);
   const promised = kept(meeting).map((item) => {
-    const closed = item.blocker?.withdrawn ? serverLine(language, "server.roomMeetings.choiceWithdrawn") + " · " : "";
-    return `- ${botName(item.botId)}: ${closed}${itemTitle(item)}`;
+    const states = [itemState(item)];
+    if (item.blocker?.withdrawn && item.state !== "sent") states.unshift("server.roomMeetings.choiceWithdrawn");
+    const standing = states.map((state) => serverLine(language, state, { reason: item.reason ?? "" })).join(" · ");
+    return `- ${botName(item.botId)}: ${itemTitle(item)} · ${standing}`;
   }).join("\n");
   return [
     serverLine(language, "server.roomMeetings.recapAsk"),

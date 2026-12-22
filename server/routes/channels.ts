@@ -521,15 +521,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
       }
       const meetingRefused = !meetingId ? null : deps.meetingLine ? deps.meetingLine(auth, group.id, threadId, meetingId) : { status: 409, code: "meeting_over", error: "Meetings are not held here." };
-      if (meetingRefused) return json(res, meetingRefused.status, { error: meetingRefused.error, code: meetingRefused.code });
+      const sendId = parseSendId(body.sendId);
+      const replyTo = resolveReplyTarget(threadId, body.replyToId);
+      // A line the meeting took before it ended still gets its receipt when its first answer was lost.
+      const taken = meetingRefused?.code === "meeting_over" && sendId !== undefined
+        && acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode).kind === "match";
+      if (meetingRefused && !taken) return json(res, meetingRefused.status, { error: meetingRefused.error, code: meetingRefused.code });
       // What the person pointed at in a member's page: only a typed chat line carries it, and it goes to the page's bot.
       const pointing = body.pointed !== undefined && body.pointed !== null;
       if (pointing && channelMode === "goal") return json(res, 400, { error: "a goal is a plain typed message" });
       const pointed = pointing ? prepareRoomPointed(store, threadId, body.pointed) : null;
       if (pointed && !pointed.ok) return json(res, pointed.status, refusalBody(pointed));
       const pick = pointed?.pick;
-      const sendId = parseSendId(body.sendId);
-      const replyTo = resolveReplyTarget(threadId, body.replyToId);
       // A bot's shell is a loopback caller too: with no paired session and no browser origin the message
       // is stamped, not trusted as typed (readers, posting budget and transcript see the stamp), and logged.
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";

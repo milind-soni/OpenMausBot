@@ -59,6 +59,7 @@ describe("meetingAddress", () => {
 
   it("refuses to guess between bots that share a name", () => {
     expect(meetingAddress("Maya, status?", [maya, { id: "maya-2", name: "maya" }, theo])).toEqual({ kind: "ambiguous", name: "Maya" });
+    expect(meetingAddress("Is Maya there?", [maya, { id: "maya-2", name: "maya" }, theo])).toEqual({ kind: "ambiguous", name: "Maya" });
   });
 
   it("works for names in other scripts", () => {

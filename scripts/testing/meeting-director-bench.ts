@@ -261,7 +261,10 @@ function judge(check: Check, row: Row): string[] {
     if (mine.length && !mine.some((task) => pattern.test(`${task.title} ${task.brief}`))) wrong.push(`${name}'s task is not about ${pattern}`);
   }
   if (check.speakers && !same(check.speakers, spoke)) wrong.push(`[${spoke}] spoke instead of [${check.speakers}]`);
-  if (check.oneOf && !(spoke.length === 1 && check.oneOf.includes(spoke[0]!)) && !row.consults.some((name) => check.oneOf!.includes(name))) wrong.push(`[${spoke}] spoke instead of one of [${check.oneOf}]`);
+  if (check.oneOf) {
+    const answered = [...new Set([...spoke, ...row.consults])];
+    if (answered.length !== 1 || !check.oneOf.includes(answered[0]!)) wrong.push(`[${answered}] answered instead of one of [${check.oneOf}]`);
+  }
   if (check.maxSpeakers !== undefined && spoke.length > check.maxSpeakers) wrong.push(`${spoke.length} teammates spoke, at most ${check.maxSpeakers} should`);
   if (check.consult && !same(check.consult, row.consults)) wrong.push(`consulted [${row.consults}] instead of [${check.consult}]`);
   if (check.dropped && !same(check.dropped, row.dropped)) wrong.push(`dropped for [${row.dropped}] instead of [${check.dropped}]`);
@@ -377,21 +380,23 @@ async function play(scenario: Scenario): Promise<{ log: string; failed: number; 
     sentAt = Date.now();
     brain.hearing();
     const first = brain.hear(id, step.line, new AbortController().signal);
-    let outcome = await (step.more ? Promise.race([first, sleep(step.more.afterMs).then(() => null)]) : first);
+    let outcome: Awaited<typeof first>;
     if (step.more) {
+      await sleep(step.more.afterMs);
       const next = `m${++ids}`;
       lines.push({ id: next, speaker: PERSON, text: step.more.line });
       brain.hearing();
       const [early, late] = await Promise.all([first, brain.hear(next, step.more.line, new AbortController().signal)]);
       if (early.kind === "done") for (const one of early.consults) row.consults.push(name.get(one.botId)!);
       outcome = late;
+    } else {
+      outcome = await first;
     }
     if (step.thenSilence) {
       const until = Date.now() + 30_000;
       while (Date.now() < until && !row.said.length && !row.consults.length) await sleep(100);
       await sleep(1_500);
     }
-    if (!outcome) throw new Error("no outcome");
     row.totalMs = Date.now() - sentAt;
     row.outcome = outcome.kind === "failed" ? `failed (${outcome.reason})` : outcome.kind;
     if (outcome.kind === "done") for (const one of outcome.consults) row.consults.push(name.get(one.botId)!);

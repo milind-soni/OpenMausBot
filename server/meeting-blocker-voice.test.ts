@@ -36,6 +36,13 @@ describe("a short spoken answer", () => {
     expect(spokenBlockerAction("option C", ["B: Beta", "C: Charlie"])).toEqual({ pick: 2 });
   });
 
+  it.each([
+    ["deploy", "Do not deploy"], ["the change", "No change"], ["go with rollout", "Stop the rollout"], ["keep it", "Keep it, but never in production"],
+    ["den Release", "Den Release nicht verschieben"], ["mit Test", "Ohne mit Test"], ["डिप्लॉय", "डिप्लॉय मत करो"],
+  ])("leaves %s to the director when the label says %s", (line, label) => {
+    expect(spokenBlockerAction(line, [label, "Roll back"])).toBeNull();
+  });
+
   it("matches the labels on screen where the bot gave two choices the same one, or only some a label", () => {
     expect(meetingChoices(["B: Beta", "B: Backend"])).toEqual([{ key: "A", text: "Beta" }, { key: "B", text: "Backend" }]);
     expect(spokenBlockerAction("B", ["B: Beta", "B: Backend"])).toEqual({ pick: 2 });

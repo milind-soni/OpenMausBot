@@ -35,7 +35,8 @@ export function meetingItemSources(deps: MeetingItemSourceDeps): OpenItemSources
       if (!text) return [];
       return [{ threadId: row.threadId, messageId: row.id, botId: row.fromBotId ?? store.botByThread(row.threadId)?.id ?? null, title: text, at: row.at, copyOf: row.copyOf }];
     }),
-    parked: (botId) => deps.parked(botId).map((view) => ({ threadId: view.threadId, text: view.text, at: view.createdAt })),
+    // `decide`: the bot that gave the work answers it, not the person.
+    parked: (botId) => deps.parked(botId).filter((view) => !view.decide).map((view) => ({ threadId: view.threadId, text: view.text, at: view.createdAt })),
     routinesWaiting: (botId) => deps.runs().flatMap((run) => run.botId === botId && run.status === "waiting" && run.asked
       ? [{ threadId: run.threadId, text: `${run.routineName}: ${run.asked.subject}`, at: run.waitingSince ?? run.scheduledFor }]
       : []),

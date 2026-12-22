@@ -204,7 +204,8 @@ function assignments(text: string, words: Word[], start: number, names: Name[]) 
   return { addressed, idle, parts, missing };
 }
 
-export function meetingAddress(text: string, members: readonly Member[]): MeetingAddress {
+/** `attendees`: how many of the members are in the meeting, for "all three of you". */
+export function meetingAddress(text: string, members: readonly Member[], attendees = members.length): MeetingAddress {
   text = text.replace(/([a-z0-9])I(?=\s+(?:want|need|would like)\b)/g, "$1 I");
   const words = wordsOf(text);
   if (!words.length) return { kind: "open" };
@@ -233,7 +234,7 @@ export function meetingAddress(text: string, members: readonly Member[]): Meetin
   const line = words.map(w => w.text).join(" ");
   if (/^(?:(?:ok|okay|so) )*(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:there|everyone|everybody|guys|folks|team|all|you all))?$/.test(line)) return { kind: "greeting" };
   const count = line.match(/^(?:(?:ok|okay|so|please) )*(?:(?:i|we) (?:want|need|would like) )?all (\d+|two|three|four|five|six|seven|eight|nine|ten) (?:of you|bots)\b/)?.[1];
-  if (count && (Number(count) || ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].indexOf(count) + 2) === members.length) return { kind: "round" };
+  if (count && [attendees, members.length].includes(Number(count) || ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].indexOf(count) + 2)) return { kind: "round" };
   if (!roundAsked(words, start, end)) {
     const presence = words[0]?.text === "is" && ["there", "dear", "here", "on"].includes(words[2]?.text);
     const heard = words[presence ? 1 : start]?.text;
@@ -241,6 +242,7 @@ export function meetingAddress(text: string, members: readonly Member[]): Meetin
       const matches = names.filter(n => n.parts.length === 1 && (n.parts[0] === heard ||
         (heard.length >= 4 && n.parts[0].length === heard.length + 1 && n.parts[0].startsWith(heard))));
       const exact = matches.find(n => n.parts[0] === heard);
+      if (exact && exact.members.length > 1) return { kind: "ambiguous", name: exact.members[0].name };
       const match = exact ?? (matches.length === 1 ? matches[0] : undefined);
       if (match?.members.length === 1) return { kind: "named", botIds: [match.members[0].id] };
     }

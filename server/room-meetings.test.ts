@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -119,6 +119,28 @@ describe("room meetings", () => {
     expect(calls).toEqual([`stop:${meeting.threadId}:${meeting.id}`, "ended:ended"]);
     expect(ended).toHaveBeenCalledTimes(1);
     expect(meetings.get(meeting.id)).toMatchObject({ state: "ended", endReason: "hung_up" });
+  });
+
+  it("goes on when a save fails: work is taken once, the end still starts it, and a later sweep writes the file", () => {
+    const { meetings, dataDir, ended } = setup();
+    const { meeting } = started(meetings);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    renameSync(dataDir, dataDir + "-away");
+    writeFileSync(dataDir, "not a folder");
+    try {
+      expect(meetings.take(meeting.threadId, "lena", { title: "Fix the footer", details: "" })).toMatchObject({ item: { n: 1 } });
+      meetings.end(meeting.id, "hung_up");
+      expect(ended).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ items: [expect.objectContaining({ title: "Fix the footer" })] }), undefined);
+      expect(error).toHaveBeenCalled();
+    } finally {
+      renameSync(dataDir, dataDir + "-file");
+      renameSync(dataDir + "-away", dataDir);
+      error.mockRestore();
+    }
+    const onDisk = () => JSON.parse(readFileSync(join(dataDir, "room-meetings.json"), "utf8")).meetings[0];
+    expect(onDisk()).toMatchObject({ state: "open", items: [] });
+    meetings.sweep();
+    expect(onDisk()).toMatchObject({ state: "ended", items: [{ title: "Fix the footer" }] });
   });
 
   it("ends a meeting whose app went quiet for 90 seconds, and not before", () => {

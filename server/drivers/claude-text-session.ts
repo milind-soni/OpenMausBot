@@ -135,9 +135,11 @@ export function openClaudeTextSession(input: { launch: () => Promise<ClaudeTextL
   const ask = async (text: string, options: TextSessionAsk = {}): Promise<string> => {
     if (closed) throw new Error("the Claude text session is closed");
     options.signal?.throwIfAborted();
+    const deadline = AbortSignal.timeout(options.timeoutMs ?? ASK_TIMEOUT_MS);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     // A question given up meanwhile ends alone: the session goes on starting for the next one.
-    await (options.signal ? untilAborted(start(), options.signal) : start());
-    options.signal?.throwIfAborted();
+    await untilAborted(start(), signal);
+    signal.throwIfAborted();
     if (closed) throw new Error("the Claude text session is closed");
     return new Promise<string>((resolve, reject) => {
       const mine: Pending = { resolve, reject, onDelta: options.onDelta, text: "" };
@@ -149,18 +151,15 @@ export function openClaudeTextSession(input: { launch: () => Promise<ClaudeTextL
         grace = setTimeout(() => { if (pending === mine) shut("the Claude text session did not stop"); }, INTERRUPT_GRACE_MS);
         grace.unref?.();
       };
-      const onAbort = () => stop(options.signal!.reason instanceof Error ? options.signal!.reason : new DOMException("aborted", "AbortError"));
-      const timer = setTimeout(() => stop(new DOMException("the Claude text session timed out", "TimeoutError")), options.timeoutMs ?? ASK_TIMEOUT_MS);
-      timer.unref?.();
+      const onAbort = () => stop(signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError"));
       const done = () => {
-        clearTimeout(timer);
         clearTimeout(grace);
-        options.signal?.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
       };
       mine.resolve = (value) => { done(); resolve(value); };
       mine.reject = (error) => { done(); reject(error); };
       pending = mine;
-      options.signal?.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
       if (!prompt.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null })) fail(new Error("the Claude text session is closed"));
     });
   };

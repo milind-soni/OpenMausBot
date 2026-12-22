@@ -1,4 +1,4 @@
-const words = (text: string) => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const words = (text: string): string[] => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** Follows a line as it is read, phrase by phrase: words it holds more than once count where the reading is. */
 export function followReading(line: string) {
@@ -18,9 +18,15 @@ export function followReading(line: string) {
   };
 }
 
-/** Nothing but words of the phrase being read: more likely the speakers than the person. */
+/** Nothing but words of the phrase being read, in its order: more likely the speakers than the person. The microphone
+ * may miss some of them. */
 export function echoes(said: string, phrase: string | undefined): boolean {
-  const played = new Set(words(phrase ?? ""));
+  const played = words(phrase ?? "");
   const heard = words(said);
-  return heard.length > 0 && heard.every((word) => played.has(word));
+  let from = 0;
+  return heard.length > 0 && heard.every((word) => {
+    const at = played.indexOf(word, from);
+    from = at + 1;
+    return at >= 0;
+  });
 }

@@ -116,6 +116,30 @@ describe("decisions in ordinary work replies", () => {
     }
   });
 
+  it.each([
+    ["1. Do not deploy. " + "Keep the current release active. ".repeat(4) + "\n2. Roll back. " + "Restore the last one. ".repeat(6), ["deploy", "Roll back"], ["Do not deploy", "Roll back"]],
+    ["1. Deploy later. " + "Wait for the window. ".repeat(6) + "\n2. Roll back. " + "Restore the last one. ".repeat(6), ["Deploy", "Roll back"], ["Deploy later", "Roll back"]],
+  ])("takes a choice only as the source offers it (%#)", (rows, part, whole) => {
+    const { check, threads, speech, director } = setup();
+    const ask = "What happens to the release?";
+    threads.set("Pepper", [user("task"), bot(ask + "\n" + rows)]);
+    const retry = check().complete(results({ id: 1, question: ask, choices: part }));
+    expect([speech, director.current()]).toEqual([[], undefined]);
+    retry?.complete(results({ id: 1, question: ask, choices: whole }));
+    expect(director.current()).toMatchObject({ question: ask, choices: whole });
+  });
+
+  it.each([
+    ["Should I undeploy it or wait?", ["deploy", "wait"], false], ["Should I deploy it or wait?", ["deploy", "wait"], true],
+    ["東京と大阪のどちらにしますか？", ["東京", "大阪"], true],
+  ])("takes the choices inside a sentence as whole words: %s", (ask, labels, taken) => {
+    const { check, threads, director } = setup();
+    threads.set("Pepper", [user("task"), bot(ask)]);
+    const retry = check().complete(results({ id: 1, question: ask, choices: labels }));
+    expect(Boolean(retry)).toBe(!taken);
+    expect(director.current()?.choices).toEqual(taken ? labels : undefined);
+  });
+
   it("reads a reply full of brackets without holding up the server", () => {
     const { check, threads } = setup();
     threads.set("Pepper", [user("task"), bot("[a](".repeat(40_000) + "\n" + prose)]);

@@ -96,9 +96,21 @@ describe("a meeting's record", () => {
 
   it("lists saved work in the recap request", () => {
     const text = recapInstruction(meeting(5, [{ title: "Fix the footer" }, { title: "Gone", state: "dropped" }]), (id) => (id === "theo" ? "Theo" : id));
-    expect(text).toContain("Work saved in the meeting, starting in its own threads:\n- Theo: Fix the footer");
+    expect(text).toContain("\n- Theo: Fix the footer · Started in its own thread");
     expect(text).not.toContain("Gone");
     expect(recapInstruction(meeting(5), (id) => id)).toContain("No work was saved in the meeting.");
+  });
+
+  it("tells the recap what did not start, and why", () => {
+    const blocker = { botId: "theo", source: { threadId: "src", messageId: "old" }, question: "Which repo?", choices: ["A", "B"] };
+    const text = recapInstruction(meeting(5, [
+      { title: "Fix the footer", state: "refused", reason: "Theo is on hold." },
+      { title: blocker.question, details: "A", blocker },
+      { title: blocker.question, details: "Not needed", blocker: { ...blocker, withdrawn: true }, state: "refused", reason: "It changed." },
+    ]), () => "Theo");
+    expect(text).toContain("- Theo: Fix the footer · Didn't start: Theo is on hold.");
+    expect(text).toContain("- Theo: Which repo? · A · Answered in its original chat");
+    expect(text).toContain("- Theo: Which repo? · Not needed · Closed without further work · Didn't start: It changed.");
   });
 
   it("links each started piece, says why one did not start, and keeps the card to twenty rows", () => {

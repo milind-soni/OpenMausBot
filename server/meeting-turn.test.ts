@@ -24,6 +24,13 @@ describe("who answers a spoken meeting line", () => {
       .toEqual({ responders: [maya, theo, ravi], open: false, notes: [] });
   });
 
+  it("counts who is in the meeting, or in the room, for \"all three of you\"", () => {
+    const say = (count: string) => planMeetingLine(`I want all ${count} of you to research pricing`, [maya, theo, ravi, away], [maya, theo, ravi], [], lead);
+    expect(say("three")).toMatchObject({ responders: [maya, theo, ravi], open: false });
+    expect(say("four")).toMatchObject({ responders: [maya, theo, ravi], open: false });
+    expect(say("two")).toMatchObject({ responders: [maya], open: true });
+  });
+
   it("says a shared name aloud instead of guessing", () => {
     const twins = [{ id: "a", name: "Sam" }, { id: "b", name: "Sam" }];
     expect(planMeetingLine("Sam, are you there?", twins, twins, [], { kind: "mentions" }))

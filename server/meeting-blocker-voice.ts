@@ -54,6 +54,20 @@ export function spokenBlockerAction(text: string, choices: readonly string[]): M
   return pick(words, choices);
 }
 
+const REVERSES = new RegExp("(?:^| )(?:" + [
+  "not|no|none|never|neither|nor|without|except|avoid|against|cannot|(?:do|does|did|is|are|was|were|have|has|wo|would|ca|could|should)nt",
+  "stop|cancel|halt|reject|delay|postpone",
+  "nicht|nichts|kein\\w*|nie|niemals|ohne|gegen|außer|stopp\\w*|abbrechen|ablehnen|verschieben",
+].join("|") + ") ", "u");
+/** Some of a label's words stand for it only if the rest cannot turn its meaning around: "deploy" is not "Do not
+ * deploy". Those words are known in English and German, so a label in another script counts only when said whole. */
+function standsFor(words: string, label: string): boolean {
+  if (label === words) return true;
+  const at = (" " + label + " ").indexOf(" " + words + " ");
+  if (words.length < 4 || at < 0 || !/^[\p{Script=Latin}\p{N} ]+$/u.test(label)) return false;
+  return !REVERSES.test(label.slice(0, at) + " " + label.slice(at + words.length) + " ");
+}
+
 function pick(words: string, choices: readonly string[]): { pick: number } | null {
   const selection = words.replace(/^(?:(?:lets |ill |i |we can )?(?:go with|take|choose|pick|select|prefer|want|do|use)|id like|my answer is) /, "").replace(/^the /, "");
   let position = selection.replace(/^(?:option|choice|number|letter) /, "").replace(/ (?:one|option|choice)$/, "");
@@ -73,7 +87,7 @@ function pick(words: string, choices: readonly string[]): { pick: number } | nul
   const labels = options.map(option => fold(option.text).replace(/^the /, ""));
   if ((selection === "yes" || selection === "no") && labels.filter(label => label === selection).length === 1) return { pick: labels.indexOf(selection) + 1 };
   if (!selection || /^(?:yes|no|maybe|okay|not|either|both|first|second|third|the|one|that|this|i|what|why|which|can|how|or|and)\b/.test(selection)) return null;
-  const matches = labels.flatMap((label, i) => label === selection || (selection.length >= 4 && (" " + label + " ").includes(" " + selection + " ")) ? [i] : []);
+  const matches = labels.flatMap((label, i) => standsFor(selection, label) ? [i] : []);
   return matches.length === 1 ? { pick: matches[0]! + 1 } : null;
 }
 

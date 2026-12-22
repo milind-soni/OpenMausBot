@@ -94,6 +94,7 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   const now = deps.now ?? Date.now;
   const path = join(deps.dataDir, FILE);
   let meetings: MeetingRecord[] = [];
+  let unsaved = false;
 
   function load(): void {
     if (!existsSync(path)) return;
@@ -106,12 +107,20 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     }
   }
 
+  /** What the server holds is what counts: a write that fails never leaves a step half done or done twice, and the next
+   * change or sweep writes it. */
   function save(): void {
     const cutoff = now() - KEEP_WHOLE_MS;
     meetings = meetings.map((meeting) => meeting.state === "ended" && (meeting.endedAt ?? 0) < cutoff && (meeting.items.length || meeting.blockers)
       && !meeting.items.some(inProgress)
       ? { ...meeting, items: [], blockers: undefined } : meeting);
-    writeFileAtomic(path, JSON.stringify({ version: 1, meetings }, null, 2));
+    try {
+      writeFileAtomic(path, JSON.stringify({ version: 1, meetings }, null, 2));
+      unsaved = false;
+    } catch (error) {
+      unsaved = true;
+      console.error(`room meetings: could not save ${FILE}; it is tried again`, error);
+    }
   }
 
   load();
@@ -212,6 +221,7 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
 
   /** Ends every meeting whose app has gone quiet. */
   function sweep(): void {
+    if (unsaved) save();
     const cutoff = now() - MEETING_LOST_MS;
     for (const meeting of meetings.filter((one) => one.state === "open" && one.lastBeatAt < cutoff)) end(meeting.id, "lost");
   }

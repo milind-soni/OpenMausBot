@@ -33,10 +33,22 @@ if CommandLine.arguments.contains("--talk") {
     let playing: Bool
   }
   let frames = try JSONDecoder().decode([Frame].self, from: FileHandle.standardInput.readDataToEndOfFile())
+  // As the microphone gives them: 48 kHz sound in buffers that do not end where a frame does.
+  let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
+  let samples = frames.flatMap { [Float](repeating: Float($0.level), count: 48 * TalkOver.frameMs) }
+  var whole = FrameLevels()
+  var levels: [Double] = []
+  for start in stride(from: 0, to: samples.count, by: 1024) {
+    let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    audio.frameLength = AVAudioFrameCount(min(1024, samples.count - start))
+    for i in 0..<Int(audio.frameLength) { audio.floatChannelData![0][i] = samples[start + i] }
+    levels += whole.add(audio)
+  }
+  guard levels.count == frames.count else { print("0 \(levels.count)-levels"); exit(0) }
   var talk = TalkOver()
-  for (i, frame) in frames.enumerated() {
+  for (i, level) in levels.enumerated() {
     let ms = i * TalkOver.frameMs
-    if let sign = talk.heard(frame.level, playing: frame.playing, at: ms) { print(ms, sign.rawValue) }
+    if let sign = talk.heard(level, playing: frames[i].playing, at: ms) { print(ms, sign.rawValue) }
   }
   exit(0)
 }
@@ -214,6 +226,10 @@ check("a bot's own voice from the speakers never counts as someone talking, even
 check("key presses, clicks and a knock on the desk do not hold a bot", () => {
   assert.deepEqual(talk(ms => ms % 180 < 20 ? 0.05 : 0, { ms: 20_000 }), []);
   assert.deepEqual(talk(ms => ms >= 2000 && ms < 2120 ? 0.2 : 0), []);
+});
+
+check("a knock counts for no longer than it was, wherever the microphone's buffers cut it", () => {
+  for (let from = 2000; from < 2400; from += 20) assert.deepEqual(talk(ms => ms >= from && ms < from + 120 ? 0.2 : 0, { ms: 4000 }), [], "from " + from);
 });
 
 check("someone who talks over a bot holds it within a quarter of a second, at normal and at quiet volume", () => {

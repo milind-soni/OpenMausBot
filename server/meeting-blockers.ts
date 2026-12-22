@@ -192,8 +192,17 @@ export function createMeetingBlockers(deps: BlockerDeps) {
     const individual = forIds && forIds.length > 1 && old?.active == null;
     if (old && !individual) {
       const notHeard = (entry: Entry) => !entry.presented && !entry.unavailable && askedOf(entry);
-      if (old.active !== null) {
-        if (old.entries.some((entry, i) => (i === old.active || entry.answer === undefined) && available(entry))) {
+      if (active && forIds && !available(active)) {
+        // The question being asked no longer stands: the teammate asked about answers next, not whoever is next in line.
+        active.unavailable = true;
+        active.answer ??= null;
+        const index = old.entries.findIndex(entry => entry.answer === undefined && askedOf(entry) && available(entry));
+        if (index >= 0) {
+          show(meeting, { ...old, active: index });
+          return true;
+        }
+      } else if (active) {
+        if (old.entries.some(entry => (entry === active || entry.answer === undefined) && available(entry))) {
           show(meeting, { ...old });
           return true;
         }
@@ -228,10 +237,11 @@ export function createMeetingBlockers(deps: BlockerDeps) {
       });
     }
     const feedbackFor = (group: typeof seats, alternate = false) => {
-      const elsewhere = (id: string) => sources.reads(id) && !previous.some(entry => entry.source.threadId === id);
+      const elsewhere = (threadId: string, messageId?: string) => sources.reads(threadId)
+        && !previous.some(({ source }) => source.threadId === threadId && (!messageId || source.messageId === messageId));
       const cards = sources.cards();
-      const waiting = group.find(seat => cards.some(card => !card.copyOf && card.botId === seat.id && elsewhere(card.threadId))
-        || sources.waiting?.(seat.id).some(elsewhere));
+      const waiting = group.find(seat => cards.some(card => !card.copyOf && card.botId === seat.id && elsewhere(card.threadId, card.messageId))
+        || sources.waiting?.(seat.id).some(id => elsewhere(id)));
       const language = conversationLanguage(meeting.threadId);
       if (waiting) return { botId: waiting.id, text: serverLine(language, "server.roomMeetings.reviewInChat"), clear: false };
       const unchecked = group.find(seat => pending.some(note => note.botId === seat.id));

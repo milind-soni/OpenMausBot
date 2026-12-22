@@ -17,7 +17,7 @@ function pending() {
   return { answer, finish: (text: string) => finish(text) };
 }
 
-function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: boolean; blockers?: MeetingBrainDeps["blockers"] } = {}) {
+function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: boolean; full?: boolean; blockers?: MeetingBrainDeps["blockers"] } = {}) {
   const lines: BrainLine[] = [];
   const tasks: Array<{ botId: string; title: string; brief: string }> = [];
   const consulted: Array<{ botId: string; question: string }> = [];
@@ -55,7 +55,7 @@ function meeting(answers: Answer[], options: { stateless?: boolean; noModel?: bo
       lines.push({ id, speaker: botId, text });
       return id;
     },
-    take: (botId, title, brief) => { tasks.push({ botId, title, brief }); return true; },
+    take: (botId, title, brief) => { if (!options.full) tasks.push({ botId, title, brief }); return !options.full; },
     unanswered: (text) => { unanswered.push(text); },
     drop: (botId, title) => {
       if (title === "unclear") return "asked";
@@ -101,6 +101,12 @@ describe("a meeting's director at work", () => {
     expect(m.prompts[1]).toContain("Review these replies");
     expect(m.sessions).toHaveLength(stateless ? 0 : 1);
     expect(m.spoken()).toEqual([]);
+  });
+
+  it("corrects a teammate that agreed to work the meeting can no longer hold", async () => {
+    const m = meeting([script({ say: "Hazel", text: "I'll compare the prices." }, { task: "Hazel", title: "Compare prices", brief: "Three competitors." })], { full: true });
+    expect(await m.hear("Hazel compare our prices with three competitors")).toEqual({ kind: "done", consults: [] });
+    expect(m.spoken()).toEqual(["b1: I'll compare the prices.", expect.stringContaining("b1: I couldn’t take on “Compare prices”.")]);
   });
 
   it("never interprets output of an internal work check as meeting actions", async () => {

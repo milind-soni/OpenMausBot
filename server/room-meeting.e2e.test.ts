@@ -314,12 +314,25 @@ describe.skipIf(process.platform === "win32")("a room meeting", () => {
       expect(posted.result?.isError, JSON.stringify(posted)).toBe(true);
       expect(JSON.stringify(posted)).toContain(MEETING_REFUSAL.slice(0, 40));
       expect((await f.room(channel.id)).tasks?.some((task) => task.title === "Fix the footer")).toBe(false);
+      // A bot with Full access works at the Ask level here: the change goes in under the conversation's level.
+      await f.api("PATCH", `/api/bots/${bots.Theo!.id}`, { approvalMode: "full" });
+      const fact = await held.tool("propose_team_memory", { action: "save", kind: "term", name: "Footer", detail: "The bar at the bottom of the site." });
+      expect(fact.result?.isError, JSON.stringify(fact)).toBeFalsy();
+      const decision = (await f.api("GET", "/api/decisions")).decisions.find((row: { tool?: string }) => row.tool === "propose_team_memory");
+      expect(decision).toMatchObject({ threadId: meeting.threadId, source: "level" });
       await held.release();
       expect((await f.messages(meeting.threadId)).some((message) => message.kind === "activity" && message.tool?.name === "Theo took: Fix the footer")).toBe(true);
+      const last = { text: "Theo, thanks for that.", threadId: meeting.threadId, meetingId: meeting.id, sendId: f.sendId() };
+      const heard = await f.call("POST", `/api/groups/${channel.id}/messages`, last);
+      expect(heard.status).toBeLessThan(300);
+      await expect.poll(() => f.idle(channel.id, meeting.threadId), POLL).toBe(true);
 
       expect(await f.endMeeting(channel.id, meeting)).toMatchObject({ meeting: { state: "ended" } });
       const late = await f.post(channel.id, meeting, "One more thing.");
       expect(late).toMatchObject({ status: 409, body: { code: "meeting_over" } });
+      // The answer to that line was lost: sending it again still gives its receipt.
+      const again = await f.call("POST", `/api/groups/${channel.id}/messages`, last);
+      expect(again).toMatchObject({ status: heard.status, body: { message: { id: heard.body.message.id } } });
 
       let work: { threadId: string; botId: string } | undefined;
       await expect.poll(async () => (work = (await f.work("Fix the footer"))[0]) !== undefined, POLL).toBe(true);

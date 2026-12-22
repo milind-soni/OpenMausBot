@@ -15,14 +15,19 @@ function unavailable(model: string): Error {
 
 /** Resolves a one-shot turn model for drivers that accept it outside `selectModel` (for example `-m` and `session/set_model`). */
 export function oneShotTurnModel(
-  support: Pick<AcpSupport, "oneShotModel" | "selectModel">,
+  support: Pick<AcpSupport, "oneShotModel" | "selectModel" | "resolveTurnModel">,
   env: Record<string, string | undefined>,
   options: TextGenerationOptions,
   models: ModelCatalog,
 ): string | undefined {
   const requested = options.model ?? options.fallback?.model;
   if (support.selectModel || !requested) return undefined;
-  if (!support.oneShotModel) return options.requireModel ? requested : undefined;
+  if (!support.oneShotModel) {
+    if (!options.requireModel) return undefined;
+    const native = resolveOneShotModel(support, requested, env, models);
+    if (!native) throw unavailable(requested);
+    return native;
+  }
   let resolved: string | undefined;
   try {
     resolved = support.oneShotModel(requested, env, models);

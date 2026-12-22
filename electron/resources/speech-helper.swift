@@ -353,6 +353,28 @@ struct TalkOver {
   }
 }
 
+/// The level of each whole `TalkOver.frameMs` of sound: what a buffer holds past its last frame waits for the next one,
+/// so a short sound never counts for longer than it was.
+struct FrameLevels {
+  private var power: Float = 0
+  private var filled = 0
+
+  mutating func add(_ audio: AVAudioPCMBuffer) -> [Double] {
+    guard let samples = audio.floatChannelData?[0] else { return [] }
+    let size = max(1, Int(audio.format.sampleRate) * TalkOver.frameMs / 1000)
+    var levels: [Double] = []
+    for i in 0..<Int(audio.frameLength) {
+      power += samples[i] * samples[i]
+      filled += 1
+      guard filled == size else { continue }
+      levels.append(Double(sqrt(power / Float(size))))
+      power = 0
+      filled = 0
+    }
+    return levels
+  }
+}
+
 final class SilenceEndpointer {
   private let queue = DispatchQueue(label: "com.openmausbot.speech.endpoint")
   private var pause: SpeechPause
@@ -614,6 +636,7 @@ final class TalkOverListener {
   private var endpointer: SilenceEndpointer?
   private var timer: DispatchSourceTimer?
   private var talk = TalkOver()
+  private var frames = FrameLevels()
   private var turn = ""
   private var playing = false
   private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -711,7 +734,7 @@ final class TalkOverListener {
     let now = SilenceEndpointer.clock
     lastAudio = now
     firstAudio = firstAudio ?? now
-    let levels = Self.levels(audio)
+    let levels = frames.add(audio)
     if soundless && levels.contains(where: { $0 > 0 }) { soundless = false }
     for (i, level) in levels.enumerated() {
       guard let sign = talk.heard(level, playing: playing, at: now - (levels.count - 1 - i) * TalkOver.frameMs) else { continue }
@@ -734,17 +757,6 @@ final class TalkOverListener {
     } else {
       waiting.append((audio, level, now))
       if !ending { waiting.removeAll { now - $0.at > Self.keepMs } }
-    }
-  }
-
-  static func levels(_ audio: AVAudioPCMBuffer) -> [Double] {
-    guard let samples = audio.floatChannelData?[0] else { return [] }
-    let count = Int(audio.frameLength), size = max(1, Int(audio.format.sampleRate) * TalkOver.frameMs / 1000)
-    return stride(from: 0, to: count, by: size).map { start in
-      let end = min(count, start + size)
-      var power: Float = 0
-      for i in start..<end { power += samples[i] * samples[i] }
-      return Double(sqrt(power / Float(end - start)))
     }
   }
 

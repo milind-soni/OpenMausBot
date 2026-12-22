@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BlockerQuestion } from "./meeting-blocker-sources.ts";
 import type { Message } from "./store.ts";
+import { UNSPACED } from "../shared/unspaced-script.ts";
 
 type SourceList = { question: string; choices: string[]; rows: string[] };
 export type WorkNote = {
@@ -82,6 +83,26 @@ export function workNote(botId: string, threadId: string, messages: readonly Mes
   return { at: reply.at, botId, source: { threadId, messageId: reply.id, textHash }, text, lists };
 }
 
+const letter = (char = "") => /[\p{L}\p{M}\p{N}]/u.test(char) && !UNSPACED.test(char);
+const cutsWord = (text: string, at: number) => letter(text[at - 1]) && letter(text[at]);
+
+/** A row offers a label only as its own first words: "Deploy" is not what "Do not deploy" or "Deploy later" offers. */
+function offers(row: string, choice: string): boolean {
+  const entry = item.exec(row)?.[2] ?? "";
+  return entry.startsWith(choice) && /^(?:$|\s*[.:;(–—]|\s+-\s)/u.test(entry.slice(choice.length));
+}
+
+/** Whether a sentence holds every label, in order, each as whole words. */
+function holdsAll(body: string, choices: readonly string[]): boolean {
+  let from = 0;
+  return choices.every(choice => {
+    let at = body.indexOf(choice, from);
+    while (at >= 0 && (cutsWord(body, at) || cutsWord(body, at + choice.length))) at = body.indexOf(choice, at + 1);
+    from = at + choice.length;
+    return at >= 0;
+  });
+}
+
 function quotedQuestion(note: WorkNote, row: Record<string, unknown>): BlockerQuestion | undefined {
   const selected = (list: SourceList) => ({ botId: note.botId, source: note.source, question: list.question, choices: list.choices });
   if (typeof row.use === "number" && Number.isInteger(row.use) && Object.keys(row).length === 2) {
@@ -95,26 +116,21 @@ function quotedQuestion(note: WorkNote, row: Record<string, unknown>): BlockerQu
   const quote = flat(question);
   const questionAt = body.indexOf(quote);
   if (questionAt < 0) return;
-  const labels = choices.map(flat);
+  const labels = choices.map(label);
   if (new Set(labels).size !== labels.length) return;
   // A quote with choices belongs to the list its question introduces, however little of that question it repeats.
   const lists = note.lists.filter(list => list.question.endsWith(quote) || quote.startsWith(list.question + " ") || (labels.length > 0 && list.question.includes(quote)));
   if (lists.length) {
     const matches = lists.filter(list => list.choices.length === labels.length && labels.every((value, i) =>
-      label(value) === list.choices[i] || label(value) === label(list.rows[i]!)));
+      value === list.choices[i] || value === label(list.rows[i]!)));
     return matches.length === 1 ? selected(matches[0]!) : undefined;
   }
   if (labels.some(c => c.length > 120)) return;
-  let from = 0;
-  for (const label of labels) {
-    const at = body.indexOf(label, from);
-    if (at < 0) return;
-    from = at + label.length;
-  }
   const list = note.text.split("\n").map(flat).filter(line =>
     item.test(line) && body.indexOf(line) > questionAt);
   const options = list.length > 1 && (labels.length || /^\w/.test(list[0]!));
-  if (options && (list.length !== labels.length || list.some((line, i) => !line.includes(labels[i]!)))) return;
+  const verified = options ? list.length === labels.length && list.every((row, i) => offers(row, labels[i]!)) : holdsAll(body, labels);
+  if (!verified) return;
   const end = options ? body.indexOf(list[0]!) - questionAt : quote.length;
   const stem = quote.slice(0, end).trim();
   if (!stem || stem.length > 400) return;

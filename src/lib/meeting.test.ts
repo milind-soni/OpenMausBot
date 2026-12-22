@@ -146,6 +146,13 @@ describe("what a meeting call reads aloud", () => {
     expect(spokenReply("word ".repeat(80), "Theo")).toContain("…");
   });
 
+  it("shortens a long reply in a language written without spaces too", () => {
+    const sentence = "調査結果を確認しました。";
+    expect(spokenReply(sentence.repeat(2), "Theo")).toBe(sentence.repeat(2));
+    const said = spokenReply(sentence.repeat(80), "Theo");
+    expect(said).toMatch(/^(?:調査結果を確認しました。){2,9} .*More in the thread\.$/);
+  });
+
   it("names the meeting thread by its day", () => {
     expect(meetingTitle(new Date(2026, 11, 18), "en-GB")).toBe("Meeting · 18 Dec");
   });

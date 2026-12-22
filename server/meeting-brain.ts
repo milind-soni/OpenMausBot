@@ -198,10 +198,14 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
     });
   }
 
-  function takeTask(action: Extract<TeamAction, { kind: "task" }>) {
+  /** Saves work once. The same title again is nothing new; work the meeting cannot hold is said, as the teammate may
+   * have agreed to it already. */
+  function takeTask(action: Extract<TeamAction, { kind: "task" }>, run: Run, seen: Seen): boolean {
     const title = action.title.toLocaleLowerCase();
     if (deps.tasks().some(task => task.botId === action.botId && task.title.toLocaleLowerCase() === title)) return false;
-    return deps.take(action.botId, action.title, action.brief);
+    if (deps.take(action.botId, action.title, action.brief)) return true;
+    teamAction({ kind: "say", botId: action.botId, text: serverLine(deps.language?.(), "server.roomMeetings.workNotSaved", { title: action.title }) }, run, seen);
+    return false;
   }
 
   function teamAction(action: TeamAction, run: Run, seen: Seen): void {
@@ -210,7 +214,7 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
       known.add(deps.say(action.botId, action.text));
       seen.acted += 1;
     } else if (action.kind === "task") {
-      if (takeTask(action)) { run.quiet = false; seen.acted += 1; }
+      if (takeTask(action, run, seen)) { run.quiet = false; seen.acted += 1; }
     } else {
       if (!seen.consults.some((one) => one.botId === action.botId)) seen.consults.push({ botId: action.botId, question: action.question });
       seen.acted += 1;
@@ -221,7 +225,7 @@ export function createMeetingBrain(deps: MeetingBrainDeps) {
     const accepted = new Map<string, string[]>();
     for (const action of actions) {
       if (action.kind === "consult") teamAction(action, run, seen);
-      if (action.kind !== "task" || !takeTask(action)) continue;
+      if (action.kind !== "task" || !takeTask(action, run, seen)) continue;
       const titles = accepted.get(action.botId) ?? [];
       titles.push(action.title);
       accepted.set(action.botId, titles);

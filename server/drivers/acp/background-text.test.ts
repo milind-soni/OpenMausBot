@@ -314,6 +314,22 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(argv.slice(-2)).toEqual(["-m", "gemini-2.5-pro"]);
     });
 
+    it("gives a meeting the engine's own id for its model, and declines when there is none", async () => {
+      const support = (resolveTurnModel: AcpSupport["resolveTurnModel"]): AcpSupport => ({
+        driverKind: "resolved-model-test", displayName: "Resolved model", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },
+        defaultCli: FAKE_CLI, nativeSource: "resolved-model-test.acp", loginNote: "sign in",
+        spawnArgs: (_c, turn) => (turn.model ? ["-m", turn.model] : []),
+        pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true, resolveTurnModel,
+      });
+      const engine = await create(createAcpDriver(support((model) => model?.replace("omlx::", "custom:"))));
+      await engine.generateMemoryText!("meeting", { model: "omlx::local-model", requireModel: true });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv.slice(-2)).toEqual(["-m", "custom:local-model"]);
+      await engine.dispose();
+      await expect((await create(createAcpDriver(support(() => { throw new Error("removed"); })))).generateMemoryText!("meeting", { model: "omlx::gone", requireModel: true }))
+        .rejects.toThrow(/omlx::gone is unavailable/);
+    });
+
     it("ignores a throwing oneShotModel hook and falls back to the stock turn", async () => {
       const support: AcpSupport = {
         driverKind: "oneshot-throw-test", displayName: "OneShot throw", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },

@@ -19,10 +19,13 @@ function fixture(earlier: BlockerRound["entries"] = []) {
   const work = new Map<string, string>();
   /** More of Pepper's questions, from earlier meetings. */
   const olderCards = new Map<string, Message>();
+  /** Threads with a request that is not a question, such as a permission. */
+  const approvals = new Set<string>();
   const blockers = createMeetingBlockers({
     seats: () => seats,
     sources: () => ({
-      cards: () => [...cards.keys()].map(id => ({ threadId: id, messageId: id, botId: id, copyOf: null })),
+      cards: () => [...[...cards.keys()].map(id => [id, id]), ...[...approvals].map(id => [id, "approval"])]
+        .map(([threadId, messageId]) => ({ threadId: threadId!, messageId: messageId!, botId: threadId!, copyOf: null })),
       work: () => [...work.keys()].map(id => ({ botId: id, threadId: id })), owner: id => id, reads: () => true, redact: text => text,
       messages: id => cards.has(id) ? [cards.get(id)!, ...(id === "Pepper" ? olderCards.values() : [])] : work.has(id) ? [
         { id: "job-" + id, at: 1, role: "user", kind: "text", text: "Brief" },
@@ -36,7 +39,7 @@ function fixture(earlier: BlockerRound["entries"] = []) {
   });
   const hear = (line: string) => blockers.hear(meeting, line);
   const view = () => said.findLast(line => line.view)!.view!;
-  return { hear, view, cards, olderCards, meeting, said, blockers, seats, work };
+  return { hear, view, cards, olderCards, approvals, meeting, said, blockers, seats, work };
 }
 
 const spoken = "Okay just leave this open right now I will come back to this later but rocket and tango do you guys have any blocker";
@@ -44,7 +47,7 @@ const askBoth = { blockers: ["Rocket", "Tango"] };
 const defer = { choice: "later", also: [askBoth] };
 const script = (...actions: unknown[]) => actions.map(action => JSON.stringify(action)).join("\n");
 
-function call(earlier?: BlockerRound["entries"]) {
+function call(earlier?: BlockerRound["entries"], full = false) {
   const f = fixture(earlier);
   const review = f.blockers.forDirector(() => f.meeting);
   const tasks: { botId: string; title: string; brief: string }[] = [];
@@ -53,7 +56,7 @@ function call(earlier?: BlockerRound["entries"]) {
   const brain = createMeetingBrain({
     blockers: review, open: () => ({ ask, close() {}, closed: false }),
     room: () => ({ person: "Alex", members: f.seats, canReviewBlockers: true }), tasks: () => tasks, lines: () => [],
-    take: (botId, title, brief) => { tasks.push({ botId, title, brief }); return true; },
+    take: (botId, title, brief) => { if (!full) tasks.push({ botId, title, brief }); return !full; },
     say: (by, text) => { f.said.push({ by, text }); return String(f.said.length); },
     drop: () => false, consult: () => {}, limits: { title: 80, brief: 600 },
   });
@@ -180,6 +183,37 @@ describe("a decision and a separate request in one spoken turn", () => {
     ] }));
     expect(c.speakers()).toEqual(["Pepper"]);
     expect(c.tasks).toHaveLength(1);
+  });
+
+  it("says so when the meeting can hold no more work, instead of the promise made with it", async () => {
+    const c = call(undefined, true);
+    c.begin();
+    const part = "Use option B";
+    await c.speak(part + " and Rocket audit the repo", script({ choice: 2, part, also: [
+      { say: "Rocket", text: "I'll audit it." }, { task: "Rocket", title: "Audit" },
+    ] }));
+    expect(c.speakers()).toEqual(["Pepper", "Rocket"]);
+    expect(c.said[1]?.text).toContain("couldn’t take on “Audit”");
+  });
+
+  it("goes to the teammate asked about when the question being asked no longer stands", () => {
+    const f = fixture();
+    f.hear("Any blockers?");
+    expect(f.view().current?.botId).toBe("Rocket");
+    f.cards.delete("Rocket");
+    f.said.length = 0;
+    expect(f.hear("Pepper, any blockers?")).toBe(true);
+    expect(f.said.map(line => line.by)).toEqual(["Pepper"]);
+    expect(f.view().current).toMatchObject({ botId: "Pepper", nextBotId: "Tango" });
+  });
+
+  it("still points to a new approval in the chat of a question already answered", () => {
+    const f = fixture();
+    f.hear("Pepper, any blockers?");
+    f.hear("option B");
+    f.approvals.add("Pepper");
+    f.hear("Pepper, any blockers?");
+    expect(f.said.at(-1)).toMatchObject({ by: "Pepper", text: "I need you to review something in my chat." });
   });
 
   it("distinguishes a question about a choice from punctuation on the follow-up", async () => {

@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import { openClaudeTextSession, type ClaudeTextLaunch } from "./claude-text-session.ts";
 
+it("counts the start in a question's time, and goes on starting for the next one", async () => {
+  const session = openClaudeTextSession({ launch: () => new Promise<ClaudeTextLaunch>(() => {}), model: "m" });
+  await expect(session.ask("first", { timeoutMs: 20 })).rejects.toMatchObject({ name: "TimeoutError" });
+  expect(session.closed).toBe(false);
+  session.close();
+});
+
 it("gives up a question at once while the CLI still starts, and keeps the session for the next one", async () => {
   let failLaunch!: (error: Error) => void;
   const launching = new Promise<ClaudeTextLaunch>((_resolve, reject) => { failLaunch = reject; });

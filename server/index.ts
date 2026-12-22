@@ -3042,7 +3042,7 @@ const approvalModeForTurn = (bot: BotRecord, peerInitiated = false, threadId = b
 
 function sourceApprovalMode(botId: string, threadId: string): ApprovalMode {
   const owner = connectorThread(botId, threadId);
-  if (!owner) return "ask";
+  if (!owner || meetingHost.askOnly(threadId)) return "ask";
   const bot = store.projectBotForTask(botId, threadId) ?? owner.bot;
   return approvalModeForTurn(bot, false, threadId);
 }
@@ -11951,7 +11951,7 @@ const meetingHost = createMeetingHost({ dataDir: DATA_DIR, store, openItems: mee
   held: (groupId, botId) => roomHeld(store.group(groupId), botId) || botHolds.held(botId), capRefusal: (botId, language) => { try { assertWithinBudget(cfg, DATA_DIR); } catch (error) { return (error as Error).message; } return usageCapGate.refusal(botId, false, language); },
   turn: ({ groupId, threadId, botId, text, sendId, sender }) => { startGroupTurn(groupId, text, undefined, sendId, "chat", undefined, { threadId, responderIds: [botId], sender }); },
   answerQuestion: respondToCard,
-  work: ({ botId, threadId, text, sendId, sender }) => startTurn(botId, text, { threadId, sendId, sender, meetingWork: true, allowRoomTurnElsewhere: true }),
+  work: ({ botId, threadId, text, sendId, sender }) => new Promise((_resolve, reject) => { startTurn(botId, text, { threadId, sendId, sender, meetingWork: true, allowRoomTurnElsewhere: true, onDispatchError: (message) => reject(new Error(message)) }).catch(reject); }),
 }); ROUTES.push(meetingHost.routes);
 ROUTES.push(createChannelRoutes({
   store, threadRead: teamMessages.seen, runOwners, runActor, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,

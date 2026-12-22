@@ -4,6 +4,7 @@ import { api, ApiError, type Action, type AppState, type Group, type Message } f
 import { callThread, currentCall, endCall, onCallChange, startCall } from "./call";
 import { randomUuid } from "./random-uuid";
 import { openRoomThreadThen } from "./room-feed";
+import { UNSPACED } from "../../shared/unspaced-script";
 import type { MeetingBlockerAction, MeetingBlockersView } from "../../shared/wire";
 
 export interface OpenMeeting {
@@ -114,6 +115,18 @@ export function meetingHearing(meeting: OpenMeeting, firstPartial: boolean): voi
 
 const SPOKEN_WORDS = 40;
 
+/** The first words of a text that has more than `count`; undefined for one that has not. */
+function firstWords(text: string, count: number): string | undefined {
+  if (!UNSPACED.test(text)) {
+    const words = text.split(/\s+/);
+    return words.length > count ? words.slice(0, count).join(" ") : undefined;
+  }
+  let words = 0;
+  for (const { index, isWordLike } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+    if (isWordLike && ++words > count) return text.slice(0, index);
+  }
+}
+
 export function blockerSummary(view: MeetingBlockersView, spoken = false) {
   const closed = view.results.filter(result => result.withdrawn).length;
   const answered = view.results.filter(result => result.answer !== null && !result.withdrawn).length;
@@ -126,10 +139,9 @@ export function blockerSummary(view: MeetingBlockersView, spoken = false) {
 export function spokenReply(text: string, name: string, blockers?: MeetingBlockersView): string {
   if (blockers?.current) return t("call.group.blocker.spoken", { name, question: text });
   if (blockers?.total && !blockers.continuing) return spokenReply(text, name) + " " + blockerSummary(blockers, true);
-  const words = text.trim().split(/\s+/);
-  if (words.length <= SPOKEN_WORDS) return text.trim();
-  const head = words.slice(0, SPOKEN_WORDS).join(" ");
-  const sentences = head.match(/^[\s\S]*[.!?。！？](?=\s|$)/u)?.[0];
+  const head = firstWords(text.trim(), SPOKEN_WORDS);
+  if (head === undefined) return text.trim();
+  const sentences = head.match(/^[\s\S]*(?:[.!?](?=\s|$)|[。！？])/u)?.[0];
   return `${sentences && sentences.length >= head.length / 3 ? sentences : `${head}…`} ${t("call.group.restInThread", { name })}`;
 }
 

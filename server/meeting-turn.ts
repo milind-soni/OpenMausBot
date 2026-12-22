@@ -40,7 +40,7 @@ export interface MeetingLinePlan<M> {
 /** Who answers a spoken meeting line. `members` are every member that is not archived, so naming one that is away is
  * heard as that and answered with a note; `roster` is who is in the meeting. */
 export function planMeetingLine<M extends Member>(text: string, members: readonly M[], roster: readonly M[], history: readonly Line[], responder: GroupDefaultResponder): MeetingLinePlan<M> {
-  const address = meetingAddress(text, members);
+  const address = meetingAddress(text, members, roster.length);
   const inMeeting = new Set(roster.map((member) => member.id));
   if (address.kind === "ambiguous") return { responders: [], open: false, notes: [{ kind: "shared-name", name: address.name }] };
   if (address.kind === "greeting") return { responders: meetingFallback(roster, history, responder), greeting: true, open: false, notes: [] };
