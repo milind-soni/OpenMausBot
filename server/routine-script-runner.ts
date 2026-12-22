@@ -319,7 +319,13 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
   let stopWatching = () => {};
   let drainQueue: () => void = () => {};
   try {
-    return await new Promise<ScriptOutcome>((resolve) => {
+    return await new Promise<ScriptOutcome>((settle) => {
+      // A thread can hand over several messages at once; none is handled once the run has its outcome.
+      let done = false;
+      const resolve = (outcome: ScriptOutcome) => {
+        done = true;
+        settle(outcome);
+      };
       let describe: () => string | undefined = () => undefined;
       let started = false;
       // Timers run before the poll phase that delivers a worker's messages, so a start already queued when this fires
@@ -327,14 +333,19 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
       timer = setTimeout(() => setImmediate(() => {
         if (!started) resolve({ ok: false, error: NOT_STARTED });
       }), THREAD_START_MS);
+      const spawned = process.hrtime.bigint();
+      const expire = () => {
+        const output = describe();
+        resolve({ ok: false, error: outOfTime(timeoutMs), ...(output === undefined ? {} : { output }) });
+      };
       const startClock = (at: bigint) => {
         if (abort.signal.aborted) return;
         started = true;
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          const output = describe();
-          resolve({ ok: false, error: outOfTime(timeoutMs), ...(output === undefined ? {} : { output }) });
-        }, Math.max(0, timeoutMs - Number((process.hrtime.bigint() - at) / 1_000_000n)));
+        if (at - spawned > BigInt(THREAD_START_MS) * 1_000_000n) return resolve({ ok: false, error: NOT_STARTED });
+        const left = timeoutMs - Number((process.hrtime.bigint() - at) / 1_000_000n);
+        if (left <= 0) return expire();
+        timer = setTimeout(expire, left);
       };
       try {
         // Not the parent's flags (no test loader or inspector port); its heap is capped.
@@ -345,6 +356,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
         describe = queue.diagnostics;
         drainQueue = queue.drain;
         running.on("message", (message: WorkerCall | WorkerEnd | WorkerStarted) => {
+          if (done) return;
           if ("started" in message) startClock(message.started);
           else if ("end" in message) resolve(outcomeOf(message, timeoutMs));
           else queue.call(message);
