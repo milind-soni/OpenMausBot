@@ -181,7 +181,9 @@ describe("reads", () => {
 
   it("allows only ordinary settings writes after a verified owner returns from a teammate report", async () => {
     const returned = { owner: false, ownerRefusal: "someone-else" as const, afterPeer: true };
-    const { host, turn, set, saved, credentialCards } = fixture(returned);
+    const { host, turn, set, saved, credentialCards, engineCalls } = fixture(returned);
+    expect((await set("engines", JSON.stringify({ kind: "ollama", url: "http://127.0.0.1:11434" }))).status).toBe(403);
+    expect(engineCalls).toEqual([]);
     expect((await set("general.language", "de")).status).toBe(200);
     expect(saved).toEqual([{ language: "de" }]);
     expect((await set("keys.openaiApiKey")).status).toBe(403);
