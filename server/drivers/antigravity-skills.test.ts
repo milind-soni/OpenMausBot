@@ -134,6 +134,7 @@ describe("Antigravity skill staging", () => {
     expect(readdirSync(join(folder, "references"))).toEqual(["guide.md"]);
     expect(stageAntigravitySkills(turn, cwd, true).text).toBe(staged.text);
 
+    if (process.platform !== "win32") writeFileSync(join(folder, ".cache."), "temporary");
     mkdirSync(join(folder, "references", "__pycache__"));
     writeFileSync(join(folder, "references", "__pycache__", "guide.pyc"), "bytecode");
     mkdirSync(join(folder, "node_modules", "x"), { recursive: true });

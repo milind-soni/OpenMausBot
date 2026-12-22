@@ -36,6 +36,7 @@ function stagedMismatch(target: string, files: readonly { path: string; executab
       const path = prefix + name;
       const full = join(folder, name);
       const info = lstatSync(full);
+      if (name.startsWith(".")) continue;
       const problem = storedSkillFilePathProblem(path, info.isDirectory());
       if (problem === "hidden" || problem === "generated") continue;
       if (problem) return "extra entry";
