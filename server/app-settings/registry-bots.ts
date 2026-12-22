@@ -5,6 +5,7 @@ import { z } from "zod";
 import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { MASCOT_FACE_COLORS, MASCOT_MATERIALS, mascotBodyColorSchema, mascotFaceColorSchema, mascotMaterialSchema } from "../../shared/bot-avatar.ts";
 import { BOT_BODY_IDS, botBodyId, botBodySchema } from "../../shared/bot-body.ts";
+import { WINKFOLD_BODY_WORDS, isWinkfoldBody } from "../../shared/winkfold-bodies.ts";
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile.ts";
 import { TOOL_GROUP_LABELS, TOOL_GROUPS, type ToolGroup } from "../../shared/tool-groups.ts";
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../../shared/wire.ts";
@@ -285,7 +286,7 @@ export function botEntries(deps: Pick<RegistryDeps, "bots" | "engines" | "patchB
       synonyms: ["voice", "voice notes", "memory", "notifications", "browser", "instructions", "soul", "title", "description", "reply style", "computer", "desktop", "composio", "x research", "keep warm", "look", "avatar", "mascot", "body", "shape", "material"],
       value: forBot(Object.fromEntries(Object.entries(OTHER).map(([field, spec]) => [field, spec.value.optional()])) as { [F in OtherField]: z.ZodOptional<(typeof OTHER)[F]["value"]> })
         .refine((value) => Object.keys(value).some((field) => field !== "botId" && field !== "botIds"), "name at least one setting besides botId or botIds"),
-      allowed: `{${BOT_TARGET}, ...one or more of ${(Object.keys(OTHER) as OtherField[]).join(", ")}}. mascotBody: ${BOT_BODY_IDS.join(", ")}; mascotFaceColor: ${MASCOT_FACE_COLORS.join(", ")} or null; mascotBodyColor: #rrggbb or null; mascotMaterial: ${MASCOT_MATERIALS.join(", ")} or null`,
+      allowed: `{${BOT_TARGET}, ...one or more of ${(Object.keys(OTHER) as OtherField[]).join(", ")}}. mascotBody: ${BOT_BODY_IDS.filter((id) => !isWinkfoldBody(id)).join(", ")}, or a Winkfold body ${WINKFOLD_BODY_WORDS}; mascotFaceColor: ${MASCOT_FACE_COLORS.join(", ")} or null; mascotBodyColor: #rrggbb or null; mascotMaterial: ${MASCOT_MATERIALS.join(", ")} or null`,
       read: () => "use get on a bot's own fields through list_bots",
       effect: (one, value) => ({ change: `${one.name}: ${otherChanges(value)}` }),
       bulkEffect: (bots, value) => `${capitalize(otherChanges(value))} for ${formatBots(bots)}`,
