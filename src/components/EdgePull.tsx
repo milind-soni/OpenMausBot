@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -56,10 +56,18 @@ const LINE: Record<Edge, string> = { top: "inset-x-[120px] top-0 h-px", left: "i
  * `botPanel`: the bot panel is open, from its edge or a click. `canOpenBotPanel`: a bot's chat is on screen.
  * `captionRoom`: the Windows caption buttons' width at the top right, which no edge covers.
  */
-export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number }) {
+export function EdgePull({ top, botPanelAtEdge, botPanel, canOpenBotPanel, captionRoom = 0 }: {
+  top: boolean; botPanelAtEdge: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number;
+}) {
   const pull = useEdgePull(), dispatch = useStoreDispatch();
-  const edges = EDGES.filter((edge) => edge !== "top" || top), withTop = useRef(top);
+  const rightHover = canOpenBotPanel && botPanelAtEdge;
+  const edges = EDGES.filter((edge) => (edge !== "top" || top) && (edge !== "right" || rightHover));
+  const withTop = useRef(top);
   withTop.current = top;
+
+  useLayoutEffect(() => {
+    if (rightHover) return () => disarmEdge("right");
+  }, [rightHover]);
 
   useEffect(() => {
     const move = (event: PointerEvent) => {

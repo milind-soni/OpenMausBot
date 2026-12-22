@@ -22,12 +22,12 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean; top?: boolean } = {}) {
+async function show(props: { botPanel?: boolean; top?: boolean; botPanelAtEdge?: boolean; canOpenBotPanel?: boolean } = {}) {
   const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
-    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: true }))));
+    createElement(EdgePull, { top: true, botPanelAtEdge: true, botPanel: false, canOpenBotPanel: true, ...props }))));
 }
 const zone = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-zone="${edge}"]`)!;
 const line = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-line="${edge}"]`)!;
@@ -81,6 +81,35 @@ it("the right edge opens the bot panel and lets it go; closing a kept panel some
   await show({ botPanel: true });
   await show({ botPanel: false });
   expect(readEdgePull().pinned.right, "its X closed it").toBe(false);
+});
+
+it.each([{ botPanelAtEdge: false }, { canOpenBotPanel: false }])("cancels pending right hover for %j and restores it when the edge is available", async (props) => {
+  await show();
+  await rest("right");
+  expect(readEdgePull().arming).toBe("right");
+  await show(props);
+  expect(readEdgePull().arming).toBeNull();
+  expect(zone("right")).toBeNull();
+  expect(line("right")).toBeNull();
+  expect(zone("left")).not.toBeNull();
+  expect(zone("top")).not.toBeNull();
+  await wait(ARM_MS);
+  expect(dispatch).not.toHaveBeenCalled();
+  await show();
+  await rest("right");
+  await wait(ARM_MS);
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleSettings", open: true });
+});
+
+it.each(["metaKey", "ctrlKey"])("%s + period pins the bot panel even when another panel occupies the right edge", async (modifier) => {
+  await show({ botPanelAtEdge: false });
+  await press({ key: ".", [modifier]: true });
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleSettings", open: true });
+  await show({ botPanel: true, botPanelAtEdge: false });
+  await moveOnto(container.querySelector("#chat")!);
+  await wait(LEAVE_MS);
+  expect(readEdgePull().pinned.right).toBe(true);
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
 it("Keep open is a pin named in its label; Esc lets a pulled panel go and keeps a docked one", async () => {
