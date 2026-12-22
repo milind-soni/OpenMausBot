@@ -15,7 +15,7 @@ import { admit } from "../admission.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
-import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
+import type { ModelSelection, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
 import { BROWSER_PAGE_BAD, browserPageBlock } from "../browser-page.ts";
@@ -28,6 +28,7 @@ import { messageTextRefusal } from "../message-text.ts";
 import { stopReachesLiveTurn } from "../person-stops.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import type { ReplyTarget } from "../replies.ts";
+import { denyNotification, type RequestAnswers } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
@@ -61,7 +62,7 @@ type CardAnswer = { botId: string; botName?: string; threadId: string; requestId
 
 type Behavior = "allow" | "deny" | "answer";
 
-export interface BotMessageRouteDeps {
+export interface BotMessageRouteDeps extends RequestAnswers {
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
@@ -123,10 +124,6 @@ export interface BotMessageRouteDeps {
   resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean;
   resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string; decisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> }): SkillResolution;
   sendSkillResolution(res: ServerResponse, result: SkillResolution, threadId: string, requestId: string): boolean;
-  answerRequest(
-    threadId: string, instanceId: string, requestId: string, behavior: Behavior, message?: string,
-    decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean,
-  ): Promise<RequestOutcome>;
   deliverLateQuestionAnswer(auth: RequestAuth, threadId: string, requestId: string, answer: string, cardMessage: Message, owner: BotRecord): Promise<{ queued: boolean }>;
   stopThreadForPerson(botId: string, threadId: string, by?: ResolvedSender): Promise<void>;
   /** Whoever asked owns the run, where several people write. */
@@ -721,6 +718,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     if (m && method === "POST") {
       const body = await readBody(req);
       const selected = requestedTaskBot(m[1], body.threadId);
+      if (body.notificationMessageId !== undefined) return route({ ...ctx, path: `/api/threads/${selected.threadId}/respond`, readBody: async () => body });
       const answering = answeredIn(selected.threadId, String(body.requestId));
       if (answering !== selected.threadId && !store.taskByThread(selected.id, answering)) {
         return route({ ...ctx, path: `/api/threads/${selected.threadId}/respond`, readBody: async () => body });
@@ -802,7 +800,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const reviewedSha256 = typeof body.reviewedSha256 === "string" ? body.reviewedSha256 : undefined;
       if (!behavior) return json(res, 400, { error: "behavior must be allow, deny, or answer" });
       const requestId = String(body.requestId);
-      const threadId = answeredIn(m[1], requestId);
+      const threadId = body.notificationMessageId === undefined ? answeredIn(m[1], requestId) : m[1];
       const refusal = cardAnswerRefusal(auth, m[1], requestId, behavior) ?? (threadId === m[1] ? null : cardAnswerRefusal(auth, threadId, requestId, behavior));
       if (refusal) return json(res, 403, refusalText(refusal));
       if (body.rememberCommand === true) {
@@ -810,6 +808,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) return json(res, 403, { error: refusal });
       }
       return await answeringCardAs(auth, threadId, requestId, async () => {
+        if (body.notificationMessageId !== undefined) {
+          const outcome = await denyNotification(deps, threadId, requestId, behavior, body.notificationMessageId);
+          return json(res, 200, { ok: true, outcome });
+        }
         const access = deps.resolveAccessRequest?.(threadId, requestId, behavior, body.message);
         if (access) return json(res, access.status, access.body);
         if (resolveAndSendTrust(res, threadId, requestId, behavior)) return;

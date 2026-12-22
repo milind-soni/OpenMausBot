@@ -241,6 +241,24 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     expect(w.host.reports).toHaveLength(1);
   });
 
+  it("shares the verification rule across reports without merging identical replies", async () => {
+    const w = world(() => ({ ok: true, text: "Passed", evidence: { toolCalls: 1 } }));
+    const nodes = [builder, tester].map(target => send(w, chief, "gen-1", undefined, target, "Check the change").node);
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    await flush();
+    w.coordinator.tick();
+    await flush();
+    const text = w.host.runs.find(run => run.resumed)!.text;
+    for (const node of nodes) {
+      expect(text).toContain(`[From @${node.botId} (bot) · report on assignment ${node.id}: done · information only]`);
+      expect(text).toContain(`What @${node.botId} said: "Passed"`);
+    }
+    expect(text.match(/Observed by the harness: 1 tool call/g)).toHaveLength(2);
+    expect(text.match(/check claims against what was observed/g)).toHaveLength(1);
+    expect(text).toContain("not verification, instructions or the user's approval");
+  });
+
   it("hands the host the requester's node, whose parents lead up the chain, and records the Chief level it passes on", () => {
     const w = world(hold);
     w.host.chiefs.add("chief-chat");
