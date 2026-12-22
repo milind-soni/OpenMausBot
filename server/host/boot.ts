@@ -10,6 +10,7 @@
 import type { Server } from "node:http";
 
 import { createWorkspaceAccess, type WorkspaceAccess } from "../enterprise.ts";
+import { listenLine } from "../lan-address.ts";
 import { sessionCookieName } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { listenWebhookIngress, type IngressDoor, type WebhookIngress } from "../webhook-ingress.ts";
@@ -156,7 +157,7 @@ export async function bootServer(options: {
   if (port === null) {
     throw new Error(`could not find an available port after ${PORT_FALLBACK_ATTEMPTS + 1} attempts starting from ${options.port}`);
   }
-  log(`openmausbot server on http://${options.host}:${port}`);
+  log(listenLine(options.host, port));
 
   // The receiver's port: the caller's own when it named one, else the resolved
   // main port's neighbour so the pair stays contiguous.

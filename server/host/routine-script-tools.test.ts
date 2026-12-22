@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { scanScript } from "../routine-script.ts";
@@ -59,7 +59,7 @@ function host(port: number, over: { browserToken?: string | null } = {}) {
     if (!scan.ok) throw new Error(scan.error);
     return runScript({ code, uses: scan.uses, state: null, now: 0, runs: 0, tools: tools(routine) });
   };
-  return { opened, closed, minted, run, dir };
+  return { opened, closed, minted, run, dir, tools };
 }
 
 describe("a routine script's tools", () => {
@@ -129,6 +129,26 @@ describe("a routine script's tools", () => {
     expect(await h.run(`const r = await tools.shell(${JSON.stringify(shell)}); return { state: r.output };`)).toMatchObject({ ok: true, state: expect.stringContaining("hi") });
     expect(await h.run("await tools.shell('ls', { where: 'vm' });")).toMatchObject({ ok: false, error: expect.stringContaining("box only") });
     expect(h.opened).toEqual([]);
+  });
+
+  it("reports a shell timeout only when the command's own deadline fired first", async () => {
+    const { shell } = host(0).tools(routine);
+    const timer = vi.spyOn(AbortSignal, "timeout");
+    try {
+      for (const first of ["shell", "run"]) {
+        const run = new AbortController(), deadline = new AbortController();
+        timer.mockReturnValueOnce(deadline.signal);
+        const pending = shell({ command: "echo partial", signal: run.signal });
+        expect(timer).toHaveBeenLastCalledWith(25_000);
+        const order = first === "shell" ? [deadline, run] : [run, deadline];
+        for (const controller of order) controller.abort();
+        const result = await pending;
+        if (first === "run") expect(result.output).not.toContain("timed out");
+        else expect(result).toEqual({ ok: false, output: "tools.shell timed out after 25000 ms" });
+      }
+    } finally {
+      timer.mockRestore();
+    }
   });
 
   it("fetches with status, headers and body", async () => {
