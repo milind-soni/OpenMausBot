@@ -78,7 +78,7 @@ function levelLine(a: Assignment): string {
 /** At Full access nothing waits on the person that a bot can settle: a choice left open falls to the requester, and the
  * person is asked only for what no bot can give. */
 function decideLine(person: string, requester: string): string {
-  return `At this level do not stop to ask ${person}: use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. If you truly cannot, end with \`NEEDS INPUT:\`, the question and \`Default:\` your pick, and ${requester} decides. Ask ${person} only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or \`NEEDS INPUT:\`.`;
+  return `At this level do not stop to ask ${person}: use what you know, a connected app, the web, a signed-in browser, then the computer; take sensible defaults, carry on, and say what you chose in one line. For unresolved choices, skip show_widget and end with \`NEEDS INPUT:\`, the question and \`Default:\` your pick, and ${requester} decides. Ask ${person} only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or \`NEEDS INPUT:\`.`;
 }
 
 function askLine(a: Assignment, person: string, askTool: string | undefined): string {
