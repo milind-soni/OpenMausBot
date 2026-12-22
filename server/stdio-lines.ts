@@ -6,30 +6,45 @@ import type { Readable } from "node:stream";
 
 export function readStdioLines(input: Readable, onLine: (line: string) => void, onClose?: () => void): { close(): void } {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  let rest = "";
-  let scanned = 0;
+  // The pieces of a line not yet ended, joined only once its newline arrives: searching an appended string makes V8
+  // flatten and rescan all of it, which on a frame of tens of MB in 64 KiB chunks takes seconds to minutes.
+  let pieces: string[] = [];
+  // What a throwing handler left of a chunk, newlines and all, read again before the next one.
+  let carried = "";
   let open = true;
   const deliver = (line: string) => onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
-  const take = (text: string) => {
-    rest += text;
-    for (let newline = rest.indexOf("\n", scanned); open && newline !== -1; newline = rest.indexOf("\n")) {
-      const line = rest.slice(0, newline);
-      rest = rest.slice(newline + 1);
-      scanned = 0;
-      deliver(line);
+  const take = (chunk: string) => {
+    const text = carried ? carried + chunk : chunk;
+    carried = "";
+    let start = 0, done = false;
+    try {
+      for (let newline = text.indexOf("\n"); open && newline !== -1; newline = text.indexOf("\n", start)) {
+        const tail = text.slice(start, newline);
+        const line = pieces.length ? pieces.join("") + tail : tail;
+        pieces = [];
+        start = newline + 1;
+        deliver(line);
+      }
+      done = true;
+    } finally {
+      if (open && start < text.length) {
+        if (done) pieces.push(start ? text.slice(start) : text);
+        else carried = text.slice(start);
+      }
     }
-    scanned = rest.length;
   };
   const onData = (chunk: Buffer | string) => take(typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }));
   const onEnd = () => {
     take(decoder.decode());
-    if (open && rest) deliver(rest);
+    const last = carried + pieces.join("");
+    if (open && last) deliver(last);
     close();
   };
   function close() {
     if (!open) return;
     open = false;
-    rest = "";
+    pieces = [];
+    carried = "";
     input.off("data", onData);
     input.off("end", onEnd);
     input.pause();
