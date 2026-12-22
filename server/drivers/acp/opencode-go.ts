@@ -9,7 +9,7 @@ import { instanceEnvNames } from "../../bot-box/env.ts";
 import { cloudHomeConfigured } from "../../cloud-home.ts";
 import { DATA_DIR, OPENCODE_PROVIDER_ENV } from "../../config.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
-import { findCliCandidates } from "../../env-path.ts";
+import { augmentedPath, findCliCandidates, type ResolvedSpawn } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { applyStandaloneSpawnEnv } from "../../engine-install.ts";
 import { OPENCODE_STANDALONE } from "./opencode-release.ts";
@@ -36,7 +36,7 @@ import { readOpenCodeGoUsage } from "./opencode-usage.ts";
 import { forgetStartupModelCache, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
-import { execCliBoxed } from "../../procs.ts";
+import { execCliBoxed, resolveCli } from "../../procs.ts";
 import {
   catalogFromOpenCodeSession,
   DISCOVERY_TIMEOUT_MS,
@@ -86,18 +86,43 @@ export function isOpenCodeV2OrNewer(version: string | null | undefined): boolean
 
 const VERSION_PROBE_TIMEOUT_MS = 15_000;
 const FALLBACK_VERSION_TTL_MS = 5 * 60_000;
+const OPAQUE_WINDOWS_SHIM = /\.(?:cmd|bat)$/iu;
 
-function cliBinaryStamp(cli: string, env: OpenCodeEnv): { key: string; strong: boolean } {
-  const path = env.PATH ?? env.Path ?? "";
-  const candidate = findCliCandidates(cli, path)[0];
-  if (candidate) {
-    try {
-      const real = realpathSync(candidate);
-      const stat = statSync(real);
-      return { key: `${real}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`, strong: true };
-    } catch {}
+function fileStamp(file: string): string | null {
+  try {
+    const real = realpathSync(file);
+    const stat = statSync(real);
+    return stat.isFile() ? `${real}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : null;
+  } catch {
+    return null;
   }
-  return { key: `${cli}\0${path}`, strong: false };
+}
+
+function resolvedArgsStamp(args: readonly string[]): string[] {
+  return args.map((arg) => fileStamp(arg) ?? `arg:${arg}`);
+}
+
+export function cliBinaryStamp(
+  cli: string,
+  env: OpenCodeEnv,
+  platform: NodeJS.Platform = process.platform,
+  resolveSpawn: (command: string) => ResolvedSpawn = (command) => resolveCli(command),
+): { key: string; strong: boolean } {
+  const resolved = resolveSpawn(cli);
+  const envStamp = resolved.env ? JSON.stringify(Object.entries(resolved.env).sort()) : "";
+  if (platform === "win32") {
+    const explicitPath = isAbsolute(resolved.command) || /[\\/]/.test(resolved.command) || /^[a-zA-Z]:/.test(resolved.command);
+    const commandStamp = explicitPath ? fileStamp(resolved.command) : null;
+    if (!commandStamp || OPAQUE_WINDOWS_SHIM.test(resolved.command)) {
+      return { key: [commandStamp ?? resolved.command, ...resolvedArgsStamp(resolved.args), envStamp, augmentedPath()].join("\0"), strong: false };
+    }
+    return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
+  }
+  const path = env.PATH ?? env.Path ?? augmentedPath();
+  const candidate = findCliCandidates(resolved.command, path)[0];
+  const commandStamp = candidate ? fileStamp(candidate) : null;
+  if (!commandStamp) return { key: `${cli}\0${path}`, strong: false };
+  return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
 }
 
 function probeOpenCodeVersion(cli: string, env: OpenCodeEnv, allowEnv: readonly string[]): Promise<string | null> {

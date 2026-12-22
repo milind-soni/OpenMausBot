@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
+import { registerPathDir, unregisterPathDir } from "../../env-path.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { disableOpenCodeAutomations } from "./opencode-config.ts";
-import { createOpenCodeDriver, discoverOpenCodeModels, isOpenCodeV2OrNewer, resetOpenCodeModelCache } from "./opencode-go.ts";
+import { cliBinaryStamp, createOpenCodeDriver, discoverOpenCodeModels, isOpenCodeV2OrNewer, resetOpenCodeModelCache } from "./opencode-go.ts";
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
@@ -249,6 +250,79 @@ describe("OpenCode automations", () => {
       expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
     } finally {
       recorder.stop();
+    }
+  });
+
+  it("stamps the resolved target script and treats opaque Windows shims as non-strong", () => {
+    const scratch = makeScratch();
+    const runner = join(scratch, "node.exe");
+    const target = join(scratch, "opencode.js");
+    const opaqueShim = join(scratch, "opencode.cmd");
+    const otherCopy = join(scratch, "other-opencode.exe");
+    writeFileSync(runner, "fake-node");
+    writeFileSync(target, "console.log('1.19.4');\n");
+    writeFileSync(opaqueShim, "@echo off\r\n");
+    writeFileSync(otherCopy, "other");
+
+    const env = { PATH: `${scratch}${delimiter}${process.env.PATH ?? ""}` };
+    const before = cliBinaryStamp("opencode", env, "win32", () => ({ command: runner, args: [target] }));
+    expect(before.strong).toBe(true);
+
+    writeFileSync(target, "console.log('2.6.4'); // upgraded\n");
+    const after = cliBinaryStamp("opencode", env, "win32", () => ({ command: runner, args: [target] }));
+    expect(after.strong).toBe(true);
+    expect(after.key).not.toBe(before.key);
+
+    const opaque = cliBinaryStamp("opencode", env, "win32", () => ({ command: opaqueShim, args: [] }));
+    expect(opaque.strong).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")("re-probes on Windows when the spawn-selected OpenCode copy changes behind a different child PATH", async () => {
+    const scratch = makeScratch();
+    const spawnDir = join(scratch, "spawn-first");
+    const childDir = join(scratch, "child-first");
+    mkdirSync(spawnDir);
+    mkdirSync(childDir);
+    const spawnScript = join(spawnDir, "opencode-target.mjs");
+    const childScript = join(childDir, "opencode-target.mjs");
+    const writeShim = (dir: string, scriptName: string) => {
+      writeFileSync(join(dir, "opencode.cmd"), `@echo off\r\nnode "%~dp0\\${scriptName}" %*\r\n`);
+    };
+    const writeTarget = (file: string, version: string, pad = "") => {
+      writeFileSync(file, `${pad}process.env.FAKE_ACP_VERSION = ${JSON.stringify(version)};\nimport(${JSON.stringify(pathToFileURL(FAKE_CLI).href)});\n`);
+    };
+    writeShim(spawnDir, "opencode-target.mjs");
+    writeShim(childDir, "opencode-target.mjs");
+    writeTarget(spawnScript, "opencode 1.19.4");
+    writeTarget(childScript, "opencode 1.19.4");
+
+    registerPathDir(spawnDir);
+    const dump = join(scratch, "win-upgrade.json");
+    try {
+      const instance = await start({
+        id: "opencode-auto-win-upgrade",
+        scratch,
+        cli: "opencode",
+        env: {
+          PATH: `${childDir}${delimiter}${spawnDir}${delimiter}${process.env.PATH ?? ""}`,
+          FAKE_ACP_DUMP: dump,
+        },
+      });
+      const recorder = recordEvents(instance.adapter);
+      try {
+        const first = await instance.adapter.sendTurn({ threadId: "t-win-up", botId: "bot-1", text: "first", model: "opencode/big-pickle" });
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+        expect((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+
+        writeTarget(spawnScript, "opencode v2.6.4", "// upgraded\n");
+        const second = await instance.adapter.sendTurn({ threadId: "t-win-up", botId: "bot-1", text: "second", model: "opencode/big-pickle" });
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+        expect(JSON.parse((JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> }).env.OPENCODE_CONFIG_CONTENT!)).toEqual({ automations: false });
+      } finally {
+        recorder.stop();
+      }
+    } finally {
+      unregisterPathDir(spawnDir);
     }
   });
 });
