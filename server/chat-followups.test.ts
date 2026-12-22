@@ -267,6 +267,14 @@ describe("durable accepted follow-ups", () => {
     ]);
   });
 
+  it("preserves the queue slots relative to other conversations", () => {
+    const first = queueSteeredMessage("bot", "thread", "first");
+    const other = queueSteeredMessage("peer", "other", "unrelated");
+    const last = queueSteeredMessage("bot", "thread", "last");
+    expect(reorderSteeredMessages("bot", "thread", [last.id, first.id])).toBe(true);
+    expect(journal.chatFollowups().map(row => row.id)).toEqual([last.id, other.id, first.id]);
+  });
+
   it("persists a reordered bot queue across restart, overriding prior placement hints", () => {
     const first = queueSteeredMessage("bot", "thread", "first", { first: true });
     const second = queueSteeredMessage("bot", "thread", "second");

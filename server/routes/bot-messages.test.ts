@@ -210,6 +210,9 @@ describe("reordering the bot queue", () => {
     const first = queueSteeredMessage(f.bot.id, f.threadId, "first");
     const second = queueSteeredMessage(f.bot.id, f.threadId, "second");
     try {
+      for (const threadId of [null, 42, {}, " "]) {
+        expect(await f.reorderQueued({ threadId, queueIds: [first.id, second.id] })).toMatchObject({ status: 400 });
+      }
       expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [] })).toMatchObject({ status: 400 });
       expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [first.id, first.id] })).toMatchObject({ status: 400 });
       expect(await f.reorderQueued({ threadId: f.threadId, queueIds: ["missing"] })).toMatchObject({ status: 404 });

@@ -5,8 +5,8 @@ export function reorderChatFollowups(kind: ChatFollowup["kind"], ownerId: string
   writeFollowups((connection) => {
     const rows = preparedOn(
       connection,
-      "SELECT id, send_id, payload FROM chat_followups WHERE kind = ? AND owner_id = ? AND thread_id = ? AND status = 'pending' ORDER BY rowid",
-    ).all(kind, ownerId, threadId) as Array<{ id: string; send_id: string | null; payload: string }>;
+      "SELECT rowid, id, send_id, payload FROM chat_followups WHERE kind = ? AND owner_id = ? AND thread_id = ? AND status = 'pending' ORDER BY rowid",
+    ).all(kind, ownerId, threadId) as Array<{ rowid: number; id: string; send_id: string | null; payload: string }>;
     if (!rows.length) return;
     const byId = new Map(rows.map((row) => [row.id, row]));
     const placed = new Set<string>();
@@ -26,13 +26,13 @@ export function reorderChatFollowups(kind: ChatFollowup["kind"], ownerId: string
     ).run(kind, ownerId, threadId);
     const insert = preparedOn(
       connection,
-      "INSERT INTO chat_followups(id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+      "INSERT INTO chat_followups(rowid, id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
     );
-    for (const row of next) {
+    for (const [slot, row] of next.entries()) {
       const parsed = JSON.parse(row.payload) as Record<string, unknown>;
       delete parsed.first;
       delete parsed.aheadOfOthers;
-      insert.run(row.id, kind, ownerId, threadId, row.send_id, JSON.stringify(parsed));
+      insert.run(rows[slot]!.rowid, row.id, kind, ownerId, threadId, row.send_id, JSON.stringify(parsed));
     }
   });
 }

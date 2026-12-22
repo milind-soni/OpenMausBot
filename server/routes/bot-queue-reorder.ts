@@ -23,7 +23,11 @@ export function handleBotQueueReorder(ctx: BotQueueReorderContext): void {
     ctx.json(ctx.res, 400, { error: "queueIds must be a non-empty list of unique queue ids" });
     return;
   }
-  const threadId = typeof ctx.body?.threadId === "string" ? ctx.body.threadId : undefined;
+  const threadId = ctx.body?.threadId;
+  if (threadId !== undefined && (typeof threadId !== "string" || !threadId.trim())) {
+    ctx.json(ctx.res, 400, { error: "threadId must be a non-empty string" });
+    return;
+  }
   ctx.requirePinnedClientThread(ctx.botId, threadId);
   const bot = ctx.requestedTaskBot(ctx.botId, threadId);
   const waiting = queuedSteerSenders(bot.id, bot.threadId);
