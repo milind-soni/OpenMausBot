@@ -1,10 +1,11 @@
-import { createServer, request } from "node:http";
+import { createServer, request, type RequestListener } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createLinkMux, type LinkMux } from "../../electron/device-link-protocol.mjs";
 import { BOX_EGRESS_RULES, boxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
 
 const PUBLIC = { address: "203.0.113.7", family: 4 };
@@ -147,6 +148,41 @@ linuxBox("the box's egress gate", () => {
     await expect.poll(() => requests.length).toBe(2);
     await opened.close();
     await expect.poll(() => requests[1]!.closed).toBe(true);
+  });
+
+  /** A gate whose names only the office computer at the far end of a link can reach, and the web server there. */
+  async function office(answer: RequestListener) {
+    const site = createServer(answer);
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    const cloud: LinkMux = createLinkMux({ send: (frame) => queueMicrotask(() => computer.receive(frame)) });
+    const computer: LinkMux = createLinkMux({
+      send: (frame) => queueMicrotask(() => cloud.receive(frame)),
+      accept: async () => ({ socket: connect(port, "127.0.0.1") }),
+    });
+    cleanup.push(() => { cloud.close(); computer.close(); });
+    const opened = await gate({ upstream: () => ({ name: "Office", open: (target) => cloud.open(target) }) });
+    return { socketPath: opened.socketPath, link: cloud };
+  }
+
+  it("carries a plain HTTP request through a connector, which alone can reach the name", async () => {
+    const { socketPath, link } = await office((req, res) => res.end(`served ${req.headers.host}${req.url}`));
+    expect(await getVia(socketPath, "http://wiki.invalid/page?id=1")).toEqual({ status: 200, body: "served wiki.invalid/page?id=1" });
+    await expect.poll(() => link.size).toBe(0);
+  });
+
+  it("closes the connector's stream when a plain HTTP client leaves in the middle of a download", async () => {
+    let closed = false;
+    const { socketPath, link } = await office((req, res) => {
+      req.socket.on("close", () => { closed = true; });
+      res.end(Buffer.alloc(32 * 1024 * 1024));
+    });
+    const client = sendGet(socketPath, "http://files.invalid/big");
+    await new Promise((resolve) => client.once("data", resolve));
+    client.destroy();
+    await expect.poll(() => link.size).toBe(0);
+    await expect.poll(() => closed).toBe(true);
   });
 
   it("with the real policy a public address passes the decision and a loopback one does not", async () => {

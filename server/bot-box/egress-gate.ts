@@ -111,10 +111,13 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
       if (req.socket.destroyed) { if ("join" in opened) opened.cancel(); return; }
       if (!("join" in opened)) { const [status, line] = unreached(through.name, opened); res.writeHead(status, { "content-type": "text/plain" }).end(`${line}\n`); return; }
       const [mine, theirs] = duplexPair();
+      // A destroyed side only ends the other, so a client that left would keep the connector's stream open.
+      mine.once("close", () => theirs.destroy());
       opened.join(theirs);
       const headers: Record<string, string | string[]> = {};
       for (const [name, value] of Object.entries(req.headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) headers[name] = value;
-      const upstream = track(httpRequest({ host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers, agent: false, createConnection: () => mine }, (answer) => {
+      // No `agent: false`: with it Node makes an agent of its own, which ignores createConnection and dials the host itself.
+      const upstream = track(httpRequest({ host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers, createConnection: () => mine }, (answer) => {
         res.writeHead(answer.statusCode ?? 502, answer.headers);
         answer.pipe(res);
       }));
