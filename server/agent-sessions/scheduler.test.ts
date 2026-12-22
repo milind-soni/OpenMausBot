@@ -191,12 +191,12 @@ describe("AgentSessionScheduler", () => {
     expect(calls).toEqual([{ agent: "claude", recentLimit: undefined }]);
     expect(clock.activeTasks().map((task) => task.delayMs)).toEqual([DEFAULT_DRAIN_DELAY_MS]);
 
-    // Pass 2 drains both targets in full mode and resumes active cadence.
+    // Pass 2 rotates to codex first, then drains claude and resumes active cadence.
     await clock.fireNext();
     expect(calls).toEqual([
       { agent: "claude", recentLimit: undefined },
-      { agent: "claude", recentLimit: undefined },
       { agent: "codex", recentLimit: undefined },
+      { agent: "claude", recentLimit: undefined },
     ]);
     expect(clock.activeTasks().map((task) => task.delayMs)).toEqual([DEFAULT_ACTIVE_INTERVAL_MS]);
 

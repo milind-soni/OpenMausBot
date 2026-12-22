@@ -8455,7 +8455,7 @@
   "agentSessions.agent": "Агент",
   "agentSessions.you": "Вы",
   "agentSessions.messagesOne": "1 сообщение",
-  "agentSessions.messagesMany": "{count} сообщений",
+  "agentSessions.messagesMany": "Сообщений: {count}",
   "agentSessions.folderMissing": "Папка не найдена",
   "agentSessions.loadingMore": "Загружаем ещё сессии…",
   "agentSessions.retry": "Повторить"

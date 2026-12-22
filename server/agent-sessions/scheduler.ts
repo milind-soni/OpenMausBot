@@ -67,6 +67,7 @@ export class AgentSessionScheduler {
   private cyclesSinceSweep = 0;
   private sweepNext = true;
   private drainNext = false;
+  private targetCursor = 0;
 
   constructor(options: AgentSessionSchedulerOptions) {
     this.options = options;
@@ -164,10 +165,16 @@ export class AgentSessionScheduler {
       if (target.home) deduped.set(`${target.agent}\0${target.home}`, target);
     }
 
+    const targetList = [...deduped.values()];
+    const startOffset = targetList.length > 0 ? this.targetCursor % targetList.length : 0;
+    const orderedTargets = startOffset > 0
+      ? [...targetList.slice(startOffset), ...targetList.slice(0, startOffset)]
+      : targetList;
+
     const startedAt = this.now();
     let anyIncomplete = false;
     let processedTargets = 0;
-    for (const target of deduped.values()) {
+    for (const target of orderedTargets) {
       if (signal.aborted || this.closed) {
         anyIncomplete = true;
         break;
@@ -187,6 +194,11 @@ export class AgentSessionScheduler {
         });
         if (result.incomplete) anyIncomplete = true;
       } catch {}
+    }
+    if (anyIncomplete && targetList.length > 1) {
+      this.targetCursor = (startOffset + Math.max(1, processedTargets)) % targetList.length;
+    } else {
+      this.targetCursor = 0;
     }
 
     if (signal.aborted || this.closed) return;

@@ -29,7 +29,7 @@
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
 //   FAKE_CLAUDE_MCP_RECONNECT  JSON-lines file: an mcp_reconnect control_request is appended to it and answered with
 //     success, as Claude Code 2.1.321 answers once the server is connected again; "refuse" answers it as a failure
-//   FAKE_CLAUDE_LAUNCHES  JSON-lines file every stream-json process appends its {pid, argv} to as it starts
+//   FAKE_CLAUDE_LAUNCHES  JSON-lines file every stream-json process appends its {pid, argv, cwd} to as it starts
 //   FAKE_CLAUDE_STARTUP_MS  ms a stream-json process takes to start up before it reads its input, as the real CLI takes
 //     seconds to load and connect its MCP servers
 //   FAKE_CLAUDE_CONNECTS_MCP  1: a stream-json process connects every --mcp-config command server (initialize, tools/list)
@@ -117,8 +117,9 @@
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
 import { splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createServer as createAskServer } from "node:net";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
@@ -713,7 +714,9 @@ async function playOneShot(prompt: string): Promise<void> {
 // Like the real CLI under --input-format stream-json: each stdin message starts a turn, and one
 // sent mid-turn is folded into it.
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-const sessionId = argAfter("--resume") ?? argAfter("--session-id") ?? "fake-session";
+const resumedId = argAfter("--resume");
+const streamingFork = Boolean(resumedId) && argv.includes("--fork-session") && !oneShotRun;
+const sessionId = streamingFork ? randomUUID() : (resumedId ?? argAfter("--session-id") ?? "fake-session");
 const model = argAfter("--model") ?? "claude-fake";
 const requestedPermissionMode = argAfter("--permission-mode") ?? "default";
 const autoUnavailableFor = (process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS ?? "").split(",").filter(Boolean);
@@ -982,7 +985,7 @@ const volatileNoteIn = (prompt: JsonValue): string | null => {
 };
 
 const claudeFolder = () => process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || homedir(), ".claude");
-const transcriptFile = () => join(claudeFolder(), "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+const transcriptFile = (id = sessionId) => join(claudeFolder(), "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
 /** The access token this turn signs in with, refreshed first when expired; null when signed out. */
 const homeSignIn = (): string | null => {
   const file = join(claudeFolder(), ".credentials.json");
@@ -1128,16 +1131,20 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     process.exit(1);
   }
   if (homeFiles && !late) {
-    if (argv.includes("--resume") && turnsPlayed === 0 && !existsSync(transcriptFile())) {
+    const resumeTarget = streamingFork ? transcriptFile(resumedId!) : transcriptFile();
+    if (argv.includes("--resume") && turnsPlayed === 0 && !existsSync(resumeTarget)) {
       out({
         type: "result", subtype: "error_during_execution", duration_ms: 0, is_error: true, num_turns: 0, stop_reason: null,
-        session_id: sessionId, total_cost_usd: 0, errors: [`No conversation found with session ID: ${sessionId}`],
+        session_id: sessionId, total_cost_usd: 0, errors: [`No conversation found with session ID: ${resumedId ?? sessionId}`],
       });
       turnRunning = false;
       finishIfDone();
       return;
     }
     mkdirSync(dirname(transcriptFile()), { recursive: true });
+    if (streamingFork && turnsPlayed === 0 && existsSync(resumeTarget) && !existsSync(transcriptFile())) {
+      copyFileSync(resumeTarget, transcriptFile());
+    }
     appendFileSync(transcriptFile(), `${JSON.stringify({ type: "user", sessionId, message: promptText(prompt) })}\n`);
   }
   if ((mode === "stale-session" && argv.includes("--resume")) || mode === "error-result") {
@@ -1720,7 +1727,7 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
   }
 }
 
-if (process.env.FAKE_CLAUDE_LAUNCHES) appendFileSync(process.env.FAKE_CLAUDE_LAUNCHES, `${JSON.stringify({ pid: process.pid, argv })}\n`);
+if (process.env.FAKE_CLAUDE_LAUNCHES) appendFileSync(process.env.FAKE_CLAUDE_LAUNCHES, `${JSON.stringify({ pid: process.pid, argv, cwd: process.cwd() })}\n`);
 let buf = "";
 process.stdin.on("data", (c) => {
   buf += c;

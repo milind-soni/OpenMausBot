@@ -240,9 +240,8 @@ curl -s "$URL/api/bots/$BOT/agent-sessions?agent=codex"
 curl -s "$URL/api/bots/$CODEX_BOT/agent-sessions?agent=codex"
 curl -s "$URL/api/bots/$BOT/agent-sessions?agent=claude&sort=created"
 curl -s "$URL/api/bots/$BOT/agent-sessions?agent=claude&q=KINGFISHER"
-curl -s -X POST "$URL/api/bots/$BOT/agent-sessions/import" -H 'content-type: application/json' -d '{"agent":"claude","sessionId":"11111111-1111-4111-8111-111111111111"}'
+THREAD=$(curl -s -X POST "$URL/api/bots/$BOT/agent-sessions/import" -H 'content-type: application/json' -d '{"agent":"claude","sessionId":"11111111-1111-4111-8111-111111111111"}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).task.threadId))')
 curl -s -X POST "$URL/api/bots/$CODEX_BOT/agent-sessions/import" -H 'content-type: application/json' -d '{"agent":"codex","sessionId":"22222222-2222-4222-8222-222222222222"}'
-THREAD=$(node -e 'console.log(require(process.argv[1]).bots.find((bot)=>bot.id===process.argv[2]).threadId)' "$DATA/bots.json" "$BOT")
 curl -s "$URL/api/threads/$THREAD/messages?limit=20"
 pnpm control:omb send --bot "$BOT" --task "$THREAD" --text "Which word was it?" --url "$URL"
 pnpm control:omb wait --bot "$BOT" --task "$THREAD" --timeout 30 --url "$URL"

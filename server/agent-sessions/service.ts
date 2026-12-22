@@ -287,7 +287,9 @@ export async function countProviderSessionMessages(
     await yieldToEventLoop();
     const read = await provider.readTranscript(home, id, { entry });
     const count = read.ok ? read.session.messages.filter((message) => message.kind === "text").length : read.reason === "empty" ? 0 : null;
-    sharedCountCache.set(cacheKey, { updatedAt: entry.updatedAt, size: entry.size, sidecarStamp: entry.sidecarStamp, count });
+    if (read.ok || read.reason !== "unreadable") {
+      sharedCountCache.set(cacheKey, { updatedAt: entry.updatedAt, size: entry.size, sidecarStamp: entry.sidecarStamp, count });
+    }
     counts[id] = count;
   }
   return counts;
@@ -401,6 +403,9 @@ export class AgentSessionService {
             },
           };
         }
+        if (offset > 0) {
+          return { ok: false, status: 503, error: "Session search is temporarily unavailable. Try again." };
+        }
       }
 
       const listed = await listProviderSessions(provider, source.home, {
@@ -480,6 +485,9 @@ export class AgentSessionService {
             ...meta,
           },
         };
+      }
+      if (offset > 0) {
+        return { ok: false, status: 503, error: "Session search is temporarily unavailable. Try again." };
       }
     }
 

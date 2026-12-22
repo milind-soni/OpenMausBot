@@ -8,35 +8,19 @@ import { zstdDecompressSync } from "node:zlib";
 import { redactSecretsInText } from "../../../shared/redact.ts";
 import { chatgptAccountHome } from "../../drivers/codex-account-home.ts";
 import { codexHome } from "../../drivers/codex-identity.ts";
-import { resolveOwnCodexHome } from "../../drivers/codex-shared-home.ts";
+import { linkSharedCodexHome, resolveOwnCodexHome } from "../../drivers/codex-shared-home.ts";
 import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
 import {
-  fileStamp,
-  LruCache,
-  oneLine,
-  parseJsonLines,
-  parseJsonObject,
-  parseTimestampMs,
-  readPlainEdgeLines,
-  readZstdEdgeLines,
-  writeFileAtomic,
-  type JsonRow,
+  fileStamp, LruCache, oneLine, parseJsonLines, parseJsonObject, parseTimestampMs,
+  readPlainEdgeLines, readZstdEdgeLines, writeFileAtomic, type JsonRow,
 } from "../io.ts";
 import type {
-  AgentSessionProvider,
-  AgentSessionSource,
-  DiscoveredSession,
-  NativeResumePreparation,
-  SourceResolveContext,
+  AgentSessionProvider, AgentSessionSource, DiscoveredSession, NativeResumePreparation, SourceResolveContext,
 } from "../provider.ts";
 import { applyTranscriptBudget } from "../transcript-budget.ts";
 import {
-  AGENT_SESSION_MAX_BYTES,
-  AGENT_SESSION_UUID,
-  type AgentSessionMessage,
-  type AgentSessionRead,
-  type AgentSessionSummaryDraft,
-  type AgentSessionTool,
+  AGENT_SESSION_MAX_BYTES, AGENT_SESSION_UUID, type AgentSessionMessage,
+  type AgentSessionRead, type AgentSessionSummaryDraft, type AgentSessionTool,
 } from "../types.ts";
 
 const TITLE_CHARS = 80;
@@ -58,7 +42,7 @@ const HIDDEN_TAG_BLOCKS = [
   "system-reminder", "codex_internal_context", "goal_context", "current_datetime", "skill",
   "app-context", "environment_context", "user_instructions", "permissions", "collaboration_mode", "turn_aborted",
 ] as const;
-const HIDDEN_BLOCK_PATTERNS = HIDDEN_TAG_BLOCKS.map((tag) => new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, "gi"));
+const HIDDEN_TAG_OPEN = new RegExp(`<(${HIDDEN_TAG_BLOCKS.join("|")})(?:\\s[^>]*)?>`, "gi");
 const UNCLOSED_HIDDEN_TAG = new RegExp(`^<(?:${HIDDEN_TAG_BLOCKS.join("|")})(?:[\\s>]|$)`, "i");
 const SUPPRESSED_PREFIX = /^(?:# AGENTS\.md instructions\b|<INSTRUCTIONS>)/i;
 
@@ -241,13 +225,31 @@ function contentText(content: unknown): string {
   }).join("\n").trim();
 }
 
-/** Strips Codex-injected hidden context blocks while preserving any real user prompt around them. */
+/** Strips Codex-injected hidden context blocks in a single bounded scan while preserving surrounding prompt text. */
 function cleanCodexUserText(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || SUPPRESSED_PREFIX.test(trimmed)) return "";
-  let cleaned = trimmed;
-  for (const pattern of HIDDEN_BLOCK_PATTERNS) cleaned = cleaned.replace(pattern, "");
-  cleaned = cleaned.trim();
+  const lower = trimmed.toLowerCase();
+  const unmatched = new Set<string>();
+  const parts: string[] = [];
+  let cursor = 0;
+  HIDDEN_TAG_OPEN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HIDDEN_TAG_OPEN.exec(trimmed)) !== null) {
+    const tag = match[1]!.toLowerCase();
+    if (unmatched.has(tag)) continue;
+    const closeToken = `</${tag}>`;
+    const closeAt = lower.indexOf(closeToken, HIDDEN_TAG_OPEN.lastIndex);
+    if (closeAt < 0) {
+      unmatched.add(tag);
+      continue;
+    }
+    if (match.index > cursor) parts.push(trimmed.slice(cursor, match.index));
+    cursor = closeAt + closeToken.length;
+    HIDDEN_TAG_OPEN.lastIndex = cursor;
+  }
+  if (cursor < trimmed.length) parts.push(trimmed.slice(cursor));
+  const cleaned = parts.join("").trim();
   if (!cleaned || SUPPRESSED_PREFIX.test(cleaned) || UNCLOSED_HIDDEN_TAG.test(cleaned)) return "";
   return cleaned;
 }
@@ -472,10 +474,12 @@ interface SegmentPlan {
  * with a `history_base`, follows that physical lineage and slices each ancestor to its exact byte/ordinal boundary
  * so reverted turns in earlier segments are never resurrected.
  */
-function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; readFailed: boolean } {
+function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; readFailed: boolean; oversized: boolean } {
   const buffers = new Map<string, Buffer>();
   const byPhysicalId = new Map<string, string>();
   let readFailed = false;
+  let oversized = false;
+  let totalBytes = 0;
   for (const file of files) {
     const physicalId = codexPhysicalRolloutId(file);
     if (physicalId) byPhysicalId.set(physicalId, file);
@@ -483,8 +487,18 @@ function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; r
   const load = (file: string): Buffer | null => {
     const existing = buffers.get(file);
     if (existing) return existing;
-    const loaded = readWholeBuffer(file);
-    if (!loaded) { readFailed = true; return null; }
+    const remaining = AGENT_SESSION_MAX_BYTES - totalBytes;
+    if (remaining <= 0) { oversized = true; return null; }
+    let fileSize = 0;
+    try { fileSize = statSync(file).size; } catch { readFailed = true; return null; }
+    if (fileSize > remaining) { oversized = true; return null; }
+    const loaded = readWholeBuffer(file, remaining);
+    if (!loaded) {
+      if (file.toLowerCase().endsWith(".zst")) oversized = true;
+      else readFailed = true;
+      return null;
+    }
+    totalBytes += loaded.length;
     buffers.set(file, loaded);
     return loaded;
   };
@@ -497,8 +511,9 @@ function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; r
   };
 
   const newestFile = files.at(-1);
-  if (!newestFile) return { segments: [], readFailed: false };
+  if (!newestFile) return { segments: [], readFailed: false, oversized: false };
   const newestBuf = load(newestFile);
+  if (oversized) return { segments: [], readFailed, oversized: true };
   if (newestBuf) {
     const meta = headerOf(newestBuf);
     const metaPayload = meta?.type === "session_meta" ? payloadOf(meta) : undefined;
@@ -523,16 +538,17 @@ function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; r
         const parentPayload = parentMeta?.type === "session_meta" ? payloadOf(parentMeta) : undefined;
         nextBase = stringField(parentPayload, "history_mode") === "paginated" ? parseHistoryBase(parentPayload?.history_base) : null;
       }
-      return { segments: chain.reverse(), readFailed };
+      return { segments: oversized ? [] : chain.reverse(), readFailed, oversized };
     }
   }
 
   const linear: SegmentPlan[] = [];
   for (const file of files) {
     const buffer = load(file);
+    if (oversized) return { segments: [], readFailed, oversized: true };
     if (buffer) linear.push({ file, buffer });
   }
-  return { segments: linear, readFailed };
+  return { segments: linear, readFailed, oversized };
 }
 
 function responseCallOf(row: JsonRow): { callId: string; name: string; input: unknown; at: number } | null {
@@ -561,7 +577,11 @@ function responseOutputOf(row: JsonRow): { callId: string; output: unknown; ok: 
 
 const outputText = (value: unknown): string => {
   if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(contentText).filter(Boolean).join("\n");
+  if (Array.isArray(value)) {
+    const fromBlocks = contentText(value);
+    if (fromBlocks) return fromBlocks;
+    return value.filter((item): item is string => typeof item === "string").join("\n").trim();
+  }
   if (value === undefined || value === null) return "";
   try { return JSON.stringify(value); } catch { return String(value); }
 };
@@ -663,6 +683,7 @@ function isCompactionRow(row: JsonRow): boolean {
 function parseLinesOfThread(files: readonly string[]): {
   lines: AgentSessionMessage[];
   readFailed: boolean;
+  oversized: boolean;
   cwd: string | null;
   model: string | null;
   createdAt: number;
@@ -670,7 +691,8 @@ function parseLinesOfThread(files: readonly string[]): {
   metaTitle: string;
   nonUserOrigin: boolean;
 } {
-  const { segments, readFailed } = resolveSegments(files);
+  const { segments, readFailed, oversized } = resolveSegments(files);
+  if (oversized) return { lines: [], readFailed, oversized: true, cwd: null, model: null, createdAt: 0, titlePrompt: "", metaTitle: "", nonUserOrigin: false };
   const lines: AgentSessionMessage[] = [];
   const seen = new Set<string>();
   const calls = new Map<string, { name: string; input: unknown; at: number }>();
@@ -781,7 +803,7 @@ function parseLinesOfThread(files: readonly string[]): {
       }
     }
   }
-  return { lines, readFailed, cwd, model, createdAt, titlePrompt, metaTitle, nonUserOrigin };
+  return { lines, readFailed, oversized: false, cwd, model, createdAt, titlePrompt, metaTitle, nonUserOrigin };
 }
 
 function titleOf(home: string, id: string, metaTitle: string, prompt: string, cwd: string | null): string {
@@ -800,6 +822,7 @@ export async function readCodexTranscript(
   const entry = options.entry ?? discoverCodexSessionEntries(home).find((candidate) => candidate.id === id);
   if (!entry) return { ok: false, reason: "not-found", error: "No Codex session with that ID was found on this computer." };
   const read = parseLinesOfThread(entry.locator.files);
+  if (read.oversized) return { ok: false, reason: "oversized", error: "This Codex session's transcript is too large to import." };
   if (read.nonUserOrigin) return { ok: false, reason: "empty", error: "This Codex session has no messages to import." };
   if (!read.createdAt) read.createdAt = entry.updatedAt;
   if (!read.cwd) return { ok: false, reason: "no-cwd", error: "This Codex session records no working folder, so it can't be continued here." };
@@ -850,9 +873,11 @@ export function copyCodexSession(home: string, sessionId: string, targetHome: st
     let existingTarget: ReturnType<typeof lstatSync> | null = null;
     try { existingTarget = lstatSync(target); } catch { existingTarget = null; }
     if (existingTarget) {
-      const sameOrNewer = Math.floor(existingTarget.mtimeMs) >= Math.floor(sourceStat.mtimeMs);
-      const sameSize = isCompressed || existingTarget.size === sourceStat.size;
-      if (sameHome || (sameOrNewer && sameSize)) {
+      const targetMs = Math.floor(existingTarget.mtimeMs);
+      const sourceMs = Math.floor(sourceStat.mtimeMs);
+      const strictlyNewer = targetMs > sourceMs;
+      const sameTimeAndSize = targetMs === sourceMs && (isCompressed || existingTarget.size === sourceStat.size);
+      if (sameHome || strictlyNewer || sameTimeAndSize) {
         present += 1;
         continue;
       }
@@ -908,6 +933,7 @@ export const CodexSessionProvider: AgentSessionProvider<CodexSessionLocator> = {
       home,
       instanceId: ctx.instanceId,
       targetHome: resolved?.targetHome ?? home,
+      ...(resolved?.isolated ? { needsPersonLink: true } : {}),
       native: true,
     };
   },
@@ -944,6 +970,13 @@ export const CodexSessionProvider: AgentSessionProvider<CodexSessionLocator> = {
 
   async prepareNativeResume(source, transcript): Promise<NativeResumePreparation> {
     if (!source.targetHome) return { ok: true, resumeCursor: transcript.id };
+    if (source.needsPersonLink) {
+      let linked = false;
+      try { linked = linkSharedCodexHome(source.home, source.targetHome, "person"); } catch { linked = false; }
+      if (!linked) {
+        return { ok: false, warning: `codex: imported session ${transcript.id} will continue from its transcript: could not link shared Codex login into ${source.targetHome}` };
+      }
+    }
     const copied = copyCodexSession(source.home, transcript.id, source.targetHome);
     if (!copied.ok) {
       return { ok: false, warning: `codex: imported session ${transcript.id} will continue from its transcript: ${copied.error}` };

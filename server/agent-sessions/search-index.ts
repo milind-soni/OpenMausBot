@@ -221,6 +221,7 @@ interface PendingSkip {
 export class AgentSessionSearch {
   private database: DatabaseSync | null = null;
   private unavailable = false;
+  private closed = false;
   private readonly syncing = new Map<string, Promise<AgentSessionSearchSync>>();
   private readonly lastSyncedAt = new Map<string, number>();
   private readonly file: string;
@@ -232,7 +233,7 @@ export class AgentSessionSearch {
   }
 
   warm(agent: AgentSessionAgent, home: string, options?: AgentSessionSearchSyncOptions): void {
-    if (this.unavailable) return;
+    if (this.unavailable || this.closed) return;
     void this.ensure(agent, home, options).catch(() => {});
   }
 
@@ -574,6 +575,7 @@ export class AgentSessionSearch {
   }
 
   close(): void {
+    this.closed = true;
     try {
       this.database?.close();
     } catch {}
@@ -612,7 +614,7 @@ export class AgentSessionSearch {
     home: string,
     options: AgentSessionSearchSyncOptions = {},
   ): Promise<AgentSessionSearchSync> {
-    if (this.unavailable) return Promise.reject(new Error("Session search is unavailable."));
+    if (this.unavailable || this.closed) return Promise.reject(new Error("Session search is unavailable."));
     const key = `${agent}\0${home}`;
     const running = this.syncing.get(key);
     if (running) return running;
@@ -797,13 +799,15 @@ export class AgentSessionSearch {
           return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
         }
         if (!read.ok) {
-          if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
-          const reason: SkipReason = read.reason === "oversized"
-            ? "oversized"
-            : read.reason === "no-cwd"
-              ? "no-cwd"
-              : "empty";
-          pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason });
+          if (read.reason !== "unreadable") {
+            if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
+            const reason: SkipReason = read.reason === "oversized"
+              ? "oversized"
+              : read.reason === "no-cwd"
+                ? "no-cwd"
+                : "empty";
+            pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason });
+          }
         } else if (provider.isIndexable && !provider.isIndexable(entry, read.session)) {
           if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
           pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason: "unindexable" });

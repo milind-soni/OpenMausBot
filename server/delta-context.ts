@@ -199,6 +199,8 @@ export interface Handoff {
   instanceId: string;
   /** Undefined when the turn starts a session; always present, so a handoff decided again at dispatch replaces it. */
   resumeCursor: string | undefined;
+  /** True when the turn forks an imported session so a new session id preserves the resumed ledger. */
+  forked?: boolean;
   config: string;
   effort?: string | null;
   model?: string | null;
@@ -314,8 +316,8 @@ export class Handoffs {
       if (event.selectedModel) pending.model = event.selectedModel;
       if (event.sessionId === pending.session) return;
       pending.session = event.sessionId;
-      pending.replaced = event.sessionId !== pending.resumeCursor;
       pending.rebuilt = event.rebuilt === true;
+      pending.replaced = event.sessionId !== pending.resumeCursor && (!pending.forked || pending.rebuilt);
       // Nothing the old session held is trusted for its replacement.
       if (pending.replaced) this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
       return;
@@ -350,16 +352,18 @@ export class Handoffs {
     // A cursor replaced without the driver saying it rebuilt from recovery text: nothing is credited.
     if (pending.replaced && pending.resumeCursor !== undefined && !pending.rebuilt) return;
     const existing = this.store.read(pending.botId, threadId, pending.instanceId);
-    const start = pending.replaced || pending.resumeCursor === undefined
+    const start = pending.replaced || pending.rebuilt || pending.resumeCursor === undefined
       ? pending.resumeCursor === undefined ? pending.started : pending.recovery
       : existing === undefined ? pending.resumed : undefined;
     if (!start) {
-      if (existing?.session === session) {
+      if (existing && (existing.session === session || (pending.forked && existing.session === pending.resumeCursor))) {
+        const sessionChanged = existing.session !== session;
         const effortChanged = typeof pending.effort === "string" && existing.effort !== pending.effort;
         const modelChanged = typeof pending.model === "string" && pending.model.length > 0 && existing.model !== pending.model;
-        if (effortChanged || modelChanged) {
+        if (sessionChanged || effortChanged || modelChanged) {
           this.store.write(pending.botId, threadId, pending.instanceId, {
             ...existing,
+            ...(sessionChanged ? { session } : {}),
             ...(effortChanged ? { effort: pending.effort } : {}),
             ...(modelChanged ? { model: pending.model } : {}),
           });

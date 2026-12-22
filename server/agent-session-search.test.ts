@@ -497,4 +497,51 @@ describe("AgentSessionSearch", () => {
     expect(filtered?.total).toBe(1);
     expect(filtered?.sessions.map((session) => [session.agent, session.id])).toEqual([["codex", SECOND]]);
   });
+
+  it("does not tombstone transient unreadable failures and ignores warm() after close()", async () => {
+    let failRead = true;
+    let discoverCount = 0;
+    const flakyProvider: AgentSessionProvider<null> = {
+      id: "flaky",
+      displayName: "Flaky",
+      nativeDriverKinds: ["flaky"],
+      isValidSessionId: (id) => /^[\w-]+$/.test(id),
+      normalizeSessionId: (id) => id,
+      resolveSource: () => ({ agent: "flaky", home: root, native: true, instanceId: "flaky" }),
+      discover: async () => {
+        discoverCount += 1;
+        return [{ id: "flaky-1", updatedAt: 4000, size: 120, sidecarStamp: "", locator: null }];
+      },
+      readSummary: async () => null,
+      readTranscript: async () => {
+        if (failRead) return { ok: false, reason: "unreadable", error: "EMFILE" };
+        return {
+          ok: true,
+          session: {
+            agent: "flaky",
+            id: "flaky-1",
+            title: "Recovered session",
+            cwd: project,
+            model: "flaky-1",
+            createdAt: 3000,
+            messages: [{ at: 3000, role: "user", kind: "text", text: "RECOVEREDTOKEN" }],
+            truncated: false,
+          },
+        };
+      },
+    };
+    const flakySearch = new AgentSessionSearch(join(root, "flaky-search.db"), new AgentSessionRegistry([flakyProvider]));
+    try {
+      expect(await flakySearch.sync("flaky", root)).toEqual({ indexed: 0, unchanged: 0, removed: 0 });
+      failRead = false;
+      expect(await flakySearch.sync("flaky", root)).toEqual({ indexed: 1, unchanged: 0, removed: 0 });
+      expect((await flakySearch.search("flaky", root, "RECOVEREDTOKEN"))?.total).toBe(1);
+    } finally {
+      flakySearch.close();
+    }
+    const beforeClosedWarm = discoverCount;
+    flakySearch.warm("flaky", root);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(discoverCount).toBe(beforeClosedWarm);
+  });
 });

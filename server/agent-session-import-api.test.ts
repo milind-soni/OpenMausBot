@@ -6,12 +6,20 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { transcriptPath } from "./drivers/claude-transcript-images.ts";
 import { chatgptAccountHome } from "./drivers/codex-account-home.ts";
+import { storedThread } from "./testing/registry.ts";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const CROSS_SESSION = "33333333-3333-4333-8333-333333333333";
 
 it("imports a terminal session and continues it there", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_HOME_FILES: "1" });
+  const scratch = mkdtempSync(join(tmpdir(), "omb-claude-import-api-"));
+  const launches = join(scratch, "launches.jsonl");
+  const fixture = await launchVerificationServer({
+    ...process.env,
+    FAKE_CLAUDE_HOME_FILES: "1",
+    FAKE_CLAUDE_LAUNCHES: launches,
+    FAKE_CLAUDE_TEXT_DUMP: join(scratch, "text-dump.json"),
+  });
   const evidence: unknown[] = [];
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -35,12 +43,13 @@ it("imports a terminal session and continues it there", async () => {
     mkdirSync(project);
     const transcript = transcriptPath(claude, project, SESSION);
     mkdirSync(dirname(transcript), { recursive: true });
-    writeFileSync(transcript, [
+    const originalTranscript = [
       { uuid: "u1", parentUuid: null, type: "user", cwd: project, timestamp: "2026-11-30T09:00:00.000Z", sessionId: SESSION, message: { role: "user", content: "Remember the word HERON." } },
       { uuid: "a1", parentUuid: "u1", type: "assistant", cwd: project, timestamp: "2026-11-30T09:00:01.000Z", sessionId: SESSION, message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "echo HERON" } }, { type: "text", text: "I will remember HERON. The passphrase is KINGFISHER." }] } },
       { uuid: "u2", parentUuid: "a1", type: "user", cwd: project, timestamp: "2026-11-30T09:00:02.000Z", sessionId: SESSION, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "HERON" }] } },
       { type: "last-prompt", leafUuid: "u2", sessionId: SESSION },
-    ].map((row) => JSON.stringify(row)).join("\n"));
+    ].map((row) => JSON.stringify(row)).join("\n");
+    writeFileSync(transcript, originalTranscript);
 
     const signedIn = async () => ((await api("GET", "/api/instances?fresh=1")).body.instances as any[]).find((instance) => instance.instanceId === "claude")?.snapshot.authenticated;
     await expect.poll(signedIn, { timeout: 20_000 }).toBe(true);
@@ -76,23 +85,38 @@ it("imports a terminal session and continues it there", async () => {
 
     await control(["send", "--bot", bot.id, "--task", threadId, "--text", "Which word was it?"]);
     expect((await control(["wait", "--bot", bot.id, "--task", threadId, "--timeout", "30"])).status).toBe("settled");
-    const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { argv: string[]; cwd: string; prompt: unknown };
-    const at = dump.argv.indexOf("--resume");
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(dump.argv[at + 1]).toBe(SESSION);
-    expect(dump.argv).toContain("--fork-session");
-    expect(dump.argv).not.toContain("--session-id");
-    expect(realpathSync(dump.cwd)).toBe(realpathSync(project));
-    expect(JSON.stringify(dump.prompt)).not.toContain("Remember the word HERON.");
+    const launched = readFileSync(launches, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { argv: string[]; cwd: string; prompt?: unknown });
+    const firstTurn = launched.find((entry) => entry.argv.includes("--resume") && entry.argv.includes("--fork-session"));
+    expect(firstTurn).toBeTruthy();
+    const at = firstTurn!.argv.indexOf("--resume");
+    expect(firstTurn!.argv[at + 1]).toBe(SESSION);
+    expect(firstTurn!.argv).toContain("--fork-session");
+    expect(firstTurn!.argv).not.toContain("--session-id");
+    expect(realpathSync(firstTurn!.cwd)).toBe(realpathSync(project));
+    expect(readFileSync(transcript, "utf8")).toBe(originalTranscript);
+
+    const afterFork = storedThread(fixture.info.dataDir, bot.id, threadId);
+    const forkedId = afterFork?.resumeCursors?.claude as string | undefined;
+    expect(forkedId).toBeTruthy();
+    expect(forkedId).not.toBe(SESSION);
+
+    await control(["send", "--bot", bot.id, "--task", threadId, "--text", "Say it once more."]);
+    expect((await control(["wait", "--bot", bot.id, "--task", threadId, "--timeout", "30"])).status).toBe("settled");
+    const afterSecond = storedThread(fixture.info.dataDir, bot.id, threadId);
+    expect(afterSecond?.resumeCursors?.claude).toBe(forkedId);
+    const secondDump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { prompt: unknown };
+    expect(JSON.stringify(secondDump.prompt)).not.toContain("Remember the word HERON.");
   } finally {
     const evidencePath = `${fixture.info.logPath}.agent-session-import.json`;
     writeFileSync(evidencePath, JSON.stringify({ fixture: fixture.info, evidence }, null, 2));
     console.info(JSON.stringify({ evidencePath, logPath: fixture.info.logPath }));
     await fixture.close();
+    rmSync(scratch, { recursive: true, force: true });
   }
 }, 90_000);
 
-it("imports a Codex session from the terminal's home into the bot's Codex home", async () => {  const fixture = await launchVerificationServer({ ...process.env });
+it("imports a Codex session from the terminal's home into the bot's Codex home", async () => {
+  const fixture = await launchVerificationServer({ ...process.env });
   const evidence: unknown[] = [];
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -144,8 +168,7 @@ it("imports a Codex session from the terminal's home into the bot's Codex home",
     const copied = join(chatgptAccountHome("chatgpt", fixture.info.dataDir), "sessions", "2026", "11", "30", `rollout-2026-11-30T09-00-00-${SESSION}.jsonl`);
     expect(existsSync(copied)).toBe(true);
     expect(readFileSync(copied, "utf8")).toContain("Remember the word HERON.");
-    const stored = JSON.parse(readFileSync(join(fixture.info.dataDir, "bots.json"), "utf8")) as any[];
-    expect(stored.find((entry) => entry.id === bot.id)?.tasks?.find((task: any) => task.threadId === threadId)?.resumeCursors?.chatgpt).toBe(SESSION);
+    expect(storedThread(fixture.info.dataDir, bot.id, threadId)?.resumeCursors?.chatgpt).toBe(SESSION);
 
     expect((await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "codex", sessionId: SESSION })).status).toBe(409);
   } finally {
@@ -212,7 +235,12 @@ it("resumes an imported Codex thread on its next turn", async () => {
 }, 90_000);
 
 it("imports a Codex session into a Claude bot and replays it on the next turn", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_HOME_FILES: "1" });
+  const scratch = mkdtempSync(join(tmpdir(), "omb-cross-import-api-"));
+  const fixture = await launchVerificationServer({
+    ...process.env,
+    FAKE_CLAUDE_HOME_FILES: "1",
+    FAKE_CLAUDE_TEXT_DUMP: join(scratch, "text-dump.json"),
+  });
   const evidence: unknown[] = [];
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -269,5 +297,6 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
     writeFileSync(evidencePath, JSON.stringify({ fixture: fixture.info, evidence }, null, 2));
     console.info(JSON.stringify({ evidencePath, logPath: fixture.info.logPath }));
     await fixture.close();
+    rmSync(scratch, { recursive: true, force: true });
   }
 }, 90_000);

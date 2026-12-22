@@ -356,6 +356,25 @@ describe("Handoffs", () => {
     expect(f.records.get("claude")).toEqual({ session: "s", through: "m1", ids: [] });
   });
 
+  it("preserves the resumed ledger under the forked session id, and still resets when a fork rebuilds", () => {
+    const order = ids(6);
+    const f = setup(order);
+    f.replies.set("turn", ["m5"]);
+    f.start({ resumeCursor: "imported", forked: true, carried: ["m4"], resumed: sessionStart(order, order.slice(0, 4), ["m4"]) });
+    f.event({ type: "session.started", sessionId: "forked" });
+    f.event(output);
+    f.event({ type: "turn.completed", ok: true });
+    expect(f.records.get("claude")).toEqual({ session: "forked", config: "c", through: "m5", ids: [] });
+    expect(unseenIds(order, f.records.get("claude")!)).toEqual([]);
+
+    const g = setup(order, { session: "imported", through: "m3", ids: [] });
+    g.start({ resumeCursor: "imported", forked: true, carried: ["m4"], recovery: sessionStart(order, ["m2", "m3"], ["m4"]) });
+    g.event({ type: "session.started", sessionId: "rebuilt", rebuilt: true });
+    expect(g.records.get("claude")).toEqual({ ids: [] });
+    g.event(output);
+    expect(g.records.get("claude")).toEqual({ session: "rebuilt", config: "c", omitted: "m1", through: "m4", ids: [] });
+  });
+
   it("clears the record when another session carries the turn, and credits that session only with its rebuild", () => {
     const order = ids(10);
     const f = setup(order, { session: "old", through: "m7", ids: [] });

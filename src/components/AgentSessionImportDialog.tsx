@@ -136,15 +136,30 @@ function AgentFilterPopover({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<"first" | "last" | null>(null);
   const menuId = useId();
   const motion = useMenuMotion(open);
 
   const close = useCallback((refocus = false) => {
+    pendingFocus.current = null;
     setOpen(false);
     if (refocus) triggerRef.current?.focus();
   }, []);
 
   usePopoverDismiss(open, rootRef, () => close(true));
+
+  const enabledMenuItems = useCallback(
+    () => (menuRef.current ? [...menuRef.current.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')] : []),
+    [],
+  );
+
+  useEffect(() => {
+    if (!open || !pendingFocus.current) return;
+    const edge = pendingFocus.current;
+    pendingFocus.current = null;
+    const items = enabledMenuItems();
+    (edge === "last" ? items.at(-1) : items[0])?.focus();
+  }, [open, enabledMenuItems]);
 
   const allSelected = options.length > 0 && options.every((option) => selected.includes(option.id));
   const noneSelected = selected.length === 0;
@@ -161,14 +176,24 @@ function AgentFilterPopover({
       close(true);
       return;
     }
-    const items = menuRef.current
-      ? [...menuRef.current.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')]
-      : [];
+    const items = enabledMenuItems();
     const current = items.indexOf(document.activeElement as HTMLElement);
     const next = nextMenuIndex(event.key, current, items.length);
     if (next != null) {
       event.preventDefault();
       items[next]?.focus();
+      return;
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && items.length > 0) {
+      const char = event.key.toLowerCase();
+      for (let step = 1; step <= items.length; step += 1) {
+        const candidate = items[(Math.max(current, -1) + step) % items.length]!;
+        if ((candidate.textContent ?? "").trim().toLowerCase().startsWith(char)) {
+          event.preventDefault();
+          candidate.focus();
+          return;
+        }
+      }
     }
   };
 
@@ -182,7 +207,28 @@ function AgentFilterPopover({
         aria-controls={open ? menuId : undefined}
         aria-label={t("agentSessions.filters")}
         title={t("agentSessions.filters")}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          if (!open && event.detail === 0) pendingFocus.current = "first";
+          setOpen((current) => !current);
+        }}
+        onKeyDown={(event) => {
+          if (open && popoverClosesOnKey({ key: event.key, defaultPrevented: event.defaultPrevented, isComposing: event.nativeEvent.isComposing })) {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+            return;
+          }
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const edge = event.key === "ArrowUp" ? "last" : "first";
+          if (open) {
+            const items = enabledMenuItems();
+            (edge === "last" ? items.at(-1) : items[0])?.focus();
+          } else {
+            pendingFocus.current = edge;
+            setOpen(true);
+          }
+        }}
         className={cn("ui-icon-button relative shrink-0", open && "bg-ink/[0.08] text-ink")}
       >
         <span className="flex size-4 items-center justify-center">
@@ -191,7 +237,7 @@ function AgentFilterPopover({
         {badgeCount !== null && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9.5px] font-medium leading-none tabular-nums text-app"
+            className="pointer-events-none absolute -end-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[10px] font-medium leading-none tabular-nums text-app"
           >
             {badgeCount}
           </span>
@@ -212,7 +258,7 @@ function AgentFilterPopover({
           )}
         >
           <div className="flex items-center justify-between gap-3 px-2 py-1">
-            <span className="text-[11.5px] font-medium leading-4 text-ink-tertiary">
+            <span className="text-[12px] font-medium leading-4 text-ink-tertiary">
               {t("agentSessions.agents")}
             </span>
             <div className="flex items-center gap-0.5">
@@ -221,7 +267,7 @@ function AgentFilterPopover({
                 role="menuitem"
                 disabled={allSelected}
                 onClick={onSelectAll}
-                className="rounded px-1.5 py-0.5 text-[11.5px] font-medium leading-4 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:bg-ink/[0.06] focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                className="rounded px-1.5 py-0.5 text-[12px] font-medium leading-4 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:bg-ink/[0.06] focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
               >
                 {t("agentSessions.selectAll")}
               </button>
@@ -230,7 +276,7 @@ function AgentFilterPopover({
                 role="menuitem"
                 disabled={noneSelected}
                 onClick={onClear}
-                className="rounded px-1.5 py-0.5 text-[11.5px] font-medium leading-4 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:bg-ink/[0.06] focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                className="rounded px-1.5 py-0.5 text-[12px] font-medium leading-4 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:bg-ink/[0.06] focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
               >
                 {t("agentSessions.clearSelection")}
               </button>
@@ -691,11 +737,11 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
           className="w-full rounded-lg border border-hairline/50 bg-inset py-2 ps-8 pe-3 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-focus focus:outline-none disabled:opacity-50" />
       </label>
 
-      {nonNativeHint && <p className="mt-2 text-[11.5px] leading-4 text-ink-tertiary">
+      {nonNativeHint && <p className="mt-2 text-[12px] leading-4 text-ink-tertiary">
         {nonNativeHint}
       </p>}
 
-      <p role="status" className="mt-2 flex min-h-4 items-center gap-1.5 text-[11.5px] leading-4 text-ink-tertiary">
+      <p role="status" className="mt-2 flex min-h-4 items-center gap-1.5 text-[12px] leading-4 text-ink-tertiary">
         {(sessions === null && !error) || showRefreshing ? <>
           <Loader2 size={11} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
           {sessions === null
@@ -717,7 +763,7 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
         {activeQuery ? t("agentSessions.noMatch") : t("agentSessions.empty")}
       </p>}
       {sessions !== null && sessions.length > 0 && <div className="mt-1 flex items-center justify-between gap-2">
-        <p role="status" className="min-w-0 truncate text-[11.5px] leading-4 tabular-nums text-ink-tertiary">{t("agentSessions.count", { shown: sessions.length, total: Math.max(total, sessions.length) })}</p>
+        <p role="status" className="min-w-0 truncate text-[12px] leading-4 tabular-nums text-ink-tertiary">{t("agentSessions.count", { shown: sessions.length, total: Math.max(total, sessions.length) })}</p>
         <Select value={sort} onChange={(event) => setSort(event.target.value as SessionSort)} disabled={importing !== null}
           aria-label={t("agentSessions.sort")} variant="quiet" size="sm" className="w-[132px] shrink-0">
           <option value="updated">{t("agentSessions.sort.updated")}</option>
@@ -734,10 +780,10 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
               {isCollapsed ? <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" /> : <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-ink-tertiary" />}
               <Folder size={13} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
               <span className="min-w-0 flex-1">
-                <span dir="auto" className="block truncate text-[12.5px] font-semibold text-ink">{group.name}</span>
-                <span dir={group.hasPath ? "ltr" : "auto"} className="block truncate font-mono text-[10.5px] text-ink-tertiary" title={group.path}>{group.path}</span>
+                <span dir="auto" className="block truncate text-[13px] font-semibold text-ink">{group.name}</span>
+                <span dir={group.hasPath ? "ltr" : "auto"} className="block truncate font-mono text-[11px] text-ink-tertiary" title={group.path}>{group.path}</span>
               </span>
-              <span className="shrink-0 rounded-full bg-ink/[0.07] px-1.5 py-0.5 text-[10.5px] tabular-nums text-ink-secondary">{groupCount}</span>
+              <span className="shrink-0 rounded-full bg-ink/[0.07] px-1.5 py-0.5 text-[11px] tabular-nums text-ink-secondary">{groupCount}</span>
             </button>
             {!isCollapsed && <ul className="pb-1 ps-3">
               {group.sessions.map((session) => {
@@ -762,11 +808,11 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
                       {importing === rowKey && <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />}
                     </span>
                     <span className="flex min-w-0 flex-wrap items-center gap-1">
-                      <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-hairline/40 px-1.5 py-0.5 text-[10.5px] text-ink-tertiary">
+                      <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-hairline/40 px-1.5 py-0.5 text-[11px] text-ink-tertiary">
                         <Folder size={9} aria-hidden="true" className="shrink-0" />
                         <span className="truncate">{session.folderName}</span>
                       </span>
-                      {session.folderMissing && <span className="rounded-full border border-danger/40 px-1.5 py-0.5 text-[10.5px] text-danger">{t("agentSessions.folderMissing")}</span>}
+                      {session.folderMissing && <span className="rounded-full border border-danger/40 px-1.5 py-0.5 text-[11px] text-danger">{t("agentSessions.folderMissing")}</span>}
                     </span>
                   </button>
                 </li>;

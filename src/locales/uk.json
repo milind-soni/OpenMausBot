@@ -5411,7 +5411,7 @@
   "agentSessions.agent": "Агент",
   "agentSessions.you": "Ви",
   "agentSessions.messagesOne": "1 повідомлення",
-  "agentSessions.messagesMany": "{count} повідомлень",
+  "agentSessions.messagesMany": "Повідомлень: {count}",
   "agentSessions.folderMissing": "Папки немає",
   "agentSessions.loadingMore": "Завантажуємо більше сесій…",
   "agentSessions.retry": "Спробувати ще раз"

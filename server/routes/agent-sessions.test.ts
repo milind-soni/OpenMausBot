@@ -252,6 +252,11 @@ describe("GET /api/bots/:id/agent-sessions", () => {
     expect(cleared.body.agents.map((entry: any) => entry.id)).toEqual(["claude", "codex"]);
 
     expect((await call("GET", `/api/bots/${bot.id}/agent-sessions?agent=claude,gemini`)).status).toBe(400);
+
+    // An FTS continuation cursor returns 503 rather than restarting from metadata page 1 when the index is unavailable.
+    deps = { ...deps, searchSessions: async () => null };
+    handler = createAgentSessionRoutes(deps);
+    expect((await call("GET", `/api/bots/${bot.id}/agent-sessions?agent=claude&q=launch&cursor=fts:250`)).status).toBe(503);
   });
 });
 

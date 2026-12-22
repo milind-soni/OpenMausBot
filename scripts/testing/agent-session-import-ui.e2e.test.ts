@@ -2,7 +2,7 @@
 // and a Codex bot, a session written the way each CLI writes one is imported, and the Claude next message resumes it.
 // No real CLI or session is used.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { chatgptAccountHome } from "../../server/drivers/codex-account-home.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
+import { readRegistry } from "../../server/testing/registry.ts";
 import { transcriptPath } from "../../server/drivers/claude-transcript-images.ts";
 import { runControlOmb } from "../control-omb.ts";
 import { UI_TOOLS_DIR } from "./control-omb-ui.ts";
@@ -29,15 +30,17 @@ interface FixtureInfo { ui: string; url: string; dataDir: string; botId: string;
 describe("importing a terminal agent session", () => {
   let child: ChildProcess | undefined;
   let info: FixtureInfo;
+  let scratch: string | undefined;
   afterAll(async () => {
     if (child?.connected) child.send("stop");
     await waitForExit(child, { graceMs: 30_000 });
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
   });
 
   (enabled ? it : it.skip)("opens the session from the bot menu, shows its chat, and resumes it", async () => {
     let stdout = "";
     let stderr = "";
-    const scratch = mkdtempSync(join(tmpdir(), "omb-claude-import-ui-"));
+    scratch = mkdtempSync(join(tmpdir(), "omb-claude-import-ui-"));
     const launches = join(scratch, "launches.jsonl");
     const launcher = new URL("./control-omb-ui.ts", import.meta.url).href;
     const bootstrap = `import { launchUi } from ${JSON.stringify(launcher)};
@@ -199,9 +202,10 @@ describe("importing a terminal agent session", () => {
     const shown = await snapshot();
     expect(shown).toContain("Remember the word HERON.");
     expect(shown).toContain("hello from fake claude");
-    const saved = (JSON.parse(readFileSync(join(info.dataDir, "bots.json"), "utf8")) as any[]).find((bot) => bot.id === info.botId);
+    const saved = readRegistry(info.dataDir).bots.find((bot) => bot.id === info.botId);
     const held = saved?.tasks?.find((task: any) => task.threadId === saved.threadId);
-    expect(held?.resumeCursors).toEqual({ claude: SESSION });
+    expect(held?.resumeCursors?.claude).toBeTruthy();
+    expect(held?.resumeCursors?.claude).not.toBe(SESSION);
     const launched = readFileSync(launches, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { argv: string[] });
     const resumed = launched.find((entry) => entry.argv.includes("--resume"));
     expect(resumed).toBeTruthy();
@@ -237,7 +241,7 @@ describe("importing a terminal agent session", () => {
       const text = await snapshot();
       return text.includes("Codex remembers HERON.") && text.includes("The watchword is OSPREY.");
     }, { timeout: 20_000 }).toBe(true);
-    const codexSaved = (JSON.parse(readFileSync(join(info.dataDir, "bots.json"), "utf8")) as any[]).find((bot) => bot.id === codexBot!.id);
+    const codexSaved = readRegistry(info.dataDir).bots.find((bot) => bot.id === codexBot!.id);
     const codexTask = codexSaved?.tasks?.find((task: any) => task.threadId === codexSaved.threadId);
     expect(codexTask?.resumeCursors).toEqual({ chatgpt: CODEX_SESSION });
     expect(existsSync(join(chatgptAccountHome("chatgpt", info.dataDir), "sessions", "2026", "11", "30", rollout))).toBe(true);

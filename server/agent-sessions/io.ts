@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, createReadStream, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { createZstdDecompress } from "node:zlib";
 
 import { validateBotCwd } from "../bot-cwd.ts";
@@ -334,6 +335,7 @@ export function readZstdEdgeLines(
     };
     const headLines: string[] = [];
     const tailLines: string[] = [];
+    const decoder = new StringDecoder("utf8");
     let headSize = 0;
     let totalBytes = 0;
     let carry = "";
@@ -350,7 +352,7 @@ export function readZstdEdgeLines(
     };
     stream.on("data", (chunk: Buffer) => {
       totalBytes += chunk.length;
-      const text = carry + chunk.toString("utf8");
+      const text = carry + decoder.write(chunk);
       const parts = text.split(/\r?\n/);
       carry = parts.pop() ?? "";
       for (const line of parts) pushLine(line);
@@ -362,7 +364,10 @@ export function readZstdEdgeLines(
     source.on("error", () => finish({ headLines, tailLines, wholeFile: false }));
     stream.on("error", () => finish({ headLines, tailLines, wholeFile: false }));
     stream.on("end", () => {
-      if (carry) pushLine(carry);
+      const remaining = carry + decoder.end();
+      if (remaining) {
+        for (const line of remaining.split(/\r?\n/)) pushLine(line);
+      }
       finish({ headLines, tailLines, wholeFile: reachedEnd && tailLines.length === 0 });
     });
   });

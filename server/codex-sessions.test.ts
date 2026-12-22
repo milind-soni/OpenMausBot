@@ -389,8 +389,51 @@ describe("readCodexSession", () => {
       expect(copyCodexSession(home, SESSION, target)).toEqual({ ok: true, copied: 1 });
       const copied = join(target, "sessions", "2026", "11", "01", `rollout-2026-11-01T10-00-00-${SESSION}.jsonl`);
       expect(readFileSync(copied, "utf8")).toContain("Version 2");
+
+      // A strictly newer target copy is preserved even when its size differs from source.
+      writeFileSync(copied, `${readFileSync(copied, "utf8")}${JSON.stringify(agentEvent("a3", "Continued in bot"))}\n`);
+      utimesSync(copied, new Date("2026-11-08T00:00:00Z"), new Date("2026-11-08T00:00:00Z"));
+      expect(copyCodexSession(home, SESSION, target)).toEqual({ ok: true, copied: 0 });
+      expect(readFileSync(copied, "utf8")).toContain("Continued in bot");
     } finally {
       rmSync(target, { recursive: true, force: true });
     }
+  });
+
+  it("extracts text from MCP content-block arrays and preserves multi-byte UTF-8 across zstd archives", async () => {
+    const mcpSession = "77777777-7777-4777-8777-777777777777";
+    const cjkPad = "中文字段验证".repeat(4000);
+    writeSession(mcpSession, [
+      meta(mcpSession),
+      turn(),
+      userEvent("u1", `查询 ${cjkPad.slice(0, 40)}`, 1),
+      {
+        timestamp: at(2),
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-1",
+            server: "docs",
+            tool: "search",
+            arguments: { query: "中文" },
+            result: { content: [{ type: "text", text: "MCP block result" }] },
+            status: "completed",
+          },
+        },
+      },
+      agentEvent("a1", `完成 ${cjkPad}`, 3),
+    ], { archived: true, title: "MCP 中文测试" });
+
+    const listed = (await listCodexSessions(home)).sessions.find((session) => session.id === mcpSession);
+    expect(listed?.preview).not.toContain("\uFFFD");
+    expect(listed?.preview).toContain("完成");
+
+    const read = await readCodexTranscript(home, mcpSession);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const toolRow = read.session.messages.find((message) => message.kind === "activity");
+    expect(toolRow?.tool).toMatchObject({ name: "docs.search", output: "MCP block result", ok: true });
   });
 });

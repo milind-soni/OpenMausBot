@@ -90,6 +90,7 @@ export function createAgentSessionRoutesFor(options: {
   };
 
   const search = new AgentSessionSearch(join(dataDir, "agent-session-search.db"), registry);
+  let closed = false;
 
   const backgroundTargets = (): AgentSessionIndexTarget[] => {
     const targets = new Map<string, AgentSessionIndexTarget>();
@@ -134,6 +135,7 @@ export function createAgentSessionRoutesFor(options: {
       return search.searchMany(targets, query, searchOptions);
     },
     warmSessionSearch: (agent, home) => {
+      if (closed) return;
       scheduler?.noteActivity();
       search.warm(agent, home);
     },
@@ -148,6 +150,7 @@ export function createAgentSessionRoutesFor(options: {
 
   return Object.assign(handler, {
     close: () => {
+      closed = true;
       scheduler?.close();
       search.close();
     },

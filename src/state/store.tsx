@@ -2655,7 +2655,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             .catch((error) => { showError(error); action.onError?.(error instanceof Error ? error.message : String(error)); });
           break;
         case "interrupt": sendStop(api, action, showError); break;
-        case "importAgentSession": runImportAgentSession(action, { onBot: (bot) => dispatch({ type: "taskSwitched", bot }), onSelect: (botId) => rawDispatch({ type: "select", id: botId }), showError }); break;
+        case "importAgentSession": navigation.set(action.botId, (navigation.get(action.botId) ?? 0) + 1); void botPatchQueue.flush(action.botId).then(() => runImportAgentSession(action, { onBot: (bot) => dispatch({ type: "taskSwitched", bot }), onSelect: (botId) => rawDispatch({ type: "select", id: botId }), showError })); break;
         case "newTask":
         case "switchTask": {
           const settle: ((failure: string | null) => void) | null = action.type === "newTask" ? newTaskOnce(action, () => dispatch(action)) : () => {};

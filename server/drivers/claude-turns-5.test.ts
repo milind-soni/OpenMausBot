@@ -797,20 +797,25 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     ]);
   });
 
-  it("continues an imported session as a fork, and refuses a Claude Code too old to fork it", async () => {
+  it("continues an imported session as a fork under a new session id", async () => {
     await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.332" });
     const dump = join(fx.scratch, "import-fork.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
     const source = "11111111-1111-4111-8111-111111111111";
     const sent = await fx.instance.adapter.sendTurn({ threadId: "t-import-fork", text: "continue", resumeCursor: source, forkSession: true });
     await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === sent.turnId);
+    const started = fx.recorder.events.find((event) => event.type === "session.started" && event.threadId === "t-import-fork");
+    expect(started?.type === "session.started" ? started.sessionId : "").toBeTruthy();
+    expect(started?.type === "session.started" ? started.sessionId : "").not.toBe(source);
     const seen = JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] };
     const at = seen.argv.indexOf("--resume");
     expect(at).toBeGreaterThanOrEqual(0);
     expect(seen.argv[at + 1]).toBe(source);
     expect(seen.argv).toContain("--fork-session");
     expect(seen.argv).not.toContain("--session-id");
+  });
 
+  it("refuses a Claude Code too old to fork an imported session", async () => {
     await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.0.50" });
     await expect(fx.instance.adapter.sendTurn({ threadId: "t-import-old", text: "continue", resumeCursor: "22222222-2222-4222-8222-222222222222", forkSession: true }))
       .rejects.toThrow(/too old to continue an imported session/);
