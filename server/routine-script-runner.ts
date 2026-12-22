@@ -321,14 +321,20 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
   try {
     return await new Promise<ScriptOutcome>((resolve) => {
       let describe: () => string | undefined = () => undefined;
-      timer = setTimeout(() => resolve({ ok: false, error: NOT_STARTED }), THREAD_START_MS);
-      const startClock = () => {
+      let started = false;
+      // Timers run before the poll phase that delivers a worker's messages, so a start already queued when this fires
+      // is only seen on the next turn of the loop.
+      timer = setTimeout(() => setImmediate(() => {
+        if (!started) resolve({ ok: false, error: NOT_STARTED });
+      }), THREAD_START_MS);
+      const startClock = (at: number) => {
         if (abort.signal.aborted) return;
+        started = true;
         clearTimeout(timer);
         timer = setTimeout(() => {
           const output = describe();
           resolve({ ok: false, error: outOfTime(timeoutMs), ...(output === undefined ? {} : { output }) });
-        }, timeoutMs);
+        }, Math.max(0, timeoutMs - Math.max(0, Date.now() - at)));
       };
       try {
         // Not the parent's flags (no test loader or inspector port); its heap is capped.
@@ -339,7 +345,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
         describe = queue.diagnostics;
         drainQueue = queue.drain;
         running.on("message", (message: WorkerCall | WorkerEnd | WorkerStarted) => {
-          if ("started" in message) startClock();
+          if ("started" in message) startClock(message.started);
           else if ("end" in message) resolve(outcomeOf(message, timeoutMs));
           else queue.call(message);
         });
