@@ -129,6 +129,10 @@ describe("a room's thread summaries", () => {
     };
     expect(await unread("bob")).toBe(true);
     expect(await unread("ada")).toBeFalsy();
+    expect((await as("bob", "POST", path, { threadId, reason: "seen" })).status).toBe(200);
+    expect(await unread("bob")).toBe(true);
+    expect((await as("bob", "POST", path, { threadIds: [threadId] })).body.read).toBe(0);
+    expect(await unread("bob")).toBe(true);
     expect((await as("bob", "POST", path, { threadId })).status).toBe(200);
     expect(await unread("bob")).toBeFalsy();
   });

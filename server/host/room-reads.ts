@@ -55,9 +55,10 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`room reads: ${file} is unreadable; starting fresh`);
   }
+  const write = (next: typeof reads) => writeFileAtomic(file, `${JSON.stringify({ version: 1, reads: next })}\n`, { mode: 0o600 });
   const save = () => {
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, reads })}\n`, { mode: 0o600 });
+      write(reads);
     } catch (error) {
       console.warn(`room reads: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -76,6 +77,17 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       if (reads[bucket]?.[person] === undefined) return;
       delete reads[bucket]![person];
       save();
+    },
+    markThread(groupId: string, person: string, threadId: string, unread: boolean, newest?: string): void {
+      const hold = key(groupId, threadHoldKey(threadId)), line = key(groupId, threadId);
+      const next = { ...reads, [hold]: { ...reads[hold] } };
+      if (unread) next[hold]![person] = newest ?? "";
+      else {
+        delete next[hold]![person];
+        if (newest) next[line] = { ...reads[line], [person]: newest };
+      }
+      write(next);
+      reads = next;
     },
     forgetRoom(groupId: string): void {
       const buckets = Object.keys(reads).filter((bucket) => bucket === groupId || bucket.startsWith(`${groupId}/`));
@@ -134,11 +146,12 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       const readUpTo = task.threadId === group.threadId ? currentRead : reads.readUpTo(group.id, person, task.threadId);
       const marked = reads.readUpTo(group.id, person, threadHoldKey(task.threadId)) !== undefined;
       const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
-      return { ...task, unread };
+      const { manualUnread: _shared, ...rest } = task;
+      return { ...rest, unread, ...(marked ? { manualUnread: true } : {}) };
     });
     const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId));
     if (unread === group.unread && currentRead === group.lastReadMessageId &&
-      (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread))) return group;
+      (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread && task.manualUnread === group.tasks?.[index]?.manualUnread))) return group;
     const { lastReadMessageId: _shared, ...rest } = group;
     return { ...rest, tasks, unread, ...(currentRead ? { lastReadMessageId: currentRead } : {}) };
   }
@@ -179,12 +192,12 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       const person = personKey(auth.session);
       const newest = deps.newestMessageId(threadId);
       const hold = threadHoldKey(threadId);
-      if (unread && !room.dm) reads.read(room.id, person, newest ?? "", hold);
-      else if (unread) {
+      if (!room.dm && (unread || reads.readUpTo(room.id, person, hold) !== undefined)) {
+        reads.markThread(room.id, person, threadId, unread, newest);
+      } else if (unread) {
         reads.forget(room.id, person, threadId);
         reads.forget(room.id, person);
       } else {
-        reads.forget(room.id, person, hold);
         if (newest) reads.read(room.id, person, newest, threadId);
       }
       const group = deps.publicGroupState(room);

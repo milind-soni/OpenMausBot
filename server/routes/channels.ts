@@ -398,18 +398,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/read$/);
     if (m && method === "POST") {
+      const body = await readBody(req);
       const room = store.group(m[1]);
       if (!room) return json(res, 404, { error: "no such room" });
-      const body = await readBody(req);
       if (body?.unread === true) {
         const { threadId } = body;
-        const current = store.group(room.id);
-        if (!current) return json(res, 404, { error: "no such room" });
-        if (current.dm || typeof threadId !== "string" || body.threadIds !== undefined) return json(res, 400, { error: "expected one room thread" });
+        if (room.dm || typeof threadId !== "string" || body.threadIds !== undefined) return json(res, 400, { error: "expected one room thread" });
         if (!store.groupTaskByThread(room.id, threadId)) return json(res, 404, { error: "no such channel task" });
-        const personal = deps.personMarkRoom?.(auth, current, true, threadId);
+        const personal = deps.personMarkRoom?.(auth, room, true, threadId);
         if (personal) return json(res, 200, { group: personal });
-        const group = store.markGroupThreadUnread(room.id, threadId, true)!;
+        const group = store.markGroupThreadUnread(room.id, threadId, true, undefined, true)!;
         broadcast({ kind: "group", group: publicGroupState(group) });
         return json(res, 200, { group: own(publicGroupState(group)) });
       }
@@ -417,7 +415,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (Array.isArray(body?.threadIds)) {
         const asked: unknown[] = body.threadIds;
         if (room.dm || asked.length > MAX_READ_THREADS || asked.some((id) => typeof id !== "string")) return json(res, 400, { error: "threadIds must be up to 500 of the room's threads" });
-        const threadIds = [...new Set(asked as string[])].filter((id) => store.groupTaskByThread(room.id, id));
+        const held = new Set(own(publicGroupState(room)).tasks?.filter((task) => task.manualUnread).map((task) => task.threadId));
+        const threadIds = [...new Set(asked as string[])].filter((id) => !held.has(id) && store.groupTaskByThread(room.id, id));
         let personal: WireGroup | null = null;
         let shared: GroupRecord | null = null;
         for (const id of threadIds) {
@@ -437,6 +436,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ? threadId !== room.threadId
         : !store.groupTaskByThread(room.id, threadId))) {
         return json(res, 404, { error: "no such channel task" });
+      }
+      if (!room.dm && body?.reason === "seen") {
+        const group = own(publicGroupState(room));
+        if (group.tasks?.some((task) => task.threadId === threadId && task.manualUnread)) return json(res, 200, { group });
       }
       sawThread(threadId);
       deps.threadRead?.(auth, threadId);
