@@ -54,7 +54,8 @@ export class CodexConnection {
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
-  private buffer = "";
+  /** The pieces of a line not yet ended, joined only once its newline arrives. */
+  private pending: string[] = [];
   private readonly asked = new Map<number, (result: unknown) => void>();
   readonly child: ChildProcessWithoutNullStreams;
 
@@ -102,12 +103,15 @@ export class CodexConnection {
     } catch {}
   }
 
+  // Only the new chunk is searched for a newline: searching an appended string makes V8 flatten and rescan all of it,
+  // which on a reply of hundreds of MB in 64 KiB chunks takes minutes.
   private read(chunk: string): void {
-    this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, newline);
-      this.buffer = this.buffer.slice(newline + 1);
+    let start = 0, newline: number;
+    while ((newline = chunk.indexOf("\n", start)) !== -1) {
+      const tail = chunk.slice(start, newline);
+      const line = this.pending.length ? this.pending.join("") + tail : tail;
+      this.pending = [];
+      start = newline + 1;
       if (!line.trim()) continue;
       let message: any;
       try {
@@ -123,6 +127,7 @@ export class CodexConnection {
       } else if (this.link) this.link.message(message);
       else this.absorb(message);
     }
+    if (start < chunk.length) this.pending.push(start ? chunk.slice(start) : chunk);
   }
 
   /** For a message no turn answers for: a request from the app-server is refused, and the token total of this connection's thread
