@@ -3,10 +3,10 @@
 // leaves this computer. Security: connections (MCP addresses and value names), a bot's connections, starter memory and
 // approval level, presets, the publisher stamp and every SKILL.md frontmatter field but name and description are left
 // out, and each picture loses its metadata (camera, place, time, editor) with its pixels untouched.
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml } from "yaml";
 
 import type { PackageAgent, PackageDefinition, PackageDocument, PackageSkill } from "../shared/package-format.ts";
-import { SKILL_FRONTMATTER } from "../shared/skill-md.ts";
+import { SKILL_FRONTMATTER, yamlFrontmatterValue } from "../shared/skill-md.ts";
 import { withoutPictureMetadata } from "./workspace-banner.ts";
 
 type Picked<T> = { [K in keyof T]?: T[K] };
@@ -30,31 +30,39 @@ const LEFT_OUT = {
   other: "fields a template doesn't carry",
 } as const;
 
-const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
+const FIELD = /^[\w-]+[ \t]*:/;
+const CLOSING_LINE = /\r?\n---(?=[ \t]*(?:\r?\n|$))/;
 
-/** The fields and the length of a SKILL.md's frontmatter. It ends where the skill reader ends it, unless that --- has
- * text after it: a line like ---private: x is a field to leave out, up to the next ---. */
-function frontmatter(instructions: string): { fields: string; length: number } | null {
-  const read = SKILL_FRONTMATTER.exec(instructions);
-  const lineEnd = read && /^[ \t]*(?:\r?\n|$)/.exec(instructions.slice(read[0].length));
-  if (lineEnd) return { fields: read[2]!, length: read[0].length + lineEnd[0].length };
-  const match = FRONTMATTER.exec(instructions);
-  return match && { fields: match[1]!, length: match[0].length };
+/** The frontmatter fields of a SKILL.md and the text below them. A field written on the closing line is still a field. */
+function splitFrontmatter(instructions: string): { fields: string; body: string } | null {
+  const header = SKILL_FRONTMATTER.exec(instructions);
+  if (!header) return null;
+  let fields = header[2]!;
+  let body = instructions.slice(header[0].length);
+  const end = FIELD.test(body) ? CLOSING_LINE.exec(body) : null;
+  if (end) {
+    fields += `\n---${body.slice(0, end.index)}`;
+    body = body.slice(end.index + end[0].length);
+  }
+  return { fields, body: body.replace(/^[ \t]*\r?\n/, "") };
+}
+
+function fieldNames(fields: string): string[] | null {
+  try {
+    const meta: unknown = parseYaml(fields, { maxAliasCount: 0 });
+    return meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A SKILL.md with only `name` and `description` in its frontmatter; unchanged when that is all it has. */
 function skillText(instructions: string, skill: Pick<PackageSkill, "name" | "description">): { text: string; trimmed: boolean } {
-  const match = frontmatter(instructions);
-  let meta: unknown;
-  try {
-    meta = match ? parseYaml(match.fields, { maxAliasCount: 0 }) : null;
-  } catch {
-    meta = null;
-  }
-  const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : [];
-  if (match && keys.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
-  const body = match ? instructions.slice(match.length) : instructions;
-  const head = stringifyYaml({ name: skill.name, description: skill.description }, { lineWidth: 0 }).trimEnd();
+  const split = splitFrontmatter(instructions);
+  const names = split && fieldNames(split.fields);
+  if (names?.every((name) => name === "name" || name === "description")) return { text: instructions, trimmed: false };
+  const body = split ? split.body : instructions;
+  const head = `name: ${yamlFrontmatterValue(skill.name)}\ndescription: ${yamlFrontmatterValue(skill.description)}`;
   return { text: `---\n${head}\n---\n${body.startsWith("\n") ? "" : "\n"}${body}`, trimmed: true };
 }
 
