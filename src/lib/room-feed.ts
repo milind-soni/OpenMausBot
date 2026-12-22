@@ -85,7 +85,7 @@ export function feedPreview(group: Pick<Group, "tasks">): string | undefined {
  * feed reads them once. A mark made since stays until its thread is opened. */
 export function staleUnreadThreads(group: Pick<Group, "tasks">, since: number | undefined): string[] {
   if (typeof since !== "number" || !Number.isFinite(since)) return [];
-  return (group.tasks ?? []).filter((task) => task.unread === true && (task.updatedAt ?? task.lastThreadOrderAt ?? task.createdAt) < since)
+  return (group.tasks ?? []).filter((task) => task.unread === true && !task.manualUnread && (task.updatedAt ?? task.lastThreadOrderAt ?? task.createdAt) < since)
     .map((task) => task.threadId);
 }
 

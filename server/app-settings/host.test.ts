@@ -1014,6 +1014,7 @@ describe("bulk bot settings (botIds)", () => {
     const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.settings" }, fx.turn)).body.text)) as { allowed: string };
     expect(got.allowed).toContain("obj-bull");
     expect(got.allowed).toContain("metallic");
+    expect(got.allowed).toContain("Winkfold body wf-<pack>-<slug>, with doodles: side-eye");
     expect(fx.botPatches).toEqual([
       { botId: "kiwi", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },
       { botId: "clive", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },
