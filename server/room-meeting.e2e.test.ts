@@ -85,7 +85,8 @@ async function meetingFixture(scripted = false, directed = false, codexReply?: s
     return started.body as { meeting: Meeting; task: { threadId: string; title: string } };
   };
   const endMeeting = (roomId: string, meeting: Meeting) => api("POST", `/api/groups/${roomId}/meetings/${meeting.id}/end`, { client: CLIENT });
-  const post = (roomId: string, meeting: Meeting, text: string, cutOff?: MeetingCutOff) =>
+  /** Without a meeting id it is an ordinary line in that thread. */
+  const post = (roomId: string, meeting: Pick<Meeting, "threadId"> & Partial<Meeting>, text: string, cutOff?: MeetingCutOff) =>
     call("POST", `/api/groups/${roomId}/messages`, { text, threadId: meeting.threadId, meetingId: meeting.id, sendId: sendId(), cutOff });
   /** Says one line in the meeting and returns the names of the bots that answered it, once the thread is idle. */
   const say = async (roomId: string, meeting: Meeting, text: string, cutOff?: MeetingCutOff) => {
@@ -97,7 +98,7 @@ async function meetingFixture(scripted = false, directed = false, codexReply?: s
     return (await replies()).map(message => message.from!.name);
   };
   /** Holds the turn `line` starts open and returns its agents MCP; the turn finishes once `release` is called. */
-  const holdTurn = async (roomId: string, meeting: Meeting, line: string) => {
+  const holdTurn = async (roomId: string, meeting: Parameters<typeof post>[1], line: string) => {
     rmSync(gate);
     expect((await post(roomId, meeting, line)).status).toBeLessThan(300);
     await expect.poll(() => prompt().includes(line) && dump()?.mcpConfig?.mcpServers?.agents?.env?.OMB_ROOM_MEETING, POLL).toBe("1");
@@ -507,6 +508,16 @@ describe.skipIf(process.platform === "win32")("a room meeting", () => {
       expect(endLines(record)).toHaveLength(1);
       expect(cards(record)).toHaveLength(1);
       expect(recapAsks(record)).toHaveLength(0);
+
+      // With the meeting's record lost, its thread still holds a bot with Full access to the Ask level.
+      await f.api("PATCH", `/api/bots/${bots.Maya!.id}`, { approvalMode: "full" });
+      await f.restart(() => writeFileSync(file, "{"));
+      const later = await f.holdTurn(channel.id, { threadId: meeting.threadId }, "Keep the footer in mind.");
+      const fact = await later.tool("propose_team_memory", { action: "save", kind: "term", name: "Footer", detail: "The bar at the bottom of the site." });
+      expect(fact.result?.isError, JSON.stringify(fact)).toBeFalsy();
+      const decision = (await f.api("GET", "/api/decisions")).decisions.find((row: { tool?: string }) => row.tool === "propose_team_memory");
+      expect(decision).toMatchObject({ threadId: meeting.threadId, source: "level" });
+      await later.release();
     } finally {
       await f.close();
     }

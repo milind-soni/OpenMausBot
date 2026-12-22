@@ -176,6 +176,32 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
     });
 
+    describe("from ACP's older models list", () => {
+      const legacy = { ...support, selectModel: { configId: "model", allowLegacy: true } };
+      const switches = () => JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, "utf8")).map((call: { method: string; params: { modelId?: string } }) => [call.method, call.params.modelId]);
+      beforeEach(() => {
+        delete process.env.FAKE_ACP_MODELS;
+        process.env.FAKE_ACP_SESSION_MODELS = "m-default,m-bot";
+      });
+
+      it("switches a meeting to the bot's model and books it there", async () => {
+        const usage: TextGenerationUsage[] = [];
+        await (await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true, onUsage: (row) => usage.push(row) });
+        expect(switches()).toEqual([["session/set_model", "m-bot"]]);
+        expect(usage).toEqual([expect.objectContaining({ model: "m-bot" })]);
+      });
+
+      it("declines a meeting when the model is not listed, or the engine refuses the switch or takes no such request", async () => {
+        await expect((await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-gone", requireModel: true })).rejects.toThrow(/m-gone is unavailable/);
+        await instance!.dispose();
+        await expect((await create(createAcpDriver(support))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/m-bot is unavailable/);
+        expect(existsSync(`${process.env.FAKE_ACP_DUMP}.config.json`)).toBe(false);
+        await instance!.dispose();
+        process.env.FAKE_ACP_MODE = "set-model-internal-error";
+        await expect((await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/model switch failed/);
+      });
+    });
+
     describe("with reasoning levels per model", () => {
       const levels = { ...support, modelVariants: true };
       const ranOn = () => JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.selection.json`, "utf8"));

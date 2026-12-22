@@ -57,7 +57,7 @@ export function applyOneShotEnv(
     : ctx.model;
   if (options.requireModel && requestedModel && selection && !model && requestedModel !== selection.agentDefault) throw unavailable(requestedModel);
   support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
-  return model && selection ? { configId: selection.configId, id: model } : undefined;
+  return model && selection ? { configId: selection.configId, id: model, legacy: selection.allowLegacy } : undefined;
 }
 
 /** A model the engine can no longer route (e.g. a deleted Qwen provider entry) leaves the session's default to run, as an
@@ -89,8 +89,9 @@ export interface AcpOneShotInput {
   prompt: string;
   /** The model usage is booked to when the session names none. */
   defaultModel: string;
-  /** Picked through this session config option when the session offers it; otherwise the session's own model runs. */
-  model?: { configId: string; id: string } | undefined;
+  /** Picked through this session config option when the session offers it; otherwise the session's own model runs.
+   * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model. */
+  model?: { configId: string; id: string; legacy?: boolean | undefined } | undefined;
   /** The model's reasoning level or mode, picked the same way, among those the session offers for that model. */
   variant?: string;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
@@ -264,7 +265,12 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         }
         model = wanted.id;
       } else if (wanted && input.options?.requireModel) {
-        if ((offered?.currentValue ?? model) !== wanted.id) throw unavailable(wanted.id);
+        if ((offered?.currentValue ?? model) !== wanted.id) {
+          if (!wanted.legacy || !offered?.options.some(({ id }) => id === wanted.id)) throw unavailable(wanted.id);
+          const reply = await request("session/set_model", { sessionId, modelId: wanted.id });
+          const now = reply?.models?.currentModelId ?? wanted.id;
+          if (now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
+        }
         model = wanted.id;
       }
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });

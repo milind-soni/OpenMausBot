@@ -41,7 +41,7 @@ export type MeetingPlanner = (members: BotRecord[], routable: BotRecord[]) => Sp
 
 export interface MeetingHostDeps {
   dataDir: string;
-  store: Pick<Store, "group" | "groupByThread" | "groupTasks" | "createGroupTask" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
+  store: Pick<Store, "group" | "groupByThread" | "groupTaskByThread" | "groupTasks" | "createGroupTask" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
   /** Why no meeting starts in this room now: a Cloud, the spend limit, a restart. */
   startRefusal(group: GroupRecord): MeetingRefusal | null;
   actor(auth: RequestAuth): string;
@@ -76,6 +76,9 @@ export interface MeetingHostDeps {
   recent?(botId: string, meetingThreadId: string): string[];
 }
 
+/** Marks a room thread as made for a meeting, on the thread itself. */
+const MEETING_THREAD = "meeting:";
+
 export function createMeetingHost(deps: MeetingHostDeps) {
   const { store } = deps;
   const questions = new Map<string, OwnerQuestion & { messageId: string }>();
@@ -89,6 +92,10 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     const members = membersOf(meeting);
     const chosen = members.find((bot) => bot.id === leadId) ?? members[0];
     return chosen ? { id: chosen.id, name: chosen.name } : null;
+  }
+  function madeForMeeting(threadId: string): boolean {
+    const room = store.groupByThread(threadId);
+    return Boolean(room && store.groupTaskByThread(room.id, threadId)?.creationKey?.startsWith(MEETING_THREAD));
   }
   const botName = (botId: string) => store.bot(botId)?.name ?? botId;
   const activity = (threadId: string, line: string) => {
@@ -291,7 +298,8 @@ export function createMeetingHost(deps: MeetingHostDeps) {
 
   const meetings = createRoomMeetings({
     dataDir: deps.dataDir,
-    thread: (groupId, title, key) => {
+    thread: (groupId, title, startKey) => {
+      const key = MEETING_THREAD + startKey;
       const found = store.groupTasks(groupId).find((task) => task.creationKey === key) ?? store.createGroupTask(groupId, title, false, key);
       return found ? { threadId: found.threadId } : null;
     },
@@ -467,8 +475,8 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     plan,
     /** Whether a meeting turn in this thread is refused this route. */
     refuses: (threadId: string, method: string, path: string) => fenced(threadId) && meetingRouteRefused(method, path),
-    /** A thread a meeting was held in stays at the Ask level for good. */
-    askOnly: (threadId: string) => meetings.isMeetingThread(threadId),
+    /** A thread a meeting was held in stays at the Ask level for good, even when the meeting's own record is lost. */
+    askOnly: (threadId: string) => meetings.isMeetingThread(threadId) || madeForMeeting(threadId),
     /** The meeting going on in this thread: its turns read the meeting note and list the meeting tool. */
     live: (threadId: string) => meetings.openInThread(threadId),
     /** The person is speaking in this meeting now, though their line is not finished. */
