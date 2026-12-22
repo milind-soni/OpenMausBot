@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { allowedServerOrigin } from "./server-address.mjs"; import { ownServerRefusal } from "./own-server-refusal.mjs"; import { NOT_SOLE_OWNER, declinedGrant, ownServerProblem, savedHomeIdentityError, stoppedForOwnership } from "./saved-home-sharing.mjs";
+import { allowedServerOrigin } from "./server-address.mjs"; import { ownServerRefusal } from "./own-server-refusal.mjs"; import { NOT_SOLE_OWNER, declinedGrant, isOwnershipStop, ownServerProblem, savedHomeIdentityError, stoppedForOwnership } from "./saved-home-sharing.mjs";
 import { createSharedCua, executeSharedOperation, personalSecretPaths, sharedComputerError, validCommandSeconds } from "./shared-computer-access.mjs";
 import { createLentMcp, LENT_MCP_ACTIONS, ownPorts, validLentMcpJob } from "./lent-mcp.mjs";
 import { sharedCuaConnection } from "./shared-cua-connection.mjs";
@@ -347,7 +347,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   };
   const endCloud = (env, reason, error) => {
     disconnect(env, records[env.id]);
-    if (records[env.id]?.enabled) store({ ...records, [env.id]: reason === NOT_SOLE_OWNER || (reason === "not-own" && !records[env.id]?.explicit) ? stoppedForOwnership(records[env.id], now(), reason) : { ...records[env.id], enabled: false, stopped: { reason, at: now() } } });
+    if (records[env.id]?.enabled) store({ ...records, [env.id]: reason === NOT_SOLE_OWNER || ((reason === "not-own" || reason === "machine-changed") && !records[env.id]?.explicit) ? stoppedForOwnership(records[env.id], now(), reason) : { ...records[env.id], enabled: false, stopped: { reason, at: now() } } });
     status.set(env.id, { connected: false, problem: reason, ...(error ? { error } : {}) });
     changed();
   };
@@ -736,7 +736,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       const wanted = automaticGrant({ kept: keptFolders, home: homeFolder, screen: screenLent, projects: env.id === (target ?? myCloud())?.id ? projectFolders : [],
         terminal: terminalAccount === current.accountId });
       // A server removed while this pass waited (Remove forgets its grant, then drops it from the list) is not lent again.
-      if (closed || paused || turn !== accountTurn || records[env.id] !== kept || kept?.explicit === true || kept?.stopped?.reason === NOT_SOLE_OWNER || !ownClouds().some(listed => listed.id === env.id)) continue;
+      if (closed || paused || turn !== accountTurn || records[env.id] !== kept || kept?.explicit === true || isOwnershipStop(kept?.stopped?.reason) || !ownClouds().some(listed => listed.id === env.id)) continue;
       if (!lendsAsWanted(kept, wanted)) lendNow(env, current, kept, wanted);
       else if (!running.has(env.id) && validRecord(kept) && cloudLendingVerdict(kept.cloud, cloud(env), env).allow) run(env, kept);
     }

@@ -27,14 +27,14 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** A server of the person's own: one lent to before as theirs, else asked of the server, at most every 30 s. */
   const own = async env => {
     if (!candidate(env)) return false;
-    const chosen = savedHome(env), kept = sharing().state(env.id);
+    const chosen = savedHome(env), kept = sharing().state(env.id), expectedEnvironmentId = chosen?.environmentId ?? null;
     if (!chosen && kept.own === true && kept.enabled === true) return true;
     const hit = checked.get(env.id);
-    if (hit && hit.origin === env.origin && now() - hit.at < OWN_CHECK_MS && !["not-sole-owner", "not-own", "machine-changed"].includes(kept.problem)) return hit.own;
+    if (hit && hit.origin === env.origin && hit.expectedEnvironmentId === expectedEnvironmentId && now() - hit.at < OWN_CHECK_MS && !["not-sole-owner", "not-own", "machine-changed"].includes(kept.problem)) return hit.own;
     const answer = await sharing().ownServer(env);
     // Security: a different environment answering at the saved home's address is not that home, however it describes itself.
     const sure = Boolean(answer) && (!chosen || answer.environmentId === chosen.environmentId);
-    checked.set(env.id, { at: now(), origin: env.origin, own: sure });
+    checked.set(env.id, { at: now(), origin: env.origin, expectedEnvironmentId, own: sure });
     return sure;
   };
   const requireOwnOrFlag = async env => {
@@ -132,8 +132,12 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   ipcMain.handle("lend:set", async (event, id, on) => {
     const { env, fromPage } = target(event, id);
     const chosen = savedHome(env);
-    if (!(await own(env))) { if (on === true) throw new Error(t("native.lend.notOwnServer")); return view(env); }
-    if (on !== true) { sharing().revoke(env); return view(env); }
+    if (on !== true) {
+      const kept = sharing().state(env.id);
+      if (candidate(env) && (chosen ? kept.enabled === true : (kept.own === true && kept.enabled === true) || await own(env))) sharing().revoke(env);
+      return view(env);
+    }
+    if (!(await own(env))) throw new Error(t("native.lend.notOwnServer"));
     if (fromPage && !(await allows(env))) return view(env);
     await (chosen ? sharing().lendOwn(env, firstGrant, { expectedEnvironmentId: chosen.environmentId }) : sharing().lendOwn(env, firstGrant));
     return view(env);

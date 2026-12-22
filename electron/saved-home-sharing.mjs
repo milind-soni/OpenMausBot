@@ -5,6 +5,10 @@ import { ownServerRefusal } from "./own-server-refusal.mjs";
 /** Automatic lending ended because other people sign in there now: the same server and pairing, not another address. */
 export const NOT_SOLE_OWNER = "not-sole-owner";
 
+export function isOwnershipStop(reason) {
+  return reason === NOT_SOLE_OWNER || reason === "not-own";
+}
+
 /** Why this desktop's sign-in at its saved home may no longer be lent automatically: "machine-changed" (another server
  * answers at that address), "not-own" (not this person's admin pairing), NOT_SOLE_OWNER (still that server and pairing,
  * but others sign in there too), or null while it is still theirs alone. */
@@ -43,6 +47,6 @@ export function declinedGrant(prev, info) {
     terminal: false,
     computer: false,
     ...(prev?.explicit === true ? { explicit: true } : {}),
-    ...(prev?.stopped?.reason === NOT_SOLE_OWNER ? { stopped: prev.stopped } : {}),
+    ...(isOwnershipStop(prev?.stopped?.reason) ? { stopped: prev.stopped } : {}),
   };
 }

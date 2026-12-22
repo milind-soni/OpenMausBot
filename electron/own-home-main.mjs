@@ -192,7 +192,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
         const known = { own: who.own && who.takesMove && who.environmentId !== null, environmentId: who.environmentId, at: now() };
         const before = owners.get(place.id);
         owners.set(place.id, known);
-        if (before?.own !== known.own) onChange(place);
+        if (before?.own !== known.own || (known.own && before?.environmentId !== known.environmentId)) onChange(place);
         return known;
       } catch (error) {
         log(`own home: ${place.name} did not say who owns it (${error?.message ?? error})`);

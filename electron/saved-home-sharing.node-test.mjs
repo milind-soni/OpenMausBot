@@ -261,7 +261,7 @@ function lendingChannel({ response = 0, flag = true, identityEnvironment, chosen
     validate: async folders => folders ?? [], dialog: { showMessageBox: async () => ({ response }) }, window: () => ({ isDestroyed: () => false }),
     saved: id => { if (id !== garage.id) throw new Error("unknown server"); return garage; },
     candidate: env => !env.home, flag: async () => flag, environments: () => [garage], active: () => garage, openSettings: () => {},
-    home: () => ({ id: garage.id, origin: GARAGE, name: garage.name, environmentId: chosenEnvironment }), now: () => 1_000,
+    home: () => ({ id: garage.id, origin: GARAGE, name: garage.name, environmentId: chosenEnvironment }), now: () => 1_000, local: () => true,
   });
   return { handlers, calls, info, controller };
 }
@@ -365,6 +365,33 @@ test("same-home not-own stops clear automatic capabilities so fresh consent star
   const record = JSON.parse(await readFile(mac.file, "utf8")).records.garage;
   assert.deepEqual(record.folders, []);
   assert.deepEqual({ terminal: record.terminal, computer: record.computer }, { terminal: false, computer: false });
+
+  const connects = server.connects.length;
+  clientOnly = false;
+  owns = true;
+  mac.sharing.cloudChanged();
+  await mac.sharing.goodbyesDone();
+  assert.equal(server.connects.length, connects, "returning to sole owner after a not-own stop never reconnects without fresh consent");
+});
+
+test("identity-change stops clear automatic capabilities while keeping the saved binding and machine-changed reason", async t => {
+  const server = savedHomeServer();
+  const originalEnvironment = server.environmentId;
+  let owns = true;
+  const mac = await savedHome(t, server, { owns: () => owns });
+  mac.sharing.start();
+  await until(() => server.connects.length === 1 && mac.sharing.state(garage.id).connected, "automatic lending to start");
+
+  server.environmentId = randomUUID();
+  owns = false;
+  mac.sharing.cloudChanged();
+  await until(() => mac.sharing.state(garage.id).problem === "machine-changed" && mac.sharing.state(garage.id).enabled === false, "machine-changed stop to persist");
+  const record = JSON.parse(await readFile(mac.file, "utf8")).records.garage;
+  assert.equal(record.environmentId, originalEnvironment);
+  assert.equal(record.stopped?.reason, "machine-changed");
+  assert.deepEqual(record.folders, []);
+  assert.deepEqual({ terminal: record.terminal, computer: record.computer, internet: record.internet, chrome: record.chrome },
+    { terminal: false, computer: false, internet: false, chrome: false });
 });
 
 test("decline preserves explicit and NOT_SOLE_OWNER markers, and paused summaries deduplicate explicit saved homes", async t => {
@@ -421,4 +448,36 @@ test("own-grant creation checks expected saved-home environmentId even after a c
   await assert.rejects(handlers.get("lend:set")({}, garage.id, true), /different server answers at this address/u);
   assert.equal(mac.sharing.state(garage.id).enabled, false);
   assert.equal(server.connects.length, 0);
+});
+
+test("lend:set can turn off an enabled saved-home grant after ownership is lost, and own cache keys on saved environmentId", async () => {
+  let chosenEnvironment = randomUUID();
+  const channel = lendingChannel({
+    identityEnvironment: chosenEnvironment,
+    chosenEnvironment,
+    state: { garage: { own: true, enabled: true, folders: [], terminal: false, computer: true } },
+  });
+  await channel.handlers.get("lend:set")({}, garage.id, false);
+  assert.deepEqual(channel.calls.revoked, [garage.id], "turning the switch off revokes even after ownership is lost");
+
+  let ownServerEnvironment = chosenEnvironment;
+  const handlers = new Map();
+  let ownCalls = 0;
+  installServerLending({
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, guard: (_name, handler) => handler,
+    sharing: () => ({
+      state: () => ({ enabled: false, folders: [], terminal: false, computer: false }),
+      ownServer: async () => { ownCalls += 1; return { sessionId: randomUUID(), environmentId: ownServerEnvironment }; },
+      ownRefusal: async () => "not-sole-owner",
+    }),
+    dialogs: { chooseFolder: async () => null, confirmServerAccess: async () => true },
+    validate: async folders => folders ?? [], dialog: { showMessageBox: async () => ({ response: 0 }) }, window: () => ({ isDestroyed: () => false }),
+    saved: () => garage, candidate: () => true, flag: async () => false, environments: () => [garage], active: () => garage, openSettings: () => {},
+    home: () => ({ id: garage.id, origin: GARAGE, name: garage.name, environmentId: chosenEnvironment }), now: () => 1_000, local: () => true,
+  });
+  assert.equal((await handlers.get("lend:state")({}, garage.id)).lendable, true);
+  assert.equal(ownCalls, 1);
+  chosenEnvironment = randomUUID();
+  assert.equal((await handlers.get("lend:state")({}, garage.id)).lendable, false);
+  assert.equal(ownCalls, 2, "changing the saved binding invalidates the cached own() check");
 });
