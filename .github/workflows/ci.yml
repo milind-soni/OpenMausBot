@@ -77,6 +77,7 @@ jobs:
       vitest_matrix: ${{ steps.scope.outputs.vitest_matrix }}
       packaged_server_os: ${{ steps.scope.outputs.packaged_server_os }}
       draft: ${{ steps.scope.outputs.draft }}
+      skip_pointer_helper: ${{ steps.scope.outputs.skip_pointer_helper }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -411,6 +412,9 @@ jobs:
         # Forks dist-server/index.js, built by the packaged server step.
         run: pnpm exec electron scripts/smoke-login-handoff.cjs
       - name: Cache the Pointer helper's Swift packages and build
+        # A pull request that does not change the helper leaves it to main (skipsPointerHelper in scripts/ci-scope.mjs):
+        # a cache hit still recompiled its packages, about six of this job's ten minutes in December 2026.
+        if: needs.static.outputs.skip_pointer_helper != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -418,6 +422,7 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/pointer/Package.resolved') }}
       - name: Point and ask helper (Swift tests and the universal build)
+        if: needs.static.outputs.skip_pointer_helper != 'true'
         run: swift test --package-path native/pointer && pnpm build:pointer
 
   gate:

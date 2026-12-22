@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_LINES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -312,14 +312,14 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const fm = SKILL_FRONTMATTER.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
-  const fields = fm[1]!;
-  if (/^[ \t]*name[ \t]*:/m.test(fields)) {
-    const updated = fields.replace(/^([ \t]*name[ \t]*:[ \t]*)([^\r\n]*)/m, `$1${nextName}`);
-    return `${text.slice(0, fm.index)}---\n${updated}\n---${text.slice(fm.index + fm[0].length)}`;
+  const fields = fm[2]!;
+  if (fields.search(SKILL_NAME_LINES) !== -1) {
+    const updated = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${nextName}`);
+    return `${fm[1]}${updated}${fm[3]}${text.slice(fm[0].length)}`;
   }
-  return `${text.slice(0, fm.index)}---\nname: ${nextName}\n${fields}\n---${text.slice(fm.index + fm[0].length)}`;
+  return `${fm[1]}name: ${nextName}\n${fields}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {
