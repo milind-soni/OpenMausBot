@@ -12,13 +12,15 @@ const humanized = (name: string) => sentence(name.replace(/_+/g, " ").trim().toL
 
 /** A saved grant key (`provider-tool:<AI>:<server>:<tool>:<fingerprint>` or `app-tool:<ACTION>`) in parts; anything else comes back as itself.
  * An AI's id may hold colons, so with more than five parts it is told apart by the known ids, and a boundary they cannot settle shows the raw key. */
-export function grantDetails(key: string, instances: readonly string[] = []): GrantDetails {
+export function grantDetails(key: string, instances?: readonly string[]): GrantDetails {
   const other: GrantDetails = { kind: "other", title: key };
   if (key.startsWith("provider-tool:")) {
     const fingerprint = key.slice(key.lastIndexOf(":") + 1);
     if (!FINGERPRINT.test(fingerprint)) return other;
     const body = key.slice("provider-tool:".length, key.lastIndexOf(":"));
-    const known = [...instances].sort((a, b) => b.length - a.length).find((id) => id && body.startsWith(`${id}:`));
+    const matches = instances?.filter(id => id && body.startsWith(id + ":"));
+    if (matches && matches.length !== 1) return other;
+    const known = matches?.[0];
     const plain = body.split(":");
     if (!known && plain.length !== 3) return other;
     const instance = known ?? plain[0] ?? "";

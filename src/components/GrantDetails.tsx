@@ -8,7 +8,7 @@ const where = (tool: { server: string; instance: string }, aiName: AiName) => `$
 /** What a saved grant is called on a Remove button: its action and where it applies, with the start of a tool's fingerprint so two grants for one tool differ. */
 export function grantLabel(entry: string, aiName: AiName, instances?: readonly string[]): string {
   const grant = grantDetails(entry, instances);
-  if (grant.kind === "tool") return `${grant.title} (${where(grant, aiName)}, ${grant.tool}, ${grant.fingerprint.slice(0, 8)})`;
+  if (grant.kind === "tool") return `${grant.title} (${where(grant, aiName)}, ${grant.instance}, ${grant.tool}, ${grant.fingerprint.slice(0, 8)})`;
   return grant.title;
 }
 

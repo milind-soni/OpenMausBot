@@ -32,8 +32,11 @@ describe("GrantDetails", () => {
   });
 
   it("names a grant for the Remove button with its tool and its server", () => {
+    expect(grantLabel(KEY, names, [])).toBe(KEY);
+    const same = () => "Shared";
+    expect(grantLabel(KEY, same)).not.toBe(grantLabel(KEY.replace("openrouter", "work"), same));
     expect(grantLabel(KEY, names)).not.toBe(grantLabel(KEY.replace("agent_", "agent__"), names));
-    expect(grantLabel(KEY, names)).toBe("Agent browser click (browser · OpenRouter, agent_browser_click, b0eafa43)");
+    expect(grantLabel(KEY, names)).toBe("Agent browser click (browser · OpenRouter, openrouter, agent_browser_click, b0eafa43)");
     expect(grantLabel("app-tool:GITHUB_GET_A_PULL_REQUEST", names)).toBe("Github get a pull request");
     expect(grantLabel("shell.run", names)).toBe("shell.run");
   });
