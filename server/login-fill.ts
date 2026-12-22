@@ -339,14 +339,16 @@ const CLEAR_SECRETS = `((nonce) => {
   ${PAGE_HELPERS}
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   let cleared = 0;
-  for (const el of marked(nonce + ":")) {
-    if (!(el instanceof HTMLInputElement) || !secretField(el) || !el.value) continue;
+  const fields = marked(nonce + ":").filter(el => el instanceof HTMLInputElement && secretField(el));
+  for (const el of fields) {
+    if (!el.value) continue;
     setter.call(el, "");
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     cleared++;
   }
-  return JSON.stringify({ href: location.href, cleared });
+  if (fields.some(el => el.value)) return null;
+  return JSON.stringify({ href: location.href, cleared, matched: fields.length });
 })`;
 
 const UNMARK = `((nonce) => {
@@ -553,6 +555,7 @@ class LoginRun {
   private wantsMailbox = false;
   private readonly done = new Set<FilledField>();
   private secrets: { password: string; totp: TotpKey | null } | null = null;
+  private clearPending = false;
   private secretUrl: string | null = null;
 
   constructor(login: FillCandidate, options: { submit: boolean; host: string; topUrl: string; deps: FillLoginDeps; now: () => number; sleep: (ms: number) => Promise<void>; addressOnly?: boolean }) {
@@ -613,17 +616,23 @@ class LoginRun {
       await this.inDocument(frame, UNMARK, this.nonce);
       this.embeddedSecrets.delete(frame);
     }
+    let topCleared = true;
     if (!this.frame || this.secretUrl) {
-      await this.inDocument(undefined, CLEAR_SECRETS, this.nonce);
-      await this.inDocument(undefined, UNMARK, this.nonce);
+      const result = await this.inDocument(undefined, CLEAR_SECRETS, this.nonce);
+      topCleared = result !== null && (!this.secretUrl || Number(result.matched) > 0);
+      this.clearPending = !topCleared;
+      if (topCleared) {
+        this.secretUrl = null;
+        await this.inDocument(undefined, UNMARK, this.nonce);
+      }
     }
     if (this.frame && !this.embeddedSecrets.has(this.frame)) await this.page(UNMARK, this.nonce);
-    return this.embeddedSecrets.size === 0;
+    return topCleared && this.embeddedSecrets.size === 0;
   }
 
   private async finish(ok: boolean, text: string): Promise<FillLoginOutcome> {
     if (this.embeddedSecrets.size) await this.clear();
-    else await this.page(UNMARK, this.nonce);
+    else if (!this.clearPending) await this.page(UNMARK, this.nonce);
     return this.outcome(ok, text);
   }
 
@@ -693,12 +702,13 @@ class LoginRun {
       this.checkActive();
       return await this.steps();
     } catch (error) {
-      await this.clear();
+      const cleared = await this.clear();
       if (error instanceof LoginTurnEnded) return this.outcome(false, TURN_ENDED);
+      if (!cleared && this.secretHold()) return this.outcome(false, "The login was interrupted. Check the form before trying again.");
       throw error;
     } finally {
       this.secrets = null;
-      await this.deps.closeFrames?.();
+      await this.deps.closeFrames?.().catch(() => undefined);
     }
   }
 
@@ -753,7 +763,7 @@ class LoginRun {
       }
       if (typed.kind === "none") {
         if (this.embeddedSecrets.size) await this.clear();
-        else await this.page(UNMARK, this.nonce);
+        else if (!this.clearPending) await this.page(UNMARK, this.nonce);
         if (fields.code > 0 && !this.secretsHaveTotp()) {
           const noKey = this.addressOnly ? "" : ", and the saved login has no 2FA key";
           return step > 0
@@ -824,7 +834,7 @@ class LoginRun {
       url: this.secretUrl ?? this.topUrl,
       ms: SECRET_HOLD_MS,
       ...(embedded ? { wholeTab: true } : {}),
-      ...(expire || embedded ? { clear: async () => {
+      ...(expire || embedded || this.clearPending ? { clear: async () => {
         try {
           if (!await this.clear()) throw new Error("Could not clear the embedded login.");
         } finally { await this.deps.closeFrames?.(); }
@@ -845,6 +855,7 @@ class LoginRun {
     if (!focus || typeof focus.href !== "string" || !this.stillHere(focus.href)) return "moved";
     if (focus.same === true) return "kept";
     if (focus.focused !== true) return "missed";
+    if (!key.endsWith(":username")) this.secretUrl = focus.href;
     await this.deps.insertText(text);
     this.checkActive();
     return "typed";
@@ -902,7 +913,6 @@ class LoginRun {
       emailed.typed();
       this.fromMailbox = true;
     }
-    if (!this.frame && held.some(([field]) => field !== "username")) this.secretUrl = fields.href;
     return { kind: "typed", last: held.at(-1)![1] };
   }
 

@@ -24,7 +24,11 @@ function world({ shown = CLOUD, supported = true, mayNotify = true, picture = as
   const mainFrame = { url: `${shown}/` };
   const webContents = {
     mainFrame, isLoadingMainFrame: () => at.shown === null, getURL: () => `${at.shown}/somewhere`,
-    send: (channel, target) => { assert.equal(channel, "desktop-notifications:open"); log.push(`open ${target.botId}/${target.threadId}`); },
+    send: (channel, target) => {
+      if (channel === "desktop-notifications:deny") return log.push(["deny", target]);
+      assert.equal(channel, "desktop-notifications:open");
+      log.push(`open ${target.botId}/${target.threadId}`);
+    },
   };
   const handlers = new Map();
   const asked = [], opened = [], files = new Map(saved === null ? [] : [["state.json", saved]]);
@@ -48,6 +52,61 @@ function world({ shown = CLOUD, supported = true, mayNotify = true, picture = as
     openSettings: (event = fromPage) => call("open-settings", event),
   };
 }
+
+const CARD = { threadId: NOTE.threadId, requestId: "tool:1", messageId: "card-1" };
+const APPROVAL = { ...NOTE, denial: { ...CARD, label: "Decline" } };
+
+test("the only button denies once without opening the thread", async () => {
+  for (const platform of ["darwin", "win32"]) {
+    const w = world({ platform });
+    await w.show(APPROVAL);
+    const banner = w.banners[0];
+    assert.deepEqual(banner.options.actions, [{ type: "button", text: "Decline" }]);
+    banner.emit("action", { actionIndex: 1 }, 0);
+    assert.deepEqual(w.log, ["show"]);
+    banner.emit("action", platform === "darwin" ? { actionIndex: 0 } : {}, 0);
+    banner.emit("action", { actionIndex: 0 });
+    assert.deepEqual(w.log, ["show", ["deny", CARD]]);
+  }
+});
+
+test("Windows Action Center keeps only the current, undismissed toast actionable after timeout", async () => {
+  const w = world({ platform: "win32" });
+  for (const reason of ["userCanceled", "applicationHidden", "replaced", "active"]) {
+    await w.show(APPROVAL);
+    const toast = w.banners.at(-1);
+    toast.emit("close", { reason: "timedOut" });
+    if (reason === "replaced") await w.show(APPROVAL);
+    else if (reason !== "active") toast.emit("close", { reason });
+    toast.emit("action", { actionIndex: 0 });
+    assert.equal(w.log.filter(Array.isArray).length, reason === "active" ? 1 : 0);
+  }
+  assert.deepEqual(w.log.at(-1), ["deny", CARD]);
+});
+
+test("Linux, ordinary banners and malformed targets only open the thread", async () => {
+  for (const [platform, note] of [["linux", APPROVAL], ["darwin", NOTE], ...[{ requestId: "" }, { label: " " }, { threadId: "other" }, { messageId: null }]
+    .map((change) => ["darwin", { ...APPROVAL, denial: { ...APPROVAL.denial, ...change } }])]) {
+    const w = world({ platform });
+    await w.show(note);
+    assert.equal(w.banners[0].options.actions, undefined);
+    w.banners[0].emit("click");
+    assert.deepEqual(w.log, ["show", "reveal", "open scout/work-thread"]);
+  }
+});
+
+test("replaced and dismissed banners cannot deny, and a switched place only opens the original thread", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  await w.show(APPROVAL);
+  w.banners[0].emit("action", { actionIndex: 0 });
+  w.banners[1].close();
+  w.banners[1].emit("action", { actionIndex: 0 });
+  await w.show(APPROVAL);
+  w.at.shown = COMPUTER;
+  w.banners[2].emit("action", { actionIndex: 0 });
+  assert.deepEqual(w.log, ["show", "show", "show", "reveal", `place ${CLOUD}`]);
+});
 
 test("a click with the place on screen raises the window and opens the thread", async () => {
   const w = world();
@@ -206,6 +265,12 @@ test("the bridge asks main, and holds a click that comes back before the page ha
   assert.deepEqual(invoked.at(-1), ["desktop-notifications:show", NOTE]);
   const target = { botId: "scout", threadId: "work-thread" };
   channels.get("desktop-notifications:open")({}, target);
+  const denied = [];
+  const stopDenials = api.desktopNotifications.onDeny((card) => denied.push(card));
+  channels.get("desktop-notifications:deny")({}, CARD);
+  stopDenials();
+  channels.get("desktop-notifications:deny")({}, CARD);
+  assert.deepEqual(denied, [CARD]);
   const heard = [];
   const stop = api.desktopNotifications.onOpen((seen) => heard.push(seen));
   assert.deepEqual(heard, [target]);
