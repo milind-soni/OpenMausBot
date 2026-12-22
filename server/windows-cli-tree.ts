@@ -65,6 +65,10 @@ export async function captureWindowsChildren(child: ChildProcess): Promise<void>
   await captures.get(child);
 }
 
+export function hasWindowsCapture(child: ChildProcess): boolean {
+  return captures.has(child);
+}
+
 /** Settles once the snapshot already started for this child, if any, has finished. */
 export function windowsCaptureSettled(child: ChildProcess): Promise<unknown> {
   return captures.get(child) ?? Promise.resolve();

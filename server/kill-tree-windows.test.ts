@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ execFile: vi.fn() }));
@@ -35,6 +35,20 @@ beforeEach(() => vi.stubGlobal("process", {
 afterEach(() => { mocks.execFile.mockReset(); vi.unstubAllGlobals(); });
 
 describe("Windows killCliTree", () => {
+  it("releases an exited CLI without a snapshot before a close waiter prestarts its replacement", async () => {
+    const proc = child();
+    let occupied = true;
+    proc.on("close", async () => {
+      if (await killCliTree(proc, 0)) occupied = false;
+    });
+    const closed = once(proc, "close");
+    Object.assign(proc, { exitCode: 0 });
+    proc.emit("close", 0, null);
+    await closed;
+    expect(occupied).toBe(false);
+    expect(mocks.execFile).not.toHaveBeenCalled();
+  });
+
   it("accepts successful taskkill after a confirmed exit without waiting for pipe closure", async () => {
     const proc = child();
     mocks.execFile.mockImplementation((_file, _args, _options, callback) => {

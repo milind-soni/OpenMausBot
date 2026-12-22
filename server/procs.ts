@@ -10,7 +10,7 @@ import {
   type ExecFileOptions,
   type SpawnOptions,
 } from "node:child_process";
-import { stopCapturedWindowsChildren } from "./windows-cli-tree.ts";
+import { hasWindowsCapture, stopCapturedWindowsChildren } from "./windows-cli-tree.ts";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -619,8 +619,10 @@ export function killCliTree(child: ChildProcess, timeoutMs = 5_000): Promise<boo
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return Promise.resolve(false);
 
   captureCliTree(child);
-  const run = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000).then(stopped =>
-    stopped && process.platform === "win32" ? stopCapturedWindowsChildren(child) : stopped);
+  const root = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000);
+  const run = process.platform === "win32" && hasWindowsCapture(child)
+    ? root.then(stopped => stopped && stopCapturedWindowsChildren(child))
+    : root;
   stopping.set(child, run);
   // Remember success, so a delayed caller cannot signal a reused PID/group.
   void run.then((stopped) => { if (!stopped) stopping.delete(child); else engineStopped(child); });
