@@ -5,7 +5,7 @@ import { queuedChannelMessage } from "../channel-queue.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
@@ -70,7 +70,7 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
     startGroupTurn: (id, text, target, sendId, channelMode, _, opts) => {
       expect([id, opts.threadId, opts.widgetBotId, target?.id]).toEqual([room.id, threadId, bot.id, messageId]);
       delivered.push(text); targets.push(target); presses.push(opts.widgetPress);
-      return store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, channelMode, replyToId: target?.id });
+      return store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, channelMode, widgetPress: opts.widgetPress, replyToId: target?.id });
     }, ...options,
   });
   const action = { messageId, ref: "confirm", rev: 0, values: { topic: "@everyone" } };
@@ -82,6 +82,32 @@ async function setup(options: Partial<ChannelRouteDeps> = {}) {
 }
 
 describe("room widget answers", () => {
+  it.each([true, false])("settles on retry without a second answer after a failed card write (queued: %s)", async queued => {
+    const { store, threadId, post, delivered, action } = await setup({ groupThreadIsWorking: () => queued });
+    const card = () => store.messagesFor(threadId).find(row => row.id === action.messageId)?.widget;
+    const write = vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
+    expect((await post()).status).toBe(500);
+    write.mockRestore();
+    expect(card()?.settled).toBeUndefined();
+    expect((await post()).status).toBe(202);
+    expect(card()?.settled?.sendId).toBe("room-widget-0001");
+    expect(delivered).toHaveLength(queued ? 0 : 1);
+    expect((await post({ sendId: "room-widget-0002" })).status).toBe(409);
+  });
+
+  it("leaves the answer cancellable if reopening its card fails", async () => {
+    const { store, post, room, threadId, base } = await setup({ groupThreadIsWorking: () => true });
+    expect((await post()).status).toBe(202);
+    const queued = () => queuedChannelMessage(room.id, threadId, "room-widget-0001");
+    const url = base + "/api/groups/" + room.id + "/queue/" + queued()!.id;
+    const write = vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
+    expect((await fetch(url, { method: "DELETE" })).status).toBe(500);
+    write.mockRestore();
+    expect(queued()).toBeTruthy();
+    expect((await fetch(url, { method: "DELETE" })).status).toBe(200);
+    expect((await post({ sendId: "room-widget-0002" })).status).toBe(202);
+  });
+
   it("binds the answer to the card and counts retries once", async () => {
     const { post, room, delivered, action } = await setup();
     expect((await post({ threadId: room.threadId })).status).toBe(404);

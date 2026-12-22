@@ -571,6 +571,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
             }
             if (accepted.kind === "match") {
+              if (accepted.message.widgetPress) press?.settle();
               return { ok: true as const, threadId, message: accepted.message };
             }
             const queued = queuedChannelMessage(group.id, threadId, sendId) ?? heldQueuedChannelMessage(group.id, threadId, sendId);
@@ -582,6 +583,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ) {
                 throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
               }
+              if (queued.widgetPress) press?.settle(queued.id);
               return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
             }
             if (unrecordedChannelSteer(group.id, threadId, { sendId })) {
@@ -645,10 +647,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const waiting = channelQueueItem(group.id, m[2]);
       const notYours = waiting && owners.removeRefusal(auth, waiting.threadId, waiting.item.sender);
       if (notYours) return json(res, 403, { error: notYours, code: "queued_not_yours" });
-      if (!cancelChannelMessage(group.id, m[2])) {
-        return json(res, 404, { error: "no such queued message" });
+      if (!waiting) return json(res, 404, { error: "no such queued message" });
+      const { threadId, item } = waiting;
+      const card = item.widgetBotId ? store.messagesFor(threadId).find(row => row.widget?.settled?.queueId === item.id) : undefined;
+      const before = card?.widget;
+      if (before) reopenCancelledPress(store, threadId, item.id);
+      let cancelled = false;
+      try {
+        cancelled = cancelChannelMessage(group.id, item.id);
+        if (!cancelled) return json(res, 404, { error: "no such queued message" });
+      } finally {
+        if (!cancelled && card && before) store.patchMessage(threadId, card.id, { widget: before });
       }
-      if (waiting?.item.widgetBotId) reopenCancelledPress(store, waiting.threadId, waiting.item.id);
       return json(res, 200, { ok: true });
     }
 
