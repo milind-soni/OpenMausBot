@@ -253,6 +253,22 @@ describe("OpenCode automations", () => {
     }
   });
 
+  it.skipIf(process.platform === "win32")("stamps the executable PATH entry past a non-executable namesake", () => {
+    const dir = makeScratch();
+    const next = join(dir, "other");
+    mkdirSync(next);
+    const shadow = join(dir, "opencode"), real = join(next, "opencode");
+    writeFileSync(shadow, "not a command", { mode: 0o600 });
+    writeFileSync(real, "first", { mode: 0o755 });
+    const env = { PATH: [dir, next].join(delimiter) };
+    const before = cliBinaryStamp("opencode", env);
+    expect(before.strong).toBe(true);
+    writeFileSync(shadow, "another ignored file");
+    expect(cliBinaryStamp("opencode", env)).toEqual(before);
+    writeFileSync(real, "a new version");
+    expect(cliBinaryStamp("opencode", env)).not.toEqual(before);
+  });
+
   it("stamps the resolved target script and treats opaque Windows shims as non-strong", () => {
     const scratch = makeScratch();
     const runner = join(scratch, "node.exe");

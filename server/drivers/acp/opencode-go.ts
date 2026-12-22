@@ -1,6 +1,6 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -119,7 +119,14 @@ export function cliBinaryStamp(
     return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
   }
   const path = env.PATH ?? env.Path ?? augmentedPath();
-  const candidate = findCliCandidates(resolved.command, path)[0];
+  const candidate = findCliCandidates(resolved.command, path).find(file => {
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
   const commandStamp = candidate ? fileStamp(candidate) : null;
   if (!commandStamp) return { key: `${cli}\0${path}`, strong: false };
   return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
