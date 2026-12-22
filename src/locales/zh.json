@@ -4930,6 +4930,7 @@
   "botPanel.avatar.halloween": "万圣节",
   "botPanel.avatar.diwali": "排灯节",
   "botPanel.avatar.more": "更多造型",
+  "botPanel.avatar.winkfold": "Winkfold",
   "botPanel.avatar.bodyEverywhere": "把这个形象也用在其他机器人上（{count}）",
   "botPanel.avatar.costume": "开启{skin}皮肤时，打扮成 {name}",
   "botPanel.avatar.drop": "把图片拖到这里，或选择一张",
