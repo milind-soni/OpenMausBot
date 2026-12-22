@@ -263,7 +263,12 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     if (kept.filter((item) => item.botId === botId).length >= MEETING_LIMITS.perBot) return refusal(409, "too_many", `You already took ${MEETING_LIMITS.perBot} pieces of work in this meeting.`);
     const item: MeetingItem = { n: meeting.items.length + 1, botId, title, details, at: now(), state: "saved" };
     meeting.items.push(item);
-    touch(meeting);
+    save();
+    if (unsaved) {
+      meeting.items.pop();
+      return refusal(503, "save_failed", "Could not save this task. Try again once storage is available.");
+    }
+    deps.changed?.(meeting);
     return { item, meeting };
   }
 
