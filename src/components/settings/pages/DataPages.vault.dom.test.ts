@@ -99,7 +99,7 @@ describe("Settings → Vault page", () => {
     serve("GET /api/vault", answer(listed([PLAIN])));
     serve("GET /api/vault/masked", answer({ entries: [], scrubbers: [] }));
     await click("Stop masking Dummy key");
-    await click("Stop masking in chat");
+    await click("Stop masking this secret");
     expect([sent("GET /api/vault"), sent("GET /api/vault/masked")]).toEqual([5, 5]);
     expect(button("Mask Dummy key in chat")?.getAttribute("aria-checked")).toBe("false");
   });

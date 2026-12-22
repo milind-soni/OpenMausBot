@@ -214,8 +214,8 @@ describe("Settings → Vault → Masked words", () => {
     serve("PATCH /api/vault/secrets/s1", answer({ secret: { id: "s1" } }));
     await render();
     await click("Stop masking Dummy API key");
-    expect(row("vault-secret")?.textContent).toContain("The secret stays in your Vault. It just won't be hidden in chat any more.");
-    await click("Stop masking in chat");
+    expect(row("vault-secret")?.textContent).toContain("The secret stays in your Vault. It may appear in chat and be saved in new memories.");
+    await click("Stop masking this secret");
     expect(sent("PATCH /api/vault/secrets/s1")[0]?.[1]).toEqual({ method: "PATCH", body: JSON.stringify({ masked: false }) });
   });
 
@@ -223,7 +223,7 @@ describe("Settings → Vault → Masked words", () => {
     serve("GET /api/vault/masked", answer(LISTING));
     await render();
     await click("Stop masking Dummy API key");
-    expect(button("Stop masking in chat")).toBeDefined();
+    expect(button("Stop masking this secret")).toBeDefined();
     await click("Cancel");
     expect(button("Stop masking Dummy API key")).toBeDefined();
     expect(button("Cancel")).toBeUndefined();

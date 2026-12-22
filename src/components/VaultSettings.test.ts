@@ -672,7 +672,7 @@ describe("Settings → Vault: masking in chat", () => {
     await addNew("dum1");
     expect(fixture.api).toHaveBeenCalledTimes(1);
     expect(warning()!.getAttribute("role")).toBe("alert");
-    expect(warning()!.textContent).toBe("This value will be masked everywhere it appears in chat.It is very short, so ordinary words in chat may be masked too.");
+    expect(warning()!.textContent).toBe("Chat masking skips values shorter than four characters.It is very short, so ordinary words in chat may be masked too.");
     expect(button("Save secret"), "the two choices take the save button's place").toBeUndefined();
     await fill("secretValue", "dummy-word-1234");
     expect(warning()).toBeNull();

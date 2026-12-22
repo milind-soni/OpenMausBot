@@ -153,7 +153,7 @@ export function createGithubSignInStore(deps: { api?: Api; timers?: Timers; now?
       const first = listeners.size === 0;
       listeners.add(listener);
       if (first) {
-        set({ phase: "loading", status: null });
+        if (view.status?.state !== "signing-in" && view.status?.state !== "installing") set({ phase: "loading", status: null });
         void read();
       }
       schedule();
