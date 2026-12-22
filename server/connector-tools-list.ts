@@ -1,6 +1,8 @@
 // An engine reads a connector's tools/list once, when its session starts: a list that fails then leaves the whole
 // session without connected-app tools. So each backend's last good list stands in for a failed or rate-limited one.
 
+import { isTransientFetchError, isTransientHttpStatus } from "./transient-retry.ts";
+
 /** Return an exact reply, or an error-only diagnostic when the server could not identify the request. */
 export function parseMcpResponse(text: string, id: unknown): Record<string, unknown> | null {
   const trimmed = text.trim();
@@ -56,11 +58,42 @@ function toolsListId(payload: unknown): { id: unknown; cursor: string | undefine
 function toolsResult(text: string, id: unknown): unknown {
   try {
     const frame = parseMcpResponse(text, id);
-    if (!frame || frame.id !== id || frame.id === null || "error" in frame) return undefined;
+    if (!frame || !("id" in frame) || frame.id !== id || "error" in frame) return undefined;
     const result = frame.result;
     return Array.isArray((result as { tools?: unknown } | undefined)?.tools) ? result : undefined;
   } catch {
     return undefined;
+  }
+}
+
+const DEFAULT_TOOLS_LIST_ATTEMPTS = 3;
+const DEFAULT_TOOLS_LIST_RETRY_MS = 50;
+
+export interface ToolsListFallbackOptions {
+  /** Total attempts, including the first. */
+  attempts?: number;
+  retryMs?: number;
+  signal?: AbortSignal;
+  /** Test seam: wait between attempts. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function rememberToolsResult(
+  backend: string,
+  request: { cursor: string | undefined },
+  result: unknown,
+  pagesAtStart: Map<string | undefined, unknown> | undefined,
+): void {
+  if (request.cursor === undefined) {
+    rememberToolsList(backend, new Map([[undefined, result]]));
+    return;
+  }
+  const pages = lastToolsLists.get(backend);
+  if (pages === pagesAtStart || (pagesAtStart === undefined && !pages?.has(undefined))) {
+    const current = pages ?? new Map<string | undefined, unknown>();
+    // Past the cap a later page goes unkept: a walk starts at the first page, so the head is what a fallback serves.
+    if (current.has(request.cursor) || current.size < MAX_TOOL_LIST_PAGES) current.set(request.cursor, result);
+    rememberToolsList(backend, current);
   }
 }
 
@@ -69,37 +102,48 @@ export async function withToolsListFallback(
   backend: string,
   payload: unknown,
   send: () => Promise<Response>,
+  options: ToolsListFallbackOptions = {},
 ): Promise<Response> {
   const request = toolsListId(payload);
   if (!request) return send();
+  const attempts = Math.max(1, Math.floor(options.attempts ?? DEFAULT_TOOLS_LIST_ATTEMPTS));
+  const retryMs = Math.max(0, options.retryMs ?? DEFAULT_TOOLS_LIST_RETRY_MS);
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const pagesAtStart = lastToolsLists.get(backend);
   const cached = pagesAtStart?.get(request.cursor);
   const fallback = () => Response.json({ jsonrpc: "2.0", id: request.id, result: cached });
-  let response: Response;
-  try {
-    response = await send();
-  } catch (error) {
-    if (cached === undefined) throw error;
-    return fallback();
-  }
-  if (response.ok) {
-    const result = toolsResult(await response.clone().text(), request.id);
-    if (result !== undefined) {
-      if (request.cursor === undefined) {
-        rememberToolsList(backend, new Map([[undefined, result]]));
-      } else {
-        const pages = lastToolsLists.get(backend);
-        if (pages === pagesAtStart || (pagesAtStart === undefined && !pages?.has(undefined))) {
-          const current = pages ?? new Map<string | undefined, unknown>();
-          // Past the cap a later page goes unkept: a walk starts at the first page, so the head is what a fallback serves.
-          if (current.has(request.cursor) || current.size < MAX_TOOL_LIST_PAGES) current.set(request.cursor, result);
-          rememberToolsList(backend, current);
-        }
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const canRetry = () => attempt < attempts && !options.signal?.aborted;
+    let response: Response;
+    try {
+      response = await send();
+    } catch (error) {
+      if (isTransientFetchError(error) && canRetry()) {
+        if (retryMs > 0) await sleep(retryMs);
+        continue;
       }
+      if (cached !== undefined) return fallback();
+      throw error;
     }
-  } else if (cached !== undefined && (response.status >= 500 || response.status === 429)) {
-    await response.body?.cancel();
+    if (response.ok) {
+      const result = toolsResult(await response.clone().text().catch(() => ""), request.id);
+      if (result !== undefined) rememberToolsResult(backend, request, result, pagesAtStart);
+      return response;
+    }
+    if (!isTransientHttpStatus(response.status)) return response;
+    if (canRetry()) {
+      await response.body?.cancel().catch(() => {});
+      if (retryMs > 0) await sleep(retryMs);
+      continue;
+    }
+    if (cached !== undefined) {
+      await response.body?.cancel().catch(() => {});
+      return fallback();
+    }
+    return response;
+  }
+  if (cached !== undefined) {
     return fallback();
   }
-  return response;
+  throw new Error("tools/list did not answer");
 }

@@ -140,6 +140,76 @@ describe("runScript", () => {
     expect(await run("while (true) {}", { timeoutMs: 1_000 })).toMatchObject({ ok: false, error: expect.stringContaining("ran out of time") });
   });
 
+  it("counts its limit from when its thread is running, so a slow thread start is not charged to the program", async () => {
+    vi.resetModules();
+    vi.doMock("node:worker_threads", async (importOriginal) => {
+      const real = await importOriginal<typeof import("node:worker_threads")>();
+      class SlowStart extends real.Worker {
+        private held = false;
+        override postMessage(...args: Parameters<InstanceType<typeof real.Worker>["postMessage"]>): void {
+          if (this.held) return super.postMessage(...args);
+          this.held = true;
+          setTimeout(() => super.postMessage(...args), 1_500);
+        }
+      }
+      return { ...real, Worker: SlowStart };
+    });
+    try {
+      const { runScript: runSlow } = await import("./routine-script-runner.ts");
+      expect(await runSlow({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 1_000 }))
+        .toEqual({ ok: true, state: 1 });
+    } finally {
+      vi.doUnmock("node:worker_threads");
+      vi.resetModules();
+    }
+  });
+
+  /** Shifts the time a thread says it started by shiftMs; with together, hands that message over with the next one. */
+  const withStartShifted = async <T>(shiftMs: number, body: (run: typeof runScript) => Promise<T>, together = false): Promise<T> => {
+    vi.resetModules();
+    vi.doMock("node:worker_threads", async (importOriginal) => {
+      const real = await importOriginal<typeof import("node:worker_threads")>();
+      class Shifted extends real.Worker {
+        override on(event: string | symbol, listener: (...args: any[]) => void): this {
+          if (event !== "message") return super.on(event, listener);
+          let held: unknown;
+          return super.on(event, (message: unknown) => {
+            if (message && typeof message === "object" && "started" in message) {
+              const shifted = { started: (message as { started: bigint }).started + BigInt(shiftMs) * 1_000_000n };
+              if (together) held = shifted;
+              else listener(shifted);
+              return;
+            }
+            if (held !== undefined) listener(held);
+            held = undefined;
+            listener(message);
+          });
+        }
+      }
+      return { ...real, Worker: Shifted };
+    });
+    try {
+      return await body((await import("./routine-script-runner.ts")).runScript);
+    } finally {
+      vi.doUnmock("node:worker_threads");
+      vi.resetModules();
+    }
+  };
+
+  it("fails a run whose thread said it started after the start deadline", async () => {
+    expect(await withStartShifted(31_000, (runShifted) => runShifted({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 1_000 })))
+      .toEqual({ ok: false, error: "The script could not run: its thread did not start within 30 s." });
+  });
+
+  it("ends a run whose limit was spent before its start reached the server, without handling its tool calls", async () => {
+    const fetch = vi.fn(tools().fetch);
+    const code = "await fetch(\"https://api.example.com/x\"); return { state: 1 };";
+    const scan = scanScript(code);
+    expect(await withStartShifted(-2_000, (runShifted) => runShifted({ code, uses: scan.ok ? scan.uses : [], state: null, now: 1_000, runs: 0, tools: tools({ fetch }), timeoutMs: 1_000 }), true))
+      .toMatchObject({ ok: false, error: "The script ran out of time (1 s)." });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("bounds one fetch by its own timeoutMs, so a stalled request fails without eating the run", async () => {
     const stalled = tools({
       fetch: ({ url, signal }) => url.endsWith("/slow")
