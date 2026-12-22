@@ -6,10 +6,8 @@ import type { Readable } from "node:stream";
 
 export function readStdioLines(input: Readable, onLine: (line: string) => void, onClose?: () => void): { close(): void } {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  // The pieces of a line not yet ended, joined only once its newline arrives: searching an appended string makes V8
-  // flatten and rescan all of it, which on a frame of tens of MB in 64 KiB chunks takes seconds to minutes.
+  // V8 (Node 24) flattens an appended string before each search, so searching the whole line costs quadratic time.
   let pieces: string[] = [];
-  // What a throwing handler left of a chunk, newlines and all, read again before the next one.
   let carried = "";
   let open = true;
   const deliver = (line: string) => onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
