@@ -29,9 +29,11 @@ export interface BuiltinUpstreamOptions {
   onLine(line: string): void;
   onExit(code: number): void;
   flushOutput?(done: () => void): void;
+  onViolation?(): void;
 }
 
 const MAX_PENDING = 16;
+const VIOLATION_DRAIN_GRACE_MS = 5_000;
 const GATE_HARNESS_KINDS: ReadonlySet<HarnessMcpKind> = new Set(["browser", "data", "email", "device", "icloudcalendar"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,6 +147,7 @@ export function createBuiltinUpstream(
   let inputEnded = false;
   let draining = false;
   let closed = false;
+  let violationTimer: NodeJS.Timeout | undefined;
 
   const close = () => {
     closed = true;
@@ -153,6 +156,10 @@ export function createBuiltinUpstream(
 
   const exitOnce = (code: number) => {
     if (closed) return;
+    if (violationTimer) {
+      clearTimeout(violationTimer);
+      violationTimer = undefined;
+    }
     close();
     options.onExit(code);
   };
@@ -166,9 +173,15 @@ export function createBuiltinUpstream(
   };
 
   const violate = (seq = Number.POSITIVE_INFINITY) => {
+    if (closed) return;
+    const first = !violated;
     violated = true;
     accepting = false;
     violationSeq = Math.min(violationSeq, seq);
+    if (first) {
+      options.onViolation?.();
+      violationTimer = setTimeout(() => exitOnce(1), VIOLATION_DRAIN_GRACE_MS);
+    }
     maybeDrainExit();
   };
 
@@ -193,7 +206,7 @@ export function createBuiltinUpstream(
 
   return {
     send(line: string) {
-      if (closed || !accepting) return;
+      if (closed || violated || draining || (!accepting && !inputEnded)) return;
       const seq = ++sent;
       inFlight++;
       void loaded

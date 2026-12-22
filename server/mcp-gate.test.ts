@@ -420,6 +420,30 @@ describe("mcp-gate", () => {
     expect(JSON.parse(await nextLine()).result).toEqual({ limit: "2" });
   });
 
+  it("caps with the tighter descriptor limit while forwarding it upstream", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "3" }, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "1" });
+    send({ jsonrpc: "2.0", id: 10, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 11, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "1" });
+  });
+
+  it("keeps query_result when a count cap fills after tool selection", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "2", OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read", "mcp:shop:erase"] }) }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 12, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read", "query_result"]);
+  });
+
   it("spawns an upstream named as a bare command on PATH", async () => {
     // `npx -y mcp-remote ...` is an npm shim on Windows, which CreateProcess cannot exec directly.
     const script = join(scratch, "reply.json");

@@ -10,6 +10,7 @@ import { harnessMcpTokenEnv, type HarnessMcpKind } from "./harness-mcp-token.ts"
 import { MAX_INPUT_BYTES } from "./harness-mcp-request.ts";
 import { createBuiltinUpstream, matchBuiltinUpstream } from "./mcp-gate-builtin.ts";
 import { gateServer } from "./mcp-gate-config.ts";
+import { LIST_CACHE_ENV, writeListRecord } from "./mcp-list-front.ts";
 import { descendantsOf } from "./proc-descendants.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -475,6 +476,71 @@ describe("mcp-gate in-process built-ins", () => {
     expect(firstText(await callPromise)).toBe("flushed-after-eof");
     expect(await gate.waitExit()).toBe(0);
   });
+
+  it("runs a tool call held by the list front before stdin ends", async () => {
+    let releaseList!: () => void;
+    let listArrived!: () => void;
+    const listReady = new Promise<void>((resolve) => { listArrived = resolve; });
+    let callArrived!: () => void;
+    const callReady = new Promise<void>((resolve) => { callArrived = resolve; });
+    onRequest = (_req, res, body) => {
+      const { method } = JSON.parse(body) as { method?: string };
+      res.writeHead(200, { "content-type": "application/json" });
+      if (method === "tools/list") {
+        listArrived();
+        releaseList = () => res.end(JSON.stringify({ result: { tools: [{ name: "data_query", description: "Query", inputSchema: { type: "object", properties: {} } }] } }));
+        return;
+      }
+      callArrived();
+      res.end(JSON.stringify({ result: { content: [{ type: "text", text: "after-eof" }] } }));
+    };
+    const record = join(scratch, "list-record.json");
+    writeListRecord(record, {
+      v: 1,
+      savedAt: Date.now(),
+      protocol: "2024-11-05",
+      answers: {
+        initialize: { result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "saved" } } },
+        "tools/list": { result: { tools: [{ name: "data_query", description: "Query", inputSchema: { type: "object", properties: {} } }] } },
+      },
+    }, []);
+    const gated = gateServer({ name: "data", server: dataServer(), threadId: "t-eof-front", budget: 8_000 })!;
+    const gate = startGate({ ...gated.env, OMB_GATE_SPILL_DIR: join(scratch, "spill-eof-front"), [LIST_CACHE_ENV]: record });
+    gates.push(gate.proc);
+
+    const init = await gate.rpc(1, "initialize", { protocolVersion: "2024-11-05", capabilities: {} });
+    expect(init.result?.serverInfo).toMatchObject({ name: "saved" });
+    expect(toolNames(await gate.rpc(2, "tools/list"))).toEqual(["data_query"]);
+    const call = gate.rpc(3, "tools/call", { name: "data_query", arguments: {} });
+    await within(listReady, "live list arrival");
+    gate.proc.stdin.end();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    releaseList();
+
+    expect(firstText(await within(call, "held call after EOF"))).toBe("after-eof");
+    await within(callReady, "call arrival");
+    expect(await within(gate.waitExit(), "EOF exit after deferred call")).toBe(0);
+  }, 15_000);
+
+  it("bounds a violation drain when output cannot flush", async () => {
+    let violations = 0;
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => { resolveExit = resolve; });
+    const upstream = createBuiltinUpstream({ kind: "harnessMcp", family: "data" }, dataServer().env, {
+      name: "data",
+      onLine: () => {},
+      onExit: (code) => resolveExit(code),
+      onViolation: () => { violations++; },
+      flushOutput: () => {},
+    });
+    try {
+      upstream.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"data_query","arguments":{"pad":"${"x".repeat(1_100_000)}"}}}`);
+      expect(await within(exited, "bounded violation drain")).toBe(1);
+      expect(violations).toBe(1);
+    } finally {
+      upstream.stopSync();
+    }
+  }, 10_000);
 
   it("exits with code 1 on oversized harness-MCP input frames", async () => {
     const gated = gateServer({ name: "data", server: dataServer(), threadId: "t-big", budget: 8_000 })!;

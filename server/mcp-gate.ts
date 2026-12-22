@@ -55,7 +55,6 @@ const SEARCH = gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH =
 const RECORD = gateEnv.OMB_GATE_RECORD || undefined;
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1" || SEARCH !== undefined;
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
-const TOOL_LIMIT = toolLimitFromEnv(process.env);
 /** Read from the process env, so the plain (non --config-env) mounts an ACP engine spawns carry it. */
 const TEXT_ONLY_TOOLS = textOnlyToolsFromEnv(process.env);
 
@@ -237,6 +236,10 @@ const observer = (() => {
 const appOnly = new Set<string>();
 const outputSchemas = new Map<string, boolean>();
 const spec = upstreamSpec();
+const outerToolLimit = toolLimitFromEnv(process.env);
+const upstreamToolLimit = toolLimitFromEnv(spec.env ?? {});
+const TOOL_LIMIT = outerToolLimit === undefined ? undefined
+  : upstreamToolLimit === undefined ? outerToolLimit : Math.min(outerToolLimit, upstreamToolLimit);
 if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 const childEnv: NodeJS.ProcessEnv = { ...process.env, ...spec.env };
@@ -496,8 +499,12 @@ function fromUpstream(line: string): void {
   }
   if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME);
-    if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
-    result.tools = tools;
+    if (result.nextCursor === undefined && TOOL_LIMIT !== undefined && TOOL_LIMIT > 1) {
+      result.tools = [...tools.slice(0, TOOL_LIMIT - 1), QUERY_TOOL];
+    } else {
+      if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
+      result.tools = tools;
+    }
   }
   if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
@@ -546,15 +553,22 @@ function flushStdout(done: () => void): void {
 const leave = (code: number) => void upstream.stop().finally(() => process.exit(code));
 const onExit = (code: number) => { front.ended(); leave(code); };
 const builtin = matchBuiltinUpstream(spec);
+let admitting = true;
 const upstream: GateUpstream = builtin
-  ? createBuiltinUpstream(builtin, childEnv, { name: NAME, onLine: fromUpstream, onExit, flushOutput: flushStdout })
+  ? createBuiltinUpstream(builtin, childEnv, {
+    name: NAME, onLine: fromUpstream, onExit, flushOutput: flushStdout,
+    onViolation: () => {
+      admitting = false;
+      process.stdin.pause();
+    },
+  })
   : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit });
 
 process.on("SIGTERM", () => leave(0));
 process.on("SIGINT", () => leave(0));
 process.on("exit", () => upstream.stopSync());
 
-readStdioLines(process.stdin, (line) => front.fromClient(line));
+readStdioLines(process.stdin, (line) => { if (admitting) front.fromClient(line); });
 process.stdin.on("end", () => {
   upstream.endInput();
   setTimeout(() => leave(upstream.forcedExitCode()), END_OF_INPUT_GRACE_MS);
