@@ -69,6 +69,8 @@ export function restorePaths(source: string, destination: string, validSuffix: (
         delete value[key];
         // Engine sessions are tied to the folder they started in, and their files stayed there too.
         if (record(value.resumeCursors)) value.resumeCursors = {};
+        if (typeof value.importedSession === "string") delete value.importedSession;
+        if (typeof value.importedSessionAgent === "string") delete value.importedSessionAgent;
         if (bot !== undefined) bots.add(bot);
       }
     }

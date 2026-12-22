@@ -158,6 +158,9 @@ export interface SendTurnInput {
   effort?: EffortLevel;
   variant?: string;
   resumeCursor?: unknown;
+  /** Resume `resumeCursor` as a copy: the engine's new session id replaces the cursor and the source session is never
+   * written. Set only for a conversation that continues a session it did not start. */
+  forkSession?: boolean;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
   /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */

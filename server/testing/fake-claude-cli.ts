@@ -394,9 +394,12 @@ const askPermission = async ({ tool, ...ask }: { tool_name?: string; tool?: stri
   const answer = await controlRequest({ subtype: "can_use_tool", tool_use_id: `toolu_fake_${process.pid}_${++controlCount}`, tool_name: ask.tool_name ?? tool, ...ask });
   return answer?.response?.response ?? answer?.response ?? {};
 };
+/** Keep-warm pings and warm summaries fork via `omb-keepwarm-*` settings (or `--no-session-persistence`); a regular turn
+ * forked from an imported terminal session uses `--fork-session` in normal streaming mode. */
+const keepWarmFork = argv.includes("--fork-session") && (argv.includes("--no-session-persistence") || (argAfter("--settings") ?? "").includes("omb-keepwarm-"));
 /** The test's ask socket (FAKE_CLAUDE_DUMP's askSocket): a long-lived process only, opened as it starts. */
 const askSocket: string | null = (() => {
-  if (!process.env.FAKE_CLAUDE_DUMP || argv.includes("--fork-session") || argv.includes("--no-session-persistence")) return null;
+  if (!process.env.FAKE_CLAUDE_DUMP || keepWarmFork || argv.includes("--no-session-persistence")) return null;
   const path = process.platform === "win32" ? `\\\\.\\pipe\\fake-claude-ask-${process.pid}` : `/tmp/fake-claude-ask-${process.pid}.sock`; // short: a socket path has a length limit
   try { rmSync(path, { force: true }); } catch {}
   const server = createAskServer((socket) => {
@@ -570,7 +573,7 @@ if (argv[0] === "auth" && argv[1] === "status") {
 
 /** A one-shot query (a background call, a keep-warm ping, a warm summary): its one prompt is answered with one `result`,
  * then the process exits. */
-const oneShotRun = argv.includes("--fork-session") || argv.includes("--no-session-persistence")
+const oneShotRun = keepWarmFork || argv.includes("--no-session-persistence")
   || /"disableAllHooks":true/.test(argAfter("--settings") ?? "");
 const finalResult = (frame: unknown, code: number): Promise<never> => {
   process.stdout.write(`${JSON.stringify(fullResult(frame))}\n`, () => process.exit(code));

@@ -706,9 +706,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const launchCli = findCliCandidates(config.cli, turnEnvironment.PATH ?? "")[0]; await ensureCliVersion(turnEnvironment);
       for (let tries = 0; tries < 2 && cliVersionChecked && cliProbedAt !== launchCli; tries++) await ensureCliVersion(turnEnvironment); // another copy's late check landed while this turn waited
       const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null; // still another copy's state: none of its flags, its version counts as unknown
-      if (shellOff(turn) && !claudeCliSupports(turnCliVersion, "--restricted")) {
-        throw new Error(withWhy("This Claude Code is too old to run this turn without a shell. Update Claude Code.", turn.confinedWhy));
-      }
+      if (shellOff(turn) && !claudeCliSupports(turnCliVersion, "--restricted")) throw new Error(withWhy("This Claude Code is too old to run this turn without a shell. Update Claude Code.", turn.confinedWhy));
+      if (turn.forkSession && sessionId !== null && !claudeCliSupports(turnCliVersion, "--fork-session")) throw new Error("This Claude Code is too old to continue an imported session without changing it. Update Claude Code.");
       const replaysUserMessages = turnCliVersion === null || versionAtLeast(turnCliVersion, CLAUDE_REPLAY_FLOOR);
       if (replaysUserMessages) extraArgs["replay-user-messages"] = null;
       const isolated = !inheritsUserConfig(turnEnvironment); const projectSettingsOnly = isolated && claudeCliSupports(turnCliVersion, "--setting-sources");
@@ -886,7 +885,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const ahead = sessions.get(threadId);
       if (!spare && ahead?.spare && !ahead.closing && (Date.now() - (ahead.spareAt ?? 0) > (ahead.spareMs ?? PRESTART_IDLE_MS) + 5_000 || (ahead.argsKey === argsKey && !(ahead.tools?.ready && await ahead.tools.relist(Object.keys(mcpServers)))))) closeSession(threadId, "never used");
       const live = sessions.get(threadId), transcript = imageFoldTarget(config, env, cwd), imagesOver = !!transcript && !turn.sessionReset && !!sessionId && live?.sessionId === sessionId && !live.turn && transcriptImagesOver({ ...transcript, sessionId }, turn.images?.length ?? 0);
-      if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
+      if (!turn.sessionReset && !turn.forkSession && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
@@ -927,7 +926,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }), { mode: 0o600 });
         }
         settingsPath ??= mcpConfigPath; clockDir = mcpConfigPath ? withMcpClock(env, privateDir) : null;
-        if (sessionId && transcript) foldTranscriptImages({ ...transcript, sessionId, incoming: turn.images?.length ?? 0 }); // on a custom endpoint a resumed thread resends every past image: older ones become a note, leaving room for this turn's own
+        if (sessionId && transcript && !turn.forkSession) foldTranscriptImages({ ...transcript, sessionId, incoming: turn.images?.length ?? 0 }); // on a custom endpoint a resumed thread resends every past image: older ones become a note, leaving room for this turn's own
       } catch (error) {
         cleanupUnownedLaunch();
         throw error;
@@ -1007,7 +1006,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpServers: { [ASK_SERVER]: claudeAskServer(sdk, () => session?.asks, turn.toolScope) },
         canUseTool: claudeCanUseTool(asks),
         onElicitation: (request, opts) => elicit.ask(request, opts),
-        ...(sessionId ? { resume: sessionId } : { sessionId: newSessionId!, title: CLAUDE_SESSION_TITLE }),
+        ...(sessionId ? { resume: sessionId, ...(turn.forkSession ? { forkSession: true } : {}) } : { sessionId: newSessionId!, title: CLAUDE_SESSION_TITLE }),
         pathToClaudeCodeExecutable: executable,
         spawnClaudeCodeProcess: claudeSpawner({
           cli: cliToLaunch(config.cli, launchCli), executable,

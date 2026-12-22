@@ -142,15 +142,36 @@ function keyringLogin(home: string, managedConfigs: readonly string[]): boolean 
  * not be shared into a home of MausBot's ("unlinked"). A Windows file link refused without Developer Mode is unlinked. */
 export type CodexHomePlacement = "isolated" | "person" | "unlinked";
 
+/** One isolated Codex home per own-login instance, named by a hash of its instance id. */
+export function ownCodexAccountHome(instanceId: string, dataDir = DATA_DIR): string {
+  return join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+}
+
+/** Where an own-login Codex instance keeps its chats: isolated under `dataDir` when its auth.json can be shared, or the person's home otherwise. */
+export function resolveOwnCodexHome(
+  env: Record<string, string | undefined>,
+  instanceId: string,
+  dataDir = DATA_DIR,
+  teamCloud = engineHomes.active(),
+  managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS,
+): { personHome: string; targetHome: string; isolated: boolean } | null {
+  const personHome = codexHome(env);
+  if (!personHome) return null;
+  if (teamCloud || inside(resolve(dataDir), personHome) || !existsSync(join(personHome, "auth.json")) || keyringLogin(personHome, managedConfigs)) {
+    return { personHome, targetHome: personHome, isolated: false };
+  }
+  return { personHome, targetHome: ownCodexAccountHome(instanceId, dataDir), isolated: true };
+}
+
 /** A turn on the person's own Codex sign-in runs in MausBot's Codex home for this instance, so its chats stay out of their
  * Codex and ChatGPT apps. It keeps their home when that is MausBot's already (a Team Cloud's engine homes, anything in
  * the data folder), when their home has no login file or their login may be in the keyring, or when their login cannot
  * be linked or MausBot's home cannot be made: the turn still runs. Returns where its chats stay. */
 export function keepChatsOutOfCodexHistory(env: Record<string, string | undefined>, instanceId: string, dataDir = DATA_DIR,
   teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): CodexHomePlacement {
-  const person = codexHome(env);
-  if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return "person";
-  const home = join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
+  const resolved = resolveOwnCodexHome(env, instanceId, dataDir, teamCloud, managedConfigs);
+  if (!resolved || !resolved.isolated) return "person";
+  const { personHome: person, targetHome: home } = resolved;
   try {
     if (!linkSharedCodexHome(person, home, "person")) {
       // Never copy or hard-link auth.json instead: Codex saves a login by renaming a new file over it, so the copies

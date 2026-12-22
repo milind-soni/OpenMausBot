@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
+import { Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, History, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
+import type { ImportAgent } from "@/state/import-agent-session";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
@@ -35,6 +36,7 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { ShortcutHint } from "./ShortcutHint";
 import { isArchived } from "./SidebarThreadRow";
 import { usePublishChoices } from "./publish-template";
+import { AgentSessionImportDialog } from "./AgentSessionImportDialog";
 
 const EMPTY_DEPARTMENTS: string[] = [];
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -75,6 +77,7 @@ export function BotContextMenu({
   const flyoutRef = useRef<HTMLDivElement>(null);
   const hoveredRow = useRef<Element | null>(null);
   const [flyout, setFlyout] = useState<Flyout | null>(null);
+  const [importBot, setImportBot] = useState<{ bot: Bot; agent: ImportAgent } | null>(null);
   const [moreEngaged, setMoreEngaged] = useState(false);
   const moreIntent = useRef<SubmenuIntent | null>(null);
   moreIntent.current ??= submenuIntent({
@@ -101,6 +104,7 @@ export function BotContextMenu({
       config: state.config,
     };
   }, sameFields);
+  const importAgent = engine?.sessionImportAgent ?? null;
   const pinned = bot ? (tiles ? tilePinned(bot, tiles.primary) : Boolean(bot.pinned)) : false;
   const departments = useStoreSelector(
     (state) => (shown ? departmentNames(state) : EMPTY_DEPARTMENTS),
@@ -114,6 +118,7 @@ export function BotContextMenu({
   const moveToCloud = useMoveToMyCloud(), moveToPlace = useMoveToPlace();
   const publishChoices = usePublishChoices();
   const remoteClient = window.ogb?.remoteClient?.active === true;
+  const canImportSession = admin === true && importAgent !== null && !remoteClient && !config?.cloudHome && !config?.hostedWorkspace && !bot?.movedTo;
   const team = useTeamPeople();
   const menuRef = useRef<HTMLDivElement>(null);
   const latestMenu = useRef(menu);
@@ -189,7 +194,11 @@ export function BotContextMenu({
     sheetOut.style.top = `${place.top}px`;
   });
 
-  if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}</>;
+  const importDialog = importBot && <AgentSessionImportDialog bot={importBot.bot} agent={importBot.agent} onClose={() => setImportBot(null)} onReturnFocus={() => {
+    document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${CSS.escape(importBot.bot.id)}"]`)?.focus();
+  }} />;
+
+  if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}{importDialog}</>;
   const canCoordinate = engine?.capabilities?.agentsMcp === true;
   const archiveBlocked = Boolean(bot.chiefOfStaff) || visibleBotCount <= 1;
   const archiveHint = bot.chiefOfStaff
@@ -386,6 +395,12 @@ export function BotContextMenu({
     ];
     // Simple view hides the thread list: start one, see them all (the panel's Threads page), and choose the one it opens.
     const newThread = bot.yourAccess === "view" ? null : item(<SquarePen size={16} className="text-ink-secondary" />, t("task.newShort"), () => dispatch({ type: "newTask", botId: bot.id }), { trailing: newThreadHint });
+    const importSession = canImportSession && importAgent
+      ? item(<History size={16} className="shrink-0 text-ink-secondary" />, t("task.importSession"), () => {
+        setImportBot({ bot, agent: importAgent });
+        onClose();
+      })
+      : null;
     const viewThreads = item(<List size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.viewThreads"), () => {
       openForSettings();
       openBotSettings(dispatch, "history", { botId: bot.id, page: "threads" });
@@ -396,7 +411,7 @@ export function BotContextMenu({
       () => dispatch({ type: "updateBot", botId: bot.id, patch: { mainThreadChoice: bot.threadId } }),
       bot.mainThreadId === bot.threadId ? { disabled: true, hint: t("sidebar.bot.simple.isMainThread") } : undefined,
     );
-    const threads = [divider("threads"), newThread, viewThreads, setMain];
+    const threads = [divider("threads"), newThread, importSession, viewThreads, setMain];
     const moreRow = flyoutButton("more", moreRef, <MoreHorizontal size={16} className="text-ink-secondary" />, t("sidebar.bot.more"));
     const leave = bot.defaultBot ? [<HideDefaultBotItem key="hide" bot={bot} onDone={onClose} className={MENU_ITEM} />, ...(member ? [] : [<DemoteDefaultBotItem key="demote" bot={bot} onDone={onClose} className={MENU_ITEM} />])] : member ? ownDelete() : [
       item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),
@@ -433,7 +448,7 @@ export function BotContextMenu({
         {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
       </div>,
       document.body,
-    )}{flyoutSheet({ more: moreItems, move: moveItems, publish: publishItems, place: placeRows })}</>;
+    )}{flyoutSheet({ more: moreItems, move: moveItems, publish: publishItems, place: placeRows })}{importDialog}</>;
   }
 
   return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}{createPortal(
@@ -451,6 +466,10 @@ export function BotContextMenu({
       {showThreads && <>
         {item(<SquarePen size={16} className="text-ink-secondary" />, t("task.newShort"), () => dispatch({ type: "newTask", botId: bot.id }), { trailing: newThreadHint })}
         {admin && item(<FolderOpen size={16} className="shrink-0 text-ink-secondary" />, t("task.folder.new"), () => onNewTaskFolder(bot.id))}
+        {canImportSession && importAgent && item(<History size={16} className="shrink-0 text-ink-secondary" />, t("task.importSession"), () => {
+          setImportBot({ bot, agent: importAgent });
+          onClose();
+        })}
         {item(<FolderPlus size={16} className="text-ink-secondary" />, t("folder.new"), () => onNewFolder(bot.id))}
       </>}
       {showThreads && divider("threads")}
@@ -515,5 +534,5 @@ export function BotContextMenu({
       {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
     </div>,
     document.body,
-  )}{flyoutSheet({ publish: publishItems, place: placeRows })}</>;
+  )}{flyoutSheet({ publish: publishItems, place: placeRows })}{importDialog}</>;
 }
