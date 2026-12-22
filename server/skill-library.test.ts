@@ -369,6 +369,15 @@ describe("renaming a library skill", () => {
     expect(readLibrarySkillFile("a-much-longer-skill-name", root)).toContain("\n# a-much-longer-skill-name\n");
   });
 
+  it("renames every name line, since the last one is the skill's name", () => {
+    const { root } = scratchRoot();
+    const instructions = "---\nname: old-name\ndescription: Reviews a PR.\nmetadata:\n  name: kept\nname: old-name\n---\n\nBody\n";
+    const installed = installLibrarySkill({ name: "old-name", instructions, source: "learn:test", reviewState: "approved", root });
+    if ("error" in installed) throw new Error(installed.error);
+    expect(renameLibrarySkill({ from: "old-name", to: "new-name", expectSha256: installed.sha256, root })).toMatchObject({ name: "new-name" });
+    expect(readLibrarySkillFile("new-name", root)).toBe("---\nname: new-name\ndescription: Reviews a PR.\nmetadata:\n  name: kept\nname: new-name\n---\n\nBody\n");
+  });
+
   it("renames a skill whose file starts with a byte order mark", () => {
     const { root } = scratchRoot();
     const installed = installLibrarySkill({ name: "old-name", instructions: `\uFEFF${renameSkillMd("old-name")}`, source: "learn:test", reviewState: "approved", root });

@@ -25,6 +25,15 @@ describe("the frontmatter of a shared skill", () => {
     expect(leftOut).toHaveLength(1);
   });
 
+  it.each([
+    ["a second closing line with text on it", "---\nname: notes\ndescription: Take notes\n---private: yes\nowner: sam@example.com\n---\n\nBody\n"],
+    ["YAML that doesn't parse", "---\nname: notes\ndescription: Take notes: daily\nowner: sam@example.com\n---\n\nBody\n"],
+  ])("leaves out the fields around %s", (_, instructions) => {
+    const { document, leftOut } = publicTemplate(withSkill(instructions));
+    expect(document.package.skills?.entries[0]?.instructions).toBe("---\nname: notes\ndescription: Take notes\n---\n\nBody\n");
+    expect(leftOut).toHaveLength(1);
+  });
+
   it("leaves a file alone when a name and description are all it has", () => {
     const instructions = "\uFEFF---\nname: notes\ndescription: Take notes\n--- \n\nBody\n";
     const { document, leftOut } = publicTemplate(withSkill(instructions));

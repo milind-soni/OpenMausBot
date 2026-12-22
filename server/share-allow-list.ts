@@ -39,9 +39,9 @@ function skillText(instructions: string, skill: Pick<PackageSkill, "name" | "des
   } catch {
     meta = null;
   }
-  const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : [];
-  if (match && keys.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
-  const body = match ? instructions.slice(match[0].length).replace(/^[ \t]*(?:\r?\n|$)/, "") : instructions;
+  const keys = meta && typeof meta === "object" && !Array.isArray(meta) ? Object.keys(meta) : null;
+  if (keys?.every((key) => key === "name" || key === "description")) return { text: instructions, trimmed: false };
+  const body = match ? instructions.slice(match[0].length).replace(/^\r?\n/, "") : instructions;
   const head = stringifyYaml({ name: skill.name, description: skill.description }, { lineWidth: 0 }).trimEnd();
   return { text: `---\n${head}\n---\n${body.startsWith("\n") ? "" : "\n"}${body}`, trimmed: true };
 }
