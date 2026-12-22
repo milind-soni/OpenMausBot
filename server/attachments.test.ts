@@ -323,8 +323,8 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (4096 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
-      expect(error).toMatchObject({ errorKey: "serverError.attachment.storageFullClear", errorParams: { limit: "4096 MB" } });
+      expect(error).toHaveProperty("message", "attachments storage is full (4 GB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
+      expect(error).toMatchObject({ errorKey: "serverError.attachment.storageFullClear", errorParams: { limit: "4 GB" } });
       expect((error as Error).message).toContain(placePath("storage"));
     }
     expect(existsSync(referenced.path)).toBe(true);
@@ -1025,7 +1025,7 @@ describe("clearing attachments from Settings", () => {
     __resetAttachmentAccountingForTests();
     offerAttachmentClear(false);
     try {
-      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(4096 MB limit\)$/);
+      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(4 GB limit\)$/);
     } finally {
       offerAttachmentClear(true);
     }
