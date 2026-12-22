@@ -87,7 +87,8 @@ import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
-import { runtimeRequestCardFields } from "./request-card.ts";
+import { liveDenialMessage, oneAnswerPerRequest, runtimeRequestCardFields } from "./request-card.ts";
+import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
@@ -1115,31 +1116,12 @@ function cardAnswererFor(auth: RequestAuth): CardAnswerer {
     person: actorKey(auth) };
 }
 
-/** The answer reaches the turn before `answeredBy` is written, so a lending turn reads its answerer here. */
-const cloudCardAnswersInFlight = new Map<string, string | undefined>();
-
-function cloudCardAnswerer(card: { requestId?: string; answeredBy?: { kind: string; person?: string } }): string | undefined {
-  if (card.answeredBy) return card.answeredBy.kind === "session" ? card.answeredBy.person : undefined;
-  return card.requestId ? cloudCardAnswersInFlight.get(card.requestId) : undefined;
-}
-
-async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: string, work: () => Promise<unknown>, via?: DecisionVia): Promise<void> {
-  const open = (() => {
-    const card = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card;
-    return Boolean(card && !card.answered && !card.dismissed && !card.expired);
-  })();
-  if (open) cloudCardAnswersInFlight.set(requestId, auth.kind === "session" ? actorKey(auth) : !CLOUD_HOME && auth.trust === "service" ? NOT_THE_OWNER : undefined);
-  try {
-    await withDecisionActor(decisionActorFor(auth), work, via);
-  } finally {
-    const message = open ? store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId) : undefined;
-    const card = message?.card;
-    if (message && card && !card.answeredBy && card.answered !== "unavailable" && (card.answered || card.dismissed)) {
-      store.patchMessage(threadId, message.id, { card: { ...card, answeredBy: { ...cardAnswererFor(auth), ...(via ? { via } : {}) } } });
-    }
-    if (open) cloudCardAnswersInFlight.delete(requestId);
-  }
-}
+const { cardAnswerer: cloudCardAnswerer, answeringCardAs } = createCardAnswering<RequestAuth>({
+  store: () => store,
+  answererFor: cardAnswererFor,
+  personFor: (auth) => auth.kind === "session" ? actorKey(auth) : !CLOUD_HOME && auth.trust === "service" ? NOT_THE_OWNER : undefined,
+  withActor: (auth, work, via) => withDecisionActor(decisionActorFor(auth), work, via),
+});
 
 const { viewerFor, threadOwner, visibleTo, forgetVisibility, threadShown, subjectVisible, hiddenRoutineTarget, roomFeedsBot, readableByThreadAudience, settleRoomFloor } = createVisibilityHost({ store: () => store, routines: () => routines,
   team: Boolean(CLOUD_TEAM), audiencesFor: (viewer) => { const audiences = teamHost.audiencesFor(viewer), person = audiences?.person; return audiences && person ? { ...audiences, routineHome: teamRoutines.home, ownTask: (task) => conversationShares.forViewer(personRooms.taskForPerson(task, person), person, teamHost.personName) } : audiences && { ...audiences, routineHome: teamRoutines.home }; }, threadsReferencing }); if (CLOUD_TEAM) hideOthersSyncFolders(() => store.bots, threadShown); const notificationListed = notificationListedFor(threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) && conversationShares.reaches(entry, auth.kind === "session" ? personKey(auth.session) : null) : undefined, CLOUD_TEAM ? (auth) => (auth.kind === "session" ? personKey(auth.session) : null) : undefined); const botAccess = createBotAccessHost({ visibleFor: (auth) => visibleTo(viewerFor(auth)), store: () => store, routines: () => routines, threadOwner, routineWriter: (id) => cloudRoutineAuthors?.writer(id) }), { levelOf } = botAccess; const accessRequests = createAccessRequests({ team: CLOUD_TEAM, store: () => store, people: () => teamOwners.people?.list() ?? [], profileName: (email) => teamHost.people.profile(personKey({ id: "", email })).name, inbox: () => teamMessages.inbox, visibleTo, levelOf, writeAccess: (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access), record: (row, by) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: by, email: by } }) });
@@ -4712,15 +4694,21 @@ const turnAllows = new TurnAllowStore();
 
 const commandRememberRefusal = (auth: RequestAuth, threadId: string, requestId: string, behavior: string) => rememberCommandRefusal(canManageCommandAllowlist(auth), pendingCommandRules.has(`${threadId}:${requestId}`), behavior);
 
+const answerRequest = oneAnswerPerRequest(answerRequestNow);
 /** `unavailable` is fail-closed: the action never ran. */
-async function answerRequest(
+async function answerRequestNow(
   threadId: string, instanceId: string, requestId: string, behavior: "allow" | "deny" | "answer",
   message?: string, decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean,
+  notificationMessageId?: string,
 ): Promise<RequestOutcome> {
   // Snapshot the card BEFORE delivering: delivery synchronously consumes the askMessageByRequest entry.
   const thread = store.messagesFor(threadId); const cardMessageId = askMessageByRequest.get(`${threadId}:${requestId}`);
-  const cardMessage = cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
-  const card = cardMessage?.card; const pendingTurnAllow = turnAllows.consumePending(threadId, requestId);
+  const cardMessage = notificationMessageId !== undefined
+    ? liveDenialMessage(thread, cardMessageId, requestId, notificationMessageId, behavior)
+    : cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
+  if (notificationMessageId !== undefined && !cardMessage) return "unavailable";
+  const card = cardMessage?.card;
+  const pendingTurnAllow = turnAllows.consumePending(threadId, requestId);
   const remembered = rememberCommand ? pendingCommandRules.get(`${threadId}:${requestId}`) : undefined;
   // The live turn owns this question, as it owns Stop and steer.
   const instance = runningTurnEngines.get(threadId) ?? registry.get(instanceId);
@@ -4760,6 +4748,7 @@ async function answerRequest(
   }
   if (outcome === "unavailable") {
     const messageId = askMessageByRequest.get(`${threadId}:${requestId}`);
+    if (notificationMessageId !== undefined && messageId !== notificationMessageId) return outcome;
     const thread = store.messagesFor(threadId);
     const existing = messageId
       ? thread.find((m) => m.id === messageId)
@@ -6520,6 +6509,9 @@ bus.subscribe((event: RuntimeEvent) => {
             notificationBot,
             (routineRun && routineSourceThread(routineRun)) || event.threadId,
             routineRun?.attention ? `${routineRun.routineName}: ${routineRun.attention}` : event.summary,
+            !routineRun && permission && card.requestId && !card.dismissed && !card.expired
+              ? { denial: { threadId: event.threadId, requestId: card.requestId, messageId: message.id } }
+              : undefined,
           ), routineRun ? { routine: true } : undefined);
         }
       }
@@ -7519,7 +7511,7 @@ async function beginTurn(
 
   const dispatchClaimId = randomUUID();
   if (guestConfined) guestDrivenTurns.set(threadId, dispatchClaimId);
-  const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId }; noteTurnTypingSession(threadId, dispatchClaimId, typingSession);
+  const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId, routine: opts?.automationRunId !== undefined }; noteTurnTypingSession(threadId, dispatchClaimId, typingSession);
   turnResourceOwners.set(threadId, resourceOwner);
   directTurnGenerationByThread.set(threadId, dispatchClaimId);
   let requestMessageId = opts?.cardContinuation ? opts.requestMessageId : userMessage.id;
@@ -11811,6 +11803,7 @@ ROUTES.push(createBotMessageRoutes({
   botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, pendingComputerSelection, resolveReplyTarget,
   turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup, resolveAndSendMcp,
   resolveAndSendRoutine, resolveAndSendProfile, resolveAndSendModel, resolveSkillRequest, sendSkillResolution, answerRequest,
+  liveRequestMessage: (threadId, requestId) => askMessageByRequest.get(`${threadId}:${requestId}`),
   deliverLateQuestionAnswer, stopThreadForPerson, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
   cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, answeredIn: (threadId, requestId) => automationReports.answeredIn(teamMessages.inbox.answeredIn(threadId, requestId), requestId), pressRecords: proactive.brief.pressRecords, serverPress: (bot, threadId, messageId, action, auth) => meetingsHost.serverPress(bot, threadId, messageId, action, auth) ?? proactive.brief.serverPress(bot, threadId, messageId, action, auth),
   goals: oneOnOneGoals, inboxReply: teamMessages.replyIn, typedCardAnswer: askCards.typed, ...(CLOUD_TEAM ? { teamAiOwnerName: () => teamAiOwner(teamOwners.people?.list() ?? [], teamHost.personName)?.name ?? "" } : {}),
