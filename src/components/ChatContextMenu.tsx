@@ -85,7 +85,7 @@ export function useChatContextPick({ text, caret, threadId, draftId, enabled, at
     void loadChatContext(source)
       .then((attachment) => appendDraftAttachments(draftId, [attachment]))
       .catch((error: unknown) => dispatch({ type: "error", message: t(error instanceof ChatContextEmpty
-        ? error.hasMore ? "composer.chatContext.noRecentText" : "composer.chatContext.empty"
+        ? error.hasMessages ? "composer.chatContext.noRecentText" : "composer.chatContext.empty"
         : "composer.chatContext.failed") }))
       .finally(() => {
         loading.delete(key);

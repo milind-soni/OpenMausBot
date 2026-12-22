@@ -185,8 +185,16 @@ describe("/chat in the composer", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("reports a chat with nothing to quote instead of attaching it", async () => {
-    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
+  it.each(["New thread", ""])("uses the displayed title for the remove button when the saved title is %j", async (title) => {
+    render({ ...bot, tasks: bot.tasks!.map((task) => task.threadId === "pricing" ? { ...task, title } : task) });
+    press(fill("/chat "), "Enter");
+    await settle();
+    expect(container.querySelector("[data-chat-context]")?.textContent).toContain("Untitled chat");
+    expect(container.querySelector('[aria-label="Remove chat Untitled chat"]')).not.toBeNull();
+  });
+
+  it("reports an empty chat instead of attaching it", async () => {
+    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, messages: [] }));
     const input = fill("/chat ");
     press(input, "Enter");
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "That chat has no messages to add yet." }));
@@ -209,8 +217,8 @@ describe("/chat in the composer", () => {
     expect(getDraftAttachments(localStorage, draftId)).toEqual([]);
   });
 
-  it("says the latest messages have no text when the chat has older ones", async () => {
-    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, hasMore: true, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
+  it.each([true, false])("reports an activity-only page with hasMore=%s as having no recent text", async (hasMore) => {
+    fetch.mockImplementation(async () => Response.json({ activeLeafId: null, hasMore, messages: [{ id: "a", role: "bot", kind: "activity", text: "tool", at: 1 }] }));
     const input = fill("/chat ");
     press(input, "Enter");
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "No text in that chat's latest messages." }));

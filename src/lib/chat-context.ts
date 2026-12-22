@@ -63,12 +63,11 @@ export function chatContextTrigger(text: string, caretInput: number): ChatContex
 
 export type ChatContextMessage = Pick<WireMessage, "role" | "kind" | "text" | "peerAsk"> & { from?: { name: string } };
 
-/** `hasMore`: the chat has older messages than the page that was read, so it may still have text. */
 export class ChatContextEmpty extends Error {
-  readonly hasMore: boolean;
-  constructor(hasMore = false) {
+  readonly hasMessages: boolean;
+  constructor(hasMessages: boolean) {
     super();
-    this.hasMore = hasMore;
+    this.hasMessages = hasMessages;
   }
 }
 
@@ -131,7 +130,7 @@ export function chatContextAttachment(
     lines.unshift(line);
     left -= line.length + 2;
   }
-  if (!lines.length) throw new ChatContextEmpty(hasMore);
+  if (!lines.length) throw new ChatContextEmpty(hasMore || messages.length > 0);
   const text = [header, ...(cut ? ["Earlier or longer messages are left out."] : []), "", lines.join("\n\n")].join("\n");
   return {
     kind: "paste", id: randomUuid(), text, size: byteLength(text), lines: countLines(text),

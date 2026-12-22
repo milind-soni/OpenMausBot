@@ -9,6 +9,7 @@ import {
   imageBytesLeft,
   imageSlotsLeft,
   type Attachment,
+  type ChatContextOrigin,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
 import { LazyAttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
@@ -204,13 +205,7 @@ export function ComposerAttachments({
                 solid
               />
             ) : a.kind === "paste" && a.chat ? (
-              <Chip key={a.id} label="CHAT" title={a.chat.title} onRemove={() => onRemove(a.id)}>
-                <div data-chat-context={a.chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center">
-                  <div className="truncate text-[12px] font-medium text-ink">{a.chat.title ? localizedTaskTitle(a.chat.title) : t("task.untitledChat")}</div>
-                  <div className="truncate text-[11px] text-ink-secondary">{a.chat.ownerName}</div>
-                  <div className="mt-1 text-[11px] text-ink-tertiary">{t(a.chat.messages === 1 ? "composer.chip.chatSummary.one" : "composer.chip.chatSummary.other", { count: a.chat.messages })}</div>
-                </div>
-              </Chip>
+              <ChatChip key={a.id} chat={a.chat} onRemove={() => onRemove(a.id)} />
             ) : a.kind === "paste" ? (
               <Chip
                 key={a.id}
@@ -287,6 +282,19 @@ export function ComposerAttachments({
         />
       )}
     </>
+  );
+}
+
+function ChatChip({ chat, onRemove }: { chat: ChatContextOrigin; onRemove: () => void }) {
+  const title = chat.title ? localizedTaskTitle(chat.title) : t("task.untitledChat");
+  return (
+    <Chip label="CHAT" title={title} onRemove={onRemove}>
+      <div data-chat-context={chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center">
+        <div className="truncate text-[12px] font-medium text-ink">{title}</div>
+        <div className="truncate text-[11px] text-ink-secondary">{chat.ownerName}</div>
+        <div className="mt-1 text-[11px] text-ink-tertiary">{t(chat.messages === 1 ? "composer.chip.chatSummary.one" : "composer.chip.chatSummary.other", { count: chat.messages })}</div>
+      </div>
+    </Chip>
   );
 }
 

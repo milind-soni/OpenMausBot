@@ -147,13 +147,13 @@ describe("a chat snapshot", () => {
     expect(() => chatContextAttachment(source, [{ role: "bot", kind: "activity", text: "tool" }])).toThrow(ChatContextEmpty);
   });
 
-  it("says whether the chat has older messages when the page read has no text", () => {
+  it("distinguishes an empty chat from a page with older messages", () => {
     const empty = (hasMore: boolean) => {
-      try { chatContextAttachment(source, [{ role: "bot", kind: "activity", text: "tool" }], hasMore); } catch (error) { return error as ChatContextEmpty; }
+      try { chatContextAttachment(source, [], hasMore); } catch (error) { return error as ChatContextEmpty; }
       throw new Error("expected ChatContextEmpty");
     };
-    expect(empty(true).hasMore).toBe(true);
-    expect(empty(false).hasMore).toBe(false);
+    expect(empty(true).hasMessages).toBe(true);
+    expect(empty(false).hasMessages).toBe(false);
   });
 
   it("travels with a draft as a paste attachment, and a malformed origin does not", () => {
