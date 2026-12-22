@@ -4,7 +4,7 @@ import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
-import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
+import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
 import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
@@ -920,12 +920,12 @@ export class Store {
     return groupTaskByThread(this.group(groupId), threadId);
   }
 
-  markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string): GroupRecord | null {
+  markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string, manual = false): GroupRecord | null {
     const group = this.group(groupId);
     if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => setGroupTaskRead(group, task, unread, lastReadMessageId));
+    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => setGroupTaskRead(group, task, unread, lastReadMessageId, manual));
     this.emit({ type: "group", groupId });
     return group;
   }
@@ -1464,7 +1464,7 @@ export class Store {
     this.emit({ type: "bot", botId: id });
     return bot;
   }
-
+  patchBotsConnectorAccess(changes: ReadonlyArray<{ id: string; patch: BotConnectorAccessPatch }>): BotRecord[] { return applyBotConnectorAccessPatch({ bots: this.bots, own: (id) => this.own(id), saveBots: (bots) => this.saveBots(bots), emit: (change) => this.emit(change) }, changes); }
   clearVoiceSelections(): BotRecord[] {
     const changed = this.bots.filter((bot) => bot.voice !== undefined && bot.voice !== "");
     if (!changed.length) return [];

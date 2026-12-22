@@ -186,6 +186,8 @@ describe("what the app may do", () => {
     ["GET", "/api/tts/voices"],
     ["POST", "/api/tts/prepare"],
     ["POST", "/api/tts/speak"],
+    ["GET", "/api/tts/voice-memo"],
+    ["POST", "/api/tts/voice-memo"],
     ["POST", "/api/live/session"],
     ["POST", "/api/live/call/end"],
     ["GET", "/api/live/call"],

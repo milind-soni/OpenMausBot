@@ -72,7 +72,7 @@ export function AttachmentStorageSettings() {
     }
   };
 
-  const chosen = usage.chosenBytes;
+  const chosen = usage.setByEnv ? usage.maxBytes : usage.chosenBytes;
   const limits = chosen !== undefined && !LIMITS.includes(chosen) ? [...LIMITS, chosen].sort((a, b) => a - b) : LIMITS;
 
   return (<>

@@ -9,17 +9,19 @@ import { isRoutineProblemRun } from "@/lib/routines";
 import { loadWebhookCredentials, webhookCredentialStore } from "@/lib/webhook-credentials";
 import { AppEventsSection } from "./AppEventsSection";
 import { type AutomationActions, useAllAutomationActions } from "./app-actions";
+import { panelRuns } from "./panel-runs";
 import { FixButton, StatusMark } from "./parts";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useMinuteTick } from "@/lib/minute-tick";
 
-const RECENT = 5;
 const BUTTON = "flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium disabled:opacity-50";
 
 /** One automation, simply: its sentence, its status, the last five runs plus any failure not yet seen, and what can be done to it. */
-export function AutomationPanel({ automation, sentence, onClose, onEdit, onDeleted, actions: listActions }: {
+export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, onEdit, onDeleted, actions: listActions }: {
   automation: Automation;
   sentence: string;
+  /** A run to show even when it is older than the recent ones, because it was picked from the run history. */
+  pinnedRunId?: string;
   onClose: () => void;
   onEdit: () => void;
   onDeleted: () => void;
@@ -29,7 +31,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
   useMinuteTick();
   const state = useStoreSelector((s) => ({ bots: s.bots, config: s.config, webhookAttempts: s.webhookAttempts, webhookIngress: s.webhookIngress, webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
   const [unseenRunIds] = useState(() => new Set(automation.runs.filter((run) => isRoutineProblemRun(run) && !run.seenAt).map((run) => run.id)));
-  const visibleRuns = automation.runs.filter((run, index) => index < RECENT || unseenRunIds.has(run.id) || (isRoutineProblemRun(run) && !run.seenAt));
+  const visibleRuns = panelRuns(automation.runs, unseenRunIds, pinnedRunId);
   useEffect(() => {
     for (const run of automation.runs) if (isRoutineProblemRun(run) && !run.seenAt) dispatch({ type: "markRoutineRunSeen", runId: run.id });
   }, [automation.runs, dispatch]);
