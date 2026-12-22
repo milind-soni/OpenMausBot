@@ -31,4 +31,4 @@ One option is a monthly fee for a managed workspace, support and an agreed usage
 
 If you charge per completed workflow, write a billing record once per `(installation ID, run ID)` after verifying a completed action and its receipts. Keep that record in your billing system, outside OMB’s run retention window. Reconcile it against the destination. Exclude duplicate events, retries, waiting time and rejected proposals. A two-step workflow still counts once.
 
-The SDK is Apache-2.0. Review the [project licensing terms](../LICENSING.md) and [enterprise features](../enterprise/FEATURES) when planning hosted or white-label deployments.
+The SDK is Apache-2.0. Review the [project licensing terms](../LICENSING.md) and [enterprise features](../enterprise/FEATURES) when planning hosted or white-label deployments. A server runs one tenant without a licence; more need a licence key ([details](platform-operations.md#tenants-and-the-licence)).
