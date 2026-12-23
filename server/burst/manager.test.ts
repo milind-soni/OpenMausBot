@@ -332,6 +332,14 @@ describe("a plan's limit on the list", () => {
 });
 
 describe("after a restart", () => {
+  it("persists the originating role with the proposal, outside the public card", () => {
+    const { manager, store } = fresh();
+    const proposal = manager.propose({ sessionRole: "sales", botId: "bot", threadId: "parent", task: "research", instructions: "", items: ["one", "two"], model: { instanceId: "i", model: "m" }, modelName: "m" });
+    if ("refused" in proposal) throw new Error(proposal.refused);
+    expect(store.get(proposal.burstId)?.sessionRole).toBe("sales");
+    expect(proposal).not.toHaveProperty("sessionRole");
+  });
+
   it("puts running parts back in line and runs them again on the same thread", () => {
     const one = fresh({ limits: { parallel: 2, maxTasks: 50, smallPlan: false } });
     const { manager, started, store } = one;

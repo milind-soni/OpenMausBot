@@ -146,7 +146,7 @@ export function createBurstHost(deps: BurstHostDeps): Omit<BurstManager, "propos
     action: "run" | "retry" | "edit" | "cancel",
   ): { ok: true; role?: string } | { ok: false; refusal: BurstRefusal } => {
     if (!burstStore.get(id)) return { ok: true };
-    const rawExisting = burstRoles.get(id);
+    const rawExisting = burstStore.get(id)?.sessionRole ?? burstRoles.get(id);
     const existing = isRestrictedRole(rawExisting) ? rawExisting : undefined;
     const caller = isRestrictedRole(callerRole) ? callerRole : undefined;
     if (caller && (!existing || existing !== caller)) {
@@ -180,7 +180,7 @@ export function createBurstHost(deps: BurstHostDeps): Omit<BurstManager, "propos
     startChild(burst, child, text, done) {
       const bot = store.bot(burst.botId);
       if (!bot) return Promise.reject(new Error("The bot is no longer here."));
-      const sessionRole = burstRoles.get(burst.id);
+      const sessionRole = burst.sessionRole ?? burstRoles.get(burst.id);
       return deps.startTurn(bot.id, text, { threadId: child.threadId, peerAsk: { botId: bot.id, name: bot.name }, origin: deps.origin(burst), ...(sessionRole ? { sessionRole } : {}), allowRoomTurnElsewhere: true,
         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } }).then(() => undefined);
     },
@@ -190,7 +190,7 @@ export function createBurstHost(deps: BurstHostDeps): Omit<BurstManager, "propos
     async startMerge(burst, text, done) {
       if (!store.bot(burst.botId)) throw new Error("The bot is no longer here.");
       if (deps.threadBusy(burst.botId, burst.threadId)) return false;
-      const sessionRole = burstRoles.get(burst.id);
+      const sessionRole = burst.sessionRole ?? burstRoles.get(burst.id);
       await deps.startTurn(burst.botId, text(), { threadId: burst.threadId, cardContinuation: true, ...(burst.cardMessageId ? { requestMessageId: burst.cardMessageId } : {}), origin: deps.origin(burst), ...(sessionRole ? { sessionRole } : {}), allowRoomTurnElsewhere: true,
         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } });
       return true;
@@ -263,7 +263,7 @@ export function createBurstHost(deps: BurstHostDeps): Omit<BurstManager, "propos
       return removed;
     },
     sessionRole(burstId: string): string | undefined {
-      return burstRoles.get(burstId);
+      return burstStore.get(burstId)?.sessionRole ?? burstRoles.get(burstId);
     },
     model(bot: BotRecord, threadId: string) {
       const selection = deps.defaultModel(bot, threadId);

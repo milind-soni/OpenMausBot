@@ -223,8 +223,9 @@ export function createRbacHost(deps: RbacHostDeps) {
   ): Pick<WaitManager, "create" | "list" | "cancel"> {
     return {
       create: async (input) => {
-        const result = await botWaits.create(input);
-        if (result.state === "created") waitHost.recordSessionRole(result.wait.id, activeRoleForThread(result.wait.threadId));
+        const role = activeRoleForThread(input.threadId);
+        const result = await botWaits.create({ ...input, sessionRole: () => role });
+        if (result.state === "created") waitHost.recordSessionRole(result.wait.id, role);
         return result;
       },
       list: (botId) => botWaits.list(botId).filter((wait) => wait.condition.kind !== "bot_idle" || allowsPeer(botId, wait.condition.botId, wait.threadId)),
