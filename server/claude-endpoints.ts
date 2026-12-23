@@ -9,7 +9,7 @@ import type { ClaudeEndpointInfo } from "../shared/claude-endpoint.ts";
 import { assertSeparateClaudeAccount } from "./claude-accounts.ts";
 import { DATA_DIR, persistableInstanceConfigs, type AppConfig } from "./config.ts";
 import type { InstanceConfig, InstanceConfigMap } from "./contracts.ts";
-import { officialModels } from "./agent-endpoint-models.ts";
+import { discoverAgentEndpointModels, officialModels } from "./agent-endpoint-models.ts";
 import { CLAUDE_MODEL_ID } from "./drivers/claude-model-extras.ts";
 import { endpointBaseUrl } from "./openai-compat-endpoints.ts";
 
@@ -81,8 +81,6 @@ export function cacheKeepWarmUnavailableReason(
   return "keep-warm runs only on a Claude subscription sign-in or an endpoint opted in with a verified one-hour cache";
 }
 
-export type { ClaudeEndpointInfo };
-
 /** What the settings UI may know about an endpoint: where it points and which models, never the token. */
 export function claudeEndpointInfo(entry: InstanceConfig): ClaudeEndpointInfo {
   const config = rawConfig(entry);
@@ -132,6 +130,15 @@ function endpointModels(fields: EndpointFields): string[] {
   return [...new Set([(fields.model ?? "").trim(), ...tiers].filter(Boolean))];
 }
 
+export async function refreshClaudeGateway(entry: InstanceConfig): Promise<void> {
+  const model = entry.environment?.ANTHROPIC_MODEL;
+  const configured = endpointModels({ ...claudeEndpointInfo(entry), model });
+  await discoverAgentEndpointModels(entry);
+  if (!configured.length) return;
+  const discovered = claudeEndpointInfo(entry).models;
+  rawConfig(entry).endpointModels = [...new Set(model ? [...configured, ...discovered] : [...discovered, ...configured])];
+}
+
 /** The installed binary, not another account's environment: an endpoint has no login of its own. */
 function inheritedCli(instances: InstanceConfigMap): string | undefined {
   for (const entry of Object.values(instances)) {
@@ -175,8 +182,9 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   if (!saved.baseUrl || !saved.models.length) throw Object.assign(new Error("This endpoint is missing its address or model. Remove it and add it again."), { status: 409 });
   const address = body.baseUrl === undefined ? saved.baseUrl : endpointBaseUrl(body.baseUrl);
   if (!address) throw Object.assign(new Error("Enter an http(s) base URL."), { status: 400 });
+  const addressChanged = address !== endpointBaseUrl(saved.baseUrl);
   // A saved token belongs to the address it was entered for.
-  if (body.token === undefined && address !== endpointBaseUrl(saved.baseUrl)) throw Object.assign(new Error("Enter the endpoint's token again for the new address."), { status: 400 });
+  if (body.token === undefined && addressChanged) throw Object.assign(new Error("Enter the endpoint's token again for the new address."), { status: 400 });
   const fields: EndpointFields = { baseUrl: address, model: body.model ?? entry.environment?.ANTHROPIC_MODEL };
   if (body.displayName !== undefined) fields.displayName = body.displayName;
   for (const [field, key] of TIERS) {
@@ -185,13 +193,14 @@ export function updateClaudeEndpoint(cfg: AppConfig, instanceId: string, body: E
   }
   const secret = body.token ?? entry.environment?.ANTHROPIC_AUTH_TOKEN ?? entry.environment?.ANTHROPIC_API_KEY;
   if (!secret) throw Object.assign(new Error("Enter the endpoint's token."), { status: 400 });
-  const config: Record<string, unknown> = { ...rawConfig(entry), endpointModels: fields.model && (body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined)) ? endpointModels(fields) : saved.models };
+  const resetModels = addressChanged || body.model !== undefined || TIERS.some(([field]) => body[field] !== undefined);
+  const config: Record<string, unknown> = { ...rawConfig(entry), endpointModels: fields.model && resetModels ? endpointModels(fields) : saved.models };
   if (body.cacheKeepWarm !== undefined) {
     if (body.cacheKeepWarm) config.cacheKeepWarm = true;
     else delete config.cacheKeepWarm;
   }
   // Context windows were reported by the old address's gateway.
-  if (address !== endpointBaseUrl(saved.baseUrl)) delete config.endpointContextWindows;
+  if (addressChanged) delete config.endpointContextWindows;
   instances[instanceId] = {
     ...entry,
     ...(fields.displayName ? { displayName: fields.displayName } : {}),

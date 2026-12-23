@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  audienceIncludes, audienceMember, audienceRoom, baseBotId, isLayerId, layerAudience, layerId, mayRead, memberAudience, parseAudience,
-  roomAudience, threadAudienceFrom, writesInto, type Audience,
+  audienceIncludes, audienceMember, audienceRoom, baseBotId, isLayerId, layerAudience, layerId, mayRead, memberAudience,
+  roomAudience, threadAudienceFrom, type Audience,
 } from "./audience.ts";
 
 const ADA = "p_adaadaadaadaadaadaada1", BEN = "p_benbenbenbenbenbenben1";
@@ -15,9 +15,6 @@ describe("the read rule", () => {
   ];
   it.each(cases)("a turn for %s may read %s: %s", (input, turn, allowed) => {
     expect(mayRead(input, turn)).toBe(allowed);
-  });
-  it("writes only into its own audience", () => {
-    for (const turn of ["team", roomAudience("r1"), memberAudience(ADA)] as Audience[]) expect(writesInto(turn)).toBe(turn);
   });
 });
 
@@ -65,13 +62,7 @@ describe("memory layers", () => {
     // A layer id is a valid bot-shaped id, so every memory reader and writer takes it unchanged.
     expect(`scout--member-${ADA}`).toMatch(/^[\w-]+$/);
   });
-  it("parses and takes apart what it made", () => {
-    expect(parseAudience("team")).toBe("team");
-    expect(parseAudience("room:r1")).toBe("room:r1");
-    expect(parseAudience(`member:${ADA}`)).toBe(`member:${ADA}`);
-    expect(parseAudience("room:")).toBeNull();
-    expect(parseAudience("everyone")).toBeNull();
-    expect(parseAudience(7)).toBeNull();
+  it("takes apart what it made", () => {
     expect(audienceRoom("room:r1")).toBe("r1");
     expect(audienceRoom("team")).toBeNull();
     expect(audienceMember(`member:${ADA}`)).toBe(ADA);

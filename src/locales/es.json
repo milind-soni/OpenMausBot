@@ -2378,6 +2378,9 @@
   "attach.downloading": "Descargando…",
   "attach.downloaded": "Descargado",
   "attach.showInFolder": "Mostrar en la carpeta",
+  "attach.openInApp": "Abrir en la app predeterminada",
+  "attach.openBlocked": "Este tipo de archivo no se puede abrir desde aquí. Usa Mostrar en carpeta.",
+  "attach.openFailed": "No se pudo abrir ese archivo. Puede que se haya movido o eliminado.",
   "attach.folderEmpty": "Esta carpeta no tiene archivos que se puedan abrir aquí",
   "attach.folderFilesAria": "Archivos en {name}",
   "attach.folderTruncated": "Solo se muestran los primeros archivos",
@@ -7717,5 +7720,6 @@
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
   "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
   "hindsightOffer.setUp": "Configurar",
-  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta."
+  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta.",
+  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo."
 }
