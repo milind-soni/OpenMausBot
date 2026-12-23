@@ -73,10 +73,8 @@ interface Command {
   starts: number[];
   /** Redirection targets. */
   writes: string[];
-  /** Stdout feeds the next command through `|` or `|&`. */
-  piped?: boolean;
-  /** Commands run inside `$(…)`, backticks or `<(…)` while building this command's words. */
-  substitutions?: Command[];
+  downloadedInput?: boolean;
+  downloadedWords?: Set<number>;
   from: number;
   to: number;
 }
@@ -191,6 +189,14 @@ function lex(source: string, windows: boolean): Reading {
     let token = 0;
     let next: "argument" | "write" | "read" | "heredoc" | "heredoc-tabs" = "argument";
     let depth = 0;
+    let piped = false;
+    let grouped = false;
+    const outputs: boolean[] = [];
+    const substitution = (before: number) => {
+      if (next === "argument" && commands.slice(before).some((sub) => isRemoteDownloader(sub, "posix"))) {
+        (command.downloadedWords ??= new Set()).add(command.words.length);
+      }
+    };
     // Bash ends a case pattern at `)` (`case x in x) … ;; esac`), and that `)` does not close a substitution.
     // Each open case is kept as the subshell depth it opened at, which is where its patterns close.
     const cases: number[] = [];
@@ -235,11 +241,26 @@ function lex(source: string, windows: boolean): Reading {
       alternative = false;
       next = "argument";
     };
-    const cut = (skip: number) => {
+    const cut = (skip: number, pipe = false) => {
       endWord();
       next = "argument";
       command.to = at;
-      if (command.words.length || command.writes.length) commands.push(command);
+      if (command.words.length || command.writes.length) {
+        command.downloadedInput = piped;
+        commands.push(command);
+        if (!windows && command.words[0] === "{") outputs.push(false);
+        if (!windows && command.words[0] === "}") grouped = outputs.pop() ?? false;
+        const remote = grouped || piped || isRemoteDownloader(command, windows ? "windows" : "posix");
+        if (outputs.length && remote) outputs[outputs.length - 1] = true;
+        piped = pipe && remote;
+        grouped = false;
+      } else if (pipe) {
+        piped = grouped;
+        grouped = false;
+      } else if (source[at] !== "\n" && source[at] !== "(") {
+        piped = false;
+        grouped = false;
+      }
       at += skip;
       command = { words: [], starts: [], writes: [], from: at, to: at };
       plain = [];
@@ -263,7 +284,7 @@ function lex(source: string, windows: boolean): Reading {
           const before = commands.length;
           at++;
           nested("`");
-          if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
+          substitution(before);
           add(DYNAMIC);
         } else {
           add(c);
@@ -273,11 +294,15 @@ function lex(source: string, windows: boolean): Reading {
       synced = false;
     };
     const dollar = (inDoubleQuotes: boolean): string => {
-      if (source[at + 1] !== "(") return variableAt(inDoubleQuotes);
       const before = commands.length;
+      if (source[at + 1] !== "(") {
+        const value = variableAt(inDoubleQuotes);
+        if (commands.length > before) substitution(before);
+        return value;
+      }
       at += 2;
       nested(")");
-      if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
+      substitution(before);
       return DYNAMIC;
     };
 
@@ -330,7 +355,7 @@ function lex(source: string, windows: boolean): Reading {
         const before = commands.length;
         at++;
         nested("`");
-        if (commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
+        substitution(before);
         add(DYNAMIC);
       } else if (c === " " || c === "\t" || c === "\r") {
         endWord();
@@ -356,11 +381,7 @@ function lex(source: string, windows: boolean): Reading {
         const isPipe = c === "|" && after !== "|" && !(pattern && inCase());
         const skip = (c === "|" && after === "|") || (c === "&" && after === "&") || (isPipe && after === "&") ? 2 : 1;
         bare += source.slice(at, at + skip);
-        if (isPipe) {
-          if (command.words.length || command.writes.length || word !== null) command.piped = true;
-          else if (commands.length) commands[commands.length - 1].piped = true;
-        }
-        cut(skip);
+        cut(skip, isPipe);
         if (c === "|" && pattern && inCase()) alternative = true;
       } else if (c === "(" && word !== null && !/^\s*\)/.test(source.slice(at + 1, at + 40))
         && !(command.words.length === 0 && (KEYWORDS.has(word) || word === "time"))) {
@@ -375,11 +396,16 @@ function lex(source: string, windows: boolean): Reading {
         endWord();
         depth = Math.max(0, depth + (c === "(" ? 1 : -1));
         cut(1);
+        if (c === "(") outputs.push(false);
+        else {
+          grouped = outputs.pop() ?? false;
+          if (outputs.length && grouped) outputs[outputs.length - 1] = true;
+        }
       } else if ((c === "<" || c === ">") && after === "(") {
         const before = commands.length;
         at += 2;
         nested(")");
-        if (c === "<" && commands.length > before) (command.substitutions ??= []).push(...commands.slice(before));
+        if (c === "<") substitution(before);
         add(DYNAMIC);
       } else if (c === "<" || c === ">" || c === "&") {
         // Digits right before a redirection name a descriptor (2>).
@@ -560,7 +586,7 @@ function shellReadsStdin(args: string[]): boolean {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--") return fromStdin || index === args.length - 1;
-    if (arg === "-") return true;
+    if (arg === "-") return fromStdin || index === args.length - 1;
     if (/^--[a-z-]+$/.test(arg)) {
       if (arg === "--version" || arg === "--help") return false;
       if (arg === "--rcfile" || arg === "--init-file") index++;
@@ -596,12 +622,17 @@ function curlWritesStdout(args: string[]): boolean {
       continue;
     }
     if (!arg.startsWith("--")) {
-      const letters = arg.slice(1);
-      if (letters.includes("O") || letters.includes("I")) return false;
-      const out = letters.indexOf("o");
-      if (out >= 0) {
-        const target = letters.slice(out + 1) || args[++index];
-        if (target !== "-") return false;
+      for (let k = 1; k < arg.length; k++) {
+        const flag = arg[k];
+        if (flag === "O" || flag === "I") return false;
+        if (flag === "o") {
+          if ((arg.slice(k + 1) || args[++index]) !== "-") return false;
+          break;
+        }
+        if ("AbcCdDeEFHKmPQrtTuUwXxyzY".includes(flag)) {
+          if (k + 1 === arg.length) index++;
+          break;
+        }
       }
     }
   }
@@ -673,13 +704,18 @@ function isStdinScriptExec(command: Command, mode: Mode): boolean {
 }
 
 function runsDownloadedSubstitution(program: string, args: string[], command: Command): boolean {
-  if (!command.substitutions?.some((sub) => isRemoteDownloader(sub, "posix"))) return false;
-  if (SHELLS.has(program)) {
-    const inline = inlineScript(args);
-    return inline !== null ? inline.includes(DYNAMIC) : args.some((arg) => arg.includes(DYNAMIC));
-  }
-  if (program === "eval" || program === "source" || program === ".") {
-    return args.some((arg) => arg.includes(DYNAMIC));
+  const words = command.downloadedWords;
+  if (!words) return false;
+  const offset = command.words.length - args.length;
+  if (program === "eval") return args.some((_, i) => words.has(offset + i));
+  if (program === "source" || program === ".") return words.has(offset + Number(args[0] === "--"));
+  if (!SHELLS.has(program)) return false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-" || arg === "--") return words.has(offset + i + 1);
+    if (arg === "--rcfile" || arg === "--init-file" || /^[-+][a-zA-Z]*[oO]$/.test(arg)) i++;
+    else if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(arg) && !arg.includes("c")) return false;
+    else if (!/^[-+]/.test(arg)) return words.has(offset + i);
   }
   return false;
 }
@@ -951,14 +987,10 @@ function scan(source: string, pass: Pass, mode: Mode, depth: number): FloorVerdi
   const reading = lex(source, mode !== "posix");
   if (!reading.synced) pass.synced = false;
   if (mode === "posix" && FORK_BOMBS.some((bomb) => bomb.test(reading.bare))) return FORK_BOMB;
-  let downloadedInPipe = false;
   for (const command of reading.commands) {
     const verdict = judge(command, source, pass, mode, depth);
     if (verdict) return verdict;
-    if (downloadedInPipe && isStdinScriptExec(command, mode)) return REMOTE_SCRIPT_EXEC;
-    if (command.piped) {
-      if (isRemoteDownloader(command, mode)) downloadedInPipe = true;
-    } else downloadedInPipe = false;
+    if (command.downloadedInput && isStdinScriptExec(command, mode)) return REMOTE_SCRIPT_EXEC;
   }
   return null;
 }
