@@ -742,6 +742,20 @@ describe("a long conversation read from its end to its start and back", () => {
     expect(view.current.windowedMessages).toHaveLength(120);
   });
 
+  it("does not undo Show later when the top sentinel is still nearby", () => {
+    heightOf = () => 4;
+    store.state.focusMessage = { threadId: "thread", messageId: "m300", nonce: 1, consumed: false };
+    const view = mount({ messages: rows(600) });
+    for (let drawn = view.current.windowedMessages.length; drawn < TRANSCRIPT_WINDOW_MAX; drawn += TRANSCRIPT_WINDOW_STEP) {
+      view.act(() => view.current.showEarlier());
+    }
+    scroller.scrollTop = scroller.bottom;
+    const before = view.current.laterCount;
+    view.act(() => view.current.showLater());
+    view.act(() => intersections.at(-1)!([{ isIntersecting: true }]));
+    expect(view.current.laterCount).toBe(before - TRANSCRIPT_WINDOW_STEP);
+  });
+
   it("keeps stepping up when the top sentinel reports between a step's commit and the observer's next subscription", () => {
     const view = mount({ messages: rows(600) });
     view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
