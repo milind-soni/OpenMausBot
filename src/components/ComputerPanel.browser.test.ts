@@ -25,7 +25,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
 import { ComputerPanel } from "./ComputerPanel";
 
 afterAll(() => vi.unstubAllGlobals());
-const bot = { id: "browser-fixture", name: "Browser fixture", modelSelection: { instanceId: "fixture" } } as Bot;
+const bot = { id: "browser-fixture", name: "Browser fixture", messages: [], modelSelection: { instanceId: "fixture" } } as unknown as Bot;
 const render = (config: FeatureFlagConfig & { cloudHome?: boolean }, browser?: boolean) => {
   fixture.config = config;
   return renderToStaticMarkup(createElement(ComputerPanel, { bot: { ...bot, browser } }));

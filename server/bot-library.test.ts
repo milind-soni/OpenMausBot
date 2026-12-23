@@ -56,6 +56,15 @@ describe("collectBotLibrary", () => {
     expect(library.files.map((each) => [each.messageId, each.threadId])).toEqual([["fr", "fork-src"]]);
   });
 
+  it("says which apps work the person's own computer", () => {
+    const remote = app("rm1", 20, "Calculator");
+    importThread("remote-a", [app("rm0", 10, "Chart"), { ...remote, app: { ...remote.app!, remote: true } }], "rm1");
+    expect(collectBotLibrary({ botId: "scout", threadIds: ["remote-a"], pages: [] }).apps).toEqual([
+      { threadId: "remote-a", messageId: "rm1", at: 20, title: "Calculator", remote: true },
+      { threadId: "remote-a", messageId: "rm0", at: 10, title: "Chart" },
+    ]);
+  });
+
   it("answers nothing for no conversations", () => {
     expect(collectBotLibrary({ botId: "scout", threadIds: [], pages: [record("ffffffffffffffffffff", 1, [["x", "y"]])] })).toEqual({ pages: [], apps: [], files: [] });
   });
@@ -91,7 +100,7 @@ describe("Library file replies", () => {
 
 describe("Library apps", () => {
   // The query before apps were read from messages_app: the result must stay the same, row for row.
-  const THREAD_SCAN_SQL = `SELECT thread_id AS threadId, id AS messageId, at, json_extract(json, '$.app.title') AS title FROM messages
+  const THREAD_SCAN_SQL = `SELECT thread_id AS threadId, id AS messageId, at, json_extract(json, '$.app.title') AS title, json_extract(json, '$.app.remote') AS remote FROM messages
      WHERE thread_id IN (SELECT value FROM json_each(?)) AND kind = 'app' AND coalesce(json_extract(json, '$.app.doc'), '') <> '' ORDER BY at DESC, rowid LIMIT ?`;
 
   it("reads many conversations' apps through messages_app, a few row by row, with the rows and order of the conversation scan", () => {

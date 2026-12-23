@@ -109,7 +109,7 @@ function hosts(serverPhones: AndroidDeviceStatus, desktopPhones: AndroidDeviceSt
   const fetch = vi.fn(async (_path: string) => new Response(JSON.stringify(serverPhones), { headers: { "content-type": "application/json" } }));
   vi.stubGlobal("ogb", { androidDevice: bridge });
   vi.stubGlobal("fetch", fetch);
-  return { bridge, asked: () => fetch.mock.calls.map(([path]) => path) };
+  return { bridge, asked: () => fetch.mock.calls.map(([path]) => path).filter((path) => !path.endsWith("/library")) };
 }
 
 /** An adb check that never answers, leaving discovery unfinished. */

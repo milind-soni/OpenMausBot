@@ -42,7 +42,9 @@ import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 import { busyBoatView, instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable, pageOnRemoteServer, persistedComputerSelectionMatches, isReadyBoatState, resolveBoatPanelAction, shouldPollCloudPreview } from "@/lib/local-computer"; import { LendHere } from "./LendComputerSwitch";
 import { moveBetweenTabs, PANEL_TABS, panelTabProps, scrollTabsWithWheel, TAB_PANEL_FOCUS, tabPanelProps, useAndroidTabFallback } from "./computer-panel-tabs";
 import { PanelBotSettingsButton, SimplePanelHeading, SimplePanelLinks } from "./ComputerPanelHeading";
-import { releaseComputerPanelFocus, takeComputerPanelBrowserView, useComputerPanelEntry, useComputerPanelViewRequests } from "@/lib/computer-panel-focus";
+import { useBotRemotes } from "@/lib/bot-remotes";
+import { RemotePanel } from "./RemotePanel";
+import { releaseComputerPanelFocus, takeComputerPanelView, useComputerPanelEntry, useComputerPanelViewRequests } from "@/lib/computer-panel-focus";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
 import {
   computerPanelTabs,
@@ -244,13 +246,16 @@ export function ComputerPanel({
   const errorText = panelErrorText(error);
   const advanced = useAdvancedMode();
   const [storedPanelView, setPanelView] = useState<ComputerPanelView>(() => advanced ? readComputerPanelView(bot.id)
-    : takeComputerPanelBrowserView(bot.id) ? "browser" : "computer");
+    : takeComputerPanelView(bot.id) ?? "computer");
   const requestedDataResult = state.dataResultFocus?.botId === bot.id ? state.dataResultFocus : undefined;
   const [dataRequest, setDataRequest] = useState<{ id: string; requestId: number }>();
   const androidStatus = useAndroidUsbDevices(usbPhoneTakeoverEnabled(state.config));
   const androidConnected = androidStatus.devices.length > 0;
-  const panelTabs = computerPanelTabs({ advanced, androidConnected });
-  const panelView = resolveComputerPanelView(storedPanelView, { advanced, androidConnected });
+  const remotes = useBotRemotes(profileBot);
+  // Until the bot's pages are known, a panel left on Remote stays there rather than showing the computer first.
+  const tabsContext = { advanced, androidConnected, remote: remotes ? remotes.length > 0 : storedPanelView === "remote" };
+  const panelTabs = computerPanelTabs(tabsContext);
+  const panelView = resolveComputerPanelView(storedPanelView, tabsContext);
   const panelRef = useComputerPanelEntry(profileBot.id, panelView);
   const browserAvailableHere = browserAvailable(state.config);
   const browserEnabled = builtInBrowserEnabled(state.config) && bot.browser !== false
@@ -1268,6 +1273,10 @@ export function ComputerPanel({
             )}
           </div>
         </div>
+      ) : panelView === "remote" ? (
+        <div {...tabPanelProps("remote")} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", TAB_PANEL_FOCUS)}>
+          <RemotePanel botId={profileBot.id} remotes={remotes} />
+        </div>
       ) : panelView === "data" ? (
         <div {...tabPanelProps("data")} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", TAB_PANEL_FOCUS)}>
           <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-ink-secondary" role="status">{t("data.loading")}</div>}>
@@ -1735,7 +1744,7 @@ export function ComputerPanel({
               onAutoStart={() => dispatch({ type: "updateBot", botId: bot.id, patch: { autoStartVps: !bot.autoStartVps } })} />}
           </div>
         )}
-        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "browser" || view === "files" || view === "android")} onChoose={chooseTab} />}
+        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "remote" || view === "browser" || view === "files" || view === "android")} onChoose={chooseTab} />}
       </div>
       )}
 

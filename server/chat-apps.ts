@@ -4,6 +4,7 @@ import {
   APP_LIMITS, APP_PAGE_VERSIONS, appBlockedText, htmlFallbackText, oneLine, parseShowHtmlInput, parseUpdateHtmlInput, utf8Bytes,
   type AppCan, type AppConnectorUse, type AppDocument, type AppLiveHeld, type AppPayload, type AppUse,
 } from "../shared/app.ts";
+import { boundRuns } from "../shared/app-frame/bindings.ts";
 import { BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
 import { botHtmlDocument, mcpAppDocument, publishedBotHtml, ROOM_CAN } from "../shared/app-frame/document.ts";
 import { jsxPublishedHtml } from "../shared/app-frame/jsx-page.ts";
@@ -97,6 +98,12 @@ async function folderPage(path: string, title: string, folders: BotFolders, botI
   }
 }
 
+/** The page with the workflows its markup binds (data-run) added to those it declared. */
+function withBoundRuns(page: PageText): PageText {
+  const runs = [...new Set([...(page.runs ?? []), ...boundRuns(page.html)])];
+  return runs.length ? { ...page, runs: runs.slice(0, APP_LIMITS.pageRuns) } : page;
+}
+
 function storePage(docs: AppDocs, page: PageText): AppDocPut {
   const data = { ...(page.format ? { format: page.format } : {}), ...(page.folder ? { folder: page.folder } : {}), ...(page.videos ? { videos: page.videos } : {}),
     ...(page.uses?.length ? { uses: page.uses } : {}), ...(page.connectors?.length ? { connectors: page.connectors } : {}), ...(page.runs?.length ? { runs: page.runs } : {}) };
@@ -144,7 +151,10 @@ function placePage(
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [], runs: value.runs ?? [] } };
-  const { page } = made;
+  if (new Set([...(made.page.runs ?? []), ...boundRuns(made.page.html)]).size > APP_LIMITS.pageRuns) {
+    return { ok: false, status: 400, error: `data-run: a page can run at most ${APP_LIMITS.pageRuns} workflows. Give one workflow arguments (data-args) instead of making one for each button.` };
+  }
+  const page = withBoundRuns(made.page);
   if (value.appId === undefined) {
     const stored = storePage(docs, page);
     const payload: AppPayload = {
@@ -154,6 +164,7 @@ function placePage(
       ...(value.height !== undefined ? { height: value.height } : {}),
       border: value.frameless !== true,
       ...(value.live && page.folder ? { live: true as const } : {}),
+      ...(page.runs?.length ? { remote: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
     };
@@ -177,19 +188,19 @@ function replacePage(
 ): Message | null {
   // A version that says nothing about `uses` (a live folder's reload, a replacement without it) keeps what the page declared.
   const before = made.page.uses !== undefined ? undefined : docs.read(existing.app.doc)?.data;
-  const page = before === undefined ? made.page : { ...made.page, uses: before?.uses, connectors: before?.connectors, runs: before?.runs };
+  const page = withBoundRuns(before === undefined ? made.page : { ...made.page, uses: before?.uses, connectors: before?.connectors, runs: before?.runs });
   const stored = storePage(docs, page);
   const border = options.frameless === undefined ? existing.app.border : !options.frameless;
   // Only a page from a folder can stay live; a page sent as html or jsx stops being live.
   const live = Boolean(page.folder) && (options.live ?? existing.app.live === true);
-  const liveField = live ? { live: true as const } : {};
+  const liveField = { ...(live ? { live: true as const } : {}), ...(page.runs?.length ? { remote: true as const } : {}) };
   if (stored.ok && stored.doc === existing.app.doc && made.title === existing.app.title) {
-    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld) return existing;
-    const { live: _wasLive, liveHeld: _held, ...same } = existing.app;
+    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld && Boolean(page.runs?.length) === (existing.app.remote === true)) return existing;
+    const { live: _wasLive, liveHeld: _held, remote: _wasRemote, ...same } = existing.app;
     return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
   }
   // The page reloads: what the old one told the model about itself no longer holds.
-  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, ...kept } = existing.app;
+  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, remote: _remote, ...kept } = existing.app;
   const history = [...(earlier ?? []), ...(existing.app.doc ? [existing.app.doc] : [])].slice(-(APP_PAGE_VERSIONS - 1));
   const payload: AppPayload = {
     ...kept,

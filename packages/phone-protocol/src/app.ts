@@ -168,6 +168,8 @@ export interface AppPayload {
   blocked?: AppBlockedReason;
   /** A page from a folder that reloads in place when a file in its folder changes (show_html `live`). */
   live?: true;
+  /** The page runs workflows on the viewer's own computer (show_html `uses`, "run:…"), so it is offered beside the chat. */
+  remote?: true;
   /** Set while a live page's folder cannot make a page; cleared by the next version shown. */
   liveHeld?: AppLiveHeld;
 }

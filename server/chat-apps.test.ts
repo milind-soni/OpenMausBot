@@ -116,6 +116,28 @@ describe("show_html", () => {
     expect(docs.read(message.app!.doc)).toMatchObject({ source: "html", html: PAGE });
   });
 
+  it("marks a page that runs workflows, and drops the mark when a replacement stops running them", () => {
+    const { call, row } = setup();
+    call({ tool: "show_html", html: PAGE, title: "Calculator", uses: ["run:calculator-multiply"] });
+    expect(row("m1").app).toMatchObject({ remote: true });
+    call({ tool: "update_html", app_id: "m1", html: PAGE, uses: ["run:calculator-multiply"] });
+    expect(row("m1").app).toMatchObject({ remote: true });
+    call({ tool: "update_html", app_id: "m1", html: PAGE, uses: [] });
+    expect(row("m1").app).not.toHaveProperty("remote");
+  });
+
+  it("takes the workflows bound in the markup as declared, on a new page and on a replacement", () => {
+    const { call, row, docs } = setup();
+    const runs = () => docs.read(row("m1").app!.doc)?.data?.runs;
+    call({ tool: "show_html", html: '<button data-run="draw-room">Draw</button>', title: "Room", uses: ["run:spin"] });
+    expect(runs()).toEqual(["spin", "draw-room"]);
+    expect(row("m1").app).toMatchObject({ remote: true });
+    call({ tool: "update_html", app_id: "m1", html: '<button data-run="paint">Paint</button>', uses: [] });
+    expect(runs()).toEqual(["paint"]);
+    const many = Array.from({ length: APP_LIMITS.pageRuns + 1 }, (_, i) => `<button data-run="w${i}"></button>`).join("");
+    expect(call({ tool: "show_html", html: many, title: "Many" })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/^data-run:/) });
+  });
+
   it("wraps a fragment and uses the bot's fallback text when it gives one", () => {
     const { call, row, docs } = setup();
     call({ tool: "show_html", html: "<b>hi</b>", title: "t", fallback_text: "A greeting" });

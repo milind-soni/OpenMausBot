@@ -4,7 +4,7 @@
 // A pinned chat page (a bot's show_html page) is fetched from the server and
 // framed exactly as the chat frames it.
 import { AppWindow, ExternalLink, Globe, PinOff, RotateCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
@@ -12,13 +12,8 @@ import { SITE_FRAME_SANDBOX } from "@/lib/published-apps";
 import { setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { isAppOrigin, type PinnedChatPage, type WebPanel } from "@/lib/web-panels";
 import { api } from "@/state/api";
-import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { useAppPagePatch } from "@/state/held-tails";
-import type { AppDocument } from "../../shared/app";
-import { AppDocumentError, fetchAppDocument } from "./app/app-api";
-import { AppFrame, type AppFrameHandle } from "./app/AppFrame";
-import { AppPlaceholder } from "./app/AppChrome";
+import { LivePage } from "./app/LivePage";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
@@ -100,42 +95,9 @@ export function WebPanelPage() {
   );
 }
 
-type PageLoad = { doc: AppDocument } | { failure: string };
-
-/** The page's current version when its chat is loaded in the app ("" when it isn't): a bot replacing the page, or a
- * live folder it watches changing, updates this, and the pinned view fetches the new page, as the chat does. */
-function storedPageVersion(bots: readonly Bot[] | undefined, page: PinnedChatPage): string {
-  const bot = bots?.find((candidate) => candidate.id === page.botId);
-  if (!bot || bot.threadId !== page.threadId) return "";
-  const app = bot.messages.find((message) => message.id === page.messageId)?.app;
-  return app ? `${app.doc}:${app.rev ?? 0}` : "";
-}
-
 function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: PinnedChatPage; panels: readonly WebPanel[] }) {
-  const bots = useStoreSelector((s) => s.bots);
   const dispatch = useStoreDispatch();
-  // Only a new stored version means the page changed: while its chat is not loaded (switching threads) it stays put.
-  const patched = useAppPagePatch(page.threadId, page.messageId);
-  const stored = storedPageVersion(bots, page) || patched;
-  const [version, setVersion] = useState(stored);
-  if (stored && stored !== version) setVersion(stored);
   const [reloads, setReloads] = useState(0);
-  const [load, setLoad] = useState<PageLoad | null>(null);
-  const handle = useRef<AppFrameHandle | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoad(null);
-    fetchAppDocument(page.threadId, page.messageId, controller.signal).then(
-      (doc) => { if (!controller.signal.aborted) setLoad({ doc }); },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoad({ failure: error instanceof AppDocumentError && !error.failure.offline ? error.failure.error : t("app.strip.offline") });
-      },
-    );
-    return () => controller.abort();
-  }, [page.threadId, page.messageId, reloads, version]);
-
   const unpin = () => setWebPanels(panels.filter((entry) => entry.id !== panel.id));
 
   return (
@@ -157,31 +119,7 @@ function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: Pi
           {t("chat.preview.unpin")}
         </button>
       </header>
-      {load && "doc" in load ? (
-        <div className="relative min-h-0 flex-1">
-          <AppFrame
-            doc={load.doc}
-            botId={page.botId}
-            threadId={page.threadId}
-            title={panel.name}
-            height={600}
-            handle={handle}
-            onHeight={() => {}}
-            onProblem={() => {}}
-            onTeardownRequested={() => dispatch({ type: "showChat" })}
-            fill
-          />
-        </div>
-      ) : load ? (
-        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-[14px] font-medium text-ink">{t("webPanels.page.pageGone")}</p>
-          <p className="max-w-sm text-[13px] text-ink-secondary">{load.failure}</p>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 items-center justify-center">
-          <AppPlaceholder height={120} loading />
-        </div>
-      )}
+      <LivePage page={page} title={panel.name} reloads={reloads} onClose={() => dispatch({ type: "showChat" })} />
     </main>
   );
 }

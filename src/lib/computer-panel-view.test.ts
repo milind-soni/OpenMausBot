@@ -41,6 +41,14 @@ describe("computer panel view persistence", () => {
 });
 
 describe("computer panel view availability", () => {
+  it("offers Remote first, and only when the bot has one", () => {
+    expect(computerPanelTabs({ advanced: false, androidConnected: false, remote: true })).toEqual(["remote", "computer", "browser", "data", "files"]);
+    expect(computerPanelTabs({ advanced: true, androidConnected: false, remote: true })[0]).toBe("remote");
+    expect(readComputerPanelView("scout", { getItem: () => "remote" })).toBe("remote");
+    expect(resolveComputerPanelView("remote", { advanced: false, androidConnected: false, remote: true })).toBe("remote");
+    expect(resolveComputerPanelView("remote", { advanced: false, androidConnected: false })).toBe("computer");
+  });
+
   it("drops the Android tab once its device disconnects", () => {
     expect(resolveComputerPanelView("android", { advanced: true, androidConnected: true })).toBe("android");
     expect(resolveComputerPanelView("android", { advanced: true, androidConnected: false })).toBe("computer");
