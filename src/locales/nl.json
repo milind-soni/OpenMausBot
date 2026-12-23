@@ -8524,7 +8524,6 @@
   "widget.days.none": "Geen dagen gekozen",
   "teamMemory.loadedSummary": "{loaded} van {total} geaccepteerde notities worden automatisch geladen. Andere notities blijven doorzoekbaar voor de bots. Zet essentiële regels vast om ze als eerste te laden.",
   "teamMemory.title": "Afdelingsgeheugen van {name}",
-  "teamMemory.description": "Mensen, plekken, beslissingen en termen die alle bots in deze afdeling delen. Elk voorstel van een bot wacht op beoordeling door een beheerder voordat het wordt gedeeld. Je eigen toevoegingen worden direct gedeeld. Je kunt alles bewerken of verwijderen.",
   "teamMemory.close": "Afdelingsgeheugen sluiten",
   "teamMemory.loading": "Afdelingsgeheugen laden",
   "teamMemory.waiting": "Wacht op jou",

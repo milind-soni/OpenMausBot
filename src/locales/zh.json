@@ -7793,7 +7793,6 @@
   "widget.days.none": "未选择日期",
   "teamMemory.loadedSummary": "{total} 条已采纳的笔记中有 {loaded} 条会自动加载，其余笔记机器人仍能搜索到。可将关键规则置顶，以便优先加载。",
   "teamMemory.title": "{name} 部门记忆",
-  "teamMemory.description": "这个部门的每个机器人共享的人物、地点、决策和术语。机器人提出的内容需经管理员审核后才会共享；你自己添加的内容会立即共享。你可以编辑或删除任何内容。",
   "teamMemory.close": "关闭部门记忆",
   "teamMemory.loading": "正在加载部门记忆",
   "teamMemory.waiting": "等你处理",

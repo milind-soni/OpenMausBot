@@ -9,6 +9,7 @@ import { imeComposing } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
 import { cn } from "@/lib/cn";
 import { Select } from "./Select";
+import { Segmented } from "./SettingsPrimitives";
 
 type Kind = "person" | "place" | "decision" | "term";
 
@@ -127,6 +128,9 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   const dialogRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadedIds, setLoadedIds] = useState<string[]>([]);
+  const [review, setReview] = useState<boolean>();
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewSaves = useRef(0);
   const [edit, setEdit] = useState<Edit | null>(null);
   const dirtyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,9 +149,11 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
   const load = useCallback(async (keepError = false) => {
     const requestGeneration = ++generation.current;
+    const savesBefore = reviewSaves.current;
     try {
-      const result: { entries: Entry[]; loadedIds: string[] } = await api(`/api/team-memory?${query}`);
+      const result: { entries: Entry[]; loadedIds: string[]; review?: boolean } = await api(`/api/team-memory?${query}`);
       if (generation.current !== requestGeneration) return;
+      if (reviewSaves.current === savesBefore) setReview(result.review);
       setEntries(result.entries);
       setLoadedIds(result.loadedIds);
       if (!keepError) setError(null);
@@ -212,6 +218,9 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
   const accept = (entry: Entry) =>
     run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ accept: true, expectedRevision: entry.revision }) }));
+  const chooseReview = (next: boolean) => void api(`/api/team-memory/review?${query}`, { method: "PUT", body: JSON.stringify({ review: next }) })
+    .then((saved: { review: boolean }) => { reviewSaves.current += 1; setReview(saved.review); setReviewError(null); })
+    .catch((cause: unknown) => setReviewError(cause instanceof Error ? cause.message : String(cause)));
   const remove = (entry: Entry) => run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}&revision=${entry.revision}`, { method: "DELETE" }));
   const restore = (entry: Entry, { name, detail }: { name: string; detail: string }) => {
     if (name === entry.name && detail === entry.detail) return;
@@ -289,8 +298,16 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
               </h2>
             </div>
             <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-secondary">
-              {t("teamMemory.description")}
+              {review !== undefined && t(review ? "teamMemory.descriptionAsk" : "teamMemory.descriptionShare")}
             </p>
+            {review !== undefined && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+                <span>{t("teamMemory.botNotes")}</span>
+                <Segmented label={t("teamMemory.botNotes")} value={review ? "ask" : "share"} onChange={(next) => chooseReview(next === "ask")}
+                  options={[{ value: "share", label: t("teamMemory.shareAtOnce") }, { value: "ask", label: t("teamMemory.askFirst") }]} />
+                {reviewError && <span role="alert" className="text-[12px] text-danger">{reviewError}</span>}
+              </div>
+            )}
           </div>
           <button
             onClick={close}

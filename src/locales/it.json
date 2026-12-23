@@ -7771,7 +7771,6 @@
   "widget.days.none": "Nessun giorno selezionato",
   "teamMemory.loadedSummary": "{loaded} di {total} note accettate si caricano automaticamente. Le altre note restano ricercabili dai bot. Fissa le regole essenziali per caricarle per prime.",
   "teamMemory.title": "Memoria del reparto {name}",
-  "teamMemory.description": "Persone, luoghi, decisioni e termini condivisi da ogni bot di questo reparto. Ogni proposta di un bot attende la revisione di un amministratore prima di essere condivisa. Le tue aggiunte vengono condivise subito. Modifica o rimuovi qualsiasi voce.",
   "teamMemory.close": "Chiudi la memoria del reparto",
   "teamMemory.loading": "Caricamento della memoria del reparto",
   "teamMemory.waiting": "In attesa di te",
