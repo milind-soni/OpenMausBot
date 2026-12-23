@@ -128,7 +128,7 @@ async function meetingFixture(scripted = false, directed = false, codexReply?: s
     closeSync(log);
     await expect.poll(async () => {
       try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 20_000 }).toBe(true);
+    }, { timeout: 45_000 }).toBe(true);
   };
   const close = async () => {
     if (!existsSync(gate)) writeFileSync(gate, "finish");

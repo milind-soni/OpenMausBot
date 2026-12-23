@@ -81,8 +81,9 @@ export function workNote(botId: string, threadId: string, messages: readonly Mes
       (reply.from && reply.from.botId !== botId) || (reply.requestMessageId && reply.requestMessageId !== request.id)) return;
   if (redact(reply.text) !== reply.text) return;
   const textHash = createHash("sha256").update(JSON.stringify([botId, threadId, reply.id, reply.text])).digest("hex");
-  // Bounded, so a long reply full of brackets cannot hold up the server.
-  const markdown = reply.text.replace(/\[([^[\]\n]{0,400})\]\([^\n)]{0,2000}\)/g, "$1").trim();
+  const raw = reply.text.trim();
+  const excerpt = raw.length > NOTE_CHARS * 4 ? raw.slice(0, NOTE_CHARS) + "\n[…]\n" + raw.slice(-NOTE_CHARS) : raw;
+  const markdown = excerpt.replace(/\[([^[\]\n]{0,400})\]\([^\n)]{0,2000}\)/g, "$1").trim();
   const clipped = markdown.length > NOTE_CHARS;
   const tail = clipped ? markdown.slice(1_000 - NOTE_CHARS) : markdown;
   const text = plain(clipped ? markdown.slice(0, 1_000) + "\n[…]\n" + tail : markdown);
