@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { settleDirectRoot } from "./host/direct-settlement.ts";
 import { startFresh } from "./fresh-start.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1050,4 +1051,17 @@ describe("the embedded platform's admin route", () => {
     expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }, { remoteAddress: "192.0.2.4" }), undefined)).toBe(false);
     expect(platformAdminReachable(request({ host: "localhost" }, {}), undefined)).toBe(false);
   });
+});
+
+it("settles the delegated caller exactly once without ending its parent turn", () => {
+  const settle = vi.fn();
+  const endTurn = vi.fn();
+  const waiting = new Map([["generation", { nodeId: "parent", botApi: "owner" as const, settle }]]);
+  const outcome = { ok: true, text: "ready" };
+  const node = vi.fn(() => undefined);
+  settleDirectRoot("generation", outcome, waiting, { node, endTurn }, (_, __, result) => result);
+  expect(node).toHaveBeenCalledWith("parent");
+  expect(settle).toHaveBeenCalledExactlyOnceWith(outcome);
+  expect(waiting.size).toBe(0);
+  expect(endTurn).not.toHaveBeenCalled();
 });
