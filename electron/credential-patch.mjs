@@ -43,6 +43,8 @@ export const CREDENTIAL_PATCH = {
  * the desktop saves them. Mirrors isPhoneKeyPatch in server/provider-key-check.ts, which guards a phone that reaches the
  * harness directly: this save reaches it as the desktop, so the checks must be made here. */
 const PHONE_KEY_CREDENTIALS = Object.freeze({
+  // Hindsight keys from phones must use the desktop credential store, never a direct config write.
+  hindsight: "hindsightApiKey",
   openai: "openaiApiKey",
   anthropic: "anthropicApiKey",
   openrouter: "openrouterApiKey",
