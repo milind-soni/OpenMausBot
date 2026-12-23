@@ -3287,7 +3287,6 @@
   "teamMemory.adding": "Ajout…",
   "teamMemory.also": "aussi",
   "teamMemory.close": "Fermer la mémoire du département",
-  "teamMemory.description": "Les personnes, lieux, décisions et termes que partagent tous les bots de ce département. Chaque proposition d'un bot attend la validation d'un admin avant d'être partagée. Vos propres ajouts sont partagés immédiatement. Vous pouvez tout modifier ou supprimer.",
   "teamMemory.detailLabel": "Détail",
   "teamMemory.detailPlaceholder": "Ce que chaque bot doit en savoir",
   "teamMemory.empty": "Rien de partagé pour l'instant. Examinez ce que proposent les bots à mesure qu'ils apprennent qui est qui et où se trouvent les choses, ou ajoutez-en vous-même ci-dessous.",
@@ -5123,5 +5122,6 @@
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
   "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré",
-  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté."
+  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté.",
+  "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel."
 }

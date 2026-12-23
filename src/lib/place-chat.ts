@@ -234,9 +234,6 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
   return stop;
 }
 
-/** The open bot's own id in its place, for "Open on My Cloud's page". */
-export const placeOwnId = (key: string): string => ownId(key);
-
 /** Opens the page of the place a bot open in place lives in, at that bot. */
 export function openPlacedBotThere(key: string): void {
   openOtherPlaceBot(ownId(key), placeKeyOf(key) ?? undefined);

@@ -170,5 +170,3 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
 
   return { status, load, choose, disconnect, check };
 }
-
-export type GoogleConnection = ReturnType<typeof createGoogleConnection>;

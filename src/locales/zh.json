@@ -7804,7 +7804,6 @@
   "widget.days.none": "未选择日期",
   "teamMemory.loadedSummary": "{total} 条已采纳的笔记中有 {loaded} 条会自动加载，其余笔记机器人仍能搜索到。可将关键规则置顶，以便优先加载。",
   "teamMemory.title": "{name} 部门记忆",
-  "teamMemory.description": "这个部门的每个机器人共享的人物、地点、决策和术语。机器人提出的内容需经管理员审核后才会共享；你自己添加的内容会立即共享。你可以编辑或删除任何内容。",
   "teamMemory.close": "关闭部门记忆",
   "teamMemory.loading": "正在加载部门记忆",
   "teamMemory.waiting": "等你处理",
@@ -13219,5 +13218,6 @@
   "native.menu.pointAt": "指向某处",
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
-  "hindsightOffer.setUp": "设置"
+  "hindsightOffer.setUp": "设置",
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
 }

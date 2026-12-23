@@ -14,6 +14,7 @@ import { isRoutineHoldCause } from "./routine-holds.ts";
 import { routinePushLine } from "./routine-push-line.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
+import { clearScriptArgs, loadScriptArgs, spentScriptArgsLine } from "./routine-run-args.ts";
 import { savedResume, SCRIPT_USES_MAX } from "./routine-script.ts";
 import { loadSkips } from "./routine-skips.ts";
 import { loadWakeRetries } from "./routine-wake-retry.ts";
@@ -182,7 +183,7 @@ function loadScriptRun(value: unknown): RoutineScriptRun | undefined {
   return { ...(run.resume ? { resume: run.resume } : {}), ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
 }
 
-export function loadRun(run: RoutineRun): RoutineRun {
+export function loadRun(run: RoutineRun, spent: RoutineRun[] = []): RoutineRun {
   const target = loadTarget(run.target);
   const loaded: RoutineRun = {
     ...run,
@@ -208,6 +209,9 @@ export function loadRun(run: RoutineRun): RoutineRun {
     wakeRetryUntil: instant(run.wakeRetryUntil),
   };
   if (loaded.event && loaded.eventStarted && loaded.status === "queued" && !loaded.checkKey) Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: "Event script was interrupted; its side effects may have happened. Inspect before sending a new event id." });
+  const args = loadScriptArgs(run);
+  if (args.scriptArgsProvided && loaded.status === "queued") { Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: spentScriptArgsLine(args.scriptArgsStarted === true) }); spent.push(loaded); }
+  clearScriptArgs(loaded);
   return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
 }
 
