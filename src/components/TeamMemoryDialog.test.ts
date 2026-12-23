@@ -261,7 +261,7 @@ describe("editing under pressure", () => {
       await new Promise((resolve) => setTimeout(resolve));
     };
   };
-  const enter = () => flushSync(() => field("Detail")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  const enter = () => flushSync(() => field("Detail")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })));
 
   it("ignores a second Enter while the save is running", async () => {
     const release = held();
