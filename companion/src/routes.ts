@@ -380,6 +380,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/tts\/voices$/ },
   { method: "POST", path: /^\/api\/tts\/prepare$/ },
   { method: "POST", path: /^\/api\/tts\/speak$/ },
+  { method: "GET", path: /^\/api\/tts\/voice-memo$/ },
+  { method: "POST", path: /^\/api\/tts\/voice-memo$/ },
 
   // The phone holds its own WebRTC audio; the Mac creates the session, so the
   // key never leaves it.

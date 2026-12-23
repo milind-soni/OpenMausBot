@@ -152,7 +152,10 @@ export function createGithubSignInStore(deps: { api?: Api; timers?: Timers; now?
       // Each time a card comes into view after none was, the answer is asked for again: a sign-in can change elsewhere.
       const first = listeners.size === 0;
       listeners.add(listener);
-      if (first) void read();
+      if (first) {
+        if (view.status?.state !== "signing-in" && view.status?.state !== "installing") set({ phase: "loading", status: null });
+        void read();
+      }
       schedule();
       return () => {
         listeners.delete(listener);
