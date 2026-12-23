@@ -801,8 +801,8 @@ export type GroupDefaultResponder =
 /** One independent conversation inside a user-created channel. */
 export interface GroupTask extends TaskCreation {
   threadId: string;
-  /** Replies in this conversation that have not been read. */
-  unread?: boolean;
+  /** Replies or a manual mark that have not been read. */
+  unread?: boolean; manualUnread?: boolean;
   lastReadMessageId?: string;
   title: string;
   createdAt: number;
