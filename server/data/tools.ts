@@ -437,22 +437,26 @@ function databaseHosts(source: string, url: URL): string[] {
  * as a table. Every host the source can make the reader connect to is judged on the literal, before anything is
  * fetched, as the other URL validators here do (cloud-computer-files.ts); a name that resolves private is not covered
  * by a literal check, the same as those. */
-function refuseForbiddenFetch(source: string): void {
+function refuseForbiddenFetch(source: string, database: boolean): void {
+  const invalid = () => fail("source_unsupported", "Choose a data source with an explicit, public network host.");
+  const keyword = database && !/^[a-z]+:\/\//i.test(source);
   let url: URL;
   try {
-    url = new URL(source);
+    url = new URL(keyword ? "postgresql:///" : source);
   } catch {
-    url = new URL("postgresql:///");
+    throw invalid();
   }
-  const database = /^(?:postgres(?:ql)?|mysql):\/\//i.test(source) || /(?:^|\s)(?:host|hostaddr)\s*=/i.test(source);
-  const hosts = database ? databaseHosts(source, url) : url.hostname ? [url.hostname] : [];
-  // A database source whose destination cannot be read out of it is not one this can vouch for.
-  if (database && hosts.length === 0 && !url.hostname) return;
-  const refused = hosts.find((host) => forbiddenFetchHost(host));
-  if (refused !== undefined) {
-    throw fail("source_unsupported", `${stripCredentials(source)} names this computer, a private network or a cloud's own service, which Data does not fetch.`, {
-      hint: "Download the file to this conversation's folder and load it from there, or run a command as the bot to reach it.",
-    });
+  const hosts = database ? databaseHosts(source, url) : [url.hostname];
+  if (!hosts.length) throw invalid();
+  for (const literal of hosts) {
+    let host: string;
+    try {
+      host = decodeURIComponent(literal);
+    } catch {
+      throw invalid();
+    }
+    if (!host || /[\s\\/@%,]/.test(host) || (host.includes(":") && !isIP(host.replace(/^\[|\]$/g, "")))) throw invalid();
+    if (forbiddenFetchHost(host)) throw invalid();
   }
 }
 
@@ -463,7 +467,7 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   // A source the reader fetches or connects to over the network, whatever branch below serves it: a database
   // connection string opens a socket to its host as surely as a URL is downloaded from one, and its keyword form
   // (`host=… dbname=…`) names no scheme at all.
-  if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url" || kind === "postgres" || kind === "mysql") refuseForbiddenFetch(source);
+  if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url" || kind === "postgres" || kind === "mysql") refuseForbiddenFetch(source, kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source));
   const gsheet = /^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(source);
   if (kind === "gsheet" || (kind === "auto" && gsheet)) {
     if (!gsheet) throw fail("source_unsupported", "A Google Sheets URL looks like https://docs.google.com/spreadsheets/d/<id>/….");

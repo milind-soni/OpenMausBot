@@ -307,6 +307,12 @@ describe("sources", () => {
 
   // A keyword connection string names no scheme, so the URL form's check never ran on it and the string reached ATTACH
   // unchanged. The destination it names is judged the same way.
+  it("requires an explicit destination and keeps invalid connection details private", () => {
+    for (const source of ["dbname=shop password=sentinel", "postgresql://user:sentinel@db.example.com:invalid/shop"]) {
+      expect(() => planLoad({ source, kind: "postgres" })).toThrow("explicit, public network host");
+    }
+  });
+
   it("refuses a keyword connection string that names this machine or a private network", () => {
     for (const [source, kind] of [
       ["host=127.0.0.1 dbname=shop", "postgres"],
