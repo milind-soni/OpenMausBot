@@ -7435,6 +7435,13 @@
   "settings.profile.awayEmails": "Писать мне, когда меня нет",
   "settings.savedSteps.title": "Повторять задачи на компьютере без ИИ",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Скрытые слова",
+  "settings.vault.masked.name.customWord": "Своё слово",
+  "settings.vault.masked.name.githubToken": "Токен входа GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Токен сервисного аккаунта 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Секрет клиента API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Мастер-пароль Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Токен доступа Bitwarden Secrets Manager",
   "settings.simple.advanced": "Расширенные",
   "settings.simple.billing.plan": "План",
   "settings.simple.group.typing": "Язык и ввод",
@@ -8430,5 +8437,6 @@
   "hindsightOffer.title": "Дайте ботам долговременную память",
   "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из каждого чата, чтобы боты продолжали с того места, где вы остановились.",
   "hindsightOffer.setUp": "Настроить",
+  "routines.event.botsOwnRuns": "Каждый из этих ботов ({count}) выполняет её отдельно.",
   "voice.microphone.lost": "Выбранный микрофон отключился, поэтому звонок вас не слышит. Подключите его снова или выберите другой микрофон в настройках и начните звонок заново."
 }
