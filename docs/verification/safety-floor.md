@@ -3,9 +3,11 @@
 The safety floor is a short never-list of shell commands the server will not
 approve by itself: a recursive delete of the filesystem root, the home
 directory or a top-level system directory; formatting or overwriting a disk;
-a fork bomb. It is off by default (`safetyFloor.enabled` in `config.json`, or
-`OMB_SAFETY_FLOOR=1`). No check here runs any of those commands: the
-classifier only reads text, and every permission request is a fake one.
+a fork bomb; or executing a downloaded script directly (`curl … | sh`,
+`wget -qO- … | bash`, `sh <(curl …)`, `irm … | iex`). It is off by default
+(`safetyFloor.enabled` in `config.json`, or `OMB_SAFETY_FLOOR=1`). No check
+here runs any of those commands: the classifier only reads text, and every
+permission request is a fake one.
 
 It is not applied on a Windows server yet. There the setting is accepted and
 does nothing, and the server says so once at startup. The classifier, gate,

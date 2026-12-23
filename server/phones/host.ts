@@ -170,7 +170,7 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
             return Boolean(bot && current && current.owner === owner && phoneAccess(bot, current.registration.capabilities, name).ok);
           };
           const outcome = await jobs.request(phone.key, name, args, {
-            active, timeoutMs: isOutboundTool(name) ? PHONE_SEND_TIMEOUT_MS : PHONE_JOB_TIMEOUT_MS,
+            active, timeoutMs: isOutboundTool(name) || name === "PHONE_RUN_SHORTCUT" ? PHONE_SEND_TIMEOUT_MS : PHONE_JOB_TIMEOUT_MS,
             offlineText: `${phone.name} is offline. Open the MausBot app on it.`, online: () => registry.online(phone.key),
           });
           if (outcome.ok) registry.used(phone.key);
