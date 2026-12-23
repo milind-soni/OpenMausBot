@@ -282,7 +282,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     if (isRemoteMcpServer(stored) && deps.oauth.authState(name, stored.url) === "needs-sign-in") return "signed-out";
     const bot = store.botByThread(threadId);
     if (!bot || !Object.hasOwn(deps.mountedServers(bot), name) || !canUseMcpServer(bot.toolScope, name)) return "server-removed";
-    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, threadId, name, sessionRole)) return "server-removed";
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, undefined, name, sessionRole)) return "server-removed";
     return null;
   }
 
@@ -401,7 +401,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     };
     if (!ref) return done({ status: 404, body: { error: "That app has no server to call." } });
     const sessionRole = request.auth.kind === "session" ? request.auth.session.role : undefined;
-    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, threadId, ref.server, sessionRole)) {
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, request.auth.kind === "session" ? undefined : threadId, ref.server, sessionRole)) {
       return done(rpcError(403, -32000, "This MCP server is not available in this role."));
     }
     const reason = blockedReason(ref.server, threadId, sessionRole);

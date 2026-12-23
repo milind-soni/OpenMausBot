@@ -607,7 +607,7 @@ export function createBotLink(deps: BotLinkDeps) {
     };
     const sharedNameFor = (raw: string): string | null => {
       if (!hasPeerFilter) return sharedName(raw);
-      const matches = candidates(raw).filter((remote) => !remote.bot.paused && isAllowed(linkedId(remote.peer, remote.bot.id)));
+      const matches = candidates(raw, isAllowed).filter((remote) => !remote.bot.paused && isAllowed(linkedId(remote.peer, remote.bot.id)));
       if (matches.length < 2) return null;
       const listed = matches.slice(0, 12).map((remote) => `${remote.bot.name} on ${placeName(remote.peer)} (id ${linkedId(remote.peer, remote.bot.id)})`).join("; ");
       return `${matches.length} bots of the person's other places are named "${raw.trim().slice(0, 120)}", so nothing was sent: ${listed}${matches.length > 12 ? `; and ${matches.length - 12} more` : ""}. Send it again with the id of the one you mean.`;
@@ -615,7 +615,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const resolveFor = (raw: string): Remote | undefined => {
       if (!hasPeerFilter) return resolve(raw);
       if (matchesAllowedLocal(raw)) return undefined;
-      const all = candidates(raw);
+      const all = candidates(raw, isAllowed);
       if (all.length === 0) return undefined;
       const permitted = all.filter((remote) => isAllowed(linkedId(remote.peer, remote.bot.id)));
       if (permitted.length > 0) {

@@ -92,7 +92,7 @@ export function createLinkPeers(deps: { dataDir: string; environmentId?: string;
     return awake.length === 1 ? awake[0] : undefined;
   }
   /** Every bot of another place `raw` could name, by the rules of `resolve`: one is that bot, more say nothing. */
-  function candidates(raw: string): Remote[] {
+  function candidates(raw: string, localNameAllowed?: (id: string) => boolean): Remote[] {
     const state = deps.state();
     if (!state) return [];
     const wanted = raw.trim(), lower = wanted.toLowerCase();
@@ -104,7 +104,7 @@ export function createLinkPeers(deps: { dataDir: string; environmentId?: string;
     if (isLinkedId(wanted)) { const remote = remoteOf(wanted); return remote ? [remote] : []; }
     if (isIdStart(wanted) && local.some((bot) => bot.id.toLowerCase().startsWith(lower))) return [];
     const named = foldName(wanted);
-    if (!named || local.some((bot) => !bot.hidden && foldName(bot.name) === named)) return [];
+    if (!named || local.some((bot) => !bot.hidden && foldName(bot.name) === named && (!localNameAllowed || localNameAllowed(bot.id)))) return [];
     return Object.entries(state.peers).flatMap(([peer, known]) => known.bots.filter((bot) => foldName(bot.name) === named).map((bot) => ({ peer, bot })));
   }
   /** A name more than one bot of the other places has (and no bot here): which one is meant, by its address. */

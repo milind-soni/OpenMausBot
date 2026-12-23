@@ -137,7 +137,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const named = foldName(wanted), lower = wanted.toLowerCase();
     // An id start names a bot here only as it would anywhere else: 8 characters or more, so "Ad" is no prefix of "ada-…".
     const ownId = (id: string) => id.toLowerCase() === lower || (isIdStart(wanted) && id.toLowerCase().startsWith(lower));
-    if (!named || deps.localBots().some((bot) => ownId(bot.id) || foldName(bot.name) === named)) return undefined;
+    if (!named || deps.localBots().some((bot) => ownId(bot.id) || (foldName(bot.name) === named && (!asker || allowsTarget(asker.botId, bot.id, asker.threadId, asker.peerAllowed))))) return undefined;
     const matches = deps.teammates.list()
       .filter((teammate) => foldName(teammate.name) === named && (!asker || allowsTarget(asker.botId, remoteBotId(teammate.id), asker.threadId, asker.peerAllowed)));
     return matches.length === 1 ? deps.teammates.get(matches[0]!.id) : undefined;
@@ -154,7 +154,11 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
   async function coordinate(call: CoordinateBotsCall, context: RemoteHandoffContext, local: (call: CoordinateBotsCall) => Promise<CoordinateResult>): Promise<CoordinateResult> {
     if (context.external) return local(call);
     const away = new Map<string, RemoteTeammate>();
-    for (const raw of call.botIds) { const teammate = resolve(raw); if (teammate) away.set(raw, teammate); }
+    const asker = { botId: context.sender.id, threadId: context.address.threadId, peerAllowed: context.peerAllowed };
+    for (const raw of call.botIds) {
+      const teammate = resolve(raw, isRemoteBotId(raw.trim()) ? undefined : asker);
+      if (teammate) away.set(raw, teammate);
+    }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
