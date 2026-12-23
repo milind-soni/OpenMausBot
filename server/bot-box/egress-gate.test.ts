@@ -314,7 +314,7 @@ linuxBox("the box's egress gate", () => {
     const decide = boxAllowDecide(["10.0.0.5:3000"], new Set());
     expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();
     expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }, { address: "10.0.0.6", family: 4 }])).toBe("local-network");
-    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "192.168.1.9", family: 4 }])).toBe("local-network");
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.6", family: 4 }])).toBe("local-network");
     expect(await boxAllowDecide(["10.0.0.0/8"], new Set([3000]))({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBe("omb");
   });
 });
