@@ -14,7 +14,8 @@ import { isOutboundTool } from "../../shared/outbound.ts";
 import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { CONTROL_TOOLS } from "../provider-tool-allow.ts";
-import type { AcpSessionModes } from "./acp/session-modes.ts";
+import { reportedConfigValue } from "./acp/applied-config.ts";
+import { readSessionModes, type AcpSessionModes } from "./acp/session-modes.ts";
 import { FIND_TOOL, USE_TOOL, bridgedCallTarget } from "./agents-bridge.ts";
 import { acpCarriesCommand, acpFileEditWithin } from "./permission-command.ts";
 
@@ -37,6 +38,7 @@ type SafeBuiltinMcpServer = (typeof SAFE_BUILTIN_MCP_SERVERS)[number];
 
 const SAFE_EMAIL_TOOLS: ReadonlySet<string> = new Set(EMAIL_READ_TOOL_NAMES);
 const SAFE_ICLOUD_CALENDAR_TOOLS: ReadonlySet<string> = new Set(ICLOUD_CALENDAR_READ_TOOL_NAMES);
+const COMMAND_EXECUTION_TOOLS: ReadonlySet<string> = new Set(["agents:vm_exec"]);
 const DANGEROUS_TOOL_KIND = /^(?:execute|edit|delete|move)$/i;
 
 // agy ACP reports MCP permission requests as either call_mcp_tool ("MCP Tool <tool>?") or direct
@@ -127,6 +129,20 @@ export function antigravitySessionAdvertisesAuto(
   return antigravityModeControl(configOptions, sessionModes)?.autoAvailable === true;
 }
 
+/** Whether the live session's active mode control currently reports Antigravity's native `auto` mode. */
+export function antigravityReportedModeIsAuto(sessionConfig: unknown): boolean {
+  const record = plainRecord(sessionConfig);
+  if (!record) return false;
+  const configOptions = Array.isArray(record.configOptions) ? record.configOptions : [];
+  const sessionModes = readSessionModes(record) ?? undefined;
+  const modeControl = antigravityModeControl(configOptions, sessionModes);
+  if (!modeControl) return false;
+  if (modeControl.kind === "configOption") {
+    return reportedConfigValue(configOptions, modeControl.configId) === "auto";
+  }
+  return sessionModes?.currentModeId === "auto";
+}
+
 /** Resolves the wire mode for `session/set_config_option` or `session/set_mode`; unadvertised `auto` fails closed to `default`. */
 export function antigravitySessionMode(
   level: string,
@@ -164,6 +180,7 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
   const proxiedTool = PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     if (typeof rawInput?.ServerName !== "string" || rawInput.ToolName !== proxiedTool) return false;
+    if (rawInput.Arguments !== undefined && plainRecord(rawInput.Arguments) === undefined) return false;
     server = rawInput.ServerName;
     tool = proxiedTool;
     toolArgs = plainRecord(rawInput.Arguments);
@@ -175,23 +192,28 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
     tool = direct.tool;
     toolArgs = rawInput;
   }
+  if (acpCarriesCommand(toolArgs)) return false;
   if (!mounted.has(server as SafeBuiltinMcpServer)) return false;
-  if (CONTROL_TOOLS.has(`${server}:${tool}`)) return false;
+  if (CONTROL_TOOLS.has(`${server}:${tool}`) || COMMAND_EXECUTION_TOOLS.has(`${server}:${tool}`)) return false;
   if (turn.toolScope !== undefined && !allowsTool(turn.toolScope, { kind: "mcp", server, name: tool }, toolArgs ?? {})) {
     return false;
   }
   if (server === "agents" && tool === USE_TOOL) {
     const rawTarget = bridgedCallTarget(tool, toolArgs);
     const target = rawTarget?.trim();
+    if (toolArgs?.arguments !== undefined && plainRecord(toolArgs.arguments) === undefined) return false;
+    const innerArgs = plainRecord(toolArgs?.arguments);
     if (
       !target ||
       target !== rawTarget ||
       target === USE_TOOL ||
       target === FIND_TOOL ||
       CONTROL_TOOLS.has(`agents:${target}`) ||
+      COMMAND_EXECUTION_TOOLS.has(`agents:${target}`) ||
+      acpCarriesCommand(innerArgs) ||
       isOutboundTool(`mcp__agents__${target}`) ||
       (turn.toolScope !== undefined &&
-        !allowsTool(turn.toolScope, { kind: "mcp", server: "agents", name: target }, plainRecord(toolArgs?.arguments) ?? {}))
+        !allowsTool(turn.toolScope, { kind: "mcp", server: "agents", name: target }, innerArgs ?? {}))
     ) {
       return false;
     }

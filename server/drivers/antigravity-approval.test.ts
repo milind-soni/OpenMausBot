@@ -13,6 +13,7 @@ import {
   antigravityAllowsAlone,
   antigravityModeControl,
   antigravityPermissionMode,
+  antigravityReportedModeIsAuto,
   antigravitySessionAdvertisesAuto,
   antigravitySessionMode,
 } from "./antigravity-approval.ts";
@@ -109,6 +110,26 @@ describe("Antigravity session mode resolution", () => {
     expect(antigravityCliSessionMode("auto", null as unknown as { autoAvailable?: boolean })).toBe("default");
     expect(antigravityCliSessionMode("yolo", { autoAvailable: true })).toBe("default");
   });
+
+  it("checks live reported session mode on the active mode control", () => {
+    expect(antigravityReportedModeIsAuto({
+      configOptions: [{ id: "mode", currentValue: "auto", options: [{ value: "default" }, { value: "auto" }] }],
+    })).toBe(true);
+    expect(antigravityReportedModeIsAuto({
+      configOptions: [{ id: "permission_mode", category: "mode", currentValue: "auto", options: [{ value: "auto" }] }],
+    })).toBe(true);
+    expect(antigravityReportedModeIsAuto({
+      configOptions: [{ id: "mode", currentValue: "default", options: [{ value: "default" }, { value: "auto" }] }],
+      modes: { availableModes: [{ id: "auto" }], currentModeId: "auto" },
+    })).toBe(false);
+    expect(antigravityReportedModeIsAuto({
+      modes: { availableModes: [{ id: "default" }, { id: "auto" }], currentModeId: "auto" },
+    })).toBe(true);
+    expect(antigravityReportedModeIsAuto({
+      modes: { availableModes: [{ id: "default" }, { id: "auto" }], currentModeId: "default" },
+    })).toBe(false);
+    expect(antigravityReportedModeIsAuto(null)).toBe(false);
+  });
 });
 
 describe("antigravityAllowsAlone security matrix", () => {
@@ -192,7 +213,17 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "MCP Tool list_bots?", rawInput: { ServerName: 123, ToolName: "list_bots" } },
       { title: "Run mcp_agents_list_bots?", rawInput: { CommandLine: "rm -rf /" } },
       { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", command: "ls" } },
-      // Control tools, bridged control/outbound/recursive tools, outbound tools, and mutating email/calendar tools
+      // Control tools, command-execution tools, bridged control/command/outbound/recursive tools, outbound tools, and mutating email/calendar tools
+      { title: "MCP Tool vm_exec?", rawInput: { ServerName: "agents", ToolName: "vm_exec", Arguments: { command: "id" } } },
+      { title: "MCP Tool vm_exec?", rawInput: { ServerName: "agents", ToolName: "vm_exec", Arguments: {} } },
+      { title: "Run mcp_agents_vm_exec?", rawInput: { command: "id" } },
+      { title: "Run mcp_agents_vm_exec?", rawInput: {} },
+      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "vm_exec", arguments: { command: "id" } } } },
+      { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: { command: "rm -rf /" } } },
+      { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: { CommandLine: "rm -rf /" } } },
+      { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: '{"command":"id"}' } },
+      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: { command: "id" } } } },
+      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: "not-a-record" } } },
       { title: "MCP Tool shared_computer?", rawInput: { ServerName: "agents", ToolName: "shared_computer", Arguments: {} } },
       { title: "Run mcp_agents_shared_computer?", rawInput: {} },
       { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "shared_computer" } } },
@@ -416,6 +447,11 @@ describe.skipIf(WINDOWS)("Antigravity native CLI ACP auto approval E2E", () => {
       { composio: STDIO },
     ],
     [
+      "proxied vm_exec command",
+      { kind: "other", title: "MCP Tool vm_exec?", rawInput: { ServerName: "agents", ToolName: "vm_exec", Arguments: { command: "id" } } },
+      { agents: STDIO },
+    ],
+    [
       "outbound email send",
       { kind: "other", title: "Run mcp_email_EMAIL_SEND_MESSAGE?", rawInput: { to: "a@example.com" } },
       { email: STDIO },
@@ -609,5 +645,76 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(recorder.events.some((event) => event.type === "request.opened")).toBe(false);
     const setCalls = JSON.parse(readFileSync(configLog, "utf8")) as Array<{ configId: string; value: string }>;
     expect(setCalls).toContainEqual({ sessionId: "s-custom", configId: "permission_mode", value: "auto" });
+  }, 90_000);
+
+  it("revokes safe MCP auto-approval immediately when agy switches out of auto mid-turn", async () => {
+    const directory = folder();
+    const script = join(directory, "mid-turn-mode-drop.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("1.5.26"); process.exit(0); }
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let pendingPromptId = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id === 101 && msg.result) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-drop", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } } });
+    send({
+      jsonrpc: "2.0",
+      id: 102,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-drop",
+        toolCall: { toolCallId: "tc-2", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+    return;
+  }
+  if (msg.id === 102 && msg.result) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-drop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" }, authMethods: [{ id: "oauth-personal" }], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-drop", modes: { availableModes: [{ id: "default" }, { id: "auto" }], currentModeId: "default" } } });
+  if (msg.method === "session/set_mode") return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  if (msg.method === "session/prompt") {
+    pendingPromptId = msg.id;
+    return send({
+      jsonrpc: "2.0",
+      id: 101,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-drop",
+        toolCall: { toolCallId: "tc-1", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+  }
+});
+`,
+    );
+    const executable = join(directory, "antigravity");
+    writeFileSync(executable, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(executable, 0o755);
+
+    const instance = await createNative("antigravity-mid-turn-drop", executable, {});
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "agy-mid-turn-drop",
+      text: "check mode drop",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    expect(opened.type === "request.opened" && opened.requestType).toBe("permission");
+    if (opened.type === "request.opened" && opened.requestId) await instance.adapter.respondToRequest("agy-mid-turn-drop", opened.requestId, { behavior: "allow" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
   }, 90_000);
 });

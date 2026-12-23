@@ -58,6 +58,7 @@ import {
   antigravityAllowsAlone,
   antigravityModeControl,
   antigravityPermissionMode,
+  antigravityReportedModeIsAuto,
   antigravitySessionMode,
 } from "./antigravity-approval.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
@@ -310,9 +311,11 @@ const support: AcpSupport = {
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
   // In `default` the native CLI asks before every edit; Auto-accept edits answers in-workspace edits,
   // and native Auto answers safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
-  allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
+  allowsAlone: (instanceId, turn, toolCall, sessionConfig) => launched.get(instanceId)?.nativeCli === true
     && antigravityAllowsAlone(turn, toolCall, {
-      nativeAutoActive: turn.threadId !== undefined && nativeAutoActive.has(nativeAutoKey(instanceId, turn.threadId)),
+      nativeAutoActive: turn.threadId !== undefined
+        && nativeAutoActive.has(nativeAutoKey(instanceId, turn.threadId))
+        && antigravityReportedModeIsAuto(sessionConfig),
     }),
   promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
