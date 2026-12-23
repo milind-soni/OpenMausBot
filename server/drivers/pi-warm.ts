@@ -113,4 +113,3 @@ export function piWarmProcesses(instanceId: string) {
     },
   };
 }
-export type PiWarmProcesses = ReturnType<typeof piWarmProcesses>;

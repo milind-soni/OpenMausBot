@@ -2,7 +2,7 @@
 // counts live on the burst row, children are taken from an index, and a full read happens once, when the burst settles.
 import { randomUUID } from "node:crypto";
 
-import type { BurstCardData, BurstChildRow, BurstView } from "../../shared/burst.ts";
+import type { BurstCardData, BurstView } from "../../shared/burst.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { BurstLane } from "./lane.ts";
 import { envWhole } from "../env-limits.ts";
@@ -375,5 +375,3 @@ export function createBurstManager(deps: BurstManagerDeps) {
 }
 
 export type BurstManager = ReturnType<typeof createBurstManager>;
-
-export type { BurstChildRow };

@@ -14,8 +14,8 @@ import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
-  DriverKind, InstanceId, ModelVariantOption, ModelVariantState, RuntimeEvent,
-  RuntimeEventBase, RuntimeEventListener, ThreadId, TurnId,
+  DriverKind, InstanceId, ModelVariantOption, RuntimeEvent,
+  RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
 
 
@@ -28,16 +28,6 @@ export type ProviderErrorCode =
   | "quota_or_region_restriction"
   | "upstream_outage"
   | "model_catalog_outage";
-
-export class ProviderError extends Error {
-  readonly code: ProviderErrorCode;
-
-  constructor(code: ProviderErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProviderError";
-    this.code = code;
-  }
-}
 
 /** The attempt never reached a prompt or client-side action and its process stopped, so the harness may recover it. */
 export class TurnNotStartedError extends Error {
