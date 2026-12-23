@@ -97,10 +97,11 @@ export function useRevealOriginalMenu() {
   }, [at]);
   const reveal = revealBridge();
   const label = revealOriginalLabel(typeof window === "undefined" ? undefined : window.ogb?.platform);
-  const show = async (source: string) => {
+  const show = async (source: string, opening: number) => {
     const problem = reveal ? await revealOriginal(source, reveal) : t("attach.revealFailed");
+    if (opening !== openings.current) return;
     if (!problem && menuRef.current?.contains(document.activeElement)) return closeAndRestoreFocus();
-    setAt((current) => current?.source !== source ? current : problem ? { ...current, problem } : null);
+    setAt((current) => current?.opening !== opening ? current : problem ? { ...current, problem } : null);
   };
   return {
     /** Spread onto the element that holds one attachment. */
@@ -119,7 +120,7 @@ export function useRevealOriginalMenu() {
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeAndRestoreFocus(); } }}>
         <div className={cn(MENU_NOTE, "shrink-0")}><p dir="ltr" title={at.source} className={PATH_CLASS}>{at.source}</p></div>
         <div role="separator" className={MENU_SEPARATOR} />
-        <button type="button" onClick={() => void show(at.source)} title={at.source} className={ITEM_CLASS}>
+        <button type="button" onClick={() => void show(at.source, at.opening)} title={at.source} className={ITEM_CLASS}>
           <FolderOpen size={16} />{label}
         </button>
         <CopyPathButton key={at.opening} path={at.source} />

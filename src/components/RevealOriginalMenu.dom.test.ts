@@ -187,3 +187,20 @@ it("reveals the linked file from its gallery chip", async () => {
   expect(revealInFolder).toHaveBeenCalledWith("/home/me/Reports/quarter 1.pdf");
   act(() => root.unmount());
 });
+
+it("ignores an answer that arrives after the menu was opened again", async () => {
+  const answers: ((result: string) => void)[] = [];
+  const revealInFolder = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder };
+  const root = await mount(createElement(Attachment));
+  const attachment = document.getElementById("attachment")!;
+  await openMenu(attachment);
+  await act(async () => { menuButton()!.click(); });
+  await openMenu(attachment);
+  await act(async () => { answers[0]!("missing"); });
+  expect(document.querySelector("[role=group] [role=alert]")).toBeNull();
+  await act(async () => { menuButton()!.click(); });
+  await act(async () => { answers[1]!("shown"); });
+  expect(document.querySelector("[role=group]")).toBeNull();
+  act(() => root.unmount());
+});
