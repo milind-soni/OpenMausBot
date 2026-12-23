@@ -2646,6 +2646,8 @@
   "botAccess.phone.cap.location": "Standort",
   "botAccess.phone.cap.home": "Home",
   "botAccess.phone.cap.messages": "Nachrichten",
+  "botAccess.phone.cap.alarms": "Wecker",
+  "botAccess.phone.cap.shortcuts": "Kurzbefehle",
   "botAccess.teams.title": "Außerdem zuständig für",
   "botAccess.teams.description": "{name} kann bereits mit jedem Bot in jeder Abteilung sprechen. Wähle die weiteren Abteilungen, für die er als Stabschef ebenfalls zuständig ist: Er kümmert sich um ihre Bots, erfährt von ihren Problemen und kann Änderungen an ihrer Einrichtung vorschlagen. Die eigene Abteilung ist immer dabei.",
   "botAccess.teams.legend": "Abteilungen, für die {name} zuständig ist",
