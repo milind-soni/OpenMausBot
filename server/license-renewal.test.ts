@@ -100,6 +100,8 @@ describe("what renewal hands core", () => {
     expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(licence());
     expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "last-good" });
     expect(fake().options!.licence()).toBe(renewed);
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    expect(fake().options!.licence()).toBe(renewed);
     // An earlier licence written the same way is never taken in place of the one in force.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await fake().options!.accept(licence(), renewed)).toBe(false);

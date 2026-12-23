@@ -1,18 +1,11 @@
-// Core's side of automatic licence renewal. The enterprise layer does the asking (enterprise/server/renewal.ts: when, what is
-// sent, what is taken); core decides where it may run, writes what it takes to license.key exactly as a pasted file would be,
-// and owns the grace rule below. Started only by server/enterprise.ts, only where licence files are read (never a desktop, a
-// Cloud home or a hosted workspace) and only when the layer exists and has it: with the enterprise folder deleted nothing of
-// this runs. OMB_LICENSE_REFRESH=off turns it off; licences are then installed by hand, as before.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { readLicenseFile, RENEWAL_FILE, writeLicenseFile } from "./license-source.ts";
+import { LAST_GOOD_FILE, readLicenseFile, RENEWAL_FILE, writeLicenseFile } from "./license-source.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** A clock this far ahead of the issuer's makes "after the expiry" unreliable: the long grace is kept. */
 export const RENEWAL_CLOCK_AHEAD_MS = DAY_MS;
-/** An answer time this far in this server's future (a clock set back since) is not relied on. */
-
 /** What the layer's startLicenseRenewal takes and gives (enterprise/server/renewal.ts). */
 export type StartRenewal = (options: {
   licence(): string | null;
@@ -55,12 +48,11 @@ export function startRenewal(options: { start: StartRenewal; dataDir: string; en
   activeKey = options.licence;
   running = options.start({
     licence: options.licence,
-    // As a pasted file: license.key, replaced in one step, then the same re-read and the same "issued later wins" rule. A file
-    // someone put there meanwhile (by hand, or the connector) is read first, and kept if it is what is in force after that.
     accept: async (key, presented) => {
       if (activeKey !== options.licence || options.held() !== presented) return false;
       await options.refresh({ key, presented });
-      return options.held() === key;
+      const persisted = await readLicenseFile(dataDir, LAST_GOOD_FILE);
+      return options.held() === key && persisted.state === "present" && persisted.key === key;
     },
     loadState: async () => { const read = await readLicenseFile(dataDir, RENEWAL_FILE); return read.state === "present" ? read.key : null; },
     saveState: (text) => writeLicenseFile(dataDir, text, RENEWAL_FILE),
