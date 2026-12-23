@@ -636,7 +636,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "m1", title: "Run update_steps", kind: "other", status: "completed", rawInput: { steps: "bad" } } } });
     } else if (text === "malformed-stream") {
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "m2", title: "Run update_steps", kind: "other", status: "pending" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Answer streamed during tool." } } } });
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call_update", toolCallId: "m2", status: "completed", rawInput: {} } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "post-tool thought" } } } });
     }
     return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
   }
