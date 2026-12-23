@@ -964,7 +964,7 @@ export class RoutineManager {
           for (const botId of free.get(routine.id)!) runs.push(startup(botId));
           if (routine.nextRunAt != null && routine.nextRunAt <= now) {
             const plan = planOccurrence(routine, now, this.options.home?.cloud === true);
-            if (plan.fields.status === "missed") for (const botId of free.get(routine.id)!) {
+            if (routine.misfire === "skip" && plan.fields.status === "missed") for (const botId of free.get(routine.id)!) {
               runs.push(Object.assign(this.newRun(routine, plan.scheduledFor, false, allocations, undefined, botId), plan.fields));
             }
             this.advancePastOccurrence(routine, now, plan.through);

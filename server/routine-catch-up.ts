@@ -36,7 +36,8 @@ export function catchUpWindowMs(routine: Pick<Routine, "schedule" | "misfire" | 
 
 /** Whether the occurrence this routine is due for still runs now that it was found late. */
 export function willCatchUp(routine: MisfireRoutine, now: number): boolean {
-  return runsDueOccurrence(routine, now);
+  if (routine.misfire !== undefined) return runsDueOccurrence(routine, now);
+  return routine.nextRunAt != null && routine.nextRunAt <= now && now - routine.nextRunAt <= (catchUpWindowMs(routine) ?? 0);
 }
 
 /** The age limit for the occurrence this routine is due for: its own window when it was found late, the ordinary
