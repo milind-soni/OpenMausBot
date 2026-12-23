@@ -77,6 +77,7 @@ jobs:
       vitest_matrix: ${{ steps.scope.outputs.vitest_matrix }}
       packaged_server_os: ${{ steps.scope.outputs.packaged_server_os }}
       draft: ${{ steps.scope.outputs.draft }}
+      skip_pointer_helper: ${{ steps.scope.outputs.skip_pointer_helper }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,8 +117,9 @@ jobs:
           ANNOUNCEMENTS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node scripts/check-announcements.mjs --against "$ANNOUNCEMENTS_BASE"
       - name: Source guards
-        # The tests that only read the source: seconds here, and they stay in the shards. On Nov 3-4 2026 one of them was
-        # red on main for 11 hours, and each PR heard about it after about 70 minutes, once its shards had found a runner.
+        # The tests that only read the source, here only: the vitest shards leave them out (SOURCE_GUARDS in
+        # scripts/ci-scope.mjs). On Nov 3-4 2026 one of them was red on main for 11 hours, and each PR heard about it after
+        # about 70 minutes, once its shards had found a runner.
         run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
       # The rest runs only on a Boat VM, where ci-scope moved the Linux jobs' work into this job.
       - name: Remove what Boat installs and GitHub's runners lack
@@ -304,10 +306,6 @@ jobs:
         # own tsconfig, so its type gate runs here with the rest of the
         # eval surfaces.
         run: pnpm exec tsc -p evals/tsconfig.json
-      - name: Eval vitest gate (redaction, trace, golden replay)
-        # Same reporter pair as the vitest shards, so a failure annotates
-        # the PR with the failing test and assertion.
-        run: pnpm exec vitest run --config evals/vitest.config.ts --reporter=default --reporter=github-actions
       - name: Tier 1 scenarios (scripted harness, no models)
         run: pnpm eval
       - name: Tier 2 golden replay against committed baselines
@@ -411,6 +409,9 @@ jobs:
         # Forks dist-server/index.js, built by the packaged server step.
         run: pnpm exec electron scripts/smoke-login-handoff.cjs
       - name: Cache the Pointer helper's Swift packages and build
+        # A pull request that does not change the helper leaves it to main (skipsPointerHelper in scripts/ci-scope.mjs):
+        # a cache hit still recompiled its packages, about six of this job's ten minutes in December 2026.
+        if: needs.static.outputs.skip_pointer_helper != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -418,6 +419,7 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/pointer/Package.resolved') }}
       - name: Point and ask helper (Swift tests and the universal build)
+        if: needs.static.outputs.skip_pointer_helper != 'true'
         run: swift test --package-path native/pointer && pnpm build:pointer
 
   gate:

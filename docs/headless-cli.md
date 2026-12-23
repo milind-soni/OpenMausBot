@@ -135,6 +135,7 @@ one of its conversations.
 | Command | What it does |
 |---|---|
 | `doctor [--wait 2m]` | Checks the server answers, is new enough, who you are to it (and when your session expires), that an engine is ready, and whether bots have a browser. On a shared server without a session (`docker compose exec omb openmausbot doctor`), it learns only how many engines are ready, not which (`GET /api/health/engines`). |
+| `doctor --bot ID [--thread ID]` | Checks the bot's engine (or a conversation's override) against its saved tool selection, and lists its MCP switches. Exit 1 means the engine is missing, unavailable or incompatible with the selection. |
 | `doctor --host` | Checks this Linux machine can run the server and the bots' sandbox (below). |
 | `doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it; `--recover` applies the one recovery choice you name for a start that stopped ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
 | `status` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. |
@@ -184,6 +185,22 @@ Would delete 3 bots on "Studio" (http://127.0.0.1:8799), with their conversation
   QA Tester 1 (2edb5834…), team QA
 Nothing was changed (--dry-run).
 ```
+
+## doctor --bot
+
+`openmausbot doctor --bot ID --json` reads settings without starting a turn. It
+needs a session with full access: a chat-only one is refused.
+`toolScope` is the bot's saved [tool selection](tool-selection.md), or null when
+it excludes nothing. A conversation can use a different engine. Pass its id with
+`--thread` to check that engine instead.
+
+For each custom MCP server, `disabled` means off globally, `off` means off
+for this bot, `excluded` means filtered by tool selection and `unavailable`
+means the server reported a problem for this bot. The rest are `unverified`.
+These statuses do not affect the exit code. `lastBotBudget` counts tools
+listed on the bot's last recorded chat-engine turn, which may have used
+another thread or different settings. It is null until a budget is recorded.
+Neither field tells you what a live session loaded.
 
 ## doctor --host
 
@@ -388,8 +405,14 @@ A field the file leaves out is left as it is (a new `model` on the same engine
 keeps the bot's effort). Teams are never deleted, nor skills the file does not
 list. Bots, rooms and bot routines a team no longer lists are deleted only with
 `--prune`, and only in a team marked `prune: true`. Routines are pruned only
-when the file has a `routines:` key, and never the ones `team export` leaves
-out (a script, checks, a schedule that is not cron). Apply is not atomic: if a step is
+when the file lists routines. Scripts, routines with checks, non-cron schedules,
+and routines with unsupported fields are protected. Duplicate names alone
+give no protection. If two ordinary cron routines on one bot share a name
+and the file omits it, pruning deletes both, even if export showed only one.
+A name or
+`was:` never matches a routine with a script, checks or a schedule that is not
+cron. Of the others, apply prefers one that export would include. If only those three kinds
+match, it stops before changing any routine. Apply is not atomic: if a step is
 refused it stops, says what it had already done, and exits 1; applying again
 carries on. A bot that is in the middle of a turn is changed once it is idle,
 waiting up to `--wait-idle` (2 minutes) and then reporting it.

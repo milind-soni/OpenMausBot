@@ -34,7 +34,7 @@ export function contextLookup(raw: string | undefined, timeoutMs = 5000) {
 function run([file, ...args]: string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise<string>((resolve) => {
     const child = spawn(file, args, {
-      cwd: dirname(file), detached: true, env: { PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "ignore"],
+      cwd: dirname(file), windowsHide: true, detached: true, env: { PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "ignore"],
     });
     let done = false;
     let size = 0;
