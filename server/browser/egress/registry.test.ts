@@ -45,6 +45,7 @@ describe("OpenMausBot's own listeners", () => {
     devTools = [42001];
     expect(listeners.has(41001)).toBe(true);
     expect(listeners.has(42001)).toBe(false);
+    expect(listeners.has(42001, true)).toBe(true);
     now = 2_000;
     expect(listeners.has(42001)).toBe(true);
     expect(listeners.has(3000)).toBe(false);

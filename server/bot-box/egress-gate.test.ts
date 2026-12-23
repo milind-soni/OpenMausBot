@@ -273,6 +273,33 @@ linuxBox("the box's egress gate", () => {
     expect((await connectVia(opened.socketPath, `127.0.0.1:${port}`)).status).toBe("403");
   });
 
+  it("opens a fresh upstream socket for each authorized HTTP request", async () => {
+    const peers = new Set<Socket>();
+    const site = createServer((req, res) => { peers.add(req.socket); res.end("ok"); });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let allow = [`127.0.0.1:${port}`];
+    const opened = await gate({ allow: () => allow, ownPorts: new Set(), resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    const url = `http://service.example:${port}/`;
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect(peers.size).toBe(2);
+    allow = [];
+    expect((await getVia(opened.socketPath, url)).status).toBe(403);
+  });
+
+  it("rechecks listener ownership before handing over a connected tunnel", async () => {
+    const site = createServer();
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let checks = 0;
+    const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    expect(await connectVia(opened.socketPath, `127.0.0.1:${port}`)).toEqual({ status: "403", blocked: "omb" });
+    expect(opened.refused).toBe(1);
+  });
+
   it("the allow list opens a destination only when every address it resolves to is listed", async () => {
     const decide = boxAllowDecide(["10.0.0.5:3000"], new Set());
     expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();

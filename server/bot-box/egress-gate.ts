@@ -159,6 +159,7 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     for (const [name, value] of Object.entries(req.headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) headers[name] = value;
     const upstream = track(httpRequest({
       host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers,
+      agent: false, // Always dial the addresses authorized for this request.
       lookup: pinnedLookup(verdict.addresses) as never,
     }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -197,6 +198,16 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     } catch {
       if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
       return;
+    }
+    // A listener can change ownership during staggered connection attempts. Check again before forwarding any bytes.
+    if (options.ownPorts && !options.decide) {
+      const reason = await decide(target, verdict.addresses).catch(() => "error");
+      if (reason !== null) {
+        upstream.destroy();
+        refuse(target, reason);
+        if (!client.destroyed) client.end(`HTTP/1.1 403 Forbidden\r\nX-Omb-Blocked: ${reason}\r\nConnection: close\r\n\r\n`);
+        return;
+      }
     }
     if (client.destroyed) { upstream.destroy(); return; }
     client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
