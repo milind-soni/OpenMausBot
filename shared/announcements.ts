@@ -95,7 +95,7 @@ const HTTPS_URL_PATTERN = "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$";
 /** A picture in this repository's own announcements folder, named with the file types a card may show. A path segment
  * may not be empty, `.` or `..`, which is what the app refuses; a segment is a name and a folder separated by one
  * slash. */
-const ANNOUNCEMENT_IMAGE_PATTERN = `^${ANNOUNCEMENT_IMAGE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*\\.(?:png|jpe?g|webp)$`;
+const ANNOUNCEMENT_IMAGE_PATTERN = `^${ANNOUNCEMENT_IMAGE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9._/-]*/[.]{0,2}/)[a-z0-9][a-z0-9._/-]*\\.(?:png|jpe?g|webp)$`;
 
 type ObjectOf = typeof z.object;
 

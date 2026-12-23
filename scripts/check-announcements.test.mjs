@@ -49,6 +49,9 @@ describe("the committed file", () => {
     expect(validate(withImage("https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/docs/kit.png")), "a picture from another folder").toBe(false);
     // A path the app refuses: an empty segment, or one that is `.` or `..`.
     const folder = "https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/announcements/";
+    for (const path of ["a/_kit.png", "a/-kit.png", "a/.assets/kit.png", "a/.png"]) {
+      expect(validate(withImage(folder + path)), path).toBe(true);
+    }
     for (const path of ["a/../kit.png", "a/./kit.png", "a//kit.png"]) {
       expect(validate(withImage(folder + path)), `a picture at ${path}`).toBe(false);
     }

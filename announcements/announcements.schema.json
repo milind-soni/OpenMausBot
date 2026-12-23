@@ -169,7 +169,7 @@
                   "url": {
                     "type": "string",
                     "maxLength": 500,
-                    "pattern": "^https://raw\\.githubusercontent\\.com/milind-soni/OpenMausBot/main/announcements/[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*\\.(?:png|jpe?g|webp)$"
+                    "pattern": "^https://raw\\.githubusercontent\\.com/milind-soni/OpenMausBot/main/announcements/(?![a-z0-9._/-]*/[.]{0,2}/)[a-z0-9][a-z0-9._/-]*\\.(?:png|jpe?g|webp)$"
                   },
                   "alt": {
                     "anyOf": [
