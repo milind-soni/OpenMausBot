@@ -5,7 +5,7 @@ export const PHONE_INSTRUCTIONS =
   "The PHONE tools reach the person's own phone: the apps they allowed in the MausBot app (calendar, reminders, contacts, location, home, messages, alarms, shortcuts). " +
   "Reads need no permission and are free; use them to look before you act. Every write is shown in the chat as it happens. " +
   "PHONE_SEND_MESSAGE and PHONE_SEND_WHATSAPP never send by themselves: they open a sheet on the phone and the message goes only when the person taps Send, so say that it is waiting for them. " +
-  "Pass ids from earlier results, never guessed ones. Dates are ISO 8601 strings with an offset. When more than one phone is paired, name the phone with the optional phone argument. " +
+  "Pass ids from earlier results, never guessed ones. Use YYYY-MM-DD without an offset for an alarm date. Other dates are ISO 8601 strings with an offset. When more than one phone is paired, name the phone with the optional phone argument. " +
   "If the phone is offline, ask the person to open MausBot on it. " +
   "After a failure or an unknown outcome, read the record back with the matching PHONE_GET_ or PHONE_LIST_ tool before repeating a write, and never repeat a send.";
 

@@ -76,6 +76,12 @@ export function phoneToolCallProblem(name: unknown, args: unknown): string | nul
   if (!args || typeof args !== "object" || Array.isArray(args) || !validate(args)) {
     return `Tool arguments do not match the advertised input schema: ${schemaProblems(validate.errors).join("; ") || "use its required fields and types"}.`;
   }
+  if (name === "PHONE_CREATE_ALARM" && "date" in args && typeof args.date === "string") {
+    const parsed = new Date(args.date + "T00:00:00Z");
+    if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== args.date) {
+      return "Use an existing calendar date in YYYY-MM-DD format.";
+    }
+  }
   return null;
 }
 

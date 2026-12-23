@@ -17,6 +17,8 @@ describe("phone tools", () => {
     const bad = (name: string, args: object) => expect(phoneToolCallProblem(name, args)).not.toBeNull();
     ok("PHONE_LIST_ALARMS", {});
     ok("PHONE_CREATE_ALARM", { time: "07:30" });
+    ok("PHONE_CREATE_ALARM", { time: "08:00", date: "2028-02-29" });
+    for (const date of ["2026-02-29", "2026-02-30", "2026-13-40", "2028-04-31"]) bad("PHONE_CREATE_ALARM", { time: "08:00", date });
     ok("PHONE_CREATE_ALARM", { time: "23:59", date: "2026-10-25", label: "Flight" });
     ok("PHONE_CREATE_ALARM", { time: "00:00", repeats: ["mon", "sun"] });
     for (const time of ["24:00", "7:30", "07:60", "07:30:00", ""]) bad("PHONE_CREATE_ALARM", { time });
