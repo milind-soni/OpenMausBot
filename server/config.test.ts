@@ -155,6 +155,14 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ tts: { ...tts, cartesiaKey: ` ${tts.cartesiaKey} ` } }).tts).toEqual(tts);
   });
 
+  it("accepts MiniMax regional credentials and synthesis settings independently", () => {
+    const tts = { provider: "minimax", minimaxKey: "global", minimaxCnKey: "cn", minimaxRegion: "cn", minimaxModel: "speech-2.8-hd", voice: "minimax:cn:clone", minimaxSynthesis: { speed: 0.96, vol: 1, pitch: 0 } };
+    expect(parseConfigPatch({ tts })).toEqual({ tts });
+    expect(parseStoredConfig({ tts })).toEqual({ tts });
+    expect(() => parseConfigPatch({ tts: { minimaxRegion: "https://untrusted.example" } })).toThrow("minimaxRegion");
+    expect(() => parseConfigPatch({ tts: { minimaxSynthesis: { pitch: 13 } } })).toThrow();
+  });
+
   it("stores OpenAI readout without changing live-call settings or enabling readout", () => {
     const patch = { tts: { provider: "openai", voice: "marin" }, openai: { key: "fixture-key" } };
     expect(parseConfigPatch(patch)).toEqual(patch);

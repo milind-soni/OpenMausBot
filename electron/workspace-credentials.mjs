@@ -19,6 +19,8 @@ export const WORKSPACE_CREDENTIALS = [
   { section: "tts", field: "fishKey", name: "fishAudioKey", env: "OMB_FISH_AUDIO_API_KEY" },
   { section: "tts", field: "geminiKey", name: "geminiTtsKey", env: "OMB_GEMINI_API_KEY" },
   { section: "tts", field: "cartesiaKey", name: "cartesiaTtsKey", env: "OMB_CARTESIA_API_KEY" },
+  { section: "tts", field: "minimaxKey", name: "minimaxTtsKey", env: "OMB_MINIMAX_TTS_API_KEY" },
+  { section: "tts", field: "minimaxCnKey", name: "minimaxCnTtsKey", env: "OMB_MINIMAX_CN_TTS_API_KEY" },
   { section: "decider", field: "key", name: "jevApiKey", env: "OMB_JEV_API_KEY" },
   { section: "decider", field: "openrouterKey", name: "openrouterDeciderKey", env: "OMB_OPENROUTER_DECIDER_KEY" },
   { section: "decider", field: "workersAiToken", name: "workersAiToken", env: "OMB_WORKERS_AI_TOKEN" },

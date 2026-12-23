@@ -14482,5 +14482,14 @@
   "native.cloud.copy.cutShort": "複製完成前應用程式已關閉。請重新執行複製作業，以完成剩餘項目的複製。",
   "native.cloud.copy.otherCloud": "已登入另一個帳號，因此複製已停止。",
   "point.chip.area": "一個區域",
-  "native.menu.pointAt": "指向某處"
+  "native.menu.pointAt": "指向某處",
+  "voice.minimax.keyPlaceholder": "貼上 MiniMax API 金鑰",
+  "voice.minimax.region": "MiniMax 區域",
+  "voice.minimax.global": "國際",
+  "voice.minimax.cn": "中國大陸",
+  "voice.minimax.model": "MiniMax 語音模型",
+  "voice.minimax.voiceId": "自訂音色 ID",
+  "keys.label.minimaxTts": "MiniMax TTS API 金鑰（國際）",
+  "keys.label.minimaxCnTts": "MiniMax TTS API 金鑰（中國大陸）",
+  "keys.purpose.minimaxTts": "用於朗讀回覆、語音留言和輪流通話的 MiniMax 音色"
 }

@@ -1,4 +1,5 @@
 // Security: the harness holds the cloud provider keys; the renderer never talks to ElevenLabs or Fish Audio itself.
+import { DEFAULT_MINIMAX_MODEL, MINIMAX_TTS_MODELS, isMiniMaxVoice, miniMaxVoiceId, miniMaxVoiceValue, type MiniMaxRegion } from "../../shared/minimax-voice";
 import { DEFAULT_OPENAI_VOICE, OPENAI_VOICES } from "../../shared/openai-voice";
 import { DEFAULT_DEEPSEEK_VOICE, DEEPSEEK_VOICES } from "../../shared/deepseek-voice";
 import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
@@ -66,6 +67,7 @@ export function VoiceSettings({
   const currentBot = useRef({ id: bot.id, voice: bot.voice });
   const [addError, setAddError] = useState<string | null>(null);
   const [voiceQuery, setVoiceQuery] = useState("");
+  const [miniMaxVoiceDraft, setMiniMaxVoiceDraft] = useState("");
   const [searchedQuery, setSearchedQuery] = useState("");
 
   const { capabilities } = useDesktopCapabilities();
@@ -76,10 +78,15 @@ export function VoiceSettings({
   const [deviceVoice, setDeviceVoice] = useState(() => remoteSystemVoice(bot.id));
   const usesLocalSystem = localMacClient && deviceProvider === "system";
   const provider = tts?.provider ?? "elevenlabs";
-  const searchable = (provider === "fish" || provider === "elevenlabs" || provider === "gemini" || provider === "cartesia") && !usesLocalSystem;
+  const miniMaxRegion = tts?.minimaxRegion ?? "global";
+  const searchable = (provider === "minimax" || provider === "fish" || provider === "elevenlabs" || provider === "gemini" || provider === "cartesia") && !usesLocalSystem;
   const voiceSearch = searchable && provider !== "gemini" ? searchedQuery : "";
   const pickedVoice = searchable && provider !== "gemini" ? (bot.voice ?? "") : "";
-  const cloudProvider = provider === "cartesia"
+  const cloudProvider = provider === "minimax"
+    ? miniMaxRegion === "cn"
+      ? { id: "minimax-cn" as const, name: "MiniMax", credential: "minimaxCnTtsKey" as const, configField: "minimaxCnKey" as const, placeholder: t("voice.minimax.keyPlaceholder"), keyUrl: "https://platform.minimaxi.com/" }
+      : { id: "minimax" as const, name: "MiniMax", credential: "minimaxTtsKey" as const, configField: "minimaxKey" as const, placeholder: t("voice.minimax.keyPlaceholder"), keyUrl: "https://platform.minimax.io/" }
+    : provider === "cartesia"
     ? { id: "cartesia" as const, name: "Cartesia", credential: "cartesiaTtsKey" as const, configField: "cartesiaKey" as const,
         placeholder: t("voice.cartesia.keyPlaceholder"), keyUrl: "https://play.cartesia.ai/keys" }
     : provider === "gemini"
@@ -105,7 +112,7 @@ export function VoiceSettings({
         }
       : null;
   const key = cloudProvider ? voiceKeyDraftValue(keyDraft, cloudProvider.id) : "";
-  const hostProviderLabel = provider === "cartesia" || provider === "gemini" ? t("voice.hostLabel", { provider: provider === "cartesia" ? "Cartesia" : "Gemini" }) : provider === "fish"
+  const hostProviderLabel = provider === "minimax" ? t("voice.hostLabel", { provider: "MiniMax" }) : provider === "cartesia" || provider === "gemini" ? t("voice.hostLabel", { provider: provider === "cartesia" ? "Cartesia" : "Gemini" }) : provider === "fish"
     ? t("voice.hostLabel", { provider: t("voice.fish.label") })
     : provider === "elevenlabs"
       ? t("voice.hostLabel", { provider: t("voice.elevenlabs.label") })
@@ -149,9 +156,9 @@ export function VoiceSettings({
   // to another service.
   useEffect(() => {
     setKeyDraft({ provider: null, value: "" });
-  }, [provider]);
+  }, [provider, miniMaxRegion]);
 
-  useEffect(() => setVoices([]), [provider, usesLocalSystem]);
+  useEffect(() => { setVoices([]); setMiniMaxVoiceDraft(""); }, [provider, miniMaxRegion, usesLocalSystem, bot.id]);
 
   useEffect(() => {
     if (usesLocalSystem) {
@@ -168,7 +175,7 @@ export function VoiceSettings({
     setLoadingVoices(true);
     const params = new URLSearchParams();
     if (voiceSearch) params.set("q", voiceSearch);
-    if ((provider === "fish" || provider === "cartesia") && pickedVoice) params.set("current", pickedVoice);
+    if ((provider === "fish" || provider === "cartesia" || provider === "minimax") && pickedVoice) params.set("current", pickedVoice);
     const query = params.toString();
     api(`/api/tts/voices${query ? `?${query}` : ""}`)
       .then((r: { voices?: typeof voices; error?: string }) => {
@@ -181,7 +188,7 @@ export function VoiceSettings({
     return () => {
       alive = false;
     };
-  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice]);
+  }, [hostConfigured, provider, miniMaxRegion, usesLocalSystem, voiceSearch, pickedVoice]);
 
   const chooseDeviceProvider = (next: RemoteVoiceProvider) => {
     setRemoteVoiceProvider(next);
@@ -293,9 +300,11 @@ export function VoiceSettings({
 
   if (!tts) return null;
 
-  const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
+  const selectedVoice = usesLocalSystem ? deviceVoice : provider === "minimax" ? (miniMaxVoiceValue(bot.voice, miniMaxRegion) ? bot.voice ?? "" : "") : (!isMiniMaxVoice(bot.voice) ? bot.voice ?? "" : "");
   const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
+  const displayVoices = provider === "minimax" && !usesLocalSystem && selectedVoice && !voices.some((voice) => voice.id === selectedVoice)
+    ? [{ id: selectedVoice, label: miniMaxVoiceValue(selectedVoice, miniMaxRegion) ?? selectedVoice }, ...voices] : voices;
   const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
 
@@ -363,6 +372,7 @@ export function VoiceSettings({
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
+              { value: "minimax", label: "MiniMax", available: true, span: "col-span-1" },
             ] as const).map((option) => (
               <button
                 key={option.value}
@@ -382,6 +392,32 @@ export function VoiceSettings({
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {!workspaceConfigurationLocked && provider === "minimax" && (
+        <div className="mt-4 space-y-2">
+          <label className="block text-[13px] text-ink-secondary">
+            {t("voice.minimax.region")}
+            <Select value={miniMaxRegion} className="mt-1 w-full" onChange={(event) => {
+              setKeyDraft({ provider: null, value: "" });
+              void api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { minimaxRegion: event.target.value as MiniMaxRegion } }) })
+                .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status })).catch((error: Error) => setError(error.message));
+            }}>
+              <option value="global">{t("voice.minimax.global")}</option>
+              <option value="cn">{t("voice.minimax.cn")}</option>
+            </Select>
+          </label>
+          <label className="block text-[13px] text-ink-secondary">
+            {t("voice.minimax.model")}
+            <Select value={tts.minimaxModel || DEFAULT_MINIMAX_MODEL} className="mt-1 w-full" onChange={(event) => {
+              void api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { minimaxModel: event.target.value } }) })
+                .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status })).catch((error: Error) => setError(error.message));
+            }}>
+              {tts.minimaxModel && !MINIMAX_TTS_MODELS.some((value) => value === tts.minimaxModel) && <option value={tts.minimaxModel}>{tts.minimaxModel}</option>}
+              {MINIMAX_TTS_MODELS.map((value) => <option key={value} value={value}>{value}</option>)}
+            </Select>
+          </label>
         </div>
       )}
 
@@ -536,9 +572,9 @@ export function VoiceSettings({
           <div className="flex gap-2">
             {searchable ? (
               <VoicePicker
-                key={provider}
+                key={provider === "minimax" ? `minimax:${miniMaxRegion}` : provider}
                 value={selectedVoice}
-                voices={provider === "gemini" ? voices.filter((voice) => voice.label.toLowerCase().includes(voiceQuery.trim().toLowerCase())) : voices}
+                voices={provider === "gemini" ? voices.filter((voice) => voice.label.toLowerCase().includes(voiceQuery.trim().toLowerCase())) : displayVoices}
                 loading={loadingVoices || (provider !== "gemini" && voiceQuery.trim() !== searchedQuery)}
                 query={voiceQuery}
                 onQuery={setVoiceQuery}
@@ -588,6 +624,16 @@ export function VoiceSettings({
           {addError && <div role="alert" className="mt-1.5 text-[12px] text-danger">{addError}</div>}
           {!searchable && selectedDescription && (
             <div className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">{selectedDescription}</div>
+          )}
+          {!usesLocalSystem && provider === "minimax" && (
+            <div className="mt-2 flex gap-2">
+              <input value={miniMaxVoiceDraft} onChange={(event) => setMiniMaxVoiceDraft(event.target.value)}
+                placeholder={t("voice.minimax.voiceId")} aria-label={t("voice.minimax.voiceId")}
+                className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink"
+                onKeyDown={(event) => onEnter(event, () => { if (miniMaxVoiceDraft.trim()) chooseVoice(miniMaxVoiceId(miniMaxRegion, miniMaxVoiceDraft)); })} />
+              <button type="button" className="ui-button ui-button-sm" disabled={!miniMaxVoiceDraft.trim()}
+                onClick={() => { chooseVoice(miniMaxVoiceId(miniMaxRegion, miniMaxVoiceDraft)); setMiniMaxVoiceDraft(""); }}>{t("common.save")}</button>
+            </div>
           )}
           {!usesLocalSystem && (selectedVoice || tts.voice) && (
             <div data-voice-whose className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">

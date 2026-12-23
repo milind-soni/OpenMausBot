@@ -50,7 +50,7 @@ export interface KeyTarget {
 
 export type KeyId =
   | "openai" | "anthropic" | "xai" | "openrouter" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "opencodeGo" | "opencodeProviders"
-  | "ollama" | "lmStudio" | "openaiCompat" | "liveCalls" | "liveKey" | "elevenlabs" | "fishAudio" | "geminiTts" | "cartesiaTts" | "chatterbox" | "box" | "vps" | "onePassword" | "composio" | "treg" | "postiz" | "hindsight"
+  | "ollama" | "lmStudio" | "openaiCompat" | "liveCalls" | "liveKey" | "elevenlabs" | "fishAudio" | "geminiTts" | "cartesiaTts" | "minimaxTts" | "minimaxCnTts" | "chatterbox" | "box" | "vps" | "onePassword" | "composio" | "treg" | "postiz" | "hindsight"
   | "jev" | "openrouterHelper" | "workersAi" | "customDecider" | "imageOpenai" | "imageGemini" | "imageCustom";
 
 export type KeyMark = { driverKind: string; preset?: ProviderIconPreset } | { icon: LucideIcon | typeof BoatMark };
@@ -168,6 +168,16 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
     target: { patch: (value) => ({ tts: { cartesiaKey: value } }), slot: "cartesiaTtsKey", verifiedOnSave: true,
       saved: (config) => flag(config.savedKeys?.cartesiaTtsKey), placeholder: "…", placeholderKey: "voice.cartesia.keyPlaceholder",
       href: "https://play.cartesia.ai/keys", analytics: "cartesia_tts" } },
+  { id: "minimaxTts", section: "voice", labelKey: "keys.label.minimaxTts", purposeKey: "keys.purpose.minimaxTts", name: "MiniMax (Global)", env: ["OMB_MINIMAX_TTS_API_KEY"],
+    words: ["minimax", "speech", "voice", "tts"], mark: { icon: AudioLines }, kind: "key",
+    target: { patch: (value) => ({ tts: { minimaxKey: value } }), slot: "minimaxTtsKey", verifiedOnSave: true,
+      saved: (config) => flag(config.savedKeys?.minimaxTtsKey), placeholder: "…", placeholderKey: "voice.minimax.keyPlaceholder",
+      href: "https://platform.minimax.io/", analytics: "minimax_tts" } },
+  { id: "minimaxCnTts", section: "voice", labelKey: "keys.label.minimaxCnTts", purposeKey: "keys.purpose.minimaxTts", name: "MiniMax (China)", env: ["OMB_MINIMAX_CN_TTS_API_KEY"],
+    words: ["minimax", "speech", "voice", "tts", "china"], mark: { icon: AudioLines }, kind: "key",
+    target: { patch: (value) => ({ tts: { minimaxCnKey: value } }), slot: "minimaxCnTtsKey", verifiedOnSave: true,
+      saved: (config) => flag(config.savedKeys?.minimaxCnTtsKey), placeholder: "…", placeholderKey: "voice.minimax.keyPlaceholder",
+      href: "https://platform.minimaxi.com/", analytics: "minimax_tts" } },
   { id: "chatterbox", section: "voice", labelKey: "voice.chatterboxServer", purposeKey: "voice.chatterboxHelp", name: "Chatterbox", env: [],
     words: ["chatterbox", "voice", "tts", "speech", "base url", "server", "address", "local"], mark: { icon: AudioLines }, kind: "panel",
     status: (config) => ({ configured: Boolean(config.tts?.baseUrl?.trim()) }) },

@@ -1,3 +1,4 @@
+import { miniMaxVoiceId, miniMaxVoiceValue } from "../../shared/minimax-voice";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Loader2, Volume2 } from "lucide-react";
 import { api, type ConfigStatus } from "@/state/store";
@@ -37,6 +38,7 @@ function ttsServiceName(provider: TtsProvider, windows: boolean): string {
     case "gemini": return "Gemini";
     case "deepseek": return "DeepSeek";
     case "cartesia": return "Cartesia";
+    case "minimax": return "MiniMax";
   }
 }
 
@@ -77,6 +79,7 @@ export function ReadAloudDefaultVoiceSetting() {
   const speech = useSpeech();
   const [voices, setVoices] = useState<Array<{ id: string; label: string }>>([]);
   const [saving, setSaving] = useState(false);
+  const [miniMaxVoiceDraft, setMiniMaxVoiceDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const configured = tts?.configured === true;
   const provider = tts?.provider ?? "elevenlabs";
@@ -85,12 +88,12 @@ export function ReadAloudDefaultVoiceSetting() {
   useEffect(() => {
     if (!configured) return setVoices([]);
     let alive = true;
-    const query = (provider === "fish" || provider === "cartesia") && current ? `?${new URLSearchParams({ current })}` : "";
+    const query = (provider === "fish" || provider === "cartesia" || provider === "minimax") && current ? `?${new URLSearchParams({ current })}` : "";
     Promise.resolve(api<{ voices?: Array<{ id: string; label: string }> } | undefined>(`/api/tts/voices${query}`))
       .then((result) => { if (alive) setVoices(result?.voices ?? []); })
       .catch(() => { if (alive) setVoices([]); });
     return () => { alive = false; };
-  }, [configured, provider, current]);
+  }, [configured, provider, current, tts?.minimaxRegion]);
 
   if (!tts) return null;
   const service = ttsServiceName(provider, capabilities.host.platform === "win32");
@@ -114,9 +117,13 @@ export function ReadAloudDefaultVoiceSetting() {
       {configured && <div className="flex items-center gap-2">
         <Select size="sm" aria-label={t("voice.defaults.readAloud")} value={current} disabled={saving} onChange={(event) => save(event.target.value)}>
           <option value="">{t("voice.defaults.none")}</option>
-          {current && !voices.some((voice) => voice.id === current) && <option value={current}>{current}</option>}
+          {current && !voices.some((voice) => voice.id === current) && <option value={current}>{provider === "minimax" ? miniMaxVoiceValue(current, tts.minimaxRegion ?? "global") ?? current : current}</option>}
           {voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
         </Select>
+        {provider === "minimax" && <>
+          <input value={miniMaxVoiceDraft} onChange={(event) => setMiniMaxVoiceDraft(event.target.value)} placeholder={t("voice.minimax.voiceId")} aria-label={t("voice.minimax.voiceId")} className="w-32 rounded-lg bg-inset px-2 py-1 text-[13px]" />
+          <button type="button" className="ui-button ui-button-sm" disabled={!miniMaxVoiceDraft.trim() || saving} onClick={() => { save(miniMaxVoiceId(tts.minimaxRegion ?? "global", miniMaxVoiceDraft)); setMiniMaxVoiceDraft(""); }}>{t("common.save")}</button>
+        </>}
         <button type="button" aria-label={t("voice.defaults.hear", { name: defaultVoiceName(current, voices, service) })}
           title={t("voice.hear")} disabled={!current || preparing} aria-busy={preparing}
           onClick={() => void speaker.speak(t("voice.sample"), { voiceId: current, playbackRate: tts.playbackRate ?? 1 })}

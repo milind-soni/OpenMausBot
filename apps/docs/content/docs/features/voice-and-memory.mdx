@@ -36,6 +36,17 @@ Cartesia generates spoken replies, voice notes, and the bot's audio in **Take tu
 
 For a self-hosted workspace, `tts.cartesiaModel` in `config.json` overrides the default `sonic-3.6` model. Set `tts.cartesiaLanguage` to a supported language code, such as `nl` for Dutch, to specify the language of the text sent for speech.
 
+### MiniMax
+
+1. In the agent profile's **Voice** settings, choose **MiniMax**.
+2. Choose the International or Mainland China API region before saving the corresponding API key. The region-specific keys are stored separately.
+3. Choose a speech model (the default is `speech-2.8-hd`), then select a listed voice or enter an existing custom voice ID and save it.
+4. Use **Try** before enabling spoken replies or voice notes.
+
+MiniMax uses your account's credits. Voice cloning itself is done in MiniMax, not in OpenMausBot. A new clone may not appear in the voice catalog until its first successful synthesis, so a manual voice ID is supported.
+
+On a self-hosted workspace, set `tts.minimaxRegion` to `global` or `cn` and use `OMB_MINIMAX_TTS_API_KEY` or `OMB_MINIMAX_CN_TTS_API_KEY`, respectively. `tts.minimaxModel` overrides the model; `tts.minimaxSynthesis` accepts `speed`, `vol`, and `pitch` (defaults 1, 1 and 0). Existing voice notes and Take turns speech use this provider; Live calls and microphone recognition remain independent.
+
 ### Chatterbox (local)
 
 MausBot speaks through any OpenAI-compatible server that runs [Chatterbox](https://github.com/resemble-ai/chatterbox) behind `POST /v1/audio/speech` — for example LocalAI with a Chatterbox model installed, or a small wrapper service around `pip install chatterbox-tts`.
