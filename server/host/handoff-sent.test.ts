@@ -18,6 +18,15 @@ describe("sentRow", () => {
     expect(sentRow({ sender, recipient, threadId: "sales-thread", room: sales, via: "room" })).not.toHaveProperty("spawn");
   });
 
+  it("records the request only for a direct turn in its own conversation", () => {
+    const input = { sender, recipient, threadId: "work", via: "direct", turnId: "t", requestMessageId: "first" } as const;
+    expect(sentRow(input)).toMatchObject({ spawn: { turnId: "t" }, requestMessageId: "first" });
+    expect(sentRow(input)).not.toHaveProperty("turnId");
+    expect(sentRow({ ...input, room: sales })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, via: "lane" })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, turnId: undefined })).not.toHaveProperty("requestMessageId");
+  });
+
   it("carries the files passed with the hand-off, for the line's chips", () => {
     const report = { kind: "file" as const, path: "/data/attachments/1f0c.pdf", mime: "application/pdf", name: "report.pdf" };
     expect(sentRow({ sender, recipient, threadId: "buyer-work", via: "direct", attachments: [report] }).attachments).toEqual([report]);
