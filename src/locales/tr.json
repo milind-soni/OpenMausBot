@@ -10893,8 +10893,6 @@
   "call.turns.saySomething": "Bir şey söyle…",
   "call.turns.tryMicrophone": "Mikrofonu tekrar deneyin",
   "call.turns.keysHint": "Konuşmak için {keys} tuşunu basılı tutun · Boşluk kesilir · Esc telefonu kapatır",
-  "call.group.sayNameOf": "Bir üyenin adını söyleyin ({names}). Herkese seslenmek için “everyone” deyin.",
-  "call.group.sayName": "Bir üyenin adını söyleyin. Herkese seslenmek için “everyone” deyin.",
   "call.group.bringingIn": "Grubun içeri alınması",
   "call.group.speaking": "{name} konuşuyor",
   "call.group.member": "Grup üyesi",
