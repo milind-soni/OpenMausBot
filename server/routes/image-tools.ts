@@ -40,7 +40,7 @@ export function cardReason(error: string): string {
 const saveAs = z.string().trim().min(1).max(1000).optional();
 const ASPECT = z.string().trim().max(10).regex(/^\d{1,2}(?:\.\d{1,2})?:\d{1,2}(?:\.\d{1,2})?$/, "a shape such as 1:1 or 3:4");
 const RESOLUTION = z.string().trim().max(10).regex(/^[A-Za-z0-9.]+$/, "a size tier such as 1K or 4K");
-const PARAMS = z.record(z.string().min(1).max(64), z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()])).optional();
+const PARAMS = z.object({ seed: z.number().int().safe().optional(), quality: z.enum(["auto", "low", "medium", "high"]).optional() }).strict().optional();
 const requestSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
   aspect: ASPECT.optional(),

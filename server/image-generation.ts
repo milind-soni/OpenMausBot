@@ -55,15 +55,12 @@ export interface ImageRequest {
   params?: Record<string, string | number | boolean | null>;
 }
 
-const RESERVED_PARAMS = new Set(["model", "prompt", "input_references", "images", "image", "markup", "response_format", "n"]);
-
-function extraParams(params: ImageRequest["params"]): Record<string, string | number | boolean | null> {
-  if (!params) return {};
-  const out: Record<string, string | number | boolean | null> = {};
-  for (const [key, value] of Object.entries(params)) {
-    if (!RESERVED_PARAMS.has(key) && value !== undefined) out[key] = value;
-  }
-  return out;
+function extraParams(params: ImageRequest["params"]) {
+  const seed = params?.seed;
+  const quality = params?.quality;
+  if (seed !== undefined && (typeof seed !== "number" || !Number.isSafeInteger(seed))) fail("Invalid image seed", 400, true);
+  if (quality !== undefined && quality !== "auto" && quality !== "low" && quality !== "medium" && quality !== "high") fail("Invalid image quality", 400, true);
+  return { ...(seed !== undefined && { seed }), ...(quality !== undefined && { quality }) };
 }
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -471,11 +468,12 @@ export async function generateImageWith(
   cancel?: AbortSignal,
 ): Promise<GeneratedImage> {
   if (!imageSlotConfigured(cfg, slot)) fail(PROVIDERS[slot.provider].missing, 409, true);
-  const provider = slot.provider === "modelgo" ? await modelgoImages(slot.model, Boolean(request.references?.length), fetchImpl)
+  const provider = slot.provider === "modelgo" ? await modelgoImages(slot.model, Boolean(request.edit || request.references?.length), fetchImpl)
     : slot.provider === "gemini" && geminiImageModel(slot.model) ? GEMINI_IMAGE_MODELS : PROVIDERS[slot.provider];
   const { edit } = request;
   const gpt26 = supportsImageComplexity(slot);
   const nativeEdit = Boolean(edit && gpt26 && provider.editUrl);
+  if (nativeEdit && request.aspect) fail("Native edits retain the input shape. Omit aspect.", 400, true);
   const references = edit && !nativeEdit
     ? [edit.image, ...(request.references ?? [])]
     : request.references?.length ? request.references : undefined;
@@ -515,8 +513,8 @@ export async function generateImageWith(
   const extras = extraParams(request.params);
   const url = wire ? wire.url(slot) : (nativeEdit && provider.editUrl) || provider.url(cfg);
   const body = {
-    ...extras,
     model: slot.model, prompt: request.prompt, ...(nativeEdit ? params : { ...params, size: generatedSize }),
+    ...extras, ...(request.draft && params.quality !== undefined && { quality: "low" }),
     ...(complexity && { complexity }), ...gif,
   };
   const payload = wire ? wire.body(body, references ?? [], request)

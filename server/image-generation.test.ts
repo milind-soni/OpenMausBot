@@ -406,6 +406,21 @@ describe("provider requests", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("keeps explicit image quality and blocks extra wire keys", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(BOTH, { prompt: "owl", params: { quality: "high", aspect_ratio: "invalid", webhook: "ignored" } }, { fetchImpl: fetchMock });
+    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]?.body));
+    expect(body.quality).toBe("high");
+    expect(body).not.toHaveProperty("aspect_ratio");
+    expect(body).not.toHaveProperty("webhook");
+  });
+
+  it("rejects a shape override for a native edit before sending an image", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await expect(generateImage(cfg("gpt-image-2.6-sunburst"), { prompt: "owl", aspect: "16:9", edit: { image: png(64, 64, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/shape/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("maps a wide request to OpenAI's landscape size at the provider's normal quality", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
     await generateImage(BOTH, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });

@@ -102,13 +102,12 @@ it does take. Basic OpenRouter requests skip the catalog read, and when the
 catalog cannot be read or omits a field, nothing is refused locally: OpenRouter
 clamps or refuses the value itself.
 
-Both `generate_image` and `edit_image` also accept an optional `params` object
-for provider-specific fields (for example `quality`, `background`, `seed` or
-`thinking_level`); reserved wire keys (`model`, `prompt`, `input_references`,
-`images`, `image`, `markup`, `response_format`, `n`) are ignored. Plain
-`edit_image` calls work on any connected reference-capable model (OpenAI, xAI,
-Gemini, OpenRouter or ModelGo); transparent `markup` masks still require
-GPT-Image-2.6 on OpenAI.
+Both `generate_image` and `edit_image` accept `params.seed` (an integer) and
+`params.quality` (`auto`, `low`, `medium` or `high`) where supported.
+Keep `aspect`, `resolution` and `output_format` at the top level. Plain edits
+use models that support reference images. Native OpenAI GPT-Image-2.6 edits
+keep the input shape, so omit `aspect`. Only these edits accept a transparent
+`markup` mask.
 
 ## Reference images
 
