@@ -11,6 +11,7 @@ import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
+  reorderSteeredMessages,
   drainSteeredMessages,
   hasQueuedSteeredMessages,
   holdSteeredQueue,
@@ -739,6 +740,75 @@ describe("steer-queue module", () => {
     expect(_queuedCount("thread-original-cancel")).toBe(1);
     expect(cancelSteeredMessage(bot.id, queued.id, "thread-original-cancel")).toBe(true);
     expect(_queuedCount("thread-original-cancel")).toBe(0);
+  });
+
+  it("reorders queued messages, notifies listeners, and drains in the new order", () => {
+    const bot = fakeBot("bot-reorder", "thread-reorder", true);
+    const store = fakeStore([bot]);
+    const first = queueSteeredMessage(bot.id, bot.threadId, "first");
+    const second = queueSteeredMessage(bot.id, bot.threadId, "second");
+    const third = queueSteeredMessage(bot.id, bot.threadId, "third");
+
+    const changes = vi.fn();
+    const stop = onSteeredQueueChange(changes);
+    try {
+      expect(reorderSteeredMessages(bot.id, bot.threadId, [third.id, first.id])).toBe(true);
+      expect(changes).toHaveBeenCalledTimes(1);
+      expect(queuedSteerSnapshot(() => true)[bot.threadId]?.map((item) => item.text)).toEqual(["third", "first", "second"]);
+
+      expect(reorderSteeredMessages(bot.id, bot.threadId, [second.id, third.id, first.id])).toBe(true);
+      expect(changes).toHaveBeenCalledTimes(2);
+      expect(queuedSteerSnapshot(() => true)[bot.threadId]?.map((item) => item.text)).toEqual(["second", "third", "first"]);
+
+      bot.busy = false;
+      const run = vi.fn();
+      drainSteeredMessages(store, run);
+      drainSteeredMessages(store, run);
+      expect(run.mock.calls.map((call) => call[2]).join("\n\n")).toBe("second\n\nthird\n\nfirst");
+    } finally {
+      stop();
+    }
+  });
+
+  it("rejects invalid reorder requests without mutating the queue", () => {
+    const bot = fakeBot("bot-reorder-bad", "thread-reorder-bad", true);
+    const first = queueSteeredMessage(bot.id, bot.threadId, "first");
+    const second = queueSteeredMessage(bot.id, bot.threadId, "second");
+
+    const changes = vi.fn();
+    const stop = onSteeredQueueChange(changes);
+    try {
+      expect(reorderSteeredMessages(bot.id, bot.threadId, [])).toBe(false);
+      expect(reorderSteeredMessages(bot.id, bot.threadId, [first.id, first.id])).toBe(false);
+      expect(reorderSteeredMessages(bot.id, bot.threadId, ["missing"])).toBe(false);
+      expect(reorderSteeredMessages("other-bot", bot.threadId, [second.id, first.id])).toBe(false);
+      expect(reorderSteeredMessages(bot.id, "other-thread", [second.id, first.id])).toBe(false);
+      expect(changes).not.toHaveBeenCalled();
+      expect(queuedSteerSnapshot(() => true)[bot.threadId]?.map((item) => item.text)).toEqual(["first", "second"]);
+    } finally {
+      stop();
+      cancelSteeredMessage(bot.id, first.id, bot.threadId);
+      cancelSteeredMessage(bot.id, second.id, bot.threadId);
+    }
+  });
+
+  it("keeps hidden rowId items pinned ahead of reordered visible items and rejects them in orderedIds", () => {
+    const bot = fakeBot("bot-reorder-hidden", "thread-reorder-hidden", true);
+    const store = fakeStore([bot]);
+    const hidden = queueSteeredMessage(bot.id, bot.threadId, "already in transcript", { rowId: "msg-1" });
+    const first = queueSteeredMessage(bot.id, bot.threadId, "first visible");
+    const second = queueSteeredMessage(bot.id, bot.threadId, "second visible");
+
+    expect(reorderSteeredMessages(bot.id, bot.threadId, [hidden.id, second.id])).toBe(false);
+    expect(reorderSteeredMessages(bot.id, bot.threadId, [second.id, first.id])).toBe(true);
+    expect(queuedSteerSnapshot(() => true)[bot.threadId]?.map((item) => item.text)).toEqual(["second visible", "first visible"]);
+
+    bot.busy = false;
+    const run = vi.fn();
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).toContain("already in transcript");
+    expect(run.mock.calls.map((call) => call[2]).join("\n\n")).toBe("already in transcript\n\nsecond visible\n\nfirst visible");
   });
 
   it("fires nothing when nothing is queued", () => {

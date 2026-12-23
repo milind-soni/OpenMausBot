@@ -14,12 +14,14 @@ import { startFresh } from "../fresh-start.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
 import { promptWithReply } from "../replies.ts";
+import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } from "../your-computer-consent.ts";
+import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
-import { _queuedCount, drainSteeredMessages, queuedSteeredMessage, queueSteeredMessage } from "../steer-queue.ts";
+import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
-import { ownWindowLine } from "../own-window-sends.ts";
+import { ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE } from "../browser-page.ts";
@@ -169,6 +171,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const reorderQueued = async (body: unknown) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/queue/reorder`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
   const steerQueued = async (queueId: string) => {
     const response = await fetch(`${base}/api/bots/${bot.id}/queue/${queueId}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() };
@@ -192,8 +198,43 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("reordering the bot queue", () => {
+  it("reorders queued messages and validates input, ownership, and missing ids", async () => {
+    let refusal: string | null = null;
+    const f = await fixture({
+      runOwners: { removeRefusal: () => refusal },
+    });
+    const first = queueSteeredMessage(f.bot.id, f.threadId, "first");
+    const second = queueSteeredMessage(f.bot.id, f.threadId, "second");
+    try {
+      for (const threadId of [null, 42, {}, " "]) {
+        expect(await f.reorderQueued({ threadId, queueIds: [first.id, second.id] })).toMatchObject({ status: 400 });
+      }
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [] })).toMatchObject({ status: 400 });
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [first.id, first.id] })).toMatchObject({ status: 400 });
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: ["missing"] })).toMatchObject({ status: 404 });
+
+      refusal = "someone else queued this";
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [second.id, first.id] })).toMatchObject({
+        status: 403,
+        body: { code: "queued_not_yours" },
+      });
+
+      refusal = null;
+      expect(await f.reorderQueued({ threadId: f.threadId, queueIds: [second.id, first.id] })).toEqual({
+        status: 200,
+        body: { ok: true, threadId: f.threadId },
+      });
+      expect(queuedSteerSnapshot(() => true)[f.threadId]?.map((item) => item.text)).toEqual(["second", "first"]);
+    } finally {
+      cancelSteeredMessage(f.bot.id, first.id, f.threadId);
+      cancelSteeredMessage(f.bot.id, second.id, f.threadId);
+    }
+  });
+});
 
 describe("steering the held bot queue", () => {
   async function running() {
@@ -251,6 +292,89 @@ describe("steering the held bot queue", () => {
   });
 });
 
+describe("POST /api/threads/:id/respond from a desktop notification", () => {
+  it("keeps routine computer consent in the chat without a Deny action on the banner", async () => {
+    const f = await fixture();
+    const notify = vi.fn();
+    const ask = askToUseYourComputer({ store: f.store, notify }, f.bot, { threadId: f.threadId, generation: "turn", routine: true });
+    const card = f.store.messagesFor(f.threadId).at(-1)?.card;
+    expect(resolveYourComputerAsk(card!.requestId!, "allow")).toBe(true);
+    await ask;
+    expect(notify.mock.calls[0][0]).toMatchObject({ kind: "approval", threadId: f.threadId });
+    expect(notify.mock.calls[0][0]).not.toHaveProperty("denial");
+  });
+
+  it("denies a computer consent prompt only from its own banner, without sending it to an engine", async () => {
+    const answerRequest = vi.fn();
+    const f = await fixture({
+      requestBehavior: (value: string) => value,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      liveRequestMessage: () => undefined,
+      answerRequest,
+    });
+    const notify = vi.fn();
+    const ask = askToUseYourComputer({ store: f.store, notify }, f.bot, { threadId: f.threadId, generation: "turn" });
+    const declined = expect(ask).rejects.toBeInstanceOf(YourComputerDeclined);
+    const { threadId, requestId, messageId } = notify.mock.calls[0][0].denial;
+    expect(threadId).toBe(f.threadId);
+    const tap = { requestId, behavior: "deny", notificationMessageId: messageId };
+    expect((await f.respond({ ...tap, behavior: "allow" })).body.outcome).toBe("unavailable");
+    expect((await f.respond({ ...tap, notificationMessageId: "old" })).body.outcome).toBe("unavailable");
+    expect((await f.respond(tap)).body.outcome).toBe("rejected");
+    await declined;
+    expect(f.store.messagesFor(threadId).find((m) => m.id === messageId)?.card?.answered).toBe("deny");
+    expect((await f.respond(tap)).body.outcome).toBe("unavailable");
+    expect(answerRequest).not.toHaveBeenCalled();
+  });
+
+  it("only denies the exact live permission card, even if a provider reuses its request ID", async () => {
+    let liveId: string | undefined;
+    const resolveAccessRequest = vi.fn(() => ({ status: 200, body: { outcome: "rejected" } }));
+    const deliver = vi.fn(() => "rejected");
+    const answerRequest = vi.fn((...args: Parameters<BotMessageRouteDeps["answerRequest"]>) => {
+      const [threadId, , requestId, behavior, , , , , , messageId] = args;
+      if (!messageId || !liveDenialMessage(f.store.messagesFor(threadId), liveId, requestId, messageId, behavior)) return "unavailable";
+      return deliver();
+    });
+    let replaceBeforeDelivery = false;
+    const f = await fixture({
+      requestBehavior: (value: string) => value,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      liveRequestMessage: () => liveId,
+      resolveAccessRequest,
+      botForThread: () => {
+        if (replaceBeforeDelivery) liveId = f.store.appendMessage(f.threadId, { role: "bot", kind: "options", card }).id;
+        return null;
+      },
+      answerRequest,
+    });
+    const card = { title: "Run command", subtitle: "ls", options: ["Allow", "Deny"], requestType: "permission" as const, requestId: "req", tool: "Bash" };
+    const message = f.store.appendMessage(f.threadId, { role: "bot", kind: "options", card });
+    const tap = { requestId: "req", behavior: "deny", notificationMessageId: message.id };
+    const stale = { status: 200, body: { ok: true, outcome: "unavailable" } };
+    expect(await f.respond(tap)).toEqual(stale);
+    liveId = message.id;
+    expect(await f.respond({ ...tap, behavior: "allow" })).toEqual(stale);
+    expect(await f.respond({ ...tap, notificationMessageId: "old" })).toEqual(stale);
+    expect(answerRequest).not.toHaveBeenCalled();
+    expect((await f.respond(tap)).body.outcome).toBe("rejected");
+    for (const closed of [{ answered: "allowed-once" }, { expired: true }, { dismissed: true }]) {
+      f.store.patchMessage(f.threadId, message.id, { card: { ...card, ...closed } });
+      expect(await f.respond(tap)).toEqual(stale);
+    }
+    expect(answerRequest).toHaveBeenCalledOnce();
+    f.store.patchMessage(f.threadId, message.id, { card });
+    replaceBeforeDelivery = true;
+    expect(await f.respond(tap)).toEqual(stale);
+    expect(liveId).not.toBe(message.id);
+    expect(answerRequest).toHaveBeenCalledTimes(2);
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(resolveAccessRequest).not.toHaveBeenCalled();
+  });
+});
 
 describe("POST /api/threads/:id/respond skill batches", () => {
   it("routes per-item decisions and reviewed hashes to the skill resolver", async () => {
@@ -530,6 +654,15 @@ describe("running a request again where several people write", () => {
 
 describe("POST /api/bots/:id/messages and who typed it", () => {
   const words = "Look at this and /standup it";
+
+  it("binds a signed-in settings send to its sender without conferring desktop window access", async () => {
+    const { threadId, post } = await fixture({ messageSender: () => ({ id: "owner", name: "Owner" }) });
+    const plain = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-session": "paired" });
+    expect(plain.status).toBe(202);
+    expect(settingsSessionLine(threadId, SEND, words, "owner")).toBe(true);
+    expect(settingsSessionLine(threadId, SEND, words, "other")).toBe(false);
+    expect(ownWindowLine(threadId, plain.body.message)).toBe(false);
+  });
 
   it("takes a plain send from the desktop's own page as a person's", async () => {
     const { threadId, post } = await fixture();
