@@ -88,7 +88,9 @@ export function ReactAction({ threadId, message }: { threadId: string; message: 
       const fitsLeft = button.right - box.width >= room.left + 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
-      setEnd(!fitsStart && fitsEnd);
+      const startRoom = rtl ? button.right - room.left : room.right - button.left;
+      const endRoom = rtl ? room.right - button.left : button.right - room.left;
+      setEnd(!fitsStart && (fitsEnd || (startRoom < box.width && endRoom > startRoom)));
     }
     const choices = [...(rowRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     (choices.find((choice) => choice.getAttribute("aria-pressed") === "true") ?? choices[0])?.focus();
