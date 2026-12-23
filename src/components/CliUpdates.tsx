@@ -30,6 +30,11 @@ const ROUTE = "/api/updates/clis";
 /** Reads the AI apps with a newer release when Settings opens and while one updates; a session without the admin scope
  * is refused once and never asks again. */
 export function CliUpdatesProvider({ children }: { children: ReactNode }) {
+  const parent = useContext(CliUpdatesContext);
+  return parent ? <>{children}</> : <UpdateState>{children}</UpdateState>;
+}
+
+function UpdateState({ children }: { children: ReactNode }) {
   const { refreshInstances } = useStoreActions();
   const [rows, setRows] = useState<CliUpdateRow[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
@@ -37,9 +42,14 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
   const clearing = useRef(new Map<string, number>());
   useEffect(() => () => { for (const timer of clearing.current.values()) window.clearTimeout(timer); }, []);
 
+  const revision = useRef(0);
+  const pending = useRef(new Set<string>());
   const read = useCallback((fresh: boolean) => {
+    const id = ++revision.current;
     void unlessRefused(ROUTE, () => api<CliUpdatesAnswer>(`${ROUTE}${fresh ? "?fresh=1" : ""}`, { background: !fresh }), { clis: [] })
-      .then((answer) => setRows(Array.isArray(answer?.clis) ? answer.clis : []), () => {});
+      .then((answer) => {
+        if (id === revision.current && !pending.current.size) setRows(Array.isArray(answer?.clis) ? answer.clis : []);
+      }, () => {});
   }, []);
 
   useEffect(() => {
@@ -71,11 +81,15 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
   }, [rows, refreshInstances]);
 
   const start = useCallback((key: string) => {
+    if (pending.current.has(key)) return;
+    pending.current.add(key);
+    revision.current++;
     setRows((now) => now.map((row) => row.key === key ? { ...row, state: "waiting" } : row));
     api<{ cli: CliUpdateRow }>(`${ROUTE}/${encodeURIComponent(key)}`, { method: "POST", body: "{}" })
       .then(({ cli }) => setRows((now) => now.map((row) => row.key === key ? cli : row)))
       .catch((cause: unknown) => setRows((now) => now.map((row) => row.key === key
-        ? { ...row, state: "failed", reason: cause instanceof Error ? cause.message : String(cause) } : row)));
+        ? { ...row, state: "failed", reason: cause instanceof Error ? cause.message : String(cause) } : row)))
+      .finally(() => { pending.current.delete(key); revision.current++; });
   }, []);
 
   const shown = rows.filter((row) => !(row.state === "updated" && gone.has(`${row.key}@${row.version ?? row.latest}`)));
@@ -150,18 +164,21 @@ const noticeOf = (row: CliUpdateRow) => `cli-update:${row.key}:${row.latest}`;
 function CliUpdateNotice() {
   const updates = useContext(CliUpdatesContext);
   const instances = useStoreSelector((s) => s.instances);
-  const [, setDismissed] = useState<string | null>(null);
-  const row = updates?.rows.find((one) => !noticeSeen(undefined, noticeOf(one))
-    && one.instanceIds.some((id) => instances.some((instance) => instance.instanceId === id && !instance.readOnly)));
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<string>();
+  const eligible = updates?.rows.filter(one => !dismissed.has(noticeOf(one)) && !noticeSeen(undefined, noticeOf(one))
+    && one.instanceIds.some(id => instances.some(instance => instance.instanceId === id && !instance.readOnly)));
+  const row = eligible?.find(one => one.key === selected) ?? eligible?.[0];
   if (!updates || !row) return null;
   const dismiss = () => {
     dismissNotice(undefined, noticeOf(row));
-    setDismissed(noticeOf(row));
+    setDismissed(current => new Set(current).add(noticeOf(row)));
+    setSelected(undefined);
   };
   return <NoticeCard titleId="cli-update-title" notice="cli-update" corner="top-end" icon={Download}
     title={t("cliUpdateNotice.title", { name: row.name })} onDismiss={dismiss} dismissLabel={t("notice.notNow")}>
     <p className="mb-3 mt-1 text-[13px] text-ink-secondary">{t("cliUpdateNotice.body")}</p>
-    <CliUpdateLine row={row} start={() => updates.start(row.key)} />
+    <CliUpdateLine key={row.key} row={row} start={() => { setSelected(row.key); updates.start(row.key); }} />
   </NoticeCard>;
 }
 
