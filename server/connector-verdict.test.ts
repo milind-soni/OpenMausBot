@@ -10,6 +10,7 @@ import {
   connectorCallFromFrame,
   connectorRefusalText,
   connectorScopeRefusalText,
+  connectorVerdictRows,
   connectorUnrecognizedText,
   evaluateConnectorTools,
   serviceSlugFor,
@@ -318,5 +319,22 @@ describe("refusal text", () => {
     const tools = connectorCallFromFrame(toolsCall("GMAIL_SEND_EMAIL", {}));
     expect(connectorScopeRefusalText(tools, "app", "Scout", "Gmail", "Send email")).toContain("Scout has not been given access to Gmail");
     expect(connectorScopeRefusalText(tools, "write", "Scout", "Gmail", "Send email")).toContain("Gmail is read-only for Scout, and Send email would write to it");
+  });
+});
+
+describe("connectorVerdictRows", () => {
+  it("records one row for a call that went through", () => {
+    const verdict = evaluateConnectorTools(["GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"], { gmail: { tools: "*" } });
+    expect(connectorVerdictRows(["GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"], verdict)).toEqual([
+      { tool: "GMAIL_SEND_EMAIL", summary: "allowed GMAIL_SEND_EMAIL, GMAIL_FETCH_EMAILS", decision: "auto-approved", rule: "connectorTools.gmail" },
+    ]);
+  });
+
+  it("records a row per refused tool, saying why", () => {
+    const verdict = evaluateConnectorTools(["GMAIL_SEND_EMAIL", "SLACK_SEND_MESSAGE"], { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } });
+    expect(connectorVerdictRows(["GMAIL_SEND_EMAIL", "SLACK_SEND_MESSAGE"], verdict)).toEqual([
+      { tool: "GMAIL_SEND_EMAIL", summary: "tool is not in this service's grant", decision: "auto-denied", rule: "connectorTools.gmail" },
+      { tool: "SLACK_SEND_MESSAGE", summary: "service is not granted", decision: "auto-denied", rule: "connectorTools.slack" },
+    ]);
   });
 });

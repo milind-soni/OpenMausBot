@@ -71,6 +71,17 @@ describe("Settings search in Simple mode", () => {
     expect(document.activeElement).toBe(search());
   });
 
+  it("returns to the field from the first result and opens it with Enter", () => {
+    type("phone");
+    const press = (key: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(document.querySelector("[data-settings-hit]"));
+    press("ArrowUp");
+    expect(document.activeElement).toBe(search());
+    press("Enter");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "devices" });
+  });
+
   it("lists rows with where they live, the place's or the app's own name first", () => {
     type("notifications");
     const first = document.querySelector<HTMLButtonElement>("[data-settings-hit]")!;

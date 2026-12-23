@@ -1,6 +1,6 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -9,14 +9,17 @@ import { instanceEnvNames } from "../../bot-box/env.ts";
 import { cloudHomeConfigured } from "../../cloud-home.ts";
 import { DATA_DIR, OPENCODE_PROVIDER_ENV } from "../../config.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
+import { augmentedPath, findCliCandidates, type ResolvedSpawn } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { applyStandaloneSpawnEnv } from "../../engine-install.ts";
 import { OPENCODE_STANDALONE } from "./opencode-release.ts";
 import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { offeredModels } from "./config-options.ts";
-import type { AcpRequestSteer } from "./steer.ts";
+import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
+import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
+import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
@@ -28,10 +31,12 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
+import { openCodeLoginsFingerprint, openCodeSignIns, storedAuthPaths } from "./opencode-sign-ins.ts";
+import { readOpenCodeGoUsage } from "./opencode-usage.ts";
 import { forgetStartupModelCache, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
-import { execCliBoxed } from "../../procs.ts";
+import { execCliBoxed, resolveCli } from "../../procs.ts";
 import {
   catalogFromOpenCodeSession,
   DISCOVERY_TIMEOUT_MS,
@@ -46,11 +51,8 @@ import {
 export { catalogFromOpenCodeSession, surveyOpenCodeEfforts } from "./opencode-probe.ts";
 export { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
 
-/** OpenCode 2.3.0 has the ACP request `_session/steering` and reports it at `initialize` in `_meta.steering.supported`. */
 export const OPENCODE_STEER: AcpRequestSteer = {
-  kind: "request",
-  method: "_session/steering",
-  supported: (init) => (init as { _meta?: { steering?: { supported?: unknown } } } | null)?._meta?.steering?.supported === true,
+  ...SESSION_STEERING,
   steerImagePaths: true,
 };
 
@@ -75,7 +77,67 @@ interface DiscoveryCache {
 }
 
 const discoveryContexts = new Map<string, DiscoveryContext>();
-const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; cache: DiscoveryCache; config?: string }>();
+const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; cache: DiscoveryCache; config?: string; allowEnv: readonly string[] }>();
+
+export function isOpenCodeV2OrNewer(version: string | null | undefined): boolean {
+  const parsed = version ? parseVersionTriple(version) : null;
+  return parsed !== null && parsed[0] >= 2;
+}
+
+const VERSION_PROBE_TIMEOUT_MS = 15_000;
+const FALLBACK_VERSION_TTL_MS = 5 * 60_000;
+const OPAQUE_WINDOWS_SHIM = /\.(?:cmd|bat)$/iu;
+
+function fileStamp(file: string): string | null {
+  try {
+    const real = realpathSync(file);
+    const stat = statSync(real);
+    return stat.isFile() ? `${real}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolvedArgsStamp(args: readonly string[]): string[] {
+  return args.map((arg) => fileStamp(arg) ?? `arg:${arg}`);
+}
+
+export function cliBinaryStamp(
+  cli: string,
+  env: OpenCodeEnv,
+  platform: NodeJS.Platform = process.platform,
+  resolveSpawn: (command: string) => ResolvedSpawn = (command) => resolveCli(command),
+): { key: string; strong: boolean } {
+  const resolved = resolveSpawn(cli);
+  const envStamp = resolved.env ? JSON.stringify(Object.entries(resolved.env).sort()) : "";
+  if (platform === "win32") {
+    const explicitPath = isAbsolute(resolved.command) || /[\\/]/.test(resolved.command) || /^[a-zA-Z]:/.test(resolved.command);
+    const commandStamp = explicitPath ? fileStamp(resolved.command) : null;
+    if (!commandStamp || OPAQUE_WINDOWS_SHIM.test(resolved.command)) {
+      return { key: [commandStamp ?? resolved.command, ...resolvedArgsStamp(resolved.args), envStamp, augmentedPath()].join("\0"), strong: false };
+    }
+    return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
+  }
+  const path = env.PATH ?? env.Path ?? augmentedPath();
+  const candidate = findCliCandidates(resolved.command, path).find(file => {
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
+  const commandStamp = candidate ? fileStamp(candidate) : null;
+  if (!commandStamp) return { key: `${cli}\0${path}`, strong: false };
+  return { key: [commandStamp, ...resolvedArgsStamp(resolved.args), envStamp].join("\0"), strong: true };
+}
+
+function probeOpenCodeVersion(cli: string, env: OpenCodeEnv, allowEnv: readonly string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    execCliBoxed(cli, ["--version"], { timeout: VERSION_PROBE_TIMEOUT_MS, env, box: { allowEnv, engine: "opencodeGo" } },
+      (error, stdout, stderr) => resolve(error ? null : versionFromProbe(stdout, stderr)));
+  });
+}
 
 function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly string[], instanceId?: string, active?: DiscoveryContext): DiscoveryContext {
   // OpenCode configs can reference arbitrary {env:NAME} values, including credentials.
@@ -84,7 +146,7 @@ function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly stri
     if (instanceId !== undefined && (name === "CLAUDE_AGENT_SDK_VERSION" || name === "NoDefaultCurrentDirectoryInExePath") && !allowEnv.includes(name)) return false;
     return env[name] !== undefined;
   }).sort().map((name) => [name, env[name]]);
-  const identity = [instanceId, cli, opencodeConfigDir(env), storedAuthPaths(env), storedGoLogin(env), entries, [...new Set(allowEnv)].sort()];
+  const identity = [instanceId, cli, opencodeConfigDir(env), storedAuthPaths(env), openCodeLoginsFingerprint(env), entries, [...new Set(allowEnv)].sort()];
   const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
   const owner = instanceId === undefined ? key : `instance:${instanceId}`;
   const existing = discoveryContexts.get(owner);
@@ -286,32 +348,11 @@ function withEfforts(
   return efforts.length ? { ...rest, variants: efforts } : rest;
 }
 
-function storedGoLogin(env: OpenCodeEnv) {
-  const texts = [env.OPENCODE_AUTH_CONTENT?.trim()];
-  for (const path of storedAuthPaths(env)) {
-    try { texts.push(readFileSync(path, "utf8")); } catch {}
-  }
-  for (const raw of texts) {
-    if (!raw) continue;
-    try {
-      const entry = (JSON.parse(raw) as Record<string, unknown>)["opencode-go"];
-      const record = entry && typeof entry === "object" && !Array.isArray(entry)
-        ? entry as { key?: unknown; access?: unknown; refresh?: unknown } : undefined;
-      if (record && (record.key || record.access || record.refresh)) return [record.key, record.access, record.refresh];
-    } catch {}
-  }
-  return null;
-}
-
 /** A partial listing (OpenCode 2's shared background service can answer before its catalog refetch has reached the
  * Go provider) must not silently hide the Go models an account still holds: keep the earlier read's Go models and
  * mark the read unconfirmed, so the next start reads the catalog again instead of the partial one standing for hours. */
-function withHeldGoModels(
-  catalog: ModelCatalog,
-  previous: ModelCatalog,
-  environment: Record<string, string | undefined>,
-): ModelCatalog {
-  if (!storedGoLogin(environment)) return catalog;
+function withHeldGoModels(catalog: ModelCatalog, previous: ModelCatalog, goLogin: boolean): ModelCatalog {
+  if (!goLogin) return catalog;
   if (catalog.options.some((option) => option.id.startsWith(OPENCODE_GO_MODEL_PREFIX))) return catalog;
   const held = previous.options.filter((option) => option.id.startsWith(OPENCODE_GO_MODEL_PREFIX)
     && !catalog.options.some((present) => present.id === option.id));
@@ -332,11 +373,17 @@ export async function discoverOpenCodeModels(
   const allowEnv = options.allowEnv ?? [];
   const { context, cache } = discoveryState(environment, cli, allowEnv);
   if (context.superseded || context.cache !== cache) return NO_MODELS;
-  const settleMs = options.refresh && !await refreshOpenCodeModelCache(cli, environment, allowEnv)
+  const [refreshed, version] = await Promise.all([
+    options.refresh ? refreshOpenCodeModelCache(cli, environment, allowEnv) : Promise.resolve(false),
+    probeOpenCodeVersion(cli, environment, allowEnv),
+  ]);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
+  const settleMs = options.refresh && !refreshed
     ? options.settleMs ?? SELF_REFRESH_SETTLE_MS
     : 0;
   // A listing ends long before a catalog refetch would: it reads the cache, unless it waits for OpenCode 2's own refetch.
-  const listing = settleMs ? environment : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
+  const listing = settleMs ? { ...environment } : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
+  if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(listing);
   const probeSession = () => probeOpenCodeSession(cli, listing, DISCOVERY_TIMEOUT_MS, settleMs, allowEnv);
   const readMetadata = () => runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
   let [session, verbose] = await Promise.allSettled([probeSession(), readMetadata()]);
@@ -363,7 +410,8 @@ export async function discoverOpenCodeModels(
   if (context.superseded || context.cache !== cache) return NO_MODELS;
   const previous = cache.lastSuccessfulCatalog;
   if (!catalog) return previous ? { ...previous } : NO_MODELS;
-  if (previous) catalog = withHeldGoModels(catalog, previous, environment);
+  if (previous) catalog = withHeldGoModels(catalog, previous, (await openCodeSignIns(cli, environment, allowEnv)).go);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
   if (options.refresh && !sameModelIds(previous, catalog)) cache.catalogRevision++;
   cache.lastSuccessfulCatalog = catalog;
   return catalog;
@@ -405,8 +453,6 @@ export function resetOpenCodeModelCache() {
     if (context.superseded || !owner.startsWith("instance:")) discoveryContexts.delete(owner);
   }
 }
-
-export const resetOpenCodeGoModelCache = resetOpenCodeModelCache;
 
 /** Provider keys come from the server's env only when it is the person's own shell: never on a Cloud
  * home, hosted team, managed desktop or open sign-in list, where every bot would bill the operator's key. */
@@ -516,49 +562,9 @@ export function openCodeLogPath(env: Record<string, string | undefined>): string
   return join(env.XDG_DATA_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".local", "share"), "opencode", "log", "opencode.log");
 }
 
-/** The CLI is xdg-flavoured on every platform (`opencode auth list` on macOS prints
- * `~/.local/share/opencode/auth.json`), so the xdg path comes first. */
-function storedAuthPaths(env: Record<string, string | undefined>): string[] {
-  const home = env.HOME || env.USERPROFILE || homedir();
-  const roots = [
-    env.XDG_DATA_HOME || join(home, ".local", "share"),
-    process.platform === "darwin"
-      ? join(home, "Library", "Application Support")
-      : process.platform === "win32"
-        ? env.LOCALAPPDATA || join(home, "AppData", "Local")
-        : "",
-  ].filter(Boolean);
-  return [...new Set(roots)].map((root) => join(root, "opencode", "auth.json"));
-}
-
-function usableAuthEntry(parsed: Record<string, unknown>): boolean {
-  return Object.values(parsed).some((auth) => {
-    if (!auth || typeof auth !== "object" || Array.isArray(auth)) return false;
-    const entry = auth as { key?: unknown; access?: unknown; refresh?: unknown };
-    return Boolean(entry.key || entry.access || entry.refresh);
-  });
-}
-
-function hasStoredOpenCodeAuth(env: Record<string, string | undefined>) {
-  const candidates: string[] = [];
-  if (env.OPENCODE_AUTH_CONTENT) candidates.push(env.OPENCODE_AUTH_CONTENT);
-  for (const path of storedAuthPaths(env)) {
-    try {
-      candidates.push(readFileSync(path, "utf8"));
-    } catch {}
-  }
-  return candidates.some((raw) => {
-    try {
-      return usableAuthEntry(JSON.parse(raw) as Record<string, unknown>);
-    } catch {
-      return false;
-    }
-  });
-}
-
 /** A login, a key or a provider key of the person's own: what makes OpenCode more than Zen's free models. */
-function ownOpenCodeAccess(env: Record<string, string | undefined>): boolean {
-  return Boolean(env.OPENCODE_API_KEY) || hasStoredOpenCodeAuth(env) || OPENCODE_PROVIDER_ENV.some((key) => Boolean(env[key]?.trim()));
+function ownOpenCodeAccess(env: Record<string, string | undefined>, storedLogin: boolean): boolean {
+  return Boolean(env.OPENCODE_API_KEY) || storedLogin || OPENCODE_PROVIDER_ENV.some((key) => Boolean(env[key]?.trim()));
 }
 
 /** OpenCode's own providers: Zen (some models free without a login) and Go (a subscription). */
@@ -592,35 +598,6 @@ export function openCodeOwnedDirectories(botId?: string, cwd?: string): string[]
   // One path segment only: a bot id never names a folder outside its own.
   if (botId && /^[\w-][\w.-]*$/u.test(botId) && botId !== "..") directories.push(join(DATA_DIR, "workspaces", botId));
   return cwd ? directories.filter((directory) => !withinFolder(cwd, directory)) : directories;
-}
-
-/** JSON with comments and trailing commas, as OpenCode reads its config. */
-function parseJsonc(text: string): unknown {
-  let plain = "";
-  let inString = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]!;
-    if (inString) {
-      plain += character;
-      if (character === "\\") plain += text[++index] ?? "";
-      else if (character === '"') inString = false;
-    } else if (character === '"') {
-      inString = true;
-      plain += character;
-    } else if (character === "/" && text[index + 1] === "/") {
-      while (index < text.length && text[index] !== "\n") index += 1;
-      plain += "\n";
-    } else if (character === "/" && text[index + 1] === "*") {
-      index += 2;
-      while (index < text.length && !(text[index] === "*" && text[index + 1] === "/")) index += 1;
-      index += 1;
-    } else plain += character;
-  }
-  try {
-    return JSON.parse(plain.replace(/,(\s*[}\]])/gu, "$1"));
-  } catch {
-    return undefined;
-  }
 }
 
 function readText(path: string): string | undefined {
@@ -738,18 +715,6 @@ export function describeOpenCodeAccountError(
   }
 }
 
-/** A running `opencode acp` never re-reads auth.json, so a login change needs a fresh process. */
-function openCodeLoginsFingerprint(env: Record<string, string | undefined>): string {
-  return storedAuthPaths(env).map((path) => {
-    try {
-      const stat = statSync(path);
-      return `${stat.size}:${stat.mtimeMs}`;
-    } catch {
-      return "-";
-    }
-  }).join("|");
-}
-
 /** `ownAccess` hears, per instance, whether its last sign-in read found access of the person's own. */
 const support = (
   loadCatalog: OpenCodeCatalogLoader,
@@ -760,6 +725,23 @@ const support = (
   const currentCache = () => activeContext?.superseded ? undefined : activeContext?.cache;
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
+  let cachedVersion: { key: string; version: string; expiresAt: number } | null = null;
+  let pendingVersion: { key: string; promise: Promise<string | null> } | null = null;
+  const cachedOpenCodeVersion = async (cli: string, env: OpenCodeEnv, allowEnv: readonly string[]): Promise<string | null> => {
+    const { key, strong } = cliBinaryStamp(cli, env);
+    if (cachedVersion?.key === key && (strong || cachedVersion.expiresAt > Date.now())) return cachedVersion.version;
+    if (pendingVersion?.key === key) return pendingVersion.promise;
+    const promise = probeOpenCodeVersion(cli, env, allowEnv).then((version) => {
+      if (version && cliBinaryStamp(cli, env).key === key) {
+        cachedVersion = { key, version, expiresAt: strong ? Number.POSITIVE_INFINITY : Date.now() + FALLBACK_VERSION_TTL_MS };
+      }
+      return version;
+    }).finally(() => {
+      if (pendingVersion?.promise === promise) pendingVersion = null;
+    });
+    pendingVersion = { key, promise };
+    return promise;
+  };
   const discover: OpenCodeCatalogLoader = async (...args) => {
     const started = generation;
     const cache = currentCache();
@@ -809,19 +791,25 @@ const support = (
     transformEnv: (env, config, instanceId, instanceEnvironment) => {
       withholdProviderKeysWhenManaged(env, config, instanceId, instanceEnvironment);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
+      const allowEnv = instanceEnvNames(instanceEnvironment, env);
       const context = activeContext?.superseded ? activeContext
-        : discoveryContext(env, config.cli, instanceEnvNames(instanceEnvironment, env), instanceId, activeContext);
+        : discoveryContext(env, config.cli, allowEnv, instanceId, activeContext);
       if (activeContext !== context) {
         activeContext = context;
         generation++;
         priceCatalog = undefined;
       }
-      preparedContexts.set(env, { context, cache: context.cache, config: env.OPENCODE_CONFIG_CONTENT });
+      preparedContexts.set(env, { context, cache: context.cache, config: env.OPENCODE_CONFIG_CONTENT, allowEnv });
       declareLiveOpenCodeModels(env, sources.liveLists);
       // OpenCode 2.3.1+ reads CLAUDE.md, and ~/.claude/CLAUDE.md, where no AGENTS.md is found: the person's own Claude
       // Code instructions are not a bot's. Only those: OPENCODE_DISABLE_CLAUDE_CODE would also drop the .claude/skills
       // folders the app places bots' skills in.
       env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT = "1";
+    },
+    resolveCommand: async (env, config) => {
+      const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
+      if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
+      return { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
     spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
@@ -839,12 +827,18 @@ const support = (
       ].map((permission) => [permission, "allow"])));
     },
     pickAuthMethod: () => null,
+    readPlanUsage: async (environment, config, _instanceId, allowEnv) => {
+      const usageEnv = { ...environment };
+      if (isOpenCodeV2OrNewer(await cachedOpenCodeVersion(config.cli, usageEnv, allowEnv))) {
+        disableOpenCodeAutomations(usageEnv);
+      }
+      return readOpenCodeGoUsage(config.cli, usageEnv, allowEnv);
+    },
     authFailure: "continue",
     isAuthenticated: async (env, config, instanceId, allowEnv) => {
-      ownAccess.set(instanceId, ownOpenCodeAccess(env));
-      return Boolean(env.OPENCODE_API_KEY)
-        || hasStoredOpenCodeAuth(env)
-        || await canRunOpenCode(env, config.cli, discover, allowEnv);
+      const storedLogin = (await openCodeSignIns(config.cli, env, allowEnv)).any;
+      ownAccess.set(instanceId, ownOpenCodeAccess(env, storedLogin));
+      return Boolean(env.OPENCODE_API_KEY) || storedLogin || await canRunOpenCode(env, config.cli, discover, allowEnv);
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
@@ -947,8 +941,6 @@ export function classifyOpenCodeError(error: unknown): ProviderErrorCode | undef
   return undefined;
 }
 
-export const classifyOpenCodeGoError = classifyOpenCodeError;
-
 export type { OpenCodeRefreshSchedule };
 
 /** Its status says `freeFallback` while only Zen's free no-login models make it ready (contracts.ts). */
@@ -978,6 +970,4 @@ export function createOpenCodeDriver(
   };
 }
 
-export const createOpenCodeGoDriver = createOpenCodeDriver;
 export const OpenCodeDriver = createOpenCodeDriver();
-export const OpenCodeGoDriver = OpenCodeDriver;

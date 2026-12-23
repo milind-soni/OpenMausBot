@@ -27,6 +27,7 @@ import {
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
   markDraftEdited,
+  saveDrafts,
   prependComposerDraft,
   recoverFailedComposerSend,
   rememberFailedComposerSend,
@@ -442,7 +443,8 @@ export function Composer({
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
-      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      // The Steer chip is a person's explicit override: force the queue head into the current speaker's turn.
+      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, force: true, onError: settle, onSettled: settle });
       else settle();
     } else if (bot && canSteer && !queuedImagesNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
@@ -628,6 +630,7 @@ export function Composer({
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
+    saveDrafts();
     setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
@@ -794,7 +797,7 @@ export function Composer({
         )}
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
-        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-1 gap-y-1.5" : "gap-1")}>
+        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-2 gap-y-2" : "gap-1")}>
           <input
             ref={fileInput}
             type="file"
@@ -934,7 +937,7 @@ export function Composer({
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} />
           )}
-          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
+          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto min-h-8 self-end touch:min-h-10")}>
           {(simpleDock ? stoppable : busy && mayStop) && !locked && (
           <button
             onClick={() => { tapHaptic(); interruptTurn(); }} data-composer-end="stop"

@@ -1,11 +1,12 @@
-import { createServer, request } from "node:http";
+import { createServer, request, type RequestListener } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BOX_EGRESS_RULES, boxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
+import { createLinkMux, type LinkMux } from "../../electron/device-link-protocol.mjs";
+import { BOX_EGRESS_RULES, boxAllowDecide, boxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
 
 const PUBLIC = { address: "203.0.113.7", family: 4 };
 
@@ -149,6 +150,79 @@ linuxBox("the box's egress gate", () => {
     await expect.poll(() => requests[1]!.closed).toBe(true);
   });
 
+  /** A gate whose names only the office computer at the far end of a link can reach, and the web server there. */
+  async function office(answer: RequestListener) {
+    const site = createServer(answer);
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    const cloud: LinkMux = createLinkMux({ send: (frame) => queueMicrotask(() => computer.receive(frame)) });
+    const computer: LinkMux = createLinkMux({
+      send: (frame) => queueMicrotask(() => cloud.receive(frame)),
+      accept: async () => ({ socket: connect(port, "127.0.0.1") }),
+    });
+    cleanup.push(() => { cloud.close(); computer.close(); });
+    const opened = await gate({ upstream: () => ({ name: "Office", open: (target) => cloud.open(target) }) });
+    return { socketPath: opened.socketPath, link: cloud };
+  }
+
+  it("carries a plain HTTP request through a connector, which alone can reach the name", async () => {
+    const { socketPath, link } = await office((req, res) => res.end(`served ${req.headers.host}${req.url}`));
+    expect(await getVia(socketPath, "http://wiki.invalid/page?id=1")).toEqual({ status: 200, body: "served wiki.invalid/page?id=1" });
+    await expect.poll(() => link.size).toBe(0);
+  });
+
+  it("closes the connector's stream when a plain HTTP client leaves in the middle of a download", async () => {
+    let closed = false;
+    const { socketPath, link } = await office((req, res) => {
+      req.socket.on("close", () => { closed = true; });
+      res.end(Buffer.alloc(32 * 1024 * 1024));
+    });
+    const client = sendGet(socketPath, "http://files.invalid/big");
+    await new Promise((resolve) => client.once("data", resolve));
+    client.destroy();
+    await expect.poll(() => link.size).toBe(0);
+    await expect.poll(() => closed).toBe(true);
+  });
+
+  /** Whether a client of the gate got a whole answer; `onData` runs once its first bytes are in. */
+  function downloadIsWhole(socketPath: string, url: string, onData: () => void): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const req = request({ socketPath, path: url, headers: { host: new URL(url).host } }, (res) => {
+        res.once("data", onData).on("error", () => {}).on("close", () => resolve(res.complete));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  it("breaks off a plain HTTP download that a public site stops short", async () => {
+    let stop = () => {};
+    const site = createServer((req) => {
+      req.socket.write("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npart");
+      stop = () => req.socket.end();
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    const opened = await gate({ resolve: async () => [{ address: "127.0.0.1", family: 4 }], decide: async () => null });
+    expect(await downloadIsWhole(opened.socketPath, `http://files.example:${port}/big`, () => stop())).toBe(false);
+  });
+
+  it("breaks off a plain HTTP download that the site behind a connector stops short", async () => {
+    let stop = () => {};
+    const { socketPath } = await office((req) => {
+      req.socket.write("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npart");
+      stop = () => req.socket.end();
+    });
+    expect(await downloadIsWhole(socketPath, "http://files.invalid/big", () => stop())).toBe(false);
+  });
+
+  it("breaks off a plain HTTP download when the connector's link ends", async () => {
+    const { socketPath, link } = await office((req) => { req.socket.write("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\npart"); });
+    expect(await downloadIsWhole(socketPath, "http://files.invalid/big", () => link.close())).toBe(false);
+  });
+
   it("with the real policy a public address passes the decision and a loopback one does not", async () => {
     expect(await boxRefusal({ host: "example.com", port: 443 }, [PUBLIC])).toBeNull();
     expect(await boxRefusal({ host: "localhost", port: 8799 }, [{ address: "127.0.0.1", family: 4 }])).toBe("omb");
@@ -179,5 +253,71 @@ linuxBox("the box's egress gate", () => {
       req.end();
     });
     expect(answer).toBe(400);
+  });
+
+  it("a self-hosted server's allow list opens a private destination and a listed loopback port, but not unlisted ports, its own ports or the metadata service", async () => {
+    const upstream = createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+    const port = (upstream.address() as { port: number }).port;
+    let allow = [`127.0.0.1:${port}`, "10.0.0.0/8:3000"];
+    const opened = await gate({ allow: () => allow, ownPorts: new Set([8799]), connectTimeoutMs: 300, resolve: async (host) => [{ address: host === "gate.example" ? "10.0.0.5" : host, family: 4 }] });
+    expect((await connectVia(opened.socketPath, `127.0.0.1:${port}`)).status).toBe("200");
+    expect(await connectVia(opened.socketPath, "127.0.0.1:5999")).toEqual({ status: "403", blocked: "this-computer" });
+    expect(await boxAllowDecide(allow, new Set())({ host: "gate.example", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();
+    expect(await connectVia(opened.socketPath, "gate.example:8443")).toEqual({ status: "403", blocked: "local-network" });
+    expect(await connectVia(opened.socketPath, "127.0.0.1:8799")).toEqual({ status: "403", blocked: "omb" });
+    expect(await connectVia(opened.socketPath, "169.254.169.254:80")).toEqual({ status: "403", blocked: "metadata" });
+    expect(opened.refused).toBe(4);
+    allow = [];
+    expect((await connectVia(opened.socketPath, `127.0.0.1:${port}`)).status).toBe("403");
+  });
+
+  it("opens a fresh upstream socket for each authorized HTTP request", async () => {
+    const peers = new Set<Socket>();
+    const site = createServer((req, res) => { peers.add(req.socket); res.end("ok"); });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let allow = [`127.0.0.1:${port}`];
+    const opened = await gate({ allow: () => allow, ownPorts: new Set(), resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    const url = `http://service.example:${port}/`;
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect(peers.size).toBe(2);
+    allow = [];
+    expect((await getVia(opened.socketPath, url)).status).toBe(403);
+  });
+
+  it("rechecks listener ownership before sending a direct HTTP request", async () => {
+    let requests = 0;
+    const site = createServer((_req, res) => { requests++; res.end("unexpected"); });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let checks = 0;
+    const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    expect(await getVia(opened.socketPath, `http://service.example:${port}/`)).toEqual({ status: 403, body: "Blocked by the box's network gate: omb.\n" });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(requests).toBe(0);
+  });
+
+  it("rechecks listener ownership before handing over a connected tunnel", async () => {
+    const site = createServer();
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let checks = 0;
+    const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    expect(await connectVia(opened.socketPath, `127.0.0.1:${port}`)).toEqual({ status: "403", blocked: "omb" });
+    expect(opened.refused).toBe(1);
+  });
+
+  it("the allow list opens a destination only when every address it resolves to is listed", async () => {
+    const decide = boxAllowDecide(["10.0.0.5:3000"], new Set());
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }, { address: "10.0.0.6", family: 4 }])).toBe("local-network");
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.6", family: 4 }])).toBe("local-network");
+    expect(await boxAllowDecide(["10.0.0.0/8"], new Set([3000]))({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBe("omb");
   });
 });

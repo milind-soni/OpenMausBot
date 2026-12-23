@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { APP_EXTENSION_KEY, APP_MIME } from "../shared/app.ts";
 import {
   APP_ONLY_REFUSAL, APP_REPORT_MAX_BYTES, AppObserver, appReportBody, modelVisible, parseAppMount, toolUiResource, toolVisibility,
-  withUiExtension, withoutAppOnlyTools, type AppMount, type McpAppReport,
+  withUiExtension, type AppMount, type McpAppReport,
 } from "./mcp-app-observer.ts";
 import { gateServer, mcpStdioServer, type StdioServer } from "./mcp-gate-config.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
@@ -38,14 +38,11 @@ describe("what an app is", () => {
     expect(toolUiResource({ name: "plain" })).toBeUndefined();
   });
 
-  it("defaults visibility to model and app, and drops only tools whose visibility lacks model", () => {
+  it("defaults visibility to model and app", () => {
     expect(toolVisibility({})).toEqual(["model", "app"]);
     expect(toolVisibility({ _meta: { ui: { visibility: ["app"] } } })).toEqual(["app"]);
     expect(modelVisible({ _meta: { ui: { visibility: ["app"] } } })).toBe(false);
     expect(modelVisible({ _meta: { ui: { visibility: ["model"] } } })).toBe(true);
-    const listed = { tools: HTTP_TOOLS, nextCursor: "2" };
-    expect(withoutAppOnlyTools(listed)).toEqual({ tools: HTTP_TOOLS.slice(0, 2), nextCursor: "2" });
-    expect(withoutAppOnlyTools({ tools: HTTP_TOOLS.slice(0, 2) })).toEqual({ tools: HTTP_TOOLS.slice(0, 2) });
   });
 
   it("adds the UI extension to an initialize and keeps everything else", () => {

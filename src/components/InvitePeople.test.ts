@@ -8,7 +8,7 @@ import { setTeamPeople, type TeamPeople } from "@/state/team-people";
 
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { opened.push(url); } }));
-const { InvitePeopleMenuItem } = await import("./InvitePeople");
+const { TeamMenuActions } = await import("./InvitePeople");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const OLIVE = { email: "olive@acme.test", name: "Olive", role: "owner", you: true as const };
@@ -18,13 +18,13 @@ async function item(people: TeamPeople | null, state: Partial<AppState> = { conf
   setTeamPeople(people);
   const host = document.createElement("div");
   const root = createRoot(host);
-  const onClose = vi.fn();
+  const onClose = vi.fn(), dispatch = vi.fn();
   await act(async () => {
     root.render(createElement(StoreContext.Provider,
-      { value: { state: { ...initialState, ...state } as AppState, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
-      createElement(InvitePeopleMenuItem, { itemClass: "row", onClose })));
+      { value: { state: { ...initialState, ...state } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+      createElement(TeamMenuActions, { itemClass: "row", onClose })));
   });
-  return { button: host.querySelector<HTMLButtonElement>("[data-plus-invite]"), onClose, unmount: () => act(async () => root.unmount()) };
+  return { host, dispatch, button: host.querySelector<HTMLButtonElement>("[data-plus-invite]"), onClose, unmount: () => act(async () => root.unmount()) };
 }
 
 afterEach(() => { setTeamPeople(null); opened.length = 0; });
@@ -48,6 +48,23 @@ it("is not there for a member, off a team, or where no Cloud page runs the team"
   ] as const) {
     const { button, unmount } = await item(people as TeamPeople | null, state);
     expect(button).toBeNull();
+    await unmount();
+  }
+});
+
+it("lets every teammate browse bots and only admins and owners manage the team", async () => {
+  for (const role of ["owner", "admin", "member"]) {
+    const me = { ...OLIVE, role };
+    const admin = role !== "member";
+    const { host, dispatch, unmount } = await item({ people: [me], me, admin, needsYou: [] });
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-plus-bots]")!.click());
+    expect(dispatch).toHaveBeenCalledWith({ type: "showTeamBots" });
+    const manage = host.querySelector<HTMLButtonElement>("[data-plus-manage]");
+    expect(Boolean(manage)).toBe(admin);
+    if (admin) {
+      await act(async () => manage!.click());
+      expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "people" });
+    }
     await unmount();
   }
 });

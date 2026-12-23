@@ -177,6 +177,9 @@
         "properties": {
           "page": {
             "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
           }
         }
       }
@@ -580,6 +583,53 @@
       }
     },
     {
+      "name": "pin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object"
+          },
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
+      }
+    },
+    {
       "name": "post_to_room",
       "inputSchema": {
         "type": "object",
@@ -589,6 +639,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "thread_id": {
             "type": "string"
           },
           "attach_voice_note": {
@@ -1344,7 +1397,8 @@
                   "weekly",
                   "daily",
                   "interval",
-                  "cron"
+                  "cron",
+                  "event"
                 ]
               },
               "expression": {
@@ -1435,6 +1489,9 @@
                 "type": "string"
               }
             }
+          },
+          "automation_id": {
+            "type": "string"
           },
           "event_config": {
             "type": "object"
@@ -1544,7 +1601,8 @@
               "process_running",
               "process_gone",
               "bot_idle",
-              "thread_idle"
+              "thread_idle",
+              "thread_settled"
             ]
           },
           "url": {
@@ -1562,7 +1620,46 @@
           "bot": {
             "type": "string"
           },
+          "others": {
+            "type": "array",
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "properties": {
+                "thread": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "thread"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ]
+          },
           "thread": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "succeeded"
+            ]
+          },
+          "automation_id": {
             "type": "string"
           },
           "follow_up": {
@@ -1598,6 +1695,34 @@
         },
         "required": [
           "id"
+        ]
+      }
+    },
+    {
+      "name": "automation_event",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "automation_id",
+          "id",
+          "type"
         ]
       }
     },

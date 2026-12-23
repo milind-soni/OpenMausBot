@@ -62,15 +62,27 @@ describe("the sidebar tiles", () => {
     expect(tileHtml({}, true)).not.toContain('data-testid="chief-badge"');
   });
 
-  it("fills the selected tile and marks it current, shows working and waiting as a dot on the avatar, and unread only in its name", () => {
+  it("fills the selected tile and marks it current and shows working and waiting as a dot on the avatar", () => {
     const selected = renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true }));
     expect(selected).toContain('aria-current="page"');
     expect(selected).toContain("[--tile:var(--color-raised)]");
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ busy: true }))))).toContain('data-testid="working-dot"');
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ activity: "waiting-on-you" }))))).toContain('data-testid="waiting-dot"');
-    const unread = renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ unread: true }))));
-    expect(unread).not.toContain('data-testid="unread-dot"');
-    expect(unread).toContain('aria-label="MausBot · Unread"');
+  });
+
+  it("marks unread on pinned tiles and keeps it in the main tile's accessible name only", () => {
+    const render = (primary: boolean, extra: Partial<Bot> = {}) =>
+      renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot({ unread: true, pinned: !primary, ...extra })), primary }));
+    const pinned = render(false);
+    expect(pinned).toMatch(/data-testid="unread-dot" aria-hidden="true" class="[^"]*\bbg-accent\b/);
+    expect(pinned).toContain('aria-label="MausBot · Unread"');
+    const main = render(true);
+    expect(main).not.toContain('data-testid="unread-dot"');
+    expect(main).toContain('aria-label="MausBot · Unread"');
+    expect(render(false, { unread: false })).not.toContain('data-testid="unread-dot"');
+    expect(render(false, { activity: "waiting-on-you" })).toContain('data-testid="waiting-dot"');
+    expect(render(false, { busy: true })).toContain('data-testid="working-dot"');
+    expect(render(false, { waitingForTeammates: true })).toContain('data-testid="teammate-wait-dot"');
   });
 
   it("shows every bot face at full strength on a tile and on a row, open or not", () => {
