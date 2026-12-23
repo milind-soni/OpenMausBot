@@ -6,6 +6,8 @@ import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
+import { parseCookies, platformBearer } from "./request-credentials.ts";
+export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
@@ -173,7 +175,6 @@ export function fromBrowser(req: IncomingMessage): boolean {
 }
 
 const LOCAL_BROWSER_TRUST = "OMB_DEV_TRUST_LOCAL_BROWSER";
-
 /** Development only: a server run from a source checkout (`pnpm dev:server`, test fixtures) lets this machine's browsers in
  * as before, because Vite's dev proxy forwards them; a packaged, bundled, hosted or service-trust server ignores it. */
 function localBrowserTrust(env: NodeJS.ProcessEnv, fromSource: boolean, trust: LoopbackTrust): { trusted: boolean; warning?: string } {
@@ -309,19 +310,6 @@ export function pairingWireFromRequest(req: IncomingMessage, platform?: unknown)
   return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent), ...(known ? { platform: known } : {}) };
 }
 
-export function parseCookies(header: string | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!header) return out;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    const name = part.slice(0, eq).trim();
-    if (!name) continue;
-    out.set(name, part.slice(eq + 1).trim());
-  }
-  return out;
-}
-
 export function bearerToken(header: string | string[] | undefined): string | undefined {
   const value = headerValue(header);
   if (!value) return undefined;
@@ -445,6 +433,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/interrupt$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/read$/ },
   { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
+  { methods: ["PATCH"], path: /^\/api\/bots\/[\w-]+\/queue\/reorder$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/tasks$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
@@ -457,8 +446,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/bots$/ },
   { methods: ["DELETE"], path: /^\/api\/bots\/[\w-]+$/ },
   { methods: ["PUT"], path: /^\/api\/bots\/order$/ }, // the fleet's display order; the handler accepts only bots the caller sees
-  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/respond$/ },
-  { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/respond$/ },
+  { methods: ["POST"], path: /^\/api\/(?:bots|threads)\/[\w-]+\/respond$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/undo$/ }, // whoever may answer the card: see the handler
   { methods: ["GET"], path: /^\/api\/bursts\/[\w-]+$/ }, // whoever sees the chat: see the handler
   { methods: ["POST"], path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ }, // whoever may answer the card: see the handler
@@ -497,7 +485,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["DELETE"], path: /^\/api\/groups\/[\w-]+\/queue\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/tasks$/ },
-  { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/threads\/summary$/ },
+  { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/(?:threads\/summary|browser-previews(?:\/[\w-]+\/[\w-]+)?)$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
   { methods: ["POST", "PATCH", "DELETE"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { methods: ["PATCH"], path: /^\/api\/groups\/[\w-]+$/ }, // display fields only: see clientGroupPatchViolation
@@ -510,9 +498,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET"], path: /^\/api\/tts\/voices$/ },
   { methods: ["POST"], path: /^\/api\/tts\/prepare$/ },
   { methods: ["POST"], path: /^\/api\/tts\/speak$/ },
+  { methods: ["GET", "POST"], path: /^\/api\/automation-folders$/ },
   // routines: the input carries no cwd or permission field
-  { methods: ["GET"], path: /^\/api\/routines$/ },
-  { methods: ["POST"], path: /^\/api\/routines$/ },
+  { methods: ["GET", "POST"], path: /^\/api\/routines$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/routines\/[\w-]+$/ },
   { methods: ["POST"], path: /^\/api\/routines\/[\w-]+\/run$/ },
   { methods: ["POST"], path: /^\/api\/routine-runs\/[\w-]+\/(?:cancel|seen)$/ },
@@ -580,6 +568,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   // a Team Cloud bot's sharing: the handler lets only someone who can edit the bot change it
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/access$/ },
+  // Bulk copy and Undo of connected-app access: the handler requires edit on the source and every target bot.
+  { methods: ["POST"], path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
   // a bot's API: anyone who sees the bot reads whether it is on; the handler lets only someone who can edit the bot change it
   { methods: ["GET", "POST"], path: /^\/api\/bots\/[\w-]+\/bot-api$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/bot-api\/new-key$/ },
@@ -687,14 +677,17 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
-/** What the owner's paired phone may change on a bot, as on their Cloud: its look, whether it is archived, its approval
- * level, backup AIs and MCP servers. Where it runs, its folder, tools and whom it answers to stay on the host. The
- * handler still refuses Custom approval moves and Auto on This computer without the warning confirmed. */
 const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
   ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
+  "cwd", "browser", "recordBrowserSteps", "xResearch", "composio", "connectorScopes", "computer", "cloudBackend",
+  "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads",
 ]);
 export function pairedDeviceBotPatchViolation(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
+  const { computer, cloudBackend } = body as Record<string, unknown>;
+  if (computer !== undefined && !["cloud", "vm", "browser", "off"].some(choice => choice === computer)) return "computer";
+  if (cloudBackend !== undefined && cloudBackend !== "box" && cloudBackend !== "vps") return "cloudBackend";
   return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
 }
 
@@ -742,12 +735,12 @@ export function memberBotCreateViolation(body: Record<string, unknown>): string 
 }
 
 /** Same for a room: name and reading state, never its folder or who answers. */
-const CLIENT_GROUP_PATCH_FIELDS = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
-export function clientGroupPatchViolation(body: unknown): string | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
-  for (const key of Object.keys(body)) if (!CLIENT_GROUP_PATCH_FIELDS.has(key)) return key;
-  return null;
-}
+const CLIENT_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set(["name", "bulletin", "unread", "pinnedMessageId", "section", "turnTimeoutMinutes"]);
+const PAIRED_DEVICE_GROUP_PATCH_FIELDS: ReadonlySet<string> = new Set([...CLIENT_GROUP_PATCH_FIELDS, "memberIds", "defaultResponder", "turnsPerMember", "cwd"]);
+const groupPatchViolation = (body: unknown, fields: ReadonlySet<string>): string | null =>
+  !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !fields.has(key)) ?? null;
+export const clientGroupPatchViolation = (body: unknown) => groupPatchViolation(body, CLIENT_GROUP_PATCH_FIELDS);
+export const pairedDeviceGroupPatchViolation = (body: unknown) => groupPatchViolation(body, PAIRED_DEVICE_GROUP_PATCH_FIELDS);
 
 export interface ResolveOptions {
   sessions: SessionRegistry;
@@ -846,6 +839,7 @@ export function hasAuthenticatedRequest(
   options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "companionMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
 ): boolean {
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return false;
   if (bearer?.startsWith("omb_sess_")) {
     const session = options.sessions.authenticate(bearer);
     return Boolean(session && !session.cookieOnly);
@@ -864,6 +858,13 @@ export function hasAuthenticatedRequest(
   return true;
 }
 
+/** Creating, renaming or deleting one conversation folder, never their order. A Team Cloud
+ * phone needs only its client scope here: the folder handler checks edit access to the bot. */
+function isFolderEdit(method: string, path: string): boolean {
+  if (method === "POST") return /^\/api\/bots\/[\w-]+\/projects$/.test(path);
+  return (method === "PATCH" || method === "DELETE") && /^\/api\/bots\/[\w-]+\/projects\/(?!order$)[\w-]+$/.test(path);
+}
+
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {
   const method = req.method ?? "GET";
   const path = options.url.pathname;
@@ -872,6 +873,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
 
   // A presented session credential wins over the loopback rule.
   const bearer = bearerToken(req.headers.authorization);
+  if (platformBearer(bearer)) return deny(403, userError("serverError.auth.lacksScope", { scope: "client" }));
   const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
   let purpose: TicketPurpose | null = null;
   if (path === options.streamPath) purpose = "events";
@@ -907,7 +909,9 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
     }
-    const needed = session.installation ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    const teamPhoneFolder = session.membershipAuthority === "team" && session.memberCheckedAt !== undefined &&
+      !session.installation && isFolderEdit(method, path);
+    const needed = session.installation || teamPhoneFolder ? "client" : requiredScope(method, path, options.features ?? {}, member);
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }

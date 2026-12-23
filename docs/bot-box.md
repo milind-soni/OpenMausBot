@@ -29,9 +29,12 @@ a driver passed.
 
 - **Egress** (`server/bot-box/egress-gate.ts`): an HTTP proxy (`CONNECT`, and absolute URLs for plain http) at
   `127.0.0.1:3128` inside the box, bridged to the server's gate. `HTTPS_PROXY` and `HTTP_PROXY` point there. The gate
-  resolves names itself and connects only to public addresses: this machine, the local network, link-local, the cloud
+  resolves names itself and by default connects only to public addresses: this machine, the local network, link-local, the cloud
   metadata service and Fly's private network are refused by address, so neither a name nor a redirect gets around it.
-  It is the engines' twin of the browser's SOCKS gate (`server/browser/egress/`), with the same address policy.
+  It is the engines' twin of the browser's SOCKS gate (`server/browser/egress/`), with the same address policy. On a
+  self-hosted server it also honours the owner's `browserEngine.egress.allow` — the same list the browser gate does:
+  a private destination passes when every non-public address it resolves to is listed, while OpenMausBot's own ports, link-local
+  and the metadata service stay closed. Cloud homes, hosted workspaces and desktops ignore the list. Changes apply to new connections.
 - **Harness** (`server/bot-box/harness-gate.ts`): the server's own port inside the box reaches only `/api/internal/`
   routes, which every helper calls with a per-turn capability bearer. Every other route is answered `403` by the gate
   itself, so the server is never asked.
@@ -283,7 +286,7 @@ or files, the base URL is the broker, a call with the token reaches the upstream
 |---|---|---|---|
 | Mount namespace (bubblewrap) | every boxed process | reading the server's data folder, other bots' folders, other turns' files in `/tmp`, `/.fly`, other engines' and accounts' sign-ins in HOME; writing anywhere but its own folders | reading the engine's own login in HOME (its identity) and sign-ins of engines outside `ENGINE_FOLDERS`; a path a driver puts back on purpose |
 | PID namespace | every boxed process | seeing, reading the environment of, or signalling another turn's or the server's processes | nothing inside the same box |
-| Network namespace + the two gates | every boxed process with its own network | reaching this machine's other listeners, the local network, link-local, metadata, Fly's private network; any route out except the egress gate; any server route except `/api/internal/*` | what the harness routes allow with a valid per-turn bearer; a public destination |
+| Network namespace + the two gates | every boxed process with its own network | reaching unlisted local listeners and private destinations, link-local, metadata, Fly's private network; any route out except the egress gate; any server route except `/api/internal/*` | what the harness routes allow with a valid per-turn bearer; a public destination or an owner-listed private destination on a self-hosted server |
 | Environment allow-list | every boxed process | `OMB_CLOUD_*`, the server's placement, workspace credentials, any `OMB_*` setting a boxed process does not read, any unlisted name | the engines' own settings |
 | Credential broker (T0b) | every boxed process with its own network | holding a provider key or an MCP header; using a token after its process or conversation ends; choosing the upstream | keys with no base-URL setting (named in the report); subscription logins |
 | seccomp filter (T0c) | every boxed process on x86-64 | 34 system calls that only reach the kernel's attack surface: mount family, kernel modules, bpf, perf, userfaultfd, the kernel keyring, `open_by_handle_at`, `setns`, kexec, reboot, swap, clock setting, I/O ports (EPERM); a process of another architecture (killed) | anything an engine, shell, git, npm, python or Chrome uses: all allowed |

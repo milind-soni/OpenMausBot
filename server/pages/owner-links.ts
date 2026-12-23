@@ -230,4 +230,3 @@ export function createOwnerPageLinks(deps: {
     },
   };
 }
-export type OwnerPageLinks = ReturnType<typeof createOwnerPageLinks>;

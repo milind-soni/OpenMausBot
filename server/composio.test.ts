@@ -13,6 +13,7 @@ import {
   connectedServicesInventory,
   connectionMode,
   connectionStatus,
+  connectorSetup,
   listConnectorTools,
   listToolkits,
   toolkitCategories,
@@ -76,10 +77,14 @@ let connectedAccountsOverride: Array<{ id: string; alias?: string; status?: stri
 // {source:"broker"} answer the relayMcp tests assert on.
 let brokerMcpTools: Array<{ name: string; description?: string; annotations?: Record<string, unknown> }> | null = null;
 let brokerToolsListFail = false;
+let brokerToolsListFailures = 0;
+let brokerToolsListFailStatus = 500;
+let brokerMcpInitializeFailures = 0;
 // What /broker/v1/connectors/connected serves; null falls back to github
 // only, the state the existing validation tests were written against.
 let brokerConnectedServicesBody: { complete?: boolean; services: Record<string, { connected: boolean; status: string }> } | null = null;
 let brokerConnectedServicesFail = false;
+let brokerConnectedServicesFailures = 0;
 // What /broker/v1/catalog serves; null falls back to github only.
 let brokerCatalogBody: { items: Array<{ slug: string; name: string }> } | null = null;
 // The project's own auth configs, and those the stub Session was created with: a Session knows only the configs named at creation.
@@ -122,7 +127,8 @@ beforeAll(async () => {
         return res.end(JSON.stringify({ services }));
       }
       if (req.method === "GET" && url.pathname === "/broker/v1/connectors/connected") {
-        if (brokerConnectedServicesFail) {
+        if (brokerConnectedServicesFail || brokerConnectedServicesFailures > 0) {
+          if (brokerConnectedServicesFailures > 0) brokerConnectedServicesFailures -= 1;
           res.writeHead(503, { "content-type": "application/json" });
           return res.end(JSON.stringify({ error: "unavailable" }));
         }
@@ -144,6 +150,11 @@ beforeAll(async () => {
         return res.end(JSON.stringify(brokerCatalogBody ?? { items: [{ slug: "github", name: "GitHub" }] }));
       }
       if (req.method === "POST" && url.pathname === "/broker/v1/mcp") {
+        if (brokerMcpInitializeFailures > 0 && body?.method === "initialize") {
+          brokerMcpInitializeFailures -= 1;
+          res.writeHead(503, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "initialize unavailable" } }));
+        }
         if (brokerMcpTools !== null && body?.method === "initialize") {
           res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "mcp_grants" });
           return res.end(JSON.stringify({
@@ -157,8 +168,9 @@ beforeAll(async () => {
           }));
         }
         if (brokerMcpTools !== null && body?.method === "tools/list") {
-          if (brokerToolsListFail) {
-            res.writeHead(500, { "content-type": "application/json" });
+          if (brokerToolsListFail || brokerToolsListFailures > 0) {
+            if (brokerToolsListFailures > 0) brokerToolsListFailures -= 1;
+            res.writeHead(brokerToolsListFailStatus, { "content-type": "application/json" });
             return res.end(JSON.stringify({ error: { message: "tools list unavailable" } }));
           }
           res.writeHead(200, { "content-type": "application/json" });
@@ -1550,6 +1562,101 @@ describe("connector tool inventory", () => {
       brokerConnectedServicesBody = null;
       setManagedBrokerAccess(null);
     }
+  });
+
+  it("retries a transient tools/list failure and returns the recovered inventory", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(63) + "c" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    brokerToolsListFailures = 1;
+    const listings = () => calls.filter((call) => call.path.endsWith("/v1/mcp") && call.body?.method === "tools/list").length;
+    const before = listings();
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+      expect(listings() - before).toBe(2);
+    } finally {
+      brokerToolsListFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("retries a transient initialize failure before listing connector tools", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(62) + "cd" });
+    brokerConnectedServicesBody = { services: { gmail: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GMAIL_SEND_EMAIL" }];
+    brokerMcpInitializeFailures = 1;
+    const before = initializeCalls().length;
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ gmail: [{ name: "GMAIL_SEND_EMAIL" }] });
+      expect(initializeCalls().length - before).toBe(2);
+    } finally {
+      brokerMcpInitializeFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("keeps a good tool inventory briefly through a transient refresh failure but not through a refusal", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(62) + "ce" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now");
+    try {
+      await expect(listConnectorTools({}, { force: true })).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+      now.mockReturnValue(start + 61_000);
+      brokerToolsListFailures = 3;
+      await expect(listConnectorTools({})).resolves.toEqual({ github: [{ name: "GITHUB_CREATE_ISSUE" }] });
+
+      brokerToolsListFailures = 0;
+      brokerToolsListFailStatus = 403;
+      brokerToolsListFailures = 1;
+      await expect(listConnectorTools({}, { force: true })).rejects.toThrow("tools list unavailable");
+    } finally {
+      now.mockRestore();
+      brokerToolsListFailures = 0;
+      brokerToolsListFailStatus = 500;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("retries a transient connected-inventory failure and returns the recovered inventory", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "ac".repeat(32) });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerConnectedServicesFailures = 1;
+    const reads = () => calls.filter((call) => call.path === "/broker/v1/connectors/connected").length;
+    const before = reads();
+    try {
+      await expect(connectedServicesInventory({})).resolves.toMatchObject({ complete: true, services: { github: { connected: true } } });
+      expect(reads() - before).toBe(2);
+    } finally {
+      brokerConnectedServicesFailures = 0;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("keeps service readiness separate from a tools/list failure", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(60) + "cdfd" });
+    brokerConnectedServicesBody = { services: { github: { connected: true, status: "ACTIVE" } } };
+    brokerMcpTools = [{ name: "GITHUB_CREATE_ISSUE" }];
+    brokerToolsListFailures = 3;
+    try {
+      expect(connectorSetup({}, true)).toBe("ready");
+      await expect(listConnectorTools({}, { force: true })).rejects.toThrow("tools list unavailable");
+      expect(connectorSetup({}, true)).toBe("ready");
+    } finally {
+      brokerToolsListFailures = 0;
+      brokerMcpTools = null;
+      brokerConnectedServicesBody = null;
+      setManagedBrokerAccess(null);
+    }
+    expect(connectorSetup({}, true)).toBe("service-unavailable");
   });
 
   it("groups an underscored service under its own slug using the connected services", async () => {

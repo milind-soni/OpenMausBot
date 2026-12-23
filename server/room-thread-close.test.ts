@@ -74,4 +74,13 @@ describe("closing a room thread", () => {
     turnEnds();
     expect(store.groupTaskByThread(room.id, thread)?.closedAt).toBeUndefined();
   });
+
+  it("drops a bot's close when another bot posts before its turn ends", async () => {
+    const { store, bot, room, thread, close, turnEnds } = await freshRoom();
+    const other = store.createBot();
+    close.closeRoomThreadAtTurnEnd(thread, bot);
+    store.appendMessage(thread, { role: "bot", kind: "text", text: "Mine too", from: { botId: other.id, name: other.name, color: other.color } });
+    turnEnds();
+    expect(store.groupTaskByThread(room.id, thread)?.closedAt).toBeUndefined();
+  });
 });

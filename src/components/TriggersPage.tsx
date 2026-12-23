@@ -5,7 +5,7 @@ import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 import { automationsFrom, automationSentence, automationStatus, capital, orderAutomations, runLine, statusLine, statusWord, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { isRoutineProblemRun } from "@/lib/routines";
+import { isRoutineProblemRun, type RoutineRun, type RoutineRunStatusFilter } from "@/lib/routines";
 import { saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
 import { botInDepartment, filterableDepartments, GENERAL_DEPARTMENT } from "@/lib/department-filter";
 import { type Bot } from "@/state/store";
@@ -20,9 +20,11 @@ import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
 import { KeepAwakeCloudLine, MissedRunsLine } from "./automations/MissedRunsLine";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
+import { FolderChoice, FolderFilter, useAutomationFolders } from "./automations/Folders";
 import { groupByBot, matchesSearch } from "./automations/list-groups";
 import { FixButton, StatusMark } from "./automations/parts";
 import { usePausedByAll } from "./automations/paused-by-all";
+import { RoutineLogs } from "./routines/RoutineLogs";
 import { RoutineEditor } from "./RoutineCalendarPage";
 import { Select } from "./Select";
 import { Switch } from "./SettingsPrimitives";
@@ -38,7 +40,7 @@ const NO_BOTS: Bot[] = [];
 /** Automations: every schedule and every "when another app sends something", each as one plain sentence. */
 export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpenRoom: (id: string) => void }) {
   const state = useStoreSelector((s) => ({
-    routinesFocus: s.routinesFocus, routines: s.routines, webhooks: s.webhooks, routineRuns: s.routineRuns, sections: s.sections,
+    routinesFocus: s.routinesFocus, routines: s.routines, webhooks: s.webhooks, routineRuns: s.routineRuns, routineRunsSince: s.routineRunsSince, sections: s.sections,
     routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
   }), sameFields), bots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const actions = useAllAutomationActions();
@@ -47,10 +49,12 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const focus = state.routinesFocus;
   const view = focus?.view === "calendar" ? "calendar" : "list";
-  const [openId, setOpenId] = useState<string | null>(focus?.section !== "logs" ? focus?.routineId ?? null : null);
+  const [openId, setOpenId] = useState<string | null>(focus?.section !== "logs" && focus?.section !== "history" ? focus?.routineId ?? null : null);
   const [botFilter, setBotFilter] = useState(focus?.botId ?? "all");
   const [department, setDepartment] = useState("all");
   const [search, setSearch] = useState("");
+  const [pinnedRunId, setPinnedRunId] = useState<string | undefined>();
+  const [historyStatus, setHistoryStatus] = useState<RoutineRunStatusFilter>(focus?.runStatus ?? "all");
   const [newText, setNewText] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ kind: SetUpKind; id?: string; botId?: string } | null>(null);
   const routinesOnly = window.ogb?.remoteClient?.active === true;
@@ -64,12 +68,14 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   useEffect(() => {
     setBotFilter(focus?.botId ?? "all");
     // "Open" from a chat card or a notice names the automation: open its panel.
-    if (focus?.routineId && focus.section !== "logs") setOpenId(focus.routineId);
+    if (focus?.routineId && focus.section !== "logs" && focus.section !== "history") setOpenId(focus.routineId);
+    setHistoryStatus(focus?.runStatus ?? "all");
   }, [focus]);
   useEffect(() => { backButtonRef.current?.focus({ preventScroll: true }); }, []);
 
   const all = useMemo(() => automationsFrom({ routines: state.routines, webhooks: routinesOnly ? [] : state.webhooks, appTriggers: appTriggers.triggers, runs: state.routineRuns, bots }),
     [state.routines, state.webhooks, appTriggers.triggers, state.routineRuns, bots, routinesOnly]);
+  const folders = useAutomationFolders(all);
   const departments = filterableDepartments(bots, [...new Set([...(state.sections ?? []), ...bots.flatMap((bot) => bot.section ? [bot.section] : [])])]);
   const showDepartments = departments.names.length + (departments.hasGeneral ? 1 : 0) > 1;
   const activeDepartment = department === "all" || (department === GENERAL_DEPARTMENT ? departments.hasGeneral : departments.names.includes(department)) ? department : "all";
@@ -84,12 +90,22 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const showSearch = all.length >= FILTER_FROM;
   const query = showSearch ? search.trim() : "";
   const sentenceOf = (automation: Automation) => automationSentence(automation, botName(automation.botId));
-  const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)
-    && matchesSearch(query, automation.name, sentenceOf(automation), botName(automation.botId))));
+  const listed = orderAutomations(all.filter((automation) => (!folders.active || folders.of(automation) === folders.active)
+    && inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)
+    && matchesSearch(query, automation.name, sentenceOf(automation), botName(automation.botId), folders.of(automation))));
   const emptyShown = view === "list" && listed.length === 0 && !query && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
   const groups = groupByBot(listed, botName);
   const open = all.find((automation) => automation.id === openId) ?? null;
-  const setAll = usePauseAll(view === "list" ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
+  const history = focus?.section === "history";
+  const openHistoryRun = (run: RoutineRun) => {
+    const automation = all.find((candidate) => candidate.id === run.routineId);
+    if (!automation) return;
+    if (run.threadId) {
+      if (isRoutineProblemRun(run) && !run.seenAt) dispatch({ type: "markRoutineRunSeen", runId: run.id });
+      actions.openRun(automation, run);
+    } else { setPinnedRunId(run.id); setOpenId(automation.id); }
+  };
+  const setAll = usePauseAll(view === "list" && !history ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query, ...(folders.active ? [listed.map(item => item.id).sort()] : [])]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -100,14 +116,14 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       <ToolPageHeader backLabel={t("automations.back")} onBack={onBack} backRef={backButtonRef} besideSidebar={view === "list"}>
           <h1 data-tour="automations-page" className={TOOL_PAGE_TITLE}>{t("automations.title")}</h1>
           <ToolPageActions>
-            {showDepartments && (
+            {showDepartments && !history && (
               <Select size="sm" aria-label={t("automations.allDepartments")} value={activeDepartment} onChange={(event) => { setDepartment(event.target.value); setBotFilter("all"); }} className="max-w-[180px]">
                 <option value="all">{t("automations.allDepartments")}</option>
                 {departments.names.map((name) => <option key={name} value={name}>{name}</option>)}
                 {departments.hasGeneral && <option value={GENERAL_DEPARTMENT}>{t("automations.generalDepartment")}</option>}
               </Select>
             )}
-            {showFilter && view === "list" && (
+            {showFilter && view === "list" && !history && (
               <Select size="sm" aria-label={t("automations.allBots")} value={botFilter} onChange={(event) => setBotFilter(event.target.value)} className="max-w-[180px]">
                 <option value="all">{t("automations.allBots")}</option>
                 {departmentBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
@@ -121,8 +137,8 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
             )}
             <div role="group" aria-label={t("automations.view")} className="flex items-center rounded-lg border border-hairline/50 bg-panel p-0.5">
               {(["list", "calendar"] as const).map((option) => (
-                <button key={option} type="button" aria-pressed={view === option} onClick={() => dispatch({ type: "showRoutines", view: option, botId: botFilter === "all" ? undefined : botFilter })}
-                  className={cn("rounded-md px-3 py-1 text-[13px] font-medium", view === option ? "bg-raised text-ink shadow-sm" : "text-ink-secondary hover:text-ink")}>
+                <button key={option} type="button" aria-pressed={!history && view === option} onClick={() => dispatch({ type: "showRoutines", view: option, botId: botFilter === "all" ? undefined : botFilter })}
+                  className={cn("rounded-md px-3 py-1 text-[13px] font-medium", !history && view === option ? "bg-raised text-ink shadow-sm" : "text-ink-secondary hover:text-ink")}>
                   {option === "list" ? t("automations.list") : t("automations.calendar")}
                 </button>
               ))}
@@ -132,9 +148,18 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       </ToolPageHeader>
 
       <div className="relative flex min-h-0 flex-1">
-        {view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (
+        {history ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6 sm:pt-6">
+              <button type="button" onClick={() => dispatch({ type: "showRoutines", view: "list", botId: focus?.botId })} className="text-[12px] text-accent hover:underline">{t("automations.title")}</button>
+            </div>
+            <RoutineLogs key={focus?.nonce} runs={state.routineRunsSince == null ? state.routineRuns : state.routineRuns.filter((run) => run.scheduledFor >= state.routineRunsSince!)} bots={bots} loading={state.routinesLoadState === "loading" && state.routineRuns.length === 0} error={state.routinesLoadState === "error"}
+              routineId={focus?.routineId} botId={focus?.botId} since={state.routineRunsSince} canOpen={(run) => all.some((candidate) => candidate.id === run.routineId)} status={historyStatus} onStatusChange={setHistoryStatus} onClearRoutine={() => dispatch({ type: "showRoutines", section: "history", botId: focus?.botId })} onClearBot={() => dispatch({ type: "showRoutines", section: "history" })} onOpen={openHistoryRun} />
+          </div>
+        ) : view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
+              <FolderFilter folders={folders} />
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />
               {state.routinesUnreadable && <div role="alert" className="mb-4 rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
               {all.length === 0 && state.routinesUnreadable ? null : all.length === 0 && (!state.hydrated || state.routinesLoadState === "loading") ? (
@@ -193,6 +218,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {status.state === "needs-you"
                             ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{status.reason}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
                             : <div className="mt-0.5 text-[12px] text-ink-tertiary">{capital(statusLine(automation, undefined, false))}</div>}
+                          <FolderChoice folders={folders} item={automation} title={name || sentenceOf(automation)} />
                           {problemLine && <button type="button" data-automation-problem="" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-ink-secondary hover:text-ink">
                             {!status.unfinished && <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />}
                             <span>{problemLine.when} {problemLine.mark} {problemLine.text}</span>
@@ -217,7 +243,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
         )}
         {open && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
-            <AutomationPanel key={open.id} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => setOpenId(null)} onDeleted={() => setOpenId(null)} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
+            <AutomationPanel key={`${open.id}:${pinnedRunId ?? ""}`} pinnedRunId={pinnedRunId} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => { setOpenId(null); setPinnedRunId(undefined); }} onDeleted={() => { setOpenId(null); setPinnedRunId(undefined); }} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
           </div>
         )}
       </div>

@@ -85,6 +85,24 @@ describe("a provider desktop's own tab", () => {
     expect(tab.closed).toBe(true);
   });
 
+  it.each([true, false])("releases a registered observer on close without claiming the owning lease (native %s)", async native => {
+    if (native) vi.stubGlobal("ogb", { desktopViewer: { open: vi.fn(async () => true) } });
+    owns = false;
+    const join = vi.fn(async () => ({ joinUrl: "https://desktop.invalid/scout" }));
+    await openProviderDesktop({
+      botId: "scout", title: "Scout", join, current: () => true,
+      request: async (action, lease) => ({ ...await request(action, lease), observed: true }),
+    });
+    expect(join).toHaveBeenCalledWith(expect.any(AbortSignal), null);
+    const lease = requests[0]!.lease;
+    if (native) expect(viewerClosedRelease("scout")).toEqual({ action: "release", controlLeaseId: lease });
+    else {
+      tab.closed = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(requests.at(-1)).toEqual({ action: "release", lease });
+    }
+  });
+
   it("a computer another device holds is taken with this tab's own lease, and not given back by this tab", async () => {
     owns = false;
     await openProviderDesktop({
