@@ -8,7 +8,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
 import { PageViewerContext } from "@/lib/cloud-sign-in";
 import {
-  LazyAppNotices, LazyClaudeUpdateCorner, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
+  LazyAppNotices, LazyCliUpdateCorner, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
   LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
 } from "@/components/lazy-overlays";
 import { NewBotNameHost } from "@/components/NewBotName";
@@ -473,7 +473,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <HomeLine />
     <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
-    <LazyClaudeUpdateCorner />
+    <LazyCliUpdateCorner />
     <ExtensionLoginCard />
   </>;
   return (

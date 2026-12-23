@@ -15,7 +15,7 @@ vi.mock("@/state/store", async (actual) => ({
   ...await actual<typeof import("@/state/store")>(),
   api: vi.fn(async (path: string, init?: { method?: string }) => {
     calls.push({ path, method: init?.method ?? "GET" });
-    if (init?.method === "POST") return { cli: { ...answer[0]!, state: "updating" } };
+    if (init?.method === "POST") return { cli: { ...answer.find((one) => path.endsWith(one.key))!, state: "updating" } };
     return { clis: answer };
   }),
 }));
@@ -25,7 +25,7 @@ vi.mock("@/state/store-select", async (actual) => ({
   useStoreSelector: (select: (state: { instances: typeof instances }) => unknown) => select({ instances }),
 }));
 
-const { CLI_UPDATE_REREAD_MS, ClaudeUpdateCorner } = await import("./CliUpdates");
+const { CLI_UPDATE_REREAD_MS, CliUpdateCorner } = await import("./CliUpdates");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
@@ -34,13 +34,18 @@ const row: CliUpdateRow = {
   key: "claudeAgent-abc", driverKind: "claudeAgent", name: "Claude Code", instanceIds: ["claude"],
   current: "2.1.290", latest: "2.1.300", state: "available", command: "claude update",
 };
+const codex: CliUpdateRow = {
+  key: "codex-def", driverKind: "codex", name: "Codex", instanceIds: ["codex"],
+  current: "0.160.0", latest: "0.167.0", state: "available", command: "codex update",
+};
 
 const mount = async () => {
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(ClaudeUpdateCorner)); });
+  await act(async () => { root!.render(createElement(CliUpdateCorner)); });
 };
 const tick = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-const card = () => host.querySelector<HTMLElement>('[data-notice="claude-update"]');
+const card = () => host.querySelector<HTMLElement>('[data-notice="cli-update"]');
+const title = () => card()?.querySelector("h2")?.textContent ?? null;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -48,7 +53,7 @@ beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
   answer = [row];
-  instances = [{ instanceId: "claude" }];
+  instances = [{ instanceId: "claude" }, { instanceId: "codex" }];
   host = document.createElement("div");
   document.body.append(host);
 });
@@ -62,6 +67,7 @@ afterEach(async () => {
 it("offers a new Claude Code release in the top corner, and Update starts it there", async () => {
   await mount();
   expect(card()?.className).toContain("end-4");
+  expect(title()).toBe("Update Claude Code");
   expect(card()?.textContent).toContain("Version 2.1.300 is out. You have 2.1.290.");
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Update Claude Code to 2.1.300"]')!.click(); });
   expect(calls.at(-1)).toEqual({ path: "/api/updates/clis/claudeAgent-abc", method: "POST" });
@@ -82,14 +88,20 @@ it("Not now hides that release until the hourly read finds a newer one", async (
   expect(card()?.textContent).toContain("Version 2.1.310 is out.");
 });
 
-it("stays away for other AI apps and for an organization's read-only Claude", async () => {
-  answer = [{ ...row, key: "codex-abc", driverKind: "codex", name: "Codex" }];
+it("offers Codex the same way, one app at a time, and Not now moves on to the next app", async () => {
+  answer = [row, codex];
   await mount();
-  expect(card()).toBeNull();
+  expect(title()).toBe("Update Claude Code");
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Not now"]')!.click(); });
+  expect(title()).toBe("Update Codex");
+  expect(card()?.textContent).toContain("Version 0.167.0 is out. You have 0.160.0.");
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Update Codex to 0.167.0"]')!.click(); });
+  expect(calls.at(-1)).toEqual({ path: "/api/updates/clis/codex-def", method: "POST" });
+});
 
-  await act(async () => root?.unmount());
-  answer = [row];
-  instances = [{ instanceId: "claude", readOnly: true }];
+it("stays away for an app only an organization's read-only AI runs", async () => {
+  answer = [codex];
+  instances = [{ instanceId: "codex", readOnly: true }];
   await mount();
   expect(card()).toBeNull();
 });

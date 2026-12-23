@@ -143,27 +143,28 @@ export function EngineUpdate({ instance, className }: { instance: InstanceInfo; 
   return instance.snapshot.update ? <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className={className} quiet /> : null;
 }
 
-/** The top corner card offering each new Claude Code release; Not now hides it until the next release. */
-function ClaudeUpdateNotice() {
+const noticeOf = (row: CliUpdateRow) => `cli-update:${row.key}:${row.latest}`;
+
+/** The top corner card offering each new release of an AI app the person installed (Claude Code, Codex, Gemini CLI…),
+ * one app at a time; Not now hides that app until its next release. */
+function CliUpdateNotice() {
   const updates = useContext(CliUpdatesContext);
   const instances = useStoreSelector((s) => s.instances);
   const [, setDismissed] = useState<string | null>(null);
-  const row = updates?.rows.find((one) => one.driverKind === "claudeAgent"
+  const row = updates?.rows.find((one) => !noticeSeen(undefined, noticeOf(one))
     && one.instanceIds.some((id) => instances.some((instance) => instance.instanceId === id && !instance.readOnly)));
   if (!updates || !row) return null;
-  const notice = `claude-update:${row.latest}`;
-  if (noticeSeen(undefined, notice)) return null;
   const dismiss = () => {
-    dismissNotice(undefined, notice);
-    setDismissed(notice);
+    dismissNotice(undefined, noticeOf(row));
+    setDismissed(noticeOf(row));
   };
-  return <NoticeCard titleId="claude-update-title" notice="claude-update" corner="top-end" icon={Download}
-    title={t("claudeUpdateNotice.title")} onDismiss={dismiss} dismissLabel={t("notice.notNow")}>
-    <p className="mb-3 mt-1 text-[13px] text-ink-secondary">{t("claudeUpdateNotice.body")}</p>
+  return <NoticeCard titleId="cli-update-title" notice="cli-update" corner="top-end" icon={Download}
+    title={t("cliUpdateNotice.title", { name: row.name })} onDismiss={dismiss} dismissLabel={t("notice.notNow")}>
+    <p className="mb-3 mt-1 text-[13px] text-ink-secondary">{t("cliUpdateNotice.body")}</p>
     <CliUpdateLine row={row} start={() => updates.start(row.key)} />
   </NoticeCard>;
 }
 
-export function ClaudeUpdateCorner() {
-  return <CliUpdatesProvider><ClaudeUpdateNotice /></CliUpdatesProvider>;
+export function CliUpdateCorner() {
+  return <CliUpdatesProvider><CliUpdateNotice /></CliUpdatesProvider>;
 }
