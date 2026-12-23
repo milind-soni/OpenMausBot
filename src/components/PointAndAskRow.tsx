@@ -3,7 +3,7 @@ import type { PointAndAskState } from "../../shared/point-and-ask";
 import { t } from "@/lib/i18n";
 import { SettingRow, Switch } from "./SettingsPrimitives";
 
-/** Point and ask's switch: this Mac app's own page only, where the bridge is, and only once `features.pointAndAsk` is on
+/** Point and ask's switch: on this Mac or the owner's My Cloud, and only once `features.pointAndAsk` is on
  * in config.json: until the input can send, nobody is offered it. Turned off here, it stays listed so it can be turned
  * back on. */
 export function PointAndAskRow() {

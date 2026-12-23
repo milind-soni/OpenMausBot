@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect, type CSSProperties } from "react";
 import { Bot, FolderOpen, Lock, X } from "lucide-react";
 import { MausAvatar } from "@/components/Avatar";
@@ -86,7 +87,7 @@ export function TeamsPopup({ action, onStep, onStart, onDone }: {
     : action.kind === "got-it"
       ? <button type="button" className={cn(PRIMARY, "ui-button-lg")} onClick={() => end("got_it")}>{t("teamsNew.gotIt")}</button>
       : action.inApp
-        ? <button type="button" className={cn(PRIMARY, "ui-button-lg")} onClick={() => { onStart(); end("start_team"); }}>{t("teamsNew.start")}</button>
+        ? <button type="button" className={cn(PRIMARY, "ui-button-lg")} ref={cloudEntry.team} onClick={() => { onStart(); end("start_team"); }}>{t("teamsNew.start")}</button>
         : <LinkButton url={action.url} label={t("teamsNew.start")} className={cn(PRIMARY, "ui-button-lg gap-1.5")} onOpened={() => end("start_team")} />;
 
   return <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" onMouseDown={event => { if (event.target === event.currentTarget) end("close"); }}>

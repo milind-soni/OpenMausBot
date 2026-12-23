@@ -444,6 +444,23 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
 
+  // The CLI refuses every read under its app-data folder, so a skill staged there could never be read.
+  it("stages a turn's skills outside the CLI's app-data folder, from the first turn on", async () => {
+    const fake = cli();
+    const skill = join(fake.directory, "skills", "report");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Reviewed instructions");
+    const instance = await create("antigravity-cli-skills", fake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: fake.dump, FAKE_ACP_DUMP_PROMPT: "1" });
+    const recorder = recordEvents(instance.adapter);
+    const file = join(skill, "SKILL.md");
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "cli-skills", text: "Read " + JSON.stringify(file), skillFiles: [file], approvalMode: "full", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    const staged = JSON.parse((JSON.parse(readFileSync(`${fake.dump}.prompt.json`, "utf8"))[0].text as string).slice(5)) as string;
+    const profile = realpathSync.native(JSON.parse(readFileSync(fake.dump, "utf8")).argv[2] as string);
+    expect(dirname(dirname(staged))).toBe(join(profile, "omb-skills"));
+    expect(readFileSync(staged, "utf8")).toBe("Reviewed instructions");
+  }, 90_000);
+
   describe("a message sent during a turn", () => {
     const gateOf = (fake: { directory: string }) => join(fake.directory, "finish.gate");
     async function running(version: string) {

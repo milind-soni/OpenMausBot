@@ -1,16 +1,20 @@
 // Hermes Agent (Nous Research's `hermes acp`), custom-only. ACP ignores `hermes -m` (cmd_acp does not
 // forward it), and OPENAI_API_KEY makes provider:auto resolve to OpenRouter without its key ("HTTP 401:
 // Missing Authentication header"), so injects write providers.<host> and set_model `custom:<host>:<model>`.
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import type { ModelCatalog } from "../../contracts.ts";
+import { botBox } from "../../bot-box/box.ts";
+import { privateBoxPath } from "../../bot-box/plan.ts";
+import type { ModelCatalog, ProviderDriver } from "../../contracts.ts";
+import { engineHomes } from "../../engine-homes/engine-homes.ts";
+import { hostedWorkspaceConfigured } from "../../enterprise.ts";
 import { findCliCandidates, harnessHome, resolveCliSpawn, splitCliString, whichWin } from "../../env-path.ts";
 import { killCliTree, resolveCli, spawnCli } from "../../procs.ts";
 import { decodeInjectId, hostApiKey, INJECT_SEP, localHost, mergeLocalInject } from "../local-inject.ts";
-import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
 import { hermesPermissionRequest } from "./hermes-mcp-trust.ts";
 import { selectAdvertisedMode } from "./session-modes.ts";
 
@@ -132,8 +136,9 @@ export function hermesAcpModelId(
     return `custom:${inject.host}:${inject.model}`;
   }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
+  // Some catalogs suffix a context size in brackets (`<provider>:claude-opus-5-5[1m]`); brackets are part of the id.
   const native = typeof modelId === "string" ? modelId.trim() : "";
-  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@-]+$/i.test(native)) return native;
+  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@[\]-]+$/i.test(native)) return native;
   return null;
 }
 
@@ -564,4 +569,91 @@ const support: AcpSupport = {
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };
 
-export const HermesAgentDriver = createAcpDriver(support);
+interface HermesConfig extends AcpConfig {
+  /** Absolute path to an existing Hermes home (the directory containing config.yaml). */
+  profileHome?: string;
+}
+
+const baseDriver = createAcpDriver(support);
+
+function existingHermesHome(profileHome: string, cli: string): string {
+  const uid = process.getuid?.();
+  if (!uid || engineHomes.active() || hostedWorkspaceConfigured() || process.env.OMB_CLOUD_ROLE) {
+    throw new Error("An existing Hermes profile is supported on personal Unix hosts running both apps as the same non-root user.");
+  }
+  try {
+    if (!isAbsolute(cli) || !statSync(cli).isFile()) throw new Error();
+    accessSync(cli, constants.X_OK);
+  } catch {
+    throw new Error("Set config.cli to the absolute path of the installed Hermes executable for this profile.");
+  }
+  let home: string;
+  try {
+    home = realpathSync(profileHome);
+    const config = join(home, "config.yaml");
+    const folder = statSync(home);
+    const file = statSync(config);
+    if (!folder.isDirectory() || folder.uid !== uid || !file.isFile() || file.uid !== uid || realpathSync(config) !== config) throw new Error();
+    accessSync(home, constants.R_OK | constants.W_OK | constants.X_OK);
+    accessSync(config, constants.R_OK);
+  } catch {
+    throw new Error("The existing Hermes profile must contain a readable config.yaml and be owned and writable by the MausBot service user. No replacement profile was created.");
+  }
+  if (botBox.enabled() && privateBoxPath(home)) {
+    throw new Error("The existing Hermes profile is in a path private to the bot box. Select a profile in the service user’s home, outside the box’s private paths. No replacement profile was created.");
+  }
+  if (botBox.overlapsServerData(home)) {
+    throw new Error("The existing Hermes profile overlaps a protected server-data directory. Select a separate profile directory. No replacement profile was created.");
+  }
+  if (botBox.hidesServerHomePath(home)) {
+    throw new Error("The existing Hermes profile is in a server-only directory hidden by the bot box. Select a profile outside that directory. No replacement profile was created.");
+  }
+  return home;
+}
+
+export const HermesAgentDriver: ProviderDriver<HermesConfig> = {
+  ...baseDriver,
+  decodeConfig(raw) {
+    const decoded = baseDriver.decodeConfig(raw);
+    const home = (raw as { profileHome?: unknown } | null | undefined)?.profileHome;
+    if (home === undefined) return decoded;
+    if (typeof home !== "string" || !isAbsolute(home) || home !== home.trim()) {
+      throw new Error("config.profileHome must be an absolute path to an existing Hermes profile.");
+    }
+    if (!isAbsolute(decoded.cli) || decoded.cli !== decoded.cli.trim()) {
+      throw new Error("config.cli must be the absolute path to the installed Hermes executable when using config.profileHome.");
+    }
+    return { ...decoded, profileHome: home };
+  },
+  async create(input) {
+    if (input.config.profileHome === undefined) return baseDriver.create(input);
+    const { cli, profileHome } = input.config;
+    const home = existingHermesHome(profileHome, cli);
+    return createAcpDriver({
+      ...support,
+      transformEnv(env, config, instanceId, sourceEnv) {
+        support.transformEnv?.(env, config, instanceId, sourceEnv);
+        env.HERMES_HOME = home;
+        delete env.HERMES_PROFILE;
+      },
+      models: {
+        default: HERMES_CONFIG_MODEL_ID,
+        options: [{ ...hermesConfigOption(""), label: "Existing Hermes profile (configured model)" }],
+      },
+      resolveModels: undefined,
+      resolveTurnModel(model, env) {
+        bindHermesScreenshotCompat(env, undefined);
+        if (model && model !== HERMES_CONFIG_MODEL_ID) {
+          throw new Error("Select the existing Hermes profile's configured model. MausBot does not override an attached profile's model.");
+        }
+        return model;
+      },
+      resolveCommand: async () => {
+        if (existingHermesHome(profileHome, cli) !== home) {
+          throw new Error("The configured Hermes profile changed location. Restart MausBot to select it explicitly.");
+        }
+        return { command: cli };
+      },
+    }).create(input);
+  },
+};

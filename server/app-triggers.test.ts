@@ -8,6 +8,8 @@ import { appEventCatalog } from "./app-event-catalog.ts";
 import { eventCount } from "./app-events.ts";
 import { brokerClient } from "./app-trigger-broker.ts";
 import { AppTriggerManager, type AppTriggerManagerOptions } from "./app-triggers.ts";
+import { eventRouter } from "./routine-events.ts";
+import { createRoutineScripts, isolatedTools, withRoutineScripts } from "./host/routine-scripts.ts";
 import { RoutineManager } from "./routines.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 
@@ -652,3 +654,44 @@ describe("a bot limited to some accounts of an app", () => {
     expect(catalog.apps.map((app) => app.accounts)).toEqual([[{ id: support, alias: "support" }]]);
   });
 });
+
+it("delivers filtered app events into a durable code checkpoint without merging events or waking AI", async () => {
+  routines.close();
+  const startTurn = vi.fn(async () => {});
+  let revoked = false;
+  const make = () => new RoutineManager({
+    pausedText: (_bot, run) => revoked && run?.eventSource === "app" ? "Account revoked" : null,
+    file: join(dir, "routines.json"), botState: () => "ready", createTask: () => ({threadId: "unused"}), startTurn,
+    checks: withRoutineScripts(undefined, createRoutineScripts({ tools: () => isolatedTools })),
+  });
+  routines = make();
+  const route = eventRouter(() => routines);
+  const routine = routines.create({ botId: "bot-1", name: "Collect", prompt: "Report", schedule: { type: "event" },
+    script: { code: "return {state:[...(state ?? []),event.data.payload.text],resume:{types:['app.event']}};" } });
+  const slack = broker.account(owner.userId, "slack");
+  connected.slack = { connected: true, accounts: [{ id: slack, status: "ACTIVE" }] };
+  const input = { name: "Orders", prompt: "", app: "slack", event: "SLACK_CHANNEL_MESSAGE_RECEIVED", automationId: routine.id, filter: { text: "Order" } };
+  const first = manager({ router: route });
+  await expect(first.create({ ...input, botId: "other" })).rejects.toMatchObject({status:409});
+  const trigger = await first.create({ ...input, botId: "bot-1" });
+  const publish = (subject: string, id: string) => broker.deliver(trigger.remote.triggerId!, { text: subject, user: "ada" }, id);
+  await publish("Ignore", "ignored"); await publish("Order 1", "one"); await drain(first);
+  expect(first.attempts().map(row => row.outcome)).toContain("filtered");
+  expect(routines.listRuns()).toHaveLength(1);
+  await expect.poll(() => routines.routineById(routine.id)?.scriptRun?.state, { timeout: 10000 }).toEqual(["Order 1"]);
+  routines.close(); routines = make();
+  const second = manager({ router: route });
+  expect(second.get(trigger.id)?.automationId).toBe(routine.id);
+  await publish("Order 1", "one"); await publish("Order 2", "two"); await publish("Order 3", "three"); await drain(second);
+  await expect.poll(() => routines.routineById(routine.id)?.scriptRun?.state, { timeout: 10000 }).toEqual(["Order 1", "Order 2", "Order 3"]);
+  expect(routines.listRuns().every(row => row.triggerSource === "webhook" && row.eventSource === "app" && row.status === "completed")).toBe(true);
+  routines.update(routine.id, { enabled: false });
+  await publish("Order 4", "four"); await drain(second);
+  expect(second.attempts().some(row => row.outcome === "rejected")).toBe(true);
+  routines.update(routine.id, { enabled: true });
+  revoked = true;
+  await publish("Order 5", "five"); await drain(second);
+  await expect.poll(() => routines.listRuns().some(run => run.error === "Account revoked"), { timeout: 5000 }).toBe(true);
+  expect(routines.routineById(routine.id)?.scriptRun?.runs).toBe(3);
+  expect(startTurn).not.toHaveBeenCalled();
+}, 30_000);

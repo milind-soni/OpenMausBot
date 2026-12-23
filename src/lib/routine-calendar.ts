@@ -166,6 +166,7 @@ export function slotAt(day: number, clientY: number, top: number, hourHeight: nu
 export function scheduleAt(schedule: Exclude<RoutineSchedule, { type: "interval" | "cron" }>, occurrenceAt: number, nextAt: number): Exclude<RoutineSchedule, { type: "interval" | "cron" }>;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "cron") throw new Error(t("routines.cron.editToMove"));
   if (schedule.type === "once" || schedule.type === "limit_reset") return { type: "once", at: nextAt };
   if (schedule.type === "interval") {
@@ -234,6 +235,7 @@ export function projectedRoutineItems(
       }
       continue;
     }
+    if (routine.schedule.type === "event") continue;
     if (routine.schedule.type === "once") {
       const at = routine.schedule.at;
       if (at >= from && at < to && !hasReceipt(routine.id, at)) {

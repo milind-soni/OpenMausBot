@@ -71,7 +71,7 @@ const webLink = (link) => {
 /** How long an open input may stay undrawn before its page is loaded again. */
 export const POINT_DRAW_WAIT_MS = 5_000;
 
-export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
+export function createPointCard({ BrowserWindow, screen, url, cloud = false, active = () => true, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
@@ -81,7 +81,14 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
    * that loads again is told again, and so is the next capture after a reset. */
   let alert = null;
   const live = () => win && !win.isDestroyed();
-  const deliver = (channel, value) => { if (live() && loaded) win.webContents.send(channel, value); };
+  function accepts(page) {
+    if (!active()) return false;
+    if (!cloud) return true;
+    try { return page.getURL() === url() && page.mainFrame.url === url(); } catch { return false; }
+  }
+  const deliver = (channel, value) => {
+    if (live() && loaded && accepts(win.webContents)) win.webContents.send(channel, value);
+  };
   const seen = () => { if (alert && live() && loaded && drawn && shown && win.isVisible()) alert = null; };
 
   const send = (channel, value) => {
@@ -158,23 +165,26 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         preload: fileURLToPath(new URL("./point-preload.cjs", import.meta.url)),
       },
     });
+    const contents = target.webContents;
     addTalkPanel(target);
     target.excludedFromShownWindowsMenu = true;
     target.setAlwaysOnTop(true, "screen-saver");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // A web link in a reply opens in the person's browser; the page itself never goes anywhere.
-    target.webContents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
-    target.webContents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
-    target.webContents.on("did-start-loading", () => {
+    contents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
+    contents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
+    if (cloud) contents.on("will-redirect", event => event.preventDefault());
+    contents.on("did-start-loading", () => {
       if (win !== target) return;
       loaded = false;
       drawn = false;
     });
-    target.webContents.on("did-finish-load", () => {
+    contents.on("did-finish-load", () => {
       if (win !== target) return;
+      if (!accepts(contents)) { drop(); return; }
       loaded = true;
-      for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events]), ...(alert ? [alert] : [])]) target.webContents.send(channel, value);
+      for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events]), ...(alert ? [alert] : [])]) deliver(channel, value);
       present();
     });
     const drop = () => {
@@ -183,9 +193,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       target.destroy();
       close();
     };
-    target.webContents.on("render-process-gone", drop);
+    contents.on("render-process-gone", drop);
     // Electron: -3 is a load the page itself replaced, not a failure.
-    target.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+    contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (mainFrame && code !== -3) {
         log(`point input did not load (${code})`);
         drop();
@@ -195,8 +205,8 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     target.on("blur", () => {
       if (win === target && shown && !mode.busy) close();
     });
-    target.webContents.on("ipc-message", (_event, channel, value) => {
-      if (win !== target) return;
+    contents.on("ipc-message", (_event, channel, value) => {
+      if (win !== target || !accepts(contents) || (cloud && _event.senderFrame !== contents.mainFrame)) return;
       if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
         for (const id of told.keys()) if (id <= value.through && !kept.has(id)) told.delete(id);
@@ -238,7 +248,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     told.clear();
     if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (live() && win.isVisible()) win.hide();
-    if (live() && loaded) win.webContents.send("point-card:reset");
+    deliver("point-card:reset");
     if (wasOpen) onClose();
   }
 

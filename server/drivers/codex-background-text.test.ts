@@ -309,11 +309,72 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("uses the selected model for meetings, preserving both explicit and provider-default reasoning", async () => {
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "xhigh" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: null });
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
+    expect(calls()[0]!.argv).toContain('model_reasoning_effort="xhigh"');
+    expect(calls()[1]!.argv.join(" ")).not.toContain("model_reasoning_effort");
+  });
+
+  it("keeps a bot's own Fast tier in its meeting, and never makes other background work fast", async () => {
+    const codex = await create();
+    const usage: TextGenerationUsage[] = [];
+    const onUsage = (entry: TextGenerationUsage) => usage.push(entry);
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high", onUsage });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high", onUsage });
+    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback, onUsage });
+    expect(usage.map(entry => entry.model)).toEqual(["gpt-fake-default+priority", "gpt-fake-default", "gpt-fake-default"]);
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
+    expect(calls().map(call => call.argv.filter(arg => arg.startsWith("service_tier=")))).toEqual([['service_tier="priority"'], [], []]);
+  });
+
   it("falls back to the account's default model when no small one is listed", async () => {
     const codex = await create();
     await codex.generateMemoryText!("hello");
     const [call] = calls();
     expect(call!.argv[call!.argv.indexOf("--model") + 1]).toBe(codex.models.default);
+  });
+
+  const pendingCatalog = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+
+  it("keeps the latest endpoint labels and resets them when discovery fails", async () => {
+    const startup = pendingCatalog();
+    const catalog = (display_name: string) => Response.json({ models: [{ slug: "gateway-model", display_name }] });
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise)
+      .mockResolvedValueOnce(catalog("Current")).mockResolvedValueOnce(new Response(null, { status: 502 }));
+    try {
+      const codex = await create({}, false, true);
+      const raw = { default: "gateway-model", options: [{ id: "gateway-model", label: "gateway-model", custom: true }] };
+      expect(codex.models).toEqual(raw);
+      await codex.refreshModels!();
+      startup.resolve(catalog("Stale"));
+      await codex.startupModelRefresh;
+      expect(codex.models.options[0]?.label).toBe("Current");
+      await codex.refreshModels!();
+      expect(codex.models).toEqual(raw);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("runs endpoint background calls without waiting for labels", async () => {
+    const startup = pendingCatalog();
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise);
+    try {
+      const codex = await create({}, false, true);
+      expect(codex.startupModelRefresh).toBeDefined();
+      await codex.generateMemoryText!("hello");
+      expect(modelsRun()).toEqual(["gateway-model"]);
+    } finally {
+      startup.resolve(Response.json({ models: [] }));
+      request.mockRestore();
+    }
   });
 
   it("uses only the direct endpoint for background calls and refuses a missing key", async () => {

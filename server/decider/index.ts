@@ -20,9 +20,6 @@ import type {
 import { DECIDER_JOBS } from "./types.ts";
 import { workersAiBackend } from "./workers-ai.ts";
 
-export { DECIDER_JOBS } from "./types.ts";
-export { deciderOpenRouterKey } from "./accounts.ts";
-
 export const DEFAULT_DECIDER_TIMEOUT_MS = 1_500;
 export const KEY_CHECK_TIMEOUT_MS = 10_000;
 const WORKERS_AI_TIMEOUT_MS = 5_000;
@@ -190,14 +187,6 @@ export const DECIDER_KEY_ERROR = {
   openrouter: "serverError.decider.routerRejected",
   custom: "serverError.decider.customRejected",
 } as const;
-
-export const DECIDER_KEY_REJECTED: Record<DeciderProvider, string> = {
-  jev: "Jev rejected this key. Check it at typesafe.ai and paste it again.",
-  workersai: "Cloudflare rejected this token. Check that it has Workers AI permission and belongs to this account ID.",
-  openrouter: "OpenRouter rejected this key. Check it at openrouter.ai/keys and paste it again.",
-  custom: "Your endpoint rejected this key. Check it with the endpoint's owner and paste it again.",
-  gemini: "Google rejected the saved Gemini key. Check it at aistudio.google.com/apikey and paste it again under API keys.",
-};
 
 /** The key a save brings, to be tested before it is kept: a custom gateway's, Jev's, Workers AI's, then OpenRouter's. */
 export function deciderPatchKey(

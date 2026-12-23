@@ -3,8 +3,9 @@ import { useEffect, type RefObject } from "react";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
 import type { FinderBaseLocation, FinderLocation } from "./finder-model";
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+function ownsItsKeys(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement
+    && (target.isContentEditable || target.matches("input, textarea, select") || target.closest("[data-finder-inspector]") !== null);
 }
 
 export function useFinderKeyboard(params: {
@@ -37,7 +38,7 @@ export function useFinderKeyboard(params: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (disabled || isTypingTarget(e.target)) return;
+      if (disabled || ownsItsKeys(e.target)) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 

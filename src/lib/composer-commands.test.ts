@@ -130,6 +130,28 @@ describe("composer slash commands", () => {
     ).toEqual({ text: "/standup ", caret: 9 });
   });
 
+  it("finds a skill by any word of its hyphenated name, not only the start", () => {
+    const help = { kind: "skill", id: "poteto-help", label: "/poteto-help", description: "Guides setup." } as const;
+    const pr = { kind: "skill", id: "hbu-pr-babysit", label: "/hbu-pr-babysit", description: "Watches a merge request." } as const;
+    expect(slashCommandMatches(help, "help")).toBe(true);
+    expect(slashCommandMatches(help, "HE")).toBe(true);
+    expect(slashCommandMatches(help, "poteto-help")).toBe(true);
+    expect(slashCommandMatches(pr, "pr")).toBe(true);
+    expect(slashCommandMatches(pr, "bab")).toBe(true);
+    expect(slashCommandMatches(help, "eto")).toBe(false);
+    expect(slashCommandMatches(help, "zzz")).toBe(false);
+    expect(slashCommandMatches({ kind: "command", id: "goal", label: "/goal", description: "Starts a new plan" }, "oal")).toBe(false);
+  });
+
+  it("matches every skill whose name has the word, once each", () => {
+    const skills = skillSlashCommands([
+      { name: "poteto-help", description: "Guides setup." },
+      { name: "help", description: "Answers a question." },
+    ]);
+    const matches = skills.filter((row) => slashCommandMatches(row, "help"));
+    expect(matches.map((row) => row.id)).toEqual(["help", "poteto-help"]);
+  });
+
   it("reads only enabled, named skills from the skills listing", () => {
     expect(enabledSlashSkills({ skills: [
       { name: "standup", description: "Writes the note.", enabled: true },

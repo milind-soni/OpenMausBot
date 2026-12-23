@@ -6,10 +6,10 @@
 //     part to append to LICENSE_PUBLIC_KEYS in enterprise/server/license.ts.
 //
 //   node enterprise/scripts/issue-license.mjs issue --customer "Acme" --features whitelabel,sso \
-//        [--expires 2027-09-02] [--issued 2026-09-02] [--seats 20] [--plan business-server] \
+//        [--expires 2027-09-02] [--issued 2026-09-02] [--seats 20] [--tenants 25] [--plan business-server] \
 //        [--sub <subscription id>] [--server <server id>] [--iat <epoch ms>] [--key <path>]
 //     Prints a key for OMB_LICENSE_KEY or the server's <data>/license.key. Claims are visible to the customer
-//     (base64url JSON); only the signature is secret-derived. --issued defaults to today; --seats, --plan, --sub,
+//     (base64url JSON); only the signature is secret-derived. --issued defaults to today; --seats, --tenants, --plan, --sub,
 //     --server and --iat (the issue time in epoch ms, which orders two keys issued the same day) are optional claims
 //     that servers from before them ignore. Ed25519 signing is deterministic, so
 //     the same claims and key always print the same licence: another issuer can be checked against this one.
@@ -64,6 +64,11 @@ if (command === "keygen") {
     seats = Number(opts.seats);
     if (!/^[0-9]+$/.test(opts.seats) || !Number.isSafeInteger(seats) || seats < 1) fail("--seats must be a whole number of at least 1");
   }
+  let tenants;
+  if (opts.tenants !== undefined) {
+    tenants = Number(opts.tenants);
+    if (!/^[0-9]+$/.test(opts.tenants) || !Number.isSafeInteger(tenants) || tenants < 1) fail("--tenants must be a whole number of at least 1");
+  }
   let iat;
   if (opts.iat !== undefined) {
     iat = Number(opts.iat);
@@ -80,6 +85,7 @@ if (command === "keygen") {
         issued: opts.issued ?? new Date().toISOString().slice(0, 10),
         expires: opts.expires ?? null,
         ...(seats !== undefined ? { seats } : {}),
+        ...(tenants !== undefined ? { tenants } : {}),
         ...(opts.plan !== undefined ? { plan: opts.plan } : {}),
         ...(opts.sub !== undefined ? { sub: opts.sub } : {}),
         ...(opts.server !== undefined ? { server: opts.server } : {}),
@@ -92,5 +98,5 @@ if (command === "keygen") {
   }
   console.log(key);
 } else {
-  fail('usage: issue-license.mjs keygen [--out path] | issue --customer "Name" --features a,b [--expires YYYY-MM-DD] [--issued YYYY-MM-DD] [--seats N] [--plan name] [--sub id] [--server id] [--iat ms] [--key path]');
+  fail('usage: issue-license.mjs keygen [--out path] | issue --customer "Name" --features a,b [--expires YYYY-MM-DD] [--issued YYYY-MM-DD] [--seats N] [--tenants N] [--plan name] [--sub id] [--server id] [--iat ms] [--key path]');
 }

@@ -188,7 +188,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     return (
       <>
         {nameField ? (
-          <div data-chathead-pill className={cn("flex h-[39px] min-w-0 max-w-full items-center rounded-full ps-[3.5px]", ELEVATED_FLOAT)}>
+          <div data-chathead-pill className={cn("flex h-[39px] touch:h-10 min-w-0 max-w-full items-center rounded-full ps-[3.5px]", ELEVATED_FLOAT)}>
             <span className={DISC}>{face}</span>
             {nameField}
           </div>
@@ -196,7 +196,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
           <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")}
             aria-label={[profileLabel, conversation, working, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
             aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-            className={cn("group flex h-[39px] min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
+            className={cn("group flex h-[39px] touch:h-10 min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
             <span data-chathead-avatar className={cn(DISC, "group-hover:bg-ink/[0.13] group-aria-expanded:bg-ink/[0.13]")}>{face}</span>
             <span className="flex min-w-0 items-center gap-2 ps-[7.5px]">{details}</span>
           </button>
@@ -264,18 +264,18 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   return (
     <>
       <div ref={pill} data-chathead-pill data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
-        className={cn("flex h-[39px] min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
+        className={cn("flex h-[39px] touch:h-10 min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
         {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. The guided
             tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
         <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
           aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-          className={cn("m-[3.5px]", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
+          className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
           {face}
         </button>
         {nameField || (
           <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
             triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
-            triggerClassName="flex h-[39px] min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
+            triggerClassName="flex h-[39px] touch:h-10 min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 max-md:gap-1 max-md:pe-2 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
             renderTrigger={({ open: shown }) => (
               <>
                 {details}

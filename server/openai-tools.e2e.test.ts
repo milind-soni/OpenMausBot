@@ -52,6 +52,7 @@ function expectMemoryInTurn(request: ChatRequest, text: string) {
 }
 
 const SECRET_ARGS = `{"content":"${"x".repeat(484)}synthetic-fixture-key${"y".repeat(1_000)}`;
+const SIGNED_CALL_ID = `call_${"a".repeat(18)}__thought__${"YWJj".repeat(1_313)}`;
 
 it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls through real harness approval and continuation, preserving text and cancellation", async instanceId => {
   const requests: ChatRequest[] = [];
@@ -79,7 +80,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
     }
     const toolResult = request.messages.find((message) => message.role === "tool");
     const name = request.tools?.find((tool) => tool.function.description?.includes("disposable verification artifact"))?.function.name;
-    const call = { index: 0, id: "fixture-call", type: "function", function: { name: name ?? "fixture_write_file", arguments: '{"content":"verified"}' } };
+    const call = { index: 0, id: scenario === "allow" ? SIGNED_CALL_ID : "fixture-call", type: "function", function: { name: name ?? "fixture_write_file", arguments: '{"content":"verified"}' } };
     const frame = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (toolResult) {
@@ -196,13 +197,17 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         const continued = requests.at(-1)!;
         if (mode !== "announced") expect(delivered(continued)).toEqual(first);
         const result = continued.messages.find((message) => message.role === "tool");
-        expect(result?.tool_call_id).toBe("fixture-call");
+        expect(result?.tool_call_id).toBe(mode === "allow" ? SIGNED_CALL_ID : "fixture-call");
         expect(continued.messages.some((message) => message.role === "assistant" && message.tool_calls?.some((call) => call.id === result?.tool_call_id))).toBe(true);
         if (["allow", "selected", "announced"].includes(mode)) {
           expect(settled.status).toBe("settled");
           expect(readFileSync(artifact, "utf8")).toBe("verified");
           expect(result?.content).toContain("created verification artifact");
           expect(messages.messages.some((message: any) => message.text?.includes("The artifact was created."))).toBe(true);
+          if (mode === "allow") {
+            const state = await api("GET", "/api/bots");
+            expect(state.bots.find((item: any) => item.id === bot.id).messages.some((message: any) => message.tool?.itemId === SIGNED_CALL_ID && message.tool.ok === true)).toBe(true);
+          }
           if (mode === "selected") expect(requests[before]!.tools?.map((tool) => tool.function.name)).toEqual(["selected_write_file"]);
         } else {
           expect(settled.status).toBe("failed");

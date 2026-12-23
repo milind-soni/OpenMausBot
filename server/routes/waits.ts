@@ -1,3 +1,4 @@
+import type { ThreadWaitTarget } from "../wait-thread.ts";
 import type { ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
@@ -31,7 +32,7 @@ export const WAIT_MESSAGES = {
 } as const;
 
 export interface WaitRequest {
-  label: string; kind: WaitKind; url?: string; text?: string; path?: string; process?: string; bot?: string; thread?: string; followUp?: string; hours: number;
+  label: string; kind: WaitKind; url?: string; text?: string; path?: string; process?: string; bot?: string; thread?: string; request?: string; others?: Array<{thread: string; request?: string}>; match?: "all" | "any"; outcome?: "settled" | "succeeded"; automationId?: string; followUp?: string; hours: number;
 }
 
 const FIELD_KINDS = {
@@ -40,7 +41,7 @@ const FIELD_KINDS = {
   path: ["file_exists", "file_missing", "file_changed"],
   process: ["process_running", "process_gone"],
   bot: ["bot_idle"],
-  thread: ["thread_idle"],
+  thread: ["thread_idle", "thread_settled"],
 } as const satisfies Record<string, readonly WaitKind[]>;
 type WaitField = keyof typeof FIELD_KINDS;
 const FIELDS = Object.keys(FIELD_KINDS) as WaitField[];
@@ -117,10 +118,34 @@ export function parseWaitRequest(body: unknown, home: string): { ok: true; reque
     if (thread === null) return lengthError("thread", 128);
     request.thread = thread;
   }
+  if (kind === "thread_settled") {
+    if (body.others !== undefined || body.match !== undefined) {
+      if (!Array.isArray(body.others) || !body.others.length || body.others.length > 9) return fail("Include one to nine additional requests.");
+      if (body.match !== undefined && body.match !== "any" && body.match !== "all") return fail("match must be any or all.");
+      request.match = body.match === "any" ? "any" : "all";
+      request.others = [];
+      for (const item of body.others) {
+        if (!isRecord(item) || typeof item.thread !== "string" || !/^[\w-]{1,128}$/.test(item.thread) ||
+          (item.request !== undefined && (typeof item.request !== "string" || !/^[\w-]{1,128}$/.test(item.request)))) return fail("Each additional target needs a thread and optionally an exact request.");
+        request.others.push({ thread: item.thread, ...(typeof item.request === "string" ? { request: item.request } : {}) });
+      }
+    }
+    if (!absent(body.request)) {
+      if (typeof body.request !== "string" || !/^[\w-]{1,128}$/.test(body.request)) return fail("request must be an exact request message id.");
+      request.request = body.request;
+    }
+    if (!absent(body.outcome) && body.outcome !== "settled" && body.outcome !== "succeeded") return fail("outcome must be settled or succeeded.");
+    request.outcome = body.outcome === "succeeded" ? "succeeded" : "settled";
+  } else if (!absent(body.others) || !absent(body.match) || !absent(body.request) || !absent(body.outcome)) return fail("request and outcome apply only to thread_settled.");
   if (!absent(body.follow_up)) {
     const followUp = size("follow_up", 2000, true);
     if (followUp === null) return lengthError("follow_up", 2000);
     request.followUp = followUp;
+  }
+  if (!absent(body.automation_id)) {
+    if (request.followUp) return fail("Choose automation_id or follow_up, not both.");
+    if (typeof body.automation_id !== "string" || !/^[\w-]{1,128}$/.test(body.automation_id)) return fail("automation_id must be a saved event automation id.");
+    request.automationId = body.automation_id;
   }
   if (!absent(body.hours)) {
     const hours = body.hours;
@@ -189,6 +214,8 @@ export interface WaitRouteContext {
   /** Whose turn this provably is, kept on the wait it sets (wait-host.ts waitSetBy); absent or undefined, nobody's. */
   setBy?: () => WaitSetBy | undefined;
   lends?: () => boolean;
+  automationAllowed?: (id: string) => boolean;
+  threadTarget?: (threadId: string, messageId?: string) => Omit<ThreadWaitTarget, "kind" | "outcome"> | null;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
   /** A thread this turn's bot may see, by id; "self" for the chat this turn runs in. */
   thread: (id: string) => { threadId: string; title: string } | "self" | null;
@@ -201,11 +228,20 @@ export interface WaitRouteContext {
  * sleeps when idle; a Team Cloud never sleeps. Work a bot handed on is read once, before the body, and must still
  * be running after the body is read and again right before the wait is stored.
  */
-export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "list" | "cancel">; home?: () => string; cloudHome?: boolean; sleeps?: boolean }) {
+export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "list" | "cancel">; home?: () => string; cloudHome?: boolean; sleeps?: boolean; enqueueEvent?: (id: string, event: unknown) => { id: string } }) {
   const home = deps.home ?? homedir;
   return async (ctx: WaitRouteContext): Promise<typeof PASS | void> => {
     const { res, json } = ctx;
     const here = () => deps.waits.list(ctx.botId).filter((wait) => wait.threadId === ctx.threadId);
+    if (ctx.method === "POST" && ctx.path === "/api/internal/automations/events") {
+      const refusal = ctx.sourceRefusal("create", undefined);
+      if (refusal || ctx.guest()) return void json(res, 403, { error: refusal ?? WAIT_MESSAGES.guestFollowUp });
+      const body = await ctx.readBody();
+      if (!isRecord(body) || typeof body.automation_id !== "string" || !ctx.automationAllowed?.(body.automation_id) || !deps.enqueueEvent) return void json(res, 403, { error: "Choose an enabled event automation belonging to this bot." });
+      const { automation_id, ...event } = body;
+      const run = deps.enqueueEvent(automation_id, event);
+      return void json(res, 202, { text: `Event accepted as run ${run.id}. Do not poll; results appear in the automation history.` });
+    }
     if (ctx.method === "GET" && ctx.path === WAITS) {
       if (ctx.sourceRefusal("create", undefined) === WAIT_MESSAGES.notYours) return void json(res, 403, { error: WAIT_MESSAGES.notYours });
       const mine = here();
@@ -232,14 +268,31 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
     const parsed = parseWaitRequest(body, home());
     if (!parsed.ok) return void json(res, 400, { error: parsed.error });
     const { request } = parsed;
-    if (request.followUp && ctx.guest()) return void json(res, 403, { error: WAIT_MESSAGES.guestFollowUp });
+    if ((request.followUp || request.automationId) && ctx.guest()) return void json(res, 403, { error: WAIT_MESSAGES.guestFollowUp });
     if (request.kind.startsWith("file_") || request.kind.startsWith("process_")) {
       const away = ctx.hostRefusal();
       if (away) return void json(res, 403, { error: away });
     }
 
+    if (request.automationId && !ctx.automationAllowed?.(request.automationId)) return void json(res, 403, { error: "Choose an enabled event automation with a script belonging to this bot." });
     let condition: NewWaitCondition;
-    if (request.kind === "bot_idle") {
+    if (request.kind === "thread_settled") {
+      if (request.thread === ctx.threadId) return void json(res, 400, { error: "Choose another thread; a thread cannot wait on itself." });
+      const target = ctx.threadTarget?.(request.thread!, request.request);
+      if (!target) return void json(res, 403, { error: "No readable direct thread with that request. Use an exact thread and request you can access." });
+      const others = [];
+      const seen = new Set([JSON.stringify([target.threadId, target.messageId])]);
+      for (const item of request.others ?? []) {
+        if (item.thread === ctx.threadId) return void json(res, 400, { error: "Cannot wait on this thread." });
+        const pin = ctx.threadTarget?.(item.thread, item.request);
+        if (!pin) return void json(res, 403, { error: "No readable direct thread with that request." });
+        const key = JSON.stringify([pin.threadId, pin.messageId]);
+        if (seen.has(key)) return void json(res, 400, { error: "Choose distinct requests." });
+        seen.add(key);
+        others.push(pin);
+      }
+      condition = { kind: "thread_settled", ...target, outcome: request.outcome!, ...(others.length ? { others, match: request.match } : {}) };
+    } else if (request.kind === "bot_idle") {
       const peer = ctx.peer(request.bot!);
       if (peer === "self") return void json(res, 400, { error: WAIT_MESSAGES.self });
       if (!peer) {
@@ -266,6 +319,7 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
       label: request.label,
       condition,
       ...(request.followUp ? { followUp: request.followUp } : {}),
+      ...(request.automationId ? { automationId: request.automationId } : {}),
       hours: request.hours,
       ...(assignmentId ? { assignmentId } : {}),
       ...(ctx.setBy ? { setBy: ctx.setBy } : {}),

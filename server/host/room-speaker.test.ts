@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createRoomSpeakers, forgetStaleSpeakers, ROOM_SPEAKER_GRACE_MS, type RoomSpeaker } from "./room-speaker.ts";
+import { createRoomSetupEngines, createRoomSpeakers, forgetStaleSpeakers, ROOM_SPEAKER_GRACE_MS, type RoomSpeaker } from "./room-speaker.ts";
 
 const speaker = (over: Partial<RoomSpeaker> = {}): RoomSpeaker => ({ botId: "bot-ada", name: "Ada", color: "blue", since: 0, ...over });
 
@@ -112,5 +112,38 @@ describe("a room's speaker registry", () => {
     expect(rooms.forgetStale()).toBe(1);
     expect(speakers.has("orphan")).toBe(false);
     expect(forget).not.toHaveBeenCalled();
+  });
+});
+
+describe("a room turn's selected engine during setup", () => {
+  it("counts the selected engine for its bot and thread until released", () => {
+    const engines = createRoomSetupEngines();
+    const entry = { botId: "bot-ada", threadId: "room-main", instanceId: "backup", generation: "gen-1" };
+    engines.record(entry);
+    expect(engines.instanceId("bot-ada", "room-main")).toBe("backup");
+    expect(engines.instanceId("bot-ops", "room-main")).toBeUndefined();
+    expect(engines.instanceId("bot-ada", "room-task")).toBeUndefined();
+    engines.release(entry);
+    expect(engines.instanceId("bot-ada", "room-main")).toBeUndefined();
+  });
+
+  it("keeps a retry's record when the attempt it replaced releases", () => {
+    const engines = createRoomSetupEngines();
+    const first = { botId: "bot-ada", threadId: "room-main", instanceId: "backup", generation: "gen-1" };
+    const retry = { botId: "bot-ada", threadId: "room-main", instanceId: "primary", generation: "gen-2" };
+    engines.record(first);
+    engines.record(retry);
+    engines.release(first);
+    expect(engines.instanceId("bot-ada", "room-main")).toBe("primary");
+    engines.release(retry);
+    expect(engines.instanceId("bot-ada", "room-main")).toBeUndefined();
+  });
+
+  it("tracks concurrent setup turns in one thread apart", () => {
+    const engines = createRoomSetupEngines();
+    engines.record({ botId: "bot-ada", threadId: "room-main", instanceId: "backup", generation: "gen-1" });
+    engines.record({ botId: "bot-ops", threadId: "room-main", instanceId: "primary", generation: "gen-2" });
+    expect(engines.instanceId("bot-ada", "room-main")).toBe("backup");
+    expect(engines.instanceId("bot-ops", "room-main")).toBe("primary");
   });
 });

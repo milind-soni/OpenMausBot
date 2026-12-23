@@ -2,7 +2,7 @@
 // step without the person (reconciliation), and the long-poll that turns each queued event into a routine run. One
 // path on desktop, headless and Cloud: Composio posts to the service, this server collects from it.
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
@@ -20,7 +20,8 @@ import {
 import { appLabel } from "./app-event-catalog.ts";
 import { eventBlock, eventPreview, eventPrompt, matchesFilter, mergeEventBlock } from "./app-events.ts";
 import { BrokerError, type AppTriggerBroker, type BrokerEvent, type BrokerInventory, type BrokerTriggerType } from "./app-trigger-broker.ts";
-import { writeFileAtomic } from "./atomic.ts";
+import { readTriggerFile, writeTriggerFile } from "./trigger-storage.ts";
+import type { EventRouter } from "./routine-events.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRunOn } from "./routines.ts";
@@ -52,6 +53,7 @@ type Frame = { kind: "app-trigger"; botId: string; trigger: AppTrigger } | { kin
   | { kind: "app-trigger.attempt"; botId: string; attempt: AppEventAttempt } | { kind: "app-trigger.service"; service: AppTriggerService };
 
 export interface AppTriggerManagerOptions {
+  router?: EventRouter;
   file?: string;
   now?: () => number;
   broker: AppTriggerBroker;
@@ -83,6 +85,7 @@ const filterSchema = z.object({
 const skippedSchema = z.object({ day: z.string(), dailyLimit: z.number(), queueFull: z.number(), expired: z.number(), tooMany: z.number() });
 const dropCounts = z.record(z.string(), z.number());
 const storedSchema = z.object({
+  automationId: z.string().uuid().optional(),
   id: z.string().min(1),
   name: z.string(),
   prompt: z.string(),
@@ -138,6 +141,7 @@ const fileSchema = z.object({
 });
 
 export interface AppTriggerInput {
+  automationId?: string;
   botId: string;
   name: string;
   prompt: string;
@@ -229,7 +233,7 @@ export class AppTriggerManager {
     this.file = options.file ?? join(DATA_DIR, "app-triggers.json");
     this.now = options.now ?? Date.now;
     try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
+      const parsed = fileSchema.safeParse(readTriggerFile(this.file, "triggers"));
       if (!parsed.success) throw parsed.error;
       this.pollerId = parsed.data.pollerId;
       this.cursor = parsed.data.cursor;
@@ -285,7 +289,12 @@ export class AppTriggerManager {
     const filter = cleanFilter(input.filter);
     const config = triggerConfig(type, input.config ?? {}, filter);
     const now = this.now();
+    if (input.automationId !== undefined) {
+      if (!this.options.router || !z.string().uuid().safeParse(input.automationId).success || input.sameConversation) throw new AppTriggerError("Invalid app event code route");
+      if (!input.id) this.options.router.check(input.automationId, input.botId);
+    }
     const trigger: StoredTrigger = {
+      ...(input.automationId ? { automationId: input.automationId } : {}),
       id: input.id ?? randomUUID(), name, prompt, botId: input.botId, runOn: input.runOn ?? "maus", enabled: input.enabled ?? true,
       app, appName: appLabel(app), event: type.slug, eventName: type.name || type.slug, delivery: type.type === "poll" ? "poll" : "instant",
       accountId: account.id, ...(account.alias ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
@@ -296,7 +305,7 @@ export class AppTriggerManager {
     await this.exclusive(async () => {
       if (this.triggers.some((candidate) => candidate.id === trigger.id)) throw new AppTriggerError("An automation with this id already exists.", 409);
       const duplicate = this.triggers.find((trigger) => trigger.enabled && trigger.botId === input.botId && trigger.event === type.slug &&
-        trigger.accountId === account.id && trigger.prompt === prompt && JSON.stringify(trigger.config) === JSON.stringify(config));
+        trigger.accountId === account.id && trigger.automationId === input.automationId && trigger.prompt === prompt && JSON.stringify(trigger.config) === JSON.stringify(config));
       if (duplicate) throw new AppTriggerError(`The same automation already exists (${duplicate.id}). Use trigger_info to review it, then change that one instead.`, 409);
       try {
         await this.bind(trigger);
@@ -323,7 +332,7 @@ export class AppTriggerManager {
         sameConversation: record.sameConversation === true }))!;
     }
     try {
-      return await this.create({ id: record.id, botId: record.botId, name: record.name, prompt: record.prompt, app: record.app, event: record.event, account: record.accountId,
+      return await this.create({ id: record.id, automationId: record.automationId, botId: record.botId, name: record.name, prompt: record.prompt, app: record.app, event: record.event, account: record.accountId,
         ...(record.filter ? { filter: record.filter } : {}), config, runOn: record.runOn, enabled: false, ...(record.sourceThreadId ? { sourceThreadId: record.sourceThreadId } : {}),
         ...(record.sameConversation ? { sameConversation: true } : {}) });
     } catch (error) {
@@ -470,7 +479,7 @@ export class AppTriggerManager {
       }
     }
     const eventId = `test_${randomUUID()}`;
-    const run = this.options.runs.enqueue({
+    const run = trigger.automationId ? this.route(trigger, eventId, data, true) : this.options.runs.enqueue({
       webhookId: trigger.id, webhookName: trigger.name, botId: trigger.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", resultsThreadId: this.resultsThreadId(trigger), sameConversation: trigger.sameConversation, prompt: eventPrompt(trigger.prompt, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
@@ -533,6 +542,12 @@ export class AppTriggerManager {
     }
   }
 
+  private route(trigger: StoredTrigger, deliveryId: string, payload: unknown, test: boolean) {
+    if (!trigger.automationId || !this.options.router) throw new AppTriggerError("Code routing unavailable", 503);
+    return this.options.router.deliver(trigger.automationId, { source: "app", triggerId: trigger.id, botId: trigger.botId, deliveryId },
+      { triggerId: trigger.id, deliveryId, app: trigger.app, name: trigger.event, payload, test });
+  }
+
   private handle(event: BrokerEvent): void {
     if (event.kind === "account_expired") {
       const accountId = event.event.data?.connected_account_id;
@@ -567,9 +582,9 @@ export class AppTriggerManager {
         this.record(trigger, event, "duplicate", { runId: seen.id });
         continue;
       }
-      const block = eventBlock(trigger, { id: event.id, receivedAt: event.receivedAt, test: event.kind === "test", data });
+      const block = trigger.automationId ? "" : eventBlock(trigger, { id: event.id, receivedAt: event.receivedAt, test: event.kind === "test", data });
       const resultsThreadId = this.resultsThreadId(trigger);
-      const joined = this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block), resultsThreadId);
+      const joined = trigger.automationId ? null : this.options.runs.merge(trigger.id, event.id, trigger.sameConversation === true, (prompt) => mergeEventBlock(prompt, block), resultsThreadId);
       let runId = joined?.id;
       if (!runId) {
         if (this.options.runs.pending(trigger.id) >= DEFAULT_MAX_PENDING_RUNS) {
@@ -577,7 +592,15 @@ export class AppTriggerManager {
           this.record(trigger, event, "skipped", { reason: `it already had ${DEFAULT_MAX_PENDING_RUNS} runs waiting` });
           continue;
         }
-        runId = this.options.runs.enqueue({
+        if (trigger.automationId) {
+          try { runId = this.route(trigger, event.id, data, event.kind === "test").id; }
+          catch (error) {
+            const status = (error as {status?: number}).status;
+            if (status === 429 || !status || status >= 500) throw error;
+            this.record(trigger, event, "rejected", { reason: "Event or code automation unavailable" });
+            continue;
+          }
+        } else runId = this.options.runs.enqueue({
           webhookId: trigger.id, webhookName: trigger.name, prompt: eventPrompt(trigger.prompt, block), botId: trigger.botId,
           runOn: trigger.runOn, deliveryId: event.id, receivedAt: event.receivedAt, eventSource: "app",
           resultsThreadId, sameConversation: trigger.sameConversation,
@@ -868,9 +891,9 @@ export class AppTriggerManager {
   private save(overrides: { cursor?: number } = {}): void {
     if (this.unreadable) return;
     mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify({
+    writeTriggerFile(this.file, "triggers", {
       version: 1, pollerId: this.pollerId, cursor: overrides.cursor ?? this.cursor, triggers: this.triggers, attempts: this.attemptLog, deleted: this.deleted,
-    } satisfies z.input<typeof fileSchema>, null, 2), { mode: 0o600 });
+    } satisfies z.input<typeof fileSchema>);
   }
 }
 

@@ -514,6 +514,7 @@ export const GROK_SUPPORT: AcpSupport = {
   displayName: "Grok (SuperGrok)",
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
+  allowReplayImageFallback: true,
   get models() { return currentEngineCatalog("grok"); },
   resolveModels: (env) => mergeLocalInject(readGrokModelCatalog(env), env),
   // Grok's levels vary by model and the CLI validates lazily (a rejected level only logs); grok-4.5 rejects xhigh.

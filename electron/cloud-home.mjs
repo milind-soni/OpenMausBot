@@ -8,7 +8,6 @@ const { englishText } = nativeText;
 export { createCloudPowerGate, openSleepingCloud } from "./cloud-power.mjs";
 
 export const CLOUD_HOME_NAME = "My Cloud";
-export const CLOUD_MACHINE_STATUSES = Object.freeze(["provisioning", "ready", "stopped", "payment-problem", "failed"]);
 export const CLOUD_MACHINE_CONNECTABLE = Object.freeze(["ready"]);
 // The Admin's `cloud.state` words, contract version 1.
 const ADMIN_STATES = Object.freeze({

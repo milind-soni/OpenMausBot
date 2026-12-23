@@ -37,6 +37,31 @@ async function waitingCard() {
 const click = (button: HTMLButtonElement) => act(async () => button.click());
 
 describe("a waiting approval", () => {
+  it("explains one-time file access without calling it a send", async () => {
+    const tool = "GOOGLEDRIVE_DOWNLOAD_FILE";
+    const pending = pendingApprovals([message({
+      tool, allowSession: false, heldCode: "approval.held.fileLink", held: "File link",
+      outboundRequest: { tool, app: "Google Drive", calls: [{ app: "Google Drive", label: "Download file" }] },
+    })])[0]!;
+    await act(async () => root.render(createElement(PendingApprovalPanel, {
+      pending, botName: bot.name, count: 1, index: 0, actions: null,
+    })));
+    expect(container.textContent).toContain("Anyone with the link");
+    expect(container.textContent).toContain("one download tool");
+    expect(container.textContent).not.toContain("May send");
+  });
+
+  it("offers a standing app permission separately from approving once", async () => {
+    const tool = "GOOGLEDRIVE_DOWNLOAD_FILE";
+    const allowKey = "app-tool:" + tool;
+    const pending = pendingApprovals([message({ tool, allowKey, outboundRequest: { tool, app: "Google Drive", calls: [{ app: "Google Drive", label: "Download file" }] } })])[0]!;
+    await act(async () => root.render(createElement(PendingApprovalActions, { pending, bot, threadId: "t", onCancelTurn: () => {} })));
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.map(b => b.textContent)).toContain("Always allow for this bot");
+    await click(buttons.find(b => b.textContent === "Always allow for this bot")!);
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ behavior: "allow", alwaysAllow: { botId: bot.id, key: allowKey } }));
+  });
+
   it("says what it is, who asks and what would run, and sends nothing until answered", async () => {
     const { approve, decline } = await waitingCard();
     expect(container.querySelector("[data-approval-title]")?.textContent).toBe("Approval required");

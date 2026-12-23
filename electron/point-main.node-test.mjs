@@ -236,7 +236,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
   assert.equal(spawned[0].path, "/dev/pointer-helper");
 });
 
-function harness({ flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
+function harness({ cloudPage = null, flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
   const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, menus: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
@@ -276,7 +276,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
       if (h.down) throw new Error("server still starting");
       return new Response(JSON.stringify({ features: { pointAndAsk: h.flag } }), { status: 200 });
     },
-    origin: () => "http://127.0.0.1:8799",
+    cloudPage, origin: () => cloudPage ? "https://mine.example.test" : "http://127.0.0.1:8799",
     available: () => h.available,
     helperPath: () => "/app/pointer-helper",
     isTrusted: () => h.trusted,
@@ -878,4 +878,48 @@ test("a triple tap records into a private folder; the finished recording lands i
   assert.equal(h.card().visible, true);
   assert.equal(existsSync(start.directory), false);
   h.point.close();
+});
+
+test("a Cloud card refuses a redirect, a subframe and replay on another page", async () => {
+  const h = harness({ cloudPage: {} });
+  h.point.start();
+  await settle();
+  const card = h.card(), page = card.webContents;
+  page.mainFrame = { url: card.url };
+  page.getURL = () => page.mainFrame.url;
+  assert.equal(card.url, "https://mine.example.test/point");
+  let blocked = false;
+  page.emit("will-redirect", { preventDefault() { blocked = true; } }, "https://other.example.test/");
+  assert.ok(blocked);
+  page.emit("did-finish-load");
+  page.emit("ipc-message", { senderFrame: {} }, "point-card:open-in-app", { botId: "a", threadId: "b" });
+  assert.deepEqual(h.links, []);
+  h.helper().say(CAPTURE);
+  assert.ok(page.sent.some(([name]) => name === "point-card:capture"));
+  page.sent.length = 0;
+  page.emit("did-start-loading");
+  page.mainFrame.url = "https://mine.example.test/login";
+  page.emit("did-finish-load");
+  assert.deepEqual(page.sent, []);
+  assert.ok(card.destroyed);
+  h.point.close();
+});
+
+test("only the chosen Cloud window receives a capture and switching away drops queued pictures", async () => {
+  const sent = [];
+  const page = Object.assign(new EventEmitter(), { getURL: () => "https://mine.example.test/", send: (...args) => sent.push(args) });
+  page.mainFrame = { url: page.getURL(), send: page.send };
+  const h = harness({ cloudPage: page });
+  h.point.start();
+  await settle();
+  h.front = { webContents: page };
+  h.helper().say(CAPTURE);
+  assert.equal(sent[0][1], "capture");
+  page.emit("ipc-message", { senderFrame: page.mainFrame }, "point:taken", 1, true);
+  h.available = false;
+  h.helper().say({ type: "picture", id: 1, error: "failed" });
+  assert.equal(sent.length, 1);
+  h.point.close();
+  assert.equal(page.listenerCount("ipc-message"), 0);
+  assert.equal(page.listenerCount("destroyed"), 0);
 });

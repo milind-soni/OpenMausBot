@@ -498,6 +498,16 @@ describe("where the Google card is offered", () => {
 });
 
 describe("a refusal that signing in again won't fix", () => {
+  it("is kept when the person tests again before a fresh Bearer could be tried", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, notForAgents: [OWN.clientId] });
+    await connect(["gmail"]);
+    expect(connection.status().problem).toBeUndefined();
+    await connection.check(new AbortController().signal);
+    expect(connection.status().problem).toBe("agent-app");
+    expect(await connection.check(new AbortController().signal)).toEqual({ ok: false, problem: "agent-app" });
+    expect(connection.status().problem, "the same Bearer is refused again").toBe("agent-app");
+  });
+
   it("is kept until a call works or the person signs in again", async () => {
     await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, notForAgents: [OWN.clientId] });
     await connect(["gmail"]);

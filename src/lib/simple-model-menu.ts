@@ -55,6 +55,7 @@ export interface MenuGroup {
 
 export interface MenuCurrent {
   instance?: InstanceInfo;
+  model?: string;
   label: string;
   title: string;
   meta?: string;
@@ -179,7 +180,7 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
   const option = active?.models.options.find((candidate) => candidate.id === selection.model);
   const name = option ? modelOptionLabel(option) : selection.model;
   const detail = localModelDetail(option?.local);
-  const row = { instance: active, label: modelName(active, selection.model, selection.variant), title: `${active ? `${engineDisplayName(active)} · ${name}${variantSuffix(active, selection.model, selection.variant)}` : name}${detail ? ` · ${detail}` : ""}`, warning: false, pending: false };
+  const row = { instance: active, model: selection.model, label: modelName(active, selection.model, selection.variant), title: `${active ? `${engineDisplayName(active)} · ${name}${variantSuffix(active, selection.model, selection.variant)}` : name}${detail ? ` · ${detail}` : ""}`, warning: false, pending: false };
   if (!active) return loading ? { ...row, pending: true } : { ...row, meta: t("model.simple.unavailable"), warning: true };
   if (!option && input.refreshing === active.instanceId) return { ...row, pending: true };
   if (option?.orgBlocked) return { ...row, meta: t("model.orgBlocked"), warning: true, blocked: true };
@@ -258,13 +259,14 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
     const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
     const rest = others.filter((option) => !suggested.includes(option));
-    const open = expanded.has(instance.instanceId) || rest.length === 1;
+    const toggled = rest.length > 1 || rest.some((option) => option.older);
+    const open = expanded.has(instance.instanceId) || !toggled;
     const rows = (open ? [...suggested, ...rest] : suggested).map(row);
     const looking = probing.has(instance.instanceId) && own.length === all.length;
-    if (rows.length === 0 && !signedOut && !looking) return null;
+    if (rows.length === 0 && !toggled && !signedOut && !looking) return null;
     return {
       kind: "models", rows, total: all.length,
-      toggle: rest.length > 1 ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
+      toggle: toggled ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
       localFrom: localFrom(rows, mixed), signInForOwn: signedOut && !input.hiddenSignInForOwn?.has(instance.instanceId), probing: looking,
     };
   }

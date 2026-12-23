@@ -129,6 +129,7 @@ export function PeerExchangeView({ lines, peerName, peerBot, botName, self, onCl
                 <div className={cn("whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-[14px] leading-relaxed text-ink", line.from === "peer" ? "bg-card" : "bg-inset/40")}>
                   {line.text}
                 </div>
+                {line.steerUnconfirmed && <UnconfirmedDelivery />}
               </li>
             );
           })}
@@ -138,10 +139,14 @@ export function PeerExchangeView({ lines, peerName, peerBot, botName, self, onCl
   );
 }
 
+function UnconfirmedDelivery() {
+  return <p className="mb-1 px-1 text-[12px] leading-4 text-ink-secondary">{t("chat.notice.steerUnconfirmed")}</p>;
+}
+
 export function PeerLabel({ peer, bots }: { peer: PeerLine; bots: readonly Bot[] }) {
   const author = authorOf(bots, peer);
   const how = t(PEER_HOW[peer.delivery]);
-  return (
+  const label = (
     <div className="mb-1 flex items-center gap-1.5 pl-0.5" data-testid="peer-label">
       <BotAvatar
         bot={author ?? { name: peer.name, color: "blue" }}
@@ -155,4 +160,5 @@ export function PeerLabel({ peer, bots }: { peer: PeerLine; bots: readonly Bot[]
       <span className="text-[12px] text-ink-tertiary">· {how}</span>
     </div>
   );
+  return peer.steerUnconfirmed ? <>{label}<UnconfirmedDelivery /></> : label;
 }

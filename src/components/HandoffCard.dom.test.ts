@@ -55,6 +55,16 @@ describe("a step the bot handed to the person", () => {
     expect(button("Take over")!.className).toContain("ui-button-primary");
   });
 
+  it("warns about shared network restrictions only during a pending browser CAPTCHA", async () => {
+    const warning = "If the site blocks access, stop trying. Other devices on this network may also be affected.";
+    await show([row("m1", handoff())]);
+    expect(container.textContent).toContain(warning);
+    for (const fields of [{ place: "cloud" }, { place: "local" }, { need: "sign_in" }, { done: true }] as const) {
+      await show([row("m1", handoff(fields))]);
+      expect(container.textContent).not.toContain(warning);
+    }
+  });
+
   it("Take over opens the place full size, on its request", async () => {
     const dispatch = await show([row("m1", handoff({ place: "cloud" }))]);
     expect(container.textContent).toContain("Computer");

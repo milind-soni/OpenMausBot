@@ -31,6 +31,7 @@ const reached: string[] = [];
 const evidence: unknown[] = [];
 /** One id per draft the stand-in makes, never reused once a sent draft leaves the map. */
 let draftSeq = 0;
+const readFailures = new Map<string, string>();
 let holdSession: Promise<void> | undefined;
 let sessionEntered: (() => void) | undefined;
 
@@ -85,6 +86,12 @@ beforeAll(async () => {
     if (req.url === "/mcp") {
       const tools = body.params?.arguments?.tools;
       if (!Array.isArray(tools)) return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "relay-ok" }] } }));
+      const first = tools[0];
+      if (first?.tool_slug === "GMAIL_GET_DRAFT" && readFailures.get(first.arguments.draft_id) === "relay") {
+        reached.push(first.tool_slug);
+        res.setHeader("Content-Length", 20 * 1024 * 1024 + 1);
+        return res.end("{}");
+      }
       const results = tools.map((tool: any) => {
         reached.push(tool.tool_slug);
         const args = tool.arguments ?? {};
@@ -109,6 +116,10 @@ beforeAll(async () => {
           return respond({ successful: true, data: { id: `msg-${args.draft_id}`, threadId: "gmail-thread" } });
         }
         if (tool.tool_slug === "GMAIL_GET_DRAFT") {
+          const failure = readFailures.get(args.draft_id);
+          if (failure === "metadata") return respond({ successful: true, data: { id: args.draft_id } });
+          if (failure === "preview") return respond({ successful: true, data_preview: {} });
+          if (failure) return respond({ successful: false, error: failure });
           const draft = gmail.get(args.draft_id);
           if (!draft) return respond({ successful: false, error: "Draft not found" });
           const headers = [["To", draft.to], ["Cc", draft.cc], ["Bcc", draft.bcc], ["Subject", [draft.subject]]]
@@ -319,4 +330,17 @@ it("refuses to send an HTML draft whose body the card cannot compare, and makes 
   expect(refused.status).toBe(409);
   expect(refused.body.errorKey).toBe("serverError.emailDraft.htmlUnsendable");
   expect(reached.slice(before)).toEqual([]);
+});
+
+it.each(["relay", "Message too large", "preview", "metadata"])("blocks Send when the draft read returns %s", async (failure) => {
+  await botCall("GMAIL_CREATE_EMAIL_DRAFT", { user_id: "me", recipient_email: "ana@example.test", subject: "Large draft", body: "Review me." });
+  const card = await draftCard();
+  readFailures.set(card.emailDraft.draftId, failure);
+  const before = reached.length;
+  const refused = await send(card);
+  expect(refused.status).toBe(502);
+  expect(reached.slice(before)).toEqual(["GMAIL_GET_DRAFT"]);
+  expect((await draftCard()).emailDraft.sentAt).toBeUndefined();
+  if (failure !== "metadata") expect(refused.body.error).toContain("Nothing was sent. Choose “Open in Gmail”");
+  expect(refused.body.errorKey).toBe(failure === "metadata" ? "serverError.emailDraft.sendUnreadable" : "serverError.emailDraft.sendTooLarge");
 });

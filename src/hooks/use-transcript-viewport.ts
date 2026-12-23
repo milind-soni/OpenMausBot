@@ -259,16 +259,17 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const smoothFollow = useCallback(() => hasLiveReply(threadId) && !reducedMotion(), [threadId]);
   const followEvent = useCallback((event: TranscriptFollowEvent) => {
     const before = followNow.current.follow;
-    const after = transitionTranscriptFollow(before, event);
+    let after = transitionTranscriptFollow(before, event);
     if (event.type === "navigated") navigationCount.current += 1;
     if (after === before) return;
-    followNow.current = { key: followNow.current.key, follow: after };
-    followRef.current = after.mode === "following";
     const el = scrollRef.current;
     if (el && before.mode === "following" && after.mode === "released") {
       haltBottomChase(el);
       if (smoothFollow()) el.scrollTo({ top: el.scrollTop });
+      if (!atLiveEnd(el)) after = transitionTranscriptFollow(after, { type: "leftEnd" });
     }
+    followNow.current = { key: followNow.current.key, follow: after };
+    followRef.current = after.mode === "following";
     if (after.mode === "following") rememberTranscriptPosition(followNow.current.key, { atEnd: true });
     setFollowShown(after);
   }, [smoothFollow]);
@@ -297,9 +298,10 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const noteLeftEnd = useCallback(() => {
     if (!atLiveEnd(scrollRef.current)) followEvent({ type: "leftEnd" });
   }, [followEvent]);
-  const onTranscriptResize = useCallback(() => {
+  const onTranscriptResize = useCallback((relaid: boolean) => {
     const el = scrollRef.current;
-    if (el && !followBottomGrowth(el, followRef.current, smoothFollow())) noteLeftEnd();
+    const keepEnd = followRef.current || (relaid && !wantsJumpToLatest(followNow.current.follow));
+    if (el && !followBottomGrowth(el, keepEnd, followRef.current && smoothFollow())) noteLeftEnd();
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 

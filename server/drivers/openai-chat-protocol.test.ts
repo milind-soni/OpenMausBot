@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ChatReasoningDetails, ChatToolCalls, MAX_REASONING_DETAIL_CHARS, cutReplyWillContinue, toolArguments } from "./openai-chat-protocol.ts";
+import { SseFrames, sseFrameData } from "./sse-frames.ts";
 
 const completeCall = {
   id: "call_echo",
@@ -77,6 +78,46 @@ describe("streamed chat tool calls", () => {
   ])("preserves tool-call size limits", ({ id, name, arguments: args }) => {
     const calls = new ChatToolCalls();
     expect(() => calls.add([{ index: 0, id, function: { name, arguments: args } }], true)).toThrow(/size limit/);
+  });
+});
+
+describe("bounded opaque tool-call IDs", () => {
+  it.each([642, 5_286, 8_192].flatMap((length) => ["indexed", "indexless", "json"].map((mode) => ({ length, mode }))))(
+    "preserves a $length-character signed ID in $mode replies", ({ length, mode }) => {
+      const signature = "YWJj".repeat(Math.ceil((length - 34) / 4)).slice(0, length - 34);
+      const id = `call_${"a".repeat(18)}__thought__${signature}`;
+      expect(id).toHaveLength(length);
+      const extra_content = { google: { thought_signature: signature } };
+      const call = { ...completeCall, id, extra_content };
+      const calls = new ChatToolCalls();
+      calls.add([{ ...call, ...(mode === "indexed" ? { index: 0 } : {}) }], mode !== "json");
+      if (mode !== "json") calls.add([{ ...(mode === "indexed" ? { index: 0 } : {}), id }], true);
+      expect(calls.finish("tool_calls", false)).toEqual([call]);
+    },
+  );
+
+  it.each([true, false])("rejects an ID over 8,192 characters (streaming: %s)", (streaming) => {
+    expect(() => new ChatToolCalls().add([{ index: 0, ...completeCall, id: "x".repeat(8_193) }], streaming)).toThrow(/changed or omitted/);
+  });
+
+  it("distinguishes long IDs by their suffix and rejects changed or duplicate IDs", () => {
+    const id = "x".repeat(8_191) + "a", other = "x".repeat(8_191) + "b";
+    const calls = new ChatToolCalls();
+    calls.add([{ index: 0, ...completeCall, id }, { index: 1, ...completeCall, id: other }], true);
+    expect(calls.finish("tool_calls", false).map((call) => call.id)).toEqual([id, other]);
+    expect(() => calls.add([{ index: 0, id: other }], true)).toThrow(/changed or omitted/);
+    const duplicate = new ChatToolCalls();
+    duplicate.add([{ index: 0, ...completeCall, id }, { index: 1, ...completeCall, id }], true);
+    expect(() => duplicate.finish("tool_calls", false)).toThrow(/incomplete or duplicate/);
+  });
+
+  it("accepts 32 distinct maximum-length IDs in one bounded stream frame", () => {
+    const calls = Array.from({ length: 32 }, (_, index) => ({ index, ...completeCall, id: String(index).padEnd(8_192, "x") }));
+    const frames = new SseFrames(2_000_000).push(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: calls } }] })}\n\n`);
+    expect(frames).toHaveLength(1);
+    const parsed = new ChatToolCalls();
+    parsed.add(JSON.parse(sseFrameData(frames[0]!)!).choices[0].delta.tool_calls, true);
+    expect(parsed.finish("tool_calls", false).map((call) => call.id)).toEqual(calls.map((call) => call.id));
   });
 });
 

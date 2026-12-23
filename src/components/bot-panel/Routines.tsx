@@ -131,7 +131,7 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
             error={state.routinesLoadState === "error"}
             unreadable={state.config?.routinesUnreadable}
             onOpen={setEditing}
-            onLogs={isPlaceId(bot.id) ? undefined : (routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
+            onLogs={isPlaceId(bot.id) ? undefined : (routine) => dispatch({ type: "showRoutines", section: "history", botId: bot.id, routineId: routine.id })}
             onToggle={toggle}
           />}
       <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>

@@ -12,6 +12,7 @@ export interface WorkspaceBackupSummary {
   groups: number;
   threads: number;
   messages: number;
+  scope?: "core-only";
   exclusions: string[];
   warnings: string[];
 }

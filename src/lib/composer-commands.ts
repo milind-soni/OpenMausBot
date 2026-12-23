@@ -23,7 +23,9 @@ export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlash
 
 export function slashCommandMatches(command: ComposerSlashCommand, query: string): boolean {
   const needle = query.toLowerCase();
-  return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle) ||
+  return !needle || command.id.startsWith(needle) ||
+    (command.kind === "skill" && command.id.split("-").some((word) => word.startsWith(needle))) ||
+    command.description.toLowerCase().includes(needle) ||
     (command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.startsWith(needle))));
 }
 

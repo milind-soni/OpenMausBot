@@ -7,7 +7,7 @@ import { isRuntimeEvent, readRecentLines } from "./thread-events.ts";
 
 import type { ActivityOutcome, ActivityRow } from "../shared/activity.ts";
 
-export type { ActivityOutcome, ActivityRow };
+export type { ActivityRow };
 
 /** Composio toolkit slugs whose display name is not just a capitalised word. */
 const TOOLKIT_NAMES: Record<string, string> = {
@@ -76,6 +76,7 @@ const RESEARCH_TOOL_LABELS: Record<string, Described> = {
 };
 
 const TEAM_ACTION_KEYS: Record<string, string> = {
+  automation_event: "activity.tool.team.automationEvent",
   cancel_wait: "activity.tool.team.cancelWait",
   delete_trigger: "activity.tool.team.deleteTrigger",
   list_waits: "activity.tool.team.listWaits",
@@ -104,6 +105,9 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   edit_image: "activity.tool.team.editImage",
   generate_video: "activity.tool.team.generateVideo",
   generate_speech: "activity.tool.team.generateSpeech",
+  hindsight_recall: "activity.tool.team.hindsightRecall",
+  hindsight_reflect: "activity.tool.team.hindsightReflect",
+  hindsight_retain: "activity.tool.team.hindsightRetain",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",
@@ -146,6 +150,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   show_html: "activity.tool.team.showHtml",
   show_widget: "activity.tool.team.showWidget",
   show_draft: "activity.tool.team.showDraft",
+  pin_widget: "activity.tool.team.pinWidget",
+  unpin_widget: "activity.tool.team.unpinWidget",
   skill_manage: "activity.tool.team.skillManage",
   skills_list: "activity.tool.team.skillsList",
   run_workflow: "activity.tool.team.runWorkflow",

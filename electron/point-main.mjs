@@ -1,4 +1,4 @@
-// Point and ask (Mac, this computer's own server, `features.pointAndAsk` in its config.json): hold ⌃⌥ and the bot's
+// Point and ask (Mac, this computer's own server or My Cloud, `features.pointAndAsk` in its config.json): hold ⌃⌥ and the bot's
 // pointer shows beside yours, and a trail follows it as it moves; let go and the capture lands as a chip in a small
 // input there, to ask about.
 import { spawn as spawnProcess } from "node:child_process";
@@ -91,12 +91,12 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
 }
 
 /**
- * `available()`: this computer's own app, at home here. `request(route, init)`: this computer's server, as its owner.
+ * `available()`: the chosen destination is still active. `request(route, init)`: that server, as its owner.
  * `origin()`: the origin the app's own page loads from. `isTrusted()`: whether macOS lets this app use Accessibility.
  * `openAccessibility()` and `openScreenRecording()`: their panes in System Settings. `openExternal(url)`: a web link from a
  * reply, in the person's browser.
  */
-export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
+export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, cloudPage = null, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
   t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
   let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
@@ -114,7 +114,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     pictures = null;
   };
 
+  const active = () => !closed && available();
   const card = createPointCard({
+    cloud: cloudPage !== null, active,
     BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
@@ -140,14 +142,14 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     },
   });
   const route = createPointRoute({
-    BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
+    BrowserWindow, origin, active, cloudPage, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
     toCard: { capture: (event, view, kind) => card.add(event, view, kind), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
       // The refused mic is said once, so it waits until the input is seen with it.
       onError: reason => (reason === "permission" ? card.sendUntilSeen : card.send)("point-card:voice-error", { reason }),
-      onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
+      onPreparing: (percent, megabytes) => card.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }) })
     : null;
   const recording = createPointRecording({
     helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
@@ -155,6 +157,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     // Asked as a picture's Allow asks: macOS's own dialog once, then its pane; a grant starts a fresh helper.
     noScreenAccess: () => { askedScreen = true; helper.send("ask-screen-access"); },
     deliver: (made) => {
+      if (!active()) return;
       const id = ++captures;
       const at = screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };
       route.capture({ point: at }, { ...made, id }, "recording");
@@ -183,6 +186,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       recording.reset();
     },
     onEvent: event => {
+      if (!active()) return;
       if (voice?.event(event) || recording.event(event)) return;
       switch (event.type) {
         case "ready":
@@ -306,7 +310,12 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   }
 
   return {
-    start: reread,
+    start(initial) {
+      if (!cloudPage || typeof initial !== "boolean") return reread();
+      flag = initial;
+      known = true;
+      apply();
+    },
     /** For Settings: the switch, where this computer can show it. */
     state: () => (available() ? { available: true, enabled: known && flag, accessibility: accessibility || isTrusted() } : POINT_AND_ASK_UNAVAILABLE),
     async set(enabled) {
@@ -317,13 +326,14 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         body: JSON.stringify({ features: { pointAndAsk: enabled } }),
         signal: AbortSignal.timeout(10_000),
       });
-      if (!response.ok) throw new Error(`the server did not save the switch (${response.status})`);
+      if (!active()) return POINT_AND_ASK_UNAVAILABLE;
+      if (!response.ok) throw new Error("The server did not save the switch");
       flag = enabled;
       known = true;
       apply();
       return this.state();
     },
-    /** Home changed: the flag is read again where this computer's own server is home. */
+    /** Re-read the local flag when this Mac becomes home again. */
     refresh: reread,
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),

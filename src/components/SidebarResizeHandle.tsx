@@ -132,7 +132,7 @@ export function SidebarResizeHandle({ sizing, sidebarRef, avatars, avatarsWidth,
       tabIndex={0}
       data-sidebar-resize={dragging ? "dragging" : ""}
       className={cn("absolute inset-y-0 -right-1.5 z-20 hidden w-3 cursor-col-resize touch-none outline-none md:block",
-        "after:absolute after:inset-y-0 after:left-[5px] after:w-0.5 focus-visible:after:bg-focus")}
+        "after:absolute after:inset-y-0 after:left-[5px] after:w-0.5 hover:after:bg-ink/20 focus-visible:after:bg-focus", dragging && "after:bg-focus")}
       style={style}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -156,9 +156,20 @@ export function SidebarResizeHandle({ sizing, sidebarRef, avatars, avatarsWidth,
         const width = next.following ? sizing.resizeTo(wanted) : null;
         if (width !== null) event.currentTarget.setAttribute("aria-valuenow", String(width));
       }}
+      onDoubleClick={() => {
+        if (avatars) onAvatars(false);
+        sizing.stepResize(sizing.defaultWidth - sizing.valueNow);
+      }}
       onPointerUp={end}
       onPointerCancel={end}
       onKeyDown={(event) => {
+        if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          const collapse = event.key === "Home";
+          if (collapse !== avatars) onAvatars(collapse);
+          if (!collapse) sizing.stepResize(sizing.maxWidth - sizing.valueNow);
+          return;
+        }
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         const wider = event.key === "ArrowRight";

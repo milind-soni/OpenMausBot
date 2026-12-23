@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -218,7 +219,42 @@ posixOnly("mid-turn steering e2e", () => {
     40_000,
   );
 
-  it("a steer the engine acknowledges only after the turn ended is recorded, not sent again", async () => {
+  it.each(["direct", "queued"])("keeps a recorded %s steer successful when journal cleanup fails", async (delivery) => {
+    rmSync(steerFinishGate, { force: true });
+    const created = (await api("POST", "/api/bots")).body.bot;
+    const path = `/api/bots/${created.id}`;
+    await api("PATCH", path, { modelSelection: { instanceId: "claudeSteer", model: "claude-fake" } });
+    await api("POST", `${path}/messages`, { text: "first" });
+    await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity"), "the tool chip");
+    const body = { text: "also this", sendId: "cleanup_steer_123456789", threadId: created.threadId };
+    const queued = delivery === "queued" ? await api("POST", `${path}/messages`, { ...body, followUp: "queue" }) : undefined;
+    const db = new DatabaseSync(join(home, ".openmausbot", "messages.db"));
+    const claim = () => db.prepare("SELECT status FROM chat_followups WHERE thread_id = ? AND send_id = ?").get(created.threadId, body.sendId);
+    try {
+      db.exec(`CREATE TRIGGER fail_steer_cleanup BEFORE DELETE ON chat_followups
+        WHEN OLD.send_id = 'cleanup_steer_123456789' BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END`);
+      const sent = queued
+        ? await api("POST", `${path}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
+        : await api("POST", `${path}/messages`, body);
+      db.exec("DROP TRIGGER fail_steer_cleanup");
+      expect(sent.status).toBe(queued ? 200 : 202);
+      expect(sent.body.steered).toBe(true);
+      expect(claim()).toEqual({ status: "dispatching" });
+      const message = queued ? sent.body.messages[0] : sent.body.message;
+      expect(askedAt(created.id, created.threadId)).toBe(message.at);
+      const retry = await api("POST", `${path}/messages`, body);
+      expect(retry.body.message.id).toBe(message.id);
+      if (!queued) expect(claim()).toBeUndefined();
+      expect((await getBot(created.id)).messages.filter((m: any) => m.sendId === body.sendId)).toHaveLength(1);
+    } finally {
+      db.exec("DROP TRIGGER IF EXISTS fail_steer_cleanup");
+      db.close();
+      writeFileSync(steerFinishGate, "finish");
+    }
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the steered turn to settle");
+  }, 40_000);
+
+  it.each(["direct", "queued", "queued timeout"])("records a %s steer with a late acknowledgement without sending it again", async (delivery) => {
     rmSync(opencodeGate, { force: true });
     rmSync(opencodeSteerHold, { force: true });
     rmSync(opencodeRpc, { force: true });
@@ -238,20 +274,51 @@ posixOnly("mid-turn steering e2e", () => {
     // busy flips before the engine's own prompt goes out; only a sent prompt can take a steer.
     await waitFor(async () => calls().some((call) => call.method === "session/prompt"), "the turn's prompt");
 
-    // Hold _session/steering's answer, send, and let the turn end before the acknowledgement lands.
+    const body = { text: "steer me", sendId: "replay_steer_123456789", threadId: created.threadId };
+    const claim = () => {
+      const db = new DatabaseSync(join(home, ".openmausbot", "messages.db"), { readOnly: true });
+      try { return db.prepare("SELECT status FROM chat_followups WHERE thread_id = ? AND send_id = ?").all(created.threadId, body.sendId); }
+      finally { db.close(); }
+    };
+    const queued = delivery !== "direct"
+      ? await api("POST", `/api/bots/${created.id}/messages`, { ...body, followUp: "queue" })
+      : undefined;
+    if (queued) expect(queued.body).toMatchObject({ queued: true, queueId: expect.any(String) });
     writeFileSync(opencodeSteerHold, "hold the steering answer");
-    const second = api("POST", `/api/bots/${created.id}/messages`, { text: "steer me" });
+    const second = queued
+      ? api("POST", `/api/bots/${created.id}/queue/${queued.body.queueId}/steer`, { threadId: created.threadId })
+      : api("POST", `/api/bots/${created.id}/messages`, body);
     await waitFor(async () => calls().some((call) => call.method === "_session/steering"), "the steering request");
+    const inFlight = claim();
+    const retry = api("POST", `/api/bots/${created.id}/messages`, queued ? { ...body, followUp: "queue" } : body);
+    const conflict = await api("POST", `/api/bots/${created.id}/messages`, { ...body, text: "different", followUp: "queue" });
+    if (queued) expect((await retry).body).toMatchObject({ queued: true, queueId: queued.body.queueId, at: queued.body.at });
+    const timedOut = delivery === "queued timeout";
+    if (timedOut) await second;
+    else {
+      const archived = await api("PATCH", `/api/bots/${created.id}/tasks/${created.threadId}`, { archivedAt: 1 });
+      expect(archived.status).toBe(200);
+    }
     writeFileSync(opencodeGate, "finish");
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to settle");
     rmSync(opencodeSteerHold);
 
     const sent = await second;
-    expect(sent.status).toBe(202);
+    expect(inFlight).toEqual([{ status: "dispatching" }]);
+    expect(conflict.status).toBe(409);
+    if (!queued) expect((await retry).body.message.id).toBe(sent.body.message.id);
+    expect(claim()).toEqual([]);
+    expect(calls().filter((call) => call.method === "_session/steering")).toHaveLength(1);
+    expect(sent.status).toBe(queued ? 200 : 202);
     expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
-    expect(sent.body.message).toMatchObject({ role: "user", kind: "text", text: "steer me", steered: true });
+    const message = { role: "user", kind: "text", text: "steer me", steered: true };
+    if (queued) expect(sent.body).toMatchObject({ queueIds: [queued.body.queueId], messages: [message] });
+    else expect(sent.body.message).toMatchObject(message);
 
     const bot = await getBot(created.id);
+    if (!timedOut) expect(bot.tasks.find((task: any) => task.threadId === created.threadId).archivedAt).toBe(1);
+    expect(bot.messages.filter((m: any) => m.steerUnconfirmed)).toHaveLength(timedOut ? 1 : 0);
+    expect((queued ? sent.body.messages[0] : sent.body.message).steerUnconfirmed).toBe(timedOut ? true : undefined);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
     expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBe(true);
     // The finishing turn already took the words; a second prompt would deliver them again.

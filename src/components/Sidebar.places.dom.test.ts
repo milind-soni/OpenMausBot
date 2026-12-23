@@ -144,6 +144,7 @@ describe("all places", () => {
   it.each([false, true])("groups every bot under its place, in the places' order (advanced: %s)", async (advanced) => {
     mode.advanced = advanced;
     await shows(said([computer, cloud(), mini()]));
+    expect(all("[data-place-dot]")).toHaveLength(0);
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
     expect(all("[data-place-header]").map((header) => header.textContent)).toEqual(["This computer", "My Cloud", "Mac mini"]);
     expect(rows(group("cloud"))).toEqual(["cloud:mausbot", "cloud:atlas"]);
@@ -167,14 +168,14 @@ describe("all places", () => {
     expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]')).not.toBeNull();
   });
 
-  it("draws a department card's tucked heading as the same small label with or without a place header", async () => {
+  it("draws a department heading as the same small label with or without a place header", async () => {
     await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);
     await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
   });
 
   it("folds a place, and says how many bots it holds", async () => {
@@ -311,13 +312,13 @@ describe("a place that is not answering", () => {
     await shows(said([computer, mini({ state: "reconnecting" })]));
     expect(line(MINI)?.textContent).toBe("Reconnecting…");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("pulse");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("pulse");
   });
 
   it("says Offline and when it was last seen, and never shows a kept row as working", async () => {
     await shows(said([computer, cloud(), mini({ state: "offline", lastSeenAt: NOW - 3 * 3_600_000 })]));
     expect(line(MINI)?.textContent).toBe("Offline · last seen 3 hours ago");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("off");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("off");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
     expect(q(group("cloud"))?.dataset.placeDimmed).toBeUndefined();
     expect(q(`[data-sidebar-bot-row="${MINI}:forge"]`)?.getAttribute("aria-label") ?? q(`[data-sidebar-bot-row="${MINI}:forge"] [aria-label]`)?.getAttribute("aria-label") ?? "").not.toContain("Working");

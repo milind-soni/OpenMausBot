@@ -89,10 +89,10 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
 1. In Pepper's source chat, inspect the pending routine card. Confirm it once;
    the card must become settled and exactly one matching routine must appear.
    Reloading must preserve both the routine and the card's settled state.
-   Open that routine and run it. Its report lands in Pepper's main thread (the
-   one set as main, else Pepper's oldest open conversation), not a new
-   "· Results" thread, as one Pepper message captioned with the routine's name,
-   and the caption's **See run** leads to the isolated execution thread. See
+   Open that routine and run it. Its report lands in Pepper's current main
+   thread as one Pepper message captioned with the routine's name. Check that
+   no new “· Results” thread appears. The caption's **See run** leads to the
+   isolated execution thread. See
    [automation reports](automation-reports.md) for quiet runs, questions and
    the concurrency rule.
 2. Open **Automations → Schedule**. Toggle **List / Calendar**. The list must
@@ -137,22 +137,22 @@ The final startup JSON includes the server `url`, `previewUrl`, `pepperId`,
     **More options** must preserve the chosen destination. Changing the owning
     bot, including via Call/Team goal selectors, must reset a foreign destination.
     Run a new routine twice: both reports use the chosen thread, while Run logs
-    links to two different executions. The default reports every run into the
-    bot's main thread and never creates a "· Results" thread.
+    links to two different executions. For a new personal routine with no chosen destination,
+    the first report goes to the bot's main thread.
 
-Every routine reports into its bot's main thread unless the user chooses another
-destination, whether it was made in a chat, the editor or the API, and whether a
-teammate (such as a Chief) asked for it. The main thread is the one the person set
-as main while it is open. A bot with none saved keeps the one it had: the open
-conversation a person last wrote in, else the oldest open one a person started,
-saved from then on as if chosen. Archiving or deleting the main thread passes it
-to the oldest open conversation a person started, and unarchiving does not take
-it back; a bot with hidden threads opens there too. Writing in another
-conversation never moves it. Each run looks it up
-again, so the routine saves nothing and its results follow the main thread. A routine
-still pointing at an automatic "<name> · Results" thread from an older version
-moves to the main thread on its next run; that thread and its reports stay. The
-oldest thread that v0.1.98 to v0.1.107 saved on routines as if it were chosen is
+On a personal server or personal Cloud, an existing routine without an explicit
+destination keeps posting to its last report chat while that chat is available.
+When it needs a new destination, it uses the bot's main thread. A chosen
+destination takes precedence while available.
+
+The chat you chose stays main while it is open. If a bot has no saved main
+thread, or you clear, archive or delete its main thread, the bot picks the
+open conversation you last wrote in. If you haven't written in any open chat,
+it picks the selected open chat or, if unavailable, the oldest open one.
+Reopening the old main or writing elsewhere leaves the replacement in place.
+A bot with hidden threads opens there too.
+
+The oldest thread that v0.1.98 to v0.1.107 saved on routines as if it were chosen is
 cleared once on upgrade, also when it was archived since. On a Cloud home, a routine written by someone other
 than the owner keeps its own results conversation, opened as theirs. Historical
 runs keep the destination they started with. If that destination is deleted,

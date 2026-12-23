@@ -150,6 +150,52 @@ describe("a Team Cloud's roster check", () => {
       expect(registry.authenticate(browser)).toBeNull();
     }
   });
+
+  it("cancels an oversized roster stream at the limit and reads JSON behind a UTF-8 BOM", async () => {
+    const browser = browserSession(), started = clock;
+    clock = started + 5 * MINUTE;
+    registry.authenticate(browser);
+
+    const logs: string[] = [];
+    let chunkedCancelled = false;
+    let pulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+        if (pulled >= 10) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    });
+    const checkChunked = startTeamRoster({
+      machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: registry,
+      now: () => clock, log: (line) => logs.push(line), setTimer: () => ({}), clearTimer: () => {},
+      fetchImpl: (async () => new Response(hugeStream, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch,
+    });
+    await checkChunked.check();
+    expect(chunkedCancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    expect(logs).toContain("team roster: the Admin's answer can't be read");
+    expect(registry.authenticate(browser)?.expiresAt).toBe(started + HOUR);
+
+    clock = started + 30 * MINUTE;
+    registry.authenticate(browser);
+    const jsonBytes = new TextEncoder().encode(JSON.stringify({ members: { [ADA.email]: "member" } }));
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...jsonBytes]);
+    const checkBom = startTeamRoster({
+      machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: registry,
+      now: () => clock, log: (line) => logs.push(line), setTimer: () => ({}), clearTimer: () => {},
+      fetchImpl: (async () => new Response(bomBytes, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch,
+    });
+    await checkBom.check();
+    expect(registry.authenticate(browser)?.expiresAt).toBe(started + 30 * MINUTE + HOUR);
+  });
 });
 
 describe("why a session ended", () => {

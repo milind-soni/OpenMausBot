@@ -7,21 +7,21 @@
 //
 // While the place has no models to offer (asleep, out of reach, an app from before this) the button is the plain pill:
 // the model's name, and where it is changed.
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { cn } from "@/lib/cn";
 import { filterCustomModels } from "@/lib/custom-models";
-import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily } from "@/lib/engine-rail";
+import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, withoutArchivedThreads } from "@/lib/engine-rail";
 import { favoritesFirst, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Typeahead } from "@/lib/menu-keys";
 import { choiceIsSelected, modelChoices, modelSelectionForPick } from "@/lib/model-choices";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
-import { ownSelection, placedSelection, placeOfBot, readPlaceModels, usePlaceModels } from "@/lib/place-models";
+import { ownSelection, placedEngineId, placedSelection, placeOfBot, readPlaceModels, usePlaceModels } from "@/lib/place-models";
 import { ownServerName } from "@/lib/places-together";
 import { modelName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
@@ -34,6 +34,7 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { MENU_LABEL, MENU_ROW, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { effortLabel, SIMPLE_POPOVER_WIDTH } from "./ModelPicker";
+import { variantLabel, useRefocusAfterPick, variantChoices, variantPills } from "./model-picker-reasoning";
 import { ClaudeAccountSelect, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { InstanceProviderMark } from "./ProviderIcons";
@@ -139,7 +140,28 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
     const { effort: _effort, ...model } = selection;
     write(effort ? { ...model, effort } : model);
   };
-  const thinking: SimpleThinking | null = levels.length > 0 ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) } : null;
+  const sessions = useStoreSelector(state => state.modelVariantSessions);
+  const session = sessions?.[bot.threadId];
+  const reported = session?.instanceId === bot.modelSelection.instanceId ? { ...session, instanceId: selection.instanceId } : session;
+  const source = { instances: [...engines], modelVariantSessions: reported ? { [bot.threadId]: reported } : {} };
+  const variantOptions = variantChoices(source, selection, bot.threadId)?.options ?? [];
+  const missingVariant = selection.variant !== undefined && !variantOptions.some((option) => option.id === selection.variant);
+  const pills = variantPills(source, selection, bot.threadId);
+  const showVariants = Boolean(pills);
+  const refocus = useRefocusAfterPick(menuRef, shown, selection, query);
+  const variantKey = JSON.stringify(variantOptions.map((option) => option.id));
+  useEffect(() => {
+    if (shown && menuRef.current && document.activeElement === document.body) menuRef.current.focus({ preventScroll: true });
+  }, [variantKey, shown]);
+  const writeVariant = (variant: string | undefined) => {
+    if (variant !== undefined && !variantOptions.some(option => option.id === variant)) return;
+    refocus();
+    const { effort: _effort, variant: _variant, ...model } = selection;
+    write(variant !== undefined ? { ...model, variant } : model);
+  };
+  const thinking: SimpleThinking | null = pills ? {
+    ...pills, onPick: writeVariant, onReset: () => writeVariant(undefined),
+  } : levels.length > 0 ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) } : null;
 
   const name = modelName(active, selection.model, selection.variant);
   const summary = `${active ? `${engineDisplayName(active)} · ` : ""}${name}${selection.effort ? ` · ${effortLabel(selection.effort)}` : ""}`;
@@ -180,6 +202,8 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const rail = engines.find((engine) => engine.instanceId === (railId ?? selection.instanceId)) ?? engines[0]!;
   const ofFamily = (family: "claude" | "openai") => engines.filter((engine) => signInFamily(engine) === family);
   const opensOn = (family: "claude" | "openai") => (signInFamily(rail) === family ? rail : ofFamily(family).find((engine) => engine === active) ?? ofFamily(family)[0]);
+  // This page knows the engines of the bot it has open there, never those of the place's other bots.
+  const used = new Set([...usedInstanceIds({ bots: [withoutArchivedThreads(profile)] })].map((id) => placedEngineId(where.key, id)).concat(selection.instanceId));
   const accounts = signInFamily(rail) ? ofFamily(signInFamily(rail)!) : [];
   const selectRail = (engine: InstanceInfo) => { setRailId(engine.instanceId); setQuery(""); setShowAll(false); };
   const options = modelChoices(rail, rail.models.options);
@@ -192,7 +216,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
       {follows !== undefined && <FollowBotModelRow name={profile.name} follows={follows} onPick={() => { if (!busy && follows === false) write(botSelection); close(true); }}
         model={`${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}`} />}
       <div className="flex min-h-0 min-w-0 flex-1">
-        <ModelEngineRail instances={[...engines]} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
+        <ModelEngineRail instances={[...engines]} used={used} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="shrink-0 px-3.5 pb-2 pt-3">
             <div className="flex items-center justify-between gap-3">
@@ -207,14 +231,11 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
             {listed.length === 0 && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
-            {!query && !showAll && options.length > suggested.length && (
-              <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: options.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
-              </button>
-            )}
-            {!query && showAll && options.length > COMPACT_MODEL_COUNT && (
-              <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span><ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
+            {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
+            {!query && options.length > suggested.length && (
+              <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: options.length })}</span>
+                {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
               </button>
             )}
           </div>
@@ -225,6 +246,17 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
                 onChange={(event) => writeEffort(levels.find((level) => level === event.target.value))}>
                 <option value="">{t("model.effort.default")}</option>
                 {levels.map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
+              </Select>
+            </label>
+          )}
+          {showVariants && (
+            <label className="flex shrink-0 items-center justify-between gap-3 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]">
+              <span className="text-[13px] leading-[18px] text-ink">{t("model.simple.reasoning")}</span>
+              <Select key={JSON.stringify(variantOptions.map(option => option.id))} size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.variant.label")} value={selection.variant ?? ""}
+                onChange={(event) => writeVariant(event.target.value || undefined)}>
+                <option value="">{t("model.variant.session")}</option>
+                {missingVariant && <option value={selection.variant} disabled>{selection.variant}</option>}
+                {variantOptions.map((option) => <option key={option.id} value={option.id}>{variantLabel(option, active?.driverKind)}</option>)}
               </Select>
             </label>
           )}

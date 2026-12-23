@@ -11,6 +11,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { t } from "@/lib/i18n";
 import { ChatView } from "./ChatView";
 import { GroupView } from "./GroupView";
+import { openInboxWork } from "@/state/inbox";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
 import { useThreadTurnStart } from "./room-feed/thread-turn-start";
@@ -129,6 +130,11 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
             onClick={close}><X size={16} /></button>
         </div>
       )}
+      {beside && !fork && work?.delivery && <button type="button" onClick={() => openInboxWork({ threadId: panel.threadId })}
+        className="mx-3 mb-2 flex shrink-0 items-center gap-3 rounded-xl bg-inset px-3 py-2 text-start hover:bg-raised">
+        <span className="line-clamp-2 min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere]" dir="auto">{work.delivery}</span>
+        <span className="shrink-0 text-[13px] font-medium">{t("home.view")}</span>
+      </button>}
       <div className="min-h-0 flex-1">
         {panel.loading ? <p className="p-4 text-sm text-ink-secondary">{t("chat.loadingFork")}</p>
           : panel.loadFailed ? <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">

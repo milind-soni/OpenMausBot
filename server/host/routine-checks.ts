@@ -421,28 +421,29 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
           const advanced = waiting || more || mailFailed || skippedMail ? undefined : at;
           const helpers = brief && deps.inbox?.ready() === true;
           if (helpers) report.helpersSort = true;
-          const picked = helpers && plan.batch.length ? await deps.inbox!.triage(plan.batch, deps.dismissedFrom()) : null;
-          if (picked) {
-            // Sorted with no AI turn: every email of the batch is judged, and the picks become brief rows.
-            report.picked = picked.flatMap((pick) => {
+          const sorting = helpers && plan.batch.length ? await deps.inbox!.triage(plan.batch, deps.dismissedFrom()) : null;
+          const unsorted = sorting ? plan.batch.filter((email) => sorting.unsorted.includes(email.id)) : plan.batch;
+          if (sorting) {
+            report.picked = sorting.picks.flatMap((pick) => {
               const email = plan.batch.find((one) => one.id === pick.id);
               return email ? [{ email, why: pick.why, ...(pick.whyText ? { whyText: pick.whyText } : {}), needsReply: pick.needsReply }] : [];
             });
-            entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...plan.batch.map((email) => email.id), ...plan.quiet.map((email) => email.id)])], MAX_JUDGED);
-            if (plan.batch.length) deps.sorted?.(routine.id, plan.batch.length);
+            const sorted = plan.batch.filter((email) => !unsorted.includes(email));
+            entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id), ...plan.quiet.map((email) => email.id)])], MAX_JUDGED);
+            if (sorted.length) deps.sorted?.(routine.id, sorted.length);
             // Mail an earlier run still holds keeps the cursor back, so a failed run's mail is read again.
             const heldMail = Object.values(entry.pending ?? {}).some((one) => one.mail.length > 0);
-            if (advanced !== undefined && !heldMail) entry.mailCursor = advanced;
-          } else if (helpers && plan.batch.length && !aiAllowed) {
-            // The helper models did not answer this time and no fenced AI may sort: the mail waits for the next check.
+            if (advanced !== undefined && !heldMail && !unsorted.length) entry.mailCursor = advanced;
+          }
+          if (helpers && unsorted.length && !aiAllowed) {
             if (!context.hold) unjudged = true;
-          } else if (plan.batch.length && aiAllowed) {
-            items.mail = plan.batch;
-            pending.mail = [...plan.batch.map((email) => email.id), ...plan.quiet.map((email) => email.id)];
+          } else if (unsorted.length && aiAllowed) {
+            items.mail = unsorted;
+            pending.mail = [...unsorted.map((email) => email.id), ...plan.quiet.map((email) => email.id)];
             // The only draft a fenced run may write is a Gmail one, so an Outlook email gets no reply slot.
-            pending.replies = plan.batch.filter((email) => email.app !== "outlook").map((email) => ({ threadId: email.threadId, to: addressOf(email.from) }));
+            pending.replies = unsorted.filter((email) => email.app !== "outlook").map((email) => ({ threadId: email.threadId, to: addressOf(email.from) }));
             if (advanced !== undefined) pending.mailCursor = advanced;
-          } else {
+          } else if (!sorting) {
             if (plan.batch.length && !context.hold) report.unfenced = true;
             const sorted = plan.batch.length && context.hold ? [] : [...plan.batch, ...plan.quiet];
             entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id)])], MAX_JUDGED);

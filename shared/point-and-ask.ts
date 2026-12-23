@@ -1,6 +1,6 @@
 /** Point and ask's switch on Settings, as this Mac's app reports it (electron/point-main.mjs). */
 export interface PointAndAskState {
-  /** False hides the setting: not a Mac, this desktop is a remote client, or this computer's bots moved to My Cloud. */
+  /** The Mac app offers the switch locally and on the owner's My Cloud. */
   available: boolean;
   enabled: boolean;
   /** macOS lets this app use Accessibility, which the hold needs. */
@@ -24,14 +24,15 @@ export interface VoiceModelView {
 export interface VoiceState {
   /** This Mac can run a local model (Apple Silicon); null until Show and tell's helper has said. */
   available: boolean | null;
-  /** The model every mic hears with; null for the system's own recognizer. */
+  /** The installed model, or null for a linked folder or the system recognizer. */
   inUse: VoiceModelView["id"] | null;
   models: VoiceModelView[];
+  external?: "whisper" | "parakeet" | "unknown";
 }
 
 export type VoiceAction = "state" | "install" | "cancel" | "remove" | "use";
 
-/** `window.ogb.pointAndAsk` on this Mac app's own page. */
+/** `window.ogb.pointAndAsk` on the local page or the owner's My Cloud. Only the local page has voice controls. */
 export interface PointAndAskBridge {
   state(): Promise<PointAndAskState>;
   set(enabled: boolean): Promise<PointAndAskState>;
@@ -89,7 +90,7 @@ export type PointCardMessage =
 /** What `window.ogb.pointCaptures` hears: a capture, its picture, or `drop` for a capture the input took after all. */
 export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "recording" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
 
-/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture, recording and picture while
+/** `window.ogb.pointCaptures` (local page or the owner's My Cloud): the callback hears each capture, recording and picture while
  * this app's window is in front, and answers true only once a single bot's message box that can be seen took a capture
  * or a recording as a chip; any other answer, or none in time, sends it to the input. */
 export type PointCapturesBridge = (callback: (message: PointMainMessage) => boolean | Promise<boolean>) => () => void;

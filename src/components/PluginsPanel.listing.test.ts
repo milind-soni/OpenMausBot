@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   cards: [] as Array<{ slug: string; label: string; blurb: string; logo: null; domain: null; categories: string[] }>,
+  telegram: "unavailable",
   catalogRequests: 0,
   held: [] as Array<() => void>,
   hold: false,
@@ -22,6 +23,7 @@ vi.mock("@/state/store", async () => {
   };
   return {
     api: vi.fn(async (path: string) => {
+      if (path === "/api/telegram") return { state: fixture.telegram, account: "@owner", username: "TestMausBot" };
       if (path === "/api/connectors/catalog") {
         fixture.catalogRequests += 1;
         const cards = fixture.cards;
@@ -131,7 +133,7 @@ Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
 beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
-  Object.assign(fixture, { cards: catalog(40), catalogRequests: 0, held: [], hold: false, tileRenders: 0 });
+  Object.assign(fixture, { telegram: "unavailable", cards: catalog(40), catalogRequests: 0, held: [], hold: false, tileRenders: 0 });
   fixture.state = { pluginsSurface: "apps", bots: [], instances: [], config: null, tick: 0 };
 });
 afterEach(async () => {
@@ -216,4 +218,20 @@ describe("how often the Apps panel renders its tiles", () => {
     expect(await tileRenders(appCatalogAnnounced)).toBe(shownIn);
     expect(host.querySelector('[data-app-tile="app0"]')!.textContent).toContain("now does more");
   });
+});
+
+it("lists Telegram in Messaging, search and Connected for a linked owner", async () => {
+  fixture.telegram = "connected";
+  await open();
+  const card = () => host.querySelector('[data-native-card="telegram"]');
+  expect(card()?.textContent).toContain("@owner");
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-apps-category="messaging"]')!.click());
+  expect(host.querySelector('[data-apps-section="apps-grid-title"]')!.hasAttribute("hidden")).toBe(true);
+  expect(card()).toBeTruthy();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-apps-filter="connected"]')!.click());
+  expect(card()).toBeTruthy();
+  await act(async () => type("unrelated"));
+  expect(card()).toBeNull();
+  await act(async () => type("telegram"));
+  expect(card()).toBeTruthy();
 });

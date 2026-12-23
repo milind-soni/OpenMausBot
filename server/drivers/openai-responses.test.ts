@@ -231,6 +231,22 @@ describe("the Responses request", () => {
 });
 
 describe("a model that refuses tools over Chat Completions, at OpenAI's address", () => {
+  it("preserves a maximum-length tool-call ID through the shared Responses parser and next request", async () => {
+    const id = "call_" + "x".repeat(8_187);
+    const call = callItem("audit_write", '{"name":"receipt","value":"done"}', id);
+    const f = await fixture((request, response, nth) => {
+      if (request.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      if (nth === 2) events(response, [created, done(call), completed([call])]);
+      else answer(response);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(f.paths()).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/responses"]);
+    expect(f.calls[2]!.body.input).toContainEqual(call);
+    expect(f.calls[2]!.body.input).toContainEqual({ type: "function_call_output", call_id: id, output: expect.stringContaining("Stored.") });
+    expect(seen.filter((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool").map((event) => event.itemId)).toEqual([id, id]);
+  });
+
   it("keeps accepting a complete final Responses line without a blank separator", async () => {
     const f = await fixture((call, response) => {
       if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
