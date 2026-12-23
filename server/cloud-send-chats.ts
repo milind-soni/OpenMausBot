@@ -121,7 +121,7 @@ export function threadRowsAfter(threadId: string, after: number, afterId: string
 const taskOf = (bot: BotRecord, threadId: string): TaskRecord | null => (bot.tasks ?? []).find((task) => task.threadId === threadId) ?? null;
 /** What a task carries to My Cloud: never this computer's turn state. */
 function sentTask(task: TaskRecord): TaskRecord {
-  const { busy: _busy, activity: _activity, turnStartedAt: _started, resumeCursors: _cursors, ...kept } = task as TaskRecord & Record<string, unknown>;
+  const { busy: _busy, activity: _activity, turnStartedAt: _started, resumeCursors: _cursors, importedSession: _imported, importedSessionAgent: _importedAgent, ...kept } = task as TaskRecord & Record<string, unknown>;
   return kept as unknown as TaskRecord;
 }
 const pick = <T extends object>(source: T, keys: readonly string[]) => Object.fromEntries(keys.filter((key) => (source as Record<string, unknown>)[key] !== undefined)

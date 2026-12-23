@@ -27,6 +27,7 @@ const summary: Message = {
   compaction: { summary: "The user wants X.", firstKeptId: "", foldedThroughId: "old", tokensBefore: 1, by: "harness" },
 };
 const engine: Message = { id: "engine", role: "bot", kind: "compaction", at: 1, engineCompaction: true };
+const imported: Message = { id: "imported", role: "bot", kind: "compaction", at: 1, engineCompaction: true, importedCompaction: true };
 const fresh: Message = { ...summary, compaction: { ...summary.compaction!, summary: "", fresh: true } };
 
 function render(message: Message, onNewChat?: () => void) {
@@ -53,4 +54,12 @@ it("shows no hint on a Start fresh divider or when the chat can't start a new on
   expect(host.querySelector("[data-testid=compaction-chip]")).not.toBeNull();
   expect(render(engine)).toBeNull();
   expect(host.querySelector("[data-testid=engine-compaction-chip]")).not.toBeNull();
+});
+
+it("marks a compaction boundary imported from a terminal transcript", () => {
+  render(imported);
+  const divider = host.querySelector("[data-testid=imported-compaction-divider]");
+  expect(divider?.textContent).toContain("Context compacted");
+  expect(divider?.getAttribute("title")).toContain("Only the conversation after this point is included.");
+  expect(host.querySelector("[data-testid=engine-compaction-chip]")).toBeNull();
 });

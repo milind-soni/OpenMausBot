@@ -43,7 +43,7 @@ type Change = { type: string; threadId?: string; botId?: string };
 export interface DeleteLeftoversDeps {
   dataDir: string;
   store: {
-    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; cwd?: Folder }> }>;
+    readonly bots: ReadonlyArray<{ id: string; threadId?: string; resumeCursors?: Cursors; tasks?: ReadonlyArray<{ threadId: string; resumeCursors?: Cursors; cwd?: Folder; importedSession?: string }> }>;
     readonly groups?: ReadonlyArray<{ threadId?: string; pinnedCwd?: Folder; tasks?: ReadonlyArray<{ threadId: string; pinnedCwd?: Folder }> }>;
     messagesFor(threadId: string): readonly unknown[];
     onChange(listener: (change: Change) => void): unknown;
@@ -237,16 +237,23 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     if (!ID.test(threadId)) return;
     const found = nothingNoted();
     for (const match of JSON.stringify(deps.store.messagesFor(threadId)).matchAll(ATTACHMENT)) found.attachments.add(match[1]!);
+    // An imported Claude Code session is the person's own file until the first turn forks it: it is never this
+    // conversation's to remove.
+    const imported = new Set<string>();
+    for (const bot of deps.store.bots) for (const task of bot.tasks ?? []) {
+      if (task.threadId === threadId && typeof task.importedSession === "string") imported.add(task.importedSession.toLowerCase());
+    }
+    const removable = (cursor: string) => !imported.has(cursor.toLowerCase());
     for (const bot of deps.store.bots) {
-      if (bot.threadId === threadId) for (const cursor of cursorsOf(bot.resumeCursors)) found.sessions.add(cursor);
-      for (const task of bot.tasks ?? []) if (task.threadId === threadId) for (const cursor of cursorsOf(task.resumeCursors)) found.sessions.add(cursor);
+      if (bot.threadId === threadId) for (const cursor of cursorsOf(bot.resumeCursors)) if (removable(cursor)) found.sessions.add(cursor);
+      for (const task of bot.tasks ?? []) if (task.threadId === threadId) for (const cursor of cursorsOf(task.resumeCursors)) if (removable(cursor)) found.sessions.add(cursor);
       for (const task of bot.tasks ?? []) if (task.threadId === threadId && task.cwd) found.folders.add(task.cwd);
     }
     for (const group of deps.store.groups ?? []) {
       if (group.threadId === threadId && group.pinnedCwd) found.folders.add(group.pinnedCwd);
       for (const task of group.tasks ?? []) if (task.threadId === threadId && task.pinnedCwd) found.folders.add(task.pinnedCwd);
     }
-    for (const session of loggedSessions(dataDir, threadId)) found.sessions.add(session);
+    for (const session of loggedSessions(dataDir, threadId)) if (removable(session)) found.sessions.add(session);
     noted.delete(threadId);
     noted.set(threadId, found);
     if (noted.size > MAX_NOTED) noted.delete(noted.keys().next().value!);

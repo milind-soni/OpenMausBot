@@ -1809,6 +1809,23 @@ describe("Store", () => {
     expect(reloaded.bot(bot.id)?.resumeCursors).toEqual({ claude: "sess-abc", codex: "thread-xyz" });
   });
 
+  it("an imported outside session is kept off the wire and its first turn forks it", () => {
+    const session = "11111111-1111-4111-8111-111111111111";
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const task = store.createTask(bot.id, "From the terminal")!;
+    store.patchTask(bot.id, task.threadId, { importedSession: session, importedSessionAgent: "claude", resumeCursors: { claude: session } });
+    flushLaterSaves();
+
+    const reloaded = new Store(selection);
+    const imported = reloaded.taskByThread(bot.id, task.threadId)!;
+    expect(imported).toMatchObject({ importedSession: session, importedSessionAgent: "claude", resumeCursors: { claude: session } });
+    expect(imported.lastInstanceId).toBeUndefined();
+    expect(toWireTask(imported, selection())).not.toHaveProperty("importedSession");
+    expect(toWireTask(imported, selection())).not.toHaveProperty("importedSessionAgent");
+    expect(toWireTask(imported, selection())).not.toHaveProperty("resumeCursors");
+  });
+
   it("seedIfEmpty starts a fresh workspace with one bot, the Chief of Staff, once", () => {
     const store = new Store(selection);
     store.seedIfEmpty();

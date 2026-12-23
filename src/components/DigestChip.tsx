@@ -114,6 +114,15 @@ export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack
 const COMPACTION_CHIP = "max-w-[600px] rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[12px] text-ink-secondary";
 
 export function CompactionChip({ message, onNewChat }: { message: Message; onNewChat?: () => void }) {
+  if (message.importedCompaction) {
+    return (
+      <div role="separator" title={t("chat.importedCompactionHint")} data-testid="imported-compaction-divider" className="flex w-full items-center gap-3 py-1 text-[12px] text-ink-secondary">
+        <span aria-hidden="true" className="h-px flex-1 bg-hairline" />
+        <span className="font-medium">{t("chat.importedCompactionTitle")}</span>
+        <span aria-hidden="true" className="h-px flex-1 bg-hairline" />
+      </div>
+    );
+  }
   if (message.compaction?.fresh) {
     return (
       <div role="separator" data-testid="fresh-start-divider" className="flex w-full items-center gap-3 py-1 text-[12px] text-ink-secondary">

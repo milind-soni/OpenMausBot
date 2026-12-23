@@ -24,7 +24,7 @@ function put(path: string, text = "x"): string {
   return path;
 }
 
-type Task = { threadId: string; resumeCursors?: Record<string, unknown>; cwd?: string };
+type Task = { threadId: string; resumeCursors?: Record<string, unknown>; cwd?: string; importedSession?: string };
 type Bot = { id: string; threadId?: string; resumeCursors?: Record<string, unknown>; tasks?: Task[] };
 
 function fixture(over: Partial<DeleteLeftoversDeps> = {}) {
@@ -200,6 +200,32 @@ describe("a deleted conversation's engine sessions", () => {
     expect(existsSync(session)).toBe(true);
     await deleteThreads("fork");
     expect(existsSync(session)).toBe(false);
+  });
+
+  it("keep an imported Claude Code session that its first turn has not forked yet", async () => {
+    const { home, bots, deleteThreads } = fixture();
+    bots.push({ id: "scout", threadId: "t1", resumeCursors: { claude: SESSION }, tasks: [{ threadId: "t1", resumeCursors: { claude: SESSION }, importedSession: SESSION }] });
+    const source = put(join(home, ".claude", "projects", "-terminal", `${SESSION}.jsonl`));
+    await deleteThreads("t1");
+    expect(existsSync(source)).toBe(true);
+  });
+
+  it("remove the fork after the first turn, never the imported source", async () => {
+    const { home, bots, deleteThreads } = fixture();
+    bots.push({ id: "scout", tasks: [{ threadId: "t1", resumeCursors: { claude: SHARED }, importedSession: SESSION }] });
+    const source = put(join(home, ".claude", "projects", "-terminal", `${SESSION}.jsonl`));
+    const fork = put(join(home, ".claude", "projects", "-terminal", `${SHARED}.jsonl`));
+    await deleteThreads("t1");
+    expect([existsSync(source), existsSync(fork)]).toEqual([true, false]);
+  });
+
+  it("keep an imported session even when the conversation event log recorded session.started for it", async () => {
+    const { home, bots, deleteThreads, logSession } = fixture();
+    bots.push({ id: "scout", tasks: [{ threadId: "t1", resumeCursors: { codex: SESSION }, importedSession: SESSION }] });
+    logSession("t1", SESSION);
+    const rollout = put(join(home, ".codex", "sessions", "2026", "11", "10", `rollout-2026-11-10T09-00-00-${SESSION}.jsonl`));
+    await deleteThreads("t1");
+    expect(existsSync(rollout)).toBe(true);
   });
 
   it("go from every audience's engine home on a Team Cloud", async () => {

@@ -347,6 +347,12 @@ endpoint in Settings and its turn against the fake Claude CLI: its own
 directory, its model and routing, the token kept out of the engine list, and
 edits that keep the saved token.
 
+The [terminal agent session import](agent-session-import.md) checks the bot
+menu and dialog in the real renderer, the transcript import for Claude Code and
+Codex, that a bot's own agent resumes the same terminal session in its own
+folder, and that importing the other agent replays its transcript into a new
+session.
+
 The [provider recovery recipe](provider-recovery.md) verifies real Claude
 authentication and OpenCode permissions against loopback APIs, plus scoped thread
 approvals and provider safety errors in an isolated desktop UI.

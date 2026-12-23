@@ -184,7 +184,7 @@ export function createEnginePrestart(deps: EnginePrestartDeps) {
         if (person && launches.delete(botId)) kept.save(() => launches);
         return input;
       }
-      const { text: _text, images: _images, transcript: _transcript, recalled: _recalled, recoveryText: _recovery, resumeCursor: _cursor, sessionReset: _reset,
+      const { text: _text, images: _images, transcript: _transcript, recalled: _recalled, recoveryText: _recovery, resumeCursor: _cursor, sessionReset: _reset, forkSession: _fork,
         startupRecovery: _startup, mentionTurn: _mention, ...launch } = input;
       launches.delete(botId);
       if (launches.size >= LAUNCHES_KEPT) launches.delete(launches.keys().next().value!);
