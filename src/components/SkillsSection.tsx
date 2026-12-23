@@ -365,7 +365,14 @@ export function SkillsSection() {
                 <div key={skill.name} className="px-3 py-2.5">
                   <div className="flex items-center gap-2">
                     <button type="button" onClick={() => void view(skill)} className="min-w-0 flex-1 text-left" aria-label={t("skills.library.view", { skill: skill.name })}>
-                      <div className="truncate font-mono text-[13px] text-ink">{skill.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-[13px] text-ink">{skill.name}</span>
+                        {!skill.enabled && (
+                          <span className="shrink-0 rounded bg-warning/10 px-1.5 py-px text-[10px] font-medium text-warning">
+                            {t("skills.library.pendingBadge")}
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
                     </button>
                     <button
@@ -412,6 +419,11 @@ export function SkillsSection() {
                       disabled={Boolean(working || importing)}
                       onChange={(next) => void setDepartments(skill, next)}
                     />
+                  )}
+                  {!skill.enabled && (skill.everyBot || (skill.departments?.length ?? 0) > 0 || skill.assignedBots.length > 0) && (
+                    <div data-library-disabled-assigned="" className="mt-1.5 rounded-lg bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+                      {t("skills.library.disabledAssignedNotice")}
+                    </div>
                   )}
                   {skill.warnings.length > 0 && (
                     <div className="mt-1 text-[11px] text-warning">{joinSkillScanWarnings(skill.warnings)}</div>

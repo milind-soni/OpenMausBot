@@ -136,6 +136,7 @@ export type FleetStep =
   | { kind: "mkdir"; path: string; mode: number; owner?: string }
   | { kind: "write"; path: string; content: string; mode: number; owner?: string }
   | { kind: "append-once"; path: string; line: string }
+  | { kind: "append-if-key-absent"; path: string; key: string; line: string }
   | { kind: "remove"; path: string }
   | { kind: "run"; argv: string[]; why: string }
   | { kind: "health"; url: string; why: string }
@@ -239,6 +240,7 @@ export function instanceEnv(input: { workspace: FleetWorkspace; dataDir: string;
     `OMB_PORT=${input.workspace.port}`,
     `OMB_WEBHOOK_PORT=${input.workspace.webhookPort}`,
     `OMB_PUBLIC_URL=https://${input.workspace.host}`,
+    `OMB_WEBHOOK_PUBLIC_URL=https://${input.workspace.host}`,
   ];
   if (input.licenseKey) lines.push(`OMB_LICENSE_KEY=${input.licenseKey}`);
   if (input.portalUrl) lines.push(`OMB_ADMIN_URL=${input.portalUrl}`, `OMB_ADMIN_WORKSPACE=${input.workspace.slug}`);
@@ -474,10 +476,20 @@ export function deletePlan(input: { registry: FleetRegistry; slug: string; keepD
   };
 }
 
-export function upgradePlan(input: { registry: FleetRegistry }): FleetStep[] {
-  const running = Object.values(input.registry.workspaces).filter((workspace) => workspace.status === "running").sort((a, b) => a.slug.localeCompare(b.slug));
+export function upgradePlan(input: { registry: FleetRegistry; layout?: FleetLayout }): FleetStep[] {
+  const layout = input.layout ?? fleetLayout();
+  const workspaces = Object.values(input.registry.workspaces).sort((a, b) => a.slug.localeCompare(b.slug));
+  const running = workspaces.filter((workspace) => workspace.status === "running");
   return [
     { kind: "run", argv: ["npm", "install", "-g", "openmausbot@latest"], why: "install the release every workspace runs from" },
+    ...workspaces
+      .filter((workspace) => workspace.status === "running" || workspace.status === "suspended")
+      .map((workspace) => ({
+        kind: "append-if-key-absent" as const,
+        path: join(layout.instancesDir, `${workspace.slug}.env`),
+        key: "OMB_WEBHOOK_PUBLIC_URL",
+        line: `OMB_WEBHOOK_PUBLIC_URL=https://${workspace.host}`,
+      })),
     ...running.map((workspace) => ({ kind: "run" as const, argv: ["systemctl", "restart", `openmausbot@${workspace.slug}.service`], why: `restart ${workspace.slug} on the new release` })),
     ...running.map((workspace) => ({ kind: "health" as const, url: `http://127.0.0.1:${workspace.port}/api/health`, why: `wait for ${workspace.slug}` })),
   ];
@@ -509,6 +521,27 @@ function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** Reads an EnvironmentFile the way the executor does: a key-like line inside a quoted value belongs to that value. */
+const ENVIRONMENT_FILE_KEY_AWK = String.raw`BEGIN { q = ""; k = 1; p = ""; v = 0; found = 0 }
+{
+  for (i = 1; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (q != "") { if (q == "\"" && c == "\\") { i++; continue } if (c == q) q = ""; continue }
+    if (k) {
+      if (c == " " || c == "\t") continue
+      if (c == "#" || c == ";") { k = 0; break }
+      if (c == "=") { sub(/[ \t]+$/, "", p); if (p == key) found = 1; k = 0; p = ""; v = 0; continue }
+      p = p c; continue
+    }
+    if (v) continue
+    if (c == " " || c == "\t") continue
+    v = 1
+    if (c == "\"" || c == "\047") q = c
+  }
+  if (q == "") { k = 1; p = ""; v = 0 } else { k = 0; p = "" }
+}
+END { exit found ? 0 : 1 }`;
+
 /** Inspectable plan. Tenant I/O must use the executor's privilege drop. */
 export function describeSteps(steps: FleetStep[]): string[] {
   const lines: string[] = [];
@@ -528,6 +561,9 @@ export function describeSteps(steps: FleetStep[]): string[] {
         break;
       case "append-once":
         lines.push(`grep -qxF ${shellQuote(step.line)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
+        break;
+      case "append-if-key-absent":
+        lines.push(`awk -v key=${shellQuote(step.key)} ${shellQuote(ENVIRONMENT_FILE_KEY_AWK)} ${shellQuote(step.path)} || printf '\\n%s\\n' ${shellQuote(step.line)} >> ${shellQuote(step.path)}`);
         break;
       case "remove":
         lines.push(`rm -f ${shellQuote(step.path)}`);

@@ -110,7 +110,7 @@ export class BotLogins {
 
   /** Secrets are read only when one is filled. */
   async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
-    await this.fresh();
+    await Promise.all(this.providers.map((provider) => provider.freshForFill?.() ?? provider.fresh()));
     const bots = this.cardBots(botId);
     const collect = () => [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
