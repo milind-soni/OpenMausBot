@@ -213,7 +213,7 @@ it("naming his MausBot in a request's body is naming no bot", async () => {
   expect(mine.reportsTo, "nobody else looks after it").toBeUndefined();
 }, hostTimeout(60_000));
 
-const LISTS = ["/api/bots", "/api/bots?messages=1", "/api/groups", "/api/routines", "/api/notifications", "/api/inbox", "/api/needs-you", "/api/today", "/api/team-map",
+const LISTS = ["/api/bots", "/api/bots?messages=1", "/api/groups", "/api/routines", "/api/routine-costs", "/api/notifications", "/api/inbox", "/api/needs-you", "/api/today", "/api/team-map",
   "/api/team-memory", "/api/files", "/api/attachment-storage", "/api/webhooks", "/api/calendar-calls", "/api/sidebar-sections", "/api/config", "/api/team/people",
   "/api/team/phones", "/api/team/my-connections", "/api/mcp/servers", "/api/connectors/connected", "/api/team-computers", "/api/computers/boxes", "/api/limit-resets",
   "/api/sync/folders", "/api/app-triggers", "/api/browser-sites", "/api/auth/session", "/api/auth/sessions", "/api/section-context", "/api/bot-defaults",

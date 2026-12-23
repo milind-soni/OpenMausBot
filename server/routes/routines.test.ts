@@ -59,6 +59,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     cloudOwnerSession: () => false, cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
     cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
     recordOwnerStartedRun: (runId) => { started.push(runId); },
+    routineCosts: async () => { throw new Error("the ledger is unreadable"); },
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -89,13 +90,24 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     schedule: { type: "interval", everyMinutes: 5, anchorAt: Date.now() + 3_600_000 }, script: { code: CODE, args: { env: "saved" } }, ...extra,
   });
   return {
-    manager, calls, started, call, settle, create,
+    manager, calls, started, call, settle, create, get: (path: string) => fetch(base + path),
     run: (id: string, body?: unknown) => call(`/api/routines/${id}/run`, body),
     state: (id: string) => manager.routineById(id)?.scriptRun?.state,
     hold: () => { hold.wait = new Promise<void>((resolve) => { open = resolve; }); },
     release: () => { open?.(); },
   };
 }
+
+it("answers the routine list when their costs cannot be read", async () => {
+  const h = await serve();
+  const routine = h.create();
+  const listed = await h.get("/api/routines");
+  expect(listed.status).toBe(200);
+  const body = await listed.json() as { routines: { id: string }[] };
+  expect(body.routines.map((one) => one.id)).toEqual([routine.id]);
+  expect(body).not.toHaveProperty("costs");
+  expect((await h.get("/api/routine-costs")).status).toBe(500);
+});
 
 describe("POST /api/routines/:id/run", () => {
   it("runs with no body and with an empty one exactly as it did", async () => {

@@ -154,6 +154,9 @@ export const Transcript = memo(function Transcript({
   const dispatch = useStoreDispatch(), store = useStoreRef(), config = useStoreSelector((s) => s.config), focus = useStoreSelector((s) => s.focusMessage);
   const phone = useMediaQuery(PHONE_LAYOUT);
   const showThreads = useShowThreads();
+  const advanced = useAdvancedMode();
+  // Room routine cards show the same tokens and cost as a bot's own routine cards.
+  const routineRunCosts = useStoreSelector((s) => advanced ? s.routineCosts?.runs : undefined);
   const showToolCalls = showToolCallsEnabled(config);
   const canReact = useCanReact(group.threadId); const teammatePeers = useTeammates().peers;
   const memberOf = (id?: string) => members.find((b) => b.id === id), speakingNow = roomThreadSpeakerId(group, group.threadId);
@@ -283,6 +286,7 @@ export const Transcript = memo(function Transcript({
             <div className="flex justify-start">
               <RoutineRunCard
                 message={m}
+                usage={m.routineRun ? routineRunCosts?.[m.routineRun.runId] : undefined}
                 onOpen={routineTarget
                   ? () => openThread(dispatch, routineTarget, store.state(), showThreads)
                   : undefined}
