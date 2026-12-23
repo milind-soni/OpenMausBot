@@ -40,6 +40,8 @@ export interface DirectSendInput {
   mentions?: string[];
   /** Slugs of the connected apps the person @-tagged: this message uses them first. */
   apps?: string[];
+  /** The person let the teammates this message tags answer in this one-to-one chat themselves. */
+  tagAnswers?: true;
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
 }
