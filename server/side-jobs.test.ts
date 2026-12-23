@@ -8,7 +8,7 @@ import { ChatHttpError } from "./drivers/openai-chat-refusals.ts";
 import { createMemoryUpkeep, NO_TEXT_ENGINE, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { createJobSlots } from "./job-slots.ts";
-import { createSideJobs, helperSelection, type SideJobBot, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
+import { createSideJobs, helperSelection, reliedOnEngines, type SideJobBot, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 import { ensureWorkspace, workspaceDir, WORKSPACES_DIR } from "./workspace.ts";
 
 type Booked = { row: Parameters<SideJobsDeps["book"]>[0]; tokensReported: boolean; notificationThreadId: string };
@@ -111,6 +111,12 @@ describe("background model settings", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     rmSync(file, { force: true });
+  });
+
+  it("names the engines the server relies on itself, each once: the helper and the saved model for new bots", () => {
+    expect(reliedOnEngines({}, {})).toEqual([]);
+    expect(reliedOnEngines({ helper: { instanceId: "grok" }, defaultModelSelection: { instanceId: "claude" }, newBotDefaults: { profile: { modelSelection: { instanceId: "claude" } } } }, {})).toEqual(["grok", "claude"]);
+    expect(reliedOnEngines({ helper: { instanceId: "grok" } }, { OMB_HELPER_INSTANCE: "" }), "switched off").toEqual([]);
   });
 
   it("is unset by default, and needs an instance before a model means anything", () => {
