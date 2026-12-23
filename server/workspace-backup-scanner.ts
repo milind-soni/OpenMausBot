@@ -6,7 +6,7 @@ import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } fr
 import { DATA_TABLES, LEGACY_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 import {
   browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath,
-  dataRelativePath, ephemeralWorkspaceTokenPath, examplePaths, excludedWorkspaceAuthPath,
+  canOmitRuntimeLink, canOmitSpecialFile, excludedVmHomeRuntimePath, dataRelativePath, ephemeralWorkspaceTokenPath, examplePaths, excludedWorkspaceAuthPath,
   installedDependencyFolder, managedTaskSkillLink, nestedCacheFolder, pathUnder,
   portableWorkspaceConfig, redownloadedOrgLibraryPath, topLevelLinksOut,
   type FollowedTopLevelLink,
@@ -147,7 +147,7 @@ function resolveSymlinkEntry(
     else counters.skippedWorkLinks++;
     return "skip";
   }
-  const leave = path.startsWith("workspaces/");
+  const leave = canOmitRuntimeLink(path);
   let target: string;
   try { target = realpathSync(source); }
   catch {
@@ -173,7 +173,7 @@ function resolveSymlinkEntry(
       throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
     }
     const top = portableRel.split("/")[0]!;
-    if (excluded(top) || excludedWorkspaceAuthPath(portableRel) || ephemeralWorkspaceTokenPath(portableRel) ||
+    if (excluded(top) || excludedVmHomeRuntimePath(portableRel) || excludedWorkspaceAuthPath(portableRel) || ephemeralWorkspaceTokenPath(portableRel) ||
       redownloadedOrgLibraryPath(portableRel) || dataEngineSpillPath(portableRel) || forbiddenArchivePath(portableRel) ||
       (privacy && omittedAsTeamPrivate(portableRel, privacy))) {
       if (excludedWorkspaceAuthPath(portableRel) || forbiddenArchivePath(portableRel)) noteLeftLink(counters, path);
@@ -426,7 +426,7 @@ export function scanNextBatch(options: {
 
       for (const name of names) {
         const path = `${prefix}/${name}`;
-        if (excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path)) continue;
+        if (excludedVmHomeRuntimePath(path) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path)) continue;
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         if (forbiddenArchivePath(path)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
 
@@ -439,7 +439,7 @@ export function scanNextBatch(options: {
         }
         if (installedDependencyFolder(source, name, stat)) { counters.skippedDependencies++; continue; }
         if (bytecodeCache(name, stat)) continue;
-        if (nestedCacheFolder(path, name, stat)) continue;
+        if (nestedCacheFolder(path, name, stat) || canOmitSpecialFile(path, stat)) continue;
         if (browserProfileFolder(source, stat)) { noteLeftProfile(counters, path); continue; }
         if (!validRelative(path)) {
           throw new Error(`Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`);

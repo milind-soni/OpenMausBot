@@ -414,7 +414,7 @@ export function createWorkspaceBackupRoutes(options: {
         const body = resumeSchema.parse(await options.readBody(req));
         check(req, auth);
         const { busy, pendingRestore } = options.status();
-        if (operating || busy || pendingRestore) {
+        if (operating || busy || pendingRestore || jobs?.hasActiveWork()) {
           throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
         }
         const stillAuthorized = auth.kind === "session" ? () => options.authorized(req, auth) : undefined;
@@ -441,7 +441,7 @@ export function createWorkspaceBackupRoutes(options: {
         }
         const input = method === "POST" ? await readExport(req) : null;
         check(req, auth);
-        if (jobs) {
+        if (jobs && !input?.coreOnly) {
           const persisted = jobs.getStatus(owner(auth), id, seesFor(auth));
           if (persisted) {
             json(res, input ? 202 : 200, persisted);

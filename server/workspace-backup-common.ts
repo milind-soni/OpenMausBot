@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./atomic.ts";
 import { readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import {
-  dataRelativePaths, excludedWorkspaceAuthPath, legacyMailboxCredentialPath,
+  backupScopeExcluded, legacyVmAppProfilePath, dataRelativePaths, excludedWorkspaceAuthPath, legacyMailboxCredentialPath,
   linkStateFile, LINK_STATE_FILES, setAsideRegistryCopy, threadRowsFile,
   type FollowedTopLevelLink,
 } from "./workspace-backup-policy.ts";
@@ -64,7 +64,7 @@ export function excluded(name: string): boolean {
 
 export function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  return !legacyMailboxCredentialPath(folded) && !legacyVmAppProfilePath(path) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json", "webhooks-events.json"].includes(folded)));
 }
 
@@ -157,7 +157,7 @@ export function writeJson(path: string, value: unknown, maxBytes = MAX_METADATA_
 
 const HOME_FIELDS = new Set(["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
 
-export function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = []): void {
+export function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = [], coreOnly = false): void {
   const configPath = join(dataDir, "config.json");
   const config = existsSync(configPath) ? privateJson(configPath) : {};
   const instances = record(config) && record(config.instances) ? config.instances : {};
@@ -168,7 +168,7 @@ export function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readon
     const expanded = text.startsWith("~/") || text.startsWith("~\\") ? join(home, text.slice(2)) : text;
     const resolved = resolve(expanded);
     const exists = entryExists(resolved);
-    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path));
+    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || backupScopeExcluded(path, coreOnly));
     if (dataRelativePaths(exists ? realpathSync(dataDir) : resolve(dataDir), followed, exists ? realpathSync(resolved) : resolved, !HOME_FIELDS.has(field)).some((found) => carried(found))) {
       throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
     }
