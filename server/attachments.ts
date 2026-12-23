@@ -14,7 +14,8 @@ import { link, lstat, open, unlink } from "node:fs/promises";
 import type { ReadStream } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, loadConfig } from "./config.ts";
+import { attachmentsMaxBytesSetting, warnOnce } from "./config-switches.ts";
 import { userErrorThrown } from "./user-errors.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
 import {
@@ -33,23 +34,43 @@ export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
 
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
-export const DEFAULT_ATTACHMENTS_MAX_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_ATTACHMENTS_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 /** A person's own Cloud is the only home of everything their computers held, on a volume a move grows to fit. */
 export const CLOUD_HOME_ATTACHMENTS_MAX_BYTES = 8 * 1024 * 1024 * 1024;
 
-/** A team server can raise the ceiling with OMB_ATTACHMENTS_MAX_BYTES; a missing or invalid value keeps 512 MB, or 8 GB on a Cloud home. */
-export function attachmentsMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
+/** The ceiling OMB_ATTACHMENTS_MAX_BYTES sets, or undefined when it is missing or not a positive whole number. */
+function envAttachmentsMaxBytes(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.OMB_ATTACHMENTS_MAX_BYTES?.trim();
   const parsed = raw ? Number(raw) : NaN;
-  if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/** A team server can raise the ceiling with OMB_ATTACHMENTS_MAX_BYTES, and anyone can pick one in Settings → Data → Storage
+ * (`configured`, config.json's attachmentsMaxBytes); the environment wins. The defaults are 4 GB locally and 8 GB in Cloud. */
+export function attachmentsMaxBytes(env: NodeJS.ProcessEnv = process.env, configured?: number): number {
+  const fromEnv = envAttachmentsMaxBytes(env);
+  if (fromEnv !== undefined) return fromEnv;
+  if (configured !== undefined) return configured;
   return env.OMB_CLOUD_ROLE === "home" || env.OMB_CLOUD_ROLE === "team" ? CLOUD_HOME_ATTACHMENTS_MAX_BYTES : DEFAULT_ATTACHMENTS_MAX_BYTES;
 }
 
-/** Never evict: prompts refer to attachment paths, so at this ceiling a new upload gets an explicit 507. */
+/** The ceiling at startup, before any change in Settings; attachmentsLimit() is the one in force. */
 export const ATTACHMENTS_MAX_BYTES = attachmentsMaxBytes();
+
+/** Never evict: prompts refer to attachment paths, so at this ceiling a new upload gets an explicit 507. Read on each
+ * check, so a new size picked in Settings applies to the next upload without a restart. */
+export function attachmentsLimit(): number {
+  return attachmentsMaxBytes(process.env, attachmentsMaxBytesSetting(loadConfig().attachmentsMaxBytes, warnOnce));
+}
+
+/** True when OMB_ATTACHMENTS_MAX_BYTES sets the ceiling, so a size picked in Settings would not apply. */
+export function attachmentsLimitFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return envAttachmentsMaxBytes(env) !== undefined;
+}
 
 function formatStoreLimit(bytes: number): string {
   const mb = Math.round(bytes / (1024 * 1024));
+  if (mb >= 1024 && mb % 1024 === 0) return `${mb / 1024} GB`;
   return mb >= 1 ? `${mb} MB` : `${bytes} bytes`;
 }
 
@@ -247,9 +268,18 @@ export function deleteAttachments(paths: readonly string[]): void {
 }
 
 /** Settings → Data → Storage: what the store holds against its ceiling, rescanned so files removed outside the app count. */
-export function attachmentStorageUsage(): { usedBytes: number; maxBytes: number } {
+/** What Settings → Data → Storage shows: the store's use, the ceiling in force, the size picked there (chosenBytes, absent
+ * for the default), the default it falls back to, and setByEnv when OMB_ATTACHMENTS_MAX_BYTES overrides any pick. */
+export function attachmentStorageUsage(): { usedBytes: number; maxBytes: number; defaultBytes: number; chosenBytes?: number; setByEnv?: true } {
   invalidateAttachmentAccounting();
-  return { usedBytes: committedBytes() + keptOriginalsBytes(), maxBytes: ATTACHMENTS_MAX_BYTES };
+  const chosen = attachmentsMaxBytesSetting(loadConfig().attachmentsMaxBytes);
+  return {
+    usedBytes: committedBytes() + keptOriginalsBytes(),
+    maxBytes: attachmentsLimit(),
+    defaultBytes: attachmentsMaxBytes({ OMB_CLOUD_ROLE: process.env.OMB_CLOUD_ROLE }),
+    ...(chosen !== undefined ? { chosenBytes: chosen } : {}),
+    ...(attachmentsLimitFromEnv() ? { setByEnv: true as const } : {}),
+  };
 }
 
 /** What a Settings clear leaves, as stored names: pictures given by their /api/attachments/ url (bot and profile
@@ -336,15 +366,16 @@ class AttachmentReservation {
   }
 
   private reserveAtLeast(required: number, preferred: number): void {
-    let available = ATTACHMENTS_MAX_BYTES - committedBytes() - reservedAttachmentBytes;
+    const limit = attachmentsLimit();
+    let available = limit - committedBytes() - reservedAttachmentBytes;
     if (available < required) {
       // People free space by deleting attachments outside the app, which the cache never sees.
       invalidateAttachmentAccounting();
-      available = ATTACHMENTS_MAX_BYTES - committedBytes() - reservedAttachmentBytes;
+      available = limit - committedBytes() - reservedAttachmentBytes;
     }
     if (available < required) {
       throw Object.assign(
-        userErrorThrown(clearOffered ? "serverError.attachment.storageFullClear" : "serverError.attachment.storageFull", { limit: formatStoreLimit(ATTACHMENTS_MAX_BYTES) }),
+        userErrorThrown(clearOffered ? "serverError.attachment.storageFullClear" : "serverError.attachment.storageFull", { limit: formatStoreLimit(limit) }),
         { status: 507 },
       );
     }

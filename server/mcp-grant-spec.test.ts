@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { McpServerSpec } from "./contracts.ts";
 import { rewriteGrantLists, type GrantRewrite } from "./always-allow.ts";
 import { grantMover, grantServersMark, movedGrantKeys, moveSavedGrants, storedGrantSpec, type GrantServer } from "./mcp-grant-spec.ts";
-import { providerToolAllowKey } from "./provider-tool-allow.ts";
+import { providerResolvedToolAllowKey, providerToolAllowKey } from "./provider-tool-allow.ts";
 
 vi.mock("./provider-tool-allow.ts", async (original) => {
   const real = await original<typeof import("./provider-tool-allow.ts")>();
-  return { ...real, providerToolAllowKey: vi.fn(real.providerToolAllowKey) };
+  return { ...real, providerResolvedToolAllowKey: vi.fn(real.providerResolvedToolAllowKey) };
 });
 
 const SECRET = "sk_fake-value-in-the-vault";
@@ -134,7 +134,7 @@ describe("grants saved by the version that wrote a server's names in order", () 
 });
 
 describe("what moving a bot's grants costs", () => {
-  const keyFor = vi.mocked(providerToolAllowKey);
+  const keyFor = vi.mocked(providerResolvedToolAllowKey);
   const tenServers = (): Record<string, GrantServer> => Object.fromEntries(Array.from({ length: 10 }, (_, i) => {
     const spec = { command: "npx", args: [`server-${i}`], env: { KEY: POINTER } };
     return [`server${i}`, { names: spec, started: { ...spec, env: { KEY: SECRET } } }];
