@@ -162,10 +162,11 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
       return;
     }
     if (req.socket.destroyed) { checkedSocket.destroy(); return; }
-    if (options.ownPorts?.has(target.port)) {
+    const refusal = options.ownPorts && !options.decide ? await decide(target, verdict.addresses).catch(() => "error" as const) : null;
+    if (refusal !== null) {
       checkedSocket.destroy();
-      refuse(target, "omb");
-      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by the box's network gate: omb.\n");
+      refuse(target, refusal);
+      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by the box's network gate: " + refusal + ".\n");
       return;
     }
     const headers: Record<string, string | string[]> = {};

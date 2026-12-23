@@ -290,13 +290,16 @@ linuxBox("the box's egress gate", () => {
   });
 
   it("rechecks listener ownership before sending a direct HTTP request", async () => {
-    const site = createServer((_req, res) => res.end("must not receive"));
+    let requests = 0;
+    const site = createServer((_req, res) => { requests++; res.end("unexpected"); });
     await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
     cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
     const { port } = site.address() as { port: number };
     let checks = 0;
     const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
     expect(await getVia(opened.socketPath, `http://service.example:${port}/`)).toEqual({ status: 403, body: "Blocked by the box's network gate: omb.\n" });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(requests).toBe(0);
   });
 
   it("rechecks listener ownership before handing over a connected tunnel", async () => {
