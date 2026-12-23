@@ -705,7 +705,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "propose_model",
     description:
-      "Submit a user-requested switch of this bot's default engine and model, or of one thread's model with for_thread_id. Use the exact instance and model ids the person named, or for a Chief the ids from the team-setup catalog. The result warns about capabilities the switch gains or loses; existing threads keep their current models unless for_thread_id names one." + APPLIES_OUTCOME,
+      "On user request, change the bot's default model or just for_thread_id. Use exact instance and model ids from the person or Chief's team catalog. Other threads keep their models. Reports capability changes." + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -729,7 +729,7 @@ const TOOL_DEFINITIONS = [
         },
         for_thread_id: {
           type: "string",
-          description: "Optional: the id of one thread (from list_threads) of the target bot whose own model this changes instead of its default, e.g. a Chief pinning a teammate's thread. Omit for the bot's default model.",
+          description: "Target bot's thread id from list_threads. Omit to set its default.",
         },
       },
       required: ["model_selection", "reason"],
