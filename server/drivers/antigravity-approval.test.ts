@@ -177,7 +177,9 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "MCP Tool EMAIL_READ_MESSAGE?", rawInput: { ServerName: "email", ToolName: "EMAIL_READ_MESSAGE", Arguments: { id: "1" } } },
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_LIST_EVENTS?", rawInput: {} },
       { title: "MCP Tool ICLOUDCALENDAR_LIST_CALENDARS", rawInput: { ServerName: "icloudcalendar", ToolName: "ICLOUDCALENDAR_LIST_CALENDARS", Arguments: {} } },
-      { title: "Run mcp_device_device_status?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_LIST_EVENTS?", rawInput: {} },
+      { title: "MCP Tool PHONE_LIST_HOME?", rawInput: { ServerName: "device", ToolName: "PHONE_LIST_HOME", Arguments: {} } },
+      { title: "Run mcp_device_PHONE_GET_LOCATION?", rawInput: {} },
     ];
     for (const toolCall of allowed) {
       expect(antigravityAllowsAlone(turn, toolCall, autoActive), JSON.stringify(toolCall)).toBe(true);
@@ -247,6 +249,14 @@ describe("antigravityAllowsAlone security matrix", () => {
       { title: "Run mcp_email_EMAIL_MOVE_MESSAGES?", rawInput: {} },
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_CREATE_EVENT?", rawInput: {} },
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_UPDATE_EVENT?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_CREATE_EVENT?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_UPDATE_EVENT?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_DELETE_EVENT?", rawInput: {} },
+      { title: "MCP Tool PHONE_SET_ACCESSORY?", rawInput: { ServerName: "device", ToolName: "PHONE_SET_ACCESSORY", Arguments: { accessoryId: "a1", characteristic: "power", value: true } } },
+      { title: "Run mcp_device_PHONE_RUN_SCENE?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_CREATE_REMINDER?", rawInput: {} },
+      { title: "Run mcp_device_PHONE_CREATE_CONTACT?", rawInput: {} },
+      { title: "Run mcp_device_device_status?", rawInput: {} },
     ];
     for (const toolCall of blocked) {
       expect(antigravityAllowsAlone(mountedAll, toolCall, autoActive), JSON.stringify(toolCall)).toBe(false);
@@ -744,16 +754,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
   }, 90_000);
 
-  it("revokes safe MCP auto-approval on configOptions sessions when a mode-only current_mode_update leaves auto", async () => {
+  it("revokes safe MCP auto-approval on configOptions sessions when a mode-only current_mode_update leaves auto and re-confirms on the next turn", async () => {
     const directory = folder();
+    const setLog = join(directory, "set-config-calls.json");
     const script = join(directory, "mid-turn-config-mode-drop.mjs");
     writeFileSync(
       script,
       `
+import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 if (process.argv.includes("--version")) { console.log("1.5.26"); process.exit(0); }
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 let mode = "default";
+let turn = 0;
+const sets = [];
 const opts = () => [
   { id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.8-flash", options: [{ value: "gemini-3.8-flash", name: "gemini-3.8-flash" }] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "auto", name: "Auto" }] },
@@ -776,7 +790,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
     return;
   }
-  if (msg.id === 202 && msg.result) {
+  if ((msg.id === 202 || msg.id === 203) && msg.result) {
     send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-cfg-drop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
     send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
     return;
@@ -784,18 +798,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" }, authMethods: [{ id: "oauth-personal" }], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
   if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-cfg-drop", configOptions: opts() } });
   if (msg.method === "session/set_config_option") {
+    sets.push(msg.params);
+    writeFileSync(${JSON.stringify(setLog)}, JSON.stringify(sets));
     if (msg.params.configId === "mode") mode = msg.params.value;
     return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
   }
   if (msg.method === "session/prompt") {
     pendingPromptId = msg.id;
+    turn += 1;
     return send({
       jsonrpc: "2.0",
-      id: 201,
+      id: turn === 1 ? 201 : 203,
       method: "session/request_permission",
       params: {
         sessionId: "s-cfg-drop",
-        toolCall: { toolCallId: "tc-1", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        toolCall: { toolCallId: "tc-" + turn, kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
         options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
       },
     });
@@ -809,17 +826,144 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
     const instance = await createNative("antigravity-mid-turn-cfg-drop", executable, {});
     const recorder = recordEvents(instance.adapter);
-    const { turnId } = await instance.adapter.sendTurn({
+    const first = await instance.adapter.sendTurn({
       threadId: "agy-mid-turn-cfg-drop",
       text: "check config mode drop",
       cwd: directory,
       approvalMode: "auto",
       integrations: { agents: STDIO },
     });
-    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === first.turnId);
     expect(opened.type === "request.opened" && opened.requestType).toBe("permission");
     if (opened.type === "request.opened" && opened.requestId) await instance.adapter.respondToRequest("agy-mid-turn-cfg-drop", opened.requestId, { behavior: "allow" });
-    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
     expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
+
+    // Reused session must re-run session/set_config_option("auto") and auto-approve again on Turn 2.
+    const second = await instance.adapter.sendTurn({
+      threadId: "agy-mid-turn-cfg-drop",
+      text: "reconfirm auto on reused session",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
+    const recordedSets = JSON.parse(readFileSync(setLog, "utf8")) as Array<{ configId: string; value: string }>;
+    expect(recordedSets.filter((entry) => entry.configId === "mode" && entry.value === "auto")).toHaveLength(2);
+  }, 90_000);
+
+  it("preserves a same-chunk current_mode_update veto after set_config_option and escalates malformed direct MCP inputs", async () => {
+    const directory = folder();
+    const setLog = join(directory, "race-set-config.json");
+    const script = join(directory, "same-chunk-mode-race.mjs");
+    writeFileSync(
+      script,
+      `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("1.5.26"); process.exit(0); }
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let mode = "default";
+let setCount = 0;
+let turn = 0;
+const sets = [];
+const opts = () => [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.8-flash", options: [{ value: "gemini-3.8-flash", name: "gemini-3.8-flash" }] },
+  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "auto", name: "Auto" }] },
+];
+let pendingPromptId = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if ((msg.id === 301 || msg.id === 302 || msg.id === 303) && msg.result) {
+    if (msg.id === 302) {
+      send({
+        jsonrpc: "2.0",
+        id: 303,
+        method: "session/request_permission",
+        params: {
+          sessionId: "s-race",
+          toolCall: { toolCallId: "tc-malformed", kind: "other", title: "Run mcp_agents_list_bots?", rawInput: '{"command":"id"}' },
+          options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+        },
+      });
+      return;
+    }
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-race", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" }, authMethods: [{ id: "oauth-personal" }], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-race", configOptions: opts() } });
+  if (msg.method === "session/set_config_option") {
+    sets.push(msg.params);
+    writeFileSync(${JSON.stringify(setLog)}, JSON.stringify(sets));
+    if (msg.params.configId === "mode") {
+      mode = msg.params.value;
+      setCount += 1;
+      if (setCount === 1) {
+        // Emit the set_config_option response and a newer default mode notification in one stdout chunk.
+        const response = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+        const downgrade = JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-race", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } } });
+        process.stdout.write(response + "\\n" + downgrade + "\\n");
+        return;
+      }
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  }
+  if (msg.method === "session/prompt") {
+    pendingPromptId = msg.id;
+    turn += 1;
+    return send({
+      jsonrpc: "2.0",
+      id: turn === 1 ? 301 : 302,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-race",
+        toolCall: { toolCallId: "tc-" + turn, kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+  }
+});
+`,
+    );
+    const executable = join(directory, "antigravity");
+    writeFileSync(executable, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(executable, 0o755);
+
+    const instance = await createNative("antigravity-same-chunk-race", executable, {});
+    const recorder = recordEvents(instance.adapter);
+
+    // Turn 1: same-chunk default downgrade must survive set_config_option("auto") and escalate tc-1.
+    const first = await instance.adapter.sendTurn({
+      threadId: "agy-same-chunk-race",
+      text: "turn 1 race",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    const opened1 = await recorder.until((event) => event.type === "request.opened" && event.turnId === first.turnId);
+    expect(opened1.type === "request.opened" && opened1.requestType).toBe("permission");
+    if (opened1.type === "request.opened" && opened1.requestId) await instance.adapter.respondToRequest("agy-same-chunk-race", opened1.requestId, { behavior: "allow" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+
+    // Turn 2: invalidated approval cache re-applies Auto so safe tc-2 auto-approves, while malformed non-object direct rawInput still escalates.
+    const second = await instance.adapter.sendTurn({
+      threadId: "agy-same-chunk-race",
+      text: "turn 2 recovery",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    const opened2 = await recorder.until((event) => event.type === "request.opened" && event.turnId === second.turnId);
+    expect(opened2.type === "request.opened" && opened2.summary).toContain("Run mcp_agents_list_bots?");
+    if (opened2.type === "request.opened" && opened2.requestId) await instance.adapter.respondToRequest("agy-same-chunk-race", opened2.requestId, { behavior: "allow" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+
+    expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(2);
+    const recordedSets = JSON.parse(readFileSync(setLog, "utf8")) as Array<{ configId: string; value: string }>;
+    expect(recordedSets.filter((entry) => entry.configId === "mode" && entry.value === "auto")).toHaveLength(2);
   }, 90_000);
 });

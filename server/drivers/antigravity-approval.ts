@@ -11,6 +11,7 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { isOutboundTool } from "../../shared/outbound.ts";
+import { isPhoneToolName, isPhoneWrite } from "../../shared/phone-apps.ts";
 import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { CONTROL_TOOLS } from "../provider-tool-allow.ts";
@@ -240,6 +241,7 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
   if (isOutboundTool(`mcp__${server}__${tool}`)) return false;
   if (server === "email") return SAFE_EMAIL_TOOLS.has(tool);
   if (server === "icloudcalendar") return SAFE_ICLOUD_CALENDAR_TOOLS.has(tool);
+  if (server === "device") return isPhoneToolName(tool) && !isPhoneWrite(tool);
   return true;
 }
 
