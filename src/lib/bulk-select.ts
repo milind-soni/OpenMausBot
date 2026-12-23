@@ -6,6 +6,7 @@ export type SelectableRow = {
   archivedAt?: number;
   updatedAt?: number;
   createdAt?: number;
+  routineRunId?: string;
 };
 
 export type DeleteRefusal = { threadId: string; reason: "not-found" | "busy" | "not-closed" };

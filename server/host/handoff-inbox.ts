@@ -20,6 +20,8 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep, win
 import { randomBytes } from "node:crypto";
 
 export const INBOX_FOLDER = "inbox";
+/** The inbox folder files a connected app gave land in (server/app-file-save.ts): no bot's own part may be this name. */
+export const APP_FILES_PART = "apps";
 const PART_MAX = 48;
 /** Most file systems hold a name of 255 bytes; this leaves room for a `-2` and the partial copy's own name. */
 const NAME_MAX_BYTES = 200;
@@ -30,7 +32,7 @@ const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW
 export function inboxSenderPart(name: string, botId: string): string {
   const slug = (value: string) => value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, PART_MAX);
   const part = slug(name) || slug(botId) || "teammate";
-  return WINDOWS_DEVICE.test(part) ? `bot-${part}` : part;
+  return WINDOWS_DEVICE.test(part) || part === APP_FILES_PART ? `bot-${part}` : part;
 }
 
 /** Files returned with a result land beside the ones sent with the assignment, never among them. */

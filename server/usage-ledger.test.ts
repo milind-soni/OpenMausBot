@@ -2,11 +2,16 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ledgerCost } from "./model-prices.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import {
   appendUsage,
+  completedTurnRows,
+  createSessionTurnModels,
   flushUsageLedger,
   isOnPlanRow,
+  openCodeBilling,
+  openCodeTurnBilling,
   parseUsageRange,
   readUsage,
   summarizeUsage,
@@ -80,24 +85,120 @@ describe("usage ledger files", () => {
     expect(rows[1]).not.toHaveProperty("costSource");
   });
 
-  it("persists subscription or metered billing without altering costSource and resolves row plan state", async () => {
+  it("persists subscription, metered or local billing without altering costSource and resolves row plan state", async () => {
     appendUsage(dataDir, row({ at: "2026-09-03T10:00:00.000Z", billing: "subscription", costSource: "reported" }));
     appendUsage(dataDir, row({ at: "2026-09-03T11:00:00.000Z", billing: "metered" }));
-    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "other" as UsageRow["billing"] }));
+    appendUsage(dataDir, row({ at: "2026-09-03T12:00:00.000Z", billing: "local" }));
+    appendUsage(dataDir, row({ at: "2026-09-03T13:00:00.000Z", billing: "other" as UsageRow["billing"] }));
     await flushUsageLedger(dataDir);
     const rows = readUsage(dataDir, { from: new Date("2026-09-01T00:00:00Z"), to: new Date("2026-09-30T23:59:59Z") });
     expect(rows[0]).toMatchObject({ billing: "subscription", costSource: "reported" });
     expect(rows[1]).toMatchObject({ billing: "metered", costSource: "reported" });
-    expect(rows[2]).not.toHaveProperty("billing");
+    expect(rows[2]).toMatchObject({ billing: "local", costSource: "reported" });
+    expect(rows[3]).not.toHaveProperty("billing");
 
     const cache = new Map<string, boolean>();
     const asked: string[] = [];
     const onPlan = (id: string) => { asked.push(id); return id === "claude"; };
     expect(isOnPlanRow({ instanceId: "openai", billing: "subscription" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude", billing: "metered" }, onPlan, cache)).toBe(false);
+    expect(isOnPlanRow({ instanceId: "local", billing: "local" }, onPlan, cache)).toBe(false);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(asked).toEqual(["claude"]);
+  });
+
+  it("books OpenCode Go models as subscription and its other models as metered", () => {
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "opencode-go/kimi-k2.5" })).toBe("subscription");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "typed::opencode-go/glm-5" })).toBe("subscription");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "opencode/grok-code" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "anthropic/claude-sonnet-4-5" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "typed::openrouter/qwen/qwen3-coder" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "unknown" })).toBeUndefined();
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "" })).toBeUndefined();
+    expect(openCodeBilling({ driverKind: "codex", model: "opencode-go/kimi-k2.5" })).toBeUndefined();
+
+    const at = "2026-09-03T10:00:00.000Z";
+    const turns = [row({ at, driverKind: "opencodeGo", instanceId: "opencode", model: "opencode-go/kimi-k2.5", costUsd: 0.3 }),
+      row({ at, driverKind: "opencodeGo", instanceId: "opencode", model: "anthropic/claude-sonnet-4-5", costUsd: 0.5 })]
+      .map((turn) => ({ ...turn, at, billing: openCodeBilling(turn) }));
+    expect(summarizeInsights(turns, { from: "2026-09-03", to: "2026-09-03" }, "UTC").totals).toMatchObject({ billedCostUsd: 0.5, planCostUsd: 0.3 });
+  });
+
+  it("bills an OpenCode turn by the engine and model that actually ran it", () => {
+    const chosen = { driverKind: "opencodeGo", instanceId: "opencode", model: "opencode-go/kimi-k2.5" };
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t1", model: "opencode/grok-code" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" }).billing).toBe("metered");
+    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2" }).billing).toBe("metered");
+    expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2", billing: "subscription" }).billing).toBe("subscription");
+    expect(openCodeTurnBilling({ ...chosen, driverKind: "codex", instanceId: "codex" }, { instanceId: "codex", turnId: "t2" }).billing).toBeUndefined();
+  });
+
+  it("prices the single OpenCode row from the matching session without replacing model shares", () => {
+    const booked = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const } };
+    const saved = "opencode-go/kimi-k2.5", actual = "opencode/grok-code";
+    const prices = {
+      [saved]: { inputPerMillion: 1, outputPerMillion: 0 },
+      [actual]: { inputPerMillion: 4, outputPerMillion: 0 },
+    };
+    const ran = { instanceId: booked.instanceId, turnId: "t2" };
+    const models = createSessionTurnModels();
+    const tokens = { input: 1_000_000, output: 0 };
+    const price = (report: typeof ran, shares = false) => {
+      models.note(booked.threadId, { ...report, model: actual });
+      const billed = models.billed(booked, ran, () => undefined);
+      const turn = shares ? { modelUsage: { [saved]: { ...tokens, costUsd: null } } } : {};
+      const [row] = completedTurnRows(booked, saved, tokens, turn, billed);
+      return ledgerCost(row, prices).costUsd;
+    };
+    expect(price(ran)).toBe(4);
+    expect(price({ ...ran, turnId: "t1" })).toBe(1);
+    expect(price({ ...ran, instanceId: "other" })).toBe(1);
+    expect(price(ran, true)).toBe(1);
+  });
+
+  it("bills a completed turn's rows from what its session said, once, and asks the engine's billing for every row", () => {
+    const chosen = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const } };
+    const models = createSessionTurnModels(), asked: string[] = [];
+    const snapshot = (instanceId: string) => { asked.push(instanceId); return undefined; };
+    models.note("th1", { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" });
+    models.note("other", { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" });
+    const billed = models.billed(chosen, { instanceId: "opencode", turnId: "t2" }, snapshot);
+    expect(asked).toEqual([]);
+    expect(billed("opencode-go/kimi-k2.5", true)).toEqual({ model: "opencode/grok-code", billing: "metered" });
+    expect(billed("opencode-go/kimi-k2.5")).toEqual({ billing: "subscription" });
+    expect(billed("unknown")).toEqual({});
+    expect(asked).toEqual(["opencode", "opencode", "opencode"]);
+    expect(models.billed(chosen, { instanceId: "opencode", turnId: "t2" }, snapshot)("opencode-go/kimi-k2.5", true), "what the session said is taken once").toEqual({ billing: "subscription" });
+    expect(models.billed({ ...chosen, threadId: "other" }, { instanceId: "opencode", turnId: "t3" }, snapshot)("opencode-go/kimi-k2.5", true), "another turn's word").toEqual({ billing: "subscription" });
+    expect(models.billed(chosen, { instanceId: "codex" }, () => "subscription")("opencode-go/kimi-k2.5")).toEqual({ billing: "subscription" });
+    expect(models.billed({ ...chosen, driverKind: "codex" }, { instanceId: "opencode" }, snapshot)("gpt-5")).toEqual({});
+  });
+
+  it("gives a completed turn a row for each model reported, or one for its own model, each made as it is asked for", () => {
+    const booked = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const }, turnId: "t2" };
+    const calls: string[] = [];
+    const billed = (model: string, session = false) => { calls.push(`${model}:${session}`); return model === "a/x" ? { billing: "metered" as const } : {}; };
+    const shares = completedTurnRows(booked, "fallback", { input: 9 }, { modelUsage: { "a/x": { input: 1, output: 2, cachedInput: 3, costUsd: 0.1 }, "b/y": { input: 4, output: 5, costUsd: null } }, cost: 7 }, billed);
+    expect(calls).toEqual([]);
+    const first = shares.next().value;
+    expect(calls, "the second row is not made before the first is taken").toEqual(["a/x:false"]);
+    expect(first).toEqual({ ...booked, model: "a/x", billing: "metered", input: 1, output: 2, cachedInput: 3, costUsd: 0.1 });
+    expect(Object.keys(first!)).toEqual([...Object.keys(booked), "model", "billing", "input", "output", "cachedInput", "costUsd"]);
+    const rest = [...shares];
+    expect(rest).toEqual([{ ...booked, model: "b/y", input: 4, output: 5, cachedInput: undefined, costUsd: null }]);
+    expect(Object.keys(rest[0]!)).toContain("cachedInput");
+    expect(calls).toEqual(["a/x:false", "b/y:false"]);
+    expect([...completedTurnRows(booked, "fallback", { input: 9 }, { modelUsage: {}, cost: 7 }, billed)], "an empty report books nothing").toEqual([]);
+
+    calls.length = 0;
+    expect([...completedTurnRows(booked, "a/x", { input: 9, output: 8, cachedInput: 2 }, { cost: 7 }, billed)])
+      .toEqual([{ ...booked, model: "a/x", billing: "metered", input: 9, output: 8, cachedInput: 2, costUsd: 7 }]);
+    expect(calls, "the turn's own model may be the one its session reported").toEqual(["a/x:true"]);
+    const bare = [...completedTurnRows(booked, "fallback", undefined, {}, billed)];
+    expect(bare).toEqual([{ ...booked, model: "fallback", input: 0, output: 0, costUsd: null }]);
+    expect(Object.keys(bare[0]!)).not.toContain("cachedInput");
   });
 
   it("filters by time, skips torn lines and foreign rows, and never stores a negative or fractional token", async () => {
@@ -409,5 +510,22 @@ describe("usage summaries", () => {
     expect(clerk).toMatchObject({ costUsd: 0.2, estimatedUsd: 0.2 });
     expect(summary.groups.find((g) => g.label === "Scout")!.estimatedUsd).toBeNull();
     expect(summarizeUsage([rows[1]!], "bot").total).toMatchObject({ costUsd: null, estimatedUsd: null, unpriced: 1 });
+  });
+
+  it("deduplicates turns by threadId and turnId within total, groups, and segments while keeping row counts without turnId", () => {
+    const split = [
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.01 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 12, cachedInput: 2, output: 5 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-haiku-5-5", costUsd: 0.02 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 120, cachedInput: 20, output: 20 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.03 }), at: "2026-09-01T11:00:00.000Z" },
+    ];
+    const byBot = summarizeUsage(split, "bot", null, "model");
+    expect(byBot.total).toMatchObject({ turns: 2, input: 1332, output: 325, cachedInput: 922 });
+    expect(byBot.total.costUsd).toBeCloseTo(0.06, 12);
+    expect(byBot.groups[0]).toMatchObject({ key: "bot:b1", turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-haiku-5-5")).toMatchObject({ turns: 1 });
+    const byModel = summarizeUsage(split, "model");
+    expect(byModel.total.turns).toBe(2);
+    expect(byModel.groups.map((group) => [group.label, group.turns])).toEqual([["claude-sonnet-5-5", 2], ["claude-haiku-5-5", 1]]);
   });
 });

@@ -33,16 +33,22 @@ export function desktopViewerUrl(target: string, threadId?: string): string {
   return `/desktop-viewer#${params}`;
 }
 
-interface Viewer { socket: Socket; close: () => void; owner?: string; botId?: string }
+interface Viewer { socket: Socket; close: () => void; check: () => boolean; owner?: string; botId?: string }
 
 export function createDesktopViewer(deps: {
   target: (id: string) => DesktopTarget | undefined;
   live: (auth: RequestAuth) => boolean;
+  /** Optional non-admin authorization for isolated per-bot Local VM targets (`local/bot-<hash>`). */
+  authorize?: (id: string, auth: RequestAuth) => boolean;
+  /** Resolves the bot id owning a `local/bot-<hash>` target so `closeForOwner(sessionId, botId)` closes browser viewers too. */
+  targetBotId?: (id: string) => string | undefined;
   /** Binds a viewer to a control lease: answers only while `controlLeaseId` holds the control key that pauses every bot
    * on the target, and the target is that computer. Pool targets are refused: no hold reserves one seat. */
   lease?: (id: string, botId: string, controlLeaseId: string, threadId?: string) => (() => boolean) | undefined;
   /** The server's shared upgrade gate; a viewer made without one keeps its own. */
   upgrades?: Upgrades;
+  /** Tests only: shorter handshake and liveness-recheck periods than HANDSHAKE_MS and RECHECK_MS. */
+  timing?: { handshakeMs?: number; recheckMs?: number };
 }) {
   const upgrades = deps.upgrades ?? createUpgrades();
   const ownGate = deps.upgrades === undefined;
@@ -55,8 +61,9 @@ export function createDesktopViewer(deps: {
     if (!match) return PASS;
     res.setHeader("cache-control", "private, no-store");
     if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-    // Also enforced at this boundary: admin and same-origin only.
-    if (!auth.scopes.includes("admin") || !isSameOrigin(req)) return json(res, 403, { error: "forbidden" });
+    // Also enforced at this boundary: same-origin always, and either admin scope or an authorized per-bot Local VM.
+    const allowed = () => auth.scopes.includes("admin") || (match[1].startsWith("local/bot-") && deps.authorize?.(match[1], auth) === true);
+    if (!allowed() || !isSameOrigin(req)) return json(res, 403, { error: "forbidden" });
     // A lease-bound viewer: both names or neither, holding before anything is inspected, rechecked on every liveness pass.
     const botId = url.searchParams.get("botId");
     const controlLeaseId = url.searchParams.get("controlLeaseId");
@@ -80,11 +87,12 @@ export function createDesktopViewer(deps: {
     if (!target) return json(res, 404, { error: "Desktop not found" });
     const pending = upgrades.pending(req);
     if (pending && stopped) { pending.socket.destroy(); return; }
+    const resolvedBotId = botId ?? deps.targetBotId?.(match[1]) ?? null;
     let upgrade: Viewer | undefined;
     if (pending) {
-      const viewer: Viewer = { socket: pending.socket, close: () => pending.socket.destroy() };
+      const viewer: Viewer = { socket: pending.socket, close: () => pending.socket.destroy(), check: () => deps.live(auth) && allowed() && holds() };
       if (auth.kind === "session") viewer.owner = auth.session.id;
-      if (botId !== null) viewer.botId = botId;
+      if (resolvedBotId !== null) viewer.botId = resolvedBotId;
       viewers.set(req, viewer);
       pending.socket.once("close", () => viewers.delete(req));
       upgrade = viewer;
@@ -98,7 +106,8 @@ export function createDesktopViewer(deps: {
     }
     // Inspection may outlive a closed tab or the handshake deadline.
     if (res.destroyed || upgrade?.socket.destroyed) return;
-    const live = () => deps.live(auth) && deps.target(match[1])?.key === target.key && (connection.live?.() ?? true);
+    const live = () => deps.live(auth) && allowed() && deps.target(match[1])?.key === target.key && (connection.live?.() ?? true);
+    if (upgrade) upgrade.check = () => live() && holds();
     if (!live()) return json(res, 401, { error: "Viewer access expired" });
     if (!holds()) return json(res, 409, { error: "Take control of this computer first" });
     if (!Number.isInteger(connection.port) || connection.port < 1 || connection.port > 65535) {
@@ -121,7 +130,7 @@ export function createDesktopViewer(deps: {
     let recheck: ReturnType<typeof setInterval> | undefined;
     const release = connection.retain?.();
     let closed = false;
-    const timeout = setTimeout(() => fail(), HANDSHAKE_MS);
+    const timeout = setTimeout(() => fail(), deps.timing?.handshakeMs ?? HANDSHAKE_MS);
     timeout.unref();
     upgrade.close = () => {
       if (closed) return;
@@ -165,7 +174,7 @@ export function createDesktopViewer(deps: {
       recheck = setInterval(() => {
         if (!live() || !holds()) upgrade.close();
         else connection.touch?.();
-      }, RECHECK_MS);
+      }, deps.timing?.recheckMs ?? RECHECK_MS);
       recheck.unref();
     });
     upstream.end();
@@ -184,6 +193,12 @@ export function createDesktopViewer(deps: {
         closed++;
       }
       return closed;
+    },
+    /** Re-evaluates live access on every open viewer and closes any that are no longer authorized. */
+    recheck: () => {
+      for (const viewer of viewers.values()) {
+        if (!viewer.socket.destroyed && !viewer.check()) viewer.close();
+      }
     },
     /** Desktop viewers open on this bot's computer now. */
     viewing: (botId: string) => [...viewers.values()].filter((viewer) => viewer.botId === botId && !viewer.socket.destroyed).length,

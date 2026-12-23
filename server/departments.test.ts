@@ -25,6 +25,7 @@ import {
   readDepartmentMeta,
   writeDepartmentCoordination,
   writeDepartmentMembers,
+  writeEveryoneRemoved,
   SECTION_CONTEXTS_FILE,
 } from "./section-context.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
@@ -248,6 +249,36 @@ describe("default groups & cross-department sync groups", () => {
     expect(hub.group.defaultResponder).toEqual({ kind: "member", botId: "atlas" });
     const sam = new VisibleSet([atlas, forge, echo, quill, helper] as never, [hub.group] as never, { kind: "member", email: "sam@acme.com" });
     expect(sam.group(hub.group.id)).toBe(true);
+  });
+
+  it("remembers a deleted Everyone until someone opens it again on purpose", () => {
+    const atlas = fakeBot({ id: "atlas", name: "Atlas", section: "Engineering", chiefOfStaff: true, visibility: "everyone" });
+    const helper = fakeBot({ id: "helper", name: "Helper", section: "Support" });
+    const { store } = makeFakeStore([atlas, helper], ["Engineering", "Support"]);
+    expect(readDepartmentMeta().everyoneRemoved).toBeUndefined();
+
+    expect(writeEveryoneRemoved(true)).toBe(true);
+    expect(writeEveryoneRemoved(true)).toBe(false);
+    expect(readDepartmentMeta().everyoneRemoved).toBe(true);
+    expect(readDepartmentMeta(["Engineering"]).everyoneRemoved).toBe(true);
+
+    // Opening a department's own room, new or existing, leaves the team's choice alone.
+    for (let i = 0; i < 2; i++) expect("group" in ensureDepartmentDefaultGroup({ store, roomAudienceConflict: () => null }, "Engineering")).toBe(true);
+    expect(readDepartmentMeta().everyoneRemoved).toBe(true);
+
+    syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
+    expect(store.groups.some((group) => group.defaultKind === "team")).toBe(false);
+    expect(readDepartmentMeta().everyoneRemoved).toBe(true);
+
+    let restored = 0;
+    const hub = ensureTeamDefaultGroup({ store, roomAudienceConflict: () => null, everyoneRestored: () => { restored += 1; } });
+    if (!("group" in hub)) throw new Error(hub.error);
+    expect(hub.created).toBe(true);
+    expect(restored).toBe(1);
+    expect(readDepartmentMeta().everyoneRemoved).toBeUndefined();
+
+    ensureTeamDefaultGroup({ store, roomAudienceConflict: () => null, everyoneRestored: () => { restored += 1; } });
+    expect(restored).toBe(1);
   });
 
   it("is a room for people alone when no bot is everyone's, and everyone still sees it", () => {

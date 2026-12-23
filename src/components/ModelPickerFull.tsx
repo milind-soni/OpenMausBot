@@ -139,8 +139,11 @@ export function railProviders(instances: InstanceInfo[], selectedInstance: Insta
 
 const RAIL_LABEL = "pb-0.5 text-center text-[11px] leading-[14px] text-ink-tertiary";
 
-export function ModelEngineRail({ instances, selectedInstance, claudeInstance, openaiInstance, onSelect, onAddApiKeys, onSetUpGlm, glmSetup }: {
+export function ModelEngineRail({ instances, used, selectedInstance, claudeInstance, openaiInstance, onSelect, onAddApiKeys, onSetUpGlm, glmSetup }: {
   instances: InstanceInfo[];
+  /** The AIs something is set to run on: only these ask for attention. One signed out of and used nowhere stays listed,
+   * so it can be signed in to again, without a warning dot. */
+  used: ReadonlySet<string>;
   selectedInstance?: InstanceInfo;
   claudeInstance?: InstanceInfo;
   openaiInstance?: InstanceInfo;
@@ -151,7 +154,10 @@ export function ModelEngineRail({ instances, selectedInstance, claudeInstance, o
 }) {
   const { subscription, api, custom: local } = railProviders(instances, selectedInstance, claudeInstance, openaiInstance);
   const railButton = ({ instance, target, selected, label }: RailProvider) => {
-    const attention = needsCli(target) || needsSignIn(target) || Boolean(target.snapshot.update);
+    const family = signInFamily(target);
+    // A Claude or OpenAI button stands for every account of its family: whichever of them is in use counts.
+    const attention = instances.some((entry) => used.has(entry.instanceId) && (entry === target || (family !== undefined && signInFamily(entry) === family))
+      && (needsCli(entry) || needsSignIn(entry) || Boolean(entry.snapshot.update)));
     const managedBy = target.policy ? t("policy.managedBy", { organization: target.policy.organizationName }) : undefined;
     return (
       <button

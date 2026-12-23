@@ -219,6 +219,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -441,6 +442,40 @@ describe("start_thread on another model, reporting back", () => {
       expect((await messages(pm.threadId)).some((message) => message.tool?.name === "Resumed with #Review: Opus results, reviewing")).toBe(true);
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
       expect((await botState(pm.id)).modelSelection).toMatchObject({ model: "claude-sonnet-5" });
+    } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
+  it("a helper reports back, then closes into the archive; helper without report_back is refused", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      const token = await heldTurn(pm, "Research lenses in the background.");
+      const bare = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", helper: true }, token);
+      const refusal = "helper works only with report_back true, on yourself, outside folders. Add report_back and leave folder out, or leave helper out.";
+      expect([bare.status, bare.body.error]).toEqual([400, refusal]);
+      expect((await api("POST", `/api/bots/${pm.id}/projects`, { name: "Lenses" })).status).toBe(201);
+      const filed = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", reportBack: true, helper: true, folder: "lenses" }, token);
+      expect([filed.status, filed.body.error]).toEqual([400, refusal]);
+      expect((await botState(pm.id)).tasks).toHaveLength(1);
+
+      const opened = await api("POST", "/api/internal/threads",
+        { title: "Research: lenses", message: "Find three lens options. [[gate:own-helper]]", reportBack: true, helper: true }, token);
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      const { threadId, requestId } = opened.body;
+      expect(await taskOf(pm.id, threadId)).toMatchObject({ openedBy: { botId: pm.id, threadId: pm.threadId, oneShot: true, helper: true } });
+
+      release(pm.threadId);
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("running");
+      expect((await taskOf(pm.id, threadId)).closedBy).toBeUndefined();
+      release("own-helper");
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("completed");
+      await expect.poll(async () => (await messages(pm.threadId)).find((message) => message.roomRequest?.id === requestId && message.roomRequest.phase === "result")
+        ?.tool?.name, { timeout: 15_000 }).toBe("#Research: lenses replied");
+      await expect.poll(async () => (await taskOf(pm.id, threadId))?.closedBy?.botId, { timeout: 15_000 }).toBe(pm.id);
+      const closed = await taskOf(pm.id, threadId);
+      expect(closed.archivedAt).toBe(closed.closedBy.at);
+      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
     } finally {
       await cleanup([pm.id]);
     }
@@ -831,6 +866,41 @@ describe("post_to_thread", () => {
 });
 
 describe("list_threads", () => {
+  it("recovers a completed handoff from both read tools after its wake has not run", async () => {
+    const pm = await createBot("Parker", "gated");
+    const qa = await createBot("Quinn", "gated");
+    const token = await heldTurn(pm, "Delegate a report and keep this turn open.");
+    try {
+      const child = await coordinated(token, qa.id, "QA: FINISHED_CHILD_RESULT");
+      release(child.threadId);
+      await expect.poll(() => handoffs().find((node) => node.id === child.id)?.status, { timeout: 15_000 }).toBe("completed");
+      const status = await api("GET", "/api/internal/assignment-status", undefined, token);
+      expect(status.status).toBe(200);
+      expect(status.body.outstanding).toEqual([]);
+      expect(status.body.recentlySettled).toEqual([expect.objectContaining({
+        id: child.id, botId: qa.id, botName: "Quinn", status: "completed", finishedAt: expect.any(Number),
+      })]);
+      expect(status.body.recentlySettled[0].resultPreview).toMatch(/^reply to: /);
+      expect(status.body.recentlySettled[0].resultPreview.length).toBeLessThanOrEqual(240);
+      expect(status.body.recentlySettled[0]).not.toHaveProperty("result");
+      const laterTurn = await mintedToken(pm.id, pm.threadId);
+      const full = await api("GET", `/api/internal/assignment-status?id=${child.id}`, undefined, laterTurn);
+      expect(full.status, JSON.stringify(full.body)).toBe(200);
+      expect(full.body.assignment.result).toContain("QA: FINISHED_CHILD_RESULT");
+      const listed = await api("GET", "/api/internal/threads", undefined, token);
+      expect(listed.status).toBe(200);
+      expect(listed.body.recentlySettled).toEqual(status.body.recentlySettled);
+      const other = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Other conversation", select: false });
+      expect(other.status).toBe(201);
+      const otherToken = await mintedToken(pm.id, other.body.task.threadId);
+      expect((await api("GET", "/api/internal/assignment-status", undefined, otherToken)).body.recentlySettled).toEqual([]);
+      expect((await api("GET", "/api/internal/threads", undefined, otherToken)).body.recentlySettled).toEqual([]);
+    } finally {
+      release(pm.threadId);
+      await cleanup([pm.id, qa.id]);
+    }
+  }, 60_000);
+
   it("lists your own threads and the ones you opened on a teammate, never a teammate's other threads", async () => {
     const pm = await createBot("Parker", "gated");
     const qa = await createBot("Quinn", "gated");

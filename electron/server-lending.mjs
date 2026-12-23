@@ -4,6 +4,7 @@
 // before. Security: only this app's own page turns it on with no question; a server's own page (its Screen panel) gets
 // main's own popup first, which no page can draw or answer and which defaults to Not now. Stopping is one tap anywhere.
 import nativeText from "./native-text.cjs";
+import { pageOf } from "./place-page.mjs";
 
 const OWN_CHECK_MS = 30_000;
 
@@ -162,7 +163,7 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
   /** Still on that server: the person may have gone elsewhere while the server answered. */
   const showing = (win, env) => {
     if (win.isDestroyed() || active()?.id !== env.id) return false;
-    try { return new URL(win.webContents.getURL()).origin === env.origin; } catch { return false; }
+    try { return new URL(pageOf(win).getURL()).origin === env.origin; } catch { return false; }
   };
   return {
     /** The window finished loading a server: a server of the person's own the add form's switch was on for is lent; any

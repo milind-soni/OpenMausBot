@@ -12,7 +12,7 @@ import { UsbPhoneTakeoverSettings } from "./UsbPhoneTakeoverSettings";
 import { MoreText, SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
 import { LearnedSkillsSettings } from "./ShareLearnedSkillsSettings";
 import { effortLabel } from "./ModelPicker";
-import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
+import { GLOBAL_EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
 import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
@@ -126,7 +126,7 @@ function NewBotEffortSelect({ effort, className }: { effort: ReturnType<typeof u
       onChange={(event) => void effort.save(event.target.value)}
     >
       <option value="">{t("settings.newBotEffort.default")}</option>
-      {EFFORT_LEVELS.map((level) => (
+      {GLOBAL_EFFORT_LEVELS.map((level) => (
         <option key={level} value={level}>
           {effortLabel(level)}
         </option>

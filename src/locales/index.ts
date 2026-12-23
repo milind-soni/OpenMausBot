@@ -23,6 +23,7 @@ const packLoaders = {
   ko: () => import("./ko.json"),
   th: () => import("./th.json"),
   fa: () => import("./fa.json"),
+  nl: () => import("./nl.json"),
 } satisfies Record<string, () => Promise<{ default: LocalePack }>>;
 
 export type PackName = "en" | keyof typeof packLoaders;
@@ -52,6 +53,7 @@ export const localePacks: Readonly<Record<string, PackName>> = {
   ko: "ko",
   th: "th",
   fa: "fa",
+  nl: "nl",
 };
 
 /** The packs this page has loaded, under every tag that shows them: English, and each one loadLocalePack fetched. */
@@ -85,4 +87,5 @@ export const localeChoices: ReadonlyArray<{ code: string; label: string }> = [
   { code: "ko", label: "한국어" },
   { code: "th", label: "ไทย" },
   { code: "fa", label: "فارسی" },
+  { code: "nl", label: "Nederlands" },
 ];

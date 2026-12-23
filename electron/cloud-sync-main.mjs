@@ -27,7 +27,7 @@ export function filesFolderOf(root, accountId, read = (file) => { try { return J
 /** `stateDir`: Files' own folder under userData; the staging Admin keeps its own (cloud-account.mjs cloudTarget).
  * `lending`: main's pieces for lending to My Cloud ({ environment, sharing, validate }): each lent folder gets a copy,
  * and a folder added here is lent, read only (lent-folders.mjs). */
-export function installCloudFiles({ app, ipcMain, dialog, shell, powerMonitor, fetch, localWorkspaceOnly, send, cloudOrigin, cloudAccount, localDataDir, power, lending: lendingParts = null, now = Date.now, stateDir = "cloud-sync", makeService = createCloudFilesService, t }) {
+export function installCloudFiles({ app, ipcMain, dialog, shell, powerMonitor, fetch, localWorkspaceOnly, cloudPage = null, parentWindow = () => null, send, cloudOrigin, cloudAccount, localDataDir, power, lending: lendingParts = null, now = Date.now, stateDir = "cloud-sync", makeService = createCloudFilesService, t }) {
   const lending = lendingParts ? lendingForFiles(lendingParts) : null;
   const root = path.join(app.getPath("userData"), stateDir);
   const open = (dir) => makeService({ t,
@@ -67,6 +67,33 @@ export function installCloudFiles({ app, ipcMain, dialog, shell, powerMonitor, f
     // only when lending to My Cloud can't take it.
     const lent = await lending?.lend(entry.pcPath).catch(() => null);
     return lent ? service.adopt(lent) : service.share(entry.pcPath);
+  });
+  // Security: My Cloud's own page may ask for one more folder, and nothing else of Files. Main picks, checks, asks the
+  // person and shares; the page never names a path and learns only the folder's name.
+  // One picker at a time: while one is open (or its question is), a page asking again is refused, so it can't stack them.
+  // The picker and the question sit on the app's window, never detached where a page could pass one off as the app's own.
+  let sharingFromCloud = false;
+  ipcMain.handle("files:share-from-cloud", async (event) => {
+    if (cloudPage?.(event) !== "cloud") throw new Error("files:share-from-cloud is only available on My Cloud's page");
+    if (sharingFromCloud) throw new Error("A folder picker is already open.");
+    sharingFromCloud = true;
+    try {
+      const parent = parentWindow() ?? null;
+      const shown = parent ? await dialog.showOpenDialog(parent, { properties: ["openDirectory"] }) : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+      const picked = shown.canceled || !shown.filePaths[0] ? null : shown.filePaths[0];
+      if (!picked) return null;
+      const checked = await service.check(picked);
+      if (checked.refusal) return { refusal: checked.refusal };
+      const options = { type: "question", message: t("native.files.share.title", { name: checked.name }),
+        detail: t("native.files.share.body"), buttons: [t("native.files.share.confirm"), t("native.files.share.cancel")], defaultId: 0, cancelId: 1, noLink: true };
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      if (response !== 0) return null;
+      const lent = await lending?.lend(picked).catch(() => null);
+      await (lent ? service.adopt(lent) : service.share(picked));
+      return { name: checked.name };
+    } finally {
+      sharingFromCloud = false;
+    }
   });
   const folderId = (value) => {
     if (typeof value !== "string" || !/^[\w-]{1,200}$/.test(value)) throw new Error("Invalid folder.");

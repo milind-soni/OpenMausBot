@@ -40,6 +40,7 @@ CSV** stays one line per turn.
 
 ```sh
 pnpm exec vitest run --no-file-parallelism server/usage-ledger-api.test.ts server/usage-attribution.e2e.test.ts
+pnpm exec vitest run --no-file-parallelism server/local-model-usage.e2e.test.ts
 ```
 
 The test launches a fresh `control-omb` fixture with the repository's fake
@@ -132,11 +133,15 @@ scope on both routes.
   its row carries the failed outcome. Only a turn that never settles (refused
   before it started, or the server stopped first) leaves no row.
 - The cost column is what the engine reported (real on a metered key, an
-  equivalent on a subscription) or, for engines that report none, an estimate
+  equivalent on a subscription or local model) or, for engines that report none, an estimate
   from `server/model-prices.ts`, marked `~` in History and People and labelled
   in the CSV's `cost_source` column. A model with no known price stays
   unpriced; the summary counts those turns separately instead of treating them
   as free.
+- OpenAI-compatible servers on loopback, a private network or explicitly marked
+  `local` book `billing: "local"`. Their tokens and turns stay in Usage and
+  their estimates still count toward spend caps, but not toward billed spend.
+  Existing ledger rows are never rewritten.
 - The DeepSeek Harness (`dsh`) ACP prompt result carries no usage. The driver
   reads the tokens for each model call, including subagent calls, from dsh's
   session logs. The cost is estimated from the model name after the provider,

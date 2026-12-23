@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Cloud, Monitor, X } from "lucide-react";
 import modelgoDark from "@/assets/whats-new/modelgo-dark.mp4";
@@ -170,14 +171,14 @@ export function WhatsNewPopup({ view, report, onBuy, onSetUpServer, onAddKey, on
     </>
     : of === "pro"
     ? <>
-      <button type="button" className={cn(PRIMARY, "ui-button-lg")} onClick={() => buy("pro")}>{t("cloudBuy.card.get", { plan: view.plans.pro?.name ?? "Pro" })}</button>
+      <button type="button" className={cn(PRIMARY, "ui-button-lg")} ref={cloudEntry.pro} onClick={() => buy("pro")}>{t("cloudBuy.card.get", { plan: view.plans.pro?.name ?? "Pro" })}</button>
       <LinkButton url={newCloudUrl(view.staging)} label={t("whatsNew.cloud.see")} className={cn(QUIET, "ui-button-lg gap-1.5")} onOpened={() => end("see_cloud")} />
     </>
     : TELLING.includes(of) ? (of === view.slides[count - 1] ? <button type="button" data-whats-new-got-it className={cn(PRIMARY, "ui-button-lg")} onClick={() => end("got_it")}>{t("together.notice.done")}</button> : null)
     : team.kind === "invite"
       ? <LinkButton url={team.url} label={t("teamsNew.invite")} className={cn(PRIMARY, "ui-button-lg gap-1.5")} onOpened={() => end("invite")} />
       : team.inApp
-        ? <button type="button" className={cn(PRIMARY, "ui-button-lg")} onClick={() => buy("team")}>{t("whatsNew.team.start")}</button>
+        ? <button type="button" className={cn(PRIMARY, "ui-button-lg")} ref={cloudEntry.team} onClick={() => buy("team")}>{t("whatsNew.team.start")}</button>
         : <LinkButton url={startTeamUrl(view.staging)} label={t("whatsNew.team.start")} className={cn(PRIMARY, "ui-button-lg gap-1.5")} onOpened={() => end("start_team")} />;
 
   return <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" onMouseDown={event => { if (event.target === event.currentTarget) end("close"); }}>
@@ -191,7 +192,7 @@ export function WhatsNewPopup({ view, report, onBuy, onSetUpServer, onAddKey, on
               here ? "visible translate-x-0 opacity-100" : cn("invisible opacity-0", index < at ? "-translate-x-6 rtl:translate-x-6" : "translate-x-6 rtl:-translate-x-6"))}>
             <Picture slide={of} active={here} />
             <div className="flex flex-col px-6 pt-5">
-              <p className="text-[12px] font-medium uppercase leading-4 tracking-[0.06em] text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
+              <p className="text-[12px] font-medium leading-4 text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
               <h2 id={titleId(of)} tabIndex={-1} className="mt-1 text-[19px] font-semibold leading-6 tracking-[-0.012em] text-ink outline-none! [text-wrap:balance]">{t(TITLES[of])}</h2>
               <p className="mt-2 text-[14px] leading-5 text-ink-secondary [text-wrap:pretty]">{body(of)}</p>
               {of === "modelgo" && <p data-modelgo-sponsor className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("modelgoOffer.sponsor")}</p>}

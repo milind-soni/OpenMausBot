@@ -7,6 +7,7 @@
 import { describePageChange, sanitizeUrl, type PageState } from "../browser-tool-shape.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
+import type { PendingDialog } from "./cdp/dialogs.ts";
 import { DriverError, isUnanswered } from "./cdp/errors.ts";
 import { callOnNode, valueInWorld } from "./cdp/evaluate.ts";
 import type { PointerReporter } from "./cdp/actions.ts";
@@ -255,6 +256,14 @@ async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promi
   return `${part}${more ? `\n… (more text: call again with offset ${offset + part.length})` : ""}`;
 }
 
+/** What the agent reads after answering: the page the dialog came from, so an embedded frame's alert is never taken for the page's. */
+export function dialogAnswerText(accepted: boolean, dialog: Pick<PendingDialog, "type" | "url">): string {
+  const line = `${accepted ? "Accepted" : "Dismissed"} the ${dialog.type} dialog.`;
+  // An address the sanitizer cannot read is left out rather than shown unredacted.
+  const page = dialog.url ? sanitizeUrl(dialog.url) : "";
+  return page ? `${line} It was raised by ${page}.` : line;
+}
+
 function element(input: { ref?: string; selector?: string; x?: number; y?: number }, point = true) {
   const target = targetOf(input, { point });
   if (typeof target === "string") throw new DriverError("invalid-selector", target);
@@ -447,7 +456,7 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
       const tab = tabOf(context, call.input.tab);
       if (context.control.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
       const answered = await tab.page.answerDialog({ accept: call.input.accept, ...(call.input.promptText === undefined ? {} : { promptText: call.input.promptText }) });
-      return textResult(`${call.input.accept ? "Accepted" : "Dismissed"} the ${answered.type} dialog.`);
+      return textResult(dialogAnswerText(call.input.accept, answered));
     }
     case "agent_browser_tabs": {
       const { action, url, tab: which } = call.input;

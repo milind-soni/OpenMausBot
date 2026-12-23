@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { AppConfig } from "./config.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts";
@@ -83,6 +83,30 @@ describe("words a person typed", () => {
     expect(libraryHost.turnSkillFiles(mate, "thread", engine)).toContain(librarySkillFilePath(name));
   });
 
+  it("names a shared skill's folder for an engine in the bot box, and drops it once the skill is taken away", () => {
+    const name = "shared-" + randomUUID().slice(0, 8);
+    const author = { id: "author-" + randomUUID().slice(0, 8), name: "Author", section: "Team" };
+    const mate = { id: "mate-" + randomUUID().slice(0, 8), name: "Mate", section: "Team", assignedSkills: [] as string[] } as BotRecord;
+    const staged = stageSkillWrite(author.id, { action: "create", files: [{ path: "SKILL.md", content: SKILL(name) }], source: "learn:conversation" });
+    if ("error" in staged) throw new Error(staged.error);
+    expect(applyStagedSkillWrite(author.id, staged.id, { expectedSha256: staged.sha256 })).not.toHaveProperty("error");
+    expect(shareLearnedSkill({ author, bots: [author, mate], name, now: 1000,
+      patchAssigned: (id, assigned) => { if (id === mate.id) mate.assignedSkills = assigned; },
+    })).not.toHaveProperty("error");
+    const libraryHost = createSkillsLibraryHost({
+      store: { bot: () => mate, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    const folder = dirname(librarySkillFilePath(name));
+    for (const engine of [{ instanceId: "codex", driverKind: "codex" }, { instanceId: "deepseek", driverKind: "deepseekAgent" }]) {
+      expect(libraryHost.turnSettings(mate, "thread", engine, false)).toMatchObject({ skillReadRoots: [folder] });
+    }
+    expect(libraryHost.turnSettings(mate, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, false)).not.toHaveProperty("skillReadRoots");
+    mate.assignedSkills = [];
+    expect(libraryHost.turnSettings(mate, "thread", { instanceId: "codex", driverKind: "codex" }, false)).not.toHaveProperty("skillReadRoots");
+  });
+
   it("offers only enabled skill files for driver staging", () => {
     const bot = botWith("standup");
     const record = { id: bot } as BotRecord;
@@ -132,7 +156,7 @@ describe("words a person typed", () => {
     expect(typedBy(bot, "open notes/standup now")).toBe("open notes/standup now");
     expect(typedBy(bot, "see https://x.test/standup")).toBe("see https://x.test/standup");
     expect(typedBy(bot, "the /standups folder")).toBe("the /standups folder");
-    expect(skillMentions("run /learn then /goal and /standup")).toEqual(["standup"]);
+    expect(skillMentions("run /setup then /goal and /standup")).toEqual(["standup"]);
     expect(skillMentions("open /standup.txt or /standup,now")).toEqual([]);
     expect(typedBy(bot, "open /standup.txt")).toBe("open /standup.txt");
   });

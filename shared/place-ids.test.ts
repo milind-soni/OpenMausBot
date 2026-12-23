@@ -1,6 +1,6 @@
 // The boundary between My Cloud's ids and this page's: only ids and file references move, never what anyone wrote.
 import { describe, expect, it } from "vitest";
-import { intoPlace, isPlaceId, isPlaceKey, outOfPlace, ownId, placeEventsPath, placeId, placeKeyOf, placeKeyOfFile, placeOfEventsPath } from "./place-ids.ts";
+import { idsNamed, intoPlace, isPlaceId, isPlaceKey, outOfPlace, ownId, placeEventsPath, placeId, placeKeyOf, placeKeyOfFile, placeOfEventsPath } from "./place-ids.ts";
 
 describe("ids and files cross the boundary, words never do", () => {
   it("leaves a message whose text is exactly a file address as written, both ways", () => {
@@ -87,5 +87,16 @@ describe("a place's key", () => {
     expect(intoPlace({ threadId: "t1", path: "/data/a.png" }, () => {}, "s0123abcd")).toEqual({ threadId: "s0123abcd:t1", path: "s0123abcd--a.png" });
     expect(outOfPlace({ threadId: "s0123abcd:t1", botId: "cloud:scout" }, () => undefined, "s0123abcd")).toEqual({ threadId: "t1", botId: "cloud:scout" });
     expect(outOfPlace({ threadId: "s0123abcd:t1", botId: "cloud:scout" })).toEqual({ threadId: "s0123abcd:t1", botId: "scout" });
+  });
+
+  it("leaves a bot's own text named path or url alone when told its answer holds no file", () => {
+    expect(intoPlace({ path: "MEMORY.md", url: "/api/attachments/a.png" }, () => {}, "cloud", false)).toEqual({ path: "MEMORY.md", url: "/api/attachments/a.png" });
+    expect(outOfPlace({ path: "cloud--MEMORY.md" }, () => "topics/x.md", "cloud", false)).toEqual({ path: "cloud--MEMORY.md" });
+    expect(intoPlace({ routine: { resultsThreadId: "t1", sourceThreadId: "t2" } })).toEqual({ routine: { resultsThreadId: "cloud:t1", sourceThreadId: "cloud:t2" } });
+  });
+
+  it("names every bot and conversation a body is about, and none inside what anyone wrote", () => {
+    expect(idsNamed({ botId: "cloud:a", bots: [{ id: "cloud:b", threadId: "cloud:t1" }], threadIds: ["cloud:t2"], fallbackBotId: "c", text: "botId: cloud:x", card: { botId: "cloud:y" } }))
+      .toEqual([["botId", "cloud:a"], ["botId", "cloud:b"], ["threadId", "cloud:t1"], ["threadIds", "cloud:t2"], ["fallbackBotId", "c"]]);
   });
 });

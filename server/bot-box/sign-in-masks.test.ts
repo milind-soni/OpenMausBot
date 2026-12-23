@@ -191,7 +191,7 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   });
 
   it("every boxed spawn of an engine that signs in in HOME names its engine, or its bots would lose their login", () => {
-    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "muse-code.ts", "acp/core.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
+    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
     let checked = 0;
     for (const file of files) {
       const source = readFileSync(join(import.meta.dirname, "..", "drivers", file), "utf8");

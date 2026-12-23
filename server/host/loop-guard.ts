@@ -121,7 +121,14 @@ function countedCall(event: RuntimeEvent): CountedCall | null {
   if (event.type === "request.opened" && event.requestType === "permission") {
     // Antigravity's ACP permission card uses a display title without the MCP call arguments.
     if (event.tool === "other" && /^Run mcp_[\w.-]+$/.test(event.summary ?? "")) return null;
-    return shown(callKey(event.tool, event.summary));
+    const notice = shown(callKey(event.tool, event.summary));
+    const command = event.commandLine ?? event.command?.command;
+    if ((event.tool !== "shell" && event.tool !== "Bash") || !command?.trim()) return notice;
+    return {
+      key: `${event.tool}-command:${JSON.stringify([command, event.command?.cwd])}`,
+      tool: event.tool,
+      args: notice?.args ?? "command",
+    };
   }
   if (event.type !== "item.started" || event.itemType !== "tool") return null;
   const key = toolItemKey(event.title, event.input);

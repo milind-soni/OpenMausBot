@@ -10,8 +10,6 @@ import { openKeySettings } from "./keys/key-focus";
 import { LinkButton, NoticeCard, NotNowButton, PRIMARY_BUTTON } from "./NoticeCard";
 import { ClaudeMark, CodexMark, CopilotMark, DeepSeekMark, GreenferenceMark, GrokMark, KimiMark, KiroMark, ModelgoMark, type IconProps } from "./ProviderIcons";
 
-export type AnnouncementButton = "primary" | "secondary";
-
 export const KIND_ICON: Record<AnnouncementKind, ComponentType<IconProps>> = { sponsor: Sparkles, product: Megaphone, tip: Lightbulb };
 export const MARK: Record<AnnouncementMark, ComponentType<IconProps>> = {
   claude: ClaudeMark, codex: CodexMark, grok: GrokMark, kimi: KimiMark, modelgo: ModelgoMark, greenference: GreenferenceMark,
@@ -56,7 +54,7 @@ export function AnnouncementCard({ card, onDone, open, locale = activeLocale() }
   const Icon = image && "mark" in image ? MARK[image.mark] : KIND_ICON[card.kind];
   const titleId = `announcement-${card.id}-title`;
   return <NoticeCard titleId={titleId} notice="announcement" icon={Icon} title={say(card.title)} onDismiss={() => onDone("close")}>
-    {card.label && <p data-announcement-label className="mt-1 text-[11px] font-medium uppercase leading-4 tracking-wide text-ink-tertiary">{say(card.label)}</p>}
+    {card.label && <p data-announcement-label className="mt-1 text-[12px] font-medium leading-4 text-ink-tertiary">{say(card.label)}</p>}
     {image && "url" in image && !pictureFailed && <img src={image.url} alt={image.alt ? say(image.alt) : ""} loading="lazy" decoding="async"
       referrerPolicy="no-referrer" crossOrigin="anonymous" draggable={false} onError={() => setPictureFailed(true)}
       className="mt-2 block h-auto max-h-[120px] w-full rounded-lg object-cover" />}

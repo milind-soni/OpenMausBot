@@ -184,14 +184,51 @@ function packageOwner(pkg: string, found: string, real: string, facts: InstallFa
   return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: `npm install -g ${pkg}@latest` };
 }
 
+export const MAX_REGISTRY_BODY_BYTES = 1024 * 1024;
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && /^\d+$/.test(contentLength.trim()) && Number(contentLength.trim()) > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) return undefined;
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+}
+
 /** The newest release on npm, or null when the registry did not answer. */
 export async function npmRegistryLatest(pkg: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   try {
     const response = await fetchImpl(`https://registry.npmjs.org/${pkg}/latest`, {
       signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" },
     });
-    if (!response.ok) return null;
-    const version = (await response.json() as { version?: unknown }).version;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const body = await readBoundedJson(response, MAX_REGISTRY_BODY_BYTES);
+    const version = body !== null && typeof body === "object" ? (body as { version?: unknown }).version : undefined;
     return typeof version === "string" && cliVersionOf(version) === version.replace(/^v/, "") ? version.replace(/^v/, "") : null;
   } catch {
     return null;

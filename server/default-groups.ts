@@ -2,7 +2,7 @@
 import { canCoordinateAcrossDepartments, departmentSectionKey } from "../shared/departments.ts";
 import { narrowestAudience, sameAudience } from "./bot-visibility.ts";
 import { audienceOf } from "./department-access.ts";
-import { readDepartmentCoordination } from "./section-context.ts";
+import { readDepartmentCoordination, writeEveryoneRemoved } from "./section-context.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 
 export interface DefaultGroupsDeps {
@@ -11,6 +11,8 @@ export interface DefaultGroupsDeps {
   afterChange?: (group: GroupRecord, created: boolean) => void;
   /** Checks whether a group with `memberIds` has an audience conflict; returns null when allowed. */
   roomAudienceConflict: (memberIds: string[]) => string | null;
+  /** Called when opening "Everyone" again clears the team's earlier delete of it (e.g. to rebroadcast department meta). */
+  everyoneRestored?: () => void;
 }
 
 const eligibleTeamBots = (store: Store): BotRecord[] =>
@@ -157,9 +159,11 @@ export function ensureTeamDefaultGroup(
       const updated = deps.store.patchGroup(current.id, { memberIds: desired, crossDepartment: false, defaultResponder: responder });
       if (updated) {
         deps.afterChange?.(updated, false);
+        clearEveryoneRemoved(deps);
         return { group: updated, created: false };
       }
     }
+    clearEveryoneRemoved(deps);
     return { group: existing, created: false };
   }
 
@@ -177,7 +181,12 @@ export function ensureTeamDefaultGroup(
   );
   const fresh = deps.store.group(group.id) ?? group;
   deps.afterChange?.(fresh, true);
+  clearEveryoneRemoved(deps);
   return { group: fresh, created: true };
+}
+
+function clearEveryoneRemoved(deps: DefaultGroupsDeps): void {
+  if (writeEveryoneRemoved(false)) deps.everyoneRestored?.();
 }
 
 /** Keeps already-created default groups in sync when department membership or coordination changes. Does NOT create new groups unexpectedly. */

@@ -62,6 +62,15 @@ describe("thread tab strip", () => {
     expect(document.querySelector("[data-thread-tabs-new]")).not.toBeNull();
   });
 
+  it("switches to another bot's tabs at once, with no tab folding away or widening in", () => {
+    render(kiwi(FIVE, "main"));
+    const pear = { ...kiwi([task("garden", "Garden plan", 6), task("pmain", "Pear main", 7)], "pmain"), id: "pear", name: "Pear", mainThreadId: "pmain" } as Bot;
+    act(() => root!.render(createElement(HeaderThreadTabs, { bot: pear })));
+    expect(tabs().map((element) => element.getAttribute("data-tab-id"))).toEqual(["pmain", "garden"]);
+    expect(document.querySelector("[data-leaving]")).toBeNull();
+    expect(document.querySelector("[data-entering]")).toBeNull();
+  });
+
   it("lists pinned threads first, then by recent use, with the open one selected", () => {
     render(kiwi(FIVE, "launch"));
     expect(tabs().map((element) => element.querySelector("[data-tab-label] > span")?.textContent)).toEqual(["Launch plan", "Weekly sales", "Invoice for Acme", "Berlin trip", "Call notes"]);

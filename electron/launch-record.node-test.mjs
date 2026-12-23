@@ -101,6 +101,23 @@ test("a window shown before it loads anything is marked once it is known to be t
   assert.deepEqual(record.part().marks, { windowMade: 700, windowNavigated: 760, windowShown: 760 });
 });
 
+test("a window whose page is in a view of its own is timed by that page's loads, its own blank page never loading", () => {
+  const { state, record } = fixture();
+  const app = new EventEmitter();
+  record.watchWindows(app);
+  state.clock = START + 600;
+  const main = fakeWindow(app);
+  const page = new EventEmitter();
+  record.watchPage(main, page);
+  record.watchPage({}, new EventEmitter());
+  state.clock = START + 640;
+  page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "http://127.0.0.1:8799/" });
+  state.clock = START + 720;
+  main.show();
+  assert.deepEqual(record.part().marks, { windowMade: 600, windowNavigated: 640, windowShown: 720 });
+  assert.equal(main.shows, 1);
+});
+
 test("the part goes once after the window shows; the server saying the record is written ends it", async () => {
   const { state, record, runTimer } = fixture({ answers: [{ ok: true, complete: true }] });
   const app = new EventEmitter();

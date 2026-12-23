@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; placesWorkTogether?: boolean; moveBetweenPlaces?: boolean };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -115,17 +115,6 @@ export function promotionsEnabled(config: FeatureFlagConfig | null | undefined):
  * server that doesn't report it has no suggestions to give. */
 export function suggestedRepliesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.suggestedReplies === true;
-}
-
-/** One list of every place that is the person's own (electron/own-places.mjs). Off unless this computer's server says so. */
-export function allPlacesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
-  return config?.features?.allPlaces === true;
-}
-
-/** The person's places hand work to each other (Settings shows how each server's links stand, and which places may run
- * commands on which). Needs the one list too, which is what proves a server is theirs. */
-export function placesWorkTogetherEnabled(config: FeatureFlagConfig | null | undefined): boolean {
-  return config?.features?.allPlaces === true && config.features.placesWorkTogether === true;
 }
 
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {

@@ -146,7 +146,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         const rows = readHandoffs(join(home, ".openmausbot")).map(({ id, parentId, botId, status, outcome, mode, result }) => ({ id, parentId, botId, status, outcome, mode, result: result.slice(0, 200) }));
         throw new Error(`${what}.\nbots: ${JSON.stringify(tails)}\nrows: ${JSON.stringify(rows)}\nstderr: ${stderr.slice(-1500)}`);
       }
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 100));
     }
   };
   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
@@ -391,6 +391,10 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       USERPROFILE: home,
       OMB_PORT: String(PORT),
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      // The suite's shared compile cache (server/testing/setup.ts).
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
+      // A rate-limited answer is retried with backoff first: at the suite's scale (server/testing/setup.ts), not real seconds.
+      ...(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ? { FAKE_OPENAI_COMPAT_RETRY_SCALE: process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE } : {}),
       ...noHostContainerEnv(home),
     };
     if (process.env.PATH) env.PATH = process.env.PATH;

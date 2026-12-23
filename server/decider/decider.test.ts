@@ -196,7 +196,7 @@ describe("failures come back as reasons", () => {
   });
 
   it("a body that stalls after its headers still ends at the budget", async () => {
-    const stalled = { ok: true, status: 200, json: () => new Promise(() => undefined), body: null } as unknown as Response;
+    const stalled = new Response(new ReadableStream({ pull() { return new Promise(() => undefined); } }));
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(stalled);
     await expect(decider(ON, fetchImpl).choose("roomRouting", STATE, QUESTION, { timeoutMs: 80 }))
       .resolves.toMatchObject({ ok: false, reason: "timeout" });

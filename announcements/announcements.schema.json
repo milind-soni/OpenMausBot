@@ -65,7 +65,8 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl"
                   ]
                 },
                 "additionalProperties": {
@@ -106,7 +107,8 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl"
                   ]
                 },
                 "additionalProperties": {
@@ -147,7 +149,8 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl"
                   ]
                 },
                 "additionalProperties": {
@@ -197,7 +200,8 @@
                             "it",
                             "ko",
                             "th",
-                            "fa"
+                            "fa",
+                            "nl"
                           ]
                         },
                         "additionalProperties": {
@@ -272,7 +276,8 @@
                         "it",
                         "ko",
                         "th",
-                        "fa"
+                        "fa",
+                        "nl"
                       ]
                     },
                     "additionalProperties": {
@@ -359,7 +364,8 @@
                         "it",
                         "ko",
                         "th",
-                        "fa"
+                        "fa",
+                        "nl"
                       ]
                     },
                     "additionalProperties": {
@@ -484,7 +490,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 19,
+                "maxItems": 20,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -507,7 +513,8 @@
                     "it",
                     "ko",
                     "th",
-                    "fa"
+                    "fa",
+                    "nl"
                   ]
                 }
               },

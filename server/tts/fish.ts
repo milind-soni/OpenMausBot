@@ -1,6 +1,7 @@
 // The API key stays on the harness: the renderer gets only voice metadata and audio bytes.
 import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice.ts";
 import { userErrorThrown } from "../user-errors.ts";
+import { readAudioBody } from "./audio-body.ts";
 
 const API = (process.env.OMB_FISH_AUDIO_API || "https://api.fish.audio").replace(/\/+$/, "");
 export const DEFAULT_FISH_MODEL: FishTtsModel = "s2.1-pro";
@@ -218,7 +219,7 @@ export async function synthesize(
     throw new Error("Couldn't reach Fish Audio to generate speech — check your connection.");
   }
   if (!res.ok) throw new Error(errorMessage(res.status, "speaking", await safeBody(res)));
-  return { bytes: new Uint8Array(await res.arrayBuffer()), mime: "audio/mpeg" };
+  return { bytes: await readAudioBody(res), mime: "audio/mpeg" };
 }
 
 export async function transcribe(audio: Uint8Array, mime: string, key: string): Promise<string> {

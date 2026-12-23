@@ -9,6 +9,7 @@ import {
   listConnectedAccounts,
   readJsonBody,
   upstreamError,
+  upstreamMessage,
   utcDay,
   type EventInstallation,
 } from "./common";
@@ -260,7 +261,9 @@ export async function deleteRemote(env: Env, triggerId: string): Promise<RemoteR
     await response.body?.cancel();
     return response.ok ? "done" : "missing";
   }
-  return { error: await upstreamError(response, `Composio could not delete the trigger (${response.status})`) };
+  const message = await upstreamMessage(response, `Composio could not delete the trigger (${response.status})`);
+  // Same meaning as a 404, whatever the status.
+  return /\btrigger instance not found\b/i.test(message) ? "missing" : { error: message.slice(0, 240) };
 }
 
 export async function listRemoteInstances(env: Env, userId: string): Promise<RemoteInstance[]> {

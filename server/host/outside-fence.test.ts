@@ -15,6 +15,10 @@ describe("what a confined turn reaches of OpenMausBot's own routes", () => {
     expect(outsideRouteRefused("DELETE", "/api/internal/memory")).toBe(true);
   });
 
+  it("refuses the iCloud calendar, whose reads an engine may run without asking a person", () => {
+    expect(outsideRouteRefused("POST", "/api/internal/icloudcalendar/mcp")).toBe(true);
+  });
+
   it("keeps what finishes the work here, asks a person or carries the lineage", () => {
     expect(outsideRouteRefused("POST", "/api/internal/hook")).toBe(false);
     expect(outsideRouteRefused("GET", "/api/internal/tool-result")).toBe(false);

@@ -21,7 +21,7 @@ export function carriedOptOut(privacy: PrivacyConfig | undefined, env: NodeJS.Pr
   return env.OMB_USAGE_DATA_OPTED_OUT === "1" && privacy?.usageData === undefined ? { privacy: { ...privacy, usageData: false } } : null;
 }
 
-/** "Share usage data and fetch website icons": @devs feedback and some engines' own telemetry follow it. */
+/** "Share usage data": @devs feedback and some engines' own telemetry follow it. */
 export const usageDataOn = (env: NodeJS.ProcessEnv = process.env): boolean => currentPrivacy(env).usageData;
 
 /**

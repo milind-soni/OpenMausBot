@@ -1,7 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { useState, type JSX } from "react";
 import { useStoreDispatch } from "@/state/store-select";
-import { Copy, Download, Gauge, MessagesSquare, MoreHorizontal, Search, SquarePen, Timer } from "lucide-react";
+import { Copy, Download, Gauge, List, MoreHorizontal, Search, SquarePen, Timer } from "lucide-react";
 
 import { requestChatFind, useChatFindOpen } from "@/lib/chat-find";
 import { cn } from "@/lib/cn";
@@ -64,7 +64,7 @@ function useRoomMoreItems(group: Group): { items: SidebarMenuItem[]; on: boolean
     ...(threads.length < 2 ? [] : [{
       key: "threads",
       label: t("task.switch"),
-      icon: <MessagesSquare size={16} />,
+      icon: <List size={16} />,
       value: String(threads.length),
       submenu: threads.map((task) => ({
         key: `thread:${task.threadId}`,

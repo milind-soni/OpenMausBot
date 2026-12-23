@@ -118,6 +118,15 @@ describe("the pages", () => {
     }
   });
 
+  it("offers a team's member the AI page, and resolves a link to it, when an engine there takes their own sign-in", () => {
+    const member = { ...PEOPLE["a team member"], ownSignIn: true };
+    expect(ids(member)).toContain("ai");
+    expect(resolveSettingsTarget("ai", member)).toEqual({ page: "ai" });
+    expect(resolveSettingsTarget("ai", PEOPLE["a team member"])).toEqual({ page: "overview", missing: "ai" });
+    for (const page of ["desktops", "usage", "transfer", "data"] as const) expect(ids(member)).not.toContain(page);
+    expect(ids(fullContext({ client: true, ownSignIn: true }))).not.toContain("ai");
+  });
+
   it("drops the place's pages and Plan & billing for a paired client, which keeps This app", () => {
     expect(ids(fullContext({ client: true }))).toEqual(["overview", "account", "app", "general", "appearance", "privacy"]);
   });
@@ -262,6 +271,14 @@ describe("search", () => {
       expect(SETTINGS_PAGES.some((page) => page.id === entry.page), entry.id).toBe(true);
     }
   });
+});
+
+it("shows Voice in Simple and Advanced on a Mac that can hear with a local model, on this computer's own page only", () => {
+  expect(ids(fullContext({ voice: true }))).toEqual([...PLACE_PAGES, "features", "account", "plan", "app", "general", "voice", "appearance", "privacy"]);
+  expect(ids(fullContext({ voice: true, advanced: false }))).toContain("voice");
+  expect(ids(fullContext())).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, here: false }))).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, client: true }))).not.toContain("voice");
 });
 
 it("the boot-light page list names every Settings page and no other", () => {

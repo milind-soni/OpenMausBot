@@ -1,6 +1,6 @@
 // Inside the desktop app a phone's key goes to the desktop's own save (encrypted store first), never straight to the
 // harness; the standalone companion has no such save and forwards it. On the plain LAN listener a key must arrive
-// inside an encrypted session.
+// inside an encrypted session, and so must a Vault secret or password.
 import { createServer, request, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -83,8 +83,24 @@ describe("a phone's PUT /api/config", () => {
     // Past the bound the reader drops the connection, whether or not its 400 got out first.
     await put(JSON.stringify({ mistral: { key: "k".repeat(9000) } })).catch(() => {});
     expect((await put(JSON.stringify({ mistral: { key: "k2" } }), "not-paired")).status).toBe(401);
-    expect(patches).toHaveLength(1);
+    for (const key of ["hsk_fixture", ""]) {
+      const patch = { hindsight: { key } };
+      expect((await put(JSON.stringify(patch))).status).toBe(200);
+      expect(patches.at(-1)).toEqual(patch);
+    }
+    expect(patches).toHaveLength(3);
     expect(harness).toEqual([]);
+  });
+
+  it("routes settings to the authenticated harness but keeps mixed credentials on the desktop", async () => {
+    const { harness, put } = await companion(async () => ({ status: 403, body: { error: "only keys" } }));
+    const settings = [{ hindsight: { enabled: true } }, { profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }];
+    for (const patch of settings) {
+      expect((await put(JSON.stringify(patch, null, 2))).status).toBe(200);
+      expect(harness.at(-1)?.body).toBe(JSON.stringify(patch));
+    }
+    expect((await put(JSON.stringify({ profile: {}, mistral: { key: "fixture" } }))).status).toBe(403);
+    expect(harness).toHaveLength(settings.length);
   });
 
   it("passes the desktop's refusal through", async () => {
@@ -108,7 +124,10 @@ describe("a provider key on the plain LAN listener", () => {
       patches.push(patch);
       return { status: 200, body: { mistral: { configured: true } } };
     }, "lan");
-    for (const [method, path] of [["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"]]) {
+    for (const [method, path] of [["POST", "/api/github/sign-in/token"], ["POST", "/api/webhooks"],
+      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
+      ["POST", "/api/instances/openai-compat"], ["POST", "/api/instances/claude-endpoint"], ["POST", "/api/instances/codex-endpoint"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"], ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"]]) {
       const reply = await send(method, path, key);
       expect(reply.status, `${method} ${path}`).toBe(403);
       expect(JSON.stringify(reply.body)).not.toContain("k1");
@@ -140,6 +159,37 @@ describe("a provider key on the plain LAN listener", () => {
     expect(patches).toEqual([{ mistral: { key: "k1" } }]);
     expect((await sendE2E("POST", "/api/keys/test", key)).status).toBe(200);
     expect(harness).toEqual([{ method: "POST", url: "/api/keys/test", body: key }]);
+    closeE2E();
+  });
+});
+
+describe("a Vault secret or password on the plain LAN listener", () => {
+  const secret = JSON.stringify({ name: "GitHub token", value: "v1" });
+  const writes: Array<[string, string]> = [
+    ["POST", "/api/vault/secrets"],
+    ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
+    ["POST", "/api/logins"],
+    ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+  ];
+
+  it("is refused outside an encrypted session and never reaches the harness", async () => {
+    const { harness, send, closeE2E } = await companion(undefined, "lan");
+    for (const [method, path] of writes) {
+      const reply = await send(method, path, secret);
+      expect(reply.status, `${method} ${path}`).toBe(403);
+      expect(JSON.stringify(reply.body)).not.toContain("v1");
+    }
+    expect(harness).toEqual([]);
+    // Reading the list and deleting an item carry no value, so they still work on the plain listener.
+    expect((await send("GET", "/api/vault", "")).status).toBe(200);
+    expect((await send("DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0", "")).status).toBe(200);
+    closeE2E();
+  });
+
+  it("is accepted inside an encrypted session", async () => {
+    const { harness, sendE2E, closeE2E } = await companion(undefined, "lan");
+    for (const [method, path] of writes) expect((await sendE2E(method, path, secret)).status, `${method} ${path}`).toBe(200);
+    expect(harness.map((call) => `${call.method} ${call.url}`)).toEqual(writes.map(([method, path]) => `${method} ${path}`));
     closeE2E();
   });
 });

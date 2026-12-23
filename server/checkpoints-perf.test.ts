@@ -1,4 +1,4 @@
-// Real git does the work; execFile is wrapped only to record calls and inject a timeout or object counts, readdirSync only to record calls.
+// Real git does the work; execFile and spawn record calls, execFile also injects failures or counts, readdirSync records calls.
 import { createHash } from "node:crypto";
 import { execFile as realExecFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, utimesSync, writeFileSync } from "node:fs";
@@ -64,10 +64,20 @@ vi.mock("node:child_process", async (importOriginal) => {
       callback(...rest);
     });
   };
-  return { ...actual, execFile };
+  const spawn = ((...args: Parameters<typeof actual.spawn>) => {
+    if (args[0] === "git") {
+      hooks.calls.push(args[1] as string[]);
+      hooks.running += 1;
+      hooks.mostRunning = Math.max(hooks.mostRunning, hooks.running);
+    }
+    const child = actual.spawn(...args);
+    if (args[0] === "git") child.once("close", () => { hooks.running -= 1; });
+    return child;
+  }) as typeof actual.spawn;
+  return { ...actual, execFile, spawn };
 });
 
-// Checkpoints start git in a process group of their own; here every git run goes through the execFile above instead.
+// Buffered git calls go through execFile here so failures can be injected.
 vi.mock("./group-exec.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./group-exec.ts")>();
   const { execFile } = await import("node:child_process");
@@ -172,13 +182,13 @@ describe("incremental shadow index", () => {
     hooks.calls = [];
     const changed = await snapshot(bot, cwd, "changed", undefined, { pin: "dispatch-1" });
     expect(changed).toMatch(/^[0-9a-f]{40}$/);
-    // The four reads start together; the pin goes on the old HEAD beside the add, then moves with HEAD.
-    expect(subcommands()).toEqual(["ls-files", "log", "ls-files", "ls-files", "update-ref", "add", "write-tree", "commit-tree", "update-ref"]);
+    // The five reads start together; the pin goes on the old HEAD beside the add, then moves with HEAD.
+    expect(subcommands()).toEqual(["ls-files", "ls-files", "log", "ls-files", "ls-files", "update-ref", "add", "write-tree", "commit-tree", "update-ref"]);
     expect(shadowGit(bot, cwd, "rev-parse", "HEAD").trim()).toBe(changed);
     expect(shadowGit(bot, cwd, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim()).toBe(changed);
     // The loose-object count is taken behind the snapshot, not inside it.
     await drain(bot, cwd);
-    expect(subcommands().slice(9)).toEqual(["count-objects", "update-ref"]);
+    expect(subcommands().slice(10)).toEqual(["count-objects", "update-ref"]);
     await release(bot, cwd, "dispatch-1");
   });
 
@@ -192,7 +202,7 @@ describe("incremental shadow index", () => {
     await drain(bot, cwd);
     hooks.calls = [];
     expect(await snapshot(bot, cwd, "unchanged", undefined, { pin: "dispatch-2" })).toBe(first);
-    expect(subcommands()).toEqual(["ls-files", "log", "ls-files", "ls-files", "update-ref", "add"]);
+    expect(subcommands()).toEqual(["ls-files", "ls-files", "log", "ls-files", "ls-files", "update-ref", "add"]);
     expect(shadowGit(bot, cwd, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim()).toBe(first);
     await drain(bot, cwd);
     expect(subcommands()).not.toContain("count-objects");
@@ -217,7 +227,7 @@ describe("incremental shadow index", () => {
     writeFileSync(join(cwd, "a.txt"), "two");
     hooks.calls = [];
     expect(await prime(bot, cwd)).toBe(true);
-    expect(subcommands()).toEqual(["ls-files", "log", "ls-files", "ls-files", "add", "write-tree"]);
+    expect(subcommands()).toEqual(["ls-files", "ls-files", "log", "ls-files", "ls-files", "add", "write-tree"]);
     expect(shadowGit(bot, cwd, "rev-parse", "HEAD").trim()).toBe(first);
     // A failure while reading ahead turns nothing off: the turn's own snapshot still runs.
     hooks.inject = args => args[0] === "add" ? { error: new Error("Command failed: git add"), stderr: "fatal: unable to stat" } : undefined;

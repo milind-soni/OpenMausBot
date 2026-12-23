@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 
 import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
+import { readBoundedJson } from "./openai-chat-fetch.ts";
 
 export const ANTIGRAVITY_CLI_MANIFEST_BASE =
   "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
@@ -81,15 +82,12 @@ export async function latestAntigravityCliRelease(options: {
     const response = await (options.fetchImpl ?? fetch)(`${ANTIGRAVITY_CLI_MANIFEST_BASE}/${target}.json`, {
       redirect: "error", signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
     });
-    if (!response.ok || !response.body) return null;
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-      bytes += chunk.length;
-      if (bytes > MANIFEST_MAX_BYTES) return null;
-      chunks.push(Buffer.from(chunk));
+    // A manifest is a few hundred bytes: a failed answer, or one that announces more, is refused unread.
+    if (!response.ok || Number(response.headers.get("content-length")) > MANIFEST_MAX_BYTES) {
+      void response.body?.cancel().catch(() => {});
+      return null;
     }
-    return parseAntigravityCliRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), platform, arch, musl);
+    return parseAntigravityCliRelease(await readBoundedJson(response, MANIFEST_MAX_BYTES), platform, arch, musl);
   } catch {
     return null;
   }
