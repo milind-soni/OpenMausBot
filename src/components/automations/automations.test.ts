@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { saveWebhookCredential } from "@/lib/webhook-credentials";
+import { loadWebhookCredentials, saveWebhookCredential } from "@/lib/webhook-credentials";
 import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -180,12 +180,22 @@ describe("Copy address", () => {
     flushSync(() => button(container, "Copy address").click());
     await vi.waitFor(() => expect(copied.texts).toEqual([kept.url]));
     expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
-    expect(credentials.items.get("omb-webhook-credentials")).toContain(kept.url);
+    const decrypted = await loadWebhookCredentials(credentials.store);
+    expect(decrypted["hook-1"].url).toBe(kept.url);
+  });
+
+  it("does not rotate a live address after a transient lookup failure", async () => {
+    fixture.api.mockRejectedValue(Object.assign(new Error("offline"), { status: 503 }));
+    const container = panel();
+    flushSync(() => button(container, "Copy address").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("offline"));
+    expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
+    expect(copied.texts).toEqual([]);
   });
 
   it("makes a new one only for an address from before addresses were kept that nothing here holds", async () => {
     fixture.api.mockImplementation(async (path: unknown) => {
-      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404 });
+      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404, body: { kept: false } });
       return { webhook, credential: fresh };
     });
     const container = panel();
@@ -870,10 +880,10 @@ describe("bots' check-backs and waits on the calendar", () => {
 
 describe("the secret, under More", () => {
   const secret = "whsec_fixture-secret-value";
-  beforeEach(() => {
+  beforeEach(async () => {
     copied.texts = [];
     credentials.items.clear();
-    saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
+    await saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
   });
   afterEach(() => { credentials.items.clear(); });
 
@@ -881,9 +891,9 @@ describe("the secret, under More", () => {
     const [automation] = automationsFrom({ routines: [], webhooks: [webhook] as never, runs: [] });
     const props = { automation: automation!, sentence: "s", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() };
     let container = mount(createElement(AutomationPanel, props));
+    await vi.waitFor(() => expect(container.querySelector("details")!.textContent).toContain("Secret: ••••••••"));
     const more = () => container.querySelector("details")!;
     expect(more().textContent).toContain("Recent calls");
-    expect(more().textContent).toContain("Secret: ••••••••");
     expect(container.innerHTML).not.toContain(secret);
     flushSync(() => container.querySelector<HTMLButtonElement>('button[aria-label="Copy the secret"]')!.click());
     await vi.waitFor(() => expect(copied.texts).toEqual([secret]));
