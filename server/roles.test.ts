@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminActionRow } from "./admin-activity.ts";
 import { VisibleSet } from "./bot-visibility.ts";
 import { json, readBody } from "./harness/http.ts";
+import { createRbacHost } from "./host/rbac-host.ts";
 import { createVisibilityHost } from "./host/visibility-host.ts";
 import { pairingRequest } from "./pairing-request.ts";
 import { resolveRequestAuth, type RequestAuth } from "./request-auth.ts";
@@ -97,6 +98,21 @@ describe("role helper utilities", () => {
       expect(conflict.error).toContain("ops");
     }
   });
+});
+
+it("holds the outer role through a nested room retry and releases it on exit", () => {
+  const host = createRbacHost({
+    roles: new RoleStore({ file: tempFile("roles.json") }),
+    store: () => { throw new Error("unexpected store access"); },
+    routines: () => null, directRole: () => undefined, handoffRole: () => undefined, forgetHandoff: vi.fn(),
+  });
+  const initial = host.enterRoomTurnRole("thread", { sessionRole: "sales" });
+  const retry = host.enterRoomTurnRole("thread");
+  expect(retry.roomRole).toBe("sales");
+  retry.exit();
+  expect(host.activeRoleForThread("thread")).toBe("sales");
+  initial.exit();
+  expect(host.activeRoleForThread("thread")).toBeUndefined();
 });
 
 describe("RoleStore RBAC policy engine", () => {

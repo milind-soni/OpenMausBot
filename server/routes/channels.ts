@@ -33,7 +33,7 @@ import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { personOf, pressedTarget, promptWithReply, type PersonName } from "../replies.ts";
 import { clientGroupPatchViolation, fromPairedDevice, pairedDeviceGroupPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
-import { isRestrictedRole } from "../roles.ts";
+import { checkCrossRoleSteer, sessionRoleOf } from "../host/rbac-guards.ts";
 import type { RoomContextTracker } from "../room-context.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
@@ -143,8 +143,6 @@ export interface ChannelRouteDeps {
 const createGroupTaskRequestSchema = z.object({ title: z.string().optional(), activate: z.boolean().optional() });
 /** The most threads one read request may name. */
 const MAX_READ_THREADS = 500;
-
-const normRole = (role?: string): string | undefined => (isRestrictedRole(role) ? role : undefined);
 
 type StopAnswer = { status: 200 | 403 | 409; body: { ok: true } | { error: string; code?: "stop_not_yours" } };
 
@@ -698,9 +696,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         (targetThreadId === current.threadId ? current.busyBotId : undefined);
       const speaker = speakerBotId ? store.bot(speakerBotId) : undefined;
       const instance = speaker ? runningTurnInstance(speaker, targetThreadId) : undefined;
-      const callerRole = auth.kind === "session" ? auth.session.role : undefined;
-      const normCaller = normRole(callerRole);
-      const activeRoleNow = () => (deps.activeRoleForThread ? normRole(deps.activeRoleForThread(targetThreadId)) : normCaller);
+      const callerRole = sessionRoleOf(auth);
+      const activeRoleNow = () => deps.activeRoleForThread ? deps.activeRoleForThread(targetThreadId) : callerRole;
       // Hold the queue atomically: the room's settle drains it or this request steers its head, never both.
       const held = holdChannelQueue(current.id, targetThreadId, queueId);
       if (!held) {
@@ -708,20 +705,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (inFlight) {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [inFlight.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
-          const normActive = activeRoleNow();
-          if (normActive !== normCaller || normRole(inFlight.item.sessionRole) !== normActive || normRole(inFlight.item.sessionRole) !== normCaller) {
-            return json(res, 403, { error: "Cannot steer a turn running under a different role." });
-          }
+          const refusal = checkCrossRoleSteer(auth, activeRoleNow(), [inFlight.item]);
+          if (refusal) return json(res, 403, { error: refusal });
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: inFlight.head ? "pending" : "ahead" });
         }
         const waiting = channelQueueItem(current.id, queueId);
         if (waiting && waiting.threadId === targetThreadId) {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [waiting.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
-          const normActive = activeRoleNow();
-          if (normRole(waiting.item.sessionRole) !== normCaller || (speaker && (normActive !== normCaller || normRole(waiting.item.sessionRole) !== normActive))) {
-            return json(res, 403, { error: "Cannot steer a turn running under a different role." });
-          }
+          const refusal = checkCrossRoleSteer(auth, speaker ? activeRoleNow() : callerRole, [waiting.item]);
+          if (refusal) return json(res, 403, { error: refusal });
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "ahead" });
         }
         const unrecorded = unrecordedChannelSteer(current.id, targetThreadId, { queueId });
@@ -759,13 +752,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           restoreHeldChannelQueue(held);
           return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
         }
-        const normActive = activeRoleNow();
-        if (
-          normActive !== normCaller ||
-          headGroup.some((item) => normRole(item.sessionRole) !== normActive || normRole(item.sessionRole) !== normCaller)
-        ) {
+        const crossRole = checkCrossRoleSteer(auth, activeRoleNow(), headGroup);
+        if (crossRole) {
           restoreHeldChannelQueue(held);
-          return json(res, 403, { error: "Cannot steer a turn running under a different role." });
+          return json(res, 403, { error: crossRole });
         }
         const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
         const leadId = roomLeadId(current.defaultResponder);

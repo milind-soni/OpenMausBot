@@ -23,6 +23,23 @@ function fakeHost(): CoordinatorHost {
 }
 
 describe("createCoordinator", () => {
+  it("keeps roles with the persisted root and each delegated assignment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "coordinator-role-"));
+    const coordinator = createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
+    try {
+      const source = { botId: "lead", threadId: "lead-chat" };
+      coordinator.beginTurn({ id: "lead-1", sessionRole: "sales", address: source, brief: "Check", level: "ask", origin: { kind: "user", request: "Check" } });
+      const target = { botId: "helper", threadId: "help-chat" };
+      const { node } = coordinator.enqueue(source, "lead-1", undefined, target, "Check");
+      expect(node.sessionRole).toBe("sales");
+      expect(() => coordinator.enqueue(source, "lead-1", undefined, target, "Check", { sessionRole: "another" })).toThrow(/another role/);
+      expect(readHandoffs(dir).map(row => row.sessionRole)).toEqual(["sales", "sales"]);
+    } finally {
+      coordinator.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("returns the runtime coordinator, whose rows the test helper reads back", async () => {
     const dir = mkdtempSync(join(tmpdir(), "coordinator-"));
     try {

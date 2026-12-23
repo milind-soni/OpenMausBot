@@ -122,6 +122,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.cards !== undefined) node.cards = a.cards;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (a.sessionRole !== undefined) node.sessionRole = a.sessionRole;
   if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
@@ -332,7 +333,9 @@ export class RuntimeCoordinator implements Coordinator {
     const requester: Requester = { kind: "bot_turn", botId: parent.assignee.botId, threadId: parent.assignee.destination.threadId,
       chief: this.host.chiefOf(address(parent)), ...(parent.id === root.id && root.requester.runId !== undefined ? { runId: root.requester.runId } : {}) };
     const level = this.host.levelOf(target, this.project(parent));
+    if (parent.sessionRole && options.sessionRole && parent.sessionRole !== options.sessionRole) throw new Error("The assignment belongs to another role.");
     const result = this.runtime.enqueue({
+      ...(options.sessionRole ? { sessionRole: options.sessionRole } : {}),
       parentId: parent.id,
       origin: parent.origin,
       requester,
@@ -413,6 +416,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (existing) return this.project(existing);
     const { address, opener } = req;
     const row = this.runtime.begin({
+      ...(req.sessionRole ? { sessionRole: req.sessionRole } : {}),
       id: req.id,
       origin: opener?.origin ?? runtimeOrigin(req.origin, address),
       requester: opener
