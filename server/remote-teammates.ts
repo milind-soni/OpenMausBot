@@ -211,28 +211,37 @@ export type RemoteProblem =
   | "unreachable" | "bad_answer" | "bad_request" | "wrong_key" | "refused" | "no_thread" | "busy" | "rate_limited" | "failed";
 
 export type RemoteResult =
-  | { ok: true; answer: BotApiReply }
-  | { ok: false; problem: RemoteProblem; status?: number; detail?: string; retryAfterSeconds?: number };
+  | { ok: true; requestId?: string; answer: BotApiReply }
+  | { ok: false; problem: RemoteProblem; terminal?: true; requestId?: string; recoveryThread?: string; status?: number; detail?: string; retryAfterSeconds?: number };
 
 export interface RemoteCallOptions {
+  requireRequestId?: boolean;
+  requestId?: string;
   fetch?: typeof fetch;
   signal?: AbortSignal;
 }
 
 /** Sends the other bot a message, as any Bot API caller would; `thread` goes on in a thread an earlier answer gave. */
-export function sendToRemote(teammate: RemoteTeammate, call: { message: string; thread?: string; wait?: number }, options: RemoteCallOptions = {}): Promise<RemoteResult> {
+export async function sendToRemote(teammate: RemoteTeammate, call: { message: string; thread?: string; wait?: number }, options: RemoteCallOptions = {}): Promise<RemoteResult> {
   const wait = Number.isFinite(call.wait) ? Math.min(MAX_WAIT_S, Math.max(0, call.wait!)) : 50;
-  return callRemote(teammate, "", {
+  if (options.requireRequestId) {
+    const check = await checkRemote(teammate, options);
+    if (!check.ok) return check;
+  }
+  const message = { message: call.message, ...(call.thread !== undefined ? { thread: call.thread } : {}), wait };
+  return callRemote(teammate, options.requireRequestId ? "?handoff=request-v1" : "", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message: call.message, ...(call.thread !== undefined ? { thread: call.thread } : {}), wait }),
+    body: JSON.stringify(options.requireRequestId ? { handoff: message } : message),
   }, Math.ceil(wait * 1000) + CALL_MARGIN_MS, options, call.thread);
 }
 
 /** Reads a thread an earlier answer gave: its reply once the other bot is done, or what it is doing now. */
 export function readRemote(teammate: RemoteTeammate, thread: string, options: RemoteCallOptions = {}): Promise<RemoteResult> {
   if (!THREAD_ID.test(thread)) return Promise.resolve({ ok: false, problem: "no_thread" });
-  return callRemote(teammate, `?thread=${encodeURIComponent(thread)}`, { method: "GET" }, CHECK_TIMEOUT_MS, options, thread);
+  if (options.requestId !== undefined && !THREAD_ID.test(options.requestId)) return Promise.resolve({ ok: false, problem: "bad_answer" });
+  const scope = options.requestId ? `&request_id=${encodeURIComponent(options.requestId)}` : "";
+  return callRemote(teammate, `?thread=${encodeURIComponent(thread)}${scope}`, { method: "GET" }, CHECK_TIMEOUT_MS, options, thread);
 }
 
 /** Whether the other server takes this key, without starting anything there: a read of a thread that can't exist is
@@ -276,16 +285,28 @@ async function callRemote(teammate: RemoteTeammate, query: string, init: Request
     if (response.status !== 409 && response.status !== 429 && response.status < 500) return { ok: false, problem: "bad_answer", status: response.status };
     body = undefined;
   }
+  if (options.requireRequestId && init.method === "GET" && response.status === 404 && response.headers.get("x-bot-api-handoff") !== "request-v1") {
+    return { ok: false, problem: "bad_answer", status: 404, detail: "Work was not sent. Update the other server to support request IDs." };
+  }
+  const requestId = response.headers.get("x-bot-api-request");
+  const scope = requestId && THREAD_ID.test(requestId) && !requestId.includes(teammate.key) ? { requestId } : {};
   if (response.status === 200 || response.status === 202) {
+    if (options.requireRequestId && !scope.requestId) return { ok: false, problem: "bad_answer", status: response.status };
+    if (options.requestId && scope.requestId !== options.requestId) return { ok: false, problem: "bad_answer", status: response.status };
     const answer = parseAnswer(body, response.status, thread);
-    return answer ? { ok: true, answer } : { ok: false, problem: "bad_answer", status: response.status };
+    return answer ? { ok: true, answer, ...scope } : { ok: false, problem: "bad_answer", status: response.status };
   }
   // A server that echoes the key back must not hand it to whoever reads the result; it goes before the clip, so no part is left.
+  const handle = (body as { thread?: unknown } | undefined)?.thread;
   const said = (body as { error?: unknown } | undefined)?.error;
   const detail = typeof said === "string" ? clip(said.split(teammate.key).join("[key]"), DETAIL_CHARS) : undefined;
   const retryAfter = Number(response.headers.get("retry-after"));
   return {
     ok: false, problem: PROBLEM_BY_STATUS[response.status] ?? (response.status >= 500 ? "failed" : "bad_answer"), status: response.status,
+    ...(response.status === 502 && init.method === "GET" && options.requestId && scope.requestId === options.requestId ? { terminal: true as const } : {}),
+    ...(response.status === 502 && init.method === "POST" && typeof said === "string" &&
+      typeof handle === "string" && THREAD_ID.test(handle) && !handle.includes(teammate.key) &&
+      (thread === undefined || thread === handle) ? { recoveryThread: handle, ...scope } : {}),
     ...(detail ? { detail } : {}),
     ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterSeconds: Math.ceil(retryAfter) } : {}),
   };

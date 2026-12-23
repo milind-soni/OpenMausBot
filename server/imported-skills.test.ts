@@ -142,6 +142,17 @@ describe("skills brought in from this computer", () => {
     expect(claude(true)).toEqual(["pdf", "review"]);
   });
 
+  it("stays out of an Antigravity turn the engine loads from the person's ~/.agents/skills itself", () => {
+    store([input("agents", { source: "codex", root: join(HOME, ".agents", "skills") }), input("pdf")]);
+    mkdirSync(join(HOME, ".agents", "skills", "agents"), { recursive: true });
+    const bot = newBot();
+    const folders = (driverKind: string) => nativeSkillFolders({ driverKind }, { claudeUserSkills: true, home: HOME, env: {} });
+    // An Antigravity child loads ~/.agents/skills by itself, so "agents" needs no copy; "pdf" comes from
+    // ~/.claude/skills, which it does not read.
+    expect(names(importedSkillsFor(bot, new Set(), folders("antigravityAgent")))).toEqual(["pdf"]);
+    expect(names(importedSkillsFor(bot, new Set(), folders("geminiAgent")))).toEqual(["agents", "pdf"]);
+  });
+
   it("keeps the links of a task folder to what the turn uses, and never touches a bot's own link or folder", () => {
     store([input("pdf"), input("review")]);
     const bot = newBot();
