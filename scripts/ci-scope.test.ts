@@ -905,7 +905,7 @@ describe("CI scope CLI", () => {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
     // A server change that cannot break Windows first: its Windows jobs wait for main.
-    expect(output).toEqual({ jobs: SERVER_JOBS, vitest_os: LINUX, packaged_server_os: LINUX, vitest_matrix: vitestMatrix(LINUX) });
+    expect(output).toEqual({ jobs: SERVER_JOBS, vitest_os: LINUX, packaged_server_os: LINUX, vitest_matrix: vitestMatrix(LINUX), skip_pointer_helper: true });
     expect(stderr).toBe("");
   });
 
@@ -1184,7 +1184,14 @@ describe("CI scope CLI on a pull request's Windows jobs", () => {
     return { output: outputs(readFileSync(outputPath, "utf8")), stdout, stderr };
   }
 
-  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses, { lane: "pr" }) });
+  const serverJobs = (oses: string[]) => ({ jobs: SERVER_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses, { lane: "pr" }), skip_pointer_helper: true });
+
+  it.each(["native/pointer/Sources/PointerCore/Wire.swift", "electron/build-pointer-helper.mjs"])("runs the Pointer helper's Swift tests and build for a change to %s", async (file) => {
+    const { directory, payload } = serverChange("changed\n", file);
+    const { output } = await runPullRequest(directory, payload);
+    expect(output.jobs).toContain("electron-smokes");
+    expect(output).not.toHaveProperty("skip_pointer_helper");
+  });
 
   it("runs the Windows jobs for a changed line that names Windows, and says why", async () => {
     const { directory, payload } = serverChange('if (process.platform === "win32") quote();\n');
