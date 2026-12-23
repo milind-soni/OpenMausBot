@@ -5,9 +5,11 @@ import { Brain, Check, Loader2, Pencil, Pin, Plus, Trash2, X } from "lucide-reac
 
 import { api } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
+import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { imeComposing } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
 import { cn } from "@/lib/cn";
+import { KeyHint } from "./ShortcutHint";
 import { Select } from "./Select";
 
 type Kind = "person" | "place" | "decision" | "term";
@@ -94,11 +96,11 @@ function NoteForm({ value, onChange, onSubmit, onCancel, submitLabel, disabled, 
         ref={textRef}
         value={value.detail}
         readOnly={saving}
-        rows={3}
+        rows={6}
         maxLength={600}
         onChange={(event) => onChange({ ...value, detail: event.target.value })}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || imeComposing(event.nativeEvent)) return;
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || imeComposing(event.nativeEvent)) return;
           event.preventDefault();
           onSubmit();
         }}
@@ -115,6 +117,7 @@ function NoteForm({ value, onChange, onSubmit, onCancel, submitLabel, disabled, 
         >
           {submitLabel}
         </button>
+        <KeyHint keys={isMacPlatform() ? "⌘↵" : "Ctrl+↵"} />
         <button onClick={onCancel} className="text-[13px] text-ink-secondary hover:text-ink">
           {t("common.cancel")}
         </button>
@@ -321,7 +324,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                       <span className="text-ink-secondary">{t(`teamMemory.kind.${entry.kind}`)}: </span>
                       <span className="font-medium text-ink">{entry.name}</span>
                       {entry.aliases.length > 0 && <span className="text-ink-secondary"> ({t("teamMemory.also")} {entry.aliases.join(", ")})</span>}
-                      <span className="text-ink"> — {entry.detail}</span>
+                      <span className="whitespace-pre-wrap break-words text-ink"> — {entry.detail}</span>
                       <span className="block text-[11px] text-ink-secondary">{t("teamMemory.source", { name: entry.source.botName })}{entry.source.quote && ` · ${t("teamMemory.sourceQuote", { quote: entry.source.quote })}`}</span>
                     </span>
                     <button
@@ -370,7 +373,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                         <span className="block px-1 text-[11px] text-ink-secondary">
                           {entry.source.botName || t("teamMemory.you")} · {new Date(entry.updatedAt).toLocaleDateString(intlLocale())} · {loadedIds.includes(entry.id) ? t("teamMemory.loaded") : t("teamMemory.searchable")}
                         </span>
-                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => restore(entry, version)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
+                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1 whitespace-pre-wrap break-words">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => restore(entry, version)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
                       </span>
                       <button aria-label={t("teamMemory.edit", { name: entry.name })} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => startEdit(entry)}><Pencil size={13} /></button>
                       <button aria-label={t(entry.pinned ? "teamMemory.unpin" : "teamMemory.pin", { name: entry.name })} aria-pressed={entry.pinned ?? false} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => void run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ pinned: !entry.pinned, expectedRevision: entry.revision }) }))}><Pin size={13} /></button>
