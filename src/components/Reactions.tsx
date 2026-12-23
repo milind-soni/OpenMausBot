@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SmilePlus } from "lucide-react";
 import { REACTIONS, type Reaction } from "../../shared/reactions";
-import { ACTION_ICON, messageActionClass } from "@/components/MessageActions";
+import { ACTION_ICON, menuRoom, messageActionClass } from "@/components/MessageActions";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { useCanWriteIn, useReactor } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
@@ -81,7 +81,17 @@ export function ReactAction({ threadId, message }: { threadId: string; message: 
     if (!open) return;
     const box = rowRef.current?.getBoundingClientRect();
     const button = buttonRef.current?.getBoundingClientRect();
-    if (box && button) setEnd(button.left + box.width > window.innerWidth - 8 && button.right - box.width >= 8);
+    if (box && button) {
+      const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
+      const room = menuRoom(rootRef.current);
+      const fitsRight = button.left + box.width <= room.right - 8;
+      const fitsLeft = button.right - box.width >= room.left + 8;
+      const fitsStart = rtl ? fitsLeft : fitsRight;
+      const fitsEnd = rtl ? fitsRight : fitsLeft;
+      const startRoom = rtl ? button.right - room.left : room.right - button.left;
+      const endRoom = rtl ? room.right - button.left : button.right - room.left;
+      setEnd(!fitsStart && (fitsEnd || (startRoom < box.width && endRoom > startRoom)));
+    }
     const choices = [...(rowRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     (choices.find((choice) => choice.getAttribute("aria-pressed") === "true") ?? choices[0])?.focus();
   }, [open]);

@@ -3931,6 +3931,13 @@
   "settings.section.people": "लोग",
   "settings.section.skills": "स्किल्स",
   "settings.section.vault": "वॉल्ट",
+  "settings.vault.masked.title": "मास्क किए गए शब्द",
+  "settings.vault.masked.name.customWord": "कस्टम शब्द",
+  "settings.vault.masked.name.githubToken": "GitHub साइन-इन टोकन",
+  "settings.vault.masked.name.onepasswordToken": "1Password सर्विस अकाउंट टोकन",
+  "settings.vault.masked.name.bitwardenClientSecret": "Bitwarden API क्लाइंट सीक्रेट",
+  "settings.vault.masked.name.bitwardenPassword": "Bitwarden मास्टर पासवर्ड",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Bitwarden Secrets Manager एक्सेस टोकन",
   "settings.section.workspaces": "इंस्टॉलेशन",
   "settings.simple.advanced": "एडवांस्ड",
   "settings.simple.billing.plan": "प्लान",
@@ -4240,6 +4247,11 @@
   "settings.externalMemory.hindsight.needsKey": "इसे चालू करने के लिए नीचे अपनी Hindsight key जोड़ें।",
   "settings.externalMemory.hindsight.on": "हर बॉट के लिए चालू।",
   "settings.externalMemory.hindsight.rejected": "Hindsight ने यह key स्वीकार नहीं की। नीचे नई key जोड़ें।",
+  "settings.externalMemory.hindsight.replace": "हर बॉट की अपनी मेमोरी की जगह इस्तेमाल करें",
+  "settings.externalMemory.hindsight.replaceHint": "बंद: Hindsight उस मेमोरी में जुड़ता है जो हर बॉट MausBot में रखता है। चालू: बॉट अपने मेमोरी नोट्स का उपयोग और उन्हें लिखना बंद कर देते हैं, और Hindsight ही उनकी एकमात्र मेमोरी होती है। पहले से सहेजे गए नोट्स इसी कंप्यूटर पर रहते हैं।",
+  "settings.externalMemory.hindsight.shared": "सभी बॉट के लिए एक साझा बैंक",
+  "settings.externalMemory.hindsight.sharedHint": "बंद: हर बॉट का अपना Hindsight बैंक होता है।",
+  "settings.externalMemory.hindsight.sharedOn": "चालू: सभी बॉट एक ही बैंक से पढ़ते और उसी में लिखते हैं। हर बॉट के अपने बैंक में सहेजी गई यादें आपके Hindsight खाते में रहती हैं, लेकिन इसे बंद करने तक उपयोग नहीं होतीं।",
   "chat.botExchange.open": "{asker} और {helper} की बातचीत खोलें",
   "chat.botExchange.teammate": "एक साथी",
   "chat.botExchange.asking": "पूछ रहा है…",
@@ -4967,5 +4979,6 @@
   "hindsightOffer.setUp": "सेट अप करें",
   "hostedMcp.partner": "पार्टनर",
   "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
-  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा"
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा",
+  "routines.event.botsOwnRuns": "इन {count} बॉट में से हर एक इसे अलग से चलाता है।"
 }

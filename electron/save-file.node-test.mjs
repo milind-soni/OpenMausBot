@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { collisionFreeDownloadPath, defaultSaveName, DOWNLOAD_RESUME_TRIES, htmlCopyName, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
+import { collisionFreeDownloadPath, defaultSaveName, DOWNLOAD_RESUME_TRIES, htmlCopyName, openFileInApp, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
 
 // Creating a symlink on Windows needs elevation or developer mode.
 const canSymlink = (() => {
@@ -371,6 +371,66 @@ describe("Show in folder for a file outside the workspace", () => {
     const rawPath = "C:\\Users\\Maus\\_draft\\..\\_draft\\ollama-gen.js";
     assert.equal(await revealInFolder(rawPath, { reveal, fsp, pathApi: path.win32 }), "shown");
     assert.deepEqual(shown, ["C:\\Users\\Maus\\_draft\\ollama-gen.js"]);
+  });
+});
+
+describe("openFileInApp for a file a chat links to", () => {
+  const opener = () => {
+    const opened = [];
+    return { opened, open: (target) => { opened.push(target); return ""; } };
+  };
+
+  it("opens a local document, picture or media file in its default app", async () => {
+    const { opened, open } = opener();
+    for (const name of ["report.pdf", "notes.TXT", "sheet.xlsx", "photo.jpeg", "clip.mp4"]) {
+      const file = path.join(home, name);
+      fs.writeFileSync(file, "x");
+      assert.equal(await openFileInApp(file, { open }), "opened", name);
+    }
+    assert.equal(opened.length, 5);
+  });
+
+  it("never hands a program, script, shortcut, web page or macro file to the system", async () => {
+    const { opened, open } = opener();
+    for (const name of ["setup.exe", "run.bat", "run.cmd", "go.ps1", "a.vbs", "app.lnk", "site.url", "page.html", "art.svg", "book.xlsm", "old.doc", "old.xls", "old.ppt", "tool.msi", "x.sh", "Tool.app", "noext"]) {
+      const file = path.join(home, name);
+      fs.writeFileSync(file, "x");
+      assert.equal(await openFileInApp(file, { open }), "blocked", name);
+    }
+    assert.equal(await openFileInApp("C:\\Docs\\tool.exe:notes.pdf", { open, pathApi: path.win32 }), "blocked", "a Windows file stream");
+    assert.deepEqual(opened, []);
+  });
+
+  it("judges the real file, not the name a link gives it", { skip: !canSymlink }, async () => {
+    const { opened, open } = opener();
+    const program = path.join(home, "payload.exe");
+    fs.writeFileSync(program, "x");
+    const disguised = path.join(home, "disguised.pdf");
+    fs.symlinkSync(program, disguised);
+    assert.equal(await openFileInApp(disguised, { open }), "blocked");
+    const folder = path.join(home, "folder.pdf");
+    fs.mkdirSync(folder);
+    assert.equal(await openFileInApp(folder, { open }), "invalid");
+    assert.deepEqual(opened, []);
+  });
+
+  it("refuses relative, remote and network paths and says when the file is gone", async () => {
+    const { opened, open } = opener();
+    for (const rawPath of ["report.pdf", "https://example.com/report.pdf", "file:///tmp/report.pdf", "//server/share/report.pdf", "a\0.pdf", 7, undefined]) {
+      assert.equal(await openFileInApp(rawPath, { open }), "invalid", String(rawPath));
+    }
+    for (const rawPath of ["\\\\server\\share\\report.pdf", "\\\\?\\C:\\report.pdf"]) {
+      assert.equal(await openFileInApp(rawPath, { open, pathApi: path.win32 }), "invalid", rawPath);
+    }
+    assert.equal(await openFileInApp(path.join(home, "gone.pdf"), { open }), "missing");
+    assert.deepEqual(opened, []);
+  });
+
+  it("reports a failed open", async () => {
+    const file = path.join(home, "broken.pdf");
+    fs.writeFileSync(file, "x");
+    assert.equal(await openFileInApp(file, { open: () => "No application" }), "failed");
+    assert.equal(await openFileInApp(file, { open: () => { throw new Error("boom"); } }), "failed");
   });
 });
 
