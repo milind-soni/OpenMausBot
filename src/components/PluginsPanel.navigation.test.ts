@@ -681,20 +681,17 @@ describe("Apps pop-up", () => {
     const suggested = (html: string) => html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
     let { html } = render();
     expect(suggested(html).match(/data-app-tile="[^"]*"|data-suggested-partner="[^"]*"/g)).toEqual([
-      'data-suggested-partner="adplug"', 'data-suggested-partner="poppy"', 'data-suggested-partner="hindsight"',
-      'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"',
+      'data-suggested-partner="adplug"', 'data-suggested-partner="poppy"',
+      'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"', 'data-app-tile="jira"',
     ]);
     fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true });
     ({ html } = render());
-    expect(suggested(html).match(/data-suggested-partner="[^"]*"/g)).toEqual(['data-suggested-partner="poppy"', 'data-suggested-partner="hindsight"']);
+    expect(suggested(html).match(/data-suggested-partner="[^"]*"/g)).toEqual(['data-suggested-partner="poppy"']);
     expect(suggested(html)).toContain('data-app-tile="jira"');
     fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true, poppy: true });
     ({ html } = render());
-    expect(suggested(html).match(/data-suggested-partner="[^"]*"/g)).toEqual(['data-suggested-partner="hindsight"']);
-    expect(suggested(html)).toContain('data-app-tile="asana"');
-    fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true, poppy: true, hindsight: true });
-    ({ html } = render());
     expect(html).not.toContain("data-suggested-partner");
+    expect(suggested(html)).toContain('data-app-tile="asana"');
     expect(suggested(html)).toContain('data-app-tile="trello"');
   });
 
