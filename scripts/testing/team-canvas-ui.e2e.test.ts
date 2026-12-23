@@ -366,6 +366,11 @@ type BotRecord = {
     await expect.poll(async () => (await teamPosition("Delivery")).y > (await teamPosition("Engineering")).y).toBe(true);
     await click("Take Ada off Delivery");
     await expect.poll(adaLeads).toEqual([]);
+    await drag(`[data-lead-handle=${JSON.stringify(fixture.botId)}]`, { x: 0, y: 0 }, teamSelector(""));
+    await expect.poll(adaLeads).toEqual([""]);
+    await expect.poll(adaLines).toEqual([`${fixture.botId}:`]);
+    await click("Take Ada off General");
+    await expect.poll(adaLeads).toEqual([]);
     await expect.poll(adaLines).toEqual([]);
     const screenshots: string[] = [];
     for (const skin of ["midnight", "daylight"]) {
