@@ -10,7 +10,7 @@ import type { InstanceConfigMap } from "../contracts.ts";
 import { LimitFailovers } from "../limit-failover.ts";
 import { LimitResetClock, UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { parseCodexUsage, parseOpenCodeUsage } from "../plan-usage.ts";
-import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
+import { MODEL_HOLD_MS, SIGNED_OUT_RECHECK_MS, SIGNED_OUT_REPEAT_MS, createLimitTakeover, quotaBot, signedOutStop, type LimitTakeoverDeps, type TakeoverEngine } from "./limit-takeover.ts";
 
 const NOW = Date.parse("2026-10-27T10:00:00Z");
 const HOUR = 3_600_000;
@@ -267,6 +267,32 @@ describe("a model's own limit", () => {
     eventId: "e", provider: "claudeAgent", createdAt: new Date(NOW).toISOString(), threadId: "t1",
     type: "runtime.error", message: "limit", limit, ...(limitResetsAt ? { limitResetsAt } : {}),
   }) as RuntimeEvent;
+
+  it("checks a routed image model's hold without changing the thread's primary model", () => {
+    const image = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection: on("codex", "gpt-6"), approvalMode: "ask" as const };
+    const { instance } = takeover({ chosen: () => [bot.modelSelection] });
+    const options = { ownSubscription: false, startupRecovery: false };
+    instance.noteRuntimeEvent(bot.id, image, error("model", NOW + HOUR));
+    const routed = quotaBot(bot, image);
+    expect(instance.routineBackup(routed, "model", options)).toBe(true);
+    expect(instance.routineBackup(routed, "model", { ...options, ownSubscription: true })).toBe(false);
+    expect(routed.approvalMode).toBe(bot.approvalMode);
+    expect(bot.modelSelection.instanceId).toBe("codex");
+    expect(instance.routineBackup(quotaBot(bot, undefined), "model", options)).toBe(false);
+  });
+
+  it("offers a routine quota retry only when its thread can start on a backup", () => {
+    const modelSelection = on("claude", "claude-sonnet-5");
+    const bot = { ...KAI, modelSelection };
+    const { instance } = takeover({ chosen: () => [on("codex", "gpt-6")] });
+    expect(instance.routineBackup(bot, "signed-out", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+    instance.noteRuntimeEvent(bot.id, modelSelection, error("model", NOW + HOUR));
+    expect(instance.routineBackup(bot, "model", { ownSubscription: false, startupRecovery: false })).toBe(true);
+    expect(instance.routineBackup(bot, "model", { ownSubscription: true, startupRecovery: true })).toBe(false);
+    expect(instance.routineBackup({ ...bot, modelSelection: on("codex", "gpt-6") }, "model", { ownSubscription: false, startupRecovery: false })).toBe(false);
+  });
 
   it("starts a no-backup bot's turn on its own model while that model is held, and a bot with a backup on the same AI's default", () => {
     const opus = on("claude", "claude-sonnet-5");
@@ -834,5 +860,57 @@ describe("a conversation moved off Codex while its window was full", () => {
     const { clock, failovers } = moved(true);
     clock.noteUsage(rolling({ hasCredits: true, unlimited: false, balance: "12.50" }));
     expect(failovers.restore("kai", "t1")).toBe(false);
+  });
+});
+
+describe("a thread whose image turn uses another model", () => {
+  function imageTurn() {
+    const dir = freshDir();
+    const original = on("claude", "claude-sonnet-5");
+    const image = on("codex", "gpt-6");
+    const backup = on("opencode", "go-default");
+    const state = { current: backup, held: true, notes: [] as string[] };
+    const restart = () => new LimitFailovers({
+      file: join(dir, "limit-failovers.json"), now: () => NOW,
+      blockedUntil: (id, model) => state.held && id === image.instanceId && model === image.model ? NOW + HOUR : null,
+      threadModel: () => state.current,
+      switchBack: ({ from }) => { state.current = from; return true; },
+      note: (_, line) => state.notes.push(line), engineName: id => id,
+    });
+    const moves = restart();
+    const { instance, told } = takeover({ record: row => moves.record(row), meterOnly: id => id === image.instanceId }, dir);
+    instance.carriedOn(KAI, "image", image, backup, { scope: "engine", restoreTo: original });
+    return { state, original, backup, restart, told, instance };
+  }
+
+  it("checks the image quota but restores the thread selection after restart", () => {
+    const { state, original, restart, told } = imageTurn();
+    expect(told[0]?.text).toContain("Codex");
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+    expect(state.notes[0]).toBe("codex's limit has reset, so this conversation is back on claude.");
+  });
+
+  it("keeps the first hold and restore target across another fallback", () => {
+    const { state, original, backup, restart, instance } = imageTurn();
+    state.current = on("other", "other-model");
+    instance.carriedOn(KAI, "image", backup, state.current, { scope: "signed-out" });
+    const moves = restart();
+    expect(moves.restore("kai", "image")).toBe(false);
+    state.held = false;
+    expect(moves.restore("kai", "image")).toBe(true);
+    expect(state.current).toEqual(original);
+  });
+
+  it("leaves a manual switch alone", () => {
+    const { state, restart } = imageTurn();
+    state.current = on("manual", "picked");
+    state.held = false;
+    expect(restart().restore("kai", "image")).toBe(false);
+    expect(state.current).toEqual(on("manual", "picked"));
+    expect(restart().list()).toEqual([]);
   });
 });
