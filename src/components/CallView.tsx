@@ -33,6 +33,7 @@ import { onCallStartRequest } from "@/lib/call-start-request";
 import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
 import { callPauseMs } from "../../shared/live-call";
 import { openKeySettings } from "./keys/key-focus";
+import { MeetingVoices } from "./MeetingVoices";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { MENU_SHEET } from "./menu-recipe";
@@ -90,10 +91,12 @@ export function CallTargetButton({
   liveOverride,
   voices,
   setupBotId,
+  meetingMembers,
   requireExplicitVoices,
   nativeRoom = false,
   liveCapable = false,
   onStart,
+  startTurns,
   placement = "header",
   fill,
   ink = "#ffffff",
@@ -111,10 +114,14 @@ export function CallTargetButton({
   liveOverride?: NonNullable<Bot["liveOverride"]>["provider"];
   voices: Array<string | undefined>;
   setupBotId?: string;
+  meetingMembers?: Bot[];
   requireExplicitVoices: boolean;
   nativeRoom?: boolean;
   liveCapable?: boolean;
   onStart: (mode: CallMode) => void;
+  /** Starts the Take turns call in place of this button, once voice and dictation are ready: a room meeting makes its
+   * thread first. */
+  startTurns?: () => void;
 }) {
   const { config, liveCall } = useStoreSelector((state) => ({ config: state.config, liveCall: state.liveCall }), sameFields);
   const { dispatch, flushBotPatches } = useStoreActions();
@@ -150,6 +157,8 @@ export function CallTargetButton({
   const voiceSetupRequired = capabilitiesReady && supported && !voiceReady;
   const cloudHome = config?.cloudHome === true;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [roomSetup, setRoomSetup] = useState(false);
+  const canSetRoom = voiceSetupRequired && meetingMembers?.length && !remoteClient && !cloudHome && capabilities.host.platform === "darwin" && (!configured || config?.tts?.provider === "system");
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [voiceSetupBotId, setVoiceSetupBotId] = useState(setupBotId);
   if (voiceSetupRequired && setupBotId !== voiceSetupBotId) setVoiceSetupBotId(setupBotId);
@@ -238,12 +247,14 @@ export function CallTargetButton({
       } else void live(liveThreadId);
       return;
     }
+    if (canSetRoom) { setRoomSetup(true); return; }
     if (!turnsReady) {
       setHelpOpen(true);
       return;
     }
     onStart("turns");
-    startCall(targetId);
+    if (startTurns) startTurns();
+    else startCall(targetId);
   };
 
   // The Simple composer's + menu: the same choice as this button's own call-mode menu, which it replaces there.
@@ -300,6 +311,7 @@ export function CallTargetButton({
             closePopovers();
             return;
           }
+          if (canSetRoom) { start("turns"); return; }
           if (unavailable) {
             setMenuOpen(false);
             setHelpOpen((open) => !open);
@@ -448,6 +460,12 @@ export function CallTargetButton({
         </div>
       )}
 
+      {roomSetup && meetingMembers && (
+        <MeetingVoices members={meetingMembers} enabled={config?.tts?.provider === "system"}
+          onClose={() => setRoomSetup(false)}
+          onOther={() => { setRoomSetup(false); setVoiceSetupOpen(true); }}
+          onStart={() => { setRoomSetup(false); onStart("turns"); startTurns?.(); }} />
+      )}
       {voiceSetupOpen && setupBot && (
         <VoiceSetupDialog
           bot={setupBot}

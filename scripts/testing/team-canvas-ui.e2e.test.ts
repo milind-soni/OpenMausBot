@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
+import { NOTICES } from "../../src/lib/notices.ts";
 import { runControlOmb } from "../control-omb.ts";
 import { ENABLE_ADVANCED_UI, OPEN_SIDEBAR_TOOLS, UI_TOOLS_DIR } from "./control-omb-ui.ts";
 import { fixtureApi } from "./preview-fixture.ts";
@@ -15,7 +16,7 @@ const enabled = process.env.OMB_UI_E2E === "1" || Boolean(binary);
 if (!enabled) console.info("skipping team canvas UI e2e: set OMB_UI_E2E=1 to install the pinned browser");
 
 type BotRecord = {
-  id: string; name: string; title?: string; section?: string; threadId: string;
+  id: string; name: string; title?: string; section?: string; managedSections?: string[]; threadId: string;
   modelSelection: { instanceId: string; model: string; effort?: string };
   tasks: Array<{ threadId: string; title: string; modelSelection?: unknown }>;
 };
@@ -40,6 +41,8 @@ type BotRecord = {
     const api = fixtureApi(fixture.url);
     const ui = (verb: string, ...args: string[]) => runControlOmb(["ui", verb, "--ui", fixture.ui, ...args]) as Promise<Record<string, any>>;
     await ui("eval", "--js", ENABLE_ADVANCED_UI);
+    await ui("eval", "--js", `for (const notice of ${JSON.stringify(NOTICES)}) localStorage.setItem(notice, "1"); location.reload(); true`);
+    await expect.poll(async () => (await ui("snapshot")).snapshot, { timeout: 15_000 }).toContain("Conversation with");
     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
     const snapshot = async () => (await ui("snapshot")).snapshot as string;
     const focused = () => evaluate("document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent?.trim()");
@@ -233,7 +236,7 @@ type BotRecord = {
     await ui("press", "--keys", "Enter");
     await tabTo("Move bots to General");
     await ui("press", "--keys", "Enter");
-    await expect.poll(snapshot).toContain('dialog "Move bots to General"');
+    await expect.poll(snapshot).toContain('dialog "Move bots to No department"');
     await tabTo("Dana");
     await ui("press", "--keys", "Space");
     await tabTo("Move 1 bot");
@@ -349,6 +352,26 @@ type BotRecord = {
       expect((await api("GET", `/api/section-context?section=${section}`)).text).toBe(text);
     }
     await click("Fit departments to view");
+    const adaLines = async () => (await evaluate("[...document.querySelectorAll('[data-chief-line]')].map(line => line.dataset.chiefLine)") as string[])
+      .filter(line => line.startsWith(fixture.botId));
+    const adaLeads = async () => (await savedBot(fixture.botId)).managedSections ?? [];
+    expect(await adaLines()).toEqual([]);
+    receipts.lead = await drag(`[data-lead-handle=${JSON.stringify(fixture.botId)}]`, { x: 0, y: 0 }, teamSelector("Delivery"));
+    await expect.poll(adaLeads).toEqual(["Delivery"]);
+    await expect.poll(adaLines).toEqual([`${fixture.botId}:Delivery`]);
+    await click("Undo");
+    await expect.poll(adaLeads).toEqual([]);
+    await drag(`[data-lead-handle=${JSON.stringify(fixture.botId)}]`, { x: 0, y: 0 }, teamSelector("Delivery"));
+    await click("Arrange by who is in charge");
+    await expect.poll(async () => (await teamPosition("Delivery")).y > (await teamPosition("Engineering")).y).toBe(true);
+    await click("Take Ada off Delivery");
+    await expect.poll(adaLeads).toEqual([]);
+    await drag(`[data-lead-handle=${JSON.stringify(fixture.botId)}]`, { x: 0, y: 0 }, teamSelector(""));
+    await expect.poll(adaLeads).toEqual([""]);
+    await expect.poll(adaLines).toEqual([`${fixture.botId}:`]);
+    await click("Take Ada off General");
+    await expect.poll(adaLeads).toEqual([]);
+    await expect.poll(adaLines).toEqual([]);
     const screenshots: string[] = [];
     for (const skin of ["midnight", "daylight"]) {
       await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return document.documentElement.dataset.skin; })`);

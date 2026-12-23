@@ -13,12 +13,27 @@ import type { Routine, RoutineRequestReceipt, RoutineRun } from "./routines.ts";
 
 /** While routines.json cannot be read, the read is tried again this often. */
 export const UNREADABLE_RETRY_MS = 60_000;
+export interface RoutineFile {
+  version: 1;
+  frozenResultsCleared?: true;
+  routines: Routine[];
+  runs: RoutineRun[];
+  routineRequestReceipts?: RoutineRequestReceipt[];
+  webhookRunReceipts?: EventRunReceipt[];
+  startupLaunchId?: string;
+  noStartOffsChecked?: true; oneConversationDefaulted?: true;
+  ownerNotices?: RoutineOwnerNotice[];
+  holds?: RoutineHoldCause[];
+}
+
 export interface RoutineFileContents {
   text: string;
   routines: Routine[];
   /** Rows whose schedule could not load: written back unchanged. */
   unloadedRoutines: Routine[];
   runs: RoutineRun[];
+  /** Runs that held args of their own and are failed for it, so the caller writes that and says so. */
+  spentArgs: RoutineRun[];
   malformedAttachments: boolean;
   routineRequestReceipts: RoutineRequestReceipt[];
   webhookRunReceipts: EventRunReceipt[];
@@ -51,9 +66,9 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       unloadedRoutines.push(routine);
       return [];
     });
-    const runs = ((disk.runs ?? []) as RoutineRun[]).map(loadRun);
+    const spentArgs: RoutineRun[] = [], runs = ((disk.runs ?? []) as RoutineRun[]).map((run) => loadRun(run, spentArgs));
     return {
-      state: "ok", text, routines, unloadedRoutines, runs,
+      state: "ok", text, routines, unloadedRoutines, runs, spentArgs,
       malformedAttachments: attachmentsMalformed([...saved, ...((disk.runs ?? []) as RoutineRun[])]),
       routineRequestReceipts: loadRequestReceipts(disk.routineRequestReceipts),
       webhookRunReceipts: loadEventReceipts(disk.webhookRunReceipts, runs, now),
