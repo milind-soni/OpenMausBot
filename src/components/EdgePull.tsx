@@ -76,7 +76,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
       if (event.defaultPrevented || event.isComposing) return;
       const now = readEdgePull();
       if (event.key === "Escape" && !document.querySelector('[aria-modal="true"], dialog[open]') && EDGES.some((edge) => now.open[edge] || now.arming === edge)) dismissEdges();
-      else if (event.key === "." && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); toggleEdgePin("right"); }
+      else if (canOpenBotPanel && event.key === "." && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); toggleEdgePin("right"); }
     };
     document.addEventListener("pointermove", move, { passive: true });
     document.documentElement.addEventListener("mouseleave", out);
@@ -86,7 +86,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
       document.documentElement.removeEventListener("mouseleave", out);
       window.removeEventListener("keydown", keys);
     };
-  }, []);
+  }, [canOpenBotPanel]);
 
   // The bot panel is the store's: it opens while its edge is shown in a bot's chat, closes when the edge lets it go, and
   // closed any other way (its X, Esc, the bot's pill) it is no longer kept open.
