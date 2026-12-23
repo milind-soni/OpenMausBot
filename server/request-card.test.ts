@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
-import { runtimeRequestCardFields } from "./request-card.ts";
+import type { RequestOutcome } from "./contracts.ts";
+import { oneAnswerPerRequest, runtimeRequestCardFields } from "./request-card.ts";
 
 type RequestOpened = Extract<RuntimeEvent, { type: "request.opened" }>;
 const event = (fields: Partial<RequestOpened> = {}): RequestOpened => ({
@@ -25,10 +26,16 @@ describe("runtime request-card projection", () => {
   });
 
   it.each([
-    { guestDriven: true, requiresExplicitApproval: false },
-    { guestDriven: false, requiresExplicitApproval: true },
-  ])("never offers a session grant for %j", ({ guestDriven, requiresExplicitApproval }) => {
-    expect(runtimeRequestCardFields(event({ allowSession: true, requiresExplicitApproval }), { ...context, guestDriven }).allowSession)
+    { guestDriven: true, requiresExplicitApproval: false, asksAPerson: false },
+    { guestDriven: false, requiresExplicitApproval: true, asksAPerson: false },
+    { guestDriven: false, requiresExplicitApproval: false, asksAPerson: true },
+  ])("never offers a session grant for %j", ({ guestDriven, requiresExplicitApproval, asksAPerson }) => {
+    expect(runtimeRequestCardFields(event({ allowSession: true, requiresExplicitApproval }), { ...context, guestDriven, asksAPerson }).allowSession)
+      .toBeUndefined();
+  });
+
+  it("never offers a durable grant for an ask-a-person tool", () => {
+    expect(runtimeRequestCardFields(event({ allowSession: true }), { ...context, allowKey: "exact-tool", asksAPerson: true }).allowKey)
       .toBeUndefined();
   });
 
@@ -45,5 +52,29 @@ describe("runtime request-card projection", () => {
   it("keeps old uncoded requests free of summary metadata", () => {
     expect(runtimeRequestCardFields(event(), context)).not.toHaveProperty("summaryCode");
     expect(runtimeRequestCardFields(event({ summaryParams: { message: "External words" } }), context)).not.toHaveProperty("summaryParams");
+  });
+});
+
+describe("one answer at a time for each request", () => {
+  it("leaves the card to the first response while it is on its way, then lets a later response through", async () => {
+    let settle!: (outcome: RequestOutcome) => void;
+    const deliver = vi.fn(async (): Promise<RequestOutcome> => "rejected")
+      .mockImplementationOnce(() => new Promise<RequestOutcome>((resolve) => { settle = resolve; }));
+    const answer = oneAnswerPerRequest(deliver);
+    const first = answer("thread", "engine", "request", "allow");
+    expect(await answer("thread", "engine", "request", "deny"), "a banner Deny while the in-chat answer is delivered").toBe("unavailable");
+    expect(deliver, "it never reaches the engine, so it cannot dismiss the card").toHaveBeenCalledOnce();
+    expect(await answer("thread", "engine", "other", "deny"), "another request of the thread is not held").toBe("rejected");
+    expect(await answer("other", "engine", "request", "deny"), "the same request id in another thread is not held").toBe("rejected");
+    settle("allowed-once");
+    expect(await first).toBe("allowed-once");
+    expect(await answer("thread", "engine", "request", "deny"), "the request is free once the first response ends").toBe("rejected");
+  });
+
+  it("frees the request when a delivery throws", async () => {
+    const deliver = vi.fn(async (): Promise<RequestOutcome> => "rejected").mockRejectedValueOnce(new Error("socket closed"));
+    const answer = oneAnswerPerRequest(deliver);
+    await expect(answer("thread", "engine", "request", "deny")).rejects.toThrow("socket closed");
+    expect(await answer("thread", "engine", "request", "deny")).toBe("rejected");
   });
 });

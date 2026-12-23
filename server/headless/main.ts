@@ -24,6 +24,9 @@ export const VERB_HELP: Record<string, string> = {
   doctor: `openmausbot doctor [--wait DURATION]
   Check the server answers, is new enough, says who you are to it, and has an engine ready.
   --wait 2m keeps checking until it is ready. Exit 0 ready, 1 no engine, 5 unreachable or too old.
+openmausbot doctor --bot ID [--thread ID]
+  Check the selected engine and tool settings without starting a turn. Exit 1 for a missing or unavailable
+  engine or incompatible tool selection. MCP connections are not tested. Needs full access.
 openmausbot doctor --host [--data-dir DIR] [--port 8799] [--domain HOST]
   Check this Linux machine can run the server and the bots' sandbox: the system, Docker or Podman, user
   namespaces, seccomp, cgroup v2, free disk, size, ports and the clock. Each problem says its fix.
