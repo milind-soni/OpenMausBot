@@ -69,7 +69,7 @@ async function phones(deps: TeamPhoneRouteDeps, { res, auth, json }: RouteContex
   return json(res, 200, { ok: true });
 }
 
-async function pairing(deps: TeamPhoneRouteDeps, { req, res, path, method, auth, json }: RouteContext): Promise<typeof PASS | void> {
+async function pairing(deps: TeamPhoneRouteDeps, { req, res, path, method, auth, json, readBody }: RouteContext): Promise<typeof PASS | void> {
   if (method !== "POST" || (path !== TEAM_PHONE_PAIRING_PATH && path !== "/api/auth/pairing")) return PASS;
   const team = deps.team;
   if (!team) return PASS;
@@ -77,10 +77,19 @@ async function pairing(deps: TeamPhoneRouteDeps, { req, res, path, method, auth,
   if (!owner || auth.kind !== "session") {
     return path === TEAM_PHONE_PAIRING_PATH ? json(res, 403, userError("serverError.team.signInFirst", { team: team.name })) : PASS;
   }
+  if (path === "/api/auth/pairing") {
+    const body = (await readBody(req)) as Record<string, unknown> | null;
+    if (body && typeof body === "object" && !Array.isArray(body) && body.role !== undefined) {
+      return json(res, 400, { error: "custom RBAC roles are not supported on Team Cloud pairing" });
+    }
+  }
   if (!deps.sessions.isLive(auth.session.id)) return json(res, 401, userError("serverError.team.sessionEnded"));
   const scopes = teamRoleScopes(owner.member.role).filter((scope) => auth.scopes.includes(scope));
   if (!scopes.length) return json(res, 403, userError("serverError.team.signInFirst", { team: team.name }));
-  const opened = deps.sessions.openPairing({ scopes, label: PHONE_LABEL, member: owner.member, memberCheckedAt: owner.checkedAt });
+  const opened = deps.sessions.openPairing({
+    scopes, label: PHONE_LABEL, member: owner.member, memberCheckedAt: owner.checkedAt,
+    ...(auth.session.role ? { role: auth.session.role } : {}),
+  });
   const base = deps.publicBase(req, auth);
   const code = formatPairingCode(opened.code);
   return json(res, 200, {

@@ -18,10 +18,10 @@ export interface BurstRoutesDeps {
   /** Why this person may not press the card's buttons; the same rule as answering any card in that chat. */
   refusal(auth: RequestAuth, threadId: string, burstId: string): string | null;
   view(id: string): unknown;
-  run(id: string): BurstCardData | BurstRefusal;
-  cancel(id: string): BurstCardData | BurstRefusal;
-  retry(id: string): BurstCardData | BurstRefusal;
-  edit(id: string, plan: { instructions?: string; items?: readonly string[] }): BurstCardData | BurstRefusal;
+  run(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  cancel(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  retry(id: string, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
+  edit(id: string, plan: { instructions?: string; items?: readonly string[] }, opts?: { sessionRole?: string }): BurstCardData | BurstRefusal;
 }
 
 /** A burst's card reads its rows here and acts here. Run is reachable only from a person's press: no bot tool can call it. */
@@ -39,15 +39,17 @@ export function createBurstRoutes(deps: BurstRoutesDeps): RouteHandler {
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
     const refused = deps.refusal(auth, owner.threadId, id!);
     if (refused) return json(res, 403, refusalText(refused));
+    const sessionRole = auth.kind === "session" ? auth.session.role : undefined;
+    const roleOpts = sessionRole ? { sessionRole } : undefined;
     let result: BurstCardData | BurstRefusal;
     if (action === "edit") {
       const parsed = editSchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "That edit doesn't fit." });
-      result = deps.edit(id!, parsed.data);
+      result = deps.edit(id!, parsed.data, roleOpts);
     } else {
-      result = deps[action as "run" | "cancel" | "retry"](id!);
+      result = deps[action as "run" | "cancel" | "retry"](id!, roleOpts);
     }
-    return "refused" in result ? json(res, 409, { error: result.refused }) : json(res, 200, result);
+    return "refused" in result ? json(res, result.status ?? 409, { error: result.refused }) : json(res, 200, result);
   };
 }
 

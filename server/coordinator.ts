@@ -83,6 +83,8 @@ export interface HandoffView {
   goalRunId?: string;
   /** The original message of a direct person request, assigned by the host. */
   sourceMessageId?: string;
+  /** RBAC role of the session that started this turn or its root handoff chain. */
+  sessionRole?: string;
 }
 
 export interface BeginTurnRequest {
@@ -95,6 +97,8 @@ export interface BeginTurnRequest {
   goalRunId?: string;
   /** The original message of a direct person request, assigned by the host. */
   sourceMessageId?: string;
+  /** RBAC role of the session that started this turn. */
+  sessionRole?: string;
 }
 
 /** `cap` continues the same node in place (a step cap, a seat it could not get); `cards` parks it on the person. */
@@ -133,6 +137,8 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  /** RBAC role carried on this handoff node; defaults to parent's or root's persisted sessionRole. */
+  sessionRole?: string;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;

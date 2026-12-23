@@ -6,15 +6,8 @@ import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { teamSessionExpiresAt, type TeamMember, type TeamRole } from "./cloud-team.ts";
 import {
-  formatPairingCode,
-  normalizePairingCode,
-  PAIRING_CODE_ALPHABET,
-  PAIRING_CODE_LENGTH,
-  PAIRING_CREDENTIAL_PREFIX,
-  PAIRING_INPUT_PROBLEM_CODE,
-  PAIRING_INPUT_PROBLEM_KEY,
-  readPairingInput,
-  type PairingErrorCode,
+  formatPairingCode, normalizePairingCode, PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH, PAIRING_CREDENTIAL_PREFIX,
+  PAIRING_INPUT_PROBLEM_CODE, PAIRING_INPUT_PROBLEM_KEY, readPairingInput, type PairingErrorCode,
 } from "../shared/pairing-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceKind } from "../shared/session-device.ts";
@@ -23,6 +16,8 @@ import { EndedSessions, endedSchema, installationGroup, InstallationRemovals, pe
 export { ENDED_KEEP_MS, ENDED_MAX } from "./session-ends.ts";
 import { SessionTickets, type TicketPurpose } from "./session-tickets.ts";
 import { isPkceChallenge, pkceChallengeOf, sameText } from "./pkce.ts";
+import { isValidRoleName } from "./roles.ts";
+import { resolvePairingRoleScopes, revokeRoleSessions } from "./host/rbac-guards.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -44,9 +39,7 @@ export const SESSION_RENEW_WHEN_LEFT_MS = SESSION_TTL_MS / 2;
 /** A team session the roster check keeps alive was used within this long. */
 const TEAM_ACTIVE_MS = 60 * 60_000;
 
-export function cookieMaxAgeSeconds(session: { expiresAt: number }, now = Date.now()): number {
-  return Math.max(1, Math.floor((session.expiresAt - now) / 1000));
-}
+export function cookieMaxAgeSeconds(session: { expiresAt: number }, now = Date.now()): number { return Math.max(1, Math.floor((session.expiresAt - now) / 1000)); }
 type Lockout = { readonly failures: number; readonly windowMs: number; readonly lockMs: number };
 /** Slow-down only: a 60-bit code cannot be guessed online in a day, and sources are shared (NAT), so the lock stays short. */
 export const PAIRING_LOCKOUT: Lockout = { failures: 5, windowMs: 5 * 60_000, lockMs: 5 * 60_000 };
@@ -56,9 +49,7 @@ type Failures = Map<string, { count: number; windowStart: number; lockedUntil: n
 /** Behind a proxy that names no client, every visitor arrives as loopback (or over IPC, "unknown"). Locking that address
  * would let a stranger lock the owner out, so their wrong codes burn the open codes instead and a new one is made. */
 const UNNAMED_SOURCES = "unnamed sources";
-function unnamedSource(source: string): boolean {
-  return source === "unknown" || source === "::1" || /^(?:::ffff:)?127\./.test(source);
-}
+function unnamedSource(source: string): boolean { return source === "unknown" || source === "::1" || /^(?:::ffff:)?127\./.test(source); }
 /** A consumed code re-presented with the same client-made attempt id gets the same answer; sharing an address is not enough. */
 export const EXCHANGE_REPLAY_MS = 60_000;
 export { MAX_STREAM_TICKETS_PER_SESSION, STREAM_TICKET_TTL_MS, type TicketPurpose } from "./session-tickets.ts";
@@ -109,6 +100,7 @@ const sessionSchema = z.object({
   pairedAgainAt: z.number().optional(),
   /** The copy of MausBot this session belongs to, from the code it redeemed. */
   installation: z.string().regex(INSTALLATION_PATTERN).optional().catch(undefined),
+  role: z.string().refine(isValidRoleName).optional(), // Optional RBAC role name (fail-closed; resolved live via RoleStore).
 });
 
 const fileSchema = z.object({
@@ -139,6 +131,7 @@ export interface PublicSession {
   /** The copy of MausBot it belongs to: its own sign-in names its installation; a listing shows only an opaque key that
    * groups one person's sessions of one copy (session-ends.ts installationGroup), so Devices shows and removes it as one. */
   installation?: string;
+  role?: string;
 }
 
 /** Made for the home network: the listener stays open on its address while the link or its device lives. */
@@ -173,6 +166,7 @@ export interface PairingCode {
   account?: { email: string; userId?: string };
   /** The one-click page's S256 PKCE challenge: only an exchange that presents its verifier redeems the code. */
   challenge?: string;
+  role?: string;
 }
 
 export interface PublicPairing {
@@ -183,6 +177,7 @@ export interface PublicPairing {
   expiresAt: number;
   reach?: ShareReach;
   audience?: ShareAudience;
+  role?: string;
 }
 
 export type ExchangeResult =
@@ -249,6 +244,7 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.audience) view.audience = record.audience;
   if (record.pairedAgainAt) view.pairedAgainAt = record.pairedAgainAt;
   if (record.installation) view.installation = listed ? installationGroup(record.installation, record.email) : record.installation;
+  if (record.role) view.role = record.role;
   const person = personName?.(record).trim();
   if (person && person !== record.label) view.person = person;
   return view;
@@ -427,22 +423,17 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true; role?: string } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     this.copyRemoved(input.installation, input.member?.email ?? input.account?.email, input.restore === true && input.renewal !== true);
     const code = generatePairingCode();
     const credential = generatePairingCredential();
-    const scopes = input.scopes?.length ? [...new Set(input.scopes)] : [...SCOPES];
+    const { role, scopes } = resolvePairingRoleScopes(input.role, input.scopes, SCOPES);
     this.refusePersonal(scopes);
     const pairing: PairingCode = {
-      id: randomUUID(),
-      codeHash: sha256(code),
-      credentialHash: sha256(credential),
-      scopes,
-      label: (input.label ?? "").trim().slice(0, 80),
-      createdAt: now,
-      expiresAt: now + (input.ttlMs ?? PAIRING_CODE_TTL_MS),
+      id: randomUUID(), codeHash: sha256(code), credentialHash: sha256(credential), scopes,
+      label: (input.label ?? "").trim().slice(0, 80), createdAt: now, expiresAt: now + (input.ttlMs ?? PAIRING_CODE_TTL_MS),
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
@@ -450,6 +441,7 @@ export class SessionRegistry {
       ...(isInstallation(input.installation) && !input.browser ? { installation: input.installation, ...(input.renewal ? { renewal: true as const } : {}) } : {}),
       ...(input.challenge && isPkceChallenge(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
       ...(input.account?.email && !input.browser && !input.member ? { account: { email: input.account.email, ...(input.account.userId ? { userId: input.account.userId } : {}) } } : {}),
+      ...(role ? { role } : {}),
     };
     this.pairings.push(pairing);
     return { id: pairing.id, code, credential, expiresAt: pairing.expiresAt };
@@ -458,7 +450,7 @@ export class SessionRegistry {
   openPairings(): PublicPairing[] {
     this.prune();
     return this.pairings.map((p) => ({ id: p.id, label: p.label, scopes: [...p.scopes], createdAt: p.createdAt, expiresAt: p.expiresAt,
-      ...(p.homeAddress ? { reach: "lan" as const } : {}), ...(p.audience ? { audience: p.audience } : {}) }));
+      ...(p.homeAddress ? { reach: "lan" as const } : {}), ...(p.audience ? { audience: p.audience } : {}), ...(p.role ? { role: p.role } : {}) }));
   }
 
   /** Someone else signs in here: a session that can still sign in was opened with a link made for someone else. */
@@ -633,6 +625,7 @@ export class SessionRegistry {
       ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
       ...(installation ? { installation } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
+      ...(pairing.role ? { role: pairing.role } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
     this.sessions.push(record);
@@ -933,6 +926,12 @@ export class SessionRegistry {
     this.end(record, reason);
     this.persist();
     return true;
+  }
+
+  /** Ends every live session bound to `role` and cancels any open pairing codes for that role. Returns how many sessions ended. */
+  revokeByRole(role: string): number {
+    this.prune();
+    return revokeRoleSessions(role, this.pairings, this.sessions, (p, s) => { this.pairings = p; this.sessions = s; }, (s) => this.end(s, "session_revoked"), () => this.persist());
   }
 
   /** Removes a copy of MausBot from this place, for `email`'s sessions only or for everyone here: those sessions end, their

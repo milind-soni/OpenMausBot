@@ -36,7 +36,7 @@ export const RERUN_HELD = "waiting its turn to start again after the restart";
 /** A cut turn is not run again once newer work in its conversation started first: it would answer out of order. */
 export const RERUN_SUPERSEDED = "cut by a restart; newer work in this conversation started before it could run again, so it was not run again";
 
-export interface BeginRequest {
+export interface BeginRequest extends Pick<Assignment, "sessionRole"> {
   /** The host's own id for the requesting turn (its generation); default a fresh uuid. */
   id?: string;
   origin: Origin;
@@ -163,7 +163,6 @@ export class Runtime {
     });
   }
 
-  /** A requesting turn starts: the root, already running. The host runs that turn and ends it with end(). */
   begin(req: BeginRequest): Assignment {
     const now = this.clock.now();
     const id = req.id ?? randomUUID();
@@ -172,6 +171,7 @@ export class Runtime {
       mode: "work", reply: req.reply ?? "resume", brief: clip(req.brief, BRIEF_MAX), status: "running",
       level: req.level, levelSource: "own", executions: 1, restarts: 0, createdAt: now, startedAt: now, lastActivityAt: now,
       result: "", rework: false, budgets: { since: now, requests: 0, executions: 1, wakes: 0, total: 1 }, version: 1,
+      ...(req.sessionRole ? { sessionRole: req.sessionRole } : {}),
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}), ...(req.sourceMessageId ? { sourceMessageId: req.sourceMessageId } : {}),
     };
     this.store.transaction(() => {
@@ -182,7 +182,6 @@ export class Runtime {
     return root;
   }
 
-  /** Never throws: an unknown id, a child or a root that is not running is logged and left alone. */
   end(rootId: string, result: EndResult): void {
     const n = this.store.get(rootId);
     if (!n || n.parentId !== undefined || n.status !== "running") { this.log(`end(${rootId}): not a running root`); return; }
@@ -227,6 +226,7 @@ export class Runtime {
     const refuse = (reason: string, outcome: "refused" | "budget" = "refused"): EnqueueResult => ({ ok: false, reason, outcome });
     const now = this.clock.now();
     const parent = req.parentId ? this.store.get(req.parentId) : undefined;
+    const sessionRole = parent?.sessionRole ?? req.sessionRole;
     if (req.parentId && !parent) return refuse("The requesting turn no longer exists");
     if (parent && parent.status !== "running") return refuse("The requesting turn is not running");
     const brief = clip(req.brief, BRIEF_MAX);
@@ -245,7 +245,7 @@ export class Runtime {
     }
     if (parent) {
       const siblings = this.store.children(parent.id);
-      const existing = siblings.findLast(c => c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
+      const existing = siblings.findLast(c => c.sessionRole === sessionRole && c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
         c.assignee.destination.threadId === target.destination.threadId && c.assignee.destination.groupId === target.destination.groupId);
       if (existing && !(req.rework && isTerminal(existing))) return { ok: true, assignment: existing, duplicate: true };
       if (parent.depth + 1 > this.limits.depth) return refuse(`Assignment depth limit reached (${this.limits.depth})`);
@@ -264,6 +264,7 @@ export class Runtime {
       driverKind: req.driverKind });
     const node: Assignment = {
       id: randomUUID(), rootId: parent ? parent.rootId : "", ...(parent ? { parentId: parent.id } : {}), depth: parent ? parent.depth + 1 : 0,
+      ...(sessionRole ? { sessionRole } : {}),
       origin: root ? root.origin : req.origin, requester: req.requester, assignee: target, mode,
       reply, brief, ...(req.doneWhen ? { doneWhen: req.doneWhen } : {}),
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",

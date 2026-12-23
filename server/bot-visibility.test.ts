@@ -26,6 +26,7 @@ import {
   type StreamSeen,
   type Viewer,
 } from "./bot-visibility.ts";
+import { createVisibilityHost } from "./host/visibility-host.ts";
 
 const ADA: Viewer = { kind: "member", email: "ada@example.test" };
 const BOB: Viewer = { kind: "member", email: "bob@example.test" };
@@ -44,6 +45,13 @@ const groups = [
   { id: "room-mixed", threadId: "t-room-mixed", memberIds: ["pub", "hr"], tasks: [{ threadId: "t-room-mixed-2" }] },
   { id: "room-empty", threadId: "t-room-empty", memberIds: ["gone"] },
 ];
+
+it("requires the role to allow linked room members outside the local bot registry", () => {
+  const rooms = [{ id: "mixed", threadId: "thread", memberIds: ["pub", "linked"] }];
+  const view = (allowedBotIds: string[]) => new VisibleSet(bots, rooms, { kind: "member", allowedBotIds });
+  expect(view(["pub"]).group("mixed")).toBe(false);
+  expect(view(["pub", "linked"]).group("mixed")).toBe(true);
+});
 
 describe("visibility values", () => {
   it("reads an admin's input and fails closed on anything it cannot read", () => {
@@ -547,5 +555,138 @@ describe("a Team Cloud's audiences", () => {
   it("a bot's reorder is no bot's route", () => {
     expect(pathSubject("/api/bots/order")).toBeNull();
     expect(pathSubject("/api/bots/order-1/tasks")).toEqual({ kind: "bot", id: "order-1" });
+  });
+});
+
+describe("VisibilityHost RBAC & routine scoping regressions", () => {
+  const rbacBots = [
+    { id: "bot-social", threadId: "t-social", tasks: [{ threadId: "t-social" }] },
+    { id: "bot-purchasing", threadId: "t-purchasing", tasks: [{ threadId: "t-purchasing" }] },
+    { id: "bot-private", threadId: "t-private", tasks: [{ threadId: "t-private" }] },
+    { id: "a,b", threadId: "t-ab", tasks: [{ threadId: "t-ab" }] },
+    { id: "c", threadId: "t-c", tasks: [{ threadId: "t-c" }] },
+    { id: "a", threadId: "t-a", tasks: [{ threadId: "t-a" }] },
+    { id: "b,c", threadId: "t-bc", tasks: [{ threadId: "t-bc" }] },
+  ];
+  const rbacGroups = [
+    { id: "room-social", threadId: "t-room-social", memberIds: ["bot-social"] },
+    { id: "room-mixed", threadId: "t-room-mixed", memberIds: ["bot-social", "bot-private"] },
+  ];
+
+  function makeHost(options: {
+    roleBots?: (role: string | undefined) => "*" | readonly string[];
+    routines?: Array<{ id: string; botId?: string; botIds?: string[]; groupId?: string; attachments?: Array<{ path: string }> }>;
+    threadsReferencing?: (name: string) => readonly string[];
+  } = {}) {
+    return createVisibilityHost({
+      store: () => ({
+        bots: rbacBots as never,
+        groups: rbacGroups as never,
+        bot: (id) => rbacBots.find((b) => b.id === id) as never,
+        group: (id) => rbacGroups.find((g) => g.id === id) as never,
+        botByThread: (tid) => rbacBots.find((b) => b.threadId === tid || b.tasks.some((t) => t.threadId === tid)) as never,
+        groupByThread: (tid) => rbacGroups.find((g) => g.threadId === tid) as never,
+        patchGroup: () => null,
+      }),
+      routines: () =>
+        options.routines
+          ? ({ listRoutines: () => options.routines!, listRuns: () => [] } as never)
+          : null,
+      team: false,
+      ...(options.roleBots ? { roleBots: options.roleBots } : {}),
+      audiencesFor: () => undefined,
+      threadsReferencing: options.threadsReferencing ?? (() => []),
+    });
+  }
+
+  it("isolates visibleTo cache keys across roles, emails, and allowedBotIds including ':' and ',' delimiters (F-24b)", () => {
+    const roleMap: Record<string, readonly string[]> = {
+      shop: ["bot-social"],
+      ops: ["bot-purchasing"],
+    };
+    const host = makeHost({ roleBots: (role) => (role && Object.hasOwn(roleMap, role) ? roleMap[role]! : []) });
+
+    // Email containing ":role=shop" must never collide with { email: "ada@example.test", role: "shop" }.
+    const trickyEmailVis = host.visibleTo({ kind: "member", email: "ada@example.test:role=shop" });
+    const roleScopedVis = host.visibleTo({ kind: "member", email: "ada@example.test", role: "shop" });
+    expect(trickyEmailVis).not.toBe(roleScopedVis);
+    expect(trickyEmailVis.bot("bot-private")).toBe(true);
+    expect(roleScopedVis.bot("bot-private")).toBe(false);
+    expect(roleScopedVis.bot("bot-social")).toBe(true);
+
+    // Distinct roles never collide.
+    const opsVis = host.visibleTo({ kind: "member", email: "ada@example.test", role: "ops" });
+    expect(opsVis).not.toBe(roleScopedVis);
+    expect(opsVis.bot("bot-purchasing")).toBe(true);
+    expect(opsVis.bot("bot-social")).toBe(false);
+
+    // Explicit allowedBotIds containing "," must never collide across ["a,b", "c"] vs ["a", "b,c"].
+    const commaLeft = host.visibleTo({ kind: "member", allowedBotIds: ["a,b", "c"] });
+    const commaRight = host.visibleTo({ kind: "member", allowedBotIds: ["a", "b,c"] });
+    expect(commaLeft).not.toBe(commaRight);
+    expect([commaLeft.bot("a,b"), commaLeft.bot("c"), commaLeft.bot("a"), commaLeft.bot("b,c")]).toEqual([true, true, false, false]);
+    expect([commaRight.bot("a,b"), commaRight.bot("c"), commaRight.bot("a"), commaRight.bot("b,c")]).toEqual([false, false, true, true]);
+  });
+
+  it("fails closed when viewer.role is set and deps.roleBots is omitted (F-24b)", () => {
+    const host = makeHost();
+    const vis = host.visibleTo({ kind: "member", role: "shop" });
+    expect(vis.everything).toBe(false);
+    expect(vis.bot("bot-social")).toBe(false);
+    expect(vis.bot("bot-purchasing")).toBe(false);
+    expect(vis.bot("bot-private")).toBe(false);
+    expect(vis.group("room-social")).toBe(false);
+    expect(vis.group("room-mixed")).toBe(false);
+  });
+
+  it("trims botId, groupId, and botIds in hiddenRoutineTarget and checks every botIds entry in routineVisible (F-05 p1)", () => {
+    const host = makeHost({ roleBots: (role) => (role === "shop" ? ["bot-social"] : []) });
+    const vis = host.visibleTo({ kind: "member", role: "shop" });
+
+    // hiddenRoutineTarget trims whitespace on botId, groupId, and botIds.
+    expect(host.hiddenRoutineTarget({ botId: "  bot-private  " }, vis)).toBe("no such bot");
+    expect(host.hiddenRoutineTarget({ botId: "  bot-social  " }, vis)).toBeNull();
+    expect(host.hiddenRoutineTarget({ groupId: "  room-mixed  " }, vis)).toBe("no such channel");
+    expect(host.hiddenRoutineTarget({ groupId: "  room-social  " }, vis)).toBeNull();
+    expect(host.hiddenRoutineTarget({ botIds: ["bot-social", " bot-private "] }, vis)).toBe("no such bot");
+    expect(host.hiddenRoutineTarget({ botId: "bot-social", botIds: ["bot-social", " bot-private "] }, vis)).toBe("no such bot");
+    expect(host.hiddenRoutineTarget({ botId: " bot-social ", botIds: ["  bot-social  "] }, vis)).toBeNull();
+
+    // routineVisible fails closed if ANY entry in botIds is hidden, even when primary botId is visible.
+    expect(routineVisible({ botId: "bot-social", botIds: ["bot-social", "bot-private"] }, vis)).toBe(false);
+    expect(routineVisible({ botIds: ["bot-social", "bot-private"] }, vis)).toBe(false);
+    expect(routineVisible({ botId: "bot-social", botIds: ["bot-social"] }, vis)).toBe(true);
+    expect(routineVisible({ botIds: ["bot-social"] }, vis)).toBe(true);
+    expect(routineVisible({ botId: "bot-private", botIds: ["bot-social"] }, vis)).toBe(false);
+  });
+
+  it("restricts routine attachment files when visible.everything is false even off Team Cloud where filtersThreads is false (F-23 p1)", () => {
+    const host = makeHost({
+      roleBots: (role) => (role === "shop" ? ["bot-social"] : []),
+      routines: [
+        { id: "r-private", botId: "bot-private", attachments: [{ path: "/data/attachments/private-brief.pdf" }] },
+        { id: "r-mixed", botId: "bot-social", botIds: ["bot-social", "bot-private"], attachments: [{ path: "/data/attachments/mixed-brief.pdf" }] },
+        { id: "r-social", botId: "bot-social", attachments: [{ path: "/data/attachments/social-brief.pdf" }] },
+        { id: "r-shared-thread", botId: "bot-private", attachments: [{ path: "/data/attachments/shared-via-thread.pdf" }] },
+      ],
+      threadsReferencing: (name) => (name === "shared-via-thread.pdf" ? ["t-social"] : []),
+    });
+
+    const shopVis = host.visibleTo({ kind: "member", role: "shop" });
+    expect(shopVis.everything).toBe(false);
+    expect(shopVis.filtersThreads).toBe(false);
+
+    // Must NOT fail open for routine attachments owned by hidden bots/routines.
+    expect(host.subjectVisible({ kind: "attachment", name: "private-brief.pdf" }, shopVis)).toBe(false);
+    expect(host.subjectVisible({ kind: "attachment", name: "mixed-brief.pdf" }, shopVis)).toBe(false);
+
+    // Visible routine attachments and attachments referenced in visible threads remain allowed.
+    expect(host.subjectVisible({ kind: "attachment", name: "social-brief.pdf" }, shopVis)).toBe(true);
+    expect(host.subjectVisible({ kind: "attachment", name: "shared-via-thread.pdf" }, shopVis)).toBe(true);
+
+    // Unrestricted admin still sees all routine files.
+    const adminVis = host.visibleTo(SEES_EVERYTHING);
+    expect(adminVis.everything).toBe(true);
+    expect(host.subjectVisible({ kind: "attachment", name: "private-brief.pdf" }, adminVis)).toBe(true);
   });
 });

@@ -875,6 +875,95 @@ describe("steer-queue module", () => {
     expect(_queuedCount(bot.threadId)).toBe(0);
   });
 
+  it("preserves head.sessionRole when draining queued messages into run()", () => {
+    const bot = fakeBot("bot-role-drain", "thread-role-drain", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const seenHeadRoles: Array<string | undefined> = [];
+
+    queueSteeredMessage(bot.id, bot.threadId, "check shop inventory", { sessionRole: "shop" });
+    bot.busy = false;
+    drainSteeredMessages(store, run, (_botId, _threadId, head) => {
+      seenHeadRoles.push(head.sessionRole);
+      return false;
+    });
+
+    expect(seenHeadRoles).toEqual(["shop"]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![2]).toBe("check shop inventory");
+    expect(run.mock.calls[0]![6].sessionRole).toBe("shop");
+
+    queueSteeredMessage(bot.id, bot.threadId, "unscoped admin note");
+    drainSteeredMessages(store, run);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![6].sessionRole).toBeUndefined();
+    expect("sessionRole" in run.mock.calls[1]![6]).toBe(false);
+  });
+
+  it("refuses to coalesce queued messages from different RBAC roles and preserves each batch's sessionRole", () => {
+    const bot = fakeBot("bot-role-coalesce", "thread-role-coalesce", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+
+    queueSteeredMessage(bot.id, bot.threadId, "shop line 1", { sessionRole: "shop" });
+    queueSteeredMessage(bot.id, bot.threadId, "shop line 2", { sessionRole: "shop" });
+    queueSteeredMessage(bot.id, bot.threadId, "admin line");
+    queueSteeredMessage(bot.id, bot.threadId, "other role line", { sessionRole: "other" });
+
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run.mock.calls.map((call) => [call[2], call[6].sessionRole])).toEqual([
+      ["shop line 1\n\nshop line 2", "shop"],
+      ["admin line", undefined],
+      ["other role line", "other"],
+    ]);
+
+    // Even for the same sender, different RBAC roles must not merge.
+    const sender = { name: "Priya", id: "p_priya" };
+    queueSteeredMessage(bot.id, bot.threadId, "as shop", { sender, sessionRole: "shop" });
+    queueSteeredMessage(bot.id, bot.threadId, "as other", { sender, sessionRole: "other" });
+    queueSteeredMessage(bot.id, bot.threadId, "as unscoped", { sender });
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+
+    expect(run.mock.calls.slice(3).map((call) => [call[2], call[6].sessionRole])).toEqual([
+      ["as shop", "shop"],
+      ["as other", "other"],
+      ["as unscoped", undefined],
+    ]);
+  });
+
+  it("preserves item.sessionRole across hold/restoreHeldSteeredQueue and restoreSteeredMessages", () => {
+    const bot = fakeBot("bot-role-restore", "thread-role-restore", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+
+    const first = queueSteeredMessage(bot.id, bot.threadId, "held shop message", { sessionRole: "shop" });
+    const held = holdSteeredQueue(bot.id, bot.threadId, first.id)!;
+    expect(held.items[0]?.sessionRole).toBe("shop");
+    restoreHeldSteeredQueue(held);
+
+    queueSteeredMessage(bot.id, bot.threadId, "persisted other message", { sessionRole: "other" });
+    queueSteeredMessage(bot.id, bot.threadId, "persisted admin message");
+    restoreSteeredMessages();
+
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+
+    expect(run.mock.calls.map((call) => [call[2], call[6].sessionRole])).toEqual([
+      ["held shop message", "shop"],
+      ["persisted other message", "other"],
+      ["persisted admin message", undefined],
+    ]);
+  });
+
 });
 
 describe("steer-queue e2e (fake ACP fleet)", () => {

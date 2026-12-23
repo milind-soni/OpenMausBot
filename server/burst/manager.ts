@@ -59,6 +59,7 @@ export interface BurstManagerDeps {
 }
 
 export interface BurstProposal {
+  sessionRole?: string;
   botId: string;
   threadId: string;
   task: string;
@@ -68,7 +69,7 @@ export interface BurstProposal {
   modelName: string;
 }
 
-export type BurstRefusal = { refused: string };
+export type BurstRefusal = { refused: string; status?: number };
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -267,7 +268,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
       if (!task) return { refused: "A swarm needs a task." };
       if (items.length < 2) return { refused: "A swarm needs at least two items. One item runs fine in this chat." };
       const kept = allowed(items);
-      const burst = store.create({ id: randomUUID(), botId: input.botId, threadId: input.threadId, task, instructions: input.instructions.trim().slice(0, INSTRUCTIONS_MAX),
+      const burst = store.create({ id: randomUUID(), ...(input.sessionRole ? { sessionRole: input.sessionRole } : {}), botId: input.botId, threadId: input.threadId, task, instructions: input.instructions.trim().slice(0, INSTRUCTIONS_MAX),
         model: input.model, modelName: input.modelName, requested: items.length, createdAt: now(), items: kept });
       return card(draw(burst));
     },

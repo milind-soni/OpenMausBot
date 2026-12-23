@@ -1132,3 +1132,97 @@ describe("why a session credential stopped working", () => {
     expect(registry.sessionEnd(newest.token)).toBe("session_revoked");
   });
 });
+
+describe("RBAC role validation and revocation", () => {
+  it.each(["INVALID", "", "__proto__", "constructor", "prototype"])(
+    "fails closed when sessions.json contains malformed or reserved role %j",
+    (badRole) => {
+      const opened = registry.openPairing({ label: "Shop tablet", role: "shop" });
+      const paired = registry.exchange({ code: opened.code, label: "Shop tablet", source: "10.0.0.2" });
+      if (!paired.ok) throw new Error(paired.error);
+      expect(paired.session.role).toBe("shop");
+      registry.close();
+
+      const saved = JSON.parse(readFileSync(file(), "utf8")) as { sessions: Array<Record<string, unknown>> };
+      saved.sessions[0]!.role = badRole;
+      writeFileSync(file(), JSON.stringify(saved));
+
+      const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+      expect(reloaded.authenticate(paired.token)).toBeNull();
+      expect(reloaded.list()).toEqual([]);
+      reloaded.close();
+    },
+  );
+
+  it("reloads sessions with a valid role intact", () => {
+    const opened = registry.openPairing({ label: "Shop tablet", role: "shop", scopes: ["admin", "client"] });
+    const paired = registry.exchange({ code: opened.code, label: "Shop tablet", source: "10.0.0.2" });
+    if (!paired.ok) throw new Error(paired.error);
+    expect(paired.session.role).toBe("shop");
+    expect(paired.session.scopes).toEqual(["client"]);
+    registry.close();
+
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+    const authed = reloaded.authenticate(paired.token);
+    expect(authed?.role).toBe("shop");
+    expect(authed?.scopes).toEqual(["client"]);
+    reloaded.close();
+  });
+
+  it.each(["", "BAD", "__proto__", "constructor", "prototype"])(
+    "openPairing rejects invalid or reserved role name %j",
+    (badRole) => {
+      expect(() => registry.openPairing({ label: "Bad", role: badRole })).toThrow(/Invalid role name/);
+    },
+  );
+
+  it("revokeByRole revokes matching sessions and pending pairings, keeps others, persists, and returns exact count", () => {
+    const shop1Open = registry.openPairing({ label: "Shop 1", role: "shop" });
+    const shop1 = registry.exchange({ code: shop1Open.code, label: "Shop 1", source: "10.0.0.1" });
+    if (!shop1.ok) throw new Error(shop1.error);
+    const shop2Open = registry.openPairing({ label: "Shop 2", role: "shop" });
+    const shop2 = registry.exchange({ code: shop2Open.code, label: "Shop 2", source: "10.0.0.2" });
+    if (!shop2.ok) throw new Error(shop2.error);
+    const shopPending = registry.openPairing({ label: "Shop pending", role: "shop" });
+    const shopTicket = registry.issueStreamTicket(shop1.session.id).ticket;
+
+    const otherOpen = registry.openPairing({ label: "Other role", role: "other" });
+    const other = registry.exchange({ code: otherOpen.code, label: "Other role", source: "10.0.0.3" });
+    if (!other.ok) throw new Error(other.error);
+    const otherPending = registry.openPairing({ label: "Other pending", role: "other" });
+
+    const phoneOpen = registry.openPairing({ label: "Phone", scopes: ["client"] });
+    const phone = registry.exchange({ code: phoneOpen.code, label: "Phone", source: "10.0.0.4" });
+    if (!phone.ok) throw new Error(phone.error);
+    const admin = pair("Laptop", "10.0.0.5");
+
+    const revokedIds: string[] = [];
+    registry.onSessionRevoked((id) => revokedIds.push(id));
+
+    expect(registry.revokeByRole("shop")).toBe(2);
+    expect(revokedIds).toEqual([shop1.session.id, shop2.session.id]);
+
+    expect(registry.authenticate(shop1.token)).toBeNull();
+    expect(registry.authenticate(shop2.token)).toBeNull();
+    expect(registry.sessionEnd(shop1.token)).toBe("session_revoked");
+    expect(registry.redeemStreamTicket(shopTicket)).toBeNull();
+    expect(registry.exchange({ code: shopPending.code, label: "Late shop", source: "10.0.0.6" }).ok).toBe(false);
+    expect(registry.openPairings().map((p) => p.role)).toEqual(["other"]);
+
+    expect(registry.authenticate(phone.token)?.id).toBe(phone.session.id);
+    expect(registry.authenticate(admin.token)?.id).toBe(admin.session.id);
+    expect(registry.authenticate(other.token)?.id).toBe(other.session.id);
+    expect(registry.exchange({ code: otherPending.code, label: "Other 2", source: "10.0.0.7" }).ok).toBe(true);
+
+    expect(registry.revokeByRole("shop")).toBe(0);
+
+    registry.close();
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+    expect(reloaded.authenticate(shop1.token)).toBeNull();
+    expect(reloaded.authenticate(shop2.token)).toBeNull();
+    expect(reloaded.authenticate(phone.token)?.id).toBe(phone.session.id);
+    expect(reloaded.authenticate(admin.token)?.id).toBe(admin.session.id);
+    expect(reloaded.authenticate(other.token)?.id).toBe(other.session.id);
+    reloaded.close();
+  });
+});

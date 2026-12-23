@@ -28,6 +28,8 @@ export interface OneOnOneGoalDeps {
     /** The goal run this step belongs to: the step is its own turn, so it can hand work to teammates. */
     goalRunId: string;
     onGoalRoot(id: string): void;
+    /** RBAC role of the session that started this goal run. */
+    sessionRole?: string;
     onSettled: (outcome: HostTurnResult) => void;
   }): Promise<unknown>;
   isUnattended(botId: string, threadId: string): boolean;
@@ -38,6 +40,8 @@ export interface OneOnOneGoalStart {
   runId?: string;
   sendId?: string;
   sender?: Message["sender"];
+  /** RBAC role of the session that started this goal run. */
+  sessionRole?: string;
 }
 
 type LiveGoal = {
@@ -46,6 +50,7 @@ type LiveGoal = {
   cancelled: boolean;
   rootId?: string;
   resumed?: { execution: number; replyText: string };
+  sessionRole?: string;
   wake?: () => void;
 };
 
@@ -151,6 +156,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
             unattended: deps.isUnattended(bot.id, threadId),
             goalRunId: run.runId,
             onGoalRoot: (id) => { goal.rootId = id; goal.resumed = undefined; },
+            ...(goal.sessionRole ? { sessionRole: goal.sessionRole } : {}),
             onSettled: settle,
           });
         } catch (error) {
@@ -219,10 +225,12 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       ...(options.sender ? { sender: options.sender } : {}),
     });
     store.titleTaskFromFirstMessage(botId, text, threadId);
+    const sessionRole = options.sessionRole?.trim() || undefined;
     const goal: LiveGoal = {
       run: deps.cards.start(threadId, bot, text, options.runId ?? `goal-${Date.now().toString(36)}-${randomUUID()}`),
       botId,
       cancelled: false,
+      ...(sessionRole ? { sessionRole } : {}),
     };
     live.set(threadId, goal);
     const request = { id: message.id, origin: options.runId ? OUTSIDE : workOrigin(message) };

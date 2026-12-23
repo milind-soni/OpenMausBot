@@ -143,9 +143,10 @@ describe("POST /api/routines/:id/run", () => {
     const stranger = await serve(new VisibleSet([{ id: "bot", threadId: "thread-1", visibility: "admins" }], [], { kind: "member", email: "guest@example.com" }));
     const hidden = stranger.create();
     expect((await stranger.run(hidden.id, { args: { env: "staging" } })).status).toBe(404);
-    expect((await stranger.run(hidden.id)).status).toBe(201);
+    expect((await stranger.run(hidden.id)).status).toBe(404);
     await stranger.settle();
-    expect(stranger.state(hidden.id)).toEqual({ env: "saved" });
+    expect(stranger.calls).toEqual([]);
+    expect(stranger.started).toEqual([]);
   });
 
   it("answers 400 for args of its own on a routine without a script", async () => {

@@ -17,9 +17,9 @@ export interface PersonReplyDeps {
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   startGroupTurn(groupId: string, text: string, replyTo: ReplyTarget, sendId: string, mode: "chat", queueId: undefined,
-    options: { threadId: string; sender?: ResolvedSender; trigger: UsageTrigger; mentions: string[] }): unknown;
+    options: { threadId: string; sender?: ResolvedSender; trigger: UsageTrigger; mentions: string[]; sessionRole?: string }): unknown;
   startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo: ReplyTarget, sendId: string,
-    sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string): Promise<{ queued?: true }>;
+    sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, sessionRole?: string): Promise<{ queued?: true }>;
 }
 
 /** A person's answer to one message: it becomes their next message to the bot that wrote it, addressed to that bot by
@@ -87,17 +87,20 @@ export function createPersonReplies(deps: PersonReplyDeps) {
       deps.assertWithinBudget();
       const sender = deps.messageSender(auth);
       const trigger = deps.usageTriggerFor(auth);
+      const sessionRole = auth.kind === "session" ? auth.session.role : undefined;
       if (group) {
         const current = store.group(group.id);
         if (!current || !owned) throw conflict(`the room switched tasks before it could receive the answer`);
         if (deps.groupThreadIsWorking(current.id, threadId)) {
-          queueChannelMessage(current.id, threadId, text, { replyToId: target.id, sendId, mode: "chat", sender, trigger, reaction: target.reactedWith, mentions: [owner.id] });
+          queueChannelMessage(current.id, threadId, text, { replyToId: target.id, sendId, mode: "chat", sender, trigger, reaction: target.reactedWith, mentions: [owner.id], ...(sessionRole ? { sessionRole } : {}) });
           return { queued: true };
         }
-        deps.startGroupTurn(current.id, text, target, sendId, "chat", undefined, { threadId, sender, trigger, mentions: [owner.id] });
+        deps.startGroupTurn(current.id, text, target, sendId, "chat", undefined, { threadId, sender, trigger, mentions: [owner.id], ...(sessionRole ? { sessionRole } : {}) });
         return { queued: false };
       }
-      const direct = await deps.startOrQueueDirectMessage(owner.id, threadId, text, target, sendId, sender, trigger, via, callId);
+      const direct = sessionRole !== undefined
+        ? await deps.startOrQueueDirectMessage(owner.id, threadId, text, target, sendId, sender, trigger, via, callId, sessionRole)
+        : await deps.startOrQueueDirectMessage(owner.id, threadId, text, target, sendId, sender, trigger, via, callId);
       return { queued: Boolean(direct.queued) };
     });
   }

@@ -20,6 +20,7 @@ import type { PeerDeliveryReceipt } from "../peer-delivery.ts";
 type PeerAsk = NonNullable<Message["peerAsk"]>;
 
 export interface ChiefNoticeDeps {
+  allowsPeer?(from: string, to: string, threadId: string, role?: string): boolean;
   store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "groupByThread" | "createTask" | "appendMessage" | "messagesFor" | "activePath"> & Partial<Pick<Store, "patchMessage">>;
   assignerOf(threadId: string): unknown;
   /** Who asked, with reply resume, for this thread's newest assignment, and whether it was a question, when it failed (`failedRequester`). */
@@ -28,7 +29,7 @@ export interface ChiefNoticeDeps {
   threadBusy(botId: string, threadId: string): boolean;
   botAtThreadCapacity(botId: string): boolean;
   groupTurnActive(botId: string): boolean;
-  startTurn(botId: string, text: string, opts: { threadId: string; unattended?: boolean; peerAsk: PeerAsk; origin?: WorkOrigin }): Promise<unknown>;
+  startTurn(botId: string, text: string, opts: { threadId: string; unattended?: boolean; peerAsk: PeerAsk; origin?: WorkOrigin; sessionRole?: string }): Promise<unknown>;
   /** The thread's last run has ended but is still shutting down. */
   threadSettling?(threadId: string): boolean;
   /** The thread waits for a free slot and starts on its own. */
@@ -37,7 +38,7 @@ export interface ChiefNoticeDeps {
   schedule?(run: () => void): void;
   /** Starts this thread's request again where it stopped: a continuation of the request the harness recorded, never a line
    * of the person's. Absent: a run stopped for memory with no Chief to retry it is only reported. */
-  continueRequest?(botId: string, threadId: string, text: string): Promise<unknown>;
+  continueRequest?(botId: string, threadId: string, text: string, sessionRole?: string): Promise<unknown>;
   /** A self-hosted server where turns wait for room: a run stopped for memory there is the server's shortage, as a start
    * it had no room for is, and no Chief is asked about it. */
   selfHosted?(): boolean;
@@ -109,7 +110,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
 
   /** A run stopped for memory that no Chief retries starts once more by itself; the person hears only if that one fails too,
    * or can't start. Never a run whose thread someone wrote in since, or that is running or queued again. */
-  function retryForRoom(bot: BotRecord, threadId: string, report: (retry?: IncidentRetry) => void, text = MEMORY_RETRY_TEXT): boolean {
+  function retryForRoom(bot: BotRecord, threadId: string, report: (retry?: IncidentRetry) => void, text = MEMORY_RETRY_TEXT, sessionRole?: string): boolean {
     const continueRequest = deps.continueRequest;
     if (!continueRequest) return false;
     const asked = store.activePath(threadId).findLast((line) => line.role === "user")?.id ?? "";
@@ -121,7 +122,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return;
       if (store.activePath(threadId).some((line) => line.role === "user" && line.at > failedAt)) return;
       if (deps.threadBusy(bot.id, threadId) || deps.threadQueued?.(bot.id, threadId)) return;
-      continueRequest(bot.id, threadId, text)
+      (sessionRole !== undefined ? continueRequest(bot.id, threadId, text, sessionRole) : continueRequest(bot.id, threadId, text))
         .catch((error) => report({ notRetried: `its retry could not start (${error instanceof Error ? error.message : String(error)})` }));
     }, MEMORY_RETRY_MS);
     return true;
@@ -147,6 +148,8 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   async function retryThread(input: { chief: BotRecord; bot: BotRecord; threadId: string; unattended: boolean; note?: string; automatic?: true;
     /** The retrying turn's own origin, when an outside event drove it: the retry is its work too. */
     origin?: WorkOrigin;
+    /** Active RBAC role propagated into the retried turn or queued steer. */
+    sessionRole?: string;
     /** The retrying Chief's own coordinate_bots, from its current turn; left out from a room, where it would address the room, not this thread. */
     coordinateBots?: (call: CoordinateBotsCall) => Promise<{ status: number; body: Record<string, unknown> }> }): Promise<"request" | "turn" | "queued"> {
     const refused = retryRefusal(input.bot.id, input.threadId);
@@ -168,12 +171,13 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       : `${RETRY_LEAD}${chief}, your Chief of Staff, after this thread's last run stopped.${input.note ? ` Note from ${chief}: ${quoteInNote(input.note, 300)}` : ""}`;
     const text = `${lead} Continue the request above from where it stopped and finish it. If the same problem comes back, say exactly what is blocking and stop.]`;
     const peerAsk = { botId: input.chief.id, name: input.chief.name, ...(input.unattended ? { unattended: true } : {}) };
+    const sessionRole = input.sessionRole?.trim() || undefined;
     const atCapacity = !input.automatic && deps.botAtThreadCapacity(input.bot.id);
     if (atCapacity || (!input.automatic && deps.groupTurnActive(input.bot.id))) {
-      queueSteeredMessage(input.bot.id, input.threadId, text, { reason: atCapacity ? "capacity" : "group-turn", unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}) });
+      queueSteeredMessage(input.bot.id, input.threadId, text, { reason: atCapacity ? "capacity" : "group-turn", unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}), ...(sessionRole ? { sessionRole } : {}) });
       return "queued";
     }
-    await deps.startTurn(input.bot.id, text, { threadId: input.threadId, unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}) });
+    await deps.startTurn(input.bot.id, text, { threadId: input.threadId, unattended: input.unattended, peerAsk, ...(input.origin ? { origin: input.origin } : {}), ...(sessionRole ? { sessionRole } : {}) });
     return "turn";
   }
 
@@ -218,9 +222,10 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   }
 
   function deliver(input: {
-    chief: BotRecord | null; title: string; bot: BotRecord; threadId: string; chip: string; text: string; alreadyNotified: boolean;
+    chief: BotRecord | null; title: string; bot: BotRecord; threadId: string; chip: string; text: string; alreadyNotified: boolean; sessionRole?: string;
   }): "chief" | "person" {
     const { chief, bot, threadId } = input;
+    const sessionRole = input.sessionRole?.trim() || undefined;
     const task = store.taskByThread(bot.id, threadId);
     const group = store.groupByThread(threadId);
     const tellThePerson = () => {
@@ -234,7 +239,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     };
     const routing = deps.routing;
     const person = chief && routing ? routing.personOf(chief) : null;
-    if (!chief || !reachesChief(chief, bot, threadId)) return tellThePerson();
+    if (!chief || !reachesChief(chief, bot, threadId) || (sessionRole && !deps.allowsPeer?.(bot.id, chief.id, threadId, sessionRole))) return tellThePerson();
     const notices = store.tasks(chief.id).find((candidate) => (candidate.title === input.title || (input.title === INCIDENTS_THREAD_TITLE && candidate.title === OLD_INCIDENTS_THREAD_TITLE)) && !candidate.archivedAt &&
         (!routing || routing.startedBy(candidate.threadId) === (person ?? undefined)))
       ?? store.createTask(chief.id, input.title, false, undefined, { botId: chief.id, name: chief.name, at: Date.now() }, undefined, undefined, undefined,
@@ -262,10 +267,10 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       groupTurn: deps.groupTurnActive(chief.id),
     });
     if (decision.action === "queue") {
-      queueSteeredMessage(chief.id, notices.threadId, input.text, { reason: decision.reason, unattended: true, peerAsk });
+      queueSteeredMessage(chief.id, notices.threadId, input.text, { reason: decision.reason, unattended: true, peerAsk, ...(sessionRole ? { sessionRole } : {}) });
       return "chief";
     }
-    void deps.startTurn(chief.id, input.text, { threadId: notices.threadId, unattended: true, peerAsk }).catch((error) => {
+    void deps.startTurn(chief.id, input.text, { threadId: notices.threadId, unattended: true, peerAsk, ...(sessionRole ? { sessionRole } : {}) }).catch((error) => {
       incidentRefused(chief, notices.threadId, [peerAsk], error instanceof Error ? error.message : String(error));
     });
     return "chief";
@@ -276,8 +281,9 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
    * from the failure's words and `facts`), a run that answered a retry, and a thread whose asks are not the Chief's person's. */
   /** `notified`: the person already heard of it another way (a usage limit's own notice), so only the Chief is told. */
   /** `failure`: the failure's own words when `detail` adds a name to them; only those are read for the kind of failure. */
-  function reportIncident(input: { kind: IncidentKind; bot: BotRecord; threadId: string; detail: string; failure?: string; facts?: RoutineFailureFacts; notified?: boolean }): void {
+  function reportIncident(input: { kind: IncidentKind; bot: BotRecord; threadId: string; detail: string; failure?: string; facts?: RoutineFailureFacts; notified?: boolean; sessionRole?: string }): void {
     const { bot, threadId } = input;
+    const sessionRole = input.sessionRole?.trim() || undefined;
     if (deps.quietThread?.(bot.id, threadId)) return;
     const task = store.taskByThread(bot.id, threadId);
     if (deps.assignerOf(threadId)) return;
@@ -299,17 +305,18 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       chief, title: INCIDENTS_THREAD_TITLE, bot, threadId,
       chip: incidentChip(incident, deps.threadLanguage?.(threadId)), text: incidentText(incident, count, retry),
       alreadyNotified: input.notified === true || input.kind === "could-not-start" || input.kind === "routine-failed",
+      ...(sessionRole ? { sessionRole } : {}),
     });
     const chiefRetries = Boolean(chief && !group && reachesChief(chief, bot, threadId));
     // Before any Chief hears: a Chief's turn about it would be a paid one, started on the same full server.
     const noRoom = outOfProcesses(input.detail), stoppedHere = !noRoom && memoryStopped(input.detail) && (deps.selfHosted ?? (() => engineMemory.selfHosted()))();
     if (noRoom || stoppedHere) {
       const person = (retry?: IncidentRetry): void => void deliver({ chief: null, title: INCIDENTS_THREAD_TITLE, bot, threadId, chip: incidentChip(incident, deps.threadLanguage?.(threadId)),
-        text: incidentText(incident, count, retry), alreadyNotified: input.notified === true || input.kind === "could-not-start" || input.kind === "routine-failed" });
-      if (group || input.kind === "routine-failed" || !retryForRoom(bot, threadId, person, noRoom ? ROOM_RETRY_TEXT : SERVER_MEMORY_RETRY_TEXT)) person();
+        text: incidentText(incident, count, retry), alreadyNotified: input.notified === true || input.kind === "could-not-start" || input.kind === "routine-failed", ...(sessionRole ? { sessionRole } : {}) });
+      if (group || input.kind === "routine-failed" || !retryForRoom(bot, threadId, person, noRoom ? ROOM_RETRY_TEXT : SERVER_MEMORY_RETRY_TEXT, sessionRole)) person();
       return;
     }
-    if (input.kind === "failed" && !group && !chiefRetries && memoryStopped(input.detail) && retryForRoom(bot, threadId, report)) return;
+    if (input.kind === "failed" && !group && !chiefRetries && memoryStopped(input.detail) && retryForRoom(bot, threadId, report, MEMORY_RETRY_TEXT, sessionRole)) return;
     if (!chief || !chiefRetries) return report();
     const answered = store.activePath(threadId).findLast((line) => line.role === "user")?.text ?? "";
     if (answered.startsWith(AUTO_RETRY_LEAD)) return report({ retried: true });
@@ -318,7 +325,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     schedule(() => {
       if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return;
       if (store.activePath(threadId).some((line) => line.role === "user" && line.at > failedAt)) return report({ notRetried: "someone wrote in that thread since" });
-      retryThread({ chief, bot, threadId, unattended: true, automatic: true })
+      retryThread({ chief, bot, threadId, unattended: true, automatic: true, ...(sessionRole ? { sessionRole } : {}) })
         .catch((error) => report({ notRetried: `its retry could not start (${error instanceof Error ? error.message : String(error)})` }));
     });
   }

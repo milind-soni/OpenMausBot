@@ -58,6 +58,8 @@ export interface RemoteHandoffContext {
   external: boolean;
   /** Why this conversation may not hand work on at all, as for any hand-off. */
   problem?: string;
+  /** Optional RBAC peer allowlist check for `(fromBotId, targetId, threadId, sessionRole)`. */
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
   handed(nodeId: string): void;
 }
 
@@ -69,6 +71,8 @@ export interface RemoteHandoffDeps {
   botName(id: string): string | undefined;
   /** Why this conversation may not reach another server with the owner's key: work in it came in from outside, or a guest drives it. */
   outside(threadId: string): string | undefined;
+  /** Optional RBAC peer allowlist check for `(fromBotId, targetId, threadId, sessionRole)`. */
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
   /** Where a sent hand-off's thread on the other server is kept (mode 600). */
   file: string;
   send?: typeof sendToRemote;
@@ -76,6 +80,12 @@ export interface RemoteHandoffDeps {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   log(line: string): void;
+}
+
+export interface RemotePeerAsker {
+  botId: string;
+  threadId?: string;
+  peerAllowed?(fromBotId: string, targetId: string, threadId?: string, sessionRole?: string): boolean;
 }
 
 export function createRemoteHandoff(deps: RemoteHandoffDeps) {
@@ -106,15 +116,30 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     if (changed) save();
   };
 
+  const allowsTarget = (
+    fromBotId: string,
+    targetId: string,
+    threadId?: string,
+    extra?: (fromBotId: string, targetId: string, threadId?: string, sessionRole?: string) => boolean,
+    sessionRole?: string,
+  ): boolean =>
+    (deps.peerAllowed ? deps.peerAllowed(fromBotId, targetId, threadId, sessionRole) : true)
+    && (extra ? extra(fromBotId, targetId, threadId, sessionRole) : true);
+
   /** The teammate on another server a coordinate_bots target names, unless one of this server's bots answers to it. */
-  function resolve(raw: string): RemoteTeammate | undefined {
+  function resolve(raw: string, asker?: RemotePeerAsker): RemoteTeammate | undefined {
     const wanted = raw.trim();
-    if (isRemoteBotId(wanted)) return teammateOf(wanted);
+    if (isRemoteBotId(wanted)) {
+      const teammate = teammateOf(wanted);
+      if (!teammate) return undefined;
+      return !asker || allowsTarget(asker.botId, remoteBotId(teammate.id), asker.threadId, asker.peerAllowed) ? teammate : undefined;
+    }
     const named = foldName(wanted), lower = wanted.toLowerCase();
     // An id start names a bot here only as it would anywhere else: 8 characters or more, so "Ad" is no prefix of "ada-…".
     const ownId = (id: string) => id.toLowerCase() === lower || (isIdStart(wanted) && id.toLowerCase().startsWith(lower));
-    if (!named || deps.localBots().some((bot) => ownId(bot.id) || foldName(bot.name) === named)) return undefined;
-    const matches = deps.teammates.list().filter((teammate) => foldName(teammate.name) === named);
+    if (!named || deps.localBots().some((bot) => ownId(bot.id) || (foldName(bot.name) === named && (!asker || allowsTarget(asker.botId, bot.id, asker.threadId, asker.peerAllowed))))) return undefined;
+    const matches = deps.teammates.list()
+      .filter((teammate) => foldName(teammate.name) === named && (!asker || allowsTarget(asker.botId, remoteBotId(teammate.id), asker.threadId, asker.peerAllowed)));
     return matches.length === 1 ? deps.teammates.get(matches[0]!.id) : undefined;
   }
 
@@ -129,7 +154,11 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
   async function coordinate(call: CoordinateBotsCall, context: RemoteHandoffContext, local: (call: CoordinateBotsCall) => Promise<CoordinateResult>): Promise<CoordinateResult> {
     if (context.external) return local(call);
     const away = new Map<string, RemoteTeammate>();
-    for (const raw of call.botIds) { const teammate = resolve(raw); if (teammate) away.set(raw, teammate); }
+    const asker = { botId: context.sender.id, threadId: context.address.threadId, peerAllowed: context.peerAllowed };
+    for (const raw of call.botIds) {
+      const teammate = resolve(raw, isRemoteBotId(raw.trim()) ? undefined : asker);
+      if (teammate) away.set(raw, teammate);
+    }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
@@ -137,6 +166,12 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const coordinator = deps.coordinator();
     for (const teammate of new Map([...away.values()].map((one) => [one.id, one])).values()) {
       const botId = remoteBotId(teammate.id);
+      if (!allowsTarget(context.sender.id, botId, context.address.threadId, context.peerAllowed)) {
+        const denied = "That teammate is not reachable in this role.";
+        refused.push(denied);
+        receipts.push({ botId, outcome: "failed", detail: denied });
+        continue;
+      }
       const receipt = (outcome: PeerDeliveryReceipt["outcome"], detail: string, more: Partial<PeerDeliveryReceipt> = {}): PeerDeliveryReceipt => ({ botId, botName: teammate.name, outcome, detail: clip(detail, 400), ...more });
       const problem = unsupported(call, context);
       if (problem) { refused.push(problem); receipts.push(receipt("failed", problem)); continue; }
@@ -258,7 +293,14 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const remote = (node: HandoffView) => isRemoteBotId(node.botId);
     return {
       ...inner,
-      validate: (node, parent) => (!remote(node) ? inner.validate(node, parent) : teammateOf(node.botId) ? undefined : "That teammate on another server was removed, so this was not delivered."),
+      validate: (node, parent) => {
+        if (!remote(node)) return inner.validate(node, parent);
+        if (!teammateOf(node.botId)) return "That teammate on another server was removed, so this was not delivered.";
+        if (parent && deps.peerAllowed && !deps.peerAllowed(parent.botId, node.botId, parent.threadId, parent.sessionRole ?? node.sessionRole)) {
+          return "That teammate is not reachable in this role.";
+        }
+        return undefined;
+      },
       busy: (node) => (remote(node) ? false : inner.busy(node)),
       run: (node, resumed, signal, composed) => (remote(node) ? runRemote(node, signal) : inner.run(node, resumed, signal, composed)),
       report: (child, parent) => { if (remote(child)) forget(child.id); else inner.report(child, parent); },
@@ -273,8 +315,10 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
   }
 
   /** Teammates on other servers as list_bots names them. */
-  const agents = () => deps.teammates.list().map((teammate) => ({ id: remoteBotId(teammate.id), name: teammate.name, section: "", model: "", busy: false,
-    status: "remote", statusText: `on another server (${new URL(teammate.base).host})` }));
+  const agents = (asker?: RemotePeerAsker) => deps.teammates.list()
+    .filter((teammate) => !asker || allowsTarget(asker.botId, remoteBotId(teammate.id), asker.threadId, asker.peerAllowed))
+    .map((teammate) => ({ id: remoteBotId(teammate.id), name: teammate.name, section: "", model: "", busy: false,
+      status: "remote", statusText: `on another server (${new URL(teammate.base).host})` }));
 
   /** A teammate on another server is no bot here, so the room checks can't place it: its result is the requester's alone,
    * while that bot is still here. Its name for the result, or undefined when `readerBotId` may not read it. */

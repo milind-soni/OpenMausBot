@@ -30,6 +30,8 @@ import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import type { ReplyTarget } from "../replies.ts";
 import { denyNotification, type RequestAnswers } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { VisibleSet } from "../bot-visibility.ts";
+import { checkCrossRoleSteer, checkHiddenRoomInterrupt, checkRoutineRunInterrupt, sessionRoleOf } from "../host/rbac-guards.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
@@ -78,6 +80,8 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
+  activeRoleForThread?(threadId: string): string | undefined; // RBAC role currently executing in a thread, if any.
+  visibleFor?(auth: RequestAuth): Pick<VisibleSet, "group">; // Visibility filter to prevent hidden-room interrupts.
   phoneSecretSubmissions: Pick<PhoneSecretSubmissionRegistry, "hasThread">;
   directTurnDispatchClaims: { get(threadId: string): { threadId: string } | undefined };
   groupSpeakers: ReadonlyMap<string, { botId: string }>;
@@ -88,7 +92,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
   startTurn(botId: string, text: string, opts?: {
     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
-    dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
+    dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string; sessionRole?: string;
   }): Promise<Message>;
   /** Retry on a line a caller sent through the Bot API, run as that call ran (bot-api-host.ts); null for any other line. */
   botApiWorking?(botId: string, threadId: string): boolean;
@@ -120,7 +124,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   resolveAndSendTrust(res: ServerResponse, threadId: string, requestId: string, behavior: Behavior): boolean;
   resolveAndSendTeamSetup(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean>;
   resolveAndSendMcp(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean>;
-  resolveAndSendRoutine(res: ServerResponse, args: CardAnswer): boolean;
+  resolveAndSendRoutine(res: ServerResponse, args: CardAnswer & { callerRole?: string }): boolean;
   resolveAndSendProfile(res: ServerResponse, args: CardAnswer): boolean;
   resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean;
   resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string; decisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> }): SkillResolution;
@@ -273,6 +277,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if ((pressed || fromAnApp) && store.groupByThread(threadId)) return json(res, 409, { error: ROOM_VIEW_ONLY });
       const notYours = cloudGuestSendRefusal(auth, threadId);
       if (notYours) return json(res, 403, { error: notYours });
+      const sessionRole = sessionRoleOf(auth);
       if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "goal") return json(res, 400, { error: "mode must be chat or goal" });
       if (body.mode === "goal") {
         if (guarded || pressed || fromAnApp || pointing || browserPageSent) return json(res, 400, { error: "a goal is a plain typed message" });
@@ -284,7 +289,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (accepted?.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
         if (accepted?.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
         if (answerNever && waitsOnCard(store.activePath(threadId))) return json(res, 409, CARD_WAITING_BODY);
-        const message = goals.start(bot.id, threadId, typed, { sendId: goalSendId, sender: messageSender(auth) });
+        const message = goals.start(bot.id, threadId, typed, { sendId: goalSendId, sender: messageSender(auth), ...(sessionRole ? { sessionRole } : {}) });
         store.setTaskAskedAt(bot.id, threadId, message.at, { reopen: true });
         return json(res, 202, { ok: true, threadId, message });
       }
@@ -404,7 +409,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
               throw Object.assign(new Error("wait for a free thread slot before retrying this message"), { status: 409, code: "guarded_busy" });
             }
             // The relayed line is named after the person it is for; with no key it is nobody's own line and acts for nobody.
-            const message = await startTurn(bot.id, text, { threadId, replyTo, sendId, sender: onBehalfOf ? { name: onBehalfOf.name ?? onBehalfOf.email! } : sender, trigger, relayed: true, dataContext });
+            const message = await startTurn(bot.id, text, { threadId, replyTo, sendId, sender: onBehalfOf ? { name: onBehalfOf.name ?? onBehalfOf.email! } : sender, trigger, relayed: true, dataContext, ...(sessionRole ? { sessionRole } : {}) });
             return { ok: true as const, threadId, message };
           }
         : undefined;
@@ -422,7 +427,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
-          personPresent, admin: owners.admin(auth), ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
+          personPresent, admin: owners.admin(auth), ...(sessionRole ? { sessionRole } : {}),
+          ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
           ...(apps?.length && !press && !appSent ? { apps } : {}),
           ...(body.tagAnswers === true && !press && !appSent ? { tagAnswers: true as const } : {}),
@@ -476,6 +482,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         restoreHeldSteeredQueue(held);
         return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
       }
+      const roleSteerRefusal = checkCrossRoleSteer(auth, deps.activeRoleForThread?.(bot.threadId), held.items);
+      if (roleSteerRefusal) { restoreHeldSteeredQueue(held); return json(res, 403, { error: roleSteerRefusal }); }
       const currentAtStart = store.projectBotForTask(bot.id, bot.threadId);
       const instance = currentAtStart?.busy ? runningTurnInstance(currentAtStart, bot.threadId) : undefined;
       const engineCanSteer = Boolean(currentAtStart?.busy && instance?.adapter.capabilities.queueing && instance.adapter.steer);
@@ -568,6 +576,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (notYours) return json(res, 403, { error: notYours });
       await startTurn(bot.id, "Summarize conversation context", {
         threadId: bot.threadId, compactOnly: true, cardContinuation: true, trigger: usageTriggerFor(auth),
+        ...(auth.kind === "session" && auth.session.role ? { sessionRole: auth.session.role } : {}),
       });
       return json(res, 202, { ok: true, threadId: bot.threadId });
     }
@@ -672,6 +681,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const replyTo: ReplyTarget | undefined = quoted && source.reaction && text === source.text ? { ...quoted, reactedWith: source.reaction } : quoted;
       const dataContext = parseDataContext(body.dataContext) ?? (text === source.text ? source.dataContext : undefined);
       const message = await startTurn(bot.id, text, { threadId: bot.threadId, editedMessageId: messageId, replyTo, sendId, trigger: usageTriggerFor(auth), dataContext,
+        ...(auth.kind === "session" && auth.session.role ? { sessionRole: auth.session.role } : {}),
         ...(CLOUD_HOME ? { sender: messageSender(auth) } : {}) });
       return json(res, 202, { ok: true, message });
     }
@@ -730,27 +740,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const answer = { botId: bot.id, threadId: bot.threadId, requestId: String(body.requestId), behavior };
         if (await resolveAndSendTeamSetup(res, answer, ownerReview(auth, req))) return;
         if (await resolveAndSendMcp(res, answer, ownerReview(auth, req))) return;
-        if (resolveAndSendRoutine(res, {
-          botId: bot.id,
-          botName: bot.name,
-          threadId: bot.threadId,
-          requestId: String(body.requestId),
-          behavior,
-        })) return;
-        if (resolveAndSendProfile(res, {
-          botId: bot.id,
-          botName: bot.name,
-          threadId: bot.threadId,
-          requestId: String(body.requestId),
-          behavior,
-        })) return;
-        if (resolveAndSendModel(res, {
-          botId: bot.id,
-          botName: bot.name,
-          threadId: bot.threadId,
-          requestId: String(body.requestId),
-          behavior,
-        })) return;
+        const callerRole = sessionRoleOf(auth);
+        if (resolveAndSendRoutine(res, { botId: bot.id, botName: bot.name, threadId: bot.threadId, requestId: String(body.requestId), behavior, ...(callerRole ? { callerRole } : {}) })) return;
+        if (resolveAndSendProfile(res, { botId: bot.id, botName: bot.name, threadId: bot.threadId, requestId: String(body.requestId), behavior })) return;
+        if (resolveAndSendModel(res, { botId: bot.id, botName: bot.name, threadId: bot.threadId, requestId: String(body.requestId), behavior })) return;
         if (sendSkillResolution(res, resolveSkillRequest({
           botId: bot.id,
           botName: bot.name,
@@ -830,13 +823,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           const routineBotId = routineCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!routineBotId) return json(res, 400, { error: "this routine request has no valid owner" });
           const routineOwner = store.bot(routineBotId);
-          if (resolveAndSendRoutine(res, {
-            botId: routineBotId,
-            botName: routineOwner?.name,
-            threadId,
-            requestId,
-            behavior,
-          })) return;
+          const callerRole = sessionRoleOf(auth);
+          if (resolveAndSendRoutine(res, { botId: routineBotId, botName: routineOwner?.name, threadId, requestId, behavior, ...(callerRole ? { callerRole } : {}) })) return;
         }
         const setupCard = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId && message.card.teamSetupRequest);
         if (setupCard) {
@@ -940,6 +928,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) json(res, 403, { error: refusal, code: "stop_not_yours" });
         return refusal !== null;
       };
+      const routineRun = routines!.activeBotRunForBot(bot.id);
+      if (routineRun && (expectedThreadId === undefined || !store.taskByThread(bot.id, expectedThreadId) || routineRun.threadId === expectedThreadId)) {
+        const roleInterruptRefusal = checkRoutineRunInterrupt(auth, routineRun, routines!);
+        if (roleInterruptRefusal) return json(res, 403, { error: roleInterruptRefusal });
+      }
       if (typeof expectedThreadId === "string" && store.taskByThread(bot.id, expectedThreadId)) {
         if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
         if (stopRefused(expectedThreadId)) return;
@@ -947,7 +940,6 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
-      const routineRun = routines!.activeBotRunForBot(bot.id);
       if (routineRun) {
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));
@@ -962,6 +954,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const instance = registry.get((botForThread(bot.id, expectedThreadId ?? bot.threadId) ?? bot).modelSelection.instanceId);
       const busyGroup = activeGroupTurnForBot(bot.id, expectedThreadId);
       if (busyGroup) {
+        const roomRefusal = checkHiddenRoomInterrupt(deps.visibleFor?.(auth), busyGroup.group.id);
+        if (roomRefusal) return json(res, 403, { error: roomRefusal });
         if (expectedThreadId !== undefined && busyGroup.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.busyInRoom", { room: busyGroup.group.name }));
         }

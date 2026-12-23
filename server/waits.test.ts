@@ -197,6 +197,12 @@ describe("WaitManager", () => {
     if (process.platform !== "win32") expect(statSync(h.file).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps the role inside the wait record when the host restarts", async () => {
+    const h = harness();
+    await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "report", condition: { kind: "file_exists", path: "/report.txt" }, sessionRole: () => "sales" });
+    expect(h.reload().list("bot-1")).toMatchObject([{ sessionRole: "sales" }]);
+  });
+
   it("keeps whose turn set a wait across a restart, read as the wait is stored, and takes nothing a record did not hold", async () => {
     const h = harness();
     let reached = false;

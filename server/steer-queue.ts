@@ -48,11 +48,12 @@ interface QueueEntry {
     rowId?: string;
     /** Bot ids picked from the @ list. */
     mentions?: string[];
+    sessionRole?: string;
     tagAnswers?: true;
   }>;
 }
 
-export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers">;
+export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers" | "sessionRole">;
 
 const queues = new Map<string, QueueEntry>();
 
@@ -63,7 +64,7 @@ export interface HeldSteerQueue {
 }
 
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
-type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string };
+type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string; sessionRole?: string };
 
 /** What a queued direct message pointed at or commented on, for its line when a restart cut its dispatch short. */
 export function queuedPointed(payload: FollowupPayload): { pointed?: Message["pointed"] } {
@@ -135,7 +136,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; sessionRole?: string; tagAnswers?: true; aheadOfOthers?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -163,6 +164,7 @@ export function queueSteeredMessage(
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.tagAnswers ? { tagAnswers: true as const } : {}),
+    ...(options.sessionRole ? { sessionRole: options.sessionRole } : {}),
   };
   const placed: PlacedPayload = {
     ...item,
@@ -275,7 +277,7 @@ export function drainSteeredMessages(
         // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
         group.some((item) => item.unattended === true),
         { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
-          ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
+          ...(group[0].sessionRole ? { sessionRole: group[0].sessionRole } : {}), ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
       );
     } catch (error) { console.warn("steer-queue: queued dispatch threw", error); running = Promise.reject(error); }
     void Promise.resolve(running).then(
@@ -287,12 +289,12 @@ export function drainSteeredMessages(
 
 /** Who sent it, provenance included: a bot's own work never merges with a person's texts, nor a spoken line with a typed one. */
 function coalesceIdentity(item: QueueEntry["items"][number]): string {
-  if (item.peerAsk?.incident) return "incident";
-  if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
-  if (item.unattended === true) return "unattended";
-  const mode = item.tagAnswers ? "tags:" : "";
+  const roleSuffix = `|role:${item.sessionRole ?? ""}`;
+  if (item.peerAsk?.incident) return `incident${roleSuffix}`;
+  if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}${roleSuffix}`;
+  if (item.unattended === true) return `unattended${roleSuffix}`;
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
-  return mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  return `${item.tagAnswers ? "tags:" : ""}${item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person}${roleSuffix}`;
 }
 
 export function queuedSteeredMessage(

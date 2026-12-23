@@ -3,8 +3,83 @@
 import qrcode from "qrcode-terminal";
 
 import { phoneAppAcceptsLink } from "../packages/phone-protocol/src/pairing-code.ts";
+import { phonePairingLink } from "../shared/pairing-link.ts";
 import { cliCommand } from "./cli-invocation.ts";
 import type { PhoneRelayStatus } from "./phone-relay.ts";
+import { isValidRoleName } from "./roles.ts";
+
+/** Validates `--role <name>` for `openmausbot pair`. */
+export function validateRoleFlag(role: string): string | { error: string } {
+  if (!isValidRoleName(role)) {
+    return { error: "--role must be a valid role name (lowercase letters, digits, - or _)" };
+  }
+  return role;
+}
+
+/** Rejects incompatible `--role admin` + client/phone flag combinations. */
+export function roleFlagConflict(options: { role?: string; client?: boolean; phone?: string }): { error: string } | null {
+  if (options.role === "admin" && (options.client || options.phone)) {
+    return { error: "--role admin cannot be combined with --chat-only, --client, or --phone" };
+  }
+  return null;
+}
+
+/** Builds the `/api/auth/pairing` POST payload and effective chatOnly flag from CLI options. */
+export function buildPairingRequest(options: {
+  label?: string;
+  client?: boolean;
+  phone?: "ios" | "android";
+  ttlMs?: number;
+  role?: string;
+}): { chatOnly: boolean; request: Record<string, unknown> } {
+  const chatOnly = Boolean(options.client || options.phone || (options.role && options.role !== "admin"));
+  const request: Record<string, unknown> = {
+    ...(options.label ? { label: options.label } : {}),
+    ...(options.role ? { role: options.role } : chatOnly ? { scopes: ["client"] } : {}),
+    ...(options.ttlMs ? { ttlMs: options.ttlMs } : {}),
+  };
+  return { chatOnly, request };
+}
+
+/** Formats a minted `/api/auth/pairing` response into terminal instructions. */
+export function formatMintedPairing(
+  body: Record<string, unknown>,
+  options: {
+    chatOnly: boolean;
+    reachable: string | null;
+    fallbackUrl: string | null;
+    local: { base: string; place: "machine" | "docker" };
+    guided?: boolean;
+    phone?: "ios" | "android";
+    role?: string;
+    prefix: string;
+  },
+): string {
+  const code = String(body.code ?? "");
+  const expiresAt = Number(body.expiresAt ?? 0);
+  if (options.guided) return browserSignInLines(`${options.local.base}/pair#code=${code}`, code, expiresAt);
+  const link = options.reachable ? `${options.reachable}/pair#code=${code}` : options.fallbackUrl;
+  const invite =
+    (options.reachable && typeof body.credential === "string"
+      ? phonePairingLink({ address: options.reachable, token: body.credential, name: typeof body.serverName === "string" ? body.serverName : undefined })
+      : null) ?? (typeof body.inviteUrl === "string" ? body.inviteUrl : null);
+  const role = options.role ?? (typeof body.role === "string" ? body.role : undefined);
+  return (
+    relayPairingBlock(body, options.chatOnly, options.prefix, undefined, role) ??
+    pairingBlock({
+      code,
+      expiresAt,
+      chatOnly: options.chatOnly,
+      link,
+      localLink: `${options.local.base}/pair#code=${code}`,
+      localPlace: options.local.place,
+      inviteUrl: invite,
+      phone: options.phone,
+      ...(role ? { role } : {}),
+      prefix: options.prefix,
+    })
+  );
+}
 
 /** The desktop app owns this server, so only the app (or a paired device) may mint a code: say where pairing works instead. */
 export function desktopOwnedRefusal(status: number, body: unknown): string | null {
@@ -37,10 +112,12 @@ export function pairingBlock(input: {
   localPlace?: "machine" | "docker";
   inviteUrl?: string | null;
   phone?: "ios" | "android";
+  role?: string;
   prefix: string;
   now?: number;
 }): string {
-  const scope = input.chatOnly ? "chat and approvals" : "everything";
+  const baseScope = input.chatOnly ? "chat and approvals" : "everything";
+  const scope = input.role ? `${baseScope} · role: ${input.role}` : baseScope;
   const lines = [`Pairing code   ${input.code}   works once, until ${untilText(input.expiresAt, input.now)} · ${scope}`];
   if (!input.link) {
     lines.push("This server is reachable from this machine only, so there's no link for other devices.");
@@ -81,12 +158,16 @@ export function qrToString(text: string): string {
   return out;
 }
 
-export function formatSessions(sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number; expiresAt: number; token?: true }>, now = Date.now()): string {
+export function formatSessions(sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number; expiresAt: number; token?: true; role?: string }>, now = Date.now()): string {
   const age = (ms: number) => {
     const m = Math.max(0, Math.floor((now - ms) / 60_000));
     return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
-  const rows = sessions.map((s) => [s.id, `${s.label || "(unnamed)"}${s.token ? " (token)" : ""}`, s.scopes.includes("admin") ? "admin" : "client", age(s.lastSeenAt), new Date(s.expiresAt).toISOString().slice(0, 10)]);
+  const scopeLabel = (s: { scopes: string[]; role?: string }) => {
+    const base = s.scopes.includes("admin") ? "admin" : "client";
+    return s.role ? `${base} (${s.role})` : base;
+  };
+  const rows = sessions.map((s) => [s.id, `${s.label || "(unnamed)"}${s.token ? " (token)" : ""}`, scopeLabel(s), age(s.lastSeenAt), new Date(s.expiresAt).toISOString().slice(0, 10)]);
   const head = ["id", "device", "scope", "last seen", "expires"];
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const line = (r: string[]) => r.map((c, i) => c.padEnd(widths[i])).join("  ");
@@ -112,11 +193,13 @@ export function relayProblemLines(status: PhoneRelayStatus | null, prefix: strin
 }
 
 /** The relay block for a phone code, or null when the server did not answer with a relay link. */
-export function relayPairingBlock(body: Record<string, unknown>, chatOnly: boolean, prefix: string, now = Date.now()): string | null {
+export function relayPairingBlock(body: Record<string, unknown>, chatOnly: boolean, prefix: string, now = Date.now(), role?: string): string | null {
   const invite = typeof body.inviteUrl === "string" && body.inviteUrl.includes("&e2e=") ? body.inviteUrl : null;
   if (!chatOnly || !isStatus(body.relay) || !invite || typeof body.expiresAt !== "number") return null;
+  const effectiveRole = role ?? (typeof body.role === "string" ? body.role : undefined);
+  const scope = effectiveRole ? `chat and approvals · role: ${effectiveRole}` : "chat and approvals";
   const lines = [
-    `Phone pairing   works once, until ${untilText(body.expiresAt, now)} · chat and approvals`,
+    `Phone pairing   works once, until ${untilText(body.expiresAt, now)} · ${scope}`,
     "  Scan with the MausBot app. It connects through MausBot Relay, end-to-end encrypted: no address, open port or VPN needed.",
     "",
     qrToString(invite),

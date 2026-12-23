@@ -27,11 +27,11 @@ export interface ThreadAudiences {
   readers?(threadId: string): readonly string[] | null;
 }
 
-export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
+export type RoutineRef = { botId?: unknown; botIds?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
 
 /** `all`: every bot and room. On a Team Cloud an admin session is `all` with its address, and still sees only the
  * conversations its person may (audience.ts): its own private chats, never another person's. */
-export type Viewer = { kind: "all"; email?: string } | { kind: "member"; email?: string };
+export type Viewer = { kind: "all"; email?: string } | { kind: "member"; email?: string; role?: string; allowedBotIds?: readonly string[] };
 
 export const SEES_EVERYTHING: Viewer = { kind: "all" };
 
@@ -209,6 +209,7 @@ export class VisibleSet {
   private readonly bots = new Map<string, VisibilityBot>();
   private readonly groups = new Map<string, VisibilityGroup>();
   private readonly viewer: Viewer;
+  private readonly allowedBotIds: ReadonlySet<string> | null;
   private readonly ownerOf: (threadId: string) => ThreadOwner | undefined;
   private readonly audiences: ThreadAudiences | null;
   private readonly department: DepartmentRule | null;
@@ -224,10 +225,12 @@ export class VisibleSet {
     department?: DepartmentRule,
   ) {
     this.viewer = viewer;
+    // Distinguish undefined (no role filter) from [] (fail-closed: 0 bots visible).
+    this.allowedBotIds = viewer.kind === "member" && viewer.allowedBotIds !== undefined ? new Set(viewer.allowedBotIds) : null;
     this.audiences = audiences ?? null;
     this.department = department ?? null;
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
-    this.everything = this.audiences === null && (viewer.kind === "all" ||
+    this.everything = this.audiences === null && this.allowedBotIds === null && (viewer.kind === "all" ||
       (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
     this.ownerOf = ownerOf ?? ((threadId) => this.indexedOwner(threadId));
     if (this.everything) return;
@@ -267,7 +270,9 @@ export class VisibleSet {
     let seen = this.botMemo.get(id);
     if (seen === undefined) {
       const bot = this.bots.get(id);
-      seen = bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, this.department ? this.department.audience(bot) : bot.visibility));
+      seen = this.allowedBotIds !== null && !this.allowedBotIds.has(id)
+        ? false
+        : bot && this.someoneElsesOwn(bot) ? false : this.viewer.kind === "all" || Boolean(bot && viewerSees(this.viewer, this.department ? this.department.audience(bot) : bot.visibility));
       this.botMemo.set(id, seen);
     }
     return seen;
@@ -286,6 +291,7 @@ export class VisibleSet {
     const group = this.groups.get(id);
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
+    if (this.allowedBotIds !== null) return members.length > 0 && group.memberIds.every((member) => this.allowedBotIds!.has(member)) && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
     const peopleRoom = group.memberIds.length === 0 && (group.defaultKind === "team" || group.peopleOnly);
     if (members.length === 0 ? !peopleRoom : !memberMatch) return false;
@@ -729,8 +735,16 @@ export function webhookVisible(value: { botId?: unknown; groupId?: unknown }, vi
 export function routineVisible(value: RoutineRef, visible: VisibleSet): boolean {
   if (visible.everything) return true;
   if (!visible.routineShown(value)) return false;
-  if (typeof value.groupId === "string" && value.groupId) return visible.group(value.groupId);
-  return typeof value.botId === "string" && visible.bot(value.botId);
+  const groupId = typeof value.groupId === "string" && value.groupId ? value.groupId : null;
+  const botId = typeof value.botId === "string" && value.botId ? value.botId : null;
+  const botIds = Array.isArray(value.botIds) && value.botIds.length > 0 ? value.botIds : null;
+  if (groupId && !visible.group(groupId)) return false;
+  if (botIds) {
+    if (!botIds.every((id) => typeof id === "string" && visible.bot(id))) return false;
+    return !botId || visible.bot(botId);
+  }
+  if (groupId) return !botId || visible.bot(botId);
+  return botId !== null && visible.bot(botId);
 }
 
 /** A routine as one person is sent it: without the id of a conversation they may not read (the chat a teammate's

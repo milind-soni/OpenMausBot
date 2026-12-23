@@ -96,6 +96,8 @@ async function query(deps: PageRpcDeps, botId: string, params: Record<string, un
 export interface PageViewer {
   person: string | null;
   fullAccess(): boolean;
+  /** RBAC role of the caller's session, if any. */
+  sessionRole?: string;
 }
 
 async function connectors(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAnswer> {
@@ -104,6 +106,7 @@ async function connectors(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAns
   if (!deps.connectors || !call.viewer) return refuse(503, "This page cannot reach connected apps on this computer.");
   const caller = {
     botId: call.botId, person: call.viewer.person, declared, fullAccess: call.viewer.fullAccess, engaged: call.params.engaged === true,
+    ...(call.viewer.sessionRole ? { sessionRole: call.viewer.sessionRole } : {}),
     audit: { label: `page ${call.messageId}`, key: `${call.threadId}:${call.messageId}`, threadId: call.threadId },
   };
   if (call.method === "mausbot/connectors/list") return answer({ connectors: await deps.connectors.list(caller) });

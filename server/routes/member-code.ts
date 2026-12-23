@@ -33,6 +33,7 @@ export function createMemberCodeRoutes(deps: MemberCodeRouteDeps): RouteHandler 
         scopes: ["client"], label: MAUSBOT_LABEL, ttlMs: MEMBER_CODE_TTL_MS, installation: body.installation,
         account: { email: session.email, ...(session.userId ? { userId: session.userId } : {}) },
         ...(body.renewal === true ? { renewal: true as const } : {}),
+        ...(session.role ? { role: session.role } : {}),
       });
     } catch (error) {
       const code = (error as { code?: unknown }).code;

@@ -1,3 +1,4 @@
+import { channelTaskDeletion } from "./channel-task-deletion.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -33,6 +34,7 @@ import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { personOf, pressedTarget, promptWithReply, type PersonName } from "../replies.ts";
 import { clientGroupPatchViolation, fromPairedDevice, pairedDeviceGroupPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
+import { checkCrossRoleSteer, sessionRoleOf } from "../host/rbac-guards.ts";
 import type { RoomContextTracker } from "../room-context.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
 import type { RoutineManager } from "../routines.ts";
@@ -113,6 +115,8 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
   runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): ProviderInstance | null;
   engineSteersImages(instance: ProviderInstance | null | undefined): boolean;
+  /** RBAC role currently executing in a room thread, if any (undefined = admin/unrestricted). */
+  activeRoleForThread?(threadId: string): string | undefined;
   startGroupTurn(
     groupId: string,
     text: string,
@@ -120,7 +124,7 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string },
+    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string; sessionRole?: string },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
@@ -156,27 +160,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
   const DESKTOP_MANAGED = deps.desktopManaged;
   const roomStops = new StopReceipts<StopAnswer>();
-  const deleteRefusal = (auth: RequestAuth, groupId: string, threadId: string): { status: 403 | 404 | 409; error: string } | null => {
-    if (phoneSecretSubmissions.hasThread(threadId)) {
-      return { status: 409, error: "this task is securely saving a credential — try again when it finishes" };
-    }
-    if (groupThreadIsWorking(groupId, threadId)) return { status: 409, error: "this task is running — stop it first" };
-    if (!store.groupTaskByThread(groupId, threadId)) return { status: 404, error: "no such channel task" };
-    const notYours = cloudThreadRefusal(auth, threadId);
-    return notYours ? { status: 403, error: notYours } : null;
-  };
-  const deleteGroupTasks = (groupId: string, threadIds: string[]) => {
-    const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
-    const result = store.deleteGroupTasks(groupId, threadIds);
-    for (const threadId of result?.deleted ?? []) {
-      lastReply.delete(threadId);
-      clearTurnDigestState(threadId);
-      skillReview.dropThread(threadId);
-      revokeInternalCapabilitiesForThread(threadId);
-      rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
-    }
-    return result;
-  };
+  const { deleteRefusal, deleteGroupTasks } = channelTaskDeletion(deps);
   const personCloser = (auth: RequestAuth, threadId: string): RoomThreadCloser => {
     const sender = messageSender(auth);
     return { kind: "person", id: sender?.id ?? "owner", name: sender?.name ?? personOf(deps.userName(threadId), {}) };
@@ -521,6 +505,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const meetingId: string | undefined = body.meetingId;
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
+      const sessionRole = auth.kind === "session" ? auth.session.role : undefined;
       try {
         assertWithinBudget(cfg, DATA_DIR);
       } catch (error) {
@@ -641,13 +626,14 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               widgetBotId, widgetPress, mentions: lineMentions,
               ...(pick ? { pointed: pick } : {}),
               ...(meetingId ? { meetingId } : {}),
+              ...(sessionRole ? { sessionRole } : {}),
             });
             press?.settle(queued.id);
             if (meetingId) deps.meetingLineTaken?.(meetingId);
             board?.resume();
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
-          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, widgetBotId, widgetPress, mentions: lineMentions, ...(meetingId ? { meetingId } : {}), ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, widgetBotId, widgetPress, sessionRole, mentions: lineMentions, ...(meetingId ? { meetingId } : {}), ...(pick ? { pointed: pick } : {}) });
           if (meetingId) deps.meetingLineTaken?.(meetingId);
           press?.settle();
           board?.resume();
@@ -708,6 +694,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         (targetThreadId === current.threadId ? current.busyBotId : undefined);
       const speaker = speakerBotId ? store.bot(speakerBotId) : undefined;
       const instance = speaker ? runningTurnInstance(speaker, targetThreadId) : undefined;
+      const callerRole = sessionRoleOf(auth);
+      const activeRoleNow = () => deps.activeRoleForThread ? deps.activeRoleForThread(targetThreadId) : callerRole;
       // Hold the queue atomically: the room's settle drains it or this request steers its head, never both.
       const held = holdChannelQueue(current.id, targetThreadId, queueId);
       if (!held) {
@@ -715,12 +703,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (inFlight) {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [inFlight.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+          const refusal = checkCrossRoleSteer(auth, activeRoleNow(), [inFlight.item]);
+          if (refusal) return json(res, 403, { error: refusal });
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: inFlight.head ? "pending" : "ahead" });
         }
         const waiting = channelQueueItem(current.id, queueId);
         if (waiting && waiting.threadId === targetThreadId) {
           const waitsItsTurn = owners.joinRefusal(auth, targetThreadId, [waiting.item.sender]);
           if (waitsItsTurn) return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+          const refusal = checkCrossRoleSteer(auth, speaker ? activeRoleNow() : callerRole, [waiting.item]);
+          if (refusal) return json(res, 403, { error: refusal });
           return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "ahead" });
         }
         const unrecorded = unrecordedChannelSteer(current.id, targetThreadId, { queueId });
@@ -757,6 +749,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         if (waitsItsTurn) {
           restoreHeldChannelQueue(held);
           return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
+        }
+        const crossRole = checkCrossRoleSteer(auth, activeRoleNow(), headGroup);
+        if (crossRole) {
+          restoreHeldChannelQueue(held);
+          return json(res, 403, { error: crossRole });
         }
         const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
         const leadId = roomLeadId(current.defaultResponder);

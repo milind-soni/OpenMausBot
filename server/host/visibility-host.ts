@@ -18,6 +18,8 @@ export interface VisibilityHostDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "listRuns"> | null;
   /** A Team Cloud: an admin session is a person too. */
   team: boolean;
+  /** Optional live RBAC role lookup for visible bots ("*" = unrestricted, [] = fail-closed). */
+  roleBots?(role: string | undefined): "*" | readonly string[];
   audiencesFor(viewer: Viewer): ThreadAudiences | undefined;
   threadsReferencing(name: string): readonly string[];
 }
@@ -28,7 +30,12 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
   function viewerFor(auth: RequestAuth): Viewer {
     if (auth.kind === "loopback" || (auth.scopes.includes("admin") && !deps.team)) return SEES_EVERYTHING;
     if (auth.scopes.includes("admin")) return { kind: "all", email: auth.session.email ?? "" };
-    return { kind: "member", ...(auth.session.email ? { email: auth.session.email } : {}) };
+    const role = auth.session.role;
+    return {
+      kind: "member",
+      ...(auth.session.email ? { email: auth.session.email } : {}),
+      ...(role ? { role } : {}),
+    };
   }
 
   const department = { audience: botAudience, level: departmentLevel, member: inDepartment, shares: departmentShares, extraPeople: departmentHasExtraPeople };
@@ -46,10 +53,31 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
     return owner ?? undefined;
   }
   function visibleTo(viewer: Viewer): VisibleSet {
-    const key = viewer.kind === "all" ? (viewer.email === undefined ? "*" : `admin:${viewer.email.trim().toLowerCase()}`) : `member:${viewer.email?.trim().toLowerCase() ?? ""}`;
+    const key = viewer.kind === "all"
+      ? JSON.stringify(["all", viewer.email?.trim().toLowerCase() ?? null])
+      : JSON.stringify([
+          "member",
+          viewer.email?.trim().toLowerCase() ?? null,
+          viewer.role ?? null,
+          viewer.role ? null : (viewer.allowedBotIds ? [...viewer.allowedBotIds].sort() : null),
+        ]);
     let set = visibleSets.get(key);
     if (!set) {
-      set = new VisibleSet(store.bots, store.groups, viewer, threadOwner, deps.audiencesFor(viewer), department);
+      // Resolve roleBots live on every cache build so long-lived SSE clients holding an older Viewer
+      // can never repopulate visibleSets with a stale bot list after roles.json changes.
+      // Fail closed when a role-scoped viewer is evaluated without a roleBots lookup.
+      const resolvedViewer: Viewer = viewer.kind === "member" && viewer.role
+        ? (() => {
+            const roleBots = deps.roleBots ? deps.roleBots(viewer.role) : [];
+            return {
+              kind: "member",
+              ...(viewer.email ? { email: viewer.email } : {}),
+              role: viewer.role,
+              ...(roleBots !== "*" ? { allowedBotIds: roleBots } : {}),
+            };
+          })()
+        : viewer;
+      set = new VisibleSet(store.bots, store.groups, resolvedViewer, threadOwner, deps.audiencesFor(resolvedViewer), department);
       if (visibleSets.size >= 1_000) visibleSets.clear();
       visibleSets.set(key, set);
     }
@@ -76,10 +104,10 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
     return threads;
   }
 
-  /** On a Team Cloud a file a routine carries is refused when only routines hidden from the viewer use it and no
+  /** A file a routine carries is refused when only routines hidden from the viewer use it and no
    * conversation they read does. */
   function routineFileShown(name: string, visible: VisibleSet): boolean {
-    if (!visible.filtersThreads) return true;
+    if (visible.everything) return true;
     const users = (deps.routines()?.listRoutines() ?? []).filter((routine) => routine.attachments?.some((file) => basename(file.path) === name));
     return !users.length || users.some((routine) => routineVisible(routine, visible)) || threadsUsingAttachment(name).some((threadId) => visible.thread(threadId));
   }
@@ -113,9 +141,22 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
   /** A member may schedule a routine only for a bot or room they can see. */
   function hiddenRoutineTarget(body: unknown, visible: VisibleSet): string | null {
     if (visible.everything || !body || typeof body !== "object") return null;
-    const { botId, groupId } = body as { botId?: unknown; groupId?: unknown };
-    if (typeof botId === "string" && store.bot(botId) && !visible.bot(botId)) return "no such bot";
-    if (typeof groupId === "string" && store.group(groupId) && !visible.group(groupId)) return "no such channel";
+    const { botId, botIds, groupId } = body as { botId?: unknown; botIds?: unknown; groupId?: unknown };
+    if (typeof botId === "string") {
+      const trimmed = botId.trim();
+      if (trimmed && store.bot(trimmed) && !visible.bot(trimmed)) return "no such bot";
+    }
+    if (Array.isArray(botIds)) {
+      for (const entry of botIds) {
+        if (typeof entry !== "string") continue;
+        const trimmed = entry.trim();
+        if (trimmed && store.bot(trimmed) && !visible.bot(trimmed)) return "no such bot";
+      }
+    }
+    if (typeof groupId === "string") {
+      const trimmed = groupId.trim();
+      if (trimmed && store.group(trimmed) && !visible.group(trimmed)) return "no such channel";
+    }
     return null;
   }
 

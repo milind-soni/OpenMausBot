@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAUSBOT_LABEL } from "../../shared/extension-login.ts";
 import { isInstallation } from "../../shared/session-end.ts";
 import { readSignedBody } from "../cloud-home.ts";
+import { json } from "../harness/http.ts";
 import { parseCookies, requestOrigin } from "../request-auth.ts";
 import type { SessionRecord, SessionRegistry } from "../sessions.ts";
 import { linkSessionRefusal } from "./bot-link.ts";
@@ -65,6 +66,7 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
     if (!wanted) { page(res, 400, NOT_FROM_MAUSBOT); return true; }
     const session = signedIn(deps, req);
     if (!session) { const outsider = escape(deps.publicName?.() ?? deps.serverName()); page(res, 401, `<h1>Sign in first</h1><p>Sign in to ${outsider} in this browser, then connect MausBot again.</p><p><a href="/">Open ${outsider}</a></p>`); return true; }
+    if (session.role && session.role !== "admin") { page(res, 403, "<h1>Connect MausBot</h1><p>Role-scoped sessions cannot pair a browser extension.</p>"); return true; }
     const hidden = (field: keyof Ask) => `<input type="hidden" name="${field}" value="${escape(wanted[field])}">`;
     page(res, 200, `<h1>Connect MausBot?</h1><p>MausBot in Chrome will sign in to ${name} as you${session.scopes.includes("admin") ? "" : ", with your access"}. You can remove it in Settings &gt; Devices.</p>
 <form method="post" action="${PAIR_EXTENSION_PATH}">${hidden("challenge")}${hidden("id")}${hidden("installation")}<button name="answer" value="connect">Connect</button><button name="answer" value="cancel">Cancel</button></form>`, wanted.id);
@@ -93,6 +95,10 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
   // Security: a copy of MausBot's own session never signs another copy in (that would outlive removing it).
   if (session.installation) { page(res, 403, "<h1>Connect MausBot</h1><p>MausBot can't connect another copy of itself. Sign in to this place in this browser, then connect again.</p>"); return true; }
   if (linkSessionRefusal(session, "POST", PAIR_EXTENSION_PATH) !== null || session.token) { page(res, 403, `<h1>Connect MausBot</h1><p>Sign in to ${name} in this browser, then connect MausBot again.</p>`); return true; }
+  if (session.role && session.role !== "admin") {
+    json(res, 403, { error: "Role-scoped sessions cannot pair a browser extension." });
+    return true;
+  }
   let opened: ReturnType<SessionRegistry["openPairing"]>;
   try {
     opened = deps.sessions.openPairing({
@@ -100,6 +106,7 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
       scopes: [...session.scopes], label: MAUSBOT_LABEL, ttlMs: PAIR_EXTENSION_CODE_TTL_MS, installation: wanted.installation, challenge: wanted.challenge, restore: true,
       ...(session.audience ? { audience: session.audience } : {}),
       ...(session.email ? { account: { email: session.email, ...(session.userId ? { userId: session.userId } : {}) } } : {}),
+      ...(session.role ? { role: session.role } : {}),
     });
   } catch {
     page(res, 403, "<h1>Connect MausBot</h1><p>This server makes no codes for that sign-in.</p>");

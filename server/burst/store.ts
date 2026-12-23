@@ -8,6 +8,7 @@ import type { BurstChildRow, BurstChildStatus, BurstCounts, BurstPhase } from ".
 import type { ModelSelection } from "../../shared/wire.ts";
 
 export interface BurstRecord {
+  sessionRole?: string;
   id: string;
   botId: string;
   threadId: string;

@@ -1,9 +1,14 @@
 // Auto-managed default groups (per-department and all-team/cross-department) plus cross-department sync room helper.
 import { canCoordinateAcrossDepartments, departmentSectionKey } from "../shared/departments.ts";
-import { narrowestAudience, sameAudience } from "./bot-visibility.ts";
+import { narrowestAudience, sameAudience, type VisibleSet } from "./bot-visibility.ts";
 import { audienceOf } from "./department-access.ts";
 import { readDepartmentCoordination, writeEveryoneRemoved } from "./section-context.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
+
+export interface DefaultGroupAccess {
+  visible?: Pick<VisibleSet, "everything" | "bot" | "group">;
+  restrictedRole?: boolean;
+}
 
 export interface DefaultGroupsDeps {
   store: Store;
@@ -15,7 +20,7 @@ export interface DefaultGroupsDeps {
   everyoneRestored?: () => void;
 }
 
-const eligibleTeamBots = (store: Store): BotRecord[] =>
+const eligibleTeamBots = (store: Pick<Store, "bots">): BotRecord[] =>
   store.bots.filter((bot) => !bot.hidden && !bot.defaultBot);
 
 /** Selects the largest mutually compatible subset of `bots` for a single room (respecting cross-department coordination). */
@@ -57,15 +62,54 @@ function uniqueRoomName(store: Store, preferred: string): string {
   return `${preferred} ${i}`;
 }
 
+/** Read-only preview of the members a department default group would hold, for pre-mutation access checks. */
+export function previewDepartmentDefaultGroup(
+  store: Pick<Store, "bots" | "groups" | "bot">,
+  rawSection: string,
+  roomAudienceConflict: (memberIds: string[]) => string | null = () => null,
+): { existing?: GroupRecord; memberIds: string[] } {
+  const section = departmentSectionKey(rawSection);
+  if (!section) return { memberIds: [] };
+  const bots = eligibleTeamBots(store).filter((b) => departmentSectionKey(b.section) === section);
+  const existing = store.groups.find((g) => !g.dm && g.defaultKind === "department" && departmentSectionKey(g.section) === section);
+  if (bots.length === 0) {
+    return {
+      existing,
+      memberIds: existing ? existing.memberIds.filter((id) => Boolean(store.bot(id))) : [],
+    };
+  }
+  const { memberIds } = compatibleMembers(bots, roomAudienceConflict);
+  if (existing) {
+    const desired = [...new Set([...memberIds, ...existing.memberIds.filter((id) => bots.some((b) => b.id === id))])];
+    const targetIds = !roomAudienceConflict(desired)
+      ? desired
+      : existing.memberIds.filter((id) => Boolean(store.bot(id)));
+    return { existing, memberIds: targetIds };
+  }
+  return { memberIds };
+}
+
 /** Ensures a default group exists for `section` and keeps its members synced with the department's bots. */
 export function ensureDepartmentDefaultGroup(
   deps: DefaultGroupsDeps,
   rawSection: string,
+  access?: DefaultGroupAccess,
 ): { group: GroupRecord; created: boolean } | { error: string; status: number } {
   const section = departmentSectionKey(rawSection);
   if (!section) return { error: "Department name is required", status: 400 };
   const bots = eligibleTeamBots(deps.store).filter((b) => departmentSectionKey(b.section) === section);
   const existing = deps.store.groups.find((g) => !g.dm && g.defaultKind === "department" && departmentSectionKey(g.section) === section);
+  const visible = access?.visible;
+
+  if (visible && !visible.everything) {
+    if (existing && !visible.group(existing.id)) {
+      return { error: "No such department", status: 404 };
+    }
+    const plan = previewDepartmentDefaultGroup(deps.store, section, deps.roomAudienceConflict);
+    if (plan.memberIds.some((id) => !visible.bot(id)) || (access?.restrictedRole && plan.memberIds.length === 0)) {
+      return { error: "No such department", status: 404 };
+    }
+  }
 
   if (bots.length === 0) {
     if (existing) return { group: existing, created: false };
@@ -110,7 +154,7 @@ export function ensureDepartmentDefaultGroup(
 
 /** The bots everyone on the team can see, the only ones "Everyone" seats: a room is seen only by people who see every
  * bot in it, so one restricted bot would narrow it. Past 8, each department's Chiefs (else its first two). */
-function teamWideBots(store: Store): BotRecord[] {
+function teamWideBots(store: Pick<Store, "bots">): BotRecord[] {
   const open = eligibleTeamBots(store).filter((bot) => audienceOf(bot) === "everyone");
   if (open.length <= 8) return open;
   const bySection = new Map<string, BotRecord[]>();
@@ -121,10 +165,27 @@ function teamWideBots(store: Store): BotRecord[] {
   });
 }
 
-function narrowedEarlier(store: Store, group: GroupRecord): boolean {
+function narrowedEarlier(store: Pick<Store, "bot">, group: GroupRecord): boolean {
   if (group.audienceFloor !== undefined && group.audienceFloor !== "everyone") return true;
   const bots = group.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
   return Boolean(group.crossDepartment) && bots.length > 0 && !bots.some((bot) => audienceOf(bot) === "everyone");
+}
+
+/** Read-only preview of the members the all-team default group ("Everyone") would hold, for pre-mutation access checks. */
+export function previewTeamDefaultGroup(
+  store: Pick<Store, "bots" | "groups" | "bot">,
+): { existing?: GroupRecord; narrowedExisting: boolean; memberIds: string[] } {
+  const seatedIds = teamWideBots(store).map((bot) => bot.id);
+  const existing = store.groups.find((g) => !g.dm && g.defaultKind === "team");
+  const narrowedExisting = Boolean(existing && narrowedEarlier(store, existing));
+  if (existing && !narrowedExisting) {
+    const kept = existing.memberIds.filter((id) => {
+      const bot = store.bot(id);
+      return Boolean(bot && !bot.hidden && !bot.defaultBot && audienceOf(bot) === "everyone");
+    });
+    return { existing, narrowedExisting: false, memberIds: [...new Set([...seatedIds, ...kept])] };
+  }
+  return { existing, narrowedExisting, memberIds: seatedIds };
 }
 
 /** Ensures the Organization's all-team default group ("Everyone") exists and stays everyone's: it seats only bots everyone
@@ -133,7 +194,19 @@ function narrowedEarlier(store: Store, group: GroupRecord): boolean {
  * written for that narrower audience; it stays as it is under another name and a new "Everyone" takes its place. */
 export function ensureTeamDefaultGroup(
   deps: DefaultGroupsDeps,
+  access?: DefaultGroupAccess,
 ): { group: GroupRecord; created: boolean } | { error: string; status: number } {
+  const visible = access?.visible;
+  if (visible && !visible.everything) {
+    const plan = previewTeamDefaultGroup(deps.store);
+    if (plan.existing && !plan.narrowedExisting && !visible.group(plan.existing.id)) {
+      return { error: "You do not have access to this team group", status: 403 };
+    }
+    if (plan.memberIds.some((id) => !visible.bot(id)) || (access?.restrictedRole && plan.memberIds.length === 0)) {
+      return { error: "You do not have access to this team group", status: 403 };
+    }
+  }
+
   const seated = teamWideBots(deps.store);
   const memberIds = seated.map((bot) => bot.id);
   let existing = deps.store.groups.find((g) => !g.dm && g.defaultKind === "team");
@@ -204,11 +277,20 @@ export function syncExistingDefaultGroups(deps: DefaultGroupsDeps, section?: str
 export function createCrossDepartmentGroup(
   deps: DefaultGroupsDeps,
   input: { sections: string[]; botIds?: string[]; name?: string; bulletin?: string },
+  access?: { visible?: Pick<VisibleSet, "everything" | "bot"> },
 ): { group: GroupRecord } | { error: string; status: number } {
   const sections = [...new Set(input.sections.map(departmentSectionKey).filter(Boolean))];
   if (sections.length < 2) return { error: "Pick at least two departments to coordinate", status: 400 };
 
-  const allBots = eligibleTeamBots(deps.store);
+  const visible = access?.visible;
+  if (visible && !visible.everything && input.botIds?.length) {
+    const hidden = input.botIds.find((id) => deps.store.bot(id) && !visible.bot(id));
+    if (hidden) return { error: `unknown channel member: ${hidden}`, status: 400 };
+  }
+
+  const allBots = visible && !visible.everything
+    ? eligibleTeamBots(deps.store).filter((b) => visible.bot(b.id))
+    : eligibleTeamBots(deps.store);
   const requested = input.botIds?.length
     ? allBots.filter((b) => input.botIds!.includes(b.id))
     : allBots.filter((b) => sections.includes(departmentSectionKey(b.section)));

@@ -122,6 +122,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.cards !== undefined) node.cards = a.cards;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
+  if (a.sessionRole !== undefined) node.sessionRole = a.sessionRole;
   if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;
   if (a.parentId !== undefined) node.parentId = a.parentId;
   if (groupId !== undefined) node.groupId = groupId;
@@ -305,6 +306,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (!parent) throw new Error(parentId ? NOT_RUNNING : NO_TURN);
     if (parent.status !== "running") throw new Error(NOT_RUNNING);
     if (!sameSpeaker(parent, source)) throw new Error(WRONG_SPEAKER);
+    if (parent.sessionRole && options.sessionRole && parent.sessionRole !== options.sessionRole) throw new Error("The assignment belongs to another role.");
     const brief = clip(text, BRIEF_MAX);
     const kind: HandoffView["kind"] = target.groupId !== undefined && target.groupId === source.groupId ? "assignment" : "work";
     const lineage = path(this.store, parent);
@@ -318,7 +320,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (!answersSender(parent, mode, target) && reply === "resume" && (own ? lineage.slice(0, -1) : lineage).some(n => ancestorOf(address(n), target))) throw new Error(ANCESTOR);
     if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
     const siblings = this.store.children(parent.id);
-    const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
+    const existing = siblings.findLast(c => c.sessionRole === (parent.sessionRole ?? options.sessionRole) && c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
     if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
     const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
@@ -333,6 +335,7 @@ export class RuntimeCoordinator implements Coordinator {
       chief: this.host.chiefOf(address(parent)), ...(parent.id === root.id && root.requester.runId !== undefined ? { runId: root.requester.runId } : {}) };
     const level = this.host.levelOf(target, this.project(parent));
     const result = this.runtime.enqueue({
+      ...(options.sessionRole ? { sessionRole: options.sessionRole } : {}),
       parentId: parent.id,
       origin: parent.origin,
       requester,
@@ -413,6 +416,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (existing) return this.project(existing);
     const { address, opener } = req;
     const row = this.runtime.begin({
+      ...(req.sessionRole ? { sessionRole: req.sessionRole } : {}),
       id: req.id,
       origin: opener?.origin ?? runtimeOrigin(req.origin, address),
       requester: opener

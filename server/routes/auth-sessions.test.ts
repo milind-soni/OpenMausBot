@@ -1,11 +1,13 @@
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { SessionRecord } from "../sessions.ts";
+import type { Scope, SessionRecord } from "../sessions.ts";
 import { createAuthSessionRoutes, type AuthSessionRouteDeps } from "./auth-sessions.ts";
+import { PAIR_EXTENSION_PATH, pairExtensionRoute } from "./pair-extension.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
@@ -206,5 +208,145 @@ describe("auth session and pairing management routes", () => {
     const delMissing = await fetch(`${base}/api/auth/sessions/missing`, { method: "DELETE" });
     expect(delMissing.status).toBe(404);
     expect(await delMissing.json()).toEqual({ error: "no such session" });
+  });
+
+  it("validates RBAC roles on POST /api/auth/pairing and fails closed when roles store is absent", async () => {
+    const roleMap: Record<string, Scope[]> = {
+      admin: ["admin", "client"],
+      shop: ["client"],
+    };
+    const openPairing = vi.fn(() => ({ id: "p-role", code: "ABCDEFGHJKLM", credential: "cred-role", expiresAt: 9_000 }));
+    const { base } = await serveAuthRoutes(makeDeps({
+      roles: { scopesFor: (name) => roleMap[name] ?? null },
+      sessions: { openPairing },
+    }));
+
+    const unknownRes = await fetch(`${base}/api/auth/pairing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "ghost" }),
+    });
+    expect(unknownRes.status).toBe(400);
+    expect(await unknownRes.json()).toEqual({ error: "unknown role: ghost" });
+    expect(openPairing).not.toHaveBeenCalled();
+
+    const adminClientRes = await fetch(`${base}/api/auth/pairing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "admin", scopes: ["client"] }),
+    });
+    expect(adminClientRes.status).toBe(400);
+    expect(await adminClientRes.json()).toMatchObject({ error: expect.stringContaining('role "admin"') });
+    expect(openPairing).not.toHaveBeenCalled();
+
+    const validRes = await fetch(`${base}/api/auth/pairing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "shop", label: "Kiosk" }),
+    });
+    expect(validRes.status).toBe(200);
+    expect(await validRes.json()).toMatchObject({
+      id: "p-role",
+      role: "shop",
+      code: "ABCD-EFGH-JKLM",
+    });
+    expect(openPairing).toHaveBeenCalledWith(expect.objectContaining({
+      role: "shop",
+      label: "Kiosk",
+      scopes: ["client"],
+    }));
+
+    const openPairingNoRoles = vi.fn(() => ({ id: "p-nope", code: "ABCDEFGHJKLM", credential: "cred-nope", expiresAt: 9_000 }));
+    const { base: noRolesBase } = await serveAuthRoutes(makeDeps({
+      sessions: { openPairing: openPairingNoRoles },
+    }));
+    const noRolesRes = await fetch(`${noRolesBase}/api/auth/pairing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "shop" }),
+    });
+    expect(noRolesRes.status).toBe(503);
+    expect(await noRolesRes.json()).toEqual({ error: "role store is unavailable" });
+    expect(openPairingNoRoles).not.toHaveBeenCalled();
+  });
+
+  it("blocks non-admin RBAC sessions on GET and POST /pair/extension while allowing admin sessions", async () => {
+    const extensionId = "a".repeat(32);
+    const installation = `mbx_${"A".repeat(22)}`;
+    const challenge = createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url");
+    let currentSession: SessionRecord = {
+      id: "s-shop",
+      tokenHash: "0".repeat(64),
+      label: "Shop Browser",
+      scopes: ["client"],
+      role: "shop",
+      createdAt: 0,
+      lastSeenAt: 0,
+      expiresAt: Date.now() + 60_000,
+    };
+    const openPairing = vi.fn(() => ({ id: "p-ext", code: "123456789012", credential: "cred-ext", expiresAt: Date.now() + 60_000 }));
+
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+      const handled = await pairExtensionRoute({
+        sessions: { authenticate: () => currentSession, openPairing },
+        cookieName: "omb_session",
+        extensionOrigins: () => new Set([`chrome-extension://${extensionId}`]),
+        refusal: () => null,
+        serverName: () => "Studio Mac",
+      }, req, res, url);
+      if (!handled) json(res, 404, { error: "passed" });
+    });
+    servers.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const query = new URLSearchParams({ challenge, id: extensionId, installation });
+    const formBody = new URLSearchParams({ challenge, id: extensionId, installation, answer: "connect" }).toString();
+
+    const shopGet = await fetch(`${base}${PAIR_EXTENSION_PATH}?${query}`, {
+      headers: { cookie: "omb_session=tok" },
+    });
+    expect(shopGet.status).toBe(403);
+    expect(await shopGet.text()).toContain("Role-scoped sessions cannot pair a browser extension.");
+
+    const shopPost = await fetch(`${base}${PAIR_EXTENSION_PATH}`, {
+      method: "POST",
+      headers: {
+        origin: base,
+        cookie: "omb_session=tok",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: formBody,
+    });
+    expect(shopPost.status).toBe(403);
+    expect(await shopPost.json()).toEqual({ error: "Role-scoped sessions cannot pair a browser extension." });
+    expect(openPairing).not.toHaveBeenCalled();
+
+    for (const adminSession of [
+      { ...currentSession, id: "s-unscoped", scopes: ["admin", "client"] as Scope[], role: undefined },
+      { ...currentSession, id: "s-admin-role", scopes: ["admin", "client"] as Scope[], role: "admin" },
+    ]) {
+      currentSession = adminSession;
+      openPairing.mockClear();
+
+      const adminGet = await fetch(`${base}${PAIR_EXTENSION_PATH}?${query}`, {
+        headers: { cookie: "omb_session=tok" },
+      });
+      expect(adminGet.status).toBe(200);
+      expect(await adminGet.text()).toContain("Connect MausBot?");
+
+      const adminPost = await fetch(`${base}${PAIR_EXTENSION_PATH}`, {
+        method: "POST",
+        headers: {
+          origin: base,
+          cookie: "omb_session=tok",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: formBody,
+      });
+      expect(adminPost.status).toBe(200);
+      expect(await adminPost.text()).toContain("#code=cred-ext");
+      expect(openPairing).toHaveBeenCalledTimes(1);
+    }
   });
 });

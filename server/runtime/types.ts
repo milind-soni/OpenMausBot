@@ -113,6 +113,7 @@ export interface Assignment {
   goalRunId?: string;
   /** The originating direct-chat message, only on its host-created root. */
   sourceMessageId?: string;
+  sessionRole?: string;
   status: Status;
   outcome?: Outcome;
   outcomeDetail?: string;
@@ -233,6 +234,7 @@ export interface InboxItem {
 }
 
 export interface EnqueueRequest {
+  sessionRole?: string;
   /** The requesting conversation's own running assignment; absent when a new root opens. */
   parentId?: string;
   origin: Origin;

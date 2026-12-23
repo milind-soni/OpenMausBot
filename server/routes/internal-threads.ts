@@ -54,6 +54,8 @@ export function createInternalThreadRoutes(deps: {
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
   queuedReason(node: HandoffView, showTitle?: (threadId: string) => boolean): string;
+  /** Optional per-turn peer allowlist check (e.g. RBAC role). */
+  peerAllowed?(targetBotId: string): boolean;
   /** The caller's body, read only while its turn still holds the capability. */
   readBody(): Promise<unknown>;
 }): RouteHandler {
@@ -96,7 +98,7 @@ export function createInternalThreadRoutes(deps: {
       }
       const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
       const shown = shownNow();
-      const peers = reachablePeers(store.bots, from);
+      const peers = reachablePeers(store.bots, from).filter((peer) => deps.peerAllowed?.(peer.id) ?? true);
       const readableBots = new Set([from.id, ...peers.map((peer) => peer.id)]);
       const recentlySettled = recentlySettledFor(coordinator, fromThreadId, from.id,
         (botId) => store.bot(botId)?.name, (assignment) => readableBots.has(assignment.assignee.botId) && shown(assignment.assignee.destination.threadId));
@@ -108,6 +110,7 @@ export function createInternalThreadRoutes(deps: {
           const opener = task.openedBy;
           if (!opener || !shown(task.threadId)) continue;
           const mine = opener.botId === from.id;
+          if (!mine && deps.peerAllowed && !deps.peerAllowed(opener.botId)) continue;
           if (!mine && !chiefTidies(from, task, store.bot(opener.botId), peer)) continue;
           visible.push({ bot: peer, task, openedAt: opener.at, ...(mine ? {} : { openedBy: opener.name }) });
         }
@@ -292,10 +295,11 @@ export function createInternalThreadRoutes(deps: {
       if (archiveNow) store.patchGroupTask(room.id, threadId, { archivedAt: Date.now() });
       return json(res, 200, { closed: true, room: true, closedNow: true, threadId, title: task.title, ...archived() });
     }
-    const owner = [from, ...reachablePeers(store.bots, from)].find((bot) => store.taskByThread(bot.id, threadId));
+    const owner = [from, ...reachablePeers(store.bots, from).filter((peer) => deps.peerAllowed?.(peer.id) ?? true)].find((bot) => store.taskByThread(bot.id, threadId));
     const task = owner ? store.taskByThread(owner.id, threadId) : undefined;
     if (!owner || !task || !shownOne(threadId)) return json(res, 404, { error: "no such thread — call list_threads for the ones you can see" });
-    if (owner.id !== from.id && task.openedBy?.botId !== from.id && !chiefTidies(from, task, task.openedBy ? store.bot(task.openedBy.botId) : undefined, owner)) {
+    const openerAllowed = !task.openedBy || task.openedBy.botId === from.id || (deps.peerAllowed?.(task.openedBy.botId) ?? true);
+    if (owner.id !== from.id && task.openedBy?.botId !== from.id && (!openerAllowed || !chiefTidies(from, task, task.openedBy ? store.bot(task.openedBy.botId) : undefined, owner))) {
       return json(res, 403, { error: "that thread is not yours to close — only the bot that opened it, its own bot, or (for a thread a bot opened) a Chief of Staff can" });
     }
     if (threadId === fromThreadId) return json(res, 400, { error: "you cannot close the thread you are speaking in — finish your turn instead" });
@@ -312,7 +316,8 @@ export function createInternalThreadRoutes(deps: {
     const archived = () => ({ archived: archiveNow || store.taskByThread(owner.id, threadId)?.archivedAt !== undefined, ...(archiveNow ? { archivedNow: true } : {}), ...(archiveAsked && task.pinned === true ? { pinned: true } : {}) });
     if (task.closedBy) {
       if (archiveNow) store.patchTask(owner.id, threadId, { archivedAt: Date.now() });
-      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, ...archived() });
+      const closedByAllowed = task.closedBy.botId === from.id || (deps.peerAllowed?.(task.closedBy.botId) ?? true);
+      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, ...(closedByAllowed ? { closedBy: task.closedBy.name } : {}), ...archived() });
     }
     store.appendMessage(threadId, {
       role: "bot",

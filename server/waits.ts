@@ -53,6 +53,7 @@ export type WaitCondition =
 export type WaitSetBy = "owner" | "person";
 export interface WaitNotice { status: "fired" | "expired" | "stopped"; text: string }
 export interface WaitRecord {
+  sessionRole?: string;
   id: string; botId: string; threadId: string; label: string; condition: WaitCondition; followUp?: string; automationId?: string;
   assignmentId?: string;
   /** Security invariant: harness-set only, from the records of the turn that set it (wait-host.ts waitSetBy). Absent, on an
@@ -69,6 +70,8 @@ export interface WaitRecord {
   followUpRetryAt?: number; followUpTries?: number;
 }
 export interface NewWait {
+  /** Security invariant: resolved by the host, never accepted from tool arguments. */
+  sessionRole?: () => string | undefined;
   botId: string; threadId: string; label: string; condition: NewWaitCondition; followUp?: string; automationId?: string; hours?: number; assignmentId?: string;
   /** Asked again right before the wait is stored, after the checks `create` awaits; a refusal text stores nothing, so work stopped meanwhile leaves no wait behind. Never saved. */
   stillAllowed?: () => string | null;
@@ -112,6 +115,7 @@ const conditionSchema = z.union([
   z.object({ kind: z.literal("thread_idle"), threadId: z.string(), title: z.string() }),
 ]);
 const recordSchema = z.object({
+  sessionRole: z.string().min(1).max(64).optional(),
   id: z.string(),
   botId: z.string(),
   threadId: z.string(),
@@ -254,7 +258,9 @@ export class WaitManager {
     if (crowded) return crowded;
     const now = this.now();
     const setBy = input.setBy?.(), lends = input.lends?.() === true;
+    const sessionRole = input.sessionRole?.();
     const wait: WaitRecord = {
+      ...(sessionRole ? { sessionRole } : {}),
       id: randomUUID(),
       botId: input.botId,
       threadId: input.threadId,

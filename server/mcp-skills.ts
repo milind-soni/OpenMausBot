@@ -216,12 +216,19 @@ export interface McpSkillsDeps {
   connections?: Pick<AppConnections, "capabilities" | "request">;
   mountedServers(bot: BotRecord): Record<string, McpServerSpec>;
   signedInServer(name: string, server: McpServerSpec): Promise<McpServerSpec | null>;
+  /** Optional RBAC MCP server allowlist check for `(botId, threadId, serverName, sessionRole)`. */
+  isMcpAllowed?(botId: string, threadId: string | undefined, serverName: string, sessionRole?: string): boolean;
   now?(): number;
 }
 
+export interface McpSkillsContext {
+  threadId?: string;
+  sessionRole?: string;
+}
+
 export interface McpSkills {
-  offered(bot: BotRecord, known: ReadonlySet<string>, signal: AbortSignal): Promise<McpSkillOffer[]>;
-  fetch(bot: BotRecord, source: string, signal: AbortSignal): Promise<{ skills: ImportedSkill[] } | { error: string }>;
+  offered(bot: BotRecord, known: ReadonlySet<string>, signal: AbortSignal, context?: McpSkillsContext): Promise<McpSkillOffer[]>;
+  fetch(bot: BotRecord, source: string, signal: AbortSignal, context?: McpSkillsContext): Promise<{ skills: ImportedSkill[] } | { error: string }>;
 }
 
 export function createMcpSkills(deps: McpSkillsDeps): McpSkills {
@@ -257,21 +264,27 @@ export function createMcpSkills(deps: McpSkillsDeps): McpSkills {
     }
   };
 
-  const serversSafeToList = (bot: BotRecord) => Object.entries(deps.mountedServers(bot))
-    .filter(([name, spec]) => isRemoteMcpServer(spec) && canUseMcpServer(bot.toolScope, name));
+  const serversSafeToList = (bot: BotRecord, context?: McpSkillsContext) => Object.entries(deps.mountedServers(bot))
+    .filter(([name, spec]) =>
+      isRemoteMcpServer(spec)
+      && canUseMcpServer(bot.toolScope, name)
+      && (!deps.isMcpAllowed || deps.isMcpAllowed(bot.id, context?.threadId, name, context?.sessionRole)));
 
   return {
-    async offered(bot, known, signal) {
-      const lists = await Promise.all(serversSafeToList(bot).map(([name, spec]) => listed(name, spec, signal)));
+    async offered(bot, known, signal, context) {
+      const lists = await Promise.all(serversSafeToList(bot, context).map(([name, spec]) => listed(name, spec, signal)));
       return lists.flat().filter((entry) => !known.has(entry.name)).slice(0, OFFERS_MAX)
         .map((entry) => ({ server: entry.server, name: entry.name, description: entry.description, source: mcpSkillSource(entry.server, entry.uri) }));
     },
-    async fetch(bot, source, signal) {
+    async fetch(bot, source, signal, context) {
       const parsed = parseMcpSkillSource(source);
       if (!parsed) return { error: "an MCP skill's source is mcp:<server>:<skill uri>, copied from skills_list" };
       const mounted = deps.mountedServers(bot);
       const spec = Object.hasOwn(mounted, parsed.server) ? mounted[parsed.server]! : undefined;
       if (!spec || !canUseMcpServer(bot.toolScope, parsed.server)) return { error: `MCP server "${parsed.server}" is not one of this bot's` };
+      if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, context?.threadId, parsed.server, context?.sessionRole)) {
+        return { error: `MCP server "${parsed.server}" is not available in this role` };
+      }
       if (!isRemoteMcpServer(spec)) return { error: `MCP server "${parsed.server}" runs on this computer, and skills come only from remote MCP servers for now` };
       const signed = await deps.signedInServer(parsed.server, spec).catch(() => null);
       if (!signed) return { error: `sign in to MCP server "${parsed.server}" first` };

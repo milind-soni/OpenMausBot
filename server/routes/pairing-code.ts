@@ -9,11 +9,12 @@ import { pairingLinkBase } from "../pairing-base.ts";
 import { pairingRequest } from "../pairing-request.ts";
 import type { PhoneRelay } from "../phone-relay.ts";
 import { requestOrigin, type RequestAuth } from "../request-auth.ts";
-import { formatPairingCode, type SessionRegistry } from "../sessions.ts";
+import { formatPairingCode, type Scope, type SessionRegistry } from "../sessions.ts";
 import { userErrorFields } from "../user-errors.ts";
 
 export interface PairingCodeDeps {
   sessions: Pick<SessionRegistry, "isLive" | "openPairing">;
+  roles?: { scopesFor(name: string): Scope[] | null };
   publicUrl(): string | null;
   serverName(): string;
   relay(): Pick<PhoneRelay, "invite" | "status"> | null;
@@ -28,9 +29,16 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
   }
   const requested = pairingRequest(body);
   if ("error" in requested) return json(res, 400, requested);
+  let effective = requested;
+  if (requested.role) {
+    if (!deps.roles) return json(res, 503, { error: "role store is unavailable" });
+    const roleScopes = deps.roles.scopesFor(requested.role);
+    if (!roleScopes) return json(res, 400, { error: `unknown role: ${requested.role}` });
+    effective = { ...requested, scopes: roleScopes };
+  }
   let opened: ReturnType<SessionRegistry["openPairing"]>;
   try {
-    opened = deps.sessions.openPairing(requested.installation && !requested.renewal ? { ...requested, restore: true } : requested);
+    opened = deps.sessions.openPairing(effective.installation && !effective.renewal ? { ...effective, restore: true } : effective);
   } catch (error) {
     const refused = (error as { code?: unknown }).code;
     if (refused === "cloud_personal" || refused === "installation_removed") return json(res, 403, { error: (error as Error).message, code: refused, ...userErrorFields(error) });
@@ -47,6 +55,7 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
     code,
     credential: opened.credential,
     expiresAt: opened.expiresAt,
+    ...(effective.role ? { role: effective.role } : {}),
     url: base ? `${base}/pair#code=${code}` : null,
     inviteUrl: invite,
     serverName, ...(relay ? { relay: relay.status() } : {}), phoneSecrets: deps.phoneSecretsReady(),

@@ -2,7 +2,7 @@
 // to answer words it never saw.
 
 import { newId } from "./contracts.ts";
-import { chatFollowups, saveChatFollowup, settleChatFollowups } from "./message-db.ts";
+import { chatFollowups, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
 import { drainCoalesceHead, DRAIN_COALESCE_MAX_ITEMS } from "./admission.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
@@ -27,8 +27,12 @@ export interface ChannelQueueItem {
   pointed?: RoomPick;
   /** Spoken in this room meeting: it runs as its own turn and is never steered into another. */
   meetingId?: string;
+  /** RBAC role of the session that queued this room message. */
+  sessionRole?: string;
   queuedAt: number;
 }
+
+type StoredChannelPayload = FollowupPayload & { reaction?: string; pointed?: RoomPick; sessionRole?: string };
 
 interface ChannelQueueEntry {
   groupId: string;
@@ -73,10 +77,12 @@ export function restoreChannelMessages(): void {
     const entry = queues.get(row.threadId) ?? { groupId: row.ownerId, items: [] };
     if (entry.groupId !== row.ownerId) throw new Error("queued task belongs to another channel");
     // a channel line is only ever stamped "api"; "call" belongs to 1:1 rows
-    const { via, ...payload } = row.payload;
+    const { via, sessionRole, ...payload } = row.payload as StoredChannelPayload;
+    const cleanRole = typeof sessionRole === "string" && sessionRole.trim() ? sessionRole.trim() : undefined;
     entry.items.push({
       ...payload,
       ...(via === "api" ? { via } : {}),
+      ...(cleanRole ? { sessionRole: cleanRole } : {}),
       id: row.id,
       mode: row.payload.mode ?? "chat",
       queuedAt: row.payload.queuedAt ?? Date.now(),
@@ -107,10 +113,12 @@ export function queueChannelMessage(
     widgetPress?: Message["widgetPress"];
     pointed?: RoomPick;
     meetingId?: string;
+    sessionRole?: string;
   } = {},
 ): QueuedChannelMessage {
   const entry = queues.get(threadId) ?? { groupId, items: [] };
   if (entry.groupId !== groupId) throw new Error("queued task belongs to another channel");
+  const sessionRole = options.sessionRole?.trim() || undefined;
   const item: ChannelQueueItem = {
     id: newId(),
     text,
@@ -126,6 +134,7 @@ export function queueChannelMessage(
     ...(options.widgetPress ? { widgetPress: options.widgetPress } : {}),
     ...(options.pointed ? { pointed: options.pointed } : {}),
     ...(options.meetingId ? { meetingId: options.meetingId } : {}),
+    ...(sessionRole ? { sessionRole } : {}),
     queuedAt: Date.now(),
   };
   saveChatFollowup({ id: item.id, kind: "channel", ownerId: groupId, threadId, payload: item });
@@ -358,7 +367,7 @@ function dropEndedHead(entry: ChannelQueueEntry, over: (meetingId: string) => bo
 /** Removing first makes repeated settle notifications harmless. */
 export function drainChannelMessages(
   isWorking: (groupId: string, threadId: string) => boolean,
-  run: (input: { groupId: string; threadId: string; items: ChannelQueueItem[] }) => void | Promise<void>,
+  run: (input: { groupId: string; threadId: string; items: ChannelQueueItem[]; sessionRole?: string }) => void | Promise<void>,
   ended?: { over(meetingId: string): boolean; dropped(threadId: string): void },
 ): void {
   retryHeldChannelQueueRestores();
@@ -382,8 +391,9 @@ export function drainChannelMessages(
     settleChatFollowups(ids, "dispatching");
     entry.items.splice(0, group.length);
     if (entry.items.length === 0) queues.delete(threadId);
+    const sessionRole = group[0]?.sessionRole;
     let running: void | Promise<void>;
-    try { running = run({ groupId: entry.groupId, threadId, items: group }); }
+    try { running = run({ groupId: entry.groupId, threadId, items: group, ...(sessionRole ? { sessionRole } : {}) }); }
     catch (error) { console.warn("channel-queue: queued dispatch threw", error); running = Promise.reject(error); }
     void Promise.resolve(running).then(
       () => settleChatFollowups(ids, null),
@@ -397,12 +407,14 @@ export function headChannelGroup(items: readonly ChannelQueueItem[]): ChannelQue
 }
 
 function coalesceIdentity(item: ChannelQueueItem): string {
-  if (item.via === "api") return `api:${item.id}`;
   if (item.meetingId) return `meeting:${item.id}`;
-  if (item.mode !== "chat") return `mode:${item.mode}:${item.id}`;
-  if (item.widgetBotId) return `widget:${item.id}`;
-  if (item.pointed) return `pointed:${item.id}`;
-  return item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+  const role = item.sessionRole ?? "";
+  if (item.via === "api") return `api:${role}:${item.id}`;
+  if (item.mode !== "chat") return `mode:${item.mode}:${role}:${item.id}`;
+  if (item.widgetBotId) return `widget:${role}:${item.id}`;
+  if (item.pointed) return `pointed:${role}:${item.id}`;
+  const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+  return `${person}|role:${role}`;
 }
 
 /** A meeting that ends drops the lines it still had waiting. */

@@ -56,6 +56,8 @@ export interface ChatAppsMcpDeps {
   connections?: AppConnections;
   probe?: typeof probeMcpServer;
   startupProbes?: boolean;
+  /** Optional RBAC MCP server allowlist check for `(botId, threadId, serverName, sessionRole)`. */
+  isMcpAllowed?(botId: string, threadId: string | undefined, serverName: string, sessionRole?: string): boolean;
   log?(line: string): void;
   now?(): number;
 }
@@ -64,6 +66,7 @@ export interface McpAppCallArgs {
   bot: { id: string; name: string };
   threadId: string;
   input: Record<string, unknown>;
+  sessionRole?: string;
   authored?(messageId: string): void;
 }
 
@@ -71,14 +74,19 @@ export interface ChatAppsMcp {
   readonly catalog: McpAppCatalog;
   readonly connections: AppConnections;
   recordMcpAppCall(args: McpAppCallArgs): Promise<AgentCardResult>;
-  access(row: Message & { app: AppPayload }, threadId: string): { can: AppCan; blocked?: AppDocument["blocked"] };
+  access(row: Message & { app: AppPayload }, threadId: string, sessionRole?: string): { can: AppCan; blocked?: AppDocument["blocked"] };
   rpc(request: McpRpcRequest): Promise<McpRpcAnswer>;
-  turnMounts(custom: Record<string, McpServerSpec>, toolScope?: unknown): { mcpApps?: Record<string, { extension: boolean }> };
+  turnMounts(custom: Record<string, McpServerSpec>, toolScope?: unknown, opts?: { botId?: string; threadId?: string; sessionRole?: string }): { mcpApps?: Record<string, { extension: boolean }> };
   hasApps(name: string): boolean | undefined;
   probeOptions(name: string, server: StoredMcpServer): McpProbeOptions;
   /** One of the bot's MCP servers for a call made outside a turn, through the same connection an app's own calls use. A
    * server each person connects for themselves is not reached this way. */
-  openServer: GateServers["open"];
+  openServer(
+    bot: Parameters<GateServers["open"]>[0],
+    person: Parameters<GateServers["open"]>[1],
+    name: Parameters<GateServers["open"]>[2],
+    opts?: { threadId?: string; sessionRole?: string },
+  ): ReturnType<GateServers["open"]>;
   signedInServer(name: string, server: McpServerSpec): Promise<McpServerSpec | null>;
   serverChanged(name: string): void;
   forgetServer(name: string): void;
@@ -211,6 +219,9 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     const mounted = deps.mountedServers(bot);
     const server = Object.hasOwn(mounted, name) ? mounted[name] : undefined;
     if (!server || !canUseMcpServer(bot.toolScope, name)) return { ok: false, status: 404, error: "That server is not one of this bot's." };
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, threadId, name, args.sessionRole)) {
+      return { ok: false, status: 403, error: "That server is not available in this role." };
+    }
     if (storedServer(name, deps.storedServers()[name])?.apps === false) return { ok: false, status: 409, error: "Apps are off for that server." };
 
     const spec = await signedIn(name, server);
@@ -263,7 +274,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
   const OPEN: AppCan = { serverTools: true, serverResources: true, message: true, openLinks: true, modelContext: true };
   const CLOSED: AppCan = { ...OPEN, serverTools: false, serverResources: false };
 
-  function blockedReason(name: string, threadId: string): AppBlockedReason | null {
+  function blockedReason(name: string, threadId: string, sessionRole?: string): AppBlockedReason | null {
     const stored = storedServer(name, deps.storedServers()[name]);
     if (!stored) return "server-removed";
     if (!stored.enabled) return "server-disabled";
@@ -271,12 +282,13 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     if (isRemoteMcpServer(stored) && deps.oauth.authState(name, stored.url) === "needs-sign-in") return "signed-out";
     const bot = store.botByThread(threadId);
     if (!bot || !Object.hasOwn(deps.mountedServers(bot), name) || !canUseMcpServer(bot.toolScope, name)) return "server-removed";
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, undefined, name, sessionRole)) return "server-removed";
     return null;
   }
 
-  function access(row: Message & { app: AppPayload }, threadId: string): { can: AppCan; blocked?: AppDocument["blocked"] } {
+  function access(row: Message & { app: AppPayload }, threadId: string, sessionRole?: string): { can: AppCan; blocked?: AppDocument["blocked"] } {
     const ref = row.app.mcp;
-    const reason = ref ? blockedReason(ref.server, threadId) : "server-removed";
+    const reason = ref ? blockedReason(ref.server, threadId, sessionRole) : "server-removed";
     if (!reason) return { can: { ...OPEN } };
     return { can: { ...CLOSED }, blocked: { reason, text: appBlockedText(reason, ref?.serverTitle ?? ref?.server) } };
   }
@@ -346,10 +358,11 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     return { status: 200, body };
   }
 
-  const openServer: GateServers["open"] = async (bot, _person, name) => {
+  const openServer: ChatAppsMcp["openServer"] = async (bot, _person, name, opts) => {
     const stored = storedServer(name, deps.storedServers()[name]);
     const label = name;
     if (!stored) return { ok: false, reason: "not-granted", label };
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, opts?.threadId, name, opts?.sessionRole)) return { ok: false, reason: "not-granted", label };
     if (deps.personMcp?.().includes(name) || !stored.enabled) return { ok: false, reason: "not-connected", label };
     if (isRemoteMcpServer(stored) && deps.oauth.authState(name, stored.url) === "needs-sign-in") return { ok: false, reason: "not-connected", label };
     const full = store.bot(bot.id);
@@ -387,7 +400,11 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
       return answer;
     };
     if (!ref) return done({ status: 404, body: { error: "That app has no server to call." } });
-    const reason = blockedReason(ref.server, threadId);
+    const sessionRole = request.auth.kind === "session" ? request.auth.session.role : undefined;
+    if (deps.isMcpAllowed && !deps.isMcpAllowed(bot.id, request.auth.kind === "session" ? undefined : threadId, ref.server, sessionRole)) {
+      return done(rpcError(403, -32000, "This MCP server is not available in this role."));
+    }
+    const reason = blockedReason(ref.server, threadId, sessionRole);
     const text = (why: AppBlockedReason) => appBlockedText(why, ref.serverTitle ?? ref.server);
     const signIn = () => rpcError(401, -32000, "Sign-in needed", { signIn: { server: ref.server } });
     if (reason === "signed-out") return done(signIn());
@@ -456,10 +473,15 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     }).catch((error: unknown) => log(`probe of ${name} failed: ${String(error)}`));
   }
 
-  function turnMounts(custom: Record<string, McpServerSpec>, toolScope?: unknown): { mcpApps?: Record<string, { extension: boolean }> } {
+  function turnMounts(
+    custom: Record<string, McpServerSpec>,
+    toolScope?: unknown,
+    opts?: { botId?: string; threadId?: string; sessionRole?: string },
+  ): { mcpApps?: Record<string, { extension: boolean }> } {
     const mcpApps: Record<string, { extension: boolean }> = {};
     const stored = deps.storedServers();
     for (const [name, server] of Object.entries(custom)) {
+      if (opts?.botId && deps.isMcpAllowed && !deps.isMcpAllowed(opts.botId, opts.threadId, name, opts.sessionRole)) continue;
       if (storedServer(name, stored[name])?.apps === false) continue;
       const entry = catalog.get(name, server);
       if (catalog.stale(name, server) && canUseMcpServer(toolScope, name)) probeStale(name);

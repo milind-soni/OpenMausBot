@@ -179,6 +179,7 @@ export const routineRequestCardDataSchema = z.object({
   threadId: z.string().min(1).max(128),
   createdAt: z.number().int().nonnegative(),
   operation: storedOperationSchema,
+  proposedByRole: z.string().min(1).max(64).optional(),
   appliedAt: z.number().int().nonnegative().optional(),
   resultId: z.string().min(1).max(128).optional(),
   undo: storedUndoSchema.optional(),

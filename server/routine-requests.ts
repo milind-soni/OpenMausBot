@@ -12,6 +12,7 @@ import { normalizeCronSchedule, nextCronRuns } from "../shared/routine-schedule.
 import { newId } from "./contracts.ts";
 import { UNDO_STALE, type DirectApply, type DirectApplyCheck } from "./direct-apply.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { checkRoutineRequestOwnership, narrowRoutineRequestRole, restrictedRoleOf } from "./host/rbac-guards.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
 import {
   ENGINE_ID, intervalWindowMinutes, jsonObjectSchema, MAX_DATE_MS, ROUTINE_ID, routineProposalSchema, routineRequestCardDataSchema, storedScheduleSchema,
@@ -20,16 +21,7 @@ import {
 } from "./routine-request-schemas.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { keepsOneConversationByDefault } from "./routine-input.ts";
 import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts"; import { heldRoutineOf, routineOf, routineWhereOf } from "./routine-list.ts";
-import {
-  intervalHasRestrictions,
-  nextOccurrence,
-  type Routine,
-  type RoutineInput,
-  type RoutineManager,
-  type RoutineRequestCommit,
-  type RoutineSchedule,
-  type RoutineScheduleInput,
-} from "./routines.ts";
+import { intervalHasRestrictions, nextOccurrence, type Routine, type RoutineInput, type RoutineManager, type RoutineRequestCommit, type RoutineSchedule, type RoutineScheduleInput } from "./routines.ts";
 import type {
   RoutineRequestCardData,
   RoutineRequestChanges,
@@ -129,6 +121,7 @@ export interface ProposeRoutineRequestArgs {
   /** Untrusted model output; normalized by routineProposalSchema in propose(). */
   proposal: unknown;
   from?: { botId: string; name: string; color: string };
+  proposedByRole?: string; // RBAC role active on the turn proposing this routine change, if restricted.
   /** Caller/turn lease, checked synchronously right before the durable card append. */
   canCommit?: () => boolean;
 }
@@ -879,6 +872,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
   if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
   const snapshot: RoutineRequestSnapshot = {
+    ...(deleting && routine.createdByRole ? { createdByRole: routine.createdByRole } : {}),
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
     schedule: enabledOnly && routine.schedule.type === "once" ? { type: "once", at: Math.max(0, Math.trunc(routine.schedule.at)) } : requestSchedule(routine.schedule),
@@ -953,13 +947,14 @@ export class RoutineRequestService {
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
     const requestId = newId();
+    const proposedByRole = restrictedRoleOf(args.proposedByRole);
     const payload: RoutineRequestCardData = {
       version: 1,
       requestId,
       botId,
       threadId,
       createdAt: cardAt,
-      operation,
+      operation, ...(proposedByRole ? { proposedByRole } : {}),
     };
     const definition = effectiveDefinition(operation, this.routines);
     const timeZone = definition?.schedule.type === "cron" ? definition.schedule.timeZone : this.timeZone();
@@ -1010,7 +1005,7 @@ export class RoutineRequestService {
     if (!automatic) return proposal;
     let result: ResolveRoutineRequestResult;
     try {
-      result = this.resolve({ botId, threadId, requestId, behavior: "allow" });
+      result = this.resolve({ botId, threadId, requestId, behavior: "allow", ...(proposedByRole ? { callerRole: proposedByRole } : {}) });
     } catch (error) {
       result = { claimed: true, state: "invalid", error: error instanceof Error ? error.message : String(error), status: error instanceof RoutineRequestError ? error.status : 400 };
     }
@@ -1129,7 +1124,7 @@ export class RoutineRequestService {
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
-          }).id;
+          }, undefined, restrictedRoleOf(before.createdByRole) ? { createdByRole: before.createdByRole } : undefined).id;
           break;
         }
         default:
@@ -1176,6 +1171,7 @@ export class RoutineRequestService {
     threadId: string;
     requestId: string;
     behavior: string | undefined;
+    callerRole?: string;
   }): ResolveRoutineRequestResult {
     const message = this.store
       .messagesFor(args.threadId)
@@ -1231,6 +1227,9 @@ export class RoutineRequestService {
       return { claimed: true, state: "already_settled", behavior: card.answered };
     }
 
+    const narrowed = narrowRoutineRequestRole(payload.proposedByRole, args.callerRole);
+    if (!narrowed.ok) return narrowed.result;
+    const effectiveRole = narrowed.role;
     try {
       const fingerprint = routineRequestFingerprint(payload, message.id);
       const receipt = this.routines.routineRequestReceipt(payload.requestId);
@@ -1245,14 +1244,10 @@ export class RoutineRequestService {
         ) {
           throw new RoutineRequestError("This routine request does not match its durable commit receipt", 409);
         }
-        return this.settleApplied(
-          args.threadId,
-          message.id,
-          card,
-          payload,
-          receipt.resultId,
-          receipt.appliedAt,
-        );
+        if (receipt.action === "create" && restrictedRoleOf(effectiveRole) && routineOf(this.routines, receipt.resultId)?.createdByRole !== effectiveRole) {
+          throw new RoutineRequestError("The existing routine belongs to another role.", 403);
+        }
+        return this.settleApplied(args.threadId, message.id, card, payload, receipt.resultId, receipt.appliedAt);
       }
       if (card.expired) {
         return {
@@ -1266,12 +1261,15 @@ export class RoutineRequestService {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
         return { claimed: true, state: "denied" };
       }
+      const ownershipError = checkRoutineRequestOwnership(payload.operation.action, effectiveRole, () =>
+        payload.operation.action !== "create" ? ownedRoutine(this.routines, payload.operation.routineId, payload.operation.forBot?.botId ?? payload.botId) : null);
+      if (ownershipError) return ownershipError;
       revalidateOperation(payload.operation, this.routines, payload.botId, this.now());
       if (payload.operation.forBot && this.validateTarget) {
         const refusal = this.validateTarget(payload.botId, payload.operation.forBot);
         if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       }
-      const resultId = this.apply(payload, message.id, fingerprint);
+      const resultId = this.apply(payload, message.id, fingerprint, effectiveRole);
       return this.settleApplied(args.threadId, message.id, card, payload, resultId);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
@@ -1356,7 +1354,7 @@ export class RoutineRequestService {
     }
   }
 
-  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): string {
+  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string, effectiveRole?: string): string {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
@@ -1371,7 +1369,7 @@ export class RoutineRequestService {
           action: "create",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
-        }).id;
+        }, restrictedRoleOf(effectiveRole) ? { createdByRole: effectiveRole } : undefined).id;
       }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
@@ -1416,7 +1414,7 @@ export class RoutineRequestService {
           action: "run_now",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
-        });
+        }, undefined, restrictedRoleOf(effectiveRole) ? { overrideRole: effectiveRole } : undefined);
         if (!run) throw new RoutineRequestError("That routine no longer exists", 404);
         return run.id;
       }
