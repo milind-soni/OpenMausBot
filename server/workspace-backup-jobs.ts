@@ -387,11 +387,11 @@ export class WorkspaceBackupJobManager {
 
       this.byRequest.set(requestKey, jobId);
 
-      const snapshotCore = async () => {
+      const snapshotCore = async (key: Buffer) => {
         const db1 = openJobDb(jobDir!);
         try {
           const { counters, privacy } = await snapshotCoreChunk({
-            db: db1, dataDir: this.options.dataDir, jobDir: jobDir!, jobId, salt, masterKey: masterKey!,
+            db: db1, dataDir: this.options.dataDir, jobDir: jobDir!, jobId, salt, masterKey: key,
           });
           db1.prepare("UPDATE job SET phase = 'scanning', privacy_json = ?, counters_json = ?, updated_at = ? WHERE id = ?")
             .run(JSON.stringify(serializePrivacy(privacy)), JSON.stringify(counters), Date.now(), jobId);
@@ -404,7 +404,7 @@ export class WorkspaceBackupJobManager {
         this.holdKey(jobId, masterKey);
         const keyCopy = Buffer.from(masterKey);
         void params.exclusive(async () => {
-          await snapshotCore();
+          await snapshotCore(keyCopy);
           if (pending.cancelled) {
             this.byRequest.delete(requestKey);
             this.removeJobDir(jobId);
@@ -437,7 +437,7 @@ export class WorkspaceBackupJobManager {
       }
 
       try {
-        await params.exclusive(snapshotCore);
+        await params.exclusive(() => snapshotCore(masterKey!));
       } catch (error) {
         this.byRequest.delete(requestKey);
         this.removeJobDir(jobId);
@@ -746,6 +746,7 @@ export class WorkspaceBackupJobManager {
         handoffToStrict = true;
         this.strictExclusiveRunning++;
         const keyCopy = Buffer.from(keyToUse);
+        let startedStrictWorker = false;
         void params.exclusive(async () => {
           if (pendingResume.cancelled) {
             this.byRequest.delete(requestKey);
@@ -758,11 +759,15 @@ export class WorkspaceBackupJobManager {
             return;
           }
           markRunning();
+          startedStrictWorker = true;
           const workerDone = this.spawnWorker(jobId, params.requestId, params.owner, keyCopy, true, params.stillAuthorized);
           releaseResume();
           await workerDone;
         }).catch((error: unknown) => {
-          if (!pendingResume.cancelled) this.recordFatalFailure(jobId, jobDir, error);
+          const busyRefusal = (error as { code?: unknown } | null)?.code === WORKSPACE_BUSY_CODE;
+          if (!pendingResume.cancelled && (startedStrictWorker || !busyRefusal)) {
+            this.recordFatalFailure(jobId, jobDir, error);
+          }
         }).finally(() => {
           releaseResume();
           this.strictExclusiveRunning--;

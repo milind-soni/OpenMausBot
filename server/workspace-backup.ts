@@ -536,7 +536,6 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const isV2 = isV2StagedManifest(manifest);
   const kept = (entry: Entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path);
   const instructionFiles: Array<{ path: string; size: number; mode: number }> = [];
   const legacyMessageFiles: string[] = [];
@@ -550,8 +549,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
       return;
     }
     ensurePrivateDir(dirname(destination), prepared, preparedDirs);
-    const durableCore = !entry.path.includes("/") || DATA_TABLES.test(entry.path);
-    if (copyRegular(join(stagedDir, "data", entry.path), destination, !isV2 || durableCore, copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
+    if (copyRegular(join(stagedDir, "data", entry.path), destination, true, copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
     if (entry.size <= MAX_METADATA_BYTES && INSTRUCTION_FILE.test(entry.path)) instructionFiles.push({ path: entry.path, size: entry.size, mode: entry.mode });
     if (/^messages-[^/]+\.json$/.test(entry.path)) legacyMessageFiles.push(entry.path);
   });

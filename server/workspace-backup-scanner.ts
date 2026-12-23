@@ -234,6 +234,7 @@ export async function snapshotCoreChunk(options: {
     };
 
     const coreItems: ChunkFileInput[] = [];
+    const pendingRootEntries: Array<{ path: string; fsPath: string; type: "file" | "directory"; size: number; mode: number }> = [];
     const pendingDirs: Array<{ dirPath: string; fsPath: string; chain: string[] }> = [];
     const seenLower = new Map<string, string>();
     const claimPath = (path: string) => {
@@ -268,10 +269,9 @@ export async function snapshotCoreChunk(options: {
 
       claimPath(name);
       if (stat.isDirectory()) {
-        coreItems.push({ path: name, type: "directory", mode: 0o700 });
-        pendingDirs.push({ dirPath: name, fsPath: source, chain: [root, source] });
-        // Capture bots/<id>/data.duckdb(.wal) while DataEngine is released under the maintenance lock.
         if (name === "bots") {
+          coreItems.push({ path: name, type: "directory", mode: 0o700 });
+          pendingDirs.push({ dirPath: name, fsPath: source, chain: [root, source] });
           for (const botId of readdirSync(source).sort()) {
             const botDir = join(source, botId);
             const botRel = `bots/${botId}`;
@@ -295,16 +295,21 @@ export async function snapshotCoreChunk(options: {
               coreItems.push({ path: dbRel, type: "file", mode: 0o600, sourcePath: dbPath });
             }
           }
+        } else {
+          pendingRootEntries.push({ path: name, fsPath: source, type: "directory", size: 0, mode: 0o700 });
+          pendingDirs.push({ dirPath: name, fsPath: source, chain: [root, source] });
         }
       } else if (stat.isFile()) {
         const sanitized = sanitizeTopLevelFile(name, source, root, privacy, inlineRegistry);
         if (sanitized !== null) {
           coreItems.push({ path: name, type: "file", mode: 0o600, content: sanitized });
           if (name === "bots.json" || name === "groups.json") writeJson(join(rosterDir, name), JSON.parse(sanitized.toString("utf8")));
-        } else {
+        } else if (SNAPSHOT_DATABASES[name] || name === "bots.json" || name === "groups.json" || name === "thread-starters.json") {
           const effectiveSource = SNAPSHOT_DATABASES[name] ? join(coreStage, SNAPSHOT_DATABASES[name]) : source;
           coreItems.push({ path: name, type: "file", mode: stat.mode & 0o100 ? 0o700 : 0o600, sourcePath: effectiveSource });
           if (name === "bots.json" || name === "groups.json") copyFileSync(source, join(rosterDir, name));
+        } else {
+          pendingRootEntries.push({ path: name, fsPath: source, type: "file", size: stat.size, mode: stat.mode & 0o100 ? 0o700 : 0o600 });
         }
       } else {
         throw new Error(`Cannot back up special or live runtime file: ${name}`);
@@ -338,6 +343,10 @@ export async function snapshotCoreChunk(options: {
       const insertEntry = db.prepare("INSERT INTO entries (path, path_lower, fs_path, type, size, mode, chunk_index, special_kind) VALUES (?, ?, ?, ?, ?, ?, 0, 'core')");
       for (const entry of manifestEntries) {
         insertEntry.run(entry.path, entry.path.toLowerCase(), "", entry.type, entry.size, entry.mode);
+      }
+      const insertBulkEntry = db.prepare("INSERT INTO entries (path, path_lower, fs_path, type, size, mode, chunk_index, special_kind) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)");
+      for (const entry of pendingRootEntries) {
+        insertBulkEntry.run(entry.path, entry.path.toLowerCase(), entry.fsPath, entry.type, entry.size, entry.mode);
       }
       db.prepare("INSERT INTO chunks (chunk_index, kind, status, entries_count, files_count, dirs_count, plain_bytes, cipher_bytes, cipher_sha256, file_name, committed_at) VALUES (0, 'core', 'committed', ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(chunkRecord.entries, chunkRecord.files, chunkRecord.directories, chunkRecord.plainBytes, chunkRecord.cipherBytes, chunkRecord.cipherSha256, coreFile, Date.now());
@@ -389,11 +398,26 @@ export function scanNextBatch(options: {
       }
       const prefix = row.dir_path;
       const chain = JSON.parse(row.chain_json) as string[];
+      let dirStat: Stats;
+      try { dirStat = lstatSync(row.fs_path); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          markDone.run(row.id);
+          continue;
+        }
+        throw error;
+      }
+      const dirName = basename(row.fs_path);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || installedDependencyFolder(row.fs_path, dirName, dirStat) ||
+        bytecodeCache(dirName, dirStat) || nestedCacheFolder(prefix, dirName, dirStat) || browserProfileFolder(row.fs_path, dirStat)) {
+        markDone.run(row.id);
+        continue;
+      }
       let names: string[];
       try {
         names = readdirSync(row.fs_path).sort();
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") {
           markDone.run(row.id);
           continue;
         }

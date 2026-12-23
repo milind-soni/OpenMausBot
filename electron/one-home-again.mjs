@@ -83,7 +83,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     const job = `/api/workspace-backup/export-jobs/${randomUUID()}`, body = { password, clientState: {} };
     const until = now() + EXPORT_MAX_MS;
     // Until My Cloud has answered the start, it is asked again with the same job: a second ask finds the first one.
-    let started = false, lostSince = null, lost = null;
+    let started = false, lostSince = null, lost = null, resumeLostSince = null;
     for (;;) {
       let state = null;
       try { state = await session.call(started ? "GET" : "POST", job, started ? undefined : body); } catch (error) { lost = error; }
@@ -104,20 +104,22 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
           let resumed = null;
           try { resumed = await session.call("POST", `${job}/resume`, { password }); } catch (error) { lost = error; }
           if (resumed && resumed.status < 500) {
-            lostSince = null;
+            resumeLostSince = null;
             const resumeSaid = sentence(resumed.body?.error);
             if (resumeSaid && BUSY.test(resumeSaid) && (resumed.status === 409 || resumed.body?.state === "failed")) throw busy(resumeSaid);
             if (!resumed.ok) throw new Error(resumeSaid ?? "My Cloud could not resume its backup.");
             if (resumed.body?.state === "ready" && typeof resumed.body.id === "string") return resumed.body.id;
           } else {
-            lostSince ??= now();
+            resumeLostSince ??= now();
             if (resumed) lost = new Error(sentence(resumed.body?.error) ?? `My Cloud answered ${resumed.status}.`);
-            if (now() - lostSince >= UNANSWERED_MS) throw lost;
+            if (now() - resumeLostSince >= UNANSWERED_MS) throw lost;
           }
         } else if (state.body?.state === "failed") {
           throw new Error(said ?? "My Cloud could not make its backup.");
         } else if (state.body?.state !== "running") {
           throw new Error("My Cloud could not make its backup.");
+        } else {
+          resumeLostSince = null;
         }
       } else {
         lostSince ??= now();

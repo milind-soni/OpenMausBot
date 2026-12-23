@@ -1,4 +1,4 @@
-import { realpathSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
@@ -168,6 +168,7 @@ async function run(): Promise<void> {
       const destination = join(chunksDir, chunk.file_name);
       const retryCounts = new Map<string, number>();
       let chunkRetries = 0;
+      let chunkRebuilds = 0;
       let packedRecord: V2ChunkRecord | undefined;
 
       for (;;) {
@@ -218,9 +219,20 @@ async function run(): Promise<void> {
               await delay(150);
               continue;
             }
-            items = items.filter((item) => item.path !== error.relativePath);
-            counters.concurrentSkipped++;
-            if (counters.concurrentExamples.length < 5) counters.concurrentExamples.push(error.relativePath);
+            const noteSkipped = (relPath: string) => {
+              counters.concurrentSkipped++;
+              if (counters.concurrentExamples.length < 5) counters.concurrentExamples.push(relPath);
+            };
+            items = items.filter((item) => {
+              if (item.path === error.relativePath) { noteSkipped(item.path); return false; }
+              if (error.vanished && item.type === "file" && item.sourcePath && !existsSync(item.sourcePath)) {
+                noteSkipped(item.path);
+                return false;
+              }
+              return true;
+            });
+            chunkRebuilds++;
+            if (chunkRebuilds > 16) throw new Error("Too many workspace files changed concurrently while packing a backup batch. Pause background writers and retry.");
             continue;
           }
           if (error instanceof ConcurrentFileChangeError && input.strictQuiesce) {

@@ -12,7 +12,9 @@ import { createWorkspaceBackupRoutes } from "./workspace-backup-http.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
 import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { passwordKey } from "./workspace-backup-common.ts";
-import { forEachStagedV2Entry } from "./workspace-backup-restore-v2.ts";
+import { forEachStagedV2Entry, validateV2Index } from "./workspace-backup-restore-v2.ts";
+import { JOB_SCHEMA_SQL } from "./workspace-backup-job-store.ts";
+import { planBulkChunks } from "./workspace-backup-scanner.ts";
 import {
   encodeV2Footer, encodeV2Header, HEADER_V2_BYTES, isV2BackupFile,
   writeV2DataChunk, writeV2IndexChunk, type V2Index,
@@ -114,18 +116,18 @@ afterEach(async () => {
 });
 
 describe("resumable chunked V2 workspace backups", () => {
-  it("exports, downloads via virtual Range stream, and restores >100,000 entries without hitting entry or 16 MiB manifest limits", async () => {
-    const sourceDir = makeTempDir("omb-v2-100k-src-");
-    const targetDir = makeTempDir("omb-v2-100k-dst-");
+  it("exports, downloads via virtual Range stream, and restores multi-chunk backups with PAX Unicode paths and cache exclusions", async () => {
+    const sourceDir = makeTempDir("omb-v2-chunked-src-");
+    const targetDir = makeTempDir("omb-v2-chunked-dst-");
     seedCore(sourceDir);
 
-    // 205 parent dirs x 500 child dirs = 102,500+ directory entries + real files (including long PAX & Unicode paths)
+    // 50 parent dirs x 50 child dirs = 2,500+ directory entries across multiple chunks + real files (PAX & Unicode)
     const bulk = join(sourceDir, "workspaces", "bot-1", "many");
     mkdirSync(bulk, { recursive: true });
-    for (let i = 0; i < 205; i++) {
+    for (let i = 0; i < 50; i++) {
       const p = join(bulk, `p${String(i).padStart(3, "0")}`);
       mkdirSync(p);
-      for (let j = 0; j < 500; j++) mkdirSync(join(p, `d${String(j).padStart(3, "0")}`));
+      for (let j = 0; j < 50; j++) mkdirSync(join(p, `d${String(j).padStart(3, "0")}`));
     }
     const longDir = join(sourceDir, "task-workspaces", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "deep-nested-project-folder-name-exceeding-ustar-100-byte-header-limit");
     mkdirSync(longDir, { recursive: true });
@@ -138,14 +140,14 @@ describe("resumable chunked V2 workspace backups", () => {
     mkdirSync(join(sourceDir, "vm-homes", "vm1", ".cache"), { recursive: true });
     writeFileSync(join(sourceDir, "vm-homes", "vm1", ".cache", "trash.bin"), "ignored");
 
-    const srv = await startServer(sourceDir, { chunkMaxEntries: 10_000 });
+    const srv = await startServer(sourceDir, { chunkMaxEntries: 400 });
     const reqId = randomUUID();
     const jobPath = `/api/workspace-backup/export-jobs/${reqId}`;
     expect((await postJson(srv.url, jobPath, { password: PASSWORD })).status).toBe(202);
     const done = await waitForTerminal(srv.url, jobPath);
     if (done.state !== "ready") throw new Error(JSON.stringify(done));
     expect(done.archiveFormat).toBe(2);
-    expect(done.summary!.directories).toBeGreaterThan(102_500);
+    expect(done.summary!.directories).toBeGreaterThan(2_500);
     expect(srv.maintenance.active).toBe(false);
 
     // Download via virtual stream and verify HTTP Range matches full bytes.
@@ -158,7 +160,7 @@ describe("resumable chunked V2 workspace backups", () => {
     expect(rangeRes.status).toBe(206);
     expect(Buffer.from(await rangeRes.arrayBuffer()).equals(archiveBytes.subarray(cut))).toBe(true);
 
-    const archiveFile = join(makeTempDir("omb-v2-archive-"), "large.ombbackup");
+    const archiveFile = join(makeTempDir("omb-v2-archive-"), "chunked.ombbackup");
     writeFileSync(archiveFile, archiveBytes);
     expect(isV2BackupFile(archiveFile)).toBe(true);
     expect(archiveBytes.includes(Buffer.from("secret-must-not-export"))).toBe(false);
@@ -173,6 +175,108 @@ describe("resumable chunked V2 workspace backups", () => {
     expect(existsSync(join(targetDir, "workspaces", "bot-1", ".cache"))).toBe(false);
     expect(existsSync(join(targetDir, "task-workspaces", "bot-1", "t-1", ".pnpm-store"))).toBe(false);
     expect(existsSync(join(targetDir, "vm-homes", "vm1", ".cache"))).toBe(false);
+
+    // strictQuiesce exports must keep Chunk #0 encrypted with the real key (not zeroed before exclusive callback runs).
+    const strictReq = randomUUID();
+    const strictPath = `/api/workspace-backup/export-jobs/${strictReq}`;
+    expect((await postJson(srv.url, strictPath, { password: PASSWORD, strictQuiesce: true })).status).toBe(202);
+    const strictDone = await waitForTerminal(srv.url, strictPath);
+    if (strictDone.state !== "ready") throw new Error(JSON.stringify(strictDone));
+    const strictBytes = Buffer.from(await (await fetch(`${srv.url}/api/workspace-backup/download/${strictDone.id}`)).arrayBuffer());
+    const strictArc = join(makeTempDir("omb-v2-strict-"), "strict.ombbackup");
+    writeFileSync(strictArc, strictBytes);
+    const strictStaged = await stageWorkspaceBackup(makeTempDir("omb-v2-strict-dst-"), strictArc, { password: PASSWORD });
+    expect(strictStaged.summary.messages).toBe(1);
+  }, TIMEOUT_MS);
+
+  it("partitions and validates >100,000 entries (>16 MiB total metadata) across bounded V2 chunks on every platform", () => {
+    const dbDir = makeTempDir("omb-v2-plan-105k-");
+    const db = new DatabaseSync(join(dbDir, "state.db"));
+    try {
+      db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;");
+      db.exec(JOB_SCHEMA_SQL);
+      db.prepare("INSERT INTO chunks (chunk_index, kind, status, entries_count, files_count, dirs_count, plain_bytes, cipher_bytes, cipher_sha256, file_name, committed_at) VALUES (0, 'core', 'committed', 4, 4, 0, 1024, 2048, ?, '000000.ombpart', ?)")
+        .run("a".repeat(64), Date.now());
+      const insert = db.prepare("INSERT INTO entries (path, path_lower, fs_path, type, size, mode, chunk_index, special_kind) VALUES (?, ?, '', 'directory', 0, 448, NULL, NULL)");
+      db.exec("BEGIN");
+      const longSeg = "a".repeat(120);
+      for (let i = 0; i < 105_000; i++) {
+        const rel = `workspaces/bot-1/${longSeg}/d-${String(i).padStart(6, "0")}`;
+        insert.run(rel, rel.toLowerCase());
+      }
+      db.exec("COMMIT");
+      const plan = planBulkChunks(db, 5_000, 128 * 1024 ** 2);
+      expect(plan.totalEntries).toBe(105_004);
+      expect(plan.totalChunks).toBe(22);
+      const chunks = db.prepare("SELECT chunk_index, kind, entries_count, files_count, dirs_count, plain_bytes FROM chunks ORDER BY chunk_index").all() as Array<{
+        chunk_index: number; kind: "core" | "bulk"; entries_count: number; files_count: number; dirs_count: number; plain_bytes: number;
+      }>;
+      const index = validateV2Index({
+        format: "openmaus.workspace-backup",
+        archiveVersion: 2,
+        summary: {
+          format: "openmaus.workspace-backup",
+          version: 1,
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          appVersion: "0.1.213",
+          files: 4,
+          directories: 105_000,
+          bytes: 1024,
+          bots: 1,
+          groups: 0,
+          threads: 1,
+          messages: 1,
+          exclusions: [],
+          warnings: [],
+        },
+        sourceDataDir: dbDir,
+        clientState: {},
+        chunks: chunks.map((c) => ({
+          index: c.chunk_index,
+          kind: c.kind,
+          entries: c.entries_count,
+          files: c.files_count,
+          directories: c.dirs_count,
+          plainBytes: c.plain_bytes,
+          cipherBytes: 2048,
+          cipherSha256: "b".repeat(64),
+        })),
+      });
+      expect(index.chunks).toHaveLength(22);
+    } finally {
+      db.close();
+    }
+  });
+
+  // Real-FS 102,500-directory export + download + stage round-trip; skipped on Windows where creating/deleting 200k+ NTFS directories exceeds CI runner timeouts.
+  it.skipIf(process.platform === "win32")("exports and stages >100,000 real filesystem entries without hitting entry or 16 MiB manifest limits", async () => {
+    const sourceDir = makeTempDir("omb-v2-100k-src-");
+    const targetDir = makeTempDir("omb-v2-100k-dst-");
+    seedCore(sourceDir);
+
+    const bulk = join(sourceDir, "workspaces", "bot-1", "many");
+    mkdirSync(bulk, { recursive: true });
+    for (let i = 0; i < 205; i++) {
+      const p = join(bulk, `p${String(i).padStart(3, "0")}`);
+      mkdirSync(p);
+      for (let j = 0; j < 500; j++) mkdirSync(join(p, `d${String(j).padStart(3, "0")}`));
+    }
+
+    const srv = await startServer(sourceDir, { chunkMaxEntries: 10_000 });
+    const reqId = randomUUID();
+    const jobPath = `/api/workspace-backup/export-jobs/${reqId}`;
+    expect((await postJson(srv.url, jobPath, { password: PASSWORD })).status).toBe(202);
+    const done = await waitForTerminal(srv.url, jobPath);
+    if (done.state !== "ready") throw new Error(JSON.stringify(done));
+    expect(done.archiveFormat).toBe(2);
+    expect(done.summary!.directories).toBeGreaterThan(102_500);
+
+    const archiveBytes = Buffer.from(await (await fetch(`${srv.url}/api/workspace-backup/download/${done.id}`)).arrayBuffer());
+    const archiveFile = join(makeTempDir("omb-v2-100k-arc-"), "large.ombbackup");
+    writeFileSync(archiveFile, archiveBytes);
+    const staged = await stageWorkspaceBackup(targetDir, archiveFile, { password: PASSWORD, currentAppVersion: "0.1.213" });
+    expect(staged.summary.directories).toBe(done.summary!.directories);
   }, TIMEOUT_MS);
 
   it("supports pause, in-process resume, restart recovery with password re-verification, and zero password on disk", async () => {

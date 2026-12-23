@@ -208,6 +208,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           if (savedExportRequest() === exportRequest) rememberExportRequest(null);
           currentExport.current = null;
           autoDownload.current = null;
+          if (waitRequest.current === exportRequest) { waitRequest.current = null; waiter.finished("done"); }
           setExportRequest(null);
           setExportJob(null);
           setExportReconnecting(false);
@@ -290,9 +291,14 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
     exportPollAbort.current?.abort();
     try {
       const next = await api<WorkspaceBackupExportStatus>(exportActionPath(exportRequest, "pause"), { method: "POST", timeoutMs: 15_000 });
-      if (alive.current) setExportJob(next);
+      if (!alive.current) return;
+      setExportJob(next);
+      if (next.state !== "paused" && next.state !== "paused_needs_key") setExportPollNonce((n) => n + 1);
     } catch (cause) {
-      if (alive.current) setError(backupErrorText(cause));
+      if (alive.current) {
+        setError(backupErrorText(cause));
+        setExportPollNonce((n) => n + 1);
+      }
     } finally {
       if (alive.current) setExportActionBusy(null);
     }
@@ -315,7 +321,14 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
       setExportJob(next);
       setExportPollNonce((n) => n + 1);
     } catch (cause) {
-      if (alive.current) setError(backupErrorText(cause));
+      if (alive.current) {
+        if (!password && (cause as { status?: number } | null)?.status === 400) {
+          setExportJob((cur) => cur && cur.state === "paused" ? { ...cur, state: "paused_needs_key" } : cur);
+          setResuming(true);
+        } else {
+          setError(backupErrorText(cause));
+        }
+      }
     } finally {
       if (alive.current) setExportActionBusy(null);
     }
@@ -332,6 +345,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
       if (savedExportRequest() === id) rememberExportRequest(null);
       currentExport.current = null;
       autoDownload.current = null;
+      if (waitRequest.current === id) { waitRequest.current = null; waiter.finished("done"); }
       setExportRequest(null);
       setExportJob(null);
       setResuming(false);

@@ -328,7 +328,10 @@ export async function stageV2WorkspaceBackup(
         maxPlainBytes: chunk.cipherBytes - CHUNK_FRAME_OVERHEAD,
       });
 
-      const { manifestEntries, extractedFiles } = extractAuthenticatedV2ChunkTar(chunkTmpPath, stagedData, verifiedDirs);
+      const { manifestEntries, extractedFiles } = extractAuthenticatedV2ChunkTar(chunkTmpPath, stagedData, verifiedDirs, {
+        maxFiles: chunk.files,
+        maxPlainBytes: chunk.plainBytes,
+      });
       rmSync(chunkTmpPath, { force: true });
 
       let chunkFiles = 0;

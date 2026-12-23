@@ -662,6 +662,7 @@ export function extractAuthenticatedV2ChunkTar(
   tarPath: string,
   targetDataDir: string,
   verifiedDirs?: Set<string>,
+  budget?: { maxFiles: number; maxPlainBytes: number },
 ): {
   manifestEntries: V2Entry[];
   extractedFiles: Map<string, { size: number; sha256: string }>;
@@ -684,6 +685,7 @@ export function extractAuthenticatedV2ChunkTar(
     let pos = 0;
     let nextPax: Record<string, string> | null = null;
     const extractedFiles = new Map<string, { size: number; sha256: string }>();
+    let extractedBytes = 0;
     const seenLower = new Set<string>();
     let manifestBuf: Buffer | null = null;
 
@@ -744,7 +746,11 @@ export function extractAuthenticatedV2ChunkTar(
       if (!validRelative(relPath) || forbiddenArchivePath(relPath) || extractedFiles.has(relPath) || seenLower.has(lower)) {
         throw new Error("The archive contains unsafe or duplicate entries.");
       }
+      if (budget && (extractedFiles.size >= budget.maxFiles || extractedBytes + size > budget.maxPlainBytes)) {
+        throw new Error("Archive contents exceed the declared backup chunk budget.");
+      }
       seenLower.add(lower);
+      extractedBytes += size;
 
       const outPath = join(targetDataDir, relPath);
       ensurePrivateDir(dirname(outPath), targetDataDir, dirs);
