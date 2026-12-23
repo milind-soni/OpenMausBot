@@ -9,7 +9,12 @@ const { parseWindowState, resolveWindowState } = require("./window-state.cjs");
 export const CHAT_BUBBLE = Object.freeze({ width: 120, height: 48, margin: 24, saveMs: 250, settleMs: 1000, recheckMs: 50 });
 const SIZE = Object.freeze({ width: CHAT_BUBBLE.width, height: CHAT_BUBBLE.height });
 const MASCOT_PX = 28;
-const LIGHT = "color-scheme:light;--panel:#f7f7f7f5;--border:#0000001a;--ink:#0d0d0d;--ink2:#444444;--accent:#0b62c4;--hover:#0000000d";
+
+/** The bubble's colours in a skin, as CSS declarations. */
+function bubblePaint(skin) {
+  const { menu, hairline, ink, inkSecondary, accent } = skins.SKIN_TOKENS[skin];
+  return `color-scheme:${skins.skinIsLight(skin) ? "light" : "dark"};--menu:${menu};--hairline:${hairline};--ink:${ink};--ink2:${inkSecondary};--accent:${accent}`;
+}
 
 const bubbles = new WeakSet();
 const bubblePages = new WeakSet();
@@ -24,13 +29,13 @@ export function isChatBubblePage(contents) {
 }
 
 /**
- * The saved record: whether the bubble is on, where it was last put, and the light or dark of the app's last skin.
- * Anything unreadable is off, with no place and no theme.
+ * The saved record: whether the bubble is on, where it was last put, and the app's last skin.
+ * Anything unreadable is off, with no place and no skin.
  */
 export function chatBubbleRecord(raw) {
   const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const theme = record.theme === "light" || record.theme === "dark" ? record.theme : null;
-  return { shown: record.shown === true, bounds: parseWindowState(record)?.bounds ?? null, ...(theme ? { theme } : {}) };
+  const skin = skins.isKnownSkin(record.skin) ? record.skin : null;
+  return { shown: record.shown === true, bounds: parseWindowState(record)?.bounds ?? null, ...(skin ? { skin } : {}) };
 }
 
 /** `workAreas` puts the primary display first. With no saved place, the bubble sits bottom-right of the primary display. */
@@ -50,17 +55,16 @@ export function chatBubbleBounds(saved, workAreas) {
 export function chatBubbleHtml(iconBase64) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>MausBot</title><style>
 :root{color-scheme:dark light}
-body{color-scheme:dark;--panel:#111111f5;--border:#ffffff16;--ink:#fcfcfc;--ink2:#fcfcfcbf;--accent:#1084fe;--hover:#ffffff14}
-body.light{${LIGHT}}
-@media (prefers-color-scheme: light){body:not(.dark){${LIGHT}}}
+body{${bubblePaint("midnight")}}
+@media (prefers-color-scheme: light){body{${bubblePaint("daylight")}}}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:13px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:var(--ink);-webkit-user-select:none;user-select:none}
-#bubble{display:flex;align-items:center;gap:2px;height:100%;padding:0 7px 0 11px;border:1px solid var(--border);border-radius:${CHAT_BUBBLE.height / 2}px;background:var(--panel);-webkit-app-region:drag;cursor:grab}
+#bubble{display:flex;align-items:center;gap:2px;height:100%;padding:0 7px 0 11px;border:1px solid var(--hairline);border-radius:${CHAT_BUBBLE.height / 2}px;background:var(--menu);-webkit-app-region:drag;cursor:grab}
 #mascot{flex:none;width:${MASCOT_PX}px;height:${MASCOT_PX}px;margin-right:4px}#mascot img{width:${MASCOT_PX}px;height:${MASCOT_PX}px;object-fit:contain;display:block;-webkit-user-drag:none}
 button{-webkit-app-region:no-drag;flex:none;width:32px;height:32px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink2);cursor:pointer}
-button:hover{background:var(--hover);color:var(--ink)}button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}button svg{pointer-events:none}
+button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}button svg{pointer-events:none}
 </style></head><body><div id="bubble"><div id="mascot"><img src="data:image/png;base64,${iconBase64}" alt=""></div><button id="open" type="button" aria-label="Open OpenMausBot" title="Open OpenMausBot"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg></button><button id="hide" type="button" aria-label="Hide bubble" title="Hide bubble"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><script>
 function render(view){
-  document.body.className=view.theme||"";
+  document.body.style.cssText=view.paint||"";
   for(const [id,word] of [["open",view.open],["hide",view.hide]]){const b=document.getElementById(id);if(word){b.setAttribute("aria-label",word);b.title=word;}}
 }
 document.getElementById("open").addEventListener("click",()=>window.bubble.open());
@@ -77,7 +81,7 @@ function mascotPng(nativeImage, iconPath) {
 
 /**
  * A small window that stays on top of other apps; its open button brings the main window back. `store` keeps
- * `{ shown, bounds, theme }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open. `app`
+ * `{ shown, bounds, skin }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open. `app`
  * keeps the bubble on screen when the app hides on macOS.
  */
 export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath, store, onOpen, onChange = () => {}, app = null, windows = () => BrowserWindow.getAllWindows(), platform = process.platform, t = nativeText.englishText.t, log = () => {} }) {
@@ -86,7 +90,7 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
   let win = null;
   let loaded = false;
   // A launch that starts hidden paints no page, so the bubble starts in the skin it last saw.
-  let theme = record.theme ?? null;
+  let skin = record.skin ?? null;
   let page = null;
   let saveTimer = null;
   const putAway = new Set();
@@ -160,7 +164,7 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
 
   function paint() {
     if (!live(win) || !loaded) return;
-    const payload = JSON.stringify({ open: t("native.tray.open"), hide: t("native.bubble.hide"), ...(theme ? { theme } : {}) });
+    const payload = JSON.stringify({ open: t("native.tray.open"), hide: t("native.bubble.hide"), ...(skin ? { paint: bubblePaint(skin) } : {}) });
     win.webContents.executeJavaScript(`render(${payload})`).catch(() => {});
   }
 
@@ -264,13 +268,11 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
     restore() {
       if (record.shown) open();
     },
-    /** A page painted the app's skin (its id): the bubble takes its light or dark. */
+    /** A page painted the app's skin (its id): the bubble takes its colours. */
     skin(id) {
-      if (!skins.isKnownSkin(id)) return;
-      const next = skins.skinIsLight(id) ? "light" : "dark";
-      if (next === theme) return;
-      theme = next;
-      record = { ...record, theme };
+      if (!skins.isKnownSkin(id) || id === skin) return;
+      skin = id;
+      record = { ...record, skin };
       save();
       paint();
     },

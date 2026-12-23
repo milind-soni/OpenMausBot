@@ -212,29 +212,31 @@ test("navigation and new windows are refused", () => {
   assert.deepEqual(made[0].openHandler(), { action: "deny" });
 });
 
+const LAGOON = "color-scheme:light;--menu:#ffffff;--hairline:#aebfbd;--ink:#14201f;--ink2:#4d5c5b;--accent:#11736d";
+
 test("a hidden launch restores the bubble in the skin it last saw, before any page paints", async () => {
-  assert.deepEqual(chatBubbleRecord({ shown: true, theme: "light" }), { shown: true, bounds: null, theme: "light" });
-  assert.deepEqual(chatBubbleRecord({ shown: true, theme: "sepia" }), { shown: true, bounds: null });
+  assert.deepEqual(chatBubbleRecord({ shown: true, skin: "lagoon" }), { shown: true, bounds: null, skin: "lagoon" });
+  assert.deepEqual(chatBubbleRecord({ shown: true, skin: "sepia" }), { shown: true, bounds: null });
   const first = harness({ saved: { shown: false } });
-  first.bubble.skin("daylight");
-  assert.deepEqual(first.writes.at(-1), { shown: false, theme: "light" });
-  const { bubble, made } = harness({ saved: { shown: true, theme: "light" } });
+  first.bubble.skin("lagoon");
+  assert.deepEqual(first.writes.at(-1), { shown: false, skin: "lagoon" });
+  const { bubble, made } = harness({ saved: { shown: true, skin: "lagoon" } });
   bubble.restore();
   await loaded(made[0]);
-  assert.equal(painted(made[0]).theme, "light");
+  assert.equal(painted(made[0]).paint, LAGOON);
 });
 
 test("the bubble follows the app's skin and language", async () => {
   const text = nativeText.createNativeText({ saved: "pt-br" });
   const { bubble, made } = harness({ t: text.t });
   bubble.skin("not-a-skin");
-  bubble.skin("daylight");
+  bubble.skin("lagoon");
   bubble.set(true);
   await loaded(made[0]);
-  assert.deepEqual(painted(made[0]), { open: "Abrir o OpenMausBot", hide: "Ocultar bolha", theme: "light" });
-  bubble.skin("midnight");
+  assert.deepEqual(painted(made[0]), { open: "Abrir o OpenMausBot", hide: "Ocultar bolha", paint: LAGOON });
+  bubble.skin("foundry");
   await flush();
-  assert.equal(painted(made[0]).theme, "dark");
+  assert.match(painted(made[0]).paint, /^color-scheme:dark;--menu:#1e1a14;.*--accent:#d99a3e$/);
   text.set("ja");
   bubble.relabel();
   await flush();
