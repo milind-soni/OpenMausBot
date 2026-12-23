@@ -8,7 +8,7 @@ import { runArgsOf } from "../routine-run-args.ts";
 import { simulateAutomation } from "../simulate-automation.ts";
 import { routineRunLimits } from "../routine-run-limits.ts";
 import { routineHistoryFor, routineRunsFor } from "../routine-run-window.ts";
-import type { Routine, RoutineManager } from "../routines.ts";
+import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { RoutineCosts } from "../../shared/routine-cost.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
@@ -53,7 +53,7 @@ export interface RoutineRouteDeps {
   moveFrozen(): boolean;
   recordOwnerStartedRun(runId: string): void;
   /** What these routines' runs cost lately, as this viewer may read the usage ledger. */
-  routineCosts?(auth: RequestAuth, routines: readonly Routine[]): Promise<RoutineCosts>;
+  routineCosts(auth: RequestAuth, routines: readonly Routine[], runs: readonly RoutineRun[]): Promise<RoutineCosts>;
 }
 
 export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
@@ -61,14 +61,18 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     const visible = deps.visibleFor(auth);
     const routines = deps.routines();
     if (path === "/api/routines" && method === "GET") {
-      const listed = routines.listRoutines().filter((routine) => routineVisible(routine, visible));
       return json(res, 200, {
-        routines: listed.map((routine) => routineForViewer(routine, visible)),
+        routines: routines.listRoutines().filter((routine) => routineVisible(routine, visible)).map((routine) => routineForViewer(routine, visible)),
         runs: routineRunsFor((from, to) => routines.listRuns(from, to), url.searchParams).filter((run) => routineRunVisible(run, visible)),
         ...routineHistoryFor(routines, url.searchParams, (routine) => routineVisible(routine, visible)),
         runLimits: routineRunLimits(),
-        ...(deps.routineCosts ? { costs: await deps.routineCosts(auth, listed) } : {}),
       });
+    }
+    // Admins only (requiredScope), as the Usage page is; its own route, so reading the ledger never holds up the list.
+    if (path === "/api/routine-costs" && method === "GET") {
+      const listed = routines.listRoutines().filter((routine) => routineVisible(routine, visible));
+      res.setHeader("cache-control", "no-store");
+      return json(res, 200, await deps.routineCosts(auth, listed, routines.listRuns().filter((run) => routineRunVisible(run, visible))));
     }
     const routineBodyRefusal = (body: unknown, existing?: Routine): { status: number; error: string } | null => {
       // Every bot a routine runs for passes the checks its first bot does.

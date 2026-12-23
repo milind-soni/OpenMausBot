@@ -1,7 +1,7 @@
 // What each routine run cost, from the usage ledger, and what a routine would cost over a month at its schedule.
 import type { RoutineCosts, RoutineCostSummary, RoutineRunUsage } from "../shared/routine-cost.ts";
-import type { Routine } from "./routines.ts";
-import { nextCronRuns } from "../shared/routine-schedule.ts";
+import type { Routine, RoutineRun } from "./routines.ts";
+import { nextCronRuns, type RoutineCronSchedule } from "../shared/routine-schedule.ts";
 import { nextOccurrence, type RoutineSchedule } from "./routine-schedules.ts";
 import { capTokens, effectiveCaps, type UsageCapsConfig } from "./usage-caps.ts";
 import { flushUsageLedger, readUsage, type UsageRow } from "./usage-ledger.ts";
@@ -9,9 +9,10 @@ import { flushUsageLedger, readUsage, type UsageRow } from "./usage-ledger.ts";
 export const COST_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
 const WINDOW_MS = COST_WINDOW_DAYS * DAY_MS;
-/** A schedule busier than this in 30 days (every few minutes) is counted on its first runs and scaled up. */
-const SAMPLE = 200;
-const CRON_BATCH = 40;
+/** A cron with more runs than this in 30 days is counted by its days instead of run by run, which takes seconds. */
+const CRON_BATCH = 200;
+/** How far back a run still on a card may have booked its usage, as far as the Usage page reads. */
+const RUN_USAGE_DAYS = 366;
 const HOUR_MS = 60 * 60_000;
 /** Each schedule's count for the hour it was made in: the routine list is asked for often. */
 const counted = new Map<string, number>();
@@ -47,28 +48,42 @@ export function runsPerMonth(routine: Scheduled, now: number): number | null {
   const key = `${Math.floor(now / HOUR_MS)}|${JSON.stringify(schedule)}`;
   let count = counted.get(key);
   if (count === undefined) {
-    const times = upcoming(schedule, now, now + WINDOW_MS);
-    count = times.length < SAMPLE ? times.length : Math.round(SAMPLE * WINDOW_MS / Math.max(1, times[SAMPLE - 1]! - now));
+    count = schedule.type === "cron" ? cronRuns(schedule, now, now + WINDOW_MS) : occurrences(schedule, now, now + WINDOW_MS);
     if (counted.size >= COUNTED_KEPT) counted.delete(counted.keys().next().value!);
     counted.set(key, count);
   }
   return count * Math.max(1, routine.botIds?.length ?? 1);
 }
 
-/** The schedule's runs after `after` up to `end`, at most SAMPLE of them. */
-function upcoming(schedule: RoutineSchedule, after: number, end: number): number[] {
-  const times: number[] = [];
-  if (schedule.type === "cron") {
-    for (let from = after; times.length < SAMPLE;) {
-      const batch = nextCronRuns(schedule, from, CRON_BATCH);
-      for (const at of batch) if (at <= end && times.length < SAMPLE) times.push(at);
-      if (batch.length < CRON_BATCH || batch[batch.length - 1]! >= end) break;
-      from = batch[batch.length - 1]!;
-    }
-    return times;
+function occurrences(schedule: RoutineSchedule, after: number, end: number): number {
+  let count = 0;
+  for (let at = nextOccurrence(schedule, after); at !== null && at <= end; at = nextOccurrence(schedule, at)) count += 1;
+  return count;
+}
+
+function cronRuns(schedule: RoutineCronSchedule, after: number, end: number): number {
+  const first = nextCronRuns(schedule, after, CRON_BATCH);
+  if (first.length < CRON_BATCH || first[first.length - 1]! >= end) return first.filter((at) => at <= end).length;
+  const [minute, hour, ...date] = schedule.expression.split(" ");
+  // The clock times it runs at on each of its days, from one UTC day that no clock change shortens.
+  const day = Date.UTC(2026, 0, 1);
+  const listed = (expression: string, most: number) => nextCronRuns({ type: "cron", expression, timeZone: "UTC" }, day - 1, most).filter((at) => at < day + DAY_MS).map((at) => new Date(at));
+  const minutes = listed(`${minute} 0 * * *`, 60).map((at) => at.getUTCMinutes());
+  const hours = listed(`0 ${hour} * * *`, 24).map((at) => at.getUTCHours());
+  const clocks = hours.flatMap((h) => minutes.map((m) => h * 60 + m));
+  const clock = new Intl.DateTimeFormat("en-CA", { timeZone: schedule.timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const local = (at: number) => {
+    const parts = Object.fromEntries(clock.formatToParts(at).map((part) => [part.type, part.value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, minute: Number(parts.hour) * 60 + Number(parts.minute) };
+  };
+  const from = local(after), to = local(end);
+  let count = 0;
+  for (const noon of nextCronRuns({ ...schedule, expression: `0 12 ${date.join(" ")}` }, after - DAY_MS, COST_WINDOW_DAYS + 3)) {
+    const { date: on } = local(noon);
+    if (on < from.date || on > to.date) continue;
+    count += clocks.filter((at) => (on !== from.date || at > from.minute) && (on !== to.date || at <= to.minute)).length;
   }
-  for (let at = nextOccurrence(schedule, after); at !== null && at <= end && times.length < SAMPLE; at = nextOccurrence(schedule, at)) times.push(at);
-  return times;
+  return count;
 }
 
 /** The smallest monthly dollar cap a routine's runs count against: the server's, or one of its bots' scaled to that
@@ -101,15 +116,15 @@ export function routineCostSummary(
   return summary;
 }
 
-/** The ledger's rows from the last 30 days, read for `routineCosts`. */
-export const costWindow = (now: number): { from: Date; to: Date } => ({ from: new Date(now - WINDOW_MS), to: new Date(now) });
-
-export async function readRoutineUsage(dataDir: string, now: number): Promise<UsageRow[]> {
+/** The ledger's rows of the last 30 days, and of older runs still in `runs`, for their cards. */
+export async function readRoutineUsage(dataDir: string, now: number, runs: readonly Pick<RoutineRun, "scheduledFor">[]): Promise<UsageRow[]> {
   await flushUsageLedger(dataDir);
-  return readUsage(dataDir, costWindow(now));
+  const oldest = runs.reduce((from, run) => Math.min(from, run.scheduledFor), now - WINDOW_MS);
+  return readUsage(dataDir, { from: new Date(Math.max(oldest, now - RUN_USAGE_DAYS * DAY_MS)), to: new Date(now) });
 }
 
-/** `GET /api/routines` → `costs` for these routines, from the ledger rows of `costWindow`. `caps` only for the owner. */
+/** `GET /api/routine-costs` for these routines. Every run in `rows` gets its usage; only those that booked it in the
+ * last 30 days count toward an average. */
 export function routineCosts(
   rows: readonly UsageRow[],
   routines: readonly (Scheduled & Pick<Routine, "id" | "botId">)[],
@@ -117,16 +132,12 @@ export function routineCosts(
   caps?: { saved: UsageCapsConfig | undefined; env?: NodeJS.ProcessEnv },
 ): RoutineCosts {
   const ids = new Set(routines.map((routine) => routine.id));
-  const byRoutine = new Map<string, RoutineRunUsage[]>();
+  const used = (from: readonly UsageRow[]) => [...runUsage(from)].filter(([, run]) => ids.has(run.routineId) && (run.costUsd !== null || run.tokens > 0));
   const costs: RoutineCosts = { runs: {}, routines: {} };
-  for (const [runId, { routineId, ...usage }] of runUsage(rows)) {
-    if (!ids.has(routineId) || (usage.costUsd === null && usage.tokens === 0)) continue;
-    costs.runs[runId] = usage;
-    const list = byRoutine.get(routineId);
-    if (list) list.push(usage); else byRoutine.set(routineId, [usage]);
-  }
+  for (const [runId, { tokens, costUsd }] of used(rows)) costs.runs[runId] = { tokens, costUsd };
+  const recent = used(rows.filter((row) => Date.parse(row.at) >= now - WINDOW_MS));
   for (const routine of routines) {
-    const summary = routineCostSummary(routine, byRoutine.get(routine.id) ?? [], now, caps);
+    const summary = routineCostSummary(routine, recent.flatMap(([, run]) => run.routineId === routine.id ? [run] : []), now, caps);
     if (summary) costs.routines[routine.id] = summary;
   }
   return costs;

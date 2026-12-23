@@ -72,7 +72,7 @@ import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { isPlaceId, keptPlaceBots } from "@/lib/place-chat";
 import { unlessRefused } from "@/lib/admin-scope";
-import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
+import { useRoutineCosts } from "./routine-costs"; import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
 import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
 
 export type { MausColor } from "@/lib/mascot";
@@ -490,7 +490,7 @@ export interface AppState {
   directPeer?: string; activeView: "team-bots" | "direct" | "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "skill-burgers" | "skills";
   /** Folders a finished move left on this computer, for Files to offer sharing. */
   filesSuggest: string[] | null; webPanelId?: string; skillsFocusBotId?: string | null;
-  routines: Routine[]; routineRunLimits?: RoutineRunLimits; /** What each routine and run cost lately; missing from a server without it. */ routineCosts?: RoutineCosts;
+  routines: Routine[]; routineRunLimits?: RoutineRunLimits; /** What each routine and run cost lately; missing until loaded, and for someone who may not read usage. */ routineCosts?: RoutineCosts;
   routineRuns: RoutineRun[];
   routinesLoadState: "loading" | "ready" | "error"; routineRunsSince: number | null;
   routinesFocus: { section?: "schedule" | "logs" | "history"; view?: "calendar" | "list"; botId?: string; routineId?: string; runStatus?: RoutineRunStatusFilter; nonce: number };
@@ -576,7 +576,7 @@ export type Action =
   | { type: "showFiles"; suggest?: string[] }
   | { type: "showChat" }
   | { type: "peripheralSnapshot"; snapshot: Action; updates: readonly Action[] }
-  | { type: "routinesHydrated"; routines: Routine[]; runs: RoutineRun[]; since?: number; runLimits?: RoutineRunLimits; costs?: RoutineCosts }
+  | { type: "routinesHydrated"; routines: Routine[]; runs: RoutineRun[]; since?: number; runLimits?: RoutineRunLimits } | { type: "routineCostsLoaded"; costs: RoutineCosts }
   | { type: "routinesLoadFailed" } | { type: "routineRunsLoaded"; runs: RoutineRun[]; from?: number; to?: number }
   | { type: "routinePatched"; routine: Routine }
   | { type: "routineDeleted"; routineId: string }
@@ -936,7 +936,8 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "peripheralSnapshot":
       return action.updates.reduce(reducer, reducer(state, action.snapshot));
     case "routinesHydrated":
-      return { ...state, routines: action.routines, routineRuns: trimRoutineRuns(action.runs), routineRunsSince: action.since ?? null, routinesLoadState: "ready", routineRunLimits: action.runLimits, routineCosts: action.costs };
+      return { ...state, routines: action.routines, routineRuns: trimRoutineRuns(action.runs), routineRunsSince: action.since ?? null, routinesLoadState: "ready", routineRunLimits: action.runLimits };
+    case "routineCostsLoaded": return { ...state, routineCosts: action.costs };
     case "routinesLoadFailed":
       return { ...state, routinesLoadState: "error" };
     case "routinePatched": {
@@ -2768,7 +2769,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     return wrapped;
   }, [botPatchQueue]);
-  useEffect(() => followHeldTails(store, dispatch), [store, dispatch]);
+  useEffect(() => followHeldTails(store, dispatch), [store, dispatch]); useRoutineCosts(state, rawDispatch);
 
   const launched = useRef(false);
   useEffect(() => {
@@ -2825,7 +2826,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         key: "routines",
         request: async () => {
           const since = Date.now() - ROUTINE_RUNS_WINDOW_MS, answer = await api(`/api/routines?since=${since}`), { routines, runs } = snapshotArrays(answer, "routines", "runs");
-          return updates => applyPeripheralSnapshot({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits, costs: answer.costs }, updates);
+          return updates => applyPeripheralSnapshot({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits }, updates);
         },
       },
       {

@@ -13,12 +13,12 @@ export interface RoutineCostSummary {
   /** The average times the runs its schedule makes in the next 30 days. Missing for a routine that is off, runs once,
    * runs on a limit reset, or runs its AI only when its checks or script find something. */
   monthlyUsd?: number;
-  /** The projection passes a monthly dollar cap that counts this routine's bot. Only sent to the owner. */
+  /** The projection passes a monthly dollar cap that counts this routine's bot. */
   overCap?: true;
 }
 
-/** `GET /api/routines` → `costs`, from the last 30 days of the usage ledger. A run with no usage, and a routine with no
- * priced run, is left out. */
+/** `GET /api/routine-costs`, admins only like the Usage page. `runs` reaches back to the oldest run still kept, up to a
+ * year; `routines` averages the last 30 days. A run with no usage, and a routine with no priced run, is left out. */
 export interface RoutineCosts {
   runs: Record<string, RoutineRunUsage>;
   routines: Record<string, RoutineCostSummary>;

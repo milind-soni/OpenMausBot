@@ -12272,7 +12272,7 @@ ROUTES.push(
       if (ownerStartedRoutineRuns.size >= 2_000) ownerStartedRoutineRuns.delete(ownerStartedRoutineRuns.values().next().value!);
       ownerStartedRoutineRuns.add(runId);
     },
-    routineCosts: async (auth, listed) => { const now = Date.now(); return routineCosts((await readRoutineUsage(DATA_DIR, now)).map(privateRecords.usageRow(auth)), listed, now, auth.scopes.includes("admin") ? { saved: cfg.usageCaps } : undefined); },
+    routineCosts: async (auth, listed, runs) => { const now = Date.now(); return routineCosts((await readRoutineUsage(DATA_DIR, now, runs)).map(privateRecords.usageRow(auth)), listed, now, { saved: cfg.usageCaps }); },
   }),
   createBotSoulHistoryRoutes({
     store,

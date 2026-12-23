@@ -18,11 +18,12 @@ it("lists what each routine run cost and the routine's average and month", async
       name: "Priced report", prompt: "Report.", botId: bot.id, enabled: true,
       schedule: { type: "cron", expression: "0 9 * * 1-5", timeZone: "UTC" },
     }, 201);
-    expect((await api("GET", "/api/routines")).costs).toEqual({ runs: {}, routines: {} });
+    expect(await api("GET", "/api/routine-costs")).toEqual({ runs: {}, routines: {} });
+    expect(await api("GET", "/api/routines")).not.toHaveProperty("costs");
 
     const { run } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
-    await expect.poll(async () => (await api("GET", "/api/routines")).costs.runs[run.id], { timeout: 15_000 }).toBeDefined();
-    const { costs } = await api("GET", "/api/routines");
+    await expect.poll(async () => (await api("GET", "/api/routine-costs")).runs[run.id], { timeout: 15_000 }).toBeDefined();
+    const costs = await api("GET", "/api/routine-costs");
     expect(costs.runs[run.id]).toEqual({ tokens: expect.any(Number), costUsd: expect.any(Number) });
     expect(costs.runs[run.id].costUsd).toBeGreaterThan(0);
     const summary = costs.routines[routine.id];
@@ -31,7 +32,7 @@ it("lists what each routine run cost and the routine's average and month", async
     expect(summary.monthlyUsd / summary.perRunUsd).toBeLessThanOrEqual(23);
 
     await api("PUT", "/api/usage/caps", { server: { monthlyUsd: summary.monthlyUsd / 2 } });
-    expect((await api("GET", "/api/routines")).costs.routines[routine.id].overCap).toBe(true);
+    expect((await api("GET", "/api/routine-costs")).routines[routine.id].overCap).toBe(true);
   } finally {
     await fixture.close();
   }
