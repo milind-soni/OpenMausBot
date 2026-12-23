@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createBotEngine, type MeetingComputer, type MeetingEngine, type MeetingEvent } from "./engine.ts";
+import { createBotEngine, GOOGLE_PROFILE_READY, type MeetingComputer, type MeetingEngine, type MeetingEvent } from "./engine.ts";
 import { createMeetings, LOCAL_OFFER, type MeetingDeps } from "./manager.ts";
 import { speechSource } from "./speech.ts";
 
@@ -67,6 +67,38 @@ describe("meetings", () => {
     expect(record).toMatchObject({ phase: "ended", endReason: "meeting_ended", attendees: ["Alice", "Bob"], lines: 1, questions: 1 });
     expect(cards).toContain("in_meeting");
     expect(JSON.parse(readFileSync(join(dataDir, "meetings", "meetings.json"), "utf8")).meetings[0].id).toBe(record.id);
+  });
+
+  it("hands Google Meet, and only Google Meet, the computer's signed-in profile while the setting is on", async () => {
+    const configs: Array<Record<string, unknown>> = [];
+    const computer: MeetingComputer = {
+      run: async (command) => {
+        const written = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d > \S+config\.json/.exec(command);
+        if (command === GOOGLE_PROFILE_READY) return profile;
+        if (written) configs.push(JSON.parse(Buffer.from(written[1], "base64").toString("utf8")));
+        return { ok: true, stdout: command.includes(" wait ") ? JSON.stringify({ events: [{ seq: 1, at: 1, type: "ended", reason: "left" }], alive: false }) : "", stderr: "" };
+      },
+      start: async () => ({ ok: true }),
+    };
+    let on = true;
+    let profile = { ok: true, stdout: "/home/bot/.mausbot-meet/google-profile", stderr: "" };
+    const { meetings } = setup(createBotEngine(() => ({ text: "console.log(1)", file: "$HOME/.mausbot-meet/meetbot-test.mjs" })), { computer: () => computer, signedIn: () => on });
+    const join = async (link: string) => {
+      const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link });
+      await until(() => record.phase === "ended");
+      return record;
+    };
+    await join(MEET);
+    await join("https://meet.jit.si/room-one");
+    on = false;
+    await join("https://meet.google.com/xyz-defg-hij");
+    on = true;
+    profile = { ok: true, stdout: "", stderr: "" };
+    await join("https://meet.google.com/nob-odys-inn");
+    expect(configs.map((config) => config.profileDir)).toEqual(["/home/bot/.mausbot-meet/google-profile", undefined, undefined, undefined]);
+    profile = { ok: false, stdout: "", stderr: "" };
+    expect(await join("https://meet.google.com/ope-nitn-now")).toMatchObject({ endReason: "join_failed", endDetail: expect.stringContaining("Close it and try again") });
+    expect(configs).toHaveLength(4);
   });
 
   it("says plainly why it never got in, and asks for no notes", async () => {

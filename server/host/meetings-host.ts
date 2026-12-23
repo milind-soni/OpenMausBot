@@ -6,6 +6,7 @@ import { saveBotAttachment } from "../bot-attachment.ts";
 import { createAgentCard } from "../chat-widgets.ts";
 import { startInBackground } from "../cloud-computer-background.ts";
 import type { AppConfig } from "../config.ts";
+import { liveMeetingsSignedIn } from "../config-switches-live.ts";
 import { createBotEngine, type MeetingComputer } from "../meetings/engine.ts";
 import { END_LINE, LEAVE_ACTION, liveCard } from "../meetings/cards.ts";
 import { createMeetings, type MeetingRecord } from "../meetings/manager.ts";
@@ -71,6 +72,7 @@ export function createMeetingsHost(deps: MeetingsHostDeps, routeDeps: () => Meet
     dataDir: deps.dataDir,
     engine,
     speech: (record) => speechSource(cfg, { local: record.local === true }),
+    signedIn: liveMeetingsSignedIn,
     async computerFor(record) {
       const bot = store.bot(record.botId);
       if (!bot) return { error: "The bot is gone." };

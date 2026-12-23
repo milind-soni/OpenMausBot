@@ -18,16 +18,25 @@ export const MAX_MAX_TURN_TOOL_CALLS = 1000;
 export const MIN_ATTACHMENTS_MAX_BYTES = 256 * 1024 * 1024;
 export const MAX_ATTACHMENTS_MAX_BYTES = 1024 * 1024 * 1024 * 1024;
 
+/** `meetingsSignedIn`: Google Meet calls are joined with the Google account a person signed in to on the cloud computer
+ * (docs/meeting-notes.md). Off unless true; a computer where nobody signed in still joins as a guest. */
+export function meetingsSignedIn(raw: unknown, warn: (line: string) => void = () => {}): boolean {
+  if (raw === undefined || raw === null || typeof raw === "boolean") return raw === true;
+  warn(`config: meetingsSignedIn ${shown(raw)} is not true or false; using false`);
+  return false;
+}
+
 /** The tool error a Chief gets when the server has `teammateSkills` "off", in words it can pass on. */
 export const TEAMMATE_SKILLS_OFF = "Changing other bots' skills is turned off on this server. Nothing was changed; the person can change a bot's skills in that bot's settings.";
 
 /** As config.json holds them: anything, read by the functions below. */
-export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional(), attachmentsMaxBytes: z.unknown().optional() };
+export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional(), attachmentsMaxBytes: z.unknown().optional(), meetingsSignedIn: z.unknown().optional() };
 /** As PUT /api/config takes them; null puts the default back. */
 export const configSwitchesPatchShape = {
   teammateSkills: z.enum(TEAMMATE_SKILLS_MODES).nullable().optional(),
   maxTurnToolCalls: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable().optional(),
   attachmentsMaxBytes: z.number().int().min(MIN_ATTACHMENTS_MAX_BYTES).max(MAX_ATTACHMENTS_MAX_BYTES).nullable().optional(),
+  meetingsSignedIn: z.boolean().nullable().optional(),
 };
 
 const warned = new Set<string>();

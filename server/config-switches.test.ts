@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, loadConfig, parseConfigPatch, parseStoredConfig, saveConfig } from "./config.ts";
-import { maxTurnToolCalls, teammateSkillsMode } from "./config-switches.ts";
-import { liveMaxTurnToolCalls, liveTeammateSkillsMode } from "./config-switches-live.ts";
+import { maxTurnToolCalls, meetingsSignedIn, teammateSkillsMode } from "./config-switches.ts";
+import { liveMaxTurnToolCalls, liveMeetingsSignedIn, liveTeammateSkillsMode } from "./config-switches-live.ts";
 
 const path = join(DATA_DIR, "config.json");
 afterEach(() => {
@@ -52,6 +52,27 @@ describe("maxTurnToolCalls", () => {
     expect(maxTurnToolCalls(Number.NaN, warn)).toBe(200);
     expect(maxTurnToolCalls({}, warn)).toBe(200);
     expect(warn).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe("meetingsSignedIn", () => {
+  it("is off unless true, with one line for anything else", () => {
+    const warn = vi.fn();
+    for (const raw of [undefined, null, false]) expect(meetingsSignedIn(raw, warn)).toBe(false);
+    expect(meetingsSignedIn(true, warn)).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+    expect(meetingsSignedIn("true", warn)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("is saved, read back live and put back to off by null", () => {
+    write({});
+    expect(() => parseConfigPatch({ meetingsSignedIn: "yes" })).toThrow("meetingsSignedIn");
+    saveConfig({ meetingsSignedIn: true });
+    expect(liveMeetingsSignedIn()).toBe(true);
+    saveConfig({ meetingsSignedIn: null } as never);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({});
+    expect(liveMeetingsSignedIn()).toBe(false);
   });
 });
 

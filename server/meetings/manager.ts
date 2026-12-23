@@ -50,6 +50,8 @@ export interface MeetingDeps {
   dataDir: string;
   engine: MeetingEngine;
   speech(record: MeetingRecord): SpeechSource;
+  /** Whether calls are joined with the Google account signed in on the computer. */
+  signedIn?(): boolean;
   /** The computer for a meeting being started: woken or created for it. Null with a plain reason when it has none. */
   computerFor(record: MeetingRecord): Promise<{ boxId: string } | { error: string }>;
   /** The computer of a meeting already started, by its Boat. */
@@ -205,6 +207,12 @@ export function createMeetings(deps: MeetingDeps) {
         if (event.phase === "in_meeting") record.joinedAt ??= event.at;
         deps.card.update(record);
         break;
+      case "signed_in":
+        deps.log(`meeting ${record.id}: joining with the Google account signed in on the computer`);
+        break;
+      case "guest":
+        if (deps.signedIn?.()) deps.log(`meeting ${record.id}: no Google account is signed in on the computer; joining as a guest`);
+        break;
       case "participants":
         record.others = event.others;
         record.attendees = [...new Set([...record.attendees, ...event.names])].slice(0, 100);
@@ -303,6 +311,7 @@ export function createMeetings(deps: MeetingDeps) {
       await deps.engine.join(deps.computer(computer.boxId), {
         id: record.id, url: record.url, platform: record.platform, name: meetingDisplayName(record.botName), consent: consentLine(record.botName, person),
         speech: grant, maxMs: MEETING_MAX_MS, lobbyMs: MEETING_LOBBY_MS, aloneMs: MEETING_ALONE_MS,
+        ...(deps.signedIn?.() ? { signedIn: true } : {}),
       });
       record.phase = "joining";
       save();

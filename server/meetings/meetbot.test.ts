@@ -148,7 +148,42 @@ describe("the meeting bot on Google Meet", () => {
     const run = parts(page, { config: { ...config, platform: "meet", url: "https://meet.google.com/abc-defg-hij", profileDir: "/p" }, adapter: ADAPTERS.meet });
     await runSession(run.session);
     expect(run.events.find((e) => e.type === "signed_in")?.data).toEqual({ as: "Milind" });
+    expect(run.order).not.toContain("guest");
     expect(sent[0]).toBe(config.consent);
+  });
+
+  const meetParts = (page: CallPage, pageOps: { account: string | null; nameBox: boolean; chat?: Array<{ key: string; from: string; text: string }> }, profileDir?: string) => {
+    const exists = page.exists as unknown as ReturnType<typeof vi.fn>;
+    exists.mockImplementation(async (spec: { css?: string }) => pageOps.nameBox || !String(spec.css ?? "").includes("name"));
+    const op = page.op as unknown as ReturnType<typeof vi.fn>;
+    const base = op.getMockImplementation() as (a: { op: string }) => Promise<unknown>;
+    let reads = 0;
+    op.mockImplementation(async (a: { op: string }) => a.op === "account" ? pageOps.account : a.op === "chat" && pageOps.chat ? (reads++ ? pageOps.chat : []) : base(a));
+    return parts(page, { config: { ...config, platform: "meet", url: "https://meet.google.com/abc-defg-hij", ...(profileDir ? { profileDir } : {}) }, adapter: ADAPTERS.meet });
+  };
+
+  it("knows its own chat lines by the signed-in account's name", async () => {
+    const { page } = fakePage({ probes: [{ inMeeting: false }, {}, {}, {}, { inMeeting: false }, { inMeeting: false }] });
+    const run = meetParts(page, { account: "Sam Spare", nameBox: false, chat: [{ key: "1", from: "Sam Spare", text: "@notes from myself" }, { key: "2", from: "Bob", text: "@notes what did we decide?" }] }, "/p");
+    await runSession(run.session);
+    expect(page.account).toBe("Sam Spare");
+    expect(run.events.filter((e) => e.type === "question").map((e) => e.data)).toEqual([{ from: "Bob", text: "what did we decide?" }]);
+  });
+
+  it("joins as the account when Meet asks for no name but the page never says whose it is", async () => {
+    const { page, sent } = fakePage({ probes: [...Array.from({ length: 5 }, () => ({ inMeeting: false })), {}, { inMeeting: false }, { inMeeting: false }] });
+    const run = meetParts(page, { account: null, nameBox: false }, "/p");
+    expect(await runSession(run.session)).toBe("meeting_ended");
+    expect(run.events.find((e) => e.type === "signed_in")?.data).toEqual({ as: "a signed-in account" });
+    expect(sent).not.toContain(config.name);
+  }, 15_000);
+
+  it("joins as a guest, and says so, when the profile's sign-in is gone", async () => {
+    const { page, sent } = fakePage({ probes: [{ inMeeting: false }, {}, { inMeeting: false }, { inMeeting: false }] });
+    const run = meetParts(page, { account: null, nameBox: true }, "/p");
+    await runSession(run.session);
+    expect(run.order).toContain("guest");
+    expect(sent[0]).toBe(config.name);
   });
 });
 

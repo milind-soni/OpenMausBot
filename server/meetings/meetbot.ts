@@ -73,9 +73,7 @@ export function readEvents(dir: string, after: number, limit = 300, maxBytes = 2
   return out;
 }
 
-function readJson(file: string): any {
-  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
-}
+function readJson(file: string): any { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } }
 
 function alive(pid: unknown): boolean {
   if (typeof pid !== "number") return false;
@@ -166,7 +164,7 @@ export function pageOp(a: any): any {
     case "account": {
       const label = document.querySelector('a[aria-label^="Google Account:" i], [aria-label^="Google Account:" i]')?.getAttribute("aria-label") ?? "";
       const name = /^Google Account:\s*([^\n(]+)/i.exec(label)?.[1]?.trim();
-      return name || (said("signed in as|joining as") ? "a signed-in account" : null);
+      return name || (said("signed in as|joining as") ? "" : null);
     }
     case "point": {
       const el = find(a.spec);
@@ -344,9 +342,7 @@ class Cdp {
     return result.result?.value;
   }
 
-  close(): void {
-    try { this.socket.close(); } catch { /* already closed */ }
-  }
+  close(): void { try { this.socket.close(); } catch { /* already closed */ } }
 }
 
 type Probe = { inMeeting: boolean; lobby: boolean; /** Meet's home page: the link led to no meeting (or one that ended). */ home?: boolean; knockExpired?: boolean; denied: boolean; removed: boolean; ended: boolean; blocked: boolean; notFound?: boolean; /** Null when the page shows no count: the alone rule then never fires. */ others: number | null; names: string[] };
@@ -357,12 +353,14 @@ export class CallPage {
   private cdp: Cdp;
   readonly platform: MeetbotPlatform;
   readonly self: string;
+  /** The Google account the call is joined with: its name is what others, and the page, see instead of `self`. */
+  account: string | null = null;
   constructor(cdp: Cdp, platform: MeetbotPlatform, self: string) {
     this.cdp = cdp;
     this.platform = platform;
     this.self = self;
   }
-  op(a: Record<string, unknown>) { return this.cdp.page({ platform: this.platform, self: this.self, ...a }); }
+  op(a: Record<string, unknown>) { return this.cdp.page({ platform: this.platform, self: this.account ?? this.self, ...a }); }
   probe(): Promise<Probe> { return this.op({ op: "probe" }); }
   exists(spec: Spec): Promise<boolean> { return this.op({ op: "point", spec }).then(Boolean); }
 
@@ -421,8 +419,7 @@ export const ADAPTERS: Record<MeetbotPlatform, Adapter> = {
       if (!(await page.type({ css: "#premeeting-name-input" }, name))) return "join_failed";
       await sleep(300);
       if (!(await page.click({ css: '[aria-label="Join meeting"]' }))) await page.enter();
-    },
-    async settle() {},
+    }, async settle() {},
     chatToggle: { css: '[aria-label="Open chat"]' },
     composer: { css: "#chat-input-messagebox" },
     leave: { css: '[aria-label="Leave the meeting"]' },
@@ -437,20 +434,23 @@ export const ADAPTERS: Record<MeetbotPlatform, Adapter> = {
     async prejoin(page, name, until, emit) {
       const nameField: Spec = { css: 'input[type="text"][aria-label="Your name"], input[type="text"][placeholder="Your name"], input[type="text"][aria-label*="your name" i]' };
       const join: Spec = { css: "button", text: "^(ask to join|join now|switch here)\\b" };
-      let signedIn = false;
+      let signedIn = false, nameless = 0;
       while (Date.now() < until) {
         const probe = await page.probe();
         if (probe.notFound || probe.home) return "not_found";
         if (probe.blocked) return "meet_refused";
         if (await page.exists(nameField)) break;
         const account: string | null = await page.op({ op: "account" });
-        if (account && (await page.exists(join))) {
+        // Meet always asks a guest for a name, so a join button that stays without the name box is an account's.
+        if ((await page.exists(join)) && (account !== null || ++nameless >= 5)) {
           signedIn = true;
-          emit("signed_in", { as: account });
+          page.account = account || null;
+          emit("signed_in", { as: account || "a signed-in account" });
           break;
         }
         await sleep(1_000);
       }
+      if (!signedIn) emit("guest");
       if (!signedIn && !(await page.type(nameField, name))) return "join_failed";
       for (const toggle of KEEP_MUTED) await page.click(toggle);
       await sleep(500);
@@ -564,7 +564,7 @@ export async function runSession(parts: SessionParts): Promise<EndReason> {
 
   const sent = new Set<string>([config.consent]);
   const flat = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
-  const selfNames = [config.name, teamsSafeName(config.name)].map(flat);
+  const selfNames = [config.name, teamsSafeName(config.name), ...(page.account ? [page.account] : [])].map(flat);
   const mine = (from: string) => !from || /^you$/i.test(from.trim()) || selfNames.some((name) => flat(from).includes(name));
   /** A platform may show our own line under another sender label, trimmed or with its time: never read it as a question. */
   const ours = (text: string) => [...sent].some((line) => flat(text) === flat(line) || flat(text).includes(flat(line).slice(0, 60)));
@@ -645,15 +645,15 @@ async function launchChrome(dir: string, config: MeetbotConfig, sink: string): P
     `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", `--window-size=${width},${height}`,
     "--disable-blink-features=AutomationControlled", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
     `--use-file-for-fake-audio-capture=${silence}`, `--use-file-for-fake-video-capture=${black}`, "--autoplay-policy=no-user-gesture-required",
-    "--lang=en-US", "--disable-features=Translate", "about:blank",
+    // Linux Chrome encrypts cookies with the desktop keyring when it finds one; the sign-in and the meeting must agree.
+    "--lang=en-US", "--disable-features=Translate", ...(config.profileDir ? ["--password-store=basic"] : []), "about:blank",
   ], { env: { ...process.env, PULSE_SINK: sink, DISPLAY: process.env.DISPLAY ?? ":0" }, stdio: "ignore" });
   const portFile = join(profile, "DevToolsActivePort");
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(200);
   const port = readFileSync(portFile, "utf8").split("\n")[0];
   let target: any;
   for (let i = 0; i < 50 && !target; i++) {
-    const targets: any[] = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json() as Promise<any[]>).catch(() => []);
-    target = targets.find((t: any) => t.type === "page");
+    target = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json() as Promise<any[]>).catch(() => [])).find((t: any) => t.type === "page");
     if (!target) await sleep(200);
   }
   const cdp = await Cdp.connect(target.webSocketDebuggerUrl);

@@ -19,10 +19,14 @@ export interface MeetingStart {
   maxMs: number;
   lobbyMs: number;
   aloneMs: number;
+  /** Join Google Meet with the account signed in on the computer, when there is one. */
+  signedIn?: boolean;
 }
 
 export type MeetingEvent = { seq: number; at: number } & (
   | { type: "phase"; phase: "joining" | "lobby" | "in_meeting" }
+  | { type: "signed_in"; as: string }
+  | { type: "guest" }
   | { type: "consent"; text: string }
   | { type: "participants"; others: number; names: string[] }
   | { type: "segment"; speaker: string | null; text: string; start: number; end: number }
@@ -55,6 +59,14 @@ export interface MeetingEngine {
 
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 const ROOT = "$HOME/.mausbot-meet";
+/** Prints the Chrome profile a person signed in to Google in themselves, or nothing when there is none. Chrome hands a
+ * second start on a profile to the first, so one still open after 20 seconds is a failure; and it refuses a profile whose
+ * lock names another host, as one does once its computer has been renamed. */
+export const GOOGLE_PROFILE_READY = [
+  `profile="${ROOT}/google-profile"; [ -d "$profile" ] || exit 0`,
+  `for i in $(seq 20); do pgrep -f -- "--user-data-dir=.*/[.]mausbot-meet/google[-]profile" >/dev/null || { rm -f "$profile"/Singleton*; printf %s "$profile"; exit 0; }; sleep 1; done`,
+  "exit 7",
+].join("; ");
 const CHUNK = 48_000;
 
 export class MeetingEngineError extends Error {}
@@ -93,15 +105,22 @@ export function createBotEngine(source: () => { text: string; file: string } = b
     const bot = source();
     await must(computer, `node ${bot.file} put ${folder(id)} ${Buffer.from(JSON.stringify(command)).toString("base64")}`, "Reaching the meeting bot", 30_000);
   }
+  async function googleProfile(computer: MeetingComputer): Promise<string | null> {
+    const found = await computer.run(GOOGLE_PROFILE_READY, 45_000);
+    if (!found.ok) throw new MeetingEngineError("The signed-in Google profile is open in another meeting or Chrome window on the cloud computer. Close it and try again.");
+    return found.stdout.trim() || null;
+  }
   const speech = (grant: SpeechGrant) => (grant.kind === "eleven" ? { kind: "eleven", token: grant.token, ...(grant.rotateMs ? { rotateMs: grant.rotateMs } : {}) } : { kind: grant.kind });
 
   return {
     async join(computer, start) {
       const file = await install(computer);
       const dir = folder(start.id);
+      const profileDir = start.signedIn && start.platform === "meet" ? await googleProfile(computer) : null;
       const config = {
         url: start.url, platform: start.platform, name: start.name, consent: start.consent, stt: speech(start.speech),
         maxMs: start.maxMs, lobbyMs: start.lobbyMs, aloneMs: start.aloneMs,
+        ...(profileDir ? { profileDir } : {}),
       };
       await must(computer, `mkdir -p ${dir} && printf %s ${Buffer.from(JSON.stringify(config)).toString("base64")} | base64 -d > ${dir}/config.json && chmod 600 ${dir}/config.json`, "Setting up the meeting");
       const started = await computer.start(`cd "$HOME" && exec node ${file} run ${dir} >> ${dir}/stdout.log 2>&1`);

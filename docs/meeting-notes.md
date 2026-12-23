@@ -44,5 +44,35 @@ transcribes them and hands the words back, so the computer can label each word w
 
 - Meetings run on a Linux cloud computer (Boat); a person's own Mac or PC isn't a meeting computer yet.
 - Hosts must admit the bot. Google Meet often refuses guests from cloud networks ("You can't join this video call");
-  the bot can also run with a Chrome profile signed in to a Google account, which is still being tried live.
+  a bot can join with a signed-in Google account instead (below).
 - A meeting stops after 4 hours.
+
+## Joining Google Meet with a signed-in account
+
+Experimental: no live meeting has been joined this way yet, and Google may still refuse it or ask the account to verify
+itself. It is off by default and has no row in Settings.
+
+**Use a spare Google account made for this.** Everything on the cloud computer, the bot included, can use the account
+once it is signed in there.
+
+1. On the bot's cloud computer, run this in the desktop's terminal (or ask the bot to run it in the background):
+
+   ```sh
+   google-chrome --user-data-dir="$HOME/.mausbot-meet/google-profile" --password-store=basic --no-first-run https://accounts.google.com
+   ```
+
+2. Open the computer's desktop, sign in to Google in that window yourself, then **close the window**. A meeting can't
+   use the profile while a window has it open.
+3. Turn it on in the server's `config.json`; it applies from the next meeting, without a restart:
+
+   ```json
+   { "meetingsSignedIn": true }
+   ```
+
+The bot then joins under the account's name, not "<Bot name> (notes)"; the line it posts in the chat still says which
+bot it is and who it takes notes for. The server's log says for each meeting whether it joined with the account or as a
+guest: on a computer where nobody signed in, or when the sign-in has expired, it joins as a guest as before. One
+computer can be in one signed-in meeting at a time. Teams and Jitsi calls are not affected.
+
+To stop, remove the setting. To remove the account, sign out in that window or delete `~/.mausbot-meet/google-profile`
+on the computer.
