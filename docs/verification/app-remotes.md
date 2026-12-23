@@ -28,6 +28,8 @@ pretend calculator checks every action against the lent screen's own allow-list.
 - **Expand** gives the panel the chat's room, and **Show the chat** gives it back;
 - a change typed under the page reaches the bot, and the bot's replacement shows in place;
 - a real mouse click shows the area the calculator worked out, and only after the workflow's `check`;
+- a control held for longer than a click lasts still runs once when it is let go, and a script that runs a workflow well after
+  the click is refused, with the app untouched;
 - a workflow whose button is missing shows why in the page, and never "Done".
 
 `OMB_UI_EVIDENCE_DIR` keeps `remote-open.png`, `remote-done.png`, `remote-failed.png`, `remote-expanded.png`,

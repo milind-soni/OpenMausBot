@@ -22,7 +22,9 @@ export type AppRpcMethod = (typeof APP_RPC_METHODS)[number];
  * `mausbot/state/set` {key, value?} (no value removes the key) → {}; `mausbot/state/keys` {} → {keys};
  * `mausbot/connectors/call` {connector | server, tool, arguments?, engaged} → {result, truncated?} where `engaged` is the
  * host's own word on whether the person clicked in the page just now, never the page's;
- * `mausbot/run` {name, arguments?, engaged} → {result?, checked}: one declared workflow on the viewer's lent computer;
+ * `mausbot/run` {name, arguments?, engaged} → {result?, checked}: one declared workflow on the viewer's lent computer, where
+ * `engaged` is the host's word that the person clicked within the last few seconds; a page's `field` names the control whose
+ * runs go one after another, the newest value replacing one still waiting, and stays in the host;
  * `mausbot/connectors/list` {} → {connectors: [{connector | server, label, connected, tools}]}. */
 export const PAGE_RPC_METHODS = [
   "mausbot/data/query", "mausbot/state/get", "mausbot/state/set", "mausbot/state/keys", "mausbot/connectors/call", "mausbot/connectors/list",

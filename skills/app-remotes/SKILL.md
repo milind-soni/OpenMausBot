@@ -90,7 +90,8 @@ while one runs, and says "Working…", the answer or the failure.
 
 For a drawing, a drag or a gesture, call it from your own script instead, after the person has clicked or dragged:
 `const { result, checked } = await mausbot.run("draw-room", { points })`. It rejects with a plain sentence when the run
-fails. Only names written in the page's HTML as `data-run` are known by themselves: for a name that appears only in a script,
+fails. Call it straight from the click or the end of the drag: a run that starts on its own, on load, on a timer or after a
+slow wait, is refused. Only names written in the page's HTML as `data-run` are known by themselves: for a name that appears only in a script,
 pass `uses: ["run:draw-room"]` to `show_html`.
 
 A page can run at most 16 workflows, and runs on one computer wait their turn. The page opens beside the chat, where that

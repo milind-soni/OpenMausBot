@@ -103,6 +103,7 @@ function boot(engaged = true, options: {
         for (const observed of observers) task(observed);
       },
       engaged: () => engaged,
+      clicked: () => engaged,
       teardownRequested: () => {},
       now: () => Date.now(),
     },

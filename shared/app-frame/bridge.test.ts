@@ -28,7 +28,7 @@ const mcpDoc = (over: Partial<AppDocument> = {}): AppDocument => ({
 
 function harness(doc: AppDocument = botDoc(), context: AppHostContext = { theme: "dark", containerDimensions: { width: 600, maxHeight: 500 } }) {
   let clock = 1_000_000;
-  let engaged = true;
+  let engaged = true, clicked = true;
   const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
   const sent: JsonRpcMessage[] = [];
   const calls = {
@@ -44,6 +44,7 @@ function harness(doc: AppDocument = botDoc(), context: AppHostContext = { theme:
     setContext: (update) => { calls.contexts.push(update); },
     resize: (height) => { calls.heights.push(height); },
     engaged: () => engaged,
+    clicked: () => engaged && clicked,
     teardownRequested: () => { calls.teardowns += 1; },
     now: () => clock,
   };
@@ -81,6 +82,7 @@ function harness(doc: AppDocument = botDoc(), context: AppHostContext = { theme:
   return {
     bridge, sent, calls, send, request, notify, connect, advance, flush,
     setEngaged: (value: boolean) => { engaged = value; },
+    setClicked: (value: boolean) => { clicked = value; },
     answerRpc: (answer: typeof rpcAnswer) => { rpcAnswer = answer; },
   };
 }
@@ -595,6 +597,60 @@ describe("a bot page's workflows", () => {
       { method: "mausbot/run", params: { name: "draw-room", arguments: { w: 4 }, engaged: true } },
       { method: "mausbot/run", params: { name: "draw-room", arguments: {}, engaged: false } },
     ]);
+  });
+
+  it("vouches for a run only while the click is fresh, however long the person stays in the page", async () => {
+    const h = harness({ ...botDoc(), can: { ...botDoc().can, runs: ["draw-room"] } });
+    await h.connect();
+    await h.request("mausbot/run", { name: "draw-room" });
+    h.setClicked(false);
+    await h.request("mausbot/run", { name: "draw-room" });
+    expect(h.calls.rpc.map(({ params }) => (params as { engaged: boolean }).engaged)).toEqual([true, false]);
+  });
+
+  it("keeps a press good for the one run its release starts, and only a press the browser vouched for", async () => {
+    const h = harness({ ...botDoc(), can: { ...botDoc().can, runs: ["draw-room"] } });
+    await h.connect();
+    const run = async () => {
+      await h.request("mausbot/run", { name: "draw-room" });
+      return (h.calls.rpc.at(-1)!.params as { engaged: boolean }).engaged;
+    };
+    h.notify("mausbot/notifications/press");
+    h.setClicked(false);
+    await h.advance(8_000);
+    expect(await run()).toBe(true);
+    expect(await run()).toBe(false);
+    h.notify("mausbot/notifications/press");
+    expect(await run()).toBe(false);
+    h.setClicked(true);
+    h.notify("mausbot/notifications/press");
+    h.setClicked(false);
+    await h.advance(61_000);
+    expect(await run()).toBe(false);
+  });
+
+  it("sends a field's newest value after the run before it, on the click that made it", async () => {
+    const h = harness({ ...botDoc(), can: { ...botDoc().can, runs: ["set-light"] } });
+    await h.connect();
+    const ends: Array<() => void> = [];
+    h.answerRpc(() => new Promise((done) => { ends.push(() => done({ checked: true })); }));
+    const change = (field: string, sun: number) => h.request("mausbot/run", { name: "set-light", arguments: { sun }, field });
+    const asked = () => h.calls.rpc.map(({ params }) => params);
+    await change("a", 20);
+    await change("a", 40);
+    await change("a", 60);
+    await change("b", 5);
+    const run = (sun: number) => ({ name: "set-light", arguments: { sun }, engaged: true });
+    expect(asked()).toEqual([run(20), run(5)]);
+    expect(h.sent.filter((message) => "error" in message)).toHaveLength(1);
+    h.setClicked(false);
+    ends[0]!();
+    await h.flush();
+    expect(asked()).toEqual([run(20), run(5), run(60)]);
+    ends[2]!();
+    await h.flush();
+    await change("a", 80);
+    expect(asked().at(-1)).toEqual({ ...run(80), engaged: false });
   });
 
   it("refuses a page that declared none, and a room's page", async () => {

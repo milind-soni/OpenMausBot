@@ -14,9 +14,11 @@
 // app did it) or failed. Each change also fires a bubbling "mausbot:run" event, for a canvas or a page's own script.
 // Listeners sit on the document, so controls a script adds later work too, and a page's own preventDefault() wins.
 
-/** `(window, document, run) => void`. Plain ES2017, like the helper it runs in. */
+/** `(window, document, run) => void`, where `run(name, args, field?)` keeps one field's runs in order. Plain ES2017, like the helper it runs in. */
 export const APP_BINDINGS_SOURCE = `function (window, document, run) {
   var busy = new WeakMap();
+  var fields = new WeakMap();
+  var counted = 0;
   var isField = function (element) { return /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName) && !/^(button|submit|reset|image)$/.test(element.type); };
   var valueOf = function (field) {
     if (field.type === "checkbox") return field.checked;
@@ -88,24 +90,27 @@ export const APP_BINDINGS_SOURCE = `function (window, document, run) {
       workflow: control.getAttribute("data-run"), state: state, text: text, result: answer ? answer.result : undefined, error: error
     } }));
   };
-  // A second click while one runs is dropped. A field changed meanwhile runs once more after, with where it ended up.
+  // A second click while one runs is dropped. A field changed meanwhile sends where it ended up, and only that run is shown.
   var start = function (control) {
-    var going = busy.get(control);
-    if (going) { if (isField(control)) going.again = true; return; }
+    var field = isField(control);
+    if (busy.has(control) && !field) return;
     var args;
     try { args = gather(control); } catch (error) { show(control, "failed", null, error.message); return; }
     if (!args) return;
-    var mine = { again: false };
+    if (field && !fields.has(control)) fields.set(control, "field-" + (counted += 1));
+    var mine = {};
     busy.set(control, mine);
     show(control, "working");
-    run(control.getAttribute("data-run"), args).then(function (answer) {
+    var ended = function (state, answer, error) {
+      if (busy.get(control) !== mine) return;
       busy.delete(control);
-      show(control, answer && answer.checked ? "done" : "unchecked", answer || {});
+      show(control, state, answer, error);
+    };
+    run(control.getAttribute("data-run"), args, fields.get(control)).then(function (answer) {
+      ended(answer && answer.checked ? "done" : "unchecked", answer || {});
     }, function (error) {
-      busy.delete(control);
-      mine.again = false;
-      show(control, "failed", null, error && error.message ? error.message : "It did not work.");
-    }).then(function () { if (mine.again) start(control); });
+      ended("failed", null, error && error.message ? error.message : "It did not work.");
+    });
   };
   var bound = function (event) {
     var target = event.target;

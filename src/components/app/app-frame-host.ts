@@ -88,7 +88,7 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   };
 }
 
-export type AppFrameAdapter = Omit<AppBridgeAdapter, "post" | "engaged" | "now">;
+export type AppFrameAdapter = Omit<AppBridgeAdapter, "post" | "engaged" | "clicked" | "now">;
 
 /** Text the person selected in a bot's page, and where its last line ends in the host window. */
 export interface AppSelection {
@@ -215,6 +215,9 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
         if (!leaving) options.adapter.resize(height);
       },
       engaged: () => !leaving && engagement.engaged(),
+      // A click in a frame activates every page around it (HTML spec, "activation notification"), for about 5 s in
+      // Chromium. A click outside the frame does too, but takes the focus engagement needs with it.
+      clicked: () => !leaving && engagement.engaged() && win?.navigator.userActivation?.isActive === true,
       now: () => Date.now(),
     },
   });
@@ -242,9 +245,16 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
   iframe.srcdoc = doc.srcdoc;
   container.appendChild(iframe);
 
+  // Chromium leaves the window without focus when the frame holding it goes, and then reports no blur as the next frame takes it.
+  const giveFocusBack = () => {
+    if (ownerDocument.activeElement !== iframe || !ownerDocument.hasFocus()) return;
+    iframe.blur();
+    win?.focus();
+  };
   const destroy = () => {
     if (gone) return;
     gone = true;
+    giveFocusBack();
     win?.removeEventListener("message", onMessage);
     bridge.dispose();
     engagement.dispose();
@@ -269,6 +279,7 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
     retire() {
       if (gone || leaving) return;
       leaving = true;
+      giveFocusBack();
       // A row leaving the page takes its element with it, and removing a
       // frame unloads it before the View could answer. Element.moveBefore
       // moves it with its page still running (Chromium 133 on); elsewhere,

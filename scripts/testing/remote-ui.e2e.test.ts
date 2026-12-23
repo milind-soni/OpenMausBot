@@ -33,6 +33,12 @@ button{position:absolute;left:0;height:40px;width:220px;font:inherit}#go{top:190
 <button id="go" data-run="draw-room" data-with="w h" data-into="#room" data-done="{area} m²">Work out the area</button>
 <button id="bad" data-run="paint-room" data-into="#room">Paint it</button></main></body></html>`;
 
+const PAINT_PAGE = `<!DOCTYPE html><html><head><style>body{margin:0;padding:16px}main{position:relative;height:200px}main *{position:absolute;left:0;margin:0;height:40px;width:220px}
+#size{top:50px}#late{top:100px}#note{top:150px}</style></head><body><main><button data-run="paint-room">Paint</button>
+<input id="size" name="w" type="range" min="1" max="9" value="1" data-run="draw-room" data-args='{"h":5}' data-into="#note" data-done="Slid {area}">
+<button id="late">Later</button><p id="note"></p></main>
+<script>document.getElementById("late").onclick=function(){var note=document.getElementById("note");note.textContent="Waiting";setTimeout(function(){mausbot.run("draw-room",{w:9,h:9}).then(function(){note.textContent="Ran anyway"},function(error){note.textContent=error.message})},7000)}</script></body></html>`;
+
 const taught = /````markdown\ncomputer: Studio Mac\n([\s\S]*?)````/.exec(readFileSync(join(ROOT, "skills/app-remotes/SKILL.md"), "utf8"))![1]!;
 const PAINT = '```js\nawait computer.open("Calculator");\nawait computer.click({ app: "Calculator", role: "button", name: "Paint" });\n```\n';
 
@@ -133,7 +139,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const token = await until(turnToken, "the bot's turn");
     const shown = await api("POST", "/api/internal/options-card", { tool: "show_html", html: PAGE, title: "Room maker", height: 330 }, { authorization: `Bearer ${token}` });
     expect(shown.messageId).toBeTruthy();
-    const painted = await api("POST", "/api/internal/options-card", { tool: "show_html", html: '<button data-run="paint-room">Paint</button>', title: "Paint box" }, { authorization: `Bearer ${token}` });
+    const painted = await api("POST", "/api/internal/options-card", { tool: "show_html", html: PAINT_PAGE, title: "Paint box" }, { authorization: `Bearer ${token}` });
     const card = `[data-app="${shown.messageId}"] [data-page-remote]`;
 
     await until(() => evaluate(`Boolean(document.querySelector('${card}'))`), "the card's button");
@@ -152,12 +158,12 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
 
     // The body's 16px, then the button's own place. A real mouse, from the chat at a quick hand's pace: the app counts a
     // click as the person's only when it saw the pointer come to the page.
-    const click = async (top: number) => {
+    const click = async (top: number, letGo = true) => {
       const x = Math.round(frame.x + 16 + 60), y = Math.round(frame.y + 16 + top + 20);
       for (let from = Math.round(frame.x) - 230; from < x; from += 45) await browser("mouse", "move", String(from), String(y));
       await browser("mouse", "move", String(x), String(y));
       await browser("mouse", "down");
-      await browser("mouse", "up");
+      if (letGo) await browser("mouse", "up");
     };
     const started = Date.now();
     await click(190);
@@ -174,6 +180,14 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const pressed = () => evaluate(`document.querySelector('[data-app-switcher] [aria-pressed="true"]')?.textContent ?? ""`) as Promise<string>;
     await evaluate(`${choice(painted.messageId)}.click(); true`);
     await until(async () => (await pressed()) === "Paint box", "the other app");
+    await until(() => shows("Later"), "the other app's controls");
+    await click(50, false);
+    await new Promise((done) => setTimeout(done, 7_000));
+    await browser("mouse", "move", String(Math.round(frame.x) + 180), String(Math.round(frame.y) + 86));
+    await browser("mouse", "up");
+    await until(() => shows("Slid "), "the run at the end of a long drag", DRIVER ? 60_000 : 20_000);
+    await click(100);
+    await until(() => shows("right after you click"), "the refusal of a run long after its click", 20_000);
     await evaluate(`${choice(shown.messageId)}.click(); true`);
     await until(() => shows("Paint it"), "the first app again");
 

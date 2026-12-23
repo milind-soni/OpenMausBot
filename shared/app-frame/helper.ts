@@ -20,7 +20,8 @@
 // A control can also name its workflow in the markup, data-run="…": see bindings.ts.
 //
 // data, state, connectors and run answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
-// reason. A connector call that changes something, and every run, goes ahead only after the person clicked in the page.
+// reason. A connector call that changes something goes ahead only after the person clicked in the page, and a run only within a
+// few seconds of a click or at the end of a drag, so a script starts it straight away and not after a slow wait.
 //
 // Everywhere it reports the person's text selection (mausbot/notifications/selection), so the host can
 // offer to cite it in the chat's composer, and whether the page, as rendered, opens with a heading
@@ -63,6 +64,8 @@ const HEADING_TOP = 96;
 const HEADING_WAIT_MS = 600;
 /** The same for a jsx page, whose libraries come over the network before it draws anything. */
 const HEADING_DRAWING_MS = 8_000;
+/** A press held this long is told to the host: by then the browser has moved the focus into the page, and a click is over. */
+const HELD_MS = 1_000;
 
 /** `(window, document) => true | false | null`: whether the first text the page shows sits in a heading near its top;
  * null while it shows no text at all. Text counts when no ancestor is `display: none`, `hidden` or at no opacity, it is not
@@ -353,11 +356,19 @@ const helperSource = (room: boolean) => `(function () {
       return call("mausbot/connectors/list", {}).then(function (answer) { return answer && Array.isArray(answer.connectors) ? answer.connectors : []; });
     }
   };
-  api.run = function (name, args) {
-    return call("mausbot/run", { name: String(name), arguments: args === undefined ? {} : args });
+  var run = function (name, args, field) {
+    var params = { name: String(name), arguments: args === undefined ? {} : args };
+    if (field) params.field = field;
+    return call("mausbot/run", params);
   };
+  api.run = function (name, args) { return run(name, args); };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
-  ${room ? "" : `(${APP_BINDINGS_SOURCE})(window, document, api.run);`}
+  ${room ? "" : `var held;
+  var letGo = function () { clearTimeout(held); };
+  window.addEventListener("pointerdown", function () { letGo(); held = setTimeout(function () { notify("mausbot/notifications/press"); }, ${HELD_MS}); }, true);
+  window.addEventListener("pointerup", letGo, true);
+  window.addEventListener("pointercancel", letGo, true);
+  (${APP_BINDINGS_SOURCE})(window, document, run);`}
 })();`;
 
 export const APP_HELPER_SOURCE = helperSource(false);

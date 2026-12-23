@@ -30,6 +30,8 @@ export const APP_FRAME_LIMITS = {
   /** Phones: a touch within this long counts as engagement. */
   engagedTouchMs: 10_000,
   contextCoalesceMs: 1_000,
+  /** How long a drag may last between the press and the run it starts on release. */
+  pressMs: 60_000,
   logsPerMinute: 50,
   /** [window ms, max calls] pairs, all of which must have room. */
   rates: {
@@ -70,6 +72,8 @@ export interface AppBridgeAdapter {
   setContext(update: AppContextUpdate): Promise<void> | void;
   resize(height: number): void;
   engaged(): boolean;
+  /** The person clicked, tapped or typed in the frame within the last few seconds, by the browser's or the phone's own word. */
+  clicked(): boolean;
   teardownRequested(): void;
   now(): number;
 }
@@ -254,11 +258,11 @@ function pageParamsProblem(method: PageRpcMethod, params: Record<string, unknown
 }
 
 /** Only what the host should send on: a connector call's or a run's own fields, with the host's word on engagement. */
-function pageParamsSent(method: PageRpcMethod, params: Record<string, unknown>, target: PageConnectorTarget | null, engaged: () => boolean): Record<string, unknown> {
+function pageParamsSent(method: PageRpcMethod, params: Record<string, unknown>, target: PageConnectorTarget | null, word: { clicked(): boolean; engaged(): boolean }): Record<string, unknown> {
   if (method === "mausbot/connectors/list") return {};
-  if (method === "mausbot/run") return { name: params.name, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: engaged() };
+  if (method === "mausbot/run") return { name: params.name, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: word.clicked() };
   if (!target) return params;
-  return { ...target, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: engaged() };
+  return { ...target, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: word.engaged() };
 }
 
 function messageText(params: Record<string, unknown> | undefined): string | null {
@@ -271,6 +275,8 @@ function messageText(params: Record<string, unknown> | undefined): string | null
   const text = texts.join("\n").trim();
   return text && text.length <= APP_LIMITS.messageText ? text : null;
 }
+
+interface FieldRun { send(): Promise<void>; replaced(): void }
 
 export function createAppBridge(options: AppBridgeOptions): AppBridge {
   const { doc, adapter } = options;
@@ -291,6 +297,16 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
   let disposed = false;
   let toolNotificationsSent = false;
   let hostSeq = 0;
+  /** When the last long press the browser vouched for stops being good for a run. */
+  let pressUntil = -Infinity;
+  /** Chromium counts a mouse press as the person's act, but not the release that ends a drag: a press stays good for one run. */
+  const takeClick = () => {
+    const pressed = now() <= pressUntil;
+    pressUntil = -Infinity;
+    return adapter.clicked() || pressed;
+  };
+  /** Fields with a run going, each with the run waiting behind it. */
+  const fieldRuns = new Map<string, FieldRun | null>();
   const hostRequests = new Map<JsonRpcId, (message: JsonRpcMessage) => void>();
   const rates = {
     message: rateLimiter(APP_FRAME_LIMITS.rates.message, now),
@@ -384,12 +400,32 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     if (target && !declaredConnectorTool(declared, target)) return fail(id, RPC_HOST_REFUSED, pageConnectorUndeclared(target));
     if (method === "mausbot/run" && !doc.can.runs?.includes(String(params.name))) return fail(id, RPC_HOST_REFUSED, pageRunUndeclared(String(params.name)));
     if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many calls from this page. Wait a moment.");
-    try {
-      respond(id, (await adapter.callRpc(method, pageParamsSent(method, params, target, () => adapter.engaged()))) ?? {});
-    } catch (error) {
-      const failure = rpcErrorFrom(error);
-      fail(id, failure.code, failure.message);
+    const sent = pageParamsSent(method, params, target, { clicked: takeClick, engaged: () => adapter.engaged() });
+    const send = async () => {
+      if (disposed) return;
+      try {
+        respond(id, (await adapter.callRpc(method, sent)) ?? {});
+      } catch (error) {
+        const failure = rpcErrorFrom(error);
+        fail(id, failure.code, failure.message);
+      }
+    };
+    if (method === "mausbot/run" && typeof params.field === "string") return inFieldOrder(params.field, { send, replaced: () => fail(id, RPC_HOST_REFUSED, "A newer value took its place.") });
+    return send();
+  };
+
+  /** A field changed while its own run is going: its click is judged now, and it is sent once that run ends, unless a newer value replaces it. */
+  const inFieldOrder = async (field: string, run: FieldRun) => {
+    if (fieldRuns.has(field)) {
+      fieldRuns.get(field)?.replaced();
+      fieldRuns.set(field, run);
+      return;
     }
+    for (let next: FieldRun | null | undefined = run; next; next = fieldRuns.get(field)) {
+      fieldRuns.set(field, null);
+      await next.send();
+    }
+    fieldRuns.delete(field);
   };
 
   const onRequest = async (id: JsonRpcId, method: string, params: Record<string, unknown> | undefined) => {
@@ -476,6 +512,9 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
         adapter.resize(Math.round(Math.min(maxHeight(), Math.max(APP_FRAME_LIMITS.minHeight, height))));
         return;
       }
+      case "mausbot/notifications/press":
+        if (doc.can.runs?.length && adapter.clicked()) pressUntil = now() + APP_FRAME_LIMITS.pressMs;
+        return;
       case "notifications/message":
         if (options.log && rates.log.take()) options.log(params);
         return;

@@ -14,7 +14,7 @@ function page(body: string) {
   window.document.body.innerHTML = body;
   const waiting: Array<{ answer(value: Answer): Promise<void>; fail(message: string): Promise<void> }> = [];
   const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-  const run = vi.fn((_name: string, _args: Record<string, unknown>) => new Promise<Answer>((resolve, reject) => {
+  const run = vi.fn((_name: string, _args: Record<string, unknown>, _field?: string) => new Promise<Answer>((resolve, reject) => {
     waiting.push({ answer: (value) => { resolve(value); return settle(); }, fail: (message) => { reject(new Error(message)); return settle(); } });
   }));
   (new Function(`return (${APP_BINDINGS_SOURCE})`)() as (...given: unknown[]) => void)(window, window.document, run);
@@ -28,7 +28,7 @@ describe("controls bound to workflows", () => {
     const { run, waiting, at } = page(`<input name="w" type="number" value="4"><input id="h" type="range" value="5"><input name="lit" type="checkbox" checked>
       <button data-run="draw-room" data-with="w, h lit" data-args='{"unit":"m"}' data-into="#note" data-done="{area} m²">Draw</button><p id="note"></p>`);
     at("button").click();
-    expect(run).toHaveBeenCalledWith("draw-room", { unit: "m", w: 4, h: 5, lit: true });
+    expect(run).toHaveBeenCalledWith("draw-room", { unit: "m", w: 4, h: 5, lit: true }, undefined);
     expect(at("#note").textContent).toBe("Working…");
     expect(at("button").getAttribute("aria-busy")).toBe("true");
     at("button").click();
@@ -59,14 +59,18 @@ describe("controls bound to workflows", () => {
     expect(at("button").title).toBe("It moved.");
   });
 
-  it("runs a field changed during its own run once more, with where it ended up", async () => {
-    const { run, waiting, change } = page('<input name="sun" type="range" min="0" max="100" value="1" data-run="set-light">');
+  it("sends every change of a field as that field's, and shows only the newest", async () => {
+    const { run, waiting, at, change } = page('<input name="sun" type="range" min="0" max="100" value="1" data-run="set-light">');
     change("input", "20");
     change("input", "40");
     change("input", "60");
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls.map(([, args]) => args)).toEqual([{ sun: 20 }, { sun: 40 }, { sun: 60 }]);
+    expect(new Set(run.mock.calls.map(([, , field]) => field)).size).toBe(1);
     await waiting[0]!.answer({ checked: true });
-    expect(run.mock.calls.map(([, args]) => args)).toEqual([{ sun: 20 }, { sun: 60 }]);
+    await waiting[1]!.fail("A newer value took its place.");
+    expect(at("input").dataset.state).toBe("working");
+    await waiting[2]!.answer({ checked: true });
+    expect(at("input").dataset.state).toBe("done");
   });
 
   it("sends a whole form on submit, not on a click inside it", () => {
@@ -74,7 +78,7 @@ describe("controls bound to workflows", () => {
     at("input").click();
     expect(run).not.toHaveBeenCalled();
     at("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
-    expect(run).toHaveBeenCalledWith("add-row", { item: "Paint", kind: "b" });
+    expect(run).toHaveBeenCalledWith("add-row", { item: "Paint", kind: "b" }, undefined);
   });
 
   it("does not run without a field it needs, with one the browser calls invalid, or when the page took the click itself", () => {
@@ -91,7 +95,7 @@ describe("controls bound to workflows", () => {
     const { run, window, at } = page("");
     window.document.body.innerHTML = '<div data-run="spin"><span>Spin</span></div>';
     at("span").click();
-    expect(run).toHaveBeenCalledWith("spin", {});
+    expect(run).toHaveBeenCalledWith("spin", {}, undefined);
   });
 
   it("reads the workflows a page's markup binds", () => {

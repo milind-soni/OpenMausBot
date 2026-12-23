@@ -323,6 +323,46 @@ describe("a row leaving the page", () => {
   });
 });
 
+describe("a page's run", () => {
+  it("gives the focus back to the window as its page goes, so the next page's first click is seen", () => {
+    const host = mountAppFrame({ container, doc, title: "Room", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
+    const focus = vi.spyOn(window, "focus");
+    host.iframe.focus();
+    host.destroy();
+    expect(focus).toHaveBeenCalledTimes(1);
+    const other = mountAppFrame({ container, doc, title: "Room", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
+    other.destroy();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("is vouched for only while the browser calls the click fresh, and only with the focus in the page", async () => {
+    let active = true;
+    vi.stubGlobal("navigator", Object.create(window.navigator, { userActivation: { get: () => ({ isActive: active, hasBeenActive: true }) } }));
+    const callRpc = vi.fn<AppFrameAdapter["callRpc"]>(async () => ({}));
+    const page = { ...doc, can: { ...doc.can, runs: ["draw-room"] } };
+    const host = mountAppFrame({ container, doc: page, title: "Room", height: 200, hostContext: {}, hostVersion: "1", adapter: { ...adapter(), callRpc } });
+    const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: host.iframe.contentWindow as unknown as MessageEventSource }));
+    send({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
+    send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    const vouched = async () => {
+      send({ jsonrpc: "2.0", id: 2, method: "mausbot/run", params: { name: "draw-room", engaged: true } });
+      await tick();
+      return callRpc.mock.lastCall![1].engaged;
+    };
+    expect(await vouched()).toBe(false);
+    host.iframe.dispatchEvent(new Event("pointerenter"));
+    host.iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+    await tick();
+    expect(await vouched()).toBe(true);
+    active = false;
+    expect(host.engaged()).toBe(true);
+    expect(await vouched()).toBe(false);
+    host.destroy();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("engagement", () => {
   function setup() {
     const iframe = createAppIframe(document, "App", 100);

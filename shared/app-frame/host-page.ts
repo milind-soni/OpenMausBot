@@ -117,6 +117,7 @@ export function startAppHostPage(win: Window, given?: AppHostTransport): AppHost
   let bridge: AppBridge | null = null;
   let frame: HTMLIFrameElement | null = null;
   let engagedAt = 0;
+  const touched = () => Date.now() - engagedAt <= APP_FRAME_LIMITS.engagedTouchMs;
   let reportedInitialized = false;
   let seq = 0;
   const calls = new Map<string, { resolve(value: unknown): void; reject(error: unknown): void }>();
@@ -179,7 +180,8 @@ export function startAppHostPage(win: Window, given?: AppHostTransport): AppHost
             element.style.height = `${next}px`;
             send({ v: 1, type: "size", height: next });
           },
-          engaged: () => Date.now() - engagedAt <= APP_FRAME_LIMITS.engagedTouchMs,
+          engaged: touched,
+          clicked: touched,
           teardownRequested: () => send({ v: 1, type: "teardown-request" }),
           now: () => Date.now(),
         },

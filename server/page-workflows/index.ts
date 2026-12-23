@@ -67,7 +67,7 @@ export function createPageWorkflows(deps: PageWorkflowDeps) {
   return {
     async run(call: PageRunCall): Promise<PageRunAnswer> {
       const { person, botId } = call;
-      if (!call.engaged) return refuse(403, "A workflow runs only after you click in the page.");
+      if (!call.engaged) return refuse(403, "A workflow runs only right after you click in the page. Click again to run it.");
       if (!person) return refuse(403, "Sign in to MausBot as the person who shares the computer to run this: here, MausBot can't tell whose computer to use.");
       const off = deps.refusal(botId);
       if (off) return refuse(403, off);
