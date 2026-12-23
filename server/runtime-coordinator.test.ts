@@ -1390,6 +1390,19 @@ describe("RuntimeCoordinator: a stop the system made is never remembered as the 
 });
 
 describe("RuntimeCoordinator: read models", () => {
+  it("keeps a delegated thread visible through a stalled turn and resumes it once", async () => {
+    const w = world(hold);
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    w.coordinator.tick();
+    w.coordinator.endTurn("gen-1", { ok: false, stalled: true, text: "Stopped" });
+    expect(w.coordinator.awaitingTeammateThreads().has(chief.threadId)).toBe(true);
+    await w.host.release(node.id, { ok: true, text: "Built" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.coordinator.node("gen-1")).toMatchObject({ status: "completed", executions: 2 });
+    expect(w.coordinator.awaitingTeammateThreads().has(chief.threadId)).toBe(false);
+  });
+
   it("awaitingTeammateThreads answers, for every thread at once, what outstandingDirect and the parked roots answer per thread", async () => {
     const w = world(hold);
     const threads = ["chief-chat", "builder-work", "tester-work", "room-1", "ops-work", "elsewhere"];

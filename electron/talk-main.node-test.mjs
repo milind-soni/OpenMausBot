@@ -92,7 +92,7 @@ test("every list of the app's windows leaves the talk box out", () => {
 });
 
 test("main hands the talk wiring its speech sinks, this computer's own server and window, and closes it first on quit", () => {
-  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
+  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, turn: speechTurn, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
   assert.match(main, /packaged: app\.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell\.openExternal\(url\), systemPreferences \}\);/);
   assert.match(main, /talk\.start\(\{ pointPlace: \(\) => \(\{ account: cloudAccount, active: activeRemote\(environmentsState\), page: placePage\(\) \}\),\s*cookies: session\.defaultSession\.cookies, cloudFetch: [^\n]+\n\s*unavailable: [^\n]+\n\s*globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer" && !homeWindow\.profile\(\), starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu \}\);/);
   assert.match(main, /onOpenSettings: \(\) => \{ placePage\(\)\?\.send\("app:open-settings"\); \}, pointAt: pointAtMenu\(\),/, "the app's menu asks for Point at something each time it is built");
@@ -116,7 +116,7 @@ test("the talk bridge keys stay off other servers' pages; a call can be reported
 test("every microphone channel answers only this computer's page; a call can be reported from My Cloud's page too", () => {
   const { guards, handlers } = harness();
   assert.deepEqual(Object.fromEntries(guards), {
-    "speech:start": "localOnly", "speech:stop": "localOnly", "speech:finish": "localOnly",
+    "speech:start": "localOnly", "speech:stop": "localOnly", "speech:finish": "localOnly", "speech:turn": "localOnly",
     "talk-shortcut:state": "localOnly", "talk-shortcut:set": "localOnly", "point-and-ask:state": "localOnly", "point-and-ask:set": "localOnly", "local-voice": "localOnly", "call:active": "localOrHome",
   });
   assert.deepEqual([...handlers.keys()], [...guards.keys()]);
