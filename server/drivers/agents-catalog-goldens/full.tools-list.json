@@ -1559,7 +1559,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
+      "description": "Edit an image with a reference-capable model. Markup needs OpenAI GPT-Image-2.6. Native edits keep the original shape. Results appear in chat.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1574,7 +1574,56 @@
           },
           "markup": {
             "type": "string",
-            "description": "Path of a transparent PNG at the image's exact size, with marks (circles, arrows, scribbles) where to change."
+            "description": "Path of a transparent PNG at the image's exact size, with marks where to change (GPT-Image-2.6 on OpenAI only)."
+          },
+          "aspect": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Shape such as 1:1, 16:9 or 3:4 when supported by the model."
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Size tier such as 1K, 2K or 4K when supported by the model."
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "description": "File type when supported by the model."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "xai",
+              "gemini",
+              "openrouter",
+              "modelgo",
+              "higgsfield",
+              "custom"
+            ],
+            "description": "Only when the person named one."
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",
@@ -1600,12 +1649,22 @@
           },
           "aspect": {
             "type": "string",
+            "maxLength": 10,
+            "description": "Model-supported shape, e.g. 1:1, 16:9 or 3:4. Default square."
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Size tier, e.g. 1K or 2K, when supported."
+          },
+          "output_format": {
+            "type": "string",
             "enum": [
-              "1:1",
-              "16:9",
-              "9:16"
+              "png",
+              "jpeg",
+              "webp"
             ],
-            "description": "Shape; square when omitted."
+            "description": "File type when supported."
           },
           "format": {
             "type": "string",
@@ -1633,6 +1692,7 @@
               "xai",
               "gemini",
               "openrouter",
+              "modelgo",
               "higgsfield",
               "custom"
             ],
@@ -1643,7 +1703,24 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths of up to 4 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+            "description": "Paths of up to 10 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",

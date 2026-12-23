@@ -395,9 +395,11 @@ const bridge = {
     input: (serial, payload) =>
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
+  meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),
+  ...(process.platform === "darwin" ? { speechTurn: (turn) => ipcRenderer.invoke("speech:turn", turn) } : {}),
   onSpeechTranscript: hear("speech:transcript"),
   onSpeechEnd: hear("speech:end"),
   talkShortcut: {
