@@ -127,7 +127,7 @@ export function parseSkillMd(raw: string): ParsedSkill | { error: string } {
   if (!description || description.length > DESCRIPTION_MAX) {
     return { error: `frontmatter description is required and must be at most ${DESCRIPTION_MAX} characters` };
   }
-  const rawVersion = (metadata?.version || fields.version || "").trim();
+  const rawVersion = metadata?.version?.trim() || fields.version?.trim() || "";
   const version =
     rawVersion && rawVersion.length <= SKILL_VERSION_MAX && !/[\r\n\0]/.test(rawVersion)
       ? rawVersion
@@ -187,21 +187,14 @@ function readBlockScalar(
     cursor += 1;
   }
 
-  // Strip trailing lines that belong to the block's trailing whitespace count.
-  let lastContent = collected.length - 1;
-  while (lastContent >= 0 && collected[lastContent]!.trim() === "") lastContent -= 1;
-  if (lastContent < 0) {
-    // Indicator with no indented body (e.g. `description: >` followed by another key): empty scalar.
-    return { value: "", nextIndex: cursor };
-  }
-
   const blockIndent = indent ?? 0;
-  const contentLines = collected.slice(0, lastContent + 1).map((line) =>
-    line.trim() === ""
-      ? (style === "|" && leadingSpaces(line) >= blockIndent ? line.slice(blockIndent) : "")
-      : line.slice(blockIndent),
-  );
-  const trailingBlanks = collected.length - 1 - lastContent;
+  const contentLines = collected.map(line => line.slice(blockIndent));
+  let trailingBlanks = 0;
+  while (contentLines.at(-1) === "") {
+    contentLines.pop();
+    trailingBlanks++;
+  }
+  if (!contentLines.length) return { value: chomp === "+" ? "\n".repeat(trailingBlanks) : "", nextIndex: cursor };
 
   let text: string;
   if (style === "|") {

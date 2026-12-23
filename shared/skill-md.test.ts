@@ -328,3 +328,8 @@ describe("shared/skill-md YAML frontmatter parsing", () => {
     expect(readSkillFrontmatter(literalWhitespace)?.fields.description).toBe("first\n\t\n\nsecond");
   });
 });
+
+it("falls back to the top-level version and preserves spaces after block indentation", () => {
+  const raw = ["---", "name: demo", "description: hello", "version: 2.1", "metadata:", "  version: '  '", "compatibility: |-", "  first", "    ", "", "---", ""].join("\n");
+  expect(parseSkillMd(raw)).toMatchObject({ version: "2.1", compatibility: "first\n  " });
+});
