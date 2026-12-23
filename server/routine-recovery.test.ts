@@ -384,6 +384,23 @@ describe("an unattended run only its owner can fix", () => {
     expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
   });
 
+  it("checks quota backups against the failing run's thread and only retries an eligible run once", async () => {
+    const h = harness({ limitBackup: (_botId, scope, threadId) => scope === "model" && threadId === "thread-1" });
+    const routine = h.routine();
+    const run = await h.start(routine.id);
+    const limited = (id: string) => h.fail(id, "Model limit reached", { stopReason: "quota", limit: "model" });
+    limited(run.threadId!);
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId]);
+    limited(run.threadId!);
+    expect(h.run(run.id).status).toBe("failed");
+
+    const next = await h.start(routine.id);
+    limited(next.threadId!);
+    expect(h.run(next.id).status).toBe("failed");
+  });
+
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {
     const scopes: unknown[] = [];
     const h = harness({ limitBackup: (botId, scope) => { scopes.push(scope); return botId === "maus-1"; } });
