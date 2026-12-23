@@ -140,8 +140,6 @@ export function createNoTerminal<Bot>(deps: NoTerminalDeps<Bot>) {
   };
 }
 
-export type NoTerminal = ReturnType<typeof createNoTerminal>;
-
 /** The line a switch to a model with no terminal shows once, where the bot's work has no computer to run commands on;
  * null when the switch takes nothing away: from another model of the same chat engine, or with nothing to run. */
 export function modelSwitchNotice(input: {

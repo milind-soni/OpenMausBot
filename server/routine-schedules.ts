@@ -21,6 +21,7 @@ export type RoutineIntervalScheduleInput = Omit<RoutineIntervalSchedule, "weekda
 };
 
 export type RoutineSchedule =
+  | { type: "event" }
   | { type: "once"; at: number }
   | { type: "daily"; time: string; weekdays: number[] }
   | RoutineCronSchedule
@@ -41,6 +42,7 @@ export function cleanDays(days: unknown): number[] {
 }
 
 export function cloneSchedule(schedule: RoutineSchedule): RoutineSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "once") return { type: "once", at: schedule.at };
   if (schedule.type === "cron" || schedule.type === "limit_reset") return { ...schedule };
   if (schedule.type === "interval") {
@@ -111,6 +113,7 @@ export class RoutineScheduleError extends Error {
 const ENGINE_ID = /^[\w.:-]{1,128}$/;
 
 function parseSchedule(schedule: RoutineScheduleInput, after: number): RoutineSchedule {
+  if (schedule?.type === "event") { if (Object.keys(schedule).some(key => key !== "type")) throw new RoutineScheduleError("Event schedules accept only type"); return { type: "event" }; }
   if (schedule?.type === "cron") return normalizeCronSchedule(schedule, after);
   if (schedule?.type === "limit_reset") {
     const engine = typeof schedule.engine === "string" ? schedule.engine.trim() : "";
@@ -171,6 +174,7 @@ export function loadSchedule(value: unknown, after: number): RoutineSchedule | n
 }
 
 export function nextOccurrence(schedule: RoutineSchedule, after: number): number | null {
+  if (schedule.type === "event") return null;
   if (schedule.type === "once") return schedule.at > after ? schedule.at : null;
   if (schedule.type === "limit_reset") return schedule.at !== null && schedule.at > after ? schedule.at : null;
   if (schedule.type === "cron") return nextCronRuns(schedule, after, 1)[0] ?? null;
@@ -232,4 +236,9 @@ export function noFutureResumeMessage(schedule: RoutineSchedule): string {
     return "That one-time routine's scheduled time has passed. Update it to a new future time before resuming.";
   }
   return "That routine has no future runs. Update its schedule before resuming.";
+}
+
+export function initialOccurrence(schedule: RoutineSchedule, now: number): number | null {
+  if (schedule.type === "once" || schedule.type === "limit_reset") return schedule.at;
+  return nextOccurrence(schedule, now);
 }

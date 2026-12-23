@@ -87,7 +87,15 @@ async function sandbox(req: IncomingMessage, res: ServerResponse, url: URL) {
     for (let at = 0; at < file.bytes.length; at += MiB) {
       if (at === Math.floor(file.bytes.length / 2 / MiB) * MiB && at > 0) await midDownload?.();
       if (res.destroyed) return;
-      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise<void>(resolve => {
+        const done = () => {
+          res.off("drain", done);
+          res.off("close", done);
+          resolve();
+        };
+        res.once("drain", done);
+        res.once("close", done);
+      });
     }
     res.end();
     return;

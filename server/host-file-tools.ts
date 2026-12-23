@@ -115,23 +115,31 @@ async function writeFile(home: string, args: Record<string, unknown>): Promise<R
   const asked = fullPath(home, args.path);
   await fs.mkdir(path.dirname(asked), { recursive: true });
   const named = path.join(await fs.realpath(path.dirname(asked)), path.basename(asked));
-  const existing = await fs.stat(named).catch(() => null);
+  const namedStat = await fs.lstat(named).catch(() => null);
+  let danglingLink = false;
+  const existing = namedStat?.isSymbolicLink()
+    ? await fs.stat(named).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+        danglingLink = true;
+        return null;
+      })
+    : namedStat;
   if (existing?.isDirectory()) throw new Mistake(`${named} is a folder. Give a file name inside it.`);
-  if (existing && args.overwrite !== true) throw alreadyThere(named);
-  // A link is followed: the file it points at is the one replaced.
+  if ((existing || danglingLink) && args.overwrite !== true) throw alreadyThere(named);
+  // A link is followed: the file it points at is the one replaced. A dangling link points at nothing, so the link itself is.
   const target = existing ? await fs.realpath(named) : named;
   // A temp file beside it, then a rename: a reader sees the whole old file or the whole new one.
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID().slice(0, 8)}.tmp`);
   try {
     await fs.writeFile(temp, data, { flag: "wx", flush: true, ...(existing ? { mode: existing.mode & 0o777 } : {}) });
     if (existing && process.platform !== "win32") await fs.chmod(temp, existing.mode & 0o777);
-    if (existing) await renameWithRetry(temp, target);
+    if (existing || danglingLink) await renameWithRetry(temp, target);
     else await placeNew(temp, target);
   } catch (error) {
     await fs.unlink(temp).catch(() => {});
     throw error;
   }
-  return said(`Saved ${sizeText(data.length)} to ${target}${existing ? " (replaced the file that was there)" : ""}.`);
+  return said(`Saved ${sizeText(data.length)} to ${target}${existing || danglingLink ? " (replaced the file that was there)" : ""}.`);
 }
 
 /** A finished temp file put at a path nothing may hold yet: a link fails if anything got there meanwhile, and where a

@@ -24,9 +24,6 @@ export function tabCounts(view: InboxView | null): Record<InboxTab, number> {
   return counts;
 }
 
-/** What the Inbox row counts: every line waiting on the person, and news they have not read. */
-export const waitingCount = (view: InboxView | null): number => (view?.rows ?? []).filter((row) => row.tab === "needs-you" || (row.tab === "info" && row.unread)).length;
-
 /** What the inbox's number counts: the For you lines that wait on the person or are new. Activity is never counted. */
 export const forYouCount = (view: InboxView | null): number => (view?.rows ?? []).filter(countsForYou).length;
 

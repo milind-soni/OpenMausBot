@@ -325,3 +325,17 @@ test("starting a sign-in over a good one is refused, and goes once that one has 
   await f.client.begin();
   assert.equal(f.requests.some(row => row.route === "/api/cloud/desktop/authorize"), true);
 });
+
+test("what adding a team plan's Cloud starts, as the session says it (`addTrialDays`), kept beside the Admin's word on adding; an older Admin's or a malformed one is not said", async t => {
+  const f = await admin(t);
+  f.session = { ...f.session, clouds: [PRIMARY], addTrialDays: { team: 1, business: 0 } };
+  await f.client.start();
+  assert.deepEqual(f.client.state().addCloud, { canAdd: true, trialDays: { team: 1, business: 0 } });
+  f.session = { ...f.session, canAdd: false, addBlocked: "cap", addTrialDays: { team: 0, business: 0 } };
+  assert.deepEqual((await f.client.refresh()).addCloud, { canAdd: false, blocked: "cap", trialDays: { team: 0, business: 0 } });
+  f.session = { ...f.session, canAdd: undefined, addBlocked: undefined };
+  for (const said of [undefined, null, [], 1, { team: -1 }, { team: 1.5 }, { team: "1" }, { team: 31 }, { "Team!": 1 }]) {
+    f.session = { ...f.session, addTrialDays: said };
+    assert.deepEqual((await f.client.refresh()).addCloud, { canAdd: true }, JSON.stringify(said) ?? "absent");
+  }
+});
