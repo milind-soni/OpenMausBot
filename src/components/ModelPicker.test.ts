@@ -355,13 +355,14 @@ describe("ModelPicker trigger", () => {
   });
 });
 
+const none: ReadonlySet<string> = new Set();
 describe("OpenAI sign-ins in the rail", () => {
   const codex: InstanceInfo = { ...engine(), instanceId: "codex", driverKind: "codex", displayName: "Codex" };
   const plan: InstanceInfo = { ...engine(), instanceId: "chatgpt", driverKind: "codex", displayName: "ChatGPT plan" };
   const apiKey: InstanceInfo = { ...engine(), instanceId: "openai", driverKind: "openai-compat", displayName: "OpenAI", access: "api" };
 
   it("folds Codex and the ChatGPT plan into one OpenAI button, apart from the API-key OpenAI", () => {
-    const markup = renderToStaticMarkup(createElement(ModelEngineRail, {
+    const markup = renderToStaticMarkup(createElement(ModelEngineRail, { used: none,
       instances: [codex, plan, apiKey], selectedInstance: plan, onSelect: () => {},
     }));
     expect(markup.match(/aria-label="OpenAI"/g)).toHaveLength(2);
@@ -373,7 +374,7 @@ describe("OpenAI sign-ins in the rail", () => {
 
   it("opens the remembered OpenAI sign-in", () => {
     const onSelect = vi.fn();
-    const rail = ModelEngineRail({ instances: [codex, plan], openaiInstance: plan, onSelect });
+    const rail = ModelEngineRail({ used: none, instances: [codex, plan], openaiInstance: plan, onSelect });
     const button = Children.toArray(rail.props.children).find((child) => (child as ReactElement).type === "button") as ReactElement<{ onClick: () => void }>;
     button.props.onClick();
     expect(onSelect).toHaveBeenLastCalledWith(plan);
@@ -388,7 +389,7 @@ describe("Claude provider and account selection", () => {
 
   it("renders one Claude provider across Cloud and Local, pressed for either account", () => {
     for (const selectedInstance of [personal, work]) {
-      const markup = renderToStaticMarkup(createElement(ModelEngineRail, {
+      const markup = renderToStaticMarkup(createElement(ModelEngineRail, { used: none,
         instances: [engine(), personal, work], selectedInstance, claudeInstance: work, onSelect: () => {},
       }));
       expect(markup.match(/aria-label="Claude"/g)).toHaveLength(1);
@@ -401,7 +402,7 @@ describe("Claude provider and account selection", () => {
   });
 
   it("gives a custom endpoint and Bedrock their own buttons, apart from the Claude accounts", () => {
-    const markup = renderToStaticMarkup(createElement(ModelEngineRail, {
+    const markup = renderToStaticMarkup(createElement(ModelEngineRail, { used: none,
       instances: [personal, work, endpoint, bedrock], selectedInstance: endpoint, onSelect: () => {},
     }));
     expect(markup.match(/aria-label="Claude"/g)).toHaveLength(1);
@@ -414,11 +415,20 @@ describe("Claude provider and account selection", () => {
   it("opens the remembered concrete Claude account, falling back to the first account", () => {
     const onSelect = vi.fn();
     for (const claudeInstance of [work, undefined]) {
-      const rail = ModelEngineRail({ instances: [personal, work], claudeInstance, onSelect });
+      const rail = ModelEngineRail({ used: none, instances: [personal, work], claudeInstance, onSelect });
       const button = Children.toArray(rail.props.children).find((child) => (child as ReactElement).type === "button") as ReactElement<{ onClick: () => void }>;
       button.props.onClick();
       expect(onSelect).toHaveBeenLastCalledWith(claudeInstance ?? personal);
     }
+  });
+
+  it("dots the Claude button for the account in use that is signed out, never for one nothing uses", () => {
+    const out = (instance: InstanceInfo): InstanceInfo => ({ ...instance, snapshot: { ...instance.snapshot, state: "available", authenticated: false } });
+    const dotted = (instances: InstanceInfo[], used: string[]) =>
+      renderToStaticMarkup(createElement(ModelEngineRail, { instances, claudeInstance: instances[0], used: new Set(used), onSelect: () => {} })).includes("bg-warning");
+    expect(dotted([personal, out(work)], [personal.instanceId])).toBe(false);
+    expect(dotted([out(personal), work], [work.instanceId])).toBe(false);
+    expect(dotted([personal, out(work)], [work.instanceId])).toBe(true);
   });
 
   it("shows the icon of the concrete Claude account the rail selects", () => {
@@ -426,7 +436,7 @@ describe("Claude provider and account selection", () => {
     const workIcon: InstanceInfo = { ...work, icon: { kind: "preset", preset: "azure" } };
     for (const claudeInstance of [workIcon, undefined]) {
       const target = claudeInstance ?? personalIcon;
-      const rail = ModelEngineRail({ instances: [personalIcon, workIcon], claudeInstance, onSelect: () => {} });
+      const rail = ModelEngineRail({ used: none, instances: [personalIcon, workIcon], claudeInstance, onSelect: () => {} });
       const button = Children.toArray(rail.props.children).find((child) => (child as ReactElement).type === "button") as ReactElement<{ children: ReactNode }>;
       const mark = Children.toArray(button.props.children)[0] as ReactElement<{ instance: InstanceInfo }>;
       expect(mark.props.instance).toBe(target);
@@ -449,10 +459,10 @@ describe("Claude provider and account selection", () => {
 describe("organisation policy", () => {
   it("shows an engine the organisation disallows as managed and dimmed, not hidden", () => {
     const blocked: InstanceInfo = { ...engine(), policy: { organizationName: "Fixture Agency", reason: "Fixture Agency allows only company models on this computer. Choose a Company model for this bot." } };
-    const markup = renderToStaticMarkup(createElement(ModelEngineRail, { instances: [blocked], onSelect: () => {} }));
+    const markup = renderToStaticMarkup(createElement(ModelEngineRail, { used: none, instances: [blocked], onSelect: () => {} }));
     expect(markup).toContain('aria-label="OpenAI · Managed by Fixture Agency"');
     expect(markup).toContain("opacity-40");
-    const allowed = renderToStaticMarkup(createElement(ModelEngineRail, { instances: [engine()], onSelect: () => {} }));
+    const allowed = renderToStaticMarkup(createElement(ModelEngineRail, { used: none, instances: [engine()], onSelect: () => {} }));
     expect(allowed).not.toContain("Managed by");
   });
 });
