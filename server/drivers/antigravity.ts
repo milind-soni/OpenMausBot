@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname, join } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityAgentsSkillsFingerprint } from "./antigravity-agents-home.ts";
+import { antigravityAgentsSkillsFingerprint, antigravitySpawnSkillsHome } from "./antigravity-agents-home.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -265,7 +265,7 @@ const support: AcpSupport = {
   },
 
   // The deny set lives outside the env: a pooled process that scanned `~/.agents/skills` must end when it changes.
-  spawnFingerprint: (env) => antigravityAgentsSkillsFingerprint(env.HOME ?? env.USERPROFILE),
+  spawnFingerprint: (env) => antigravityAgentsSkillsFingerprint(antigravitySpawnSkillsHome(env)),
 
   resolveModels: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);

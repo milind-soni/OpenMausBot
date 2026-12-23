@@ -48,6 +48,7 @@ import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
+import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 import {
   VERIFICATION_TEMP_KEY,
@@ -325,13 +326,17 @@ export async function prepareAntigravityProfile(input: {
   });
   // The CLI loads the person's `~/.agents/skills` wherever the OS puts the home: a bot's child runs with a home of its
   // own whose links cover only the skills on for it, so one switched off is neither discovered nor usable. Windows `~`
-  // is %USERPROFILE%; Linux and macOS read HOME. Account-level runs keep the person's home.
+  // is %USERPROFILE%; Linux and macOS read HOME. Account-level runs keep the person's home. Inside a Team Cloud
+  // conversation engineHomes re-homes every bot spawn to the audience's, where this per-bot home would never be read —
+  // its links would also reach every audience, so none is made there at all.
   let agentsHome: string | undefined;
-  if (input.botId) {
+  if (input.botId && engineHomes.thread() === undefined) {
     agentsHome = syncAntigravityAgentsHome({
       profile: directory,
       botId: input.botId,
-      personHome: environment.USERPROFILE ?? environment.HOME ?? homedir(),
+      personHome: (input.platform ?? process.platform) === "win32"
+        ? environment.USERPROFILE ?? environment.HOME ?? homedir()
+        : environment.HOME ?? homedir(),
     });
     environment.HOME = agentsHome;
     environment.USERPROFILE = agentsHome;

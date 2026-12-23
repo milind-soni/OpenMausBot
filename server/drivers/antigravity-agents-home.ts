@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { engineHomes } from "../engine-homes/engine-homes.ts";
+import { engineHomesRoot } from "../engine-homes/layout.ts";
 import { deniedNativeSkills } from "../native-skill-choices.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "../skill-storage.ts";
 import { ANTIGRAVITY_APP_DATA_DIR } from "./antigravity-profile-paths.ts";
@@ -61,6 +63,9 @@ export function syncAntigravityAgentsHome(input: { profile: string; botId: strin
   const skills = join(home, ".agents", "skills");
   realDirectory(home);
   realDirectory(gemini);
+  // `.agents` itself must be a real folder before `skills` under it is touched: a boxed turn can leave a link there
+  // into a home it must not write, and checking only the leaf would follow it.
+  realDirectory(dirname(skills));
   realDirectory(skills);
   for (const [name, target] of GEMINI_LINKS) {
     realDirectory(join(input.profile, target));
@@ -88,18 +93,30 @@ export function syncAntigravityAgentsHome(input: { profile: string; botId: strin
       wanted.delete(name);
       continue;
     }
+    // A denied link that cannot be removed must fail the refresh, not ride along into the child.
     try {
       unlinkSync(link);
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
   for (const [name, target] of wanted) {
     const link = join(skills, name);
     if (entryExistsWithoutFollowing(link)) continue;
     try {
       symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
   return home;
+}
+
+/** The home a turn's spawn resolves `~` through: its audience's on a Team Cloud, where engineHomes re-homes every bot
+ * spawn (and this file's per-bot home is never read), else the env's own. */
+export function antigravitySpawnSkillsHome(env: Record<string, string | undefined>): string | undefined {
+  const place = engineHomes.place(), scope = engineHomes.scope();
+  return place && scope ? join(engineHomesRoot(place.dataDir), scope) : env.HOME ?? env.USERPROFILE;
 }
 
 /** The part of the spawn contract a switched skill changes: what `~/.agents/skills` holds, so a switch ends a pooled

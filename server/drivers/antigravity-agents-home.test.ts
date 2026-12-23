@@ -1,15 +1,18 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
+import { engineHomes } from "../engine-homes/engine-homes.ts";
+import { audienceHome } from "../engine-homes/layout.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { prepareAntigravityProfile } from "./antigravity-acp.ts";
 import {
   antigravityAgentsHome,
   antigravityAgentsSkillsFingerprint,
+  antigravitySpawnSkillsHome,
   syncAntigravityAgentsHome,
 } from "./antigravity-agents-home.ts";
 import type { AntigravityRuntime } from "./antigravity-runtime.ts";
@@ -23,6 +26,7 @@ const scratchDir = () => {
 };
 
 afterEach(async () => {
+  engineHomes.stop();
   if (!DATA_DIR.startsWith(join(tmpdir(), "omb-test-home-"))) throw new Error(`refusing to clean ${DATA_DIR}: not this test's home`);
   rmSync(join(DATA_DIR, "skill-state"), { recursive: true, force: true });
   while (scratch.length) await removeTempDir(scratch.pop()!);
@@ -107,6 +111,72 @@ describe("an Antigravity bot's own home", () => {
     expect(lstatSync(join(linkedSkills, "own-notes")).isSymbolicLink()).toBe(false);
     expect(existsSync(join(linkedSkills, "review"))).toBe(false);
     expect(readdirSync(linkedSkills).sort()).toEqual(["learned", "own-notes", "pdf"]);
+  });
+
+  it("links the skills of the home the platform's `~` resolves to, HOME off Windows", async () => {
+    const { home: person, skills } = personHome();
+    const { home: other } = personHome();
+    const baseEnv = process.platform === "win32"
+      ? { HOME: other, USERPROFILE: person }
+      : { HOME: person, USERPROFILE: other };
+    const profile = await prepareAntigravityProfile({
+      instanceId: "work", runtime, baseDir: scratchDir(), baseEnv, botId: "bot-work",
+    });
+    for (const name of readdirSync(join(profile.agentsHome!, ".agents", "skills"))) {
+      expect(target(join(profile.agentsHome!, ".agents", "skills", name))).toBe(resolve(join(skills, name)));
+    }
+  });
+
+  it("rebuilds `.agents` when a turn left a link to another folder there", () => {
+    const { home: person } = personHome();
+    const profile = scratchDir();
+    const home = syncAntigravityAgentsHome({ profile, botId: "bot-work", personHome: person });
+    // A boxed turn can write its own home: `.agents` as a link must not steer the next refresh into its target.
+    const elsewhere = join(scratchDir(), "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    rmSync(join(home, ".agents"), { recursive: true });
+    symlinkSync(elsewhere, join(home, ".agents"), process.platform === "win32" ? "junction" : "dir");
+    const again = syncAntigravityAgentsHome({ profile, botId: "bot-work", personHome: person });
+    expect(lstatSync(join(again, ".agents")).isSymbolicLink()).toBe(false);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(readdirSync(join(again, ".agents", "skills")).sort()).toEqual(["learned", "pdf", "review"]);
+  });
+
+  // A folder mode is POSIX-only; a root-run test box would not honour it either.
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))(
+    "fails the refresh when a link cannot be removed or made", () => {
+      const { home: person } = personHome();
+      const profile = scratchDir();
+      const home = syncAntigravityAgentsHome({ profile, botId: "bot-work", personHome: person });
+      const linkedSkills = join(home, ".agents", "skills");
+      setNativeSkillEnabled("bot-work", "review", false);
+      chmodSync(linkedSkills, 0o500);
+      try {
+        expect(() => syncAntigravityAgentsHome({ profile, botId: "bot-work", personHome: person })).toThrow();
+        // An enabled skill's new link failing must not pass silently either.
+        setNativeSkillEnabled("bot-work", "review", true);
+        mkdirSync(join(person, ".agents", "skills", "extra"), { recursive: true });
+        expect(() => syncAntigravityAgentsHome({ profile, botId: "bot-work", personHome: person })).toThrow();
+      } finally {
+        chmodSync(linkedSkills, 0o700);
+      }
+    },
+  );
+
+  it("leaves the spawn's home to the audience inside a Team Cloud conversation", async () => {
+    const { home: person } = personHome();
+    const dataDir = scratchDir();
+    engineHomes.start({ dataDir, serverHome: scratchDir(), audienceOf: () => "team", threads: () => [], log: () => {} });
+    const profile = await engineHomes.within("t-1", () => prepareAntigravityProfile({
+      instanceId: "work", runtime, baseDir: scratchDir(), baseEnv: { HOME: person, USERPROFILE: person }, botId: "bot-work",
+    }));
+    expect(profile.agentsHome).toBeUndefined();
+    expect(profile.environment.HOME).toBe(person);
+    expect(profile.environment.USERPROFILE).toBe(person);
+    expect(existsSync(join(profile.directory, "agents-home"))).toBe(false);
+    // The fingerprint then covers the audience home the spawn really gets, not a profile home it never reads.
+    expect(engineHomes.within("t-1", () => antigravitySpawnSkillsHome({ HOME: person }))).toBe(audienceHome(dataDir, "team"));
+    expect(antigravitySpawnSkillsHome({ HOME: person })).toBe(person);
   });
 
   it("changes the spawn fingerprint when the link set changes", async () => {
