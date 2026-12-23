@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { acpLimitFacts } from "./failure-words.ts";
+import { LIMIT_WORDS } from "./quiet-status.ts";
 import { readStartupModelCacheEntry, startupModelCachePath, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { runtimeNoticeTool } from "../../chat-notices.ts";
@@ -584,6 +586,16 @@ describe("OpenCode catalog", () => {
     // A Go refusal seen with no model selected still holds just the Go models the catalog lists.
     expect(openCodeLimitFacts("Internal error: GoUsageLimitError: the Go allowance is used up", undefined, catalog))
       .toEqual({ limit: "model", limitModels: ["opencode-go/glm-5.3", "opencode-go/minimax-m3"] });
+  });
+
+  it("keeps a weekly/monthly refusal scoped to its provider so a different provider can take over", () => {
+    const error = apiError("[1310][Weekly/Monthly Limit Exhausted. Your limit will reset tomorrow]");
+    const model = "zai-coding-plan/glm-5.4";
+    const facts = acpLimitFacts({
+      error, message: error.message, code: classifyOpenCodeError(error), words: LIMIT_WORDS,
+      scope: resolve => resolve(model), limitFacts: openCodeLimitFacts,
+    });
+    expect(facts).toMatchObject({ limit: "model", limitModels: [model] });
   });
 
   // A usage limit on one provider's key holds that provider's models: Zen, OpenRouter and the other providers the
