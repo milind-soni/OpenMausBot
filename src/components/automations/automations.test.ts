@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { saveWebhookCredential } from "@/lib/webhook-credentials";
+import { loadWebhookCredentials, saveWebhookCredential } from "@/lib/webhook-credentials";
 import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -128,7 +128,7 @@ describe("+ New", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Send one sample event to the address"));
     expect(container.textContent).toContain("Open in Automations to copy the address and secret");
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "webhookPatched", webhook: expect.objectContaining({ id: "hook-recipe", enabled: false }) });
-    expect(credentials.items.get("omb-webhook-credentials")).toContain("recipe-secret");
+    expect((await loadWebhookCredentials(credentials.store as never))["hook-recipe"]?.secret).toBe("recipe-secret");
     flushSync(() => button(container, "Open in Automations").click());
     expect(onOpenAutomation).toHaveBeenCalledWith("hook-recipe");
     expect(onClose).toHaveBeenCalled();

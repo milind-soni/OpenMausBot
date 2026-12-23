@@ -106,7 +106,7 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
       });
       if (answer.kind === "webhook") {
         dispatch({ type: "webhookPatched", webhook: answer.trigger });
-        if (answer.credential) saveWebhookCredential(webhookCredentialStore(), answer.trigger.id, answer.credential);
+        if (answer.credential) await saveWebhookCredential(webhookCredentialStore(), answer.trigger.id, answer.credential);
       } else applyAppTriggerFrame({ kind: "app-trigger", botId: answer.trigger.botId, trigger: answer.trigger });
       setResult({ verification: answer.verification, kind: answer.kind, triggerId: answer.trigger.id });
     } catch (caught) {
