@@ -33,12 +33,12 @@ function starting(sends: ReturnType<typeof createPhoneSends>, key: string): (acc
     const left = inFlight.get(key)! - 1;
     if (left) inFlight.set(key, left);
     else inFlight.delete(key);
-    if (accepted) sends[from].note(key);
+    if (accepted) sends.note(key);
   };
 }
 
-export function ownWindowSendStarting(threadId: string, sendId: string, text: string) {
-  return starting(windowSends, proof(threadId, sendId, text));
+export function ownWindowSendStarting(threadId: string, sendId: string, text: string, from: OwnSendFrom = "window") {
+  return starting(sends[from], proof(from, threadId, sendId, text));
 }
 
 const settingsProof = (threadId: string, sendId: string, text: string, person: string) =>
