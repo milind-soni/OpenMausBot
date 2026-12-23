@@ -3,7 +3,8 @@ import { groupDisplayName } from "@/lib/group-name";
 // session listens throughout, and the person talks over a bot to cut it off. Replies are queued so a fast second member
 // never cuts off the first. Any meeting keeps the microphone open while the team decides who answers: what the person
 // adds before anyone speaks goes with their line.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRoomSpeech } from "@/lib/use-room-speech";
 
 import { callKey, callThread, currentCall, deferCallCleanup, endCall, newSince } from "@/lib/call";
 import { useCallLevel } from "@/lib/call-level";
@@ -212,7 +213,7 @@ function ActiveGroupCall({ group, members }: GroupCallProps) {
   const micOptionsRef = useRef(micOptions);
   micOptionsRef.current = micOptions;
 
-  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, endpointMs, setNote);
+  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, micOptions.endpointMs, setNote);
 
   const hush = useCallback(() => {
     finishPartial();

@@ -14392,6 +14392,7 @@
   "native.roomSpeech.ask": "Permitir que este Mac escute e envie suas palavras para esta sala durante a chamada?",
   "native.roomSpeech.destination": "Servidor: {server}\nSala: {room}\nConversa: {threadId}\nQuem pode ler suas palavras:",
   "native.roomSpeech.allow": "Permitir nesta chamada",
+  "call.group.sayName": "Diga o nome de um membro — ou diga “everyone”.",
   "call.group.repeatBusy": "A sala estava ocupada. Suas palavras não foram enviadas. Repita, por favor.",
   "native.pointConsent.ask": "Enviar esta captura de tela e sua mensagem para este bot?",
   "native.pointConsent.destination": "Servidor pareado: {server}\nBot: {room}\nConversa: {threadId}\nOutras pessoas que podem ver esta captura:",
