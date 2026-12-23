@@ -136,6 +136,8 @@ Hang up to end the meeting. If the meeting's window closes or loses its connecti
 
 On macOS, the composer microphone uses Apple's local speech recognition. On Windows and Linux it uses Fish Audio speech-to-text with the Fish Audio key you saved for voices. Click the microphone to start and click it again to stop. The clip is sent to Fish Audio when you stop, with the silence trimmed, and the text lands in the composer. The microphone is hidden until a Fish Audio key is saved. A server's page in a browser has no dictation.
 
+When ElevenLabs Scribe turns your speech into text, the transcript is word for word. On a server you run, set `OMB_HEAR_NO_VERBATIM=1` in its environment and Scribe leaves out filler words, false starts and non-speech sounds. Fish Audio and DeepSeek are not affected.
+
 ## Memory
 
 Each bot can keep plain-text memory that you can inspect, correct, or delete. Memory is not a hidden remote profile; it lives with the local MausBot data.
