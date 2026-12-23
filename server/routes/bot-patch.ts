@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
+import { allowsImageInput } from "../../shared/image-input.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
 import { normalizeOutboundPolicy } from "../../shared/outbound.ts";
 import { sameModelSelection } from "../../shared/thread-model.ts";
@@ -261,7 +262,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           const imageInstance = registry.get(checked.selection.instanceId);
           if (!imageInstance) return json(res, 400, { error: `image engine "${checked.selection.instanceId}" is not available` });
-          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true) {
+          const imageModel = imageInstance.models?.options.find((model) => model.id === checked.selection.model);
+          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true
+            || !allowsImageInput(imageModel)) {
             return json(res, 400, { error: "This AI cannot receive images." });
           }
           const primarySelection = normalizedSelection ?? existingBot?.modelSelection;

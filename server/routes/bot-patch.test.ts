@@ -154,6 +154,19 @@ describe("PATCH /api/bots/:id image model", () => {
     expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
   });
 
+  it("rejects a text-only model on an engine that accepts images", async () => {
+    const instance = {
+      driverKind: "openai-compat", adapter: { capabilities: { images: true, nativeImageInput: true } },
+      models: { options: [{ id: "text", local: { vision: false } }, { id: "other" }] },
+    };
+    const { bot, patch, store } = fixture({
+      registry: { get: () => instance }, checkedModelSelection: chosen, supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "local", model: "text" } }))
+      .toEqual({ status: 400, body: { error: "This AI cannot receive images." } });
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
   it("refuses an engine that never receives images", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
     const textOnly = { instanceId: "text", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true } } } as unknown as ProviderInstance;

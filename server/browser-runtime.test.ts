@@ -203,6 +203,7 @@ const fs = require('node:fs');
 let initialized = false;
 let rpcTimeoutCalls = 0;
 let pageText = 'Ready';
+let pageUrl = 'http://fixture.test/after';
 lines.on('line', line => {
   const m = JSON.parse(line);
   if (m.method === 'notifications/initialized') { initialized = true; return; }
@@ -215,7 +216,7 @@ lines.on('line', line => {
   else if (m.params.name === 'hang') { if (process.env.BUSY_FILE) fs.writeFileSync(process.env.BUSY_FILE, 'busy'); return; }
   else if (m.params.name === 'agent_browser_get_url' && process.env.NO_URL === '1') result = { isError:true, content:[] };
   else if (m.params.name === 'agent_browser_get_url') {
-    const answer = () => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'http://fixture.test/after'}]}})+'\\n');
+    const answer = () => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:pageUrl}]}})+'\\n');
     const wait = () => process.env.BUSY_FILE && fs.existsSync(process.env.BUSY_FILE) ? setTimeout(wait, 20) : answer();
     return wait();
   }
@@ -225,6 +226,7 @@ lines.on('line', line => {
   else if (m.params.name === 'rpc-error') { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'Expected refusal'}})+'\\n'); return; }
   else if (m.params.name === 'rpc-timeout') { rpcTimeoutCalls += 1; if (rpcTimeoutCalls === 1) { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'request timed out'}})+'\\n'); return; } result = { content:[{type:'text',text:'engine answered a repeat rpc-timeout call'}] }; }
   else if (m.params.name === 'agent_browser_open' && m.params.arguments.url === 'https://refused.test') result = { isError:true, content:[{type:'text',text:'Navigation refused'}] };
+  else if (m.params.name === 'agent_browser_open' && process.env.TRACK_URL) { pageUrl = m.params.arguments.url; result = { content:[{type:'text',text:'Opened'}] }; }
   else if (m.params.name === 'agent_browser_open' && process.env.OPEN_LAUNCHED === '1') result = { content:[{type:'text',text:'Opened'}], structuredContent:{ response:{ data:{ lifecycle:{ launched:true, relaunchedBrowser:false } } } } };
   else if (m.params.name === 'agent_browser_snapshot' && process.env.REJECT_VERIFICATION === '1') { process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-1,message:'Snapshot refused'}})+'\\n'); return; }
   else if (m.params.name === 'agent_browser_snapshot' && process.env.HANG_VERIFICATION === '1') return;
@@ -1378,6 +1380,8 @@ describe("around each bot call (browser-steps.ts)", () => {
     const value = runtime({ steps });
     const capture = vi.fn(async () => ({ png: "CAPTURED", format: "jpeg" }));
     steps.recentFrame.mockReturnValueOnce({ png: "STEP", format: "jpeg" });
+    await expect(value.previewFrame("s", capture, "room")).resolves.toEqual({ png: "CAPTURED", format: "jpeg" });
+    capture.mockClear();
     await expect(value.previewFrame("s", capture)).resolves.toEqual({ png: "STEP", format: "jpeg" });
     expect(capture).not.toHaveBeenCalled();
     await expect(value.previewFrame("s", capture)).resolves.toEqual({ png: "CAPTURED", format: "jpeg" });
@@ -1554,9 +1558,19 @@ describe("a password fill_login left on a page", () => {
   const evaluate = (value: BrowserRuntime, daemon: { spec: BrowserSpawnSpec }) =>
     value.agentRpc("s", daemon.spec, "tools/call", { name: "agent_browser_eval", arguments: { script: "document.querySelector('input').value" } }) as Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
 
+  it("withholds a room preview while a filled credential may remain on the page", async () => {
+    const value = runtime();
+    const capture = vi.fn(async () => "frame");
+    await value.withSecretInput("s", spec(), filled({ url: "http://fixture.test/login", ms: 60_000 }));
+    await expect(value.previewFrame("s", capture, "room")).rejects.toThrow(/secret/);
+    expect(capture).not.toHaveBeenCalled();
+    await expect(value.previewFrame("s", capture)).resolves.toBe("frame");
+  });
+
   it("refuses eval on that page while its address is unchanged, keeps the other tools, and lets eval run once the page moved", async () => {
     const value = runtime();
     const daemon = daemonSpec();
+    daemon.spec.env.TRACK_URL = "1";
     try {
       await value.withSecretInput("s", daemon.spec, filled({ url: "http://fixture.test/after#step", ms: 60_000 }));
       const refused = await evaluate(value, daemon);
@@ -1564,6 +1578,8 @@ describe("a password fill_login left on a page", () => {
       expect(daemon.calls()).toEqual(["agent_browser_get_url"]);
       await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: "agent_browser_snapshot", arguments: {} })).resolves.not.toMatchObject({ isError: true });
       await value.withSecretInput("s", daemon.spec, filled({ url: "http://fixture.test/login", ms: 60_000 }));
+      expect((await evaluate(value, daemon)).isError).toBe(true);
+      await value.agentRpc("s", daemon.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "http://fixture.test/done" } });
       expect((await evaluate(value, daemon)).isError).toBeUndefined();
       expect(daemon.calls().filter((call) => call === "agent_browser_eval")).toHaveLength(1);
       expect((await evaluate(value, daemon)).isError).toBeUndefined();
