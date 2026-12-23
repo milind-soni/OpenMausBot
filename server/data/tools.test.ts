@@ -281,6 +281,16 @@ describe("sources", () => {
       "postgres://127.0.0.1:5432/shop",
       "postgresql://10.0.0.1/shop",
       "mysql://192.168.1.1/db",
+      // A host a resolver reads as a number, which is not an address literal here: `postgresql:` is not a special
+      // scheme, so the parser leaves it whole.
+      "postgresql://2130706433/shop",
+      "mysql://2130706433/db",
+      "http://localhost./x.csv",
+      // The driver may take its destination from somewhere other than the authority: a libpq host list, and the `host`
+      // and `hostaddr` parameters that replace it.
+      "postgresql://93.184.216.34/shop?hostaddr=127.0.0.1",
+      "postgresql://93.184.216.34/shop?host=127.0.0.1",
+      "postgresql://93.184.216.34,127.0.0.1/shop",
       // A name that is not an address is resolved by the reader, so it cannot be judged here and stays loadable.
     ]) {
       expect(() => planLoad({ source }), source).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
@@ -291,6 +301,23 @@ describe("sources", () => {
     expect(planLoad({ source: "s3://bucket/part-*.parquet" })[0]!.kind).toBe("url");
     expect(planLoad({ source: "postgresql://bob:hunter2@db.example.com:5432/shop", sheet: "public.orders" })[0]!.kind).toBe("postgres");
     expect(planLoad({ source: "mysql://u:p@db.example.com/db" })[0]!.kind).toBe("mysql");
+    // A numeric spelling that folds to a public address stays loadable.
+    expect(planLoad({ source: "http://134744072/x.csv" })[0]!.kind).toBe("url");
+  });
+
+  // A keyword connection string names no scheme, so the URL form's check never ran on it and the string reached ATTACH
+  // unchanged. The destination it names is judged the same way.
+  it("refuses a keyword connection string that names this machine or a private network", () => {
+    for (const [source, kind] of [
+      ["host=127.0.0.1 dbname=shop", "postgres"],
+      ["host=127.0.0.1 dbname=shop", "mysql"],
+      ["hostaddr=10.0.0.1 dbname=shop", "postgres"],
+      ["host=db.example.com port=5432 hostaddr=192.168.1.1 dbname=shop", "postgres"],
+    ] as const) {
+      expect(() => planLoad({ source, kind }), `${kind}: ${source}`).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "source_unsupported" }) }));
+    }
+    expect(planLoad({ source: "host=db.example.com dbname=shop", kind: "postgres" })[0]!.kind).toBe("postgres");
+    expect(planLoad({ source: "host=db.example.com dbname=shop", kind: "mysql" })[0]!.kind).toBe("mysql");
   });
 
   it("refuses a source whose kind names a network reader, whatever branch would have served it", () => {

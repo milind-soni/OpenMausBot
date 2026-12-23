@@ -398,25 +398,58 @@ export function tableNameFrom(stem: string): string {
 /** A host a bot's own reader must never fetch: this machine, a private network, or a cloud's metadata service. A
  * name that is not an address is resolved by the reader, so it cannot be judged from the literal and stays loadable. */
 function forbiddenFetchHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "metadata.google.internal") return true;
   if (isIP(host)) return !isPublicDomainAddress(host);
-  return false;
+  // A last label a resolver reads as a number (`2130706433`, `0177.0.0.1`) is not an address literal here, and a
+  // non-special scheme such as `postgresql:` keeps it whole. Fold it the way the WHATWG parser folds `http://`, and
+  // judge the address that comes out; a public numeric spelling such as `134744072` (8.8.8.8) stays loadable.
+  if (!/(?:^|\.)(?:\d+|0x[0-9a-f]+)$/i.test(host)) return false;
+  let folded: string;
+  try {
+    folded = new URL(`http://${host}`).hostname;
+  } catch {
+    return true;
+  }
+  return !isIP(folded) || !isPublicDomainAddress(folded);
+}
+
+/** Every host a database connection string makes the driver connect to: the authority's own host, a libpq host list
+ * (`a,b`), and the `host` and `hostaddr` parameters that replace it. The string reaches `ATTACH` unchanged, so each
+ * of these is a destination the reader may reach. */
+function databaseHosts(source: string, url: URL): string[] {
+  const hosts = new Set<string>();
+  if (url.hostname) for (const part of url.hostname.split(",")) if (part.trim()) hosts.add(part.trim());
+  for (const name of ["host", "hostaddr"]) for (const value of url.searchParams.getAll(name)) {
+    for (const part of value.split(",")) if (part.trim()) hosts.add(part.trim());
+  }
+  // A keyword string (`host=… port=… dbname=…`) is not a URL at all.
+  for (const match of source.matchAll(/(?:^|\s)(?:host|hostaddr)\s*=\s*('[^']*'|[^\s]+)/gi)) {
+    const value = match[1]!.replace(/^'|'$/g, "");
+    for (const part of value.split(",")) if (part.trim()) hosts.add(part.trim());
+  }
+  return [...hosts];
 }
 
 /** Security: a source DuckDB fetches itself is read with the server's own network, and a bot's turn chooses it. The
  * browser's and the bot box's egress gates check a destination before they connect; this reader has none, so a turn
  * could reach this machine's loopback routes, the local network or a cloud's metadata service and read the answer back
- * as a table. The host is judged on the URL's literal, before anything is fetched, as the other URL validators here do
- * (cloud-computer-files.ts); a name that resolves private is not covered by a literal check, the same as those. */
+ * as a table. Every host the source can make the reader connect to is judged on the literal, before anything is
+ * fetched, as the other URL validators here do (cloud-computer-files.ts); a name that resolves private is not covered
+ * by a literal check, the same as those. */
 function refuseForbiddenFetch(source: string): void {
   let url: URL;
   try {
     url = new URL(source);
   } catch {
-    return;
+    url = new URL("postgresql:///");
   }
-  if (forbiddenFetchHost(url.hostname)) {
+  const database = /^(?:postgres(?:ql)?|mysql):\/\//i.test(source) || /(?:^|\s)(?:host|hostaddr)\s*=/i.test(source);
+  const hosts = database ? databaseHosts(source, url) : url.hostname ? [url.hostname] : [];
+  // A database source whose destination cannot be read out of it is not one this can vouch for.
+  if (database && hosts.length === 0 && !url.hostname) return;
+  const refused = hosts.find((host) => forbiddenFetchHost(host));
+  if (refused !== undefined) {
     throw fail("source_unsupported", `${stripCredentials(source)} names this computer, a private network or a cloud's own service, which Data does not fetch.`, {
       hint: "Download the file to this conversation's folder and load it from there, or run a command as the bot to reach it.",
     });
@@ -428,8 +461,9 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const kind = input.kind ?? "auto";
   const warnings: string[] = [];
   // A source the reader fetches or connects to over the network, whatever branch below serves it: a database
-  // connection string opens a socket to its host as surely as a URL is downloaded from one.
-  if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url") refuseForbiddenFetch(source);
+  // connection string opens a socket to its host as surely as a URL is downloaded from one, and its keyword form
+  // (`host=… dbname=…`) names no scheme at all.
+  if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url" || kind === "postgres" || kind === "mysql") refuseForbiddenFetch(source);
   const gsheet = /^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(source);
   if (kind === "gsheet" || (kind === "auto" && gsheet)) {
     if (!gsheet) throw fail("source_unsupported", "A Google Sheets URL looks like https://docs.google.com/spreadsheets/d/<id>/….");
