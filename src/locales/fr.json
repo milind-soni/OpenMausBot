@@ -5124,5 +5124,6 @@
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
   "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré",
-  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté."
+  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté.",
+  "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel."
 }

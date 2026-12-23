@@ -7377,5 +7377,6 @@
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
   "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
   "hindsightOffer.setUp": "Thiết lập",
-  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng.",
+  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi."
 }

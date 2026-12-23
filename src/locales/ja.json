@@ -13698,5 +13698,6 @@
   "native.menu.pointAt": "何かを指し示す",
   "hindsightOffer.title": "ボットに長期メモリを",
   "hindsightOffer.body": "パートナーの Hindsight が各チャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
-  "hindsightOffer.setUp": "設定する"
+  "hindsightOffer.setUp": "設定する",
+  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。"
 }

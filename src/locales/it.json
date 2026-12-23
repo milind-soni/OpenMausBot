@@ -13876,5 +13876,6 @@
   "native.menu.pointAt": "Indica qualcosa",
   "hindsightOffer.title": "Dai ai tuoi bot una memoria a lungo termine",
   "hindsightOffer.body": "Hindsight, nostro partner, ricorda ciò che conta di ogni chat, così i tuoi bot riprendono da dove avevi lasciato.",
-  "hindsightOffer.setUp": "Configura"
+  "hindsightOffer.setUp": "Configura",
+  "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata."
 }
