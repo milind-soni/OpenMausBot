@@ -14820,5 +14820,6 @@
   "chat.handoffExchange.loading": "대화 불러오는 중…",
   "chat.handoffExchange.failed": "대화를 불러오지 못했어요.",
   "chat.handoffExchange.empty": "아직 메시지가 없어요.",
-  "routines.event.botsOwnRuns": "이 봇 {count}개가 각각 따로 실행합니다."
+  "routines.event.botsOwnRuns": "이 봇 {count}개가 각각 따로 실행합니다.",
+  "voice.microphone.lost": "선택한 마이크의 연결이 끊겨 통화에서 내 목소리가 들리지 않습니다. 다시 연결하거나 설정에서 다른 마이크를 고른 뒤 통화를 다시 시작하세요."
 }
