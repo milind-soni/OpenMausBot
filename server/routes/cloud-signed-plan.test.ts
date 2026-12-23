@@ -14,14 +14,14 @@ const secret = "S".repeat(43);
 function routes(withPlan = true, withLimits = true) {
   let counter = 0;
   const now = () => 1_800_000_000_000;
-  const told: boolean[] = [], tiers: string[] = [], limits: unknown[] = [];
+  const told: boolean[] = [], tiers: string[] = [], names: string[] = [], limits: unknown[] = [];
   const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json"), now });
   const health = createCloudHealth({
     store: { onChange: () => () => {}, botByThread: () => null, bots: [] }, bus: { subscribe: () => () => {} },
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}),
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); }, cloudName: (name: string) => { names.push(name); } } : {}),
     ...(withLimits ? { planLimits: (said: unknown) => { if ((said as { fail?: unknown }).fail) throw new Error("disk full"); limits.push(said); return { turnCap: { mode: "report", max: 8, source: "admin", taken: true } }; } } : {}) });
   const sign = (body: string, key = secret, method = "POST") => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
@@ -37,7 +37,7 @@ function routes(withPlan = true, withLimits = true) {
     (req as unknown as PassThrough).end(body);
     return { answered: await answered, status, body: text ? JSON.parse(text) : null };
   };
-  return { sign, send, told, tiers, limits };
+  return { sign, send, told, tiers, names, limits };
 }
 
 describe("POST /api/cloud/plan", () => {
@@ -60,6 +60,20 @@ describe("POST /api/cloud/plan", () => {
     const forged = JSON.stringify({ v: 1, tier: "max" });
     expect((await send("POST", sign(forged, "F".repeat(43)), forged)).status).toBe(401);
     expect(tiers).toEqual(["starter", "pro"]);
+  });
+
+  it("takes what the account calls this Cloud, alone or beside the plan, and never refuses the plan over it", async () => {
+    const { sign, send, tiers, names } = routes();
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    expect(await post({ v: 1, name: "Studio" })).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await post({ v: 1, tier: "pro", name: "Lab" })).status).toBe(200);
+    expect((await post({ v: 1, tier: "pro", name: 7 })).status).toBe(200);
+    expect(names).toEqual(["Studio", "Lab"]);
+    expect(tiers).toEqual(["pro", "pro"]);
+    expect(await post({ v: 1, name: 7 })).toMatchObject({ status: 400, body: { error: "invalid_plan" } });
+    const forged = JSON.stringify({ v: 1, name: "Other" });
+    expect((await send("POST", sign(forged, "F".repeat(43)), forged)).status).toBe(401);
+    expect(names).toEqual(["Studio", "Lab"]);
   });
 
   it("takes the Admin's signed word that the plan was cancelled, or renews again", async () => {
