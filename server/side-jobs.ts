@@ -39,6 +39,12 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
   return ONE_OFF_MODEL_ID.test(model) ? { instanceId, model } : null;
 }
 
+/** The engines this server relies on itself, whatever its bots run on: the helper, and the saved model for new bots. */
+export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { instanceId: string }; newBotDefaults?: { profile: { modelSelection?: { instanceId: string } } } }, env?: Record<string, string | undefined>): string[] {
+  const ids = [helperSelection(cfg, env)?.instanceId, cfg.defaultModelSelection?.instanceId, cfg.newBotDefaults?.profile.modelSelection?.instanceId];
+  return [...new Set(ids.filter((id): id is string => Boolean(id)))];
+}
+
 /** "representative": a person's assistant answering a teammate's question for them, which must never get tools. */
 /** "side-question": a /btw question beside a chat, on that chat's own engine and never added to it: the one-off text call,
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
