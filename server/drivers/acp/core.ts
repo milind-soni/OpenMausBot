@@ -169,13 +169,11 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string,
     instanceEnvironment: Readonly<Record<string, string>>,
   ): void;
-  /** Resolve a managed or account-scoped executable just before use; `turn` is the request it serves (a one-shot's has
-   * no bot). */
+  /** Resolve a managed or account-scoped executable just before use; `turn` is the request it serves. */
   resolveCommand?(
     env: Record<string, string | undefined>,
     config: AcpConfig,
-    instanceId: string,
-    turn?: SendTurnInput,
+    instanceId: string, turn?: SendTurnInput,
   ): Promise<{ command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
