@@ -3,8 +3,6 @@ import type { WebhookTrigger, WebhookTriggerInput } from "../../shared/webhooks"
 export type {
   WebhookTrigger,
   WebhookTriggerInput,
-  WebhookVerificationSample,
-  WebhookAttemptOutcome,
   WebhookAttempt,
   WebhookIngressStatus,
 } from "../../shared/webhooks";

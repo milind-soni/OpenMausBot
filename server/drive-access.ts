@@ -75,5 +75,3 @@ export function createDriveAccess({ platform = process.platform, probe = openDri
     },
   };
 }
-
-export type DriveAccess = ReturnType<typeof createDriveAccess>;
