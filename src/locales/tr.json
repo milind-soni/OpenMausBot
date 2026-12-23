@@ -6980,7 +6980,6 @@
   "widget.days.none": "Gün seçilmedi",
   "teamMemory.loadedSummary": "Kabul edilen {total} nottan {loaded} tanesi otomatik olarak yüklenir. Diğer notlar botlar tarafından aranabilir olmaya devam eder. Önce yüklenmeleri için temel kuralları sabitleyin.",
   "teamMemory.title": "{name} departman belleği",
-  "teamMemory.description": "Bu departmandaki her bot, kişileri, yerleri, kararları ve terimleri paylaşır. Her bot teklifi paylaşılmadan önce yöneticinin incelemesini bekler. Kendi eklemeleriniz anında paylaşılır. Herhangi bir şeyi düzenleyin veya kaldırın.",
   "teamMemory.close": "Departman hafızasını kapat",
   "teamMemory.loading": "Departman belleği yükleniyor",
   "teamMemory.waiting": "Sizi bekliyor",

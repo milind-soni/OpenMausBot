@@ -539,6 +539,13 @@ old name never restores the retired notes. Existing version-1 team-memory files
 migrate atomically to version 2. Retired records remain on disk for recovery;
 team deletion is not a secure erase.
 
+A bot's `propose_team_memory` note, and its request to forget one, applies at
+once with Undo. Set **Bot notes** to **Ask me first** in the department's memory
+to hold both on a "Remember this for the team?" card until a person answers. A
+held note also shows under **Waiting for you**; a held forget waits on its chat
+card only, and Stop dismisses it. The setting belongs to the department and survives
+a rename; your own additions are always shared at once.
+
 The team panel reports how many accepted notes load within the 6,000-byte prompt
 budget. Pin essential rules to load them first. Omitted notes remain available
 with `session_search {"scope":"team","query":"..."}`; ordinary search also
@@ -562,3 +569,24 @@ language of the chat. Unsupported entries are skipped. An outdated note stays
 unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
+
+## Local context commands
+
+On macOS and Linux a single-user server operator can connect a trusted lookup
+program to a bot. Set OMB_CONTEXT_COMMANDS in the server environment and restart.
+Use exact bot and room IDs. Each entry contains an absolute executable path and
+fixed arguments. Leave out any scope that should stay private.
+
+```json
+{"bot-id":{"direct":["/opt/lookup","private"],"rooms":{"room-id":["/opt/lookup","shared"]}}}
+```
+
+The program runs as the server user with a minimal environment in its executable
+directory. Protect it from edits by bots. It receives the scrubbed message on
+standard input and its output goes to the model, including on session recovery.
+Use only data appropriate for everyone in that conversation. Redaction cannot
+recognize every sensitive value. No shell interprets the message.
+
+Only eligible user turns run a lookup. Cloud, team, bot API and unattended
+runs skip it. A direct lookup never supplies room context. An input over 64 KiB,
+output over 8,000 bytes, a failure or a five-second timeout skips the lookup.

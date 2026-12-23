@@ -19,6 +19,8 @@ export interface RoutineFileContents {
   /** Rows whose schedule could not load: written back unchanged. */
   unloadedRoutines: Routine[];
   runs: RoutineRun[];
+  /** Runs that held args of their own and are failed for it, so the caller writes that and says so. */
+  spentArgs: RoutineRun[];
   malformedAttachments: boolean;
   routineRequestReceipts: RoutineRequestReceipt[];
   webhookRunReceipts: EventRunReceipt[];
@@ -51,9 +53,9 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       unloadedRoutines.push(routine);
       return [];
     });
-    const runs = ((disk.runs ?? []) as RoutineRun[]).map(loadRun);
+    const spentArgs: RoutineRun[] = [], runs = ((disk.runs ?? []) as RoutineRun[]).map((run) => loadRun(run, spentArgs));
     return {
-      state: "ok", text, routines, unloadedRoutines, runs,
+      state: "ok", text, routines, unloadedRoutines, runs, spentArgs,
       malformedAttachments: attachmentsMalformed([...saved, ...((disk.runs ?? []) as RoutineRun[])]),
       routineRequestReceipts: loadRequestReceipts(disk.routineRequestReceipts),
       webhookRunReceipts: loadEventReceipts(disk.webhookRunReceipts, runs, now),
