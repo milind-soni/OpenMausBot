@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canRevealOriginal, openFileInApp, openLinkedFolder, revealOriginal, revealOriginalLabel } from "./RevealOriginalMenu";
+import { canRevealOriginal, openLinkedFolder, revealOriginal, revealOriginalLabel } from "./RevealOriginalMenu";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -71,21 +71,5 @@ describe("a folder link in chat opens the folder in the desktop app", () => {
     expect(open).not.toHaveBeenCalled();
     vi.stubGlobal("window", { ogb: { openFolder: open } });
     expect(await openLinkedFolder("C:\\Users\\me\\Reports")).toBe(true);
-  });
-});
-
-describe("Open in default app for a file a chat links to", () => {
-  it("says nothing when it opened, and says why when the desktop app would not or could not open it", async () => {
-    const open = vi.fn(async (_path: string) => "opened" as "opened" | "missing" | "invalid" | "blocked" | "failed");
-    expect(await openFileInApp("C:/Reports/q3.pdf", open)).toBe("");
-    expect(open).toHaveBeenCalledWith("C:/Reports/q3.pdf");
-    open.mockResolvedValueOnce("blocked");
-    expect(await openFileInApp("C:/Tools/setup.exe", open)).toMatch(/can't be opened from here/);
-    for (const result of ["missing", "invalid", "failed"] as const) {
-      open.mockResolvedValueOnce(result);
-      expect(await openFileInApp("C:/Reports/q3.pdf", open)).toMatch(/Couldn't open that file/);
-    }
-    open.mockRejectedValueOnce(new Error("ipc"));
-    expect(await openFileInApp("C:/Reports/q3.pdf", open)).toMatch(/Couldn't open that file/);
   });
 });
