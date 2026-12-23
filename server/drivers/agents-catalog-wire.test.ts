@@ -64,6 +64,8 @@ function profiles(): Record<string, Profile> {
   // A chat that can never pick its computer: its Works on is Off, or it works on its team's computer. A room is one too.
   all["default+no-computer-pick"] = { env: { ...all.default!.env, OMB_COMPUTER_SELECTION: "0" } };
   for (const name of ["default", "non-chief"]) all[`${name}+room`] = { env: { ...all[name]!.env, OMB_COMPUTER_SELECTION: "0", OMB_ROOM: "1" } };
+  // A room thread a meeting was held in mounts meeting_work.
+  all["default+room+meeting"] = { env: { ...all["default+room"]!.env, OMB_ROOM_MEETING: "1" } };
   all["default+images"] = { env: { ...all.default!.env, OMB_IMAGE_GENERATION: "1" } };
   // The plan's included app hosting reaches only a Cloud home the Admin wired for it; the fullest profile carries it.
   all["skills+shared+voice+x+team+images+hosting"] = { env: { ...all["skills+shared+voice+x+team+images"]!.env, OMB_APP_HOSTING: "1" } };
@@ -93,6 +95,7 @@ const TEAMWORK_TOOLS = ["list_room_targets", "coordinate_bots", "assignment_stat
 const MAUSBOT_TOOLS = ["list_unread_notifications", "mark_notifications_read"];
 const BOARD_TOOLS = ["board_add", "board_list", "board_update"];
 const ROOM_ONLY_TOOLS = ["room_plan"];
+const MEETING_ONLY_TOOLS = ["meeting_work"];
 /** MausBot's tools may make its list at most this much longer than the same Chief's without them. */
 const MAUSBOT_ADDS = 0.02;
 const RESEARCH_TOOLS = ["x_search", "research_search", "research_endpoint", "research_call"];
@@ -103,7 +106,7 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 66041,
+  "default": 67380,
   "voice": 68484,
   "shared": 68306,
   "shared+voice": 70749,
@@ -121,17 +124,18 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+non-chief": 66454,
   "skills+shared+voice+cloud-home": 75164,
   "skills+shared+voice+non-chief+cloud-home": 66210,
-  "default+legacy-switches": 66041,
-  "default+mausbot": 66692,
+  "default+legacy-switches": 67380,
+  "default+mausbot": 68031,
   "skills+shared+voice+mausbot": 76059,
   "skills+shared+voice+x": 79247,
   "skills+shared+voice+x+team": 79247,
-  "default+no-computer-pick": 64829,
+  "default+no-computer-pick": 66168,
   "default+room": 62413,
+  "default+room+meeting": 63652,
   "non-chief+room": 53879,
   "skills+shared+voice+x+team+images": 81638,
   "default+images": 69574,
-  "skills+shared+voice+x+team+images+hosting": 81945,
+  "skills+shared+voice+x+team+images+hosting": 83613,
   "default+hosting": 67965,
   "default+tools-off": 62352,
   "skills+shared+voice+x+team+board": 81409,
@@ -246,6 +250,7 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         if (profile.env.OMB_ROOM === "1" && ROOM_ONLY_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_ROOM_MEETING === "1" && MEETING_ONLY_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
     }
@@ -441,6 +446,7 @@ describe("agents proxy tools/list golden", () => {
         .flatMap((tool) => tool === "react" ? [tool, ...ROOM_ONLY_TOOLS] : [tool]);
       expect(names(`${name}+room`), name).toEqual(expected);
     }
+    expect(names("default+room+meeting")).toEqual(names("default+room").flatMap((tool) => tool === "room_plan" ? [tool, ...MEETING_ONLY_TOOLS] : [tool]));
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");
       expect(names(name).includes("show_widget"), name).toBe(true);

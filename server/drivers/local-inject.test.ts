@@ -16,7 +16,6 @@ import { ensureHermesInjectProvider } from "./acp/hermes.ts";
 import { ensureQwenInjectModel } from "./acp/qwen.ts";
 import {
   applyClaudeInject,
-  applyOpenAIInject,
   codexLocalProviderArgs,
   decodeInjectId,
   encodeInjectId,
@@ -442,16 +441,6 @@ describe("mergeLocalInject", () => {
     expect(downloaded).toMatchObject({ custom: true, contextWindow: 131072 });
     expect(downloaded?.loaded).toBeUndefined();
     expect(catalog.options.some((option) => option.id.includes("@") || option.id.includes("vector-model") || option.id.includes("acme/router"))).toBe(false);
-  });
-});
-
-describe("applyOpenAIInject", () => {
-  it("points an OpenAI-compatible CLI at the local host", () => {
-    const env: Record<string, string | undefined> = {};
-    const applied = applyOpenAIInject(env, "omlx::MiniMax-M3-4bit");
-    expect(applied).toEqual({ model: "MiniMax-M3-4bit", injected: true });
-    expect(env.OPENAI_BASE_URL).toBe("http://127.0.0.1:8080/v1");
-    expect(env.OPENAI_API_KEY).toBe("omlx");
   });
 });
 

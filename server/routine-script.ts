@@ -28,8 +28,7 @@ export const SCRIPT_MEMORY_MB = 128;
 /** A command a script runs is stopped before the script's own limit. */
 export const SHELL_TIMEOUT_MS = 25_000;
 
-export { SCRIPT_API } from "./routine-script-api.ts";
-export { BROWSER_FUNCTIONS, type BrowserStep, type ScriptTools } from "./routine-script-globals.ts";
+export { type BrowserStep, type ScriptTools } from "./routine-script-globals.ts";
 
 const FAMILIES = new Set(["app", "shell", "browser"]);
 const ROUTINE_TOOLS = new Set(["trigger", "trigger_info", "delete_trigger", "schedule_routine", "manage_routine"]);

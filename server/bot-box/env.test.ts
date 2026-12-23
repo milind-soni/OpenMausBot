@@ -12,8 +12,10 @@ const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
   "OMB_MCP_LIST_CACHE", "OMB_MCP_LIST_WAIT_MS",
   // The workspace bot limit, read once by the server at start (server/bot-limit.ts).
   "OMB_MAX_WORKSPACE_BOTS",
+  "OMB_CONTEXT_COMMANDS",
   // The origin the embedded platform's admin route may arrive on, read by the server only (server/bot-api-host.ts).
   "OMB_PLATFORM_ADMIN_ORIGIN",
+  "OMB_HEAR_NO_VERBATIM",
   // The Slack worker's relay token, read once by the server at start and removed from its environment (server/index.ts).
   "OMB_SLACK_RELAY_TOKEN",
   // The Windows workers a stopped Codex turn left, handed only to the server's own PowerShell check (server/windows-cli-tree.ts).
@@ -166,9 +168,10 @@ describe("the box's environment allow-list", () => {
     const kept = boxEnvironment({
       OMB_SIGNIN_SMTP_URL: "smtp://user:pass@mail.example.com", OMB_SIGNIN_EMAILS: "a@example.com", OMB_PHONE_SECRET_PUBLIC_KEY: "k",
       OMB_TEST_INTERNAL_CAPABILITY_KEY: "k", OMB_PUBLIC_URL: "https://x", OMB_SOMETHING_NEW: "x", OMB_EXTRA_PATH: "/opt/tools/bin",
+      OMB_VM_DISCOVERY: "0.58.1",
       OMB_MCP_TOKEN_BROWSER: "t", OMB_GATE_CONFIG_ab12: "{}", OMB_REMOTE_MCP_CONFIG_cd34: "{}", OMB_HARNESS_URL: "http://127.0.0.1:8799",
     });
-    expect(Object.keys(kept).sort()).toEqual(["OMB_EXTRA_PATH", "OMB_GATE_CONFIG_ab12", "OMB_HARNESS_URL", "OMB_MCP_TOKEN_BROWSER", "OMB_REMOTE_MCP_CONFIG_cd34"]);
+    expect(Object.keys(kept).sort()).toEqual(["OMB_EXTRA_PATH", "OMB_GATE_CONFIG_ab12", "OMB_HARNESS_URL", "OMB_MCP_TOKEN_BROWSER", "OMB_REMOTE_MCP_CONFIG_cd34", "OMB_VM_DISCOVERY"]);
   });
 
   it("every OMB_ name the server knows has a decision: passed to a bot's box or kept on the server", () => {

@@ -1772,8 +1772,11 @@ answers one. The safety floor is a short never-list that neither can answer:
 a recursive delete of the filesystem root, of the home directory or of a
 top-level system directory (`rm -rf /`, `rm -rf ~`, `rm -rf /etc`);
 formatting or overwriting a disk (`mkfs` on a device, `diskutil eraseDisk`,
-`dd of=/dev/sda`, a redirection into a disk device); and a fork bomb. Making
-a filesystem in an image file or on a loop device is not on it.
+`dd of=/dev/sda`, a redirection into a disk device); a fork bomb; and
+executing a downloaded script directly (`curl … | sh`, `wget -qO- … | bash`,
+`sh <(curl …)`, `irm … | iex`). Making a filesystem in an image file or on a
+loop device, or downloading a script to a file before inspecting it, is not on
+it.
 
 It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
 `config.json` (or through `PUT /api/config`), or start the server with
@@ -2287,7 +2290,7 @@ macOS).
 | Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
 | Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). On Windows run `openmausbot doctor --data` explicitly to inspect read grants. With `--fix`, the owner, current account, SYSTEM and local administrators retain access and deny rules are preserved. Startup skips Windows ACL checks. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
 | Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
 

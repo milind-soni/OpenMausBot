@@ -73,6 +73,20 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
 }
 
 describe("steer-queue module", () => {
+  it("keeps tagged answers separate from discretionary mentions", () => {
+    const bot = fakeBot("mode-bot", "mode-thread", true);
+    const store = fakeStore([bot]);
+    queueSteeredMessage(bot.id, bot.threadId, "first", { tagAnswers: true, mentions: ["one"] });
+    queueSteeredMessage(bot.id, bot.threadId, "second", { mentions: ["two"] });
+    bot.busy = false;
+    const run = vi.fn();
+    drainSteeredMessages(store, run);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(hasQueuedSteeredMessages(bot.id, bot.threadId)).toBe(true);
+    drainSteeredMessages(store, run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps readable citation prompts byte-for-byte through queue, hold, and drain", () => {
     const bot = fakeBot("bot-citation-queue", "thread-citation-queue", true);
     const store = fakeStore([bot]);

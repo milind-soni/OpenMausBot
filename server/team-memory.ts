@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { noteLine } from "../shared/note-line.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { tooLongRefusal } from "./too-long.ts";
 import { USER_ERROR, type UserErrorKey } from "./user-errors.ts";
@@ -75,7 +76,17 @@ const fileSchema = z.object({ version: z.union([z.literal(1), z.literal(2)]), se
 type TeamMemoryFile = z.infer<typeof fileSchema>;
 const emptyFile = (): TeamMemoryFile => ({ version: 2, sections: Object.create(null) });
 
-const clean = (value: unknown, max: number): string => (typeof value === "string" ? redactSecretsInText(value).replace(/\s+/g, " ").trim().slice(0, max + 1) : "");
+/** A note's text keeps its lines and indentation: every line end becomes `\\n`, runs of spaces inside a line one space, trailing
+ * spaces go, at most one blank line stays, and blank lines at either end are dropped. */
+const cleanDetail = (value: unknown, max: number): string => typeof value !== "string" ? "" : redactSecretsInText(value)
+  .replace(/\r\n|[\r\u2028\u2029\u0085\v\f]/g, "\n")
+  .replace(/(?<=\S)[^\S\n]+/g, " ")
+  .split("\n").map(line => line.trimEnd()).join("\n")
+  .replace(/\n{3,}/g, "\n\n")
+  .replace(/^\n+/, "")
+  .trimEnd()
+  .slice(0, max + 1);
+const clean = (value: unknown, max: number): string => (typeof value === "string" ? redactSecretsInText(value).replace(/[\s\u0085]+/g, " ").trim().slice(0, max + 1) : "");
 export class TeamMemoryConflict extends Error {
   readonly status = 409;
   declare readonly errorKey?: UserErrorKey;
@@ -186,7 +197,7 @@ export class TeamMemory {
     const name = clean(input.name, TEAM_MEMORY_NAME_MAX);
     if (!name) throw new Error("name is required");
     if (name.length > TEAM_MEMORY_NAME_MAX) throw new Error(tooLongRefusal("name", TEAM_MEMORY_NAME_MAX, "Use a short title, then send it again."));
-    const detail = clean(input.detail, TEAM_MEMORY_DETAIL_MAX);
+    const detail = cleanDetail(input.detail, TEAM_MEMORY_DETAIL_MAX);
     if (detail.length > TEAM_MEMORY_DETAIL_MAX) throw new Error(tooLongRefusal("detail", TEAM_MEMORY_DETAIL_MAX, "Keep the fact, its context and why it matters, then send it again."));
     const aliases = [...new Set((input.aliases ?? []).map((alias) => clean(alias, TEAM_MEMORY_NAME_MAX)).filter((alias) => alias && !sameName(alias, name)))].slice(0, TEAM_MEMORY_ALIASES_MAX);
     if (aliases.some(alias => alias.length > TEAM_MEMORY_NAME_MAX)) throw new Error(tooLongRefusal("one of the aliases", TEAM_MEMORY_NAME_MAX, "Use short names, then send it again."));
@@ -338,11 +349,14 @@ export class TeamMemory {
   private checkRevision(entry: TeamMemoryEntry, expected?: string): void {
     if (expected !== undefined && expected !== teamMemoryRevision(entry)) throw new TeamMemoryConflict();
   }
+  /** The department an entry is in now, which a rename changes; General is "". */
+  sectionOf(id: string): string | undefined {
+    return ["", ...readSections()].find(section => this.entries(section).some(entry => entry.id === id));
+  }
+
   resolveProposal(id: string, answer: "accept" | "reject"): TeamMemoryResolution {
-    for (const section of ["", ...readSections()]) {
-      if (this.entries(section).some(entry => entry.id === id)) return this.resolve(section, id, answer);
-    }
-    return { claimed: false };
+    const section = this.sectionOf(id);
+    return section === undefined ? { claimed: false } : this.resolve(section, id, answer);
   }
 
   search(section: string | null | undefined, query: string, limit = 12, range?: { since?: number; until?: number }): TeamMemoryEntry[] {
@@ -386,9 +400,9 @@ export class TeamMemory {
     let text = header + "\n--- BEGIN TEAM MEMORY ---";
     const loadedIds: string[] = [];
     for (const entry of [...accepted].sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updatedAt - a.updatedAt)) {
-      const also = entry.aliases.length ? ` (also: ${entry.aliases.join(", ")})` : "";
+      const also = entry.aliases.length ? ` (also: ${entry.aliases.map(noteLine).join(", ")})` : "";
       const date = entry.kind === "decision" ? ` [${new Date(entry.updatedAt).toISOString().slice(0, 10)}]` : "";
-      const line = `\n- ${entry.name}${also}${date}: ${entry.detail}`;
+      const line = `\n- ${noteLine(entry.name)}${also}${date}: ${noteLine(entry.detail)}`;
       if (Buffer.byteLength(text + line + end, "utf8") + 200 > TEAM_MEMORY_PROMPT_MAX_BYTES) continue;
       text += line;
       loadedIds.push(entry.id);
