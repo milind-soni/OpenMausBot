@@ -1,3 +1,4 @@
+import { desktopLocationTool } from "./desktop-location.ts";
 import type { ServerTextParams } from "../../shared/server-text.ts";
 import { phoneWriteSummary } from "./summary.ts";
 // The JSON-RPC entry the harness proxy reaches for the device kind: tools/list (what this bot could run on the owner's
@@ -17,6 +18,7 @@ export type PhoneTarget = { key: string; name: string; platform: PhonePlatform }
 export type PhoneRefusal = { ok: false; text: string; code: "no_phone" | "denied" };
 
 export interface PhoneRpcDeps {
+  desktopLocation?: () => Promise<PhoneToolResult>;
   assertActive(): void;
   /** The per-bot verdict for one tool name; a refusal's text is returned to the bot as a failed call. */
   authorize(name: string): { ok: true } | { ok: false; text: string };
@@ -29,7 +31,7 @@ export interface PhoneRpcDeps {
   onWrite?(record: { tool: PhoneToolName; phone: string; summary: string; summaryCode?: string; summaryParams?: ServerTextParams }): void;
 }
 
-export type PhoneToolsList = { tools: (typeof PHONE_TOOLS)[number][]; instructions: string };
+export type PhoneToolsList = { tools: Array<(typeof PHONE_TOOLS)[number] | typeof desktopLocationTool>; instructions: string };
 
 export async function phoneRpc(
   request: { method?: unknown; params?: unknown } | null | undefined,
@@ -38,11 +40,18 @@ export async function phoneRpc(
   if (request?.method === "tools/list") {
     deps.assertActive();
     const listable = deps.listable ?? ((name: string) => deps.authorize(name).ok);
-    return { tools: PHONE_TOOLS.filter((tool) => listable(tool.name)), instructions: PHONE_INSTRUCTIONS };
+    const tools: PhoneToolsList["tools"] = PHONE_TOOLS.filter((tool) => listable(tool.name));
+    if (deps.desktopLocation) tools.push(desktopLocationTool);
+    return { tools, instructions: PHONE_INSTRUCTIONS };
   }
   if (request?.method !== "tools/call") throw Object.assign(new Error("unsupported device method"), { status: 400 });
   const params = (request.params && typeof request.params === "object" ? request.params : {}) as { name?: unknown; arguments?: unknown };
   const args = params.arguments ?? {};
+  if (params.name === desktopLocationTool.name && deps.desktopLocation) {
+    if (typeof args !== "object" || Array.isArray(args) || Object.keys(args).length) return phoneErrorResult("Desktop location takes no arguments.");
+    deps.assertActive();
+    return deps.desktopLocation();
+  }
   const problem = phoneToolCallProblem(params.name, args);
   if (problem || !isPhoneToolName(params.name)) return phoneErrorResult(problem ?? "Unknown phone tool.", { code: "invalid_input" });
   const name = params.name;

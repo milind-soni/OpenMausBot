@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import * as composio from "./composio.ts";
 import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
+import { freshConnectionHeaders, retryTransientResponse } from "./transient-retry.ts";
 
 export type ComposioMode = "managed" | "own";
 
@@ -42,7 +43,7 @@ async function brokerFetch(path: string, init: RequestInit = {}): Promise<Respon
   if (!access) throw new Error("The connected-apps service is unavailable.");
   return fetch(`${access.url}${path}`, {
     ...init, redirect: "error", signal: AbortSignal.timeout(20_000),
-    headers: { authorization: `Bearer ${access.token}`, ...(init.body ? { "content-type": "application/json" } : {}) },
+    headers: freshConnectionHeaders({ authorization: `Bearer ${access.token}`, ...(init.body ? { "content-type": "application/json" } : {}) }),
   });
 }
 
@@ -50,7 +51,9 @@ async function managedMe(): Promise<{ installationId: string; user?: string; sha
   const access = composio.brokerAccess();
   if (!access) return null;
   if (identity && identity.token === access.token && Date.now() - identity.at < IDENTITY_TTL_MS) return identity.value;
-  const response = await brokerFetch("/v1/me");
+  const result = await retryTransientResponse(() => brokerFetch("/v1/me"), { attempts: 3, delayMs: 75 });
+  if ("error" in result) throw result.error;
+  const response = result.response;
   if (!response.ok) { await response.body?.cancel(); return null; }
   const parsed = meSchema.safeParse(await response.json().catch(() => null));
   if (!parsed.success) return null;

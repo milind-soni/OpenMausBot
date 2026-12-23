@@ -50,11 +50,12 @@ export function createTraceService(deps: TraceServiceDeps) {
     const asked = request ? messages.find((message) => message.id === request)
       : messages.findLast((message) => message.role === "user" && message.kind === "text" && message.at <= root.startedAt + 1_000);
     if (!asked?.text) return "";
-    // The sample is redacted, then clipped, then the held values are checked on what the clip kept: a value only the
-    // clip reaches is still shown. Every step is bounded by the sample, so this stays off the message's own size.
-    const sample = redactSecretsInPrefix(asked.text.slice(0, SAMPLE_MAX));
+    // A held value cut by the slice is checked on the slice as typed: a custom word the redaction then applies inside
+    // that cut prefix would leave it unrecognisable. The check runs before the redaction and the clip comes last, so a
+    // value only the clip reaches is still masked. Every step is bounded by the sample, off the message's own size.
     const held = deps.heldValues?.(root.threadId) ?? [];
-    return clip(held.reduce((text, value) => maskValueAtEnd(text, value), sample));
+    const cut = held.reduce((text, value) => maskValueAtEnd(text, value), asked.text.slice(0, SAMPLE_MAX));
+    return clip(redactSecretsInPrefix(cut));
   }
 
   /** Visible roots, newest first, each limited to the turns in threads the viewer may see. */

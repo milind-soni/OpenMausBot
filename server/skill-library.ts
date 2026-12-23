@@ -10,7 +10,7 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
 import { githubSkillOriginSchema, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
-import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_LINES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
 import { DEPARTMENT_SKILLS_FILE, parseDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
@@ -605,15 +605,14 @@ export function readLibrarySkillFile(name: string, root: string = skillsLibraryR
 
 /** The name line in the frontmatter and the first Markdown heading, when the heading names the skill. */
 function renamedSkillMd(raw: string, from: string, to: string): string {
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  const frontmatter = SKILL_FRONTMATTER.exec(raw);
   if (!frontmatter) throw new Error("the stored SKILL.md has no YAML frontmatter");
-  const fields = frontmatter[1]!;
-  const nameLine = /^([ \t]*name[ \t]*:[ \t]*)([^\r\n]*)/m.exec(fields);
-  if (!nameLine) throw new Error("the stored SKILL.md has no name line");
-  const fieldsStart = frontmatter.index + frontmatter[0].indexOf(fields);
-  const renamedFields = `${fields.slice(0, nameLine.index)}${nameLine[1]}${to}${fields.slice(nameLine.index + nameLine[0].length)}`;
+  const fields = frontmatter[2]!;
+  if (fields.search(SKILL_NAME_LINES) === -1) throw new Error("the stored SKILL.md has no name line");
+  const fieldsStart = frontmatter[1]!.length;
+  const renamedFields = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${to}`);
   const withFrontmatter = raw.slice(0, fieldsStart) + renamedFields + raw.slice(fieldsStart + fields.length);
-  const bodyStart = frontmatter.index + frontmatter[0].length + renamedFields.length - fields.length;
+  const bodyStart = frontmatter[0].length + renamedFields.length - fields.length;
   const normalized = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, "-").replace(/[^a-z0-9-]/g, "");
   const body = withFrontmatter.slice(bodyStart).replace(/^(#[ \t]+)([^\r\n]+?)[ \t]*$/m, (line, marks: string, title: string) =>
     normalized(title) === normalized(from) ? `${marks}${to}` : line);
@@ -728,8 +727,12 @@ export function recoverLibrarySkillRename(input: {
   root?: string;
   dataDir?: string;
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: replaying against an empty roster would skip every assignment
+   * and delete the record, so the recovery waits for a start that can read the roster. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): { recovered: boolean } | { error: string; saved?: true } {
+  if (input.botsLoaded === false) return { recovered: false };
   const root = input.root ?? skillsLibraryRoot();
   const result = replaySkillRenameRecovery({ ...input, root, dataDir: input.dataDir ?? DATA_DIR, committedSide: (record) => {
     for (const file of record.references) {
@@ -756,11 +759,15 @@ export function renameLibrarySkill(input: {
   dataDir?: string;
   /** Every bot, so an assignment follows the name; `patchAssigned` persists it. */
   bots?: readonly RenameRecoveryBot[];
+  /** False when the bot roster could not be read: a rename against an empty roster would strand the assignments
+   * saved in the unreadable file, and replaying a pending recovery would delete its record. */
+  botsLoaded?: boolean;
   patchAssigned?: (botId: string, assignedSkills: string[]) => void;
 }): LibrarySkillListing | { stale: true } | { error: string } {
   const root = input.root ?? skillsLibraryRoot();
   const dataDir = input.dataDir ?? DATA_DIR;
   const { from, to } = input;
+  if (input.botsLoaded === false) return { error: "the bot roster could not be read, so the skill cannot be renamed yet" };
   const recovery = recoverLibrarySkillRename(input);
   if ("error" in recovery) return recovery;
   if (!isSkillName(from)) return { error: "invalid skill name" };

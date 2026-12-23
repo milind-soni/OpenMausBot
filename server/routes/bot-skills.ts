@@ -272,6 +272,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           to: body.rename,
           expectSha256: body.sha256,
           bots: store.bots,
+          botsLoaded: !store.botsUnreadable,
           patchAssigned: (botId, assignedSkills) => store.patchBot(botId, { assignedSkills }),
         });
         if ("stale" in renamed) return json(res, 409, { error: "the skill changed since it was read — read it again first" });
