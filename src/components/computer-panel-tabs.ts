@@ -1,6 +1,9 @@
-import { useEffect, type KeyboardEvent, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
 import { CalendarClock, Database, FolderOpen, Globe, Monitor, MousePointerClick, Smartphone, type LucideIcon } from "lucide-react";
-import { readComputerPanelView, writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+import { useBotRemotes } from "@/lib/bot-remotes";
+import { takeComputerPanelView } from "@/lib/computer-panel-focus";
+import { computerPanelTabs, readComputerPanelView, resolveComputerPanelView, writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+import type { Bot } from "@/state/store";
 import type { AndroidUsbDevicesStatus } from "./AndroidDevicePanel";
 import type { LocaleKey } from "@/locales";
 
@@ -74,4 +77,17 @@ export function useAndroidTabFallback(
     setView("computer");
     writeComputerPanelView(botId, "computer");
   }, [botId, confirmedGone, setView]);
+}
+
+/** The panel's tabs and the one it shows. `openedOn`: the view this open asked for, which the bot's home must not replace. */
+export function usePanelTabs(botId: string, bot: Bot, advanced: boolean, androidConnected: boolean) {
+  const openedOn = useRef<ComputerPanelView | null>(null);
+  const [stored, setPanelView] = useState<ComputerPanelView>(() => {
+    openedOn.current = takeComputerPanelView(botId);
+    return openedOn.current ?? (advanced ? readComputerPanelView(botId) : "computer");
+  });
+  const remotes = useBotRemotes(bot);
+  // Until the bot's pages are known, a panel left on Remote stays there rather than showing the computer first.
+  const context = { advanced, androidConnected, remote: remotes ? remotes.length > 0 : stored === "remote" };
+  return { openedOn, setPanelView, remotes, panelTabs: computerPanelTabs(context), panelView: resolveComputerPanelView(stored, context) };
 }

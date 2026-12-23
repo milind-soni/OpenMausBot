@@ -2,10 +2,12 @@ import { RotateCw } from "lucide-react";
 import { useState } from "react";
 
 import { chooseRemote, useChosenRemote, type BotRemote } from "@/lib/bot-remotes";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AppPlaceholder } from "./app/AppChrome";
 import { LivePage } from "./app/LivePage";
+import { TAB_PANEL_FOCUS, tabPanelProps } from "./computer-panel-tabs";
 import { Select } from "./Select";
 
 /** The Remote tab: one of the bot's pages that work an app on the person's computer, filling the panel. */
@@ -15,9 +17,9 @@ export function RemotePanel({ botId, remotes }: { botId: string; remotes: readon
   const [reloads, setReloads] = useState(0);
   const remote = remotes?.find((one) => one.messageId === chosen) ?? remotes?.[0];
   if (remotes && !remote) return null;
-  if (!remotes || !remote) return <div className="flex min-h-0 flex-1 items-center justify-center"><AppPlaceholder height={120} loading /></div>;
+  if (!remotes || !remote) return <div {...tabPanelProps("remote")} className="flex min-h-0 flex-1 items-center justify-center"><AppPlaceholder height={120} loading /></div>;
   return (
-    <>
+    <div {...tabPanelProps("remote")} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", TAB_PANEL_FOCUS)}>
       <div className="flex items-center gap-2 border-b border-hairline/40 px-4 pb-2.5" data-remote-bar>
         {remotes.length > 1 ? (
           <>
@@ -33,6 +35,6 @@ export function RemotePanel({ botId, remotes }: { botId: string; remotes: readon
       </div>
       <LivePage key={remote.messageId} page={{ botId, threadId: remote.threadId, messageId: remote.messageId }} title={remote.title} reloads={reloads}
         onClose={() => dispatch({ type: "toggleComputer", open: false })} />
-    </>
+    </div>
   );
 }
