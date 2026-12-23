@@ -3931,6 +3931,13 @@
   "settings.section.people": "लोग",
   "settings.section.skills": "स्किल्स",
   "settings.section.vault": "वॉल्ट",
+  "settings.vault.masked.title": "मास्क किए गए शब्द",
+  "settings.vault.masked.name.customWord": "कस्टम शब्द",
+  "settings.vault.masked.name.githubToken": "GitHub साइन-इन टोकन",
+  "settings.vault.masked.name.onepasswordToken": "1Password सर्विस अकाउंट टोकन",
+  "settings.vault.masked.name.bitwardenClientSecret": "Bitwarden API क्लाइंट सीक्रेट",
+  "settings.vault.masked.name.bitwardenPassword": "Bitwarden मास्टर पासवर्ड",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Bitwarden Secrets Manager एक्सेस टोकन",
   "settings.section.workspaces": "इंस्टॉलेशन",
   "settings.simple.advanced": "एडवांस्ड",
   "settings.simple.billing.plan": "प्लान",
@@ -4972,5 +4979,6 @@
   "hindsightOffer.setUp": "सेट अप करें",
   "hostedMcp.partner": "पार्टनर",
   "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
-  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा"
+  "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा",
+  "routines.event.botsOwnRuns": "इन {count} बॉट में से हर एक इसे अलग से चलाता है।"
 }
