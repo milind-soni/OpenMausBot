@@ -14,7 +14,7 @@ import { REGISTRY_DB } from "./registry-db.ts";
 import { acceptHash, flippedRecordText, hashFileText, readHistory, recordGeneration, storageProblem, type HeldOwner } from "./registry-flipped-io.ts";
 import { bumpGeneration } from "./registry-flipped-open.ts";
 import { ROW_KIND, type OwnerKind, type RowFile } from "./registry-rows.ts";
-import { RegistryLoadError } from "./registry-stop.ts";
+import { RegistryLoadError, rosterRecordOk } from "./registry-stop.ts";
 import { persistedTask } from "./registry-store.ts";
 
 export interface FlippedLoadContext {
@@ -64,6 +64,11 @@ function readRecords(file: RowFile, path: string, db: DatabaseSync): { text: str
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { parsed = undefined; }
   if (!Array.isArray(parsed)) throw new RegistryLoadError("records_unreadable", `${name} is damaged (it does not read as a whole list)`);
+  // A record with no id, or a room with no memberIds, cannot be loaded or written back around: keeping the rest
+  // would let the next save drop the records that do read. Stop like a torn file, with nothing changed.
+  if (parsed.some((entry) => !rosterRecordOk(entry, file === "groups"))) {
+    throw new RegistryLoadError("records_unreadable", `${name} is damaged (a record in it cannot be read)`);
+  }
   return { text, records: parsed };
 }
 

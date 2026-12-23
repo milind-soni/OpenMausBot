@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, afterAll } from "vitest";
 
-process.env.OMB_ATTACHMENTS_MAX_BYTES = String(8 * 1024);
+vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", String(8 * 1024));
 const { ATTACHMENTS_DIR, CLOUD_HOME_ATTACHMENTS_MAX_BYTES, DEFAULT_ATTACHMENTS_MAX_BYTES, attachmentsMaxBytes, saveNamedAttachment } = await import("./attachments.ts");
-delete process.env.OMB_ATTACHMENTS_MAX_BYTES;
+afterAll(() => vi.unstubAllEnvs());
 
 const partials = () => existsSync(ATTACHMENTS_DIR) ? readdirSync(ATTACHMENTS_DIR).filter((name) => name.endsWith(".partial")) : [];
 async function* chunks(...parts: Buffer[]) { for (const part of parts) yield part; }

@@ -3,13 +3,10 @@ import type { TextTable } from "./table-helpers";
 
 export {
   isTableAmount,
-  isTableNumber,
   TABLE_FILE_MAX_BYTES,
   tableCsv,
   tableDelimiter,
   tableRowOrder,
-  type TableSort,
-  type TextTable,
 } from "./table-helpers";
 
 const MAX_ROWS = 100_000;

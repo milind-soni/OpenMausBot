@@ -19,7 +19,7 @@ import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMes
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
-export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
+export { STALE_PACK_TEMP_MS, serializeWorktree } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 import { GIT_TIMEOUT_MS, GitTimeoutError, UntrackedScanError, runGitPaths, runGitStream } from "./checkpoints-paths.ts";

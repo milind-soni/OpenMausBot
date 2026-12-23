@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "../config.ts";
+import type { SendTurnInput } from "../contracts.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { CodexApprovalParams } from "./codex-approval-config.ts";
 import { OFFICIAL_CODEX_PROVIDER } from "./codex-catalog.ts";
@@ -78,7 +79,7 @@ export interface SyncCodexInstructionsResult {
   deliverRoster: boolean;
   hadRoster: boolean;
   commitVolatile: (() => void) | null;
-  resetSession: boolean;
+  resetSession: false | "instruction-overflow" | "instruction-unsupported";
 }
 
 // Providers merge developer content into one system prompt with a hard character cap (GLM rejects above 100,000); 85,000 leaves room for Codex's own developer blocks.
@@ -134,6 +135,50 @@ function sectionOpenings(
 
 export function codexStableLayout(stable: string, layout: SyncCodexInstructionsOptions["layout"]): SyncCodexInstructionsOptions["layout"] {
   return layout && layout.reduce((total, [, length]) => total + length, 0) === stable.length ? layout : undefined;
+}
+
+function skillsContext(index: string) {
+  const value = `Current Skills index (replaces all previous entries):\n${index}`;
+  // Codex truncates each value independently. Prefer complete lines, even for multibyte text.
+  const limit = 40_000;
+  if (Buffer.byteLength(value) <= limit) return { skills: { kind: "application", value } };
+  const bytes = Buffer.from(value);
+  const entries: Record<string, { kind: "application"; value: string }> = {};
+  for (let start = 0, n = 0; start < bytes.length; n++) {
+    let end = Math.min(start + limit, bytes.length);
+    if (end < bytes.length) {
+      const newline = bytes.subarray(start, end).lastIndexOf(10);
+      if (newline >= 0) end = start + newline + 1;
+      else while ((bytes[end]! & 0xc0) === 0x80) end--;
+    }
+    entries[`skills_${String(n).padStart(4, "0")}`] = { kind: "application", value: bytes.toString("utf8", start, end) };
+    start = end;
+  }
+  return entries;
+}
+
+/** Native compaction restores application context, not injected messages. Keep the launch block free
+ * of stale skills. Older servers can silently ignore additionalContext, so key reuse on the index there. */
+export function codexTurnInstructions(turn: SendTurnInput, userAgent: unknown) {
+  const stable = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string" ? turn.systemStable : null;
+  const layout = stable === null ? undefined : codexStableLayout(stable, turn.systemStableLayout);
+  if (!turn.ephemeral || stable === null || !layout) return { stable, layout };
+  const version = typeof userAgent === "string" && userAgent.match(/\/(\d+)\.(\d+)\.(\d+)/);
+  const supported = version && (+version[1]! > 0 || +version[2]! > 177 || (+version[2]! === 177 && +version[3]! >= 4));
+  let offset = 0;
+  for (const [id, length] of layout) {
+    if (id === "skills") {
+      const index = stable.slice(offset, offset + length);
+      if (!supported) return { stable, layout, legacySkills: digest(index) };
+      return {
+        stable: stable.slice(0, offset) + stable.slice(offset + length),
+        layout: layout.filter(([key]) => key !== "skills"),
+        additionalContext: skillsContext(index),
+      };
+    }
+    offset += length;
+  }
+  return supported ? { stable, layout, additionalContext: { skills: { kind: "application", value: "The Skills index is empty. Disregard all previous entries." } } } : { stable, layout };
 }
 
 function sectionDigestsWithoutRoster(instructions: string, layout: SyncCodexInstructionsOptions["layout"], roster: string): Record<string, string> | undefined {
@@ -340,7 +385,7 @@ export async function syncCodexInstructions(
     logUpdate("reset");
     // Superseded blocks stay in the thread until codex compacts, so another injection would only push the
     // provider's system prompt past its cap; the driver's fresh-session recovery is the only cleanup.
-    return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: true };
+    return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: "instruction-overflow" };
   }
   if (instructionsChanged) {
     // Codex 0.153.4 keeps the old initial developer message until compaction, so an update is appended
@@ -372,6 +417,10 @@ export async function syncCodexInstructions(
         else rmSync(path, { force: true });
       }
       if (error instanceof Error && /method not found|unknown method|unknown variant `thread\/inject_items`/i.test(error.message)) {
+        if (canReset) {
+          logUpdate("reset");
+          return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: "instruction-unsupported" };
+        }
         throw new Error(`This Codex version cannot update bot instructions in a resumed session. Update Codex and retry: ${error.message}`, { cause: error });
       }
       throw error;

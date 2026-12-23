@@ -3,8 +3,9 @@
 // Security: values are never logged or put in the bot's text; they leave this process only inside the one op.
 import { loginLabel, loginSite } from "../../../shared/logins.ts";
 import { refusalText, type FillLoginResult } from "../../../shared/browser-link.ts";
+import { chooseLogin, prepareFillLogin } from "../../login-choose.ts";
 import {
-  chooseLogin, CODE_FROM_INBOX, CODE_MISS, EMAIL_LOGIN, FIELD_WORDS, FROM_MAILBOX, joinWords, NO_PAGE, pageAddress, SECRET_HOLD_MS, TURN_ENDED,
+  CODE_MISS, EMAIL_LOGIN, FIELD_WORDS, FROM_MAILBOX, joinWords, NO_PAGE, pageAddress, SECRET_HOLD_MS, TURN_ENDED,
   type EmailCodeAnswer, type EmailCodeAsk, type FillCandidate, type FilledField, type FillLoginDeps, type FillLoginInput, type FillLoginOutcome,
 } from "../../login-fill.ts";
 import { totpCode } from "../../totp.ts";
@@ -15,6 +16,8 @@ import type { OpOutcome } from "./ops.ts";
 /** fillLogin's own budget, inside the place's call budget: the page's answers and an emailed code's wait. */
 export const FILL_IN_CHROME_MS = 110_000;
 const NO_MAILBOX = "No email account is connected for OpenMausBot to read it.";
+/** MausBot refuses the bot's typing into a code field, so only the person can enter a code fill_login could not. */
+export const CODE_FROM_PERSON = "You can't type the code in the person's Chrome: call request_sign_in so the person enters it.";
 const NO_TAB = "No tab is open for you in the person's Chrome. Open the site's login page with agent_browser_open, then call fill_login.";
 
 export interface ChromeFillDeps {
@@ -48,9 +51,13 @@ export async function fillLoginInChrome(input: FillLoginInput, deps: ChromeFillD
   if (typeof pageUrl !== "string" || !pageUrl || pageUrl === "about:blank") return { ok: false, text: NO_PAGE };
   const choice = await chooseLogin(input, pageUrl);
   if (choice.kind === "done") return choice.outcome;
-  const { login, pageHost, addressOnly } = choice;
-  const secrets = addressOnly ? { password: "", totp: null } : await login.secrets();
+  const { pageHost, addressOnly, wantedUsername } = choice;
+  const prepared = addressOnly
+    ? { ok: true as const, login: choice.login, secrets: { password: "", totp: null } }
+    : await prepareFillLogin(choice.login, { host: pageHost, topUrl: pageUrl, wantedUsername });
   if (deps.turnActive?.() === false) return { ok: false, host: pageHost, text: TURN_ENDED };
+  if (!prepared.ok) return { ok: false, host: pageHost, text: prepared.text };
+  const { login, secrets } = prepared;
   if (secrets.password) deps.remember(secrets.password, "password", login.bots);
   if (secrets.totp) deps.remember(secrets.totp.secret, "password", login.bots);
   let otp: string | undefined;
@@ -70,7 +77,7 @@ export async function fillLoginInChrome(input: FillLoginInput, deps: ChromeFillD
       deps.remember(answer.code, "code", login.bots);
       return { otp: answer.code };
     }
-    if (answer.kind === "miss") mail.miss = `${CODE_MISS[answer.why]} ${CODE_FROM_INBOX}`;
+    if (answer.kind === "miss") mail.miss = `${CODE_MISS[answer.why]} ${CODE_FROM_PERSON}`;
     if (answer.kind === "no-mailbox") { mail.wanted = true; mail.miss = NO_MAILBOX; }
     return { otp: null, ...(mail.miss ? { miss: mail.miss } : {}) };
   };
@@ -102,7 +109,7 @@ export async function fillLoginInChrome(input: FillLoginInput, deps: ChromeFillD
   const filled = [...new Set(result.filled.map((field) => FILLED[field]))];
   const fromMailbox = mail.supplied !== null && filled.includes("code");
   if (fromMailbox) mail.supplied?.typed();
-  const said = fillSentence(result, { login, pageHost, addressOnly, filled, hasTotp: Boolean(secrets.totp), help: mail.miss ?? CODE_FROM_INBOX });
+  const said = fillSentence(result, { login, pageHost, addressOnly, filled, hasTotp: Boolean(secrets.totp), help: mail.miss ?? CODE_FROM_PERSON });
   return { ...base, ok: said.ok, filled, text: `${said.text}${fromMailbox ? FROM_MAILBOX : ""}` };
 }
 
