@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { createPlatformHost } from "./platform/host.ts";
+import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
 import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -384,6 +385,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
   });
 
+  registerTenantSources({ held: platform.tenants });
+
   const door: IngressDoor = async (req, res, url) => {
     if (url.pathname.startsWith("/hooks/platform/")) return platform.door(req, res, url);
     const match = PUBLIC_PATH.exec(url.pathname);
@@ -541,7 +544,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
           return answer(res, 200, { ...result, endpoint });
         } catch (error) {
-          return answer(res, statusOf(error), { error: error instanceof PlatformError ? error.message : "platform_unavailable" });
+          return answer(res, statusOf(error), error instanceof PlatformError ? { error: error.message, ...error.detail } : { error: "platform_unavailable" });
         }
       }
       if (manager.platform(botId)?.tenant) {
