@@ -147,6 +147,8 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   fromPhone(auth: RequestAuth): boolean;
   /** Records a send a registered phone made, so the turn it starts knows the person is talking from the phone. */
   notePhoneSend(sendId: string): void;
+  /** A send with this id is being accepted right now (send-idempotency.ts): a request that arrives meanwhile shares its receipt. */
+  directSendPending?(botId: string, threadId: string, sendId: string): boolean;
   goals: Pick<OneOnOneGoals, "start">;
   /** A Team Cloud: the person's reply to a line in their own inbox goes back where that line came from, with no turn
    * here; null for any other message. */
@@ -192,7 +194,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup, resolveAndSendMcp,
     resolveAndSendRoutine, resolveAndSendProfile, resolveAndSendModel, resolveSkillRequest, sendSkillResolution, answerRequest,
     deliverLateQuestionAnswer, stopThreadForPerson, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
-    cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, pressRecords, serverPress, relayedReaction, answeredIn, fromPhone, notePhoneSend, goals,
+    cancelGroupTurnOperations, closeOpenApprovals, harnessCardOutcome, pressRecords, serverPress, relayedReaction, answeredIn, fromPhone, notePhoneSend, directSendPending, goals,
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
   const putBackTurnFiles = createPutBackTurnFiles(store, deps.putBackFiles);
   // Any turn may be writing in the same folder: a room's bots share one.
@@ -294,8 +296,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Security invariant: another bot's thread answers like a missing one, before anything reads a widget in it.
       if (pressed && !store.taskByThread(bot.id, threadId)) return json(res, 409, { error: "the bot switched tasks before it could receive the message" });
       const phone = fromPhone(auth);
+      // The desktop app's window, or the phone paired with its companion: a loopback change there needs the window's capability or the companion's token (request-auth.ts).
+      const ownersOwnSend = DESKTOP_MANAGED && auth.kind === "loopback";
       // A phone's send without an id gets one, so the turn it starts can be known as the phone's.
-      const sendId = parseSendId(body.sendId) ?? (phone ? randomUUID() : undefined);
+      const sendId = parseSendId(body.sendId) ?? (phone || (ownersOwnSend && auth.companionDevice) ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
@@ -333,7 +337,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 409, userError("serverError.chat.answerSent"));
       }
       const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
-      const retried = alreadySent || Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || pendingDirectSend(bot.id, threadId, sendId)));
+      const retried = alreadySent || Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || pendingDirectSend(bot.id, threadId, sendId) || directSendPending?.(bot.id, threadId, sendId)));
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
@@ -409,11 +413,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
       if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
       const notedSession = auth.kind === "session" && sendId ? noteSendingSession(threadId, sendId, auth.session.id) : false;
-      // The desktop app's own window: in the desktop app a loopback change needs its private capability.
       // Only a new line the send itself adds: a repeat or a collision must not lend the proof to a line already there or waiting.
       const fresh = sendId && !guarded && !press && !appSent && !retried;
       if (pressKey) pressesInFlight.set(pressKey, sendId);
-      const settleSend = fresh && DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice ? ownWindowSendStarting(threadId, sendId, text)
+      const settleSend = fresh && ownersOwnSend ? ownWindowSendStarting(threadId, sendId, text, auth.kind === "loopback" && auth.companionDevice ? "companion" : "window")
         : fresh && auth.kind === "session" && auth.scopes.includes("admin") && sender?.id ? settingsSendStarting(threadId, sendId, text, sender.id) : undefined;
       try {
         const receipt = await acceptDirectSend({
