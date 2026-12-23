@@ -62,6 +62,7 @@ export const ROOM_CAN: AppCan = { serverTools: false, serverResources: false, me
 export function botHtmlDocument(input: {
   messageId: string; rev: number; html: string; format?: "jsx"; title?: string; files?: string; room?: boolean; uses?: readonly AppUse[];
   connectors?: readonly AppConnectorUse[];
+  runs?: readonly string[];
 }): AppDocument {
   const html = input.format === "jsx" ? jsxPageHtml({ title: input.title ?? "Page", source: input.html }) : input.html;
   const csp = input.files ? folderPageCsp(input.files) : BOT_HTML_CSP;
@@ -73,15 +74,16 @@ export function botHtmlDocument(input: {
     srcdoc: buildSrcdoc({ html, csp, botHelper: true, room: input.room === true, ...(input.files ? { base: input.files } : {}) }),
     csp,
     network: { connect: [...network.connect], resources: [...network.resources] },
-    can: input.room ? { ...ROOM_CAN } : declaredCan(input.uses ?? [], input.connectors ?? []),
+    can: input.room ? { ...ROOM_CAN } : declaredCan(input.uses ?? [], input.connectors ?? [], input.runs ?? []),
     ...(input.room ? { room: true as const } : {}),
   };
 }
 
-function declaredCan(uses: readonly AppUse[], connectors: readonly AppConnectorUse[]): AppCan {
+function declaredCan(uses: readonly AppUse[], connectors: readonly AppConnectorUse[], runs: readonly string[]): AppCan {
   return {
     ...BOT_HTML_CAN, ...(uses.includes("data") ? { data: true } : {}), ...(uses.includes("state") ? { state: true } : {}),
     ...(connectors.length ? { connectors: connectors.map((group) => ({ ...group, tools: [...group.tools] })) } : {}),
+    ...(runs.length ? { runs: [...runs] } : {}),
   };
 }
 

@@ -28,6 +28,7 @@ export interface AppDocData {
   uses?: AppUse[];
   /** The connector tools a bot's page declared it calls (show_html `uses`). */
   connectors?: AppConnectorUse[];
+  runs?: string[];
   tool?: AppToolDefinition;
   toolInput?: Record<string, unknown>;
   toolResult?: AppToolResult;

@@ -28,18 +28,18 @@ export type SaveRefusal = { ok: false; status: 404 | 409 | 503 | 507; error: str
 
 const NOT_HERE = "That page is not in this conversation.";
 
-/** What a stored version of the page declared (show_html `uses`), as the chat reads it: data and state, and connector
- * tools. */
-function docUses(docs: AppDocs, doc: string): { uses: AppUse[]; connectors: AppConnectorUse[] } {
+/** What a stored version of the page declared (show_html `uses`), as the chat reads it: data and state, connector
+ * tools, and workflows. */
+function docUses(docs: AppDocs, doc: string): { uses: AppUse[]; connectors: AppConnectorUse[]; runs: string[] } {
   const data = docs.read(doc)?.data;
   const uses = Array.isArray(data?.uses) ? data.uses.filter((use): use is AppUse => (APP_USES as readonly string[]).includes(use)) : [];
-  return { uses, connectors: Array.isArray(data?.connectors) ? data.connectors : [] };
+  return { uses, connectors: Array.isArray(data?.connectors) ? data.connectors : [], runs: Array.isArray(data?.runs) ? data.runs : [] };
 }
 
 /** The manifest says what the newest version declared, each connector tool as "gmail:TOOL" or "mcp:server:TOOL". */
 function withUses(manifest: LocalAppManifest, declared: ReturnType<typeof docUses>): LocalAppManifest {
   const { uses: _was, ...rest } = manifest;
-  const uses = appUsesList(declared.uses, declared.connectors);
+  const uses = appUsesList(declared.uses, declared.connectors, declared.runs);
   return uses.length ? { ...rest, uses } : rest;
 }
 
@@ -167,10 +167,10 @@ export function createLocalApps(deps: {
       const folder = stored.data?.folder && origin
         ? files.folder(target, { key: viewer?.key ?? "", allowed: () => keeps(id, version.doc) && (viewer?.allowed() ?? true) }) : undefined;
       const filesAt = folder ? `${origin}${LOCAL_APP_FILES_PREFIX}${folder.slice(PAGE_FILES_PREFIX.length)}` : undefined;
-      const { uses, connectors } = docUses(deps.docs, version.doc);
+      const { uses, connectors, runs } = docUses(deps.docs, version.doc);
       return botHtmlDocument({ messageId: record.messageId, rev: version.rev, html: stored.html, title: record.name,
         ...(stored.data?.format === "jsx" ? { format: "jsx" as const } : {}), ...(filesAt ? { files: filesAt } : {}),
-        ...(uses.length ? { uses } : {}), ...(connectors.length ? { connectors } : {}) });
+        ...(uses.length ? { uses } : {}), ...(connectors.length ? { connectors } : {}), ...(runs.length ? { runs } : {}) });
     },
     serveFile(req, res, path, method) {
       if (!path.startsWith(LOCAL_APP_FILES_PREFIX)) return false;

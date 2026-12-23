@@ -21,7 +21,7 @@ async function callAppTool(name: "show_html" | "update_html", args: Json, contex
   const page = parsed.value.jsx !== undefined ? { jsx: args.jsx } : parsed.value.path !== undefined ? { path: args.path } : { html: args.html };
   const frameless = parsed.value.frameless !== undefined ? { frameless: parsed.value.frameless } : {};
   const live = parsed.value.live !== undefined ? { live: parsed.value.live } : {};
-  const uses = parsed.value.uses !== undefined ? { uses: appUsesList(parsed.value.uses, parsed.value.connectors) } : {};
+  const uses = parsed.value.uses !== undefined ? { uses: appUsesList(parsed.value.uses, parsed.value.connectors, parsed.value.runs) } : {};
   const body = updating
     ? { tool: name, app_id: args.app_id, ...page, ...(typeof args.title === "string" ? { title: args.title } : {}), ...frameless, ...live, ...uses }
     : {

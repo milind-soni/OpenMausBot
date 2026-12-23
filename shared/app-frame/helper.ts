@@ -14,10 +14,11 @@
 //       call(connectorOrServer, tool, args?): Promise<result>,         // mausbot/connectors/call: the tool's answer
 //       list(): Promise<Array<{ connector | server, label, connected, tools }>>,  // mausbot/connectors/list
 //     },
+//     run(workflow, args?): Promise<{ result, checked }>,  // mausbot/run: a saved workflow on the person's lent computer
 //   }
 //
-// data, state and connectors answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
-// reason. A connector call that changes something runs only after the person clicked in the page.
+// data, state, connectors and run answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
+// reason. A connector call that changes something, and every run, goes ahead only after the person clicked in the page.
 //
 // Everywhere it reports the person's text selection (mausbot/notifications/selection), so the host can
 // offer to cite it in the chat's composer, and whether the page, as rendered, opens with a heading
@@ -347,6 +348,9 @@ const helperSource = (room: boolean) => `(function () {
     list: function () {
       return call("mausbot/connectors/list", {}).then(function (answer) { return answer && Array.isArray(answer.connectors) ? answer.connectors : []; });
     }
+  };
+  api.run = function (name, args) {
+    return call("mausbot/run", { name: String(name), arguments: args === undefined ? {} : args });
   };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
 })();`;

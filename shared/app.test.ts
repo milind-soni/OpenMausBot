@@ -121,7 +121,7 @@ describe("htmlVisibleText numeric character references", () => {
   });
 });
 
-const USES_HELP = 'uses: a list of "data", "state" and connector tools by exact name: "gmail:GMAIL_FETCH_EMAILS" for a connected app, '
+const USES_HELP = 'uses: a list of "data", "state", workflows ("run:<skill>") and connector tools by exact name: "gmail:GMAIL_FETCH_EMAILS" for a connected app, '
   + '"mcp:<server>:<tool>" for an MCP server; no wildcards. E.g. ["data", "gmail:GMAIL_FETCH_EMAILS"].';
 
 describe("show_html uses", () => {
@@ -137,6 +137,16 @@ describe("show_html uses", () => {
   it("keeps a replacement's uses as given, and leaves them out when not given", () => {
     expect(parseUpdateHtmlInput({ app_id: "m1", html: "<p>x</p>", uses: [] })).toMatchObject({ ok: true, value: { uses: [] } });
     expect(parseUpdateHtmlInput({ app_id: "m1", html: "<p>x</p>" }).ok && "uses" in (parseUpdateHtmlInput({ app_id: "m1", html: "<p>x</p>" }) as { value: object }).value).toBe(false);
+  });
+});
+
+describe("show_html uses: workflows", () => {
+  it("reads run:<skill> beside the rest, and writes it back the same way", () => {
+    const parsed = parseShowHtmlInput({ html: "<p>x</p>", title: "t", uses: ["state", "run:draw-room", "run:Draw-Room", "gmail:GMAIL_FETCH_EMAILS"] });
+    expect(parsed).toMatchObject({ ok: true, value: { uses: ["state"], runs: ["draw-room"], connectors: [{ connector: "gmail", tools: ["GMAIL_FETCH_EMAILS"] }] } });
+    if (parsed.ok) expect(appUsesList(parsed.value.uses!, parsed.value.connectors, parsed.value.runs)).toEqual(["state", "run:draw-room", "gmail:GMAIL_FETCH_EMAILS"]);
+    expect(parseShowHtmlInput({ html: "<p>x</p>", title: "t", uses: ["run:../x"] })).toMatchObject({ ok: false });
+    expect(parseShowHtmlInput({ html: "<p>x</p>", title: "t", uses: Array.from({ length: 17 }, (_, n) => `run:w${n}`) })).toMatchObject({ ok: false });
   });
 });
 
