@@ -18,7 +18,7 @@ export interface DepartmentLinkLine {
 
 type Box = Pick<Tile, "x" | "y" | "width" | "height">;
 
-interface Curve { start: Point; first: Point; second: Point; end: Point }
+export interface Curve { start: Point; first: Point; second: Point; end: Point }
 
 const DETOUR = 56;
 const SAMPLES = 24;
@@ -37,7 +37,7 @@ const curvePoint = ({ start, first, second, end }: Curve, t: number): Point => {
 };
 
 /** Whether the open segment (a, b) intersects the strict interior of `tile` (Liang-Barsky). */
-function segmentCrossesTile(a: Point, b: Point, tile: Box): boolean {
+export function segmentCrossesTile(a: Point, b: Point, tile: Box): boolean {
   const xMin = tile.x, xMax = tile.x + tile.width;
   const yMin = tile.y, yMax = tile.y + tile.height;
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -143,8 +143,22 @@ const curveLength = ({ start, first, second, end }: Curve) =>
   + Math.hypot(second.x - first.x, second.y - first.y)
   + Math.hypot(end.x - second.x, end.y - second.y);
 
-function svgPath({ start, first, second, end }: Curve): string {
+export function svgPath({ start, first, second, end }: Curve): string {
   return `M ${round(start.x)} ${round(start.y)} C ${round(first.x)} ${round(first.y)}, ${round(second.x)} ${round(second.y)}, ${round(end.x)} ${round(end.y)}`;
+}
+
+export const curveAlong = (curve: Curve): Pick<DepartmentLinkLine, "label" | "along"> =>
+  ({ label: curvePoint(curve, 0.5), along: ALONG.map((t) => curvePoint(curve, t)) });
+
+/** Straight between two departments, or around `others` when one is in the way. */
+export function routeCurve(from: Tile, to: Tile, others: readonly Tile[]): Curve {
+  const direct = directCurve(from, to);
+  if (!crossesTiles(direct, others)) return direct;
+  const all = [from, to, ...others];
+  const best = detours(from, to, others)
+    .map((candidate) => ({ candidate, hits: crossedTileCount(candidate, all), length: curveLength(candidate) }))
+    .sort((left, right) => left.hits - right.hits || left.length - right.length)[0];
+  return best && (best.hits === 0 || best.hits < crossedTileCount(direct, others)) ? best.candidate : direct;
 }
 
 /** Which departments' bots reach each other on their own, and how: through their Chiefs under that rule (two departments
@@ -180,21 +194,7 @@ export function departmentLinkLines(
       const mode = linked(a.key, b.key);
       if (!mode) continue;
       const others = allTiles.filter((tile) => tile !== a.tile && tile !== b.tile);
-      const direct = directCurve(a.tile, b.tile);
-      let curve: Curve;
-      if (!crossesTiles(direct, others)) {
-        curve = direct;
-      } else {
-        const allForDetour = [a.tile, b.tile, ...others];
-        const candidates = detours(a.tile, b.tile, others).map((candidate) => ({
-          candidate,
-          hits: crossedTileCount(candidate, allForDetour),
-          length: curveLength(candidate),
-        }));
-        candidates.sort((left, right) => left.hits - right.hits || left.length - right.length);
-        const best = candidates[0];
-        curve = best && best.hits < crossedTileCount(direct, others) ? best.candidate : (best?.hits === 0 ? best.candidate : direct);
-      }
+      const curve = routeCurve(a.tile, b.tile, others);
       lines.push({
         key: `${a.key}::${b.key}`,
         from: a.key,
@@ -203,8 +203,7 @@ export function departmentLinkLines(
         path: svgPath(curve),
         start: curve.start,
         end: curve.end,
-        label: curvePoint(curve, 0.5),
-        along: ALONG.map((t) => curvePoint(curve, t)),
+        ...curveAlong(curve),
       });
     }
   }
