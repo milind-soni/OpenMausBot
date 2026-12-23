@@ -78,6 +78,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
   let staged = null;
   /** Paused My Cloud exports retained with their owning session across busy refusals so the next try resumes the same job. */
   const pending = { take: null, keep: null };
+  let closed = false;
 
   async function dropPending(slot) {
     const entry = pending[slot];
@@ -89,6 +90,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
 
   async function savePending(slot, { origin, session, job, password, at = now() }) {
     await dropPending(slot);
+    if (closed) return false;
     const remaining = Math.max(0, EXPORT_MAX_MS - (now() - at));
     if (remaining === 0) {
       await session.close().catch(() => {});
@@ -410,7 +412,10 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
   return {
     stage,
     keep,
-    close: () => Promise.all([dropPending("take"), dropPending("keep")]).then(() => {}),
+    async close() {
+      closed = true;
+      await Promise.all([dropPending("take"), dropPending("keep")]);
+    },
     /** `restored`: this computer's restore of My Cloud's backup, ready once the app opens again; `switches`: what was on
      * there. `later`: My Cloud is still starting, not held yet or too busy to back itself up, or this computer's bots are
      * busy. `deleted`: there is nothing left to bring. */

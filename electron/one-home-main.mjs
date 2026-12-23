@@ -517,7 +517,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     view: () => home.view(),
     /** The MCP link's handover, settled (tests). */
     link: moveLink,
-    close: () => { link.close(); teamMove.close(); botMove.close(); placeMove.close(); home.close(); copy.close(); report.close(); void moveSession.end(); void backSession.end(); void copySession.end(); },
+    close: () => { link.close(); teamMove.close(); botMove.close(); placeMove.close(); home.close(); copy.close(); report.close(); void again.close(); void keepHome.close(); void moveSession.end(); void backSession.end(); void copySession.end(); },
     /** Copy my bots to My Cloud (cloud-copy.mjs). */
     copy,
     /** A bot moving from My Cloud into a team (team-move-main.mjs). */
