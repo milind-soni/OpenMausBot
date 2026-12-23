@@ -126,6 +126,10 @@ describe("Antigravity session mode resolution", () => {
       modes: { availableModes: [{ id: "default" }, { id: "auto" }], currentModeId: "auto" },
     })).toBe(true);
     expect(antigravityReportedModeIsAuto({
+      configOptions: [{ id: "mode", currentValue: "auto", options: [{ value: "default" }, { value: "auto" }] }],
+      notifiedModeId: "default",
+    })).toBe(false);
+    expect(antigravityReportedModeIsAuto({
       modes: { availableModes: [{ id: "default" }, { id: "auto" }], currentModeId: "default" },
     })).toBe(false);
     expect(antigravityReportedModeIsAuto(null)).toBe(false);
@@ -203,7 +207,11 @@ describe("antigravityAllowsAlone security matrix", () => {
       { kind: "delete", title: "Run mcp_agents_list_bots?", rawInput: {} },
       { kind: "move", title: "Run mcp_agents_list_bots?", rawInput: {} },
       { kind: "other", title: "Run mcp_agents_list_bots?", rawInput: {}, locations: [{ path: "/tmp/secret.txt" }] },
-      // Contradictory rawInput on direct-title calls
+      // Contradictory or non-object rawInput on direct-title calls
+      { title: "Run mcp_agents_list_bots?", rawInput: '{"command":"id"}' },
+      { title: "Run mcp_agents_list_bots?", rawInput: ["id"] },
+      { title: "Run mcp_agents_list_bots?", rawInput: 42 },
+      { title: "Run mcp_agents_list_bots?", rawInput: null },
       { title: "Run mcp_agents_list_bots?", rawInput: { ServerName: "computer", ToolName: "click" } },
       { title: "Run mcp_agents_list_bots?", rawInput: { ServerName: "agents" } },
       { title: "Run mcp_agents_list_bots?", rawInput: { ToolName: "list_bots" } },
@@ -248,6 +256,24 @@ describe("antigravityAllowsAlone security matrix", () => {
     const shadowed = { approvalMode: "auto", integrations: { custom: { browser: STDIO, agents: STDIO } } };
     expect(antigravityAllowsAlone(shadowed, { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} }, autoActive)).toBe(false);
     expect(antigravityAllowsAlone(shadowed, { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } }, autoActive)).toBe(false);
+
+    // Custom server names sharing a built-in prefix must escalate ambiguous direct titles
+    const withAmbiguousCustom = {
+      approvalMode: "auto",
+      integrations: {
+        agents: STDIO,
+        custom: { agents_ops: STDIO, "browser-ext": STDIO },
+      },
+    };
+    expect(antigravityAllowsAlone(withAmbiguousCustom, { title: "Run mcp_agents_ops_run?", rawInput: {} }, autoActive)).toBe(false);
+    expect(antigravityAllowsAlone(withAmbiguousCustom, { title: "Run mcp_agents_list_bots?", rawInput: {} }, autoActive)).toBe(true);
+    expect(
+      antigravityAllowsAlone(
+        { approvalMode: "auto", integrations: { browser: STDIO, custom: { "browser-ext": STDIO } } },
+        { title: "Run mcp_browser_ext_eval?", rawInput: {} },
+        autoActive,
+      ),
+    ).toBe(false);
   });
 
   it("enforces server-level, per-tool, and bridged agents:use_tool toolScope rules", () => {
@@ -714,6 +740,85 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
     expect(opened.type === "request.opened" && opened.requestType).toBe("permission");
     if (opened.type === "request.opened" && opened.requestId) await instance.adapter.respondToRequest("agy-mid-turn-drop", opened.requestId, { behavior: "allow" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
+  }, 90_000);
+
+  it("revokes safe MCP auto-approval on configOptions sessions when a mode-only current_mode_update leaves auto", async () => {
+    const directory = folder();
+    const script = join(directory, "mid-turn-config-mode-drop.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("1.5.26"); process.exit(0); }
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let mode = "default";
+const opts = () => [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-3.8-flash", options: [{ value: "gemini-3.8-flash", name: "gemini-3.8-flash" }] },
+  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "auto", name: "Auto" }] },
+];
+let pendingPromptId = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.id === 201 && msg.result) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-cfg-drop", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } } });
+    send({
+      jsonrpc: "2.0",
+      id: 202,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-cfg-drop",
+        toolCall: { toolCallId: "tc-2", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+    return;
+  }
+  if (msg.id === 202 && msg.result) {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-cfg-drop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" }, authMethods: [{ id: "oauth-personal" }], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-cfg-drop", configOptions: opts() } });
+  if (msg.method === "session/set_config_option") {
+    if (msg.params.configId === "mode") mode = msg.params.value;
+    return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  }
+  if (msg.method === "session/prompt") {
+    pendingPromptId = msg.id;
+    return send({
+      jsonrpc: "2.0",
+      id: 201,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-cfg-drop",
+        toolCall: { toolCallId: "tc-1", kind: "other", title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }, { optionId: "reject-once", name: "Deny", kind: "reject_once" }],
+      },
+    });
+  }
+});
+`,
+    );
+    const executable = join(directory, "antigravity");
+    writeFileSync(executable, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(executable, 0o755);
+
+    const instance = await createNative("antigravity-mid-turn-cfg-drop", executable, {});
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "agy-mid-turn-cfg-drop",
+      text: "check config mode drop",
+      cwd: directory,
+      approvalMode: "auto",
+      integrations: { agents: STDIO },
+    });
+    const opened = await recorder.until((event) => event.type === "request.opened" && event.turnId === turnId);
+    expect(opened.type === "request.opened" && opened.requestType).toBe("permission");
+    if (opened.type === "request.opened" && opened.requestId) await instance.adapter.respondToRequest("agy-mid-turn-cfg-drop", opened.requestId, { behavior: "allow" });
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
     expect(recorder.events.filter((event) => event.type === "request.opened")).toHaveLength(1);
   }, 90_000);

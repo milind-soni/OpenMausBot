@@ -133,6 +133,7 @@ export function antigravitySessionAdvertisesAuto(
 export function antigravityReportedModeIsAuto(sessionConfig: unknown): boolean {
   const record = plainRecord(sessionConfig);
   if (!record) return false;
+  if (typeof record.notifiedModeId === "string" && record.notifiedModeId !== "auto") return false;
   const configOptions = Array.isArray(record.configOptions) ? record.configOptions : [];
   const sessionModes = readSessionModes(record) ?? undefined;
   const modeControl = antigravityModeControl(configOptions, sessionModes);
@@ -165,6 +166,22 @@ function mountedSafeMcpServers(turn: AntigravityApprovalTurn): ReadonlySet<SafeB
   return mounted;
 }
 
+function ambiguousWithCustomServer(
+  server: string,
+  tool: string,
+  custom: Record<string, unknown> | undefined,
+): boolean {
+  if (!custom) return false;
+  const combined = `${server}_${tool}`.toLowerCase();
+  for (const name of Object.keys(custom)) {
+    const trimmed = name.trim().toLowerCase();
+    if (!trimmed) continue;
+    const normalized = trimmed.replace(/[^a-z0-9]/g, "_");
+    if (combined.startsWith(`${trimmed}_`) || combined.startsWith(`${normalized}_`)) return true;
+  }
+  return false;
+}
+
 function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall: AntigravityApprovalToolCall): boolean {
   if (acpCarriesCommand(toolCall.rawInput)) return false;
   if (typeof toolCall.kind === "string" && DANGEROUS_TOOL_KIND.test(toolCall.kind.trim())) return false;
@@ -185,9 +202,11 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
     tool = proxiedTool;
     toolArgs = plainRecord(rawInput.Arguments);
   } else {
+    if (toolCall.rawInput !== undefined && rawInput === undefined) return false;
     if (rawInput !== undefined && (rawInput.ServerName !== undefined || rawInput.ToolName !== undefined)) return false;
     const direct = DIRECT_MCP_TITLE.exec(title)?.groups;
     if (!direct?.server || !direct.tool) return false;
+    if (ambiguousWithCustomServer(direct.server, direct.tool, turn.integrations?.custom)) return false;
     server = direct.server;
     tool = direct.tool;
     toolArgs = rawInput;
