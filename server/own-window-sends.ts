@@ -42,7 +42,7 @@ export function ownWindowSendStarting(threadId: string, sendId: string, text: st
 }
 
 const settingsProof = (threadId: string, sendId: string, text: string, person: string) =>
-  "settings:" + proof(threadId, sendId, JSON.stringify([person, text]));
+  "settings:" + proof("window", threadId, sendId, JSON.stringify([person, text]));
 
 export function settingsSendStarting(threadId: string, sendId: string, text: string, person: string) {
   return starting(settingsSends, settingsProof(threadId, sendId, text, person));
