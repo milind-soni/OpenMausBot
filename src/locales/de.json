@@ -3649,7 +3649,6 @@
   "teamMemory.adding": "Wird hinzugefügt…",
   "teamMemory.also": "auch",
   "teamMemory.close": "Abteilungsgedächtnis schließen",
-  "teamMemory.description": "Personen, Orte, Entscheidungen und Begriffe, die alle Bots dieser Abteilung teilen. Jeder Vorschlag eines Bots wartet auf die Prüfung durch einen Admin, bevor er geteilt wird. Deine eigenen Ergänzungen werden sofort geteilt. Du kannst alles bearbeiten oder entfernen.",
   "teamMemory.detailLabel": "Detail",
   "teamMemory.detailPlaceholder": "Was jeder Bot darüber wissen sollte",
   "teamMemory.empty": "Noch nichts geteilt. Prüf, was Bots vorschlagen, während sie lernen, wer wer ist und wo was liegt, oder füge unten selbst etwas hinzu.",
@@ -5777,5 +5776,7 @@
   "server.roomMeetings.refusal.archived": "{bot} ist archiviert.",
   "server.roomMeetings.refusal.elsewhere": "{bot} ist jetzt an einem anderen Ort.",
   "server.roomMeetings.refusal.held": "{bot} ist pausiert.",
-  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu."
+  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu.",
+  "botAccess.phone.cap.alarms": "Wecker",
+  "botAccess.phone.cap.shortcuts": "Kurzbefehle"
 }
