@@ -5,6 +5,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { isRestrictedRole, narrowRole } from "../roles.ts";
 import { routineModelRefusal, type RoutineModelChecks } from "../routine-input.ts";
 import { routineLendRefusal } from "../routine-lending.ts";
+import { runArgsOf } from "../routine-run-args.ts";
 import { simulateAutomation } from "../simulate-automation.ts";
 import { routineRunLimits } from "../routine-run-limits.ts";
 import { routineHistoryFor, routineRunsFor } from "../routine-run-window.ts";
@@ -115,9 +116,9 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       if (!existing || !routineVisible(existing, visible)) return json(res, 404, { error: "no such routine" });
       const narrowed = narrowRole(existing.createdByRole, callerRole);
       if (!narrowed.ok) return json(res, 403, { error: narrowed.error });
-      const run = narrowed.role !== undefined
-        ? routines.runNow(id, { overrideRole: narrowed.role })
-        : routines.runNow(id);
+      const asked = runArgsOf(await readBody(req as IncomingMessage));
+      if (!asked.ok) return json(res, 400, { error: asked.error });
+      const run = routines.runNow(id, narrowed.role === undefined ? undefined : { overrideRole: narrowed.role }, asked.value);
       if (run && (deps.cloudHome ? deps.cloudOwnerSession(auth) : deps.ownerOrAdmin(auth))) deps.recordOwnerStartedRun(run.id);
       return run ? json(res, 201, { run }) : json(res, 404, { error: "no such routine" });
     }

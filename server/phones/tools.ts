@@ -51,6 +51,16 @@ const tools: PhoneTool[] = [
   tool("PHONE_SET_ACCESSORY", "Set one characteristic of a home accessory, such as turning a light on or setting a thermostat.", { accessoryId: ID, characteristic: TEXT(100, "Characteristic name from PHONE_LIST_HOME, e.g. power."), value: { type: ["string", "number", "boolean"], description: "The new value." } }, ["accessoryId", "characteristic", "value"]),
   tool("PHONE_RUN_SCENE", "Run a home scene by id.", { sceneId: ID }, ["sceneId"]),
   tool("PHONE_SEND_MESSAGE", "Prepare a text message. It opens a sheet on the phone and is sent only when the person taps Send.", { to: TEXT(200, "Contact name or phone number."), text: { type: "string", minLength: 1, maxLength: 4000 } }, ["to", "text"]),
+  tool("PHONE_LIST_ALARMS", "List the alarms MausBot set on this phone. On iPhone the Clock app's own alarms are not visible to apps. On Android the result may also carry nextSystemAlarm, the next alarm any app set. Read only.", {}),
+  tool("PHONE_CREATE_ALARM", "Set an alarm that rings like the Clock app's alarms; on Android it is added to the Clock app. Give the time as 24-hour HH:MM in the phone's local time. With date it rings once that day; with repeats it rings weekly on those days (not together with date); with neither it rings the next time the clock reads that time.", {
+    time: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", description: "24-hour HH:MM in the phone's local time." },
+    date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "YYYY-MM-DD, a one-off alarm on that day." },
+    repeats: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, uniqueItems: true, maxItems: 7, description: "Weekly repeat days; not with date." },
+    label: TEXT(100, "Alarm label."),
+  }, ["time"]),
+  tool("PHONE_DELETE_ALARM", "Remove an alarm MausBot set, by id from PHONE_LIST_ALARMS. On Android the Clock app may ask the person to confirm.", { id: ID }, ["id"]),
+  tool("PHONE_LIST_SHORTCUTS", "List the Shortcuts the person chose in the MausBot app for bots to run. Other shortcuts on the phone are not visible and cannot be run. Read only.", {}),
+  tool("PHONE_RUN_SHORTCUT", "Run one of the person's chosen shortcuts in the Shortcuts app on the phone and return its text output. The phone switches to Shortcuts and back, so MausBot must be open on the phone. A shortcut can do anything it was built to do: run one only when the person asked for what it does.", { name: { ...TEXT(200, "Exact name from PHONE_LIST_SHORTCUTS."), minLength: 1 }, input: TEXT(4000, "Text passed to the shortcut as its input.") }, ["name"]),
   tool("PHONE_SEND_WHATSAPP", "Prepare a WhatsApp message. It opens a sheet on the phone and is sent only when the person taps Send.", { to: TEXT(200, "Contact name or phone number."), text: { type: "string", minLength: 1, maxLength: 4000 } }, ["to", "text"]),
 ];
 
@@ -65,6 +75,12 @@ export function phoneToolCallProblem(name: unknown, args: unknown): string | nul
   if (!validate) return `Unknown phone tool. Use one of ${PHONE_TOOL_NAMES.join(", ")}.`;
   if (!args || typeof args !== "object" || Array.isArray(args) || !validate(args)) {
     return `Tool arguments do not match the advertised input schema: ${schemaProblems(validate.errors).join("; ") || "use its required fields and types"}.`;
+  }
+  if (name === "PHONE_CREATE_ALARM" && "date" in args && typeof args.date === "string") {
+    const parsed = new Date(args.date + "T00:00:00Z");
+    if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== args.date) {
+      return "Use an existing calendar date in YYYY-MM-DD format.";
+    }
   }
   return null;
 }

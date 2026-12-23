@@ -349,11 +349,14 @@ export class TeamMemory {
   private checkRevision(entry: TeamMemoryEntry, expected?: string): void {
     if (expected !== undefined && expected !== teamMemoryRevision(entry)) throw new TeamMemoryConflict();
   }
+  /** The department an entry is in now, which a rename changes; General is "". */
+  sectionOf(id: string): string | undefined {
+    return ["", ...readSections()].find(section => this.entries(section).some(entry => entry.id === id));
+  }
+
   resolveProposal(id: string, answer: "accept" | "reject"): TeamMemoryResolution {
-    for (const section of ["", ...readSections()]) {
-      if (this.entries(section).some(entry => entry.id === id)) return this.resolve(section, id, answer);
-    }
-    return { claimed: false };
+    const section = this.sectionOf(id);
+    return section === undefined ? { claimed: false } : this.resolve(section, id, answer);
   }
 
   search(section: string | null | undefined, query: string, limit = 12, range?: { since?: number; until?: number }): TeamMemoryEntry[] {

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_LINES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_MAX, SKILL_VERSION_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -54,6 +54,7 @@ const scopeSchema = z.object({
 const workspaceEntrySchema = z.object({
   name: z.string(),
   description: z.string(),
+  version: z.string().min(1).max(SKILL_VERSION_MAX).optional(),
   source: z.string(),
   sourceKind: z.enum(["claudeCode", "hermes", "codex", "openclaw", "agents", "cursor", "github", "local", "created", "linked", "bot"]).default("local"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -311,14 +312,12 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
+  const replaced = replaceSkillFrontmatterName(text, nextName);
+  if (replaced !== null) return replaced;
   const fm = SKILL_FRONTMATTER.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
-  const fields = fm[2]!;
-  if (fields.search(SKILL_NAME_LINES) !== -1) {
-    const updated = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${nextName}`);
-    return `${fm[1]}${updated}${fm[3]}${text.slice(fm[0].length)}`;
-  }
-  return `${fm[1]}name: ${nextName}\n${fields}${fm[3]}${text.slice(fm[0].length)}`;
+  const eol = fm[1]!.endsWith("\r\n") ? "\r\n" : "\n";
+  return `${fm[1]}name: ${nextName}${eol}${fm[2]}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {
@@ -387,6 +386,7 @@ export function installWorkspaceSkillFolder(input: {
     const entry: WorkspaceEntry = {
       name,
       description: prepared.parsed.description,
+      ...(prepared.parsed.version ? { version: prepared.parsed.version } : {}),
       source: input.source,
       sourceKind: input.sourceKind,
       sha256: sha256Hex(skillMd),
@@ -630,6 +630,8 @@ export function writeWorkspaceSkillFile(
     if ("error" in parsed) return parsed;
     writeFileAtomic(join(dir, "SKILL.md"), normalized, { mode: 0o600 });
     entry.description = parsed.description;
+    if (parsed.version) entry.version = parsed.version;
+    else delete entry.version;
     entry.sha256 = sha256Hex(normalized);
     entry.warnings = scanSkillText(normalized);
   } else {
