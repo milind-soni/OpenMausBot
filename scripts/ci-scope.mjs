@@ -141,6 +141,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-conversation-share.e2e.test.ts",
       "server/cloud-team-engine-homes.e2e.test.ts",
       "server/cloud-team-files.e2e.test.ts",
+      "server/cloud-team-folder-removal.e2e.test.ts",
       "server/cloud-team-gateway-mcp.e2e.test.ts",
       "server/cloud-team-inbox.e2e.test.ts",
       "server/cloud-team-inbox-reasons.e2e.test.ts",
@@ -604,7 +605,7 @@ export const SOURCE_GUARDS = [
   "src/locales/", "scripts/testing/file-size-ratchet.test.ts", "scripts/testing/index-route-ratchet.test.ts", "scripts/testing/store-read-ratchet.test.ts",
   "scripts/testing/tighten-ratchets.test.ts", "scripts/testing/comment-history.test.ts", "scripts/testing/lazy-server-modules.test.ts",
   "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts",
-  "scripts/testing/workflow-permissions.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
+  "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
 ];
 /** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
 export const SOURCE_GUARD_SKIP = SOURCE_GUARDS.map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
