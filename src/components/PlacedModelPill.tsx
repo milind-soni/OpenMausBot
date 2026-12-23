@@ -214,7 +214,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
       {follows !== undefined && <FollowBotModelRow name={profile.name} follows={follows} onPick={() => { if (!busy && follows === false) write(botSelection); close(true); }}
         model={`${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}`} />}
       <div className="flex min-h-0 min-w-0 flex-1">
-        <ModelEngineRail instances={[...engines]} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
+        <ModelEngineRail instances={[...engines]} used={new Set([selection.instanceId])} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="shrink-0 px-3.5 pb-2 pt-3">
             <div className="flex items-center justify-between gap-3">

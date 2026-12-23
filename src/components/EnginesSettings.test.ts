@@ -40,6 +40,13 @@ describe("Settings → Engines → ChatGPT accounts", () => {
     expect(html).not.toContain("Check account");
   });
 
+  it("warns about a signed-out account only while a bot is set to use it", () => {
+    const row = (html: string) => html.slice(html.indexOf('data-account="codex"')).split("</span></span>")[0];
+    expect(row(render(false))).toContain("bg-ink-tertiary");
+    expect(row(render(false))).not.toContain("bg-warning");
+    expect(row(render(false, { assigned: true }))).toContain("bg-warning");
+  });
+
   it("shows a signed-in account by its email and offers nothing to replace it", () => {
     const html = render(true, { email: "ada@example.test", signOut: true });
     expect(html).toContain('data-account-state="signedIn"');

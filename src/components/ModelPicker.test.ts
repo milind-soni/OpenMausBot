@@ -421,6 +421,15 @@ describe("Claude provider and account selection", () => {
     }
   });
 
+  it("dots the Claude button for the account in use that is signed out, never for one nothing uses", () => {
+    const out = (instance: InstanceInfo): InstanceInfo => ({ ...instance, snapshot: { ...instance.snapshot, state: "available", authenticated: false } });
+    const dotted = (instances: InstanceInfo[], used: string[]) =>
+      renderToStaticMarkup(createElement(ModelEngineRail, { instances, claudeInstance: instances[0], used: new Set(used), onSelect: () => {} })).includes("bg-warning");
+    expect(dotted([personal, out(work)], [personal.instanceId])).toBe(false);
+    expect(dotted([out(personal), work], [work.instanceId])).toBe(false);
+    expect(dotted([personal, out(work)], [work.instanceId])).toBe(true);
+  });
+
   it("shows the icon of the concrete Claude account the rail selects", () => {
     const personalIcon: InstanceInfo = { ...personal, icon: { kind: "preset", preset: "anthropic" } };
     const workIcon: InstanceInfo = { ...work, icon: { kind: "preset", preset: "azure" } };

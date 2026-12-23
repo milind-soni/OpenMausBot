@@ -7,6 +7,7 @@ import { useShowInstances } from "@/state/use-show-instances";
 import { t } from "@/lib/i18n";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
+import { usedInstanceIds } from "@/lib/engine-rail";
 import { cn } from "@/lib/cn";
 import type { LocaleKey } from "@/locales";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -225,6 +226,8 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   }, []);
   const wasSigningIn = useRef(false);
   const state = accountState(instance);
+  // Signed out is a warning only where something is set to run on this account.
+  const used = useStoreSelector((store) => usedInstanceIds(store).has(instance.instanceId));
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
   const blocked = blockedReasonText(instance.snapshot);
@@ -254,7 +257,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
       <div className="flex min-h-9 items-center gap-3">
         <span aria-hidden="true" className={cn("flex size-6 shrink-0 items-center justify-center rounded-full",
           state === "signedIn" ? "bg-success/15 text-success" : "bg-control text-ink-secondary")}>
-          {state === "signedIn" ? <Check size={13} /> : <span className={cn("size-1.5 rounded-full", state === "signedOut" ? "bg-warning" : "bg-ink-tertiary")} />}
+          {state === "signedIn" ? <Check size={13} /> : <span className={cn("size-1.5 rounded-full", state === "signedOut" && used ? "bg-warning" : "bg-ink-tertiary")} />}
         </span>
         {renaming ? <RenameForm instance={instance} onDone={() => setRenaming(false)} /> : (
           <>
