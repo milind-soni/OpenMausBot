@@ -201,5 +201,3 @@ export function createLinkedRoster(deps: LinkedRosterDeps) {
     liveLines: (reader: { visibility?: unknown }): string[] => block(reachable(reader), { live: true }),
   };
 }
-
-export type LinkedRoster = ReturnType<typeof createLinkedRoster>;

@@ -81,8 +81,6 @@ export function cacheKeepWarmUnavailableReason(
   return "keep-warm runs only on a Claude subscription sign-in or an endpoint opted in with a verified one-hour cache";
 }
 
-export type { ClaudeEndpointInfo };
-
 /** What the settings UI may know about an endpoint: where it points and which models, never the token. */
 export function claudeEndpointInfo(entry: InstanceConfig): ClaudeEndpointInfo {
   const config = rawConfig(entry);

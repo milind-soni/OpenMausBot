@@ -606,5 +606,4 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     },
   };
 }
-export type CloudBrowser = ReturnType<typeof createCloudBrowser>;
 export type { HomeReason } from "./rails.ts";
