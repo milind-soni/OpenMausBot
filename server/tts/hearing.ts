@@ -7,6 +7,10 @@ import { voiceProvider } from "./index.ts";
 
 export const TRANSCRIBE_MAX_BYTES = 12 * 1024 * 1024;
 
+/** OMB_HEAR_NO_VERBATIM=1 asks Scribe to leave out filler words, false starts and non-speech sounds (its `no_verbatim`,
+ * which scribe_v2 and later take). */
+const scribeNoVerbatim = (env: NodeJS.ProcessEnv = process.env): boolean => env.OMB_HEAR_NO_VERBATIM === "1";
+
 function selection(cfg: AppConfig) {
   // Scribe when the person chose it and their own ElevenLabs key is saved; else DeepSeek voice hears with DeepSeek
   // alone; otherwise Fish Audio first, then the person's own ElevenLabs key (never the plan's included voice).
@@ -32,6 +36,6 @@ export function hearing(cfg: AppConfig) {
     maxBytes: deepseekKey ? deepseek.ASR_MAX_BYTES : TRANSCRIBE_MAX_BYTES,
     transcribe: (audio: Uint8Array, signal: AbortSignal) => deepseekKey
       ? deepseek.transcribe(audio, deepseekKey, signal)
-      : key ? fish.transcribe(audio, "audio/wav", key) : elevenlabs.transcribe(audio, "audio/wav", eleven!.token, eleven!.api, scribeChosen ? cfg.tts?.hearLanguage : undefined),
+      : key ? fish.transcribe(audio, "audio/wav", key) : elevenlabs.transcribe(audio, "audio/wav", eleven!.token, eleven!.api, scribeChosen ? cfg.tts?.hearLanguage : undefined, scribeNoVerbatim()),
   };
 }

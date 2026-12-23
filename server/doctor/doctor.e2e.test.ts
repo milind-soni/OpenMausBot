@@ -28,11 +28,37 @@ afterEach(async () => {
 function freshHome(): string {
   const home = mkdtempSync(join(tmpdir(), "omb-doctor-e2e-"));
   homes.push(home);
+  privateFolder(home);
   mkdirSync(join(home, "tmp"), { recursive: true });
   writeFileSync(join(home, "config.json"), JSON.stringify({
     instances: { claude: { driver: "claudeAgent", displayName: "Verification fixture", config: { cli: FAKE_CLI } } },
   }));
   return home;
+}
+
+/** Windows: a temp folder lets every signed-in account read what is in it, but the app's own data folder lives
+ * under the account's home, which does not. The folder is made owner-only here so the fixture matches the install
+ * the doctor really sees; without it the doctor would rightly report the temp files as readable by others. */
+function privateFolder(folder: string) {
+  if (process.platform !== "win32") return;
+  const owner = spawnSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  const sid = owner.stdout.match(/S-1-\d+(?:-\d+)+/)?.[0];
+  if (owner.status !== 0 || !sid) throw new Error("Could not identify the Windows user for the doctor fixture.");
+  const acl = spawnSync("icacls", [folder, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)", `*${sid}:(OI)(CI)(F)`], {
+    encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (acl.status !== 0) throw new Error(`Could not make the doctor fixture private: ${acl.stderr || acl.stdout}`);
+}
+
+function readableByOthers(path: string) {
+  if (process.platform === "win32") {
+    const acl = spawnSync("icacls", [path, "/grant", "*S-1-1-0:(R)"], {
+      encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (acl.status !== 0) throw new Error(`Could not make the doctor fixture readable by others: ${acl.stderr || acl.stdout}`);
+    return;
+  }
+  chmodSync(path, 0o644);
 }
 
 async function boot(home: string) {
@@ -83,7 +109,7 @@ function damage(home: string): string {
   // Folders gone.
   for (const name of ["events", "native"]) rmSync(join(home, name), { recursive: true, force: true });
   // A private file others can read.
-  if (process.platform !== "win32") chmodSync(join(home, "config.json"), 0o644);
+  readableByOthers(join(home, "config.json"));
   // A write-ahead log no server folded back (a process killed while it held the database).
   const filler = spawnSync(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite");
@@ -100,7 +126,7 @@ function damage(home: string): string {
   return bots;
 }
 
-const FIXED = ["lease", "folders", "registry", "temp-files", "engine-runs", "messages-db", ...(process.platform === "win32" ? [] : ["secret-modes"])];
+const FIXED = ["lease", "folders", "registry", "temp-files", "engine-runs", "messages-db", "secret-modes"];
 
 async function serverHasItsBots(home: string, bots: string) {
   const server = await boot(home);
@@ -142,7 +168,8 @@ it("a new version's first start repairs the same damage itself and reports it in
   const health = await server.get("/api/health");
   // The server retires a dead lease itself as it takes the lease, before the doctor runs; ensureDirs() makes the folders.
   expect(health.doctor).toMatchObject({ thisStart: true, problems: [] });
-  for (const id of FIXED.filter((id) => id !== "lease" && id !== "folders")) expect(health.doctor.fixed).toContain(id);
+  for (const id of FIXED.filter((id) => id !== "lease" && id !== "folders" && !(process.platform === "win32" && id === "secret-modes"))) expect(health.doctor.fixed).toContain(id);
+  if (process.platform === "win32") expect(health.doctor.fixed).not.toContain("secret-modes");
   expect(server.output()).toMatch(/\[doctor\] registry: bots\.json is damaged.* Fixed: put back bots\.json/);
   expect(existsSync(join(home, `bots.json`))).toBe(true);
 }, 180_000);
