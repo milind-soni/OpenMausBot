@@ -8,7 +8,8 @@ import type { MemoryModelFailure, MemoryModelOutcome, MemoryModelRun, MemoryMode
 import { ChatCompletionError, ChatHttpError } from "./drivers/openai-chat-refusals.ts";
 import { openRouterModelUnavailable } from "./drivers/openrouter-free.ts";
 import { backgroundTextSlots, type JobSlots } from "./job-slots.ts";
-import type { ModelSelection, ProviderAdapter, ProviderInstance, SmallModelFallback, TextGenerationOptions } from "./contracts.ts";
+import { memberTurnSelection } from "./member-turn.ts";
+import type { ModelSelection, ProviderAdapter, ProviderInstance, SmallModelFallback, TextGenerationOptions, TextSession } from "./contracts.ts";
 import { refusesModel } from "./quick-model-fallback.ts";
 import type { LightModel, LightModelEngine } from "./suggested-reply/light-model.ts";
 import { fastModelFor } from "./turn-route.ts";
@@ -49,9 +50,10 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
 /** "side-question": a /btw question beside a chat, on that chat's own engine and never added to it: the one-off text call,
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
-export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions";
+/** "meeting-director": the one model that runs a live room meeting, on the room's own engine. */
+export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director";
 
-export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable" | "openRouter"> & {
+export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
 };
 
@@ -60,7 +62,7 @@ export interface SideJobBot {
   name: string;
   /** Where a spend alert a call raises is shown. */
   threadId: string;
-  modelSelection: { instanceId: string; model?: string };
+  modelSelection: Pick<ModelSelection, "instanceId" | "effort" | "variant"> & { model?: string };
   memoryModel?: MemoryModelSelection;
   helperModel?: boolean;
 }
@@ -108,6 +110,9 @@ interface SideJobContext {
 export interface SideJobs {
   /** Null when nobody can write it. `at.instance` and `at.modelSelection` identify the conversation's engine and model. */
   text(job: SideJob, botId: string, at?: SideJobContext): SideJobText | null;
+  /** A warm conversation on the bot's own engine, each ask checked against the spend limit and booked to the bot. Null
+   * when that engine keeps none. */
+  session(job: "meeting-director", botId: string, system: string): TextSession | null;
 }
 
 type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<string>;
@@ -122,7 +127,7 @@ function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined 
 }
 
 /** A turn or a person is waiting on these, or the caller already holds a slot. */
-const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question"]);
+const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question", "meeting-route", "meeting-director"]);
 /** A person sees these soon (a new bot's suggestions card): they wait ahead of memory upkeep and skill review. */
 const SEEN_SOON: ReadonlySet<SideJob> = new Set(["setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
 
@@ -182,7 +187,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "thread-title" ? bot.id : undefined;
+      const budgetBot = job === "thread-title" || job === "meeting-route" || job === "meeting-director" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -312,6 +317,17 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     }, { signal: options.signal, interactive: SEEN_SOON.has(job), onWait: waiting }) }
     : found;
 
+  function meetingSelection(bot: SideJobBot, own: SideJobInstance) {
+    const selection = bot.modelSelection;
+    if (own.instanceId !== selection.instanceId || !own.enabled) return null;
+    const model = selection.model || own.models.default;
+    if (!model || (own.driverKind === "claudeAgent" && !ONE_OFF_MODEL_ID.test(model))) return null;
+    if (deps.modelAllowed?.({ instanceId: own.instanceId, model }) === false) return null;
+    const option = own.models.options.find(item => item.id === model);
+    if (option?.orgBlocked || option?.needsCliUpdate) return null;
+    return memberTurnSelection({ ...selection, model });
+  }
+
   function find(job: SideJob, botId: string, at: SideJobContext): SideJobText | null {
     const record = deps.bot(botId);
     if (!record) return null;
@@ -333,6 +349,12 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
     if (job === "suggested-reply") return lightText(bot, own);
+    if (job === "meeting-route" || job === "meeting-director") {
+      const selected = meetingSelection(bot, own);
+      const call = ownCall(job, own);
+      if (!selected || !call) return null;
+      return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId }, () => ({ requireModel: true, effort: null, ...selected })) };
+    }
     const selectedMemory = job === "memory" && bot.memoryModel?.instanceId === own.instanceId ? bot.memoryModel : undefined;
     if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
@@ -362,7 +384,40 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (job === "thread-title" && deps.modelAllowed && (!model || !deps.modelAllowed({ instanceId: helper.instance.instanceId, model }))) return null;
     return { via: "helper", generateText: booked(job, bot, helper.instance, helper.call, { kind: "helper", botId: bot.id, job }, () => (model ? { model } : {})) };
   }
+
+  function session(job: "meeting-director", botId: string, system: string): TextSession | null {
+    const bot = deps.bot(botId);
+    const own = bot && deps.instance(bot.modelSelection.instanceId);
+    if (!bot || !own?.enabled || !own.openTextSession || deps.refusal(own)) return null;
+    const selected = meetingSelection(bot, own);
+    if (!selected) return null;
+    const changed = () => {
+      const live = deps.bot(botId);
+      if (!live || deps.instance(live.modelSelection.instanceId) !== own || deps.refusal(own)) return true;
+      const next = meetingSelection(live, own);
+      return !next || next.model !== selected.model || next.effort !== selected.effort || next.variant !== selected.variant;
+    };
+    const threadId = `${job}-${randomUUID()}`;
+    const opened = own.openTextSession({
+      system, ...selected,
+      onUsage: (usage) => deps.book({
+        botId: bot.id, botName: bot.name, threadId, instanceId: own.instanceId, driverKind: own.driverKind, model: usage.model,
+        input: usage.input ?? 0, output: usage.output ?? 0, ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
+        costUsd: usage.costUsd ?? null, trigger: { kind: "bot", botId: bot.id },
+      }, usage.input !== undefined && usage.output !== undefined, bot.threadId),
+    });
+    return {
+      ask: async (prompt, options) => {
+        deps.assertWithinBudget(bot.id);
+        return opened.ask(prompt, options);
+      },
+      get closed() { return opened.closed || changed(); },
+      close: () => opened.close(),
+    };
+  }
+
   return {
     text: (job, botId, at = {}) => queued(job, find(job, botId, at)),
+    session,
   };
 }

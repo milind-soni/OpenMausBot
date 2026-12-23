@@ -28,6 +28,8 @@ import { stricterReach } from "../../shared/department-reach";
 import { TeamDialog } from "./TeamDialog";
 import { TeamMemoryDialog } from "./TeamMemoryDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { UndoToast, useUndoToast } from "./UndoToast";
+import { withLead } from "@/lib/team-canvas-chiefs";
 import { intlLocale, t } from "@/lib/i18n";
 import { CanvasComputers } from "./CanvasComputers";
 import { useMapComputers, useShowComputers } from "@/lib/map-computers";
@@ -35,6 +37,7 @@ import { useMapBrowsing } from "@/lib/map-browsing";
 import { MapComposer } from "./MapComposer";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { openBotSettings } from "./bot-panel/panel-link";
+import type { BotPatch } from "./bot-settings/useBotSettingsDerived";
 import type { TeamComputer } from "../../shared/team-computer";
 
 export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
@@ -372,6 +375,18 @@ export function TeamMapPage() {
     pendingMoveRef.current?.resolve(false);
     setPendingMove({ bot, destination, resolve });
   });
+  const [leadToast, setLeadToast] = useUndoToast();
+  const setLead = (botId: string, department: string, lead: boolean) => {
+    const chief = bots.find((bot) => bot.id === botId);
+    if (!chief) return;
+    const before = chief.managedSections ?? [];
+    const save = (managedSections: string[]) => {
+      const patch: BotPatch = { managedSections, acknowledgePeerScope: true };
+      dispatch({ type: "updateBot", botId, patch });
+    };
+    save(withLead(chief, department, lead));
+    setLeadToast({ text: t(lead ? "canvas.lead.added" : "canvas.lead.removed", { name: chief.name, team: department || t("teamSettings.general") }), undo: () => save(before) });
+  };
   const cancelMove = useCallback(() => {
     pendingMoveRef.current?.resolve(false);
     setPendingMove(null);
@@ -421,7 +436,7 @@ export function TeamMapPage() {
       </div>}
       <div className="relative flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1">
-      <TeamCanvas sections={sections} edges={edges} coordination={mapCoordination} canManage={!remoteClient && admin !== false} onMove={requestMove} taggedBotIds={taggedBotIds} browsingSites={browsingSites} sent={sent} bottomInset={bots.length ? 96 : 0}
+      <TeamCanvas sections={sections} edges={edges} coordination={mapCoordination} canManage={!remoteClient && admin !== false} onMove={requestMove} onLead={setLead} taggedBotIds={taggedBotIds} browsingSites={browsingSites} sent={sent} bottomInset={bots.length ? 96 : 0}
         settling={!remoteClient && (!computersChoiceLoaded || (showComputers && !mapComputers.answered))}
         connectedBotIds={state.settingsOpen ? edges.flatMap((edge) => edge.sourceBotId === state.selectedId ? [edge.targetBotId] : edge.targetBotId === state.selectedId ? [edge.sourceBotId] : []) : []}
         onComputer={(bot) => openBotSettings(dispatch, "access", { botId: bot.id })}
@@ -459,6 +474,7 @@ export function TeamMapPage() {
       {defaultsEditor && <DepartmentDefaultsDialog key={defaultsEditor} section={defaultsEditor} onClose={() => setDefaultsEditor((current) => (current === defaultsEditor ? null : current))} />}
       {coordinationOpen && <InterDepartmentDialog onClose={() => setCoordinationOpen(false)} />}
       {memoryEditor && <TeamMemoryDialog key={memoryEditor.section} {...memoryEditor} onClose={() => setMemoryEditor(null)} />}
+      <UndoToast toast={leadToast} onDone={() => setLeadToast(null)} />
       <ConfirmDialog open={pendingMove !== null} tone="neutral" title={t("canvas.moveConfirmTitle", { name: pendingMove?.bot.name ?? t("canvas.bot"), team: pendingMove?.destination || t("settings.section.general") })}
         body={t("canvas.moveConfirmBody")}
         confirmLabel={t("canvas.moveConfirm") } onCancel={cancelMove} onConfirm={() => {

@@ -8,6 +8,8 @@ import type { WidgetNode, WidgetPayload } from "../../shared/widget";
 import { DATA_DIR } from "../../server/config";
 import { createBrief } from "../../server/host/brief";
 import { closeMessageDb } from "../../server/message-db";
+import { meetingWorkCard } from "../../server/meeting-record";
+import type { MeetingRecord } from "../../server/room-meetings";
 import { Store } from "../../server/store";
 
 afterEach(() => setLocale("en"));
@@ -57,6 +59,15 @@ describe("a server card in the person's language", () => {
       setLocale("en");
       expect(JSON.stringify(localizedCard(payload, true))).toBe(original);
     }
+  });
+
+  it("words a meeting's work card in the reader's locale", () => {
+    const meeting = { threadId: "meeting", items: [{ n: 1, botId: "theo", title: "Fix the footer", details: "", at: 1, state: "sent", threadId: "work" }] } as unknown as MeetingRecord;
+    const { root } = meetingWorkCard(meeting, () => "Theo");
+    setLocale("de");
+    const words = JSON.stringify(localizedCard({ v: 1, root } as WidgetPayload, true).root);
+    for (const text of ["Aufgaben aus diesem Meeting", "Theo · Fix the footer", "In einem eigenen Thread gestartet", "Öffnen"]) expect(words).toContain(text);
+    expect(words).not.toContain("Started in");
   });
 
   it("words titles, nested keys and moments in the reader's locale", () => {

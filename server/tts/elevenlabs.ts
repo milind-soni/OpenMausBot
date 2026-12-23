@@ -17,6 +17,7 @@ const FORMAT = "mp3_44100_64";
 export interface Voice {
   id: string;
   label: string;
+  locale?: string;
   description?: string;
   /** A short sample ElevenLabs hosts for the voice, so a person can hear it before choosing. */
   previewUrl?: string;
