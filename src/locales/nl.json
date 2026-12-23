@@ -14595,5 +14595,12 @@
   "native.cloud.copy.unavailable": "De bots van deze computer kunnen nu niet naar Mijn Cloud worden gekopieerd. Controleer of Mijn Cloud klaar is en probeer het opnieuw.",
   "native.cloud.copy.failed": "Het kopiëren naar Mijn Cloud is gestopt. Probeer het opnieuw.",
   "native.cloud.copy.cutShort": "De app is gesloten voordat het kopiëren klaar was. Kopieer opnieuw om de rest te versturen.",
-  "native.cloud.copy.otherCloud": "Er is met een ander account ingelogd, dus het kopiëren is gestopt."
+  "native.cloud.copy.otherCloud": "Er is met een ander account ingelogd, dus het kopiëren is gestopt.",
+  "settings.vault.masked.title": "Gemaskeerde woorden",
+  "settings.vault.masked.name.customWord": "Eigen woord",
+  "settings.vault.masked.name.githubToken": "GitHub-aanmeldtoken",
+  "settings.vault.masked.name.onepasswordToken": "Servicetoken van 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Bitwarden API-clientgeheim",
+  "settings.vault.masked.name.bitwardenPassword": "Hoofdwachtwoord van Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Toegangstoken van Bitwarden Secrets Manager"
 }
