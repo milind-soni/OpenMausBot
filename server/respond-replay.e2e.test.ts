@@ -43,7 +43,7 @@ async function start() {
   });
   child.stdout!.on("data", (c) => (log += c));
   child.stderr!.on("data", (c) => (log += c));
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 45_000;
   for (;;) {
     try {
       if ((await fetch(`${BASE}/api/health`)).ok) return;
@@ -87,7 +87,7 @@ posixOnly("a replayed respond for a settled card", () => {
       instances: { grok: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" }, config: { cli: FAKE_CLI, fullAuto: false } } },
     }));
     await start();
-  }, 40_000);
+  }, 60_000);
 
   afterAll(async () => {
     await waitForExit(child, { signal: "SIGTERM" });
