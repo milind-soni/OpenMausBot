@@ -42,7 +42,8 @@ const HIDDEN_TAG_BLOCKS = [
   "system-reminder", "codex_internal_context", "goal_context", "current_datetime", "skill",
   "app-context", "environment_context", "user_instructions", "permissions", "collaboration_mode", "turn_aborted",
 ] as const;
-const HIDDEN_TAG_OPEN = new RegExp(`<(${HIDDEN_TAG_BLOCKS.join("|")})(?:\\s[^>]*)?>`, "gi");
+const HIDDEN_TAG_OPEN = new RegExp(`<(${HIDDEN_TAG_BLOCKS.join("|")})(?:\\s[^<>]*)?>`, "gi");
+const HIDDEN_TAG_CLOSE = new Map<string, RegExp>(HIDDEN_TAG_BLOCKS.map((tag) => [tag, new RegExp(`</${tag}>`, "gi")]));
 const UNCLOSED_HIDDEN_TAG = new RegExp(`^<(?:${HIDDEN_TAG_BLOCKS.join("|")})(?:[\\s>]|$)`, "i");
 const SUPPRESSED_PREFIX = /^(?:# AGENTS\.md instructions\b|<INSTRUCTIONS>)/i;
 
@@ -175,17 +176,19 @@ export function discoverCodexSessionEntries(home: string): DiscoveredSession<Cod
   return entries.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 
-function readWholeBuffer(file: string, maxBytes = AGENT_SESSION_MAX_BYTES): Buffer | null {
+function readWholeBuffer(
+  file: string,
+  maxBytes = AGENT_SESSION_MAX_BYTES,
+): { ok: true; buffer: Buffer } | { ok: false; reason: "oversized" | "unreadable" } {
   try {
-    const size = statSync(file).size;
-    if (size > maxBytes) return null;
-    if (!file.toLowerCase().endsWith(".zst")) return readFileSync(file);
+    if (statSync(file).size > maxBytes) return { ok: false, reason: "oversized" };
+    if (!file.toLowerCase().endsWith(".zst")) return { ok: true, buffer: readFileSync(file) };
     const compressed = readFileSync(file);
-    if (compressed.length > maxBytes) return null;
+    if (compressed.length > maxBytes) return { ok: false, reason: "oversized" };
     const decompressed = zstdDecompressSync(compressed, { maxOutputLength: maxBytes });
-    return decompressed.length > maxBytes ? null : decompressed;
-  } catch {
-    return null;
+    return decompressed.length > maxBytes ? { ok: false, reason: "oversized" } : { ok: true, buffer: decompressed };
+  } catch (error) {
+    return { ok: false, reason: (error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE" ? "oversized" : "unreadable" };
   }
 }
 
@@ -229,7 +232,6 @@ function contentText(content: unknown): string {
 function cleanCodexUserText(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || SUPPRESSED_PREFIX.test(trimmed)) return "";
-  const lower = trimmed.toLowerCase();
   const unmatched = new Set<string>();
   const parts: string[] = [];
   let cursor = 0;
@@ -238,14 +240,15 @@ function cleanCodexUserText(raw: string): string {
   while ((match = HIDDEN_TAG_OPEN.exec(trimmed)) !== null) {
     const tag = match[1]!.toLowerCase();
     if (unmatched.has(tag)) continue;
-    const closeToken = `</${tag}>`;
-    const closeAt = lower.indexOf(closeToken, HIDDEN_TAG_OPEN.lastIndex);
-    if (closeAt < 0) {
+    const closeRe = HIDDEN_TAG_CLOSE.get(tag)!;
+    closeRe.lastIndex = HIDDEN_TAG_OPEN.lastIndex;
+    const close = closeRe.exec(trimmed);
+    if (!close) {
       unmatched.add(tag);
       continue;
     }
     if (match.index > cursor) parts.push(trimmed.slice(cursor, match.index));
-    cursor = closeAt + closeToken.length;
+    cursor = close.index + close[0].length;
     HIDDEN_TAG_OPEN.lastIndex = cursor;
   }
   if (cursor < trimmed.length) parts.push(trimmed.slice(cursor));
@@ -489,18 +492,15 @@ function resolveSegments(files: readonly string[]): { segments: SegmentPlan[]; r
     if (existing) return existing;
     const remaining = AGENT_SESSION_MAX_BYTES - totalBytes;
     if (remaining <= 0) { oversized = true; return null; }
-    let fileSize = 0;
-    try { fileSize = statSync(file).size; } catch { readFailed = true; return null; }
-    if (fileSize > remaining) { oversized = true; return null; }
     const loaded = readWholeBuffer(file, remaining);
-    if (!loaded) {
-      if (file.toLowerCase().endsWith(".zst")) oversized = true;
+    if (!loaded.ok) {
+      if (loaded.reason === "oversized") oversized = true;
       else readFailed = true;
       return null;
     }
-    totalBytes += loaded.length;
-    buffers.set(file, loaded);
-    return loaded;
+    totalBytes += loaded.buffer.length;
+    buffers.set(file, loaded.buffer);
+    return loaded.buffer;
   };
   const headerOf = (buffer: Buffer): JsonRow | undefined => {
     const text = buffer.subarray(0, Math.min(buffer.length, 64 * 1024)).toString("utf8");
@@ -882,10 +882,18 @@ export function copyCodexSession(home: string, sessionId: string, targetHome: st
         continue;
       }
     }
-    const buffer = readWholeBuffer(file);
-    if (buffer === null) return { ok: false, copied, error: "This Codex session's transcript is too large to import." };
+    const read = readWholeBuffer(file);
+    if (!read.ok) {
+      return {
+        ok: false,
+        copied,
+        error: read.reason === "oversized"
+          ? "This Codex session's transcript is too large to import."
+          : `The Codex session could not be read from ${file}.`,
+      };
+    }
     try {
-      writeFileAtomic(target, buffer, 0o600);
+      writeFileAtomic(target, read.buffer, 0o600);
       try { utimesSync(target, sourceStat.atime, sourceStat.mtime); } catch {}
       copied += 1;
     } catch (error) {
@@ -933,7 +941,7 @@ export const CodexSessionProvider: AgentSessionProvider<CodexSessionLocator> = {
       home,
       instanceId: ctx.instanceId,
       targetHome: resolved?.targetHome ?? home,
-      ...(resolved?.isolated ? { needsPersonLink: true } : {}),
+      ...(resolved?.isolated ? { linkFromHome: resolved.personHome } : {}),
       native: true,
     };
   },
@@ -970,9 +978,9 @@ export const CodexSessionProvider: AgentSessionProvider<CodexSessionLocator> = {
 
   async prepareNativeResume(source, transcript): Promise<NativeResumePreparation> {
     if (!source.targetHome) return { ok: true, resumeCursor: transcript.id };
-    if (source.needsPersonLink) {
+    if (source.linkFromHome) {
       let linked = false;
-      try { linked = linkSharedCodexHome(source.home, source.targetHome, "person"); } catch { linked = false; }
+      try { linked = linkSharedCodexHome(source.linkFromHome, source.targetHome, "person"); } catch { linked = false; }
       if (!linked) {
         return { ok: false, warning: `codex: imported session ${transcript.id} will continue from its transcript: could not link shared Codex login into ${source.targetHome}` };
       }

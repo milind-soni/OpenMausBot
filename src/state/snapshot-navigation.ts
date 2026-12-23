@@ -17,7 +17,7 @@ export function advancesSelection(action: Action, state: AppState): boolean {
       return action.botId !== undefined && state.bots.some(bot => bot.id === action.botId);
     case "botAdded":
       return !action.preserveSelection;
-    case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
+    case "select": case "newTask": case "importAgentSession": case "switchTask": case "newGroupTask": case "switchGroupTask":
     case "showChat": case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
     case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeamBots":
     case "showDirect": case "showAnnouncements": case "showSkills": case "openForkPanel":

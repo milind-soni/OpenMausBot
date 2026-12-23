@@ -25,8 +25,8 @@ export interface AgentSessionSource {
   instanceId?: string;
   /** Target home for native resume when different from `home` (e.g. isolated Codex homes). */
   targetHome?: string;
-  /** True when `targetHome` must link the person's shared Codex login before copying rollouts. */
-  needsPersonLink?: boolean;
+  /** Shared login home to link into `targetHome` before copying native sessions (e.g. own-login Codex). */
+  linkFromHome?: string;
   /** Native resume for this bot; false imports the transcript and starts a new engine session on the next turn. */
   native: boolean;
   /** Explains why `native` is false so the UI shows accurate guidance. */

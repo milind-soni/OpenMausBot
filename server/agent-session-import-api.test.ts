@@ -99,6 +99,11 @@ it("imports a terminal session and continues it there", async () => {
     const forkedId = afterFork?.resumeCursors?.claude as string | undefined;
     expect(forkedId).toBeTruthy();
     expect(forkedId).not.toBe(SESSION);
+    const forkedFile = existsSync(transcriptPath(claude, project, forkedId!))
+      ? transcriptPath(claude, project, forkedId!)
+      : transcriptPath(claude, realpathSync(project), forkedId!);
+    const forkedLines = readFileSync(forkedFile, "utf8").split("\n").filter(Boolean);
+    expect(() => forkedLines.forEach((line) => JSON.parse(line))).not.toThrow();
 
     await control(["send", "--bot", bot.id, "--task", threadId, "--text", "Say it once more."]);
     expect((await control(["wait", "--bot", bot.id, "--task", threadId, "--timeout", "30"])).status).toBe("settled");

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -400,13 +400,12 @@ describe("readCodexSession", () => {
     }
   });
 
-  it("extracts text from MCP content-block arrays and preserves multi-byte UTF-8 across zstd archives", async () => {
+  it("extracts text from MCP content-block arrays and preserves multi-byte UTF-8 across zstd chunk boundaries", async () => {
     const mcpSession = "77777777-7777-4777-8777-777777777777";
-    const cjkPad = "中文字段验证".repeat(4000);
-    writeSession(mcpSession, [
+    const rows: Row[] = [
       meta(mcpSession),
       turn(),
-      userEvent("u1", `查询 ${cjkPad.slice(0, 40)}`, 1),
+      userEvent("u1", "查询文档", 1),
       {
         timestamp: at(2),
         type: "event_msg",
@@ -423,17 +422,102 @@ describe("readCodexSession", () => {
           },
         },
       },
-      agentEvent("a1", `完成 ${cjkPad}`, 3),
-    ], { archived: true, title: "MCP 中文测试" });
+    ];
+    const beforePad = Buffer.byteLength(`${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
+    const padShell = Buffer.byteLength(`${JSON.stringify(userEvent("u-pad", "", 2))}\n`, "utf8");
+    const replyTemplate = JSON.stringify(agentEvent("a1", "__MARKER__", 3));
+    const replyOffset = Buffer.byteLength(replyTemplate.slice(0, replyTemplate.indexOf("__MARKER__")), "utf8");
+    rows.push(userEvent("u-pad", "x".repeat(Math.max(0, 16_383 - beforePad - padShell - replyOffset)), 2));
+    rows.push(agentEvent("a1", "éclair 边界字符完成", 3));
+    writeSession(mcpSession, rows, { archived: true, title: "MCP 中文测试" });
 
     const listed = (await listCodexSessions(home)).sessions.find((session) => session.id === mcpSession);
     expect(listed?.preview).not.toContain("\uFFFD");
-    expect(listed?.preview).toContain("完成");
+    expect(listed?.preview).toContain("éclair 边界字符完成");
 
     const read = await readCodexTranscript(home, mcpSession);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     const toolRow = read.session.messages.find((message) => message.kind === "activity");
     expect(toolRow?.tool).toMatchObject({ name: "docs.search", output: "MCP block result", ok: true });
+  });
+
+  it("strips hidden tags with original UTF-16 offsets and linear time on unclosed tags", async () => {
+    const unicodeSession = "88888888-8888-4888-8888-888888888888";
+    writeSession(unicodeSession, [
+      meta(unicodeSession),
+      turn(),
+      userEvent("u1", "İ<skill>meta</skill>hello", 1),
+      agentEvent("a1", "first", 2),
+      userEvent("u2", "<skill>İ</skill>world", 3),
+      agentEvent("a2", "second", 4),
+      userEvent("u3", `prefix ${"<skill ".repeat(4000)}tail`, 5),
+      agentEvent("a3", "third", 6),
+    ]);
+    const startedAt = Date.now();
+    const read = await readCodexTranscript(home, unicodeSession);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const users = read.session.messages.filter((m) => m.role === "user").map((m) => m.text);
+    expect(users[0]).toBe("İhello");
+    expect(users[1]).toBe("world");
+    expect(users[2]).toContain("prefix");
+  });
+
+  it("keeps readable rollout messages when an older archived .zst segment is corrupt", async () => {
+    const partialSession = "99999999-9999-4999-8999-999999999999";
+    const archivedDir = join(home, "archived_sessions");
+    mkdirSync(archivedDir, { recursive: true });
+    writeFileSync(join(archivedDir, `rollout-2026-11-01T08-00-00-${partialSession}.jsonl.zst`), Buffer.from("corrupt zstd bytes"));
+    const liveDir = join(home, "sessions", "2026", "11", "01");
+    mkdirSync(liveDir, { recursive: true });
+    writeFileSync(join(liveDir, `rollout-2026-11-01T10-00-00-${partialSession}.jsonl`), [
+      meta(partialSession, 0),
+      turn(0),
+      userEvent("u1", "Still readable turn", 1),
+      agentEvent("a1", "Recovered answer", 2),
+    ].map((row) => JSON.stringify(row)).join("\n"));
+
+    const read = await readCodexTranscript(home, partialSession);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.session.truncated).toBe(true);
+    expect(read.session.messages.map((m) => m.text)).toEqual(["Still readable turn", "Recovered answer"]);
+  });
+
+  it("links the instance's configured person Codex home rather than the transcript home when isolated", async () => {
+    const transcriptHome = home;
+    const instancePersonHome = mkdtempSync(join(tmpdir(), "omb-codex-instance-home-"));
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-codex-data-"));
+    try {
+      writeFileSync(join(instancePersonHome, "auth.json"), JSON.stringify({ tokens: { access_token: "instance-token" } }));
+      writeFileSync(join(transcriptHome, "auth.json"), JSON.stringify({ tokens: { access_token: "process-token" } }));
+      writeSession(SESSION, [meta(SESSION), turn(), userEvent("u1", "Hello", 1), agentEvent("a1", "Hi", 2)]);
+
+      const source = CodexSessionProvider.resolveSource({
+        entry: { driver: "codex", environment: { CODEX_HOME: instancePersonHome } },
+        instanceId: "codex-custom",
+        dataDir,
+        env: { CODEX_HOME: transcriptHome },
+        isNative: true,
+      });
+      expect("refusal" in source).toBe(false);
+      if ("refusal" in source) return;
+      expect(source.home).toBe(transcriptHome);
+      expect(source.linkFromHome).toBe(instancePersonHome);
+
+      const read = await readCodexTranscript(transcriptHome, SESSION);
+      expect(read.ok).toBe(true);
+      if (!read.ok) return;
+      const prepared = await CodexSessionProvider.prepareNativeResume!(source, read.session);
+      expect(prepared).toEqual({ ok: true, resumeCursor: SESSION });
+      const authLink = join(source.targetHome!, "auth.json");
+      expect(lstatSync(authLink).isSymbolicLink()).toBe(true);
+      expect(realpathSync(authLink)).toBe(realpathSync(join(instancePersonHome, "auth.json")));
+    } finally {
+      rmSync(instancePersonHome, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

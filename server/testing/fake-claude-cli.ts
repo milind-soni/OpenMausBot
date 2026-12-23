@@ -119,7 +119,7 @@ import { splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer as createAskServer } from "node:net";
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
@@ -1143,7 +1143,8 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     }
     mkdirSync(dirname(transcriptFile()), { recursive: true });
     if (streamingFork && turnsPlayed === 0 && existsSync(resumeTarget) && !existsSync(transcriptFile())) {
-      copyFileSync(resumeTarget, transcriptFile());
+      const copied = readFileSync(resumeTarget, "utf8");
+      writeFileSync(transcriptFile(), copied && !copied.endsWith("\n") ? `${copied}\n` : copied);
     }
     appendFileSync(transcriptFile(), `${JSON.stringify({ type: "user", sessionId, message: promptText(prompt) })}\n`);
   }
