@@ -1889,6 +1889,19 @@ describe("a code block far from the screen", () => {
   });
 });
 
+describe("blockquote paragraph spacing", () => {
+  it("applies the chat-md block spacing rule inside blockquotes", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "> first paragraph\n>\n> second paragraph",
+    }));
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    const blockquote = host.querySelector("blockquote");
+    expect(blockquote?.classList.contains("[&>:where(:not(:first-child):not(.md-heading))]:mt-2")).toBe(true);
+    expect(blockquote?.classList.contains("[&>.md-heading:not(:first-child)]:mt-4")).toBe(true);
+  });
+});
+
 describe("an inline local image in one part of a message", () => {
   it("asks for the image at its offset in the whole message, not in the part", async () => {
     const image = "![Chart](file:///work/chart.png)";
