@@ -234,9 +234,7 @@ describe("the Vault's saved secrets", () => {
     const saved = store.saveSecret(input);
     const tooLarge = value + "x";
     expect(() => store.saveSecret({ ...input, value: tooLarge })).toThrow(RangeError);
-    // A received replacement under a fresh id reaches the size check.
     expect(() => store.receiveSecret({ ...input, id: "99999999-9999-4999-8999-999999999999", value: tooLarge })).toThrow(RangeError);
-    // Team-owned id rejection: no person stored, no person claimed -> null.
     expect(store.receiveSecret({ ...input, id: saved.id })).toBeNull();
     expect(() => store.updateSecret(saved.id, { value: tooLarge })).toThrow(RangeError);
     expect(new VaultStore({ dataDir: dir }).secret(saved.id)?.value).toBe(value);
@@ -394,6 +392,8 @@ describe("what saved secrets go with", () => {
     const person = "p_" + "x".repeat(22);
     expect(store.receiveSecret({ id, name: "Stripe", value: "fake-first", source: "card", bots: ["ada"], refOnly: true, person })).toMatchObject({ id, refOnly: true, source: "card", bots: ["ada"] });
     expect(store.secret(id)?.value).toBe("fake-first");
+    expect(store.receiveSecret({ id, name: "Other", value: "blocked", source: "card", bots: "all", person: "p_" + "y".repeat(22) })).toBeNull();
+    expect(store.secret(id)?.value).toBe("fake-first");
     store.receiveSecret({ id, name: "Stripe key", value: "fake-second", source: "settings", bots: "all", person });
     expect(store.secret(id)).toMatchObject({ name: "Stripe key", value: "fake-second", bots: "all", person });
     expect(store.secret(id)?.refOnly).toBeUndefined();
@@ -403,7 +403,6 @@ describe("what saved secrets go with", () => {
     const store = new VaultStore({ dataDir: dir });
     const id = "33333333-3333-4333-8333-333333333333";
     const person = "p_" + "x".repeat(22);
-    // Team-owned: created without person, so stays in the team file.
     expect(store.receiveSecret({ id, name: "Team secret", value: "fake-team-value", source: "settings", bots: "all" })).toMatchObject({ id, bots: "all" });
     expect(store.secret(id)?.person).toBeUndefined();
     // Person claims the team-owned id — must be rejected, not reassigned.

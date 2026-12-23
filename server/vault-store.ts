@@ -553,12 +553,11 @@ export class VaultStore {
     const secrets = data.secrets ?? [];
     const at = this.now();
     const current = secrets.find((secret) => secret.id === input.id);
-    if (current !== undefined && current.person !== input.person) return null; // team-owned or another owner: blocked
+    if (current && (!current.person || current.person !== input.person)) return null;
     checkNewSecretValue(input.value);
     const received: StoredSecret = {
       id: input.id, name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}),
       createdAt: current?.createdAt ?? at, updatedAt: at, ...(current?.lastUsedAt === undefined ? {} : { lastUsedAt: current.lastUsedAt }),
-      ...(current?.person ? { person: current.person } : {}),
       ...(input.person ? { person: input.person } : {}),
     };
     this.write({ ...data, secrets: current ? secrets.map((secret) => secret.id === input.id ? received : secret) : [...secrets, received] });
