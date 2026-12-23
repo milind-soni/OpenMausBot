@@ -6173,6 +6173,13 @@
   "settings.profile.awayEmails": "Gửi email cho tôi khi tôi vắng mặt",
   "settings.savedSteps.title": "Lặp lại việc trên máy tính mà không cần AI",
   "settings.section.vault": "Kho bảo mật",
+  "settings.vault.masked.title": "Từ bị che",
+  "settings.vault.masked.name.customWord": "Từ tùy chỉnh",
+  "settings.vault.masked.name.githubToken": "Token đăng nhập GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Token tài khoản dịch vụ 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Client secret API của Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Mật khẩu chính Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Token truy cập Bitwarden Secrets Manager",
   "settings.simple.advanced": "Nâng cao",
   "settings.simple.billing.plan": "Gói",
   "settings.simple.group.typing": "Ngôn ngữ và nhập liệu",
@@ -7366,5 +7373,6 @@
   "native.menu.pointAt": "Chỉ vào thứ gì đó",
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
   "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
-  "hindsightOffer.setUp": "Thiết lập"
+  "hindsightOffer.setUp": "Thiết lập",
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
 }
