@@ -150,7 +150,7 @@ jobs:
             curl --connect-to "localhost:80:$http" --connect-to "localhost:443:$https" "$@"
           }
           for i in $(seq 1 45); do
-            smoke_curl -sk -o /dev/null --max-time 2 https://localhost/.well-known/openmausbot/environment && break
+            smoke_curl -fsk -o /dev/null --max-time 2 https://localhost/.well-known/openmausbot/environment && break
             sleep 2
             if [ "$i" = "45" ]; then docker compose -f deploy/docker-compose.yml logs; echo "caddy never answered"; exit 1; fi
           done
