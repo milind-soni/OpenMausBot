@@ -50,14 +50,15 @@ import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
-import { parseMeetingCutOff, type MeetingCutOff } from "../../shared/meeting-cut-off.ts";
+import type { MeetingLineHandlers } from "./room-meeting.ts";
+import { parseMeetingCutOff } from "../../shared/meeting-cut-off.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
-export interface ChannelRouteDeps {
+export interface ChannelRouteDeps extends MeetingLineHandlers {
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;
@@ -121,14 +122,6 @@ export interface ChannelRouteDeps {
     queueId: undefined,
     options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string },
   ): Message;
-  /** A spoken line for a room meeting: taken only from whoever started it, in its thread, while it is open. */
-  meetingLine?(auth: RequestAuth, groupId: string, threadId: string, meetingId: string): { status: number; code: string; error: string } | null;
-  /** The meeting took a new spoken line (a retry of the same send is not one). */
-  meetingLineTaken?(meetingId: string): void;
-  /** The person spoke again in this meeting: what its director was still silently deciding goes with the new line. */
-  meetingHearing?(meetingId: string, cutOff?: MeetingCutOff | null): void;
-  /** A meeting is going on in this thread: none of its lines is steered into a running turn. */
-  meetingOpen?(threadId: string): boolean;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
    * the move that takes the item back to work once it is sent. Null for every other thread (board/wiring.ts). */
