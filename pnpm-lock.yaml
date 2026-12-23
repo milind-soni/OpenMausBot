@@ -104,9 +104,6 @@ importers:
       croner:
         specifier: 10.0.1
         version: 10.0.1
-      docx-preview:
-        specifier: 0.4.1
-        version: 0.4.1
       imapflow:
         specifier: 2.10.0
         version: 2.10.0
@@ -3596,9 +3593,6 @@ packages:
 
   dmg-builder@26.15.3:
     resolution: {integrity: sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==}
-
-  docx-preview@0.4.1:
-    resolution: {integrity: sha512-Dv4g+LeE0swHpPvNC0lAT0YsR5Zq5pAxw7d3vHQ8EChBLgIrqqe9VPL5nVt2HBJap8bEZbXUI0TJob7kBeNU9w==}
 
   dom-serializer@2.0.0:
     resolution: {integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==}
@@ -9002,10 +8996,6 @@ snapshots:
     transitivePeerDependencies:
       - electron-builder-squirrel-windows
       - supports-color
-
-  docx-preview@0.4.1:
-    dependencies:
-      jszip: 3.10.2
 
   dom-serializer@2.0.0:
     dependencies:
