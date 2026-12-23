@@ -23,7 +23,7 @@ function fakeHost(): CoordinatorHost {
 }
 
 describe("createCoordinator", () => {
-  it("keeps roles with the persisted root and each delegated assignment", () => {
+  it("keeps roles with the persisted root and each delegated assignment", async () => {
     const dir = mkdtempSync(join(tmpdir(), "coordinator-role-"));
     const coordinator = createCoordinator({ dataDir: dir, host: fakeHost(), log: () => {} });
     try {
@@ -36,7 +36,7 @@ describe("createCoordinator", () => {
       expect(readHandoffs(dir).map(row => row.sessionRole)).toEqual(["sales", "sales"]);
     } finally {
       coordinator.close();
-      rmSync(dir, { recursive: true, force: true });
+      await removeTempDir(dir);
     }
   });
 

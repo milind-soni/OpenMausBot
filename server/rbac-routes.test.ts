@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readHandoffs } from "./testing/handoff-rows.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -489,7 +490,7 @@ describe("F-09: coordinator sessionRole persistence across restarts", () => {
     return { host, observedValidate, observedBusy, observedRun, observedNames, observedReport, observedLevelOf };
   }
 
-  it("persists sessionRole on root + child in coordinator-roles.json across restarts and passes it to CoordinatorHost callbacks", async () => {
+  it("persists sessionRole on the root and child assignment records across restarts and passes it to CoordinatorHost callbacks", async () => {
     const dir = makeTempDir("rbac-coord-");
     const h1 = makeHost();
     const c1 = createCoordinator({ dataDir: dir, host: h1.host, log: () => {} });
@@ -514,12 +515,10 @@ describe("F-09: coordinator sessionRole persistence across restarts", () => {
     );
     expect(child.sessionRole).toBe("shop");
 
-    const rolesFile = join(dir, "coordinator-roles.json");
-    expect(existsSync(rolesFile)).toBe(true);
-    const saved = JSON.parse(readFileSync(rolesFile, "utf8")) as { version: number; roles: Record<string, string> };
-    expect(saved.version).toBe(1);
-    expect(saved.roles["gen-shop-1"]).toBe("shop");
-    expect(saved.roles[child.id]).toBe("shop");
+    expect(readHandoffs(dir)).toMatchObject([
+      { id: "gen-shop-1", sessionRole: "shop" },
+      { id: child.id, sessionRole: "shop" },
+    ]);
 
     c1.close();
 
