@@ -14490,5 +14490,12 @@
   "native.cloud.copy.otherCloud": "已登入另一個帳號，因此複製已停止。",
   "point.chip.area": "一個區域",
   "native.menu.pointAt": "指向某處",
+  "routines.server.missedTooLateMinutes": "因为{why}而错过，直到超过其时间 {minutes} 分钟之后",
+  "routines.misfireLabel": "离线期间错过的运行",
+  "routines.misfireSkip": "跳过错过的运行",
+  "routines.misfireCatchUp": "恢复后补跑一次",
+  "routines.misfireSkipHelp": "在电脑休眠或 OpenMausBot 未运行时到点的运行不会补跑，下一次按计划时间执行。",
+  "routines.misfireCatchUpHelp": "在电脑休眠或 OpenMausBot 未运行时到点的运行，恢复后会补跑最近的一次，前提是它还没过太久。",
+  "routines.misfireMaxDelayLabel": "仅当错过不超过",
   "voice.microphone.lost": "你選的麥克風已中斷連接，所以通話聽不到你。請重新接上，或在設定中選擇其他麥克風，然後重新開始通話。"
 }
