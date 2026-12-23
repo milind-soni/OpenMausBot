@@ -209,6 +209,19 @@ describe("Grok Build engine", () => {
     expect(textOf(turnId)).toBe("Hello from Grok Build");
   });
 
+  it("lands MCP tool images in chat unless the tool came from OpenMausBot's own browser mount", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "mcp-image" });
+    const first = await turn("Capture it.", { threadId: "thread-custom" });
+    expect(recorder!.events.filter((event) => event.turnId === first.turnId && event.type === "item.completed" && event.itemType === "assistant_image"))
+      .toEqual([expect.objectContaining({ data: "iVBORw0KGgo=", fromTool: true })]);
+
+    const second = await turn("Browse it.", { threadId: "thread-own-browser", integrations: { browser: { command: "node", args: ["browser"], env: {} } } });
+    expect(second.done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(recorder!.events.some((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "tool" && event.ok)).toBe(true);
+    expect(recorder!.events.filter((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "assistant_image"))
+      .toEqual([]);
+  });
+
   it("ends a failed run as an error the person can read", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_FAIL: "The model is overloaded." });
     const { turnId, done } = await turn("Try.");
