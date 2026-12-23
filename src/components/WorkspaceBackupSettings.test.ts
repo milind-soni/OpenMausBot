@@ -706,6 +706,34 @@ describe("Settings full backups: export when they finish", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("sends coreOnly when the core-only backup checkbox is selected and previews core-only scope", async () => {
+    await ready();
+    open("export");
+    let view = render();
+    const passwords = view.nodes.filter((node) => node.type === "input" && node.props.type === "password");
+    change(passwords[0], "correct horse battery");
+    change(passwords[1], "correct horse battery");
+    const checkbox = view.nodes.find((node) => (node.props as Record<string, unknown>)["data-backup-core-only"] === "")!;
+    checkbox.props.onChange!({ target: { checked: true } });
+    view = render();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export"));
+    await flush();
+    expect(fixture.api).toHaveBeenCalledTimes(2);
+    const [, init] = fixture.api.mock.calls[1];
+    expect(JSON.parse(init.body)).toEqual({
+      password: "correct horse battery",
+      clientState: {},
+      coreOnly: true,
+    });
+
+    const corePreview = renderToStaticMarkup(createElement(WorkspaceBackupSummaryView, {
+      summary: { ...summary, scope: "core-only" },
+    }));
+    expect(corePreview).toContain('data-backup-scope="core-only"');
+    expect(corePreview).toContain("keeps existing conversation work folders and private desktop home folders in place");
+  });
+
   it("shows chunked progress with Pause/Cancel controls, pauses, and resumes in-process", async () => {
     const reqId = "11111111-1111-4111-8111-111111111111";
     const running = {

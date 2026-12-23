@@ -44,7 +44,7 @@ export const EXPORT_MAX_MS = 6 * 60 * 60_000;
 /** How often an export job looks whether the session that started it is still signed in. */
 const SESSION_CHECK_MS = 30_000;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
-const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}), strictQuiesce: z.boolean().optional() });
+const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}), coreOnly: z.boolean().optional(), strictQuiesce: z.boolean().optional() });
 const resumeSchema = z.object({ password: passwordSchema.optional(), automatic: z.boolean().optional() }).default({});
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
 /** `uploading`: a backup file arriving in parts (`received` of `total` bytes so far); it is an `upload` once whole. */
@@ -280,7 +280,7 @@ export function createWorkspaceBackupRoutes(options: {
     const body = exportSchema.parse(await options.readBody(req, MAX_CLIENT_STATE_BYTES + 8 * 1024));
     if (Buffer.byteLength(JSON.stringify(body.clientState)) > MAX_CLIENT_STATE_BYTES) throw failure("Saved drafts exceed the 2 MB backup preference limit.", 413);
     const clientState = Object.fromEntries(Object.entries(body.clientState).filter(([key]) => WORKSPACE_BACKUP_CLIENT_KEYS.includes(key as typeof WORKSPACE_BACKUP_CLIENT_KEYS[number])));
-    return { password: body.password, clientState, strictQuiesce: body.strictQuiesce };
+    return { password: body.password, clientState, ...(body.coreOnly ? { coreOnly: true } : {}), strictQuiesce: body.strictQuiesce };
   }
   /** `stop`: the export is abandoned, as when the client of one that answers only once it is made hangs up. */
   function runExport(req: IncomingMessage, auth: RequestAuth, input: z.infer<typeof exportSchema>, keepUntilExpiry = false, stop?: AbortSignal) {

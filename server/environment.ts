@@ -127,7 +127,7 @@ export function serverInstall(env: NodeJS.ProcessEnv = process.env, script = pro
  * /api/auth/session answer, never in the description anyone may read before pairing. */
 export const OWNER_LENDING = Object.freeze({ sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, parallelJobs: true, lentMcp: true, mcpCaller: true } as const);
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; cloudBotMove?: boolean; botLink?: boolean; label?: string; emailApp?: boolean; hostedApp?: boolean;
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; cloudBotMove?: boolean; botLink?: boolean; label?: string; /** A personal Cloud's name, in place of the machine's host name, and said to the same callers. */ cloudName?: string; emailApp?: boolean; hostedApp?: boolean;
   /** MausBot's browser link opens here: a place that lends the person's Chrome, never a team Cloud or a hosted workspace. */
   link?: boolean;
   /** MausBot may sign in through this desktop app: it is one, and it trusts some extension ID (OMB_EXTENSION_IDS). */
@@ -142,7 +142,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
   const signedIn = input.signedIn !== false;
   return {
     environmentId: input.environmentId,
-    label: named || (signedIn ? hostname() : ""),
+    label: named || (signedIn ? input.cloudName ?? hostname() : ""),
     ...(signedIn ? { platform: process.platform } : {}),
     version: serverVersion(),
     capabilities: {

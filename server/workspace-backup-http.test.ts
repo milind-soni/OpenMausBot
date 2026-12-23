@@ -554,3 +554,21 @@ it("ends a refused export job failed with the English, the code and the reasons"
   await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "background" }] });
   expect(maintenance.active).toBe(false);
 });
+
+it("forwards coreOnly only when requested on export", async () => {
+  const normal = await post("/api/workspace-backup/export", { password: PASSWORD });
+  expect(normal.status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(
+    dataDir,
+    expect.not.objectContaining({ coreOnly: true }),
+    expect.any(AbortSignal),
+  );
+
+  const coreOnly = await post("/api/workspace-backup/export", { password: PASSWORD, coreOnly: true });
+  expect(coreOnly.status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(
+    dataDir,
+    expect.objectContaining({ coreOnly: true }),
+    expect.any(AbortSignal),
+  );
+});
