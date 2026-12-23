@@ -319,8 +319,9 @@ describe.skipIf(process.platform === "win32")("a room meeting", () => {
       await f.api("PATCH", `/api/bots/${bots.Theo!.id}`, { approvalMode: "full" });
       const fact = await held.tool("propose_team_memory", { action: "save", kind: "term", name: "Footer", detail: "The bar at the bottom of the site." });
       expect(fact.result?.isError, JSON.stringify(fact)).toBeFalsy();
-      const decision = (await f.api("GET", "/api/decisions")).decisions.find((row: { tool?: string }) => row.tool === "propose_team_memory");
-      expect(decision).toMatchObject({ threadId: meeting.threadId, source: "level" });
+      await expect.poll(async () => (await f.api("GET", "/api/decisions")).decisions.find(
+        (row: { tool?: string; threadId?: string }) => row.tool === "propose_team_memory" && row.threadId === meeting.threadId,
+      ), POLL).toMatchObject({ threadId: meeting.threadId, source: "level" });
       await held.release();
       expect((await f.messages(meeting.threadId)).some((message) => message.kind === "activity" && message.tool?.name === "Theo took: Fix the footer")).toBe(true);
       const last = { text: "Theo, thanks for that.", threadId: meeting.threadId, meetingId: meeting.id, sendId: f.sendId() };
@@ -515,8 +516,9 @@ describe.skipIf(process.platform === "win32")("a room meeting", () => {
       const later = await f.holdTurn(channel.id, { threadId: meeting.threadId }, "Keep the footer in mind.");
       const fact = await later.tool("propose_team_memory", { action: "save", kind: "term", name: "Footer", detail: "The bar at the bottom of the site." });
       expect(fact.result?.isError, JSON.stringify(fact)).toBeFalsy();
-      const decision = (await f.api("GET", "/api/decisions")).decisions.find((row: { tool?: string }) => row.tool === "propose_team_memory");
-      expect(decision).toMatchObject({ threadId: meeting.threadId, source: "level" });
+      await expect.poll(async () => (await f.api("GET", "/api/decisions")).decisions.find(
+        (row: { tool?: string; threadId?: string }) => row.tool === "propose_team_memory" && row.threadId === meeting.threadId,
+      ), POLL).toMatchObject({ threadId: meeting.threadId, source: "level" });
       await later.release();
     } finally {
       await f.close();
