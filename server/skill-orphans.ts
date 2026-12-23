@@ -16,7 +16,7 @@ import {
   type SkillFolderFile,
 } from "./skill-folder.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
-import { installSkill, listStagedSkillWrites, manifestFromFile, type SkillListing, type SkillManifest } from "./skills.ts";
+import { stagedStoreSchema, installSkill, listStagedSkillWrites, manifestFromFile, type SkillListing, type SkillManifest } from "./skills.ts";
 
 const BOT_ID_PATTERN = /^[\w-]+$/;
 const MAX_SCAN_ENTRIES = 1_000;
@@ -237,10 +237,7 @@ function stagedStoreReadable(path: string): "missing" | "valid" | "error" {
   if (state !== "present") return state;
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "error";
-    const writes = (parsed as { writes?: unknown }).writes;
-    if (!writes || typeof writes !== "object" || Array.isArray(writes)) return "error";
-    return "valid";
+    return stagedStoreSchema.safeParse(parsed).success ? "valid" : "error";
   } catch {
     return "error";
   }

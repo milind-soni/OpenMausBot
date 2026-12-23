@@ -289,6 +289,11 @@ describe("orphaned per-bot skill directories", () => {
       error: expect.stringContaining("could not check pending skill approvals"),
     });
     expect(existsSync(join(corruptOrphan, "SKILL.md"))).toBe(true);
+    writeFileSync(join(stateDir, "staged.json"), JSON.stringify({ writes: { bad: { action: "create" } } }));
+    expect(reimportOrphanSkillDir(bot, "corrupt-staged")).toMatchObject({
+      error: expect.stringContaining("could not check pending skill approvals"),
+    });
+    expect(existsSync(join(corruptOrphan, "SKILL.md"))).toBe(true);
     rmSync(join(stateDir, "staged.json"), { force: true });
 
     // 2. Multi-subdirectory sibling fan-out exceeding MAX_SCAN_ENTRIES aborts and rolls back.
