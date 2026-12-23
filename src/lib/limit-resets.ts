@@ -9,7 +9,7 @@ import type { Routine } from "@/lib/routines";
 import { unlessRefused } from "@/lib/admin-scope";
 import { api } from "@/state/store";
 
-export { AFTER_RESET_MS, nearLimit, NEAR_LIMIT_PERCENT, isLimitResetSchedule, type EngineLimit, type LimitResetSchedule } from "../../shared/limit-reset";
+export { AFTER_RESET_MS, nearLimit, type EngineLimit } from "../../shared/limit-reset";
 
 const POLL_MS = 60_000;
 const names = new Map<string, string>();

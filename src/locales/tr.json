@@ -3143,6 +3143,9 @@
   "attach.downloading": "İndiriliyor…",
   "attach.downloaded": "İndirildi",
   "attach.showInFolder": "Klasörde göster",
+  "attach.openInApp": "Varsayılan uygulamada aç",
+  "attach.openBlocked": "Bu tür bir dosya buradan açılamaz. Bunun yerine Klasörde göster'i kullanın.",
+  "attach.openFailed": "Dosya açılamadı. Taşınmış veya silinmiş olabilir.",
   "attach.showInFinder": "Finder'da Göster",
   "attach.originalMissing": "Orijinal dosya taşındı veya silindi",
   "attach.folderEmpty": "Bu klasörde burada açılabilecek dosya yok",
@@ -6977,7 +6980,6 @@
   "widget.days.none": "Gün seçilmedi",
   "teamMemory.loadedSummary": "Kabul edilen {total} nottan {loaded} tanesi otomatik olarak yüklenir. Diğer notlar botlar tarafından aranabilir olmaya devam eder. Önce yüklenmeleri için temel kuralları sabitleyin.",
   "teamMemory.title": "{name} departman belleği",
-  "teamMemory.description": "Bu departmandaki her bot, kişileri, yerleri, kararları ve terimleri paylaşır. Her bot teklifi paylaşılmadan önce yöneticinin incelemesini bekler. Kendi eklemeleriniz anında paylaşılır. Herhangi bir şeyi düzenleyin veya kaldırın.",
   "teamMemory.close": "Departman hafızasını kapat",
   "teamMemory.loading": "Departman belleği yükleniyor",
   "teamMemory.waiting": "Sizi bekliyor",
@@ -14080,5 +14082,6 @@
   "native.menu.pointAt": "Bir şeyi göster",
   "hindsightOffer.title": "Botlarına uzun süreli bellek ver",
   "hindsightOffer.body": "Ortağımız Hindsight her sohbetten önemli olanı hatırlar, böylece botların kaldığın yerden devam eder.",
-  "hindsightOffer.setUp": "Kur"
+  "hindsightOffer.setUp": "Kur",
+  "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat."
 }

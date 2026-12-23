@@ -3542,6 +3542,9 @@
   "attach.downloading": "ダウンロード中…",
   "attach.downloaded": "ダウンロード済み",
   "attach.showInFolder": "フォルダー内で表示",
+  "attach.openInApp": "既定のアプリで開く",
+  "attach.openBlocked": "この種類のファイルはここから開けません。代わりにフォルダに表示を使ってください。",
+  "attach.openFailed": "ファイルを開けませんでした。移動または削除された可能性があります。",
   "attach.showInFinder": "Finder で表示",
   "attach.originalMissing": "元のファイルは移動または削除されました",
   "attach.folderEmpty": "このフォルダーにはここで開けるファイルがありません",
@@ -7955,7 +7958,6 @@
   "widget.days.none": "曜日が選択されていません",
   "teamMemory.loadedSummary": "承認済みのメモ{total}件のうち、{loaded}件が自動的に読み込まれます。それ以外のメモも、ボットが検索できます。重要なルールは、固定すると優先的に読み込まれます。",
   "teamMemory.title": "{name}部署のメモリー",
-  "teamMemory.description": "この部署のすべてのボットが共有する、人物、場所、決定事項、用語です。ボットからの提案は、管理者が確認するまで共有されません。ご自身で追加したものは、すぐに共有されます。内容は自由に編集・削除できます。",
   "teamMemory.close": "部署メモリーを閉じる",
   "teamMemory.loading": "部署メモリーを読み込んでいます",
   "teamMemory.waiting": "あなたの確認待ち",
@@ -13696,5 +13698,6 @@
   "native.menu.pointAt": "何かを指し示す",
   "hindsightOffer.title": "ボットに長期メモリを",
   "hindsightOffer.body": "パートナーの Hindsight が各チャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
-  "hindsightOffer.setUp": "設定する"
+  "hindsightOffer.setUp": "設定する",
+  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。"
 }

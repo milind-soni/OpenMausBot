@@ -257,5 +257,3 @@ export function createBrowserCeiling(deps: BrowserCeilingDeps) {
     },
   };
 }
-
-export type BrowserCeiling = ReturnType<typeof createBrowserCeiling>;
