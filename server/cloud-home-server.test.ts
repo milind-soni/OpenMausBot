@@ -200,14 +200,16 @@ it("tells a phone the name its owner's desktop shows, never a computer name save
     const scanned = await offer(), typed = await offer();
     const byScan = await api("POST", "/api/pair", { remote: true, body: { credential: scanned.credential, deviceName: "Phone" } });
     const byCode = await api("POST", "/api/auth/pair", { remote: true, body: { code: typed.code, label: "Phone" } });
-    return [scanned.serverName, byScan.body.serverName, byCode.body.environment.label];
+    // What a phone already paired reads when it asks again.
+    const known = await api("GET", "/.well-known/openmausbot/environment", { remote: true, headers: { authorization: `Bearer ${byCode.body.token}` } });
+    return [scanned.serverName, byScan.body.serverName, byCode.body.environment.label, known.body.label];
   };
-  expect(await names()).toEqual(["My Cloud", "My Cloud", "My Cloud"]);
+  expect(await names()).toEqual(["My Cloud", "My Cloud", "My Cloud", "My Cloud"]);
   // Renamed on the Admin: its signed word, while this server runs.
   const body = JSON.stringify({ v: 1, name: "Studio" }), timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString("base64url");
   expect((await api("POST", "/api/cloud/plan", { remote: true, headers: { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,
     "x-omb-cloud-signature": `v1=${cloudRequestSignature(secret, timestamp, nonce, "POST", "/api/cloud/plan", body)}` }, body: JSON.parse(body) })).status).toBe(200);
-  expect(await names()).toEqual(["Studio", "Studio", "Studio"]);
+  expect(await names()).toEqual(["Studio", "Studio", "Studio", "Studio"]);
   const stranger = await fetch(`${base}/.well-known/openmausbot/environment`, { headers: { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" } });
   expect(((await stranger.json()) as { label: string }).label, "someone not signed in is told no name").toBe("");
 });
