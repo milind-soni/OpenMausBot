@@ -89,14 +89,15 @@ export function roomAnswers(store: Pick<AppStore<AppState, Action, unknown>, "ge
   return (groupId: string, navigates: boolean, selectThread?: () => string | undefined) => {
     const revision = (navigation.get(groupId) ?? 0) + (navigates ? 1 : 0);
     navigation.set(groupId, revision);
-    const { transcriptGeneration: since, groups } = current();
+    const { transcriptGeneration: since, groups, activeView, selectedId } = current();
     const heldAtStart = groups.find((group) => group.id === groupId)?.messages ?? [];
     return (r: { group?: GroupPatch } | undefined) => {
       flushFrames();
       if (!r?.group || r.group.id !== groupId || navigation.get(groupId) !== revision) return;
-      const target = selectThread?.();
+      const now = current();
+      const target = now.activeView === activeView && now.selectedId === selectedId ? selectThread?.() : undefined;
       const live = target && target === r.group.threadId
-        ? current().groups.find(room => room.id === groupId && room.threadId === target) : undefined;
+        ? now.groups.find(room => room.id === groupId && room.threadId === target) : undefined;
       dispatch({ type: "groupSnapshot", group: r.group, since, heldAtStart,
         selectThreadId: r.group.threadId === target ? target : undefined });
       if (!target || !live || !currentThreadUnread(live)) return;
