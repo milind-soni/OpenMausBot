@@ -2858,6 +2858,8 @@
   "botAccess.phone.cap.location": "Місцезнаходження",
   "botAccess.phone.cap.home": "Дім",
   "botAccess.phone.cap.messages": "Повідомлення",
+  "botAccess.phone.cap.alarms": "Будильники",
+  "botAccess.phone.cap.shortcuts": "Швидкі команди",
   "botAccess.teams.title": "Також відповідає за",
   "botAccess.teams.description": "{name} уже може говорити з будь-яким ботом у будь-якому відділі. Виберіть інші відділи, за які він також відповідає як керівник штабу: він опікується їхніми ботами, дізнається про їхні проблеми й може пропонувати зміни в їхньому налаштуванні. Його власний відділ завжди включено.",
   "botAccess.teams.legend": "Відділи, за які відповідає {name}",
