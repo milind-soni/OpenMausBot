@@ -335,13 +335,15 @@ export function ModelPicker({
       });
   }, [refreshInstances]);
 
-  const refreshModels = (instanceId: string | undefined) => {
+  const refreshModels = (instanceId: string | undefined, discover = false) => {
     if (refreshingRef.current || !instanceId) return;
     refreshingRef.current = true;
     setRefreshingId(instanceId);
     void refreshInstances()
-      .then(() => refreshInstanceModels(instanceId))
-      .catch(() => {})
+      .then(() => discover ? refreshInstanceModels(instanceId, true) : refreshInstanceModels(instanceId))
+      .catch((error) => {
+        if (discover) storeDispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      })
       .finally(() => {
         refreshingRef.current = false;
         setRefreshingId(null);
@@ -701,7 +703,7 @@ export function ModelPicker({
                       type="button"
                       data-model-refresh
                       disabled={loadingInstances || refreshingId !== null}
-                      onClick={() => refreshModels(railInstance.instanceId)}
+                      onClick={() => refreshModels(railInstance.instanceId, Boolean(railInstance.claudeEndpoint))}
                       aria-label={
                         loadingInstances || refreshingId !== null
                           ? t("model.refreshing", { name: engineDisplayName(railInstance) })

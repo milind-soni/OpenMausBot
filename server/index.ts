@@ -4951,6 +4951,7 @@ const watchdog = new TurnWatchdog({
         const remaining = group ? activeGroupSpeaker(group.id) : undefined;
         markGroupThreadUnreadAfterTurn(store, group.id, turn.threadId, remaining?.botId ?? null);
       }
+      runningTurnEngines.delete(turn.threadId);
       forgetTurnCheckpoint(turn.threadId, stalledResourceOwner?.generation);
       // A cleared UI busy flag must not strand this finished generation's computer claim.
       releaseTurnResources(stalledResourceOwner);
@@ -9457,6 +9458,7 @@ async function runClaimedGroupMemberTurn(
     roomVmTarget = null;
     // Only while this turn still owns the thread: a replacement speaker's poller and VPS record are its own to end.
     const currentOwner = turnResourceOwners.get(threadId);
+    if (providerDispatched && currentOwner?.generation === resourceOwner.generation && runningTurnEngines.get(threadId) === instance) runningTurnEngines.delete(threadId);
     if (!currentOwner || currentOwner.generation === resourceOwner.generation) {
       if (roomScreenBotId) stopScreenPoller(roomScreenBotId, threadId);
       if (roomVpsBotId) vpsThreadEnded(roomVpsBotId, threadId);
