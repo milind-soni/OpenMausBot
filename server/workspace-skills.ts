@@ -35,7 +35,6 @@ import { ownSkillFiles } from "./skill-side-files.ts";
 import { buildScriptSkillMd, ensureSkillFrontmatter, slugifySkillName } from "./workspace-skills-archive.ts";
 import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
-  computerLocationSpecs,
   listRelativeFiles,
   readFolderFilesFromDisk,
   scanComputerLocations,
@@ -43,7 +42,7 @@ import {
   type ScannedDiskSkill,
 } from "./workspace-skills-scan.ts";
 
-export { computerLocationSpecs, readFolderFilesFromDisk, scanComputerLocations };
+export { scanComputerLocations };
 
 const scopeSchema = z.object({
   allBots: z.boolean().default(true),

@@ -58,8 +58,6 @@ export function isClaudeBedrock(entry: InstanceConfig | undefined): boolean {
   return entry?.driver === "claudeAgent" && rawConfig(entry).bedrock === true;
 }
 
-export type { ClaudeBedrockInfo };
-
 /** What the settings UI may know about a Bedrock instance: its profile, region and models; never a secret. */
 export function claudeBedrockInfo(entry: InstanceConfig): ClaudeBedrockInfo {
   const config = rawConfig(entry);

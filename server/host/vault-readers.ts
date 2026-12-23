@@ -23,5 +23,3 @@ export function createVaultReaders(deps: VaultReadersDeps) {
     },
   };
 }
-
-export type VaultReaders = ReturnType<typeof createVaultReaders>;
