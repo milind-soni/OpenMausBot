@@ -355,7 +355,8 @@ export class CompanionViewerRelay {
       };
       socket.on("error", teardown);
       remote.on("error", teardown);
-      socket.once("close", release);
+      // A phone that stopped reading has left `remote` paused, so nothing else would end it.
+      socket.once("close", () => { release(); remote.destroy(); });
       remote.once("close", release);
       if (head.length) remote.write(head);
       if (remoteHead.length) socket.write(remoteHead);

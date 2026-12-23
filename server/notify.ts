@@ -54,7 +54,7 @@ export function buildNotification(
   bot: Omit<NotifyBot, "threadId"> & { threadId?: string },
   threadId: string,
   detail: string,
-  extra?: { avatarUrl?: string; group?: { id: string; name: string }; site?: string; label?: string; app?: string; handoff?: boolean; routine?: boolean; pushLine?: string },
+  extra?: { denial?: Notification["denial"]; avatarUrl?: string; group?: { id: string; name: string }; site?: string; label?: string; app?: string; handoff?: boolean; routine?: boolean; pushLine?: string },
 ): Notification | null {
   if (bot.notifications === false) return null;
 
@@ -71,6 +71,7 @@ export function buildNotification(
   if ((kind === "done" || kind === "mention") && !body) return null;
 
   const notification: Notification = { kind, botId: bot.id, botName: bot.name, threadId, title, body };
+  if (kind === "approval" && extra?.denial?.threadId === threadId) notification.denial = extra.denial;
   if (extra?.avatarUrl) notification.avatarUrl = extra.avatarUrl;
   if (extra?.group) notification.groupId = extra.group.id;
   if (extra?.routine && kind === "done") notification.routine = true;

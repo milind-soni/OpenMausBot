@@ -6172,6 +6172,13 @@
   "settings.profile.awayEmails": "Gửi email cho tôi khi tôi vắng mặt",
   "settings.savedSteps.title": "Lặp lại việc trên máy tính mà không cần AI",
   "settings.section.vault": "Kho bảo mật",
+  "settings.vault.masked.title": "Từ bị che",
+  "settings.vault.masked.name.customWord": "Từ tùy chỉnh",
+  "settings.vault.masked.name.githubToken": "Token đăng nhập GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Token tài khoản dịch vụ 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Client secret API của Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Mật khẩu chính Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Token truy cập Bitwarden Secrets Manager",
   "settings.simple.advanced": "Nâng cao",
   "settings.simple.billing.plan": "Gói",
   "settings.simple.group.typing": "Ngôn ngữ và nhập liệu",
@@ -6459,6 +6466,11 @@
   "settings.externalMemory.hindsight.needsKey": "Thêm khóa Hindsight của bạn bên dưới để bật.",
   "settings.externalMemory.hindsight.on": "Đang bật cho mọi bot.",
   "settings.externalMemory.hindsight.rejected": "Hindsight không chấp nhận khóa này. Hãy thêm khóa mới bên dưới.",
+  "settings.externalMemory.hindsight.replace": "Dùng thay cho bộ nhớ riêng của từng bot",
+  "settings.externalMemory.hindsight.replaceHint": "Tắt: Hindsight bổ sung cho bộ nhớ mà mỗi bot giữ trong MausBot. Bật: các bot ngừng dùng và ghi ghi chú bộ nhớ riêng, và Hindsight là bộ nhớ duy nhất của chúng. Các ghi chú đã lưu vẫn ở trên máy tính này.",
+  "settings.externalMemory.hindsight.shared": "Một ngân hàng dùng chung cho tất cả bot",
+  "settings.externalMemory.hindsight.sharedHint": "Tắt: mỗi bot có ngân hàng Hindsight riêng.",
+  "settings.externalMemory.hindsight.sharedOn": "Bật: mọi bot đọc và ghi vào cùng một ngân hàng. Ký ức đã lưu trong ngân hàng riêng của từng bot vẫn nằm trong tài khoản Hindsight của bạn nhưng sẽ không được dùng cho đến khi bạn tắt tùy chọn này.",
   "chat.botExchange.open": "Mở cuộc trao đổi giữa {asker} và {helper}",
   "chat.botExchange.teammate": "Một đồng đội",
   "chat.botExchange.asking": "đang hỏi…",
@@ -7360,5 +7372,6 @@
   "native.menu.pointAt": "Chỉ vào thứ gì đó",
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
   "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
-  "hindsightOffer.setUp": "Thiết lập"
+  "hindsightOffer.setUp": "Thiết lập",
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
 }
