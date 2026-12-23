@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { openRemote } from "@/lib/bot-remotes";
+import { openRemote, type BotRemote } from "@/lib/bot-remotes";
 import { usePageOpener } from "@/lib/page-open";
 import { serverErrorText } from "@/lib/server-error";
 import { addPointedChip, usePointedChips } from "@/lib/pointed-chips";
@@ -236,13 +236,13 @@ export interface PageToolsProps {
   pin?: ReturnType<typeof usePagePin>;
   saveApp?: ReturnType<typeof useSaveAsApp>;
   /** The page works an app on the person's computer: it opens in the Remote tab beside the chat. */
-  remote?: { botId: string; messageId: string };
+  remote?: { botId: string; page: BotRemote };
 }
 
 export function OpenRemoteButton({ remote }: { remote: NonNullable<PageToolsProps["remote"]> }) {
   const dispatch = useStoreDispatch();
   return (
-    <button type="button" data-page-remote onClick={(event) => openRemote(dispatch, remote, event.currentTarget, event.detail === 0)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+    <button type="button" data-page-remote onClick={(event) => openRemote(dispatch, remote.botId, remote.page, event.currentTarget, event.detail === 0)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
       <PanelRight size={14} className="rtl:-scale-x-100" />{t("chat.preview.openRemote")}
     </button>
   );

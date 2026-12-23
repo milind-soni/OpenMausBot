@@ -42,11 +42,12 @@ import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 import { busyBoatView, instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable, pageOnRemoteServer, persistedComputerSelectionMatches, isReadyBoatState, resolveBoatPanelAction, shouldPollCloudPreview } from "@/lib/local-computer"; import { LendHere } from "./LendComputerSwitch";
 import { moveBetweenTabs, PANEL_TABS, panelTabProps, scrollTabsWithWheel, TAB_PANEL_FOCUS, tabPanelProps, useAndroidTabFallback, usePanelTabs } from "./computer-panel-tabs";
 import { PanelBotSettingsButton, SimplePanelHeading, SimplePanelLinks } from "./ComputerPanelHeading";
-import { RemotePanel } from "./RemotePanel";
+import { AppSwitcher, RemotePanel } from "./RemotePanel";
 import { releaseComputerPanelFocus, useComputerPanelEntry, useComputerPanelViewRequests } from "@/lib/computer-panel-focus";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
 import {
   readComputerPanelView,
+  tabOfView,
   writeComputerPanelView,
   type ComputerPanelView,
 } from "@/lib/computer-panel-view";
@@ -244,6 +245,9 @@ export function ComputerPanel({
   const advanced = useAdvancedMode();
   const androidStatus = useAndroidUsbDevices(usbPhoneTakeoverEnabled(state.config));
   const { openedOn, setPanelView, remotes, panelTabs, panelView } = usePanelTabs(bot.id, profileBot, advanced, androidStatus.devices.length > 0);
+  const [wide, setWide] = useState(false);
+  const [pageReloads, setPageReloads] = useState(0);
+  const expanded = wide && panelView === "remote";
   const requestedDataResult = state.dataResultFocus?.botId === bot.id ? state.dataResultFocus : undefined;
   const [dataRequest, setDataRequest] = useState<{ id: string; requestId: number }>();
   const panelRef = useComputerPanelEntry(profileBot.id, panelView);
@@ -307,6 +311,7 @@ export function ComputerPanel({
     // Opened to show one view: the bot's home does not take it over.
     if (previous === null && openedOn.current) { explicitPanelView.current = true; return; }
     if (!advanced && previous === null) return;
+    if (previous !== null && panelView === "remote") return;
     setPanelView(browserHome ? "browser" : previous === null ? readComputerPanelView(bot.id) : "computer");
   }, [panelTargetKey, bot.id, bot.computer, browserEnabled, advanced]);
 
@@ -1185,10 +1190,12 @@ export function ComputerPanel({
       className={cn(
         "animate-panel-in relative flex h-full shrink-0 flex-col border-l border-hairline/40 bg-panel",
         "max-md:absolute max-md:inset-0 max-md:z-40 max-md:w-full!",
+        expanded && "min-w-0 flex-1",
       )}
       ref={panelRef}
       data-computer-panel
-      style={{ width: panelWidth }}
+      data-panel-expanded={expanded ? "" : undefined}
+      style={expanded ? undefined : { width: panelWidth }}
     >
       <div
         ref={separatorRef}
@@ -1204,7 +1211,7 @@ export function ComputerPanel({
         onPointerMove={onResizeMove}
         onPointerUp={onResizeEnd}
         onPointerCancel={onResizeEnd}
-        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/60 max-md:hidden"
+        className={cn("absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/60 max-md:hidden", expanded && "hidden")}
       />
       {/* ml-1.5 keeps the drag region clear of the resize handle: a later drag region in the DOM wins. */}
       <div {...dragProps} className="@container/paneltabs ml-1.5 py-3 pl-2.5 pr-4">
@@ -1213,12 +1220,13 @@ export function ComputerPanel({
           {!advanced && <SimplePanelHeading botName={bot.name} view={panelView} onChoose={chooseTab} onPanel={() => leavePanel({})} />}
           {advanced && <div className="mx-9 flex min-w-0 touch-pan-x gap-0.5 overflow-x-auto whitespace-nowrap rounded-full bg-inset p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-tour="computer-tabs" data-testid="computer-tabs" role="tablist" aria-label={t("computer.tabsAria")} onWheel={scrollTabsWithWheel} onKeyDown={(event) => moveBetweenTabs(event, panelTabs, chooseTab)}>
             {panelTabs.map((view) => {
+              if (view === "remote") return null;
               const { Icon, label, tour } = PANEL_TABS[view];
               const live = !placeLive ? undefined
                 : view === "computer" && isComputerPlace(livePlace) ? "computer-tab-live"
                 : view === "browser" && livePlace === "browser" ? "browser-tab-live" : undefined;
               return (
-                <button key={view} type="button" data-tour={tour} {...panelTabProps(view, view === panelView)} title={t(label)} onClick={() => chooseTab(view)} className={tabClass(view === panelView)}>
+                <button key={view} type="button" data-tour={tour} {...panelTabProps(view, view === tabOfView(panelView))} title={t(label)} onClick={() => chooseTab(view)} className={tabClass(view === tabOfView(panelView))}>
                   <Icon size={13} /> {t(label)}
                   {live && <span className="size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" role="img" aria-label={t("place.live")} data-testid={live} />}
                 </button>
@@ -1234,6 +1242,10 @@ export function ComputerPanel({
         </div>
       </div>
 
+      {remotes && remotes.length > 0 && tabOfView(panelView) === "computer" && (
+        <AppSwitcher botId={profileBot.id} remotes={remotes} screen={panelView === "computer"} expanded={expanded} onView={chooseTab}
+          onReload={() => setPageReloads((n) => n + 1)} onExpand={setWide} />
+      )}
       {panelView === "routines" ? (
         <div {...tabPanelProps("routines")} className={cn("min-h-0 flex-1 overflow-y-auto px-4 pb-4", TAB_PANEL_FOCUS)}>
           <RoutinesSection key={bot.id} bot={bot} routines={botRoutines} runs={state.routineRuns} defaultRunOn={cloudRoutineReady ? "cloud" : "maus"} />
@@ -1266,7 +1278,7 @@ export function ComputerPanel({
           </div>
         </div>
       ) : panelView === "remote" ? (
-        <RemotePanel botId={profileBot.id} remotes={remotes} />
+        <RemotePanel bot={profileBot} remotes={remotes} reloads={pageReloads} onShowChat={() => setWide(false)} />
       ) : panelView === "data" ? (
         <div {...tabPanelProps("data")} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", TAB_PANEL_FOCUS)}>
           <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-ink-secondary" role="status">{t("data.loading")}</div>}>
@@ -1734,7 +1746,7 @@ export function ComputerPanel({
               onAutoStart={() => dispatch({ type: "updateBot", botId: bot.id, patch: { autoStartVps: !bot.autoStartVps } })} />}
           </div>
         )}
-        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "remote" || view === "browser" || view === "files" || view === "android")} onChoose={chooseTab} />}
+        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "browser" || view === "files" || view === "android")} onChoose={chooseTab} />}
       </div>
       )}
 

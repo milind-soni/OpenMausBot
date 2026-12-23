@@ -4698,3 +4698,8 @@ button:disabled.bg-danger {
 [data-composer-actions] > [data-composer-end="mic"] { order: var(--composer-order-mic, 0); }
 [data-composer-actions] > [data-call-root] { order: var(--composer-order-call, 0); }
 [data-composer-actions] > :is([data-composer-send], [data-composer-follow-up]) { order: var(--composer-order-send, 0); }
+
+/* The side panel takes the chat's room. The chat keeps its layout out of sight, so it comes back where it was scrolled. */
+@media (min-width: 768px) {
+  main:has(~ [data-computer-panel][data-panel-expanded]) { position: absolute; inset: 0; visibility: hidden; }
+}

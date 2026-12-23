@@ -11,6 +11,8 @@ const ROW = /^\s*- (?:\[(\d+)\] )?(.+)$/;
 const DETAILS = /^(.+?)(?: "(.*?)")?(?: = "(.*?)")?(?: \((.*?)\))?(?: \[(.*)\])?$/;
 const MAX_ELEMENTS = 1_500;
 const POLL_MS = 300;
+/** A look that began in time may finish this much after it. */
+const LATE_MS = 5_000;
 export const FIND_MS = 5_000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,7 +63,7 @@ export const describeTarget = (target: Target) => [
 export class ScreenError extends Error {}
 
 export interface LentScreen {
-  open(app: string, signal: AbortSignal): Promise<void>;
+  open(app: string, signal: AbortSignal, sending?: () => void): Promise<void>;
   read(target: Target, signal: AbortSignal): Promise<ScreenItem[]>;
   /** Waits for `target` to be there, or `gone`. */
   until(target: Target, gone: boolean, ms: number, signal: AbortSignal): Promise<ScreenItem[]>;
@@ -120,14 +122,19 @@ export function lentScreen(caller: ComputerCaller): LentScreen {
         if (error instanceof ScreenError && / has no window| is not open /.test(error.message)) return { why: error.message };
         throw error;
       });
-      if (tried.why === undefined) return tried.done;
+      if (tried.why === undefined) {
+        if (Date.now() > deadline + LATE_MS) throw new ScreenError("The app answered too late.");
+        return tried.done;
+      }
       if (Date.now() + POLL_MS > deadline) throw new ScreenError(tried.why);
       await delay(POLL_MS, undefined, { signal });
     }
   }
 
   return {
-    async open(app, signal) {
+    async open(app, signal, sending = () => {}) {
+      signal.throwIfAborted();
+      sending();
       const launched = await call("launch_app", /^[\w-]+(?:\.[\w-]+)+$/.test(app) ? { bundle_id: app } : { name: app }, signal);
       if (typeof launched.pid === "number" && launched.pid > 0) pids.set(app, launched.pid);
       await seek(FIND_MS * 2, signal, async () => ({ done: await windowOf({ app }, signal) }));

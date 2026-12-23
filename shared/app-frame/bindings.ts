@@ -133,5 +133,6 @@ export const APP_BINDINGS_SOURCE = `function (window, document, run) {
 
 /** The workflows a page's markup binds: a bot that wrote data-run has said what the page runs. */
 export function boundRuns(html: string): string[] {
-  return [...new Set([...html.matchAll(/\bdata-run\s*=\s*(?:"([a-z0-9][a-z0-9_-]{0,63})"|'([a-z0-9][a-z0-9_-]{0,63})')/g)].map((match) => match[1] ?? match[2]!))];
+  return [...new Set([...html.matchAll(/\bdata-run\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)].map((match) => match[1] ?? match[2] ?? match[3]!)
+    .filter((name) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)))];
 }

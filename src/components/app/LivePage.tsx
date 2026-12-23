@@ -1,4 +1,4 @@
-// A bot's page shown outside its chat row (pinned, or in the Remote tab): fetched from the server, framed as the chat
+// A bot's page shown outside its chat row (pinned, or in the side panel): fetched from the server, framed as the chat
 // frames it, and fetched again when the bot replaces it.
 import { useEffect, useRef, useState } from "react";
 
@@ -23,7 +23,7 @@ function storedPageVersion(bots: readonly Bot[] | undefined, page: PinnedChatPag
   return app ? `${app.doc}:${app.rev ?? 0}` : "";
 }
 
-export function LivePage({ page, title, reloads, onClose }: { page: PinnedChatPage; title: string; reloads: number; onClose(): void }) {
+export function LivePage({ page, title, reloads, onClose, onShown }: { page: PinnedChatPage; title: string; reloads: number; onClose(): void; onShown?(rev: number): void }) {
   // Only a new stored version means the page changed: while its chat is not loaded (switching threads) it stays put.
   const loaded = useStoreSelector((s) => storedPageVersion(s.bots, page));
   const patched = useAppPagePatch(page.threadId, page.messageId);
@@ -35,7 +35,8 @@ export function LivePage({ page, title, reloads, onClose }: { page: PinnedChatPa
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoad(null);
+    // The page being replaced stays up until the next one is here.
+    setLoad((last) => (last && "doc" in last && last.doc.messageId === page.messageId ? last : null));
     fetchAppDocument(page.threadId, page.messageId, controller.signal).then(
       (doc) => { if (!controller.signal.aborted) setLoad({ doc }); },
       (error: unknown) => {
@@ -45,6 +46,9 @@ export function LivePage({ page, title, reloads, onClose }: { page: PinnedChatPa
     );
     return () => controller.abort();
   }, [page.threadId, page.messageId, reloads, version]);
+
+  const rev = load && "doc" in load ? load.doc.rev : null;
+  useEffect(() => { if (rev !== null) onShown?.(rev); }, [rev, onShown]);
 
   if (!load) return <div className="flex min-h-0 flex-1 items-center justify-center"><AppPlaceholder height={120} loading /></div>;
   if ("failure" in load) {

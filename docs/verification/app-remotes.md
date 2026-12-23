@@ -11,7 +11,8 @@ it on the computer the viewing person lends to MausBot:
   `data-working`, `data-done`, and the `data-state` it sets.
 - `server/page-workflows/` runs the workflow: a program with only `computer.*`, one lent-screen job for each action.
 - `skills/app-remotes/SKILL.md` is what bots are taught. Its example is the program the check below runs.
-- The page opens in the side panel's Remote tab, which a bot has only once it has made one.
+- The page opens in the side panel's Screen tab, where a row switches between the screen and each app's easy version. It can
+  expand over the chat, and the line under it asks the bot to change it.
 
 ## With a pretend app
 
@@ -22,11 +23,15 @@ pnpm exec vitest run scripts/testing/remote-ui.e2e.test.ts
 It runs when an agent-browser binary resolves, as in [Chat UI, driven headlessly](chat-ui.md). A lent computer with a
 pretend calculator checks every action against the lent screen's own allow-list. Verify that:
 
-- the card's **Open beside chat** opens the page in the Remote tab, in Simple and in Advanced;
+- the card's **Open beside chat** opens the page under the Screen tab, in Simple and in Advanced;
+- the row switches apps, and an easy version made while the screen shows takes its place;
+- **Expand** gives the panel the chat's room, and **Show the chat** gives it back;
+- a change typed under the page reaches the bot, and the bot's replacement shows in place;
 - a real mouse click shows the area the calculator worked out, and only after the workflow's `check`;
 - a workflow whose button is missing shows why in the page, and never "Done".
 
-`OMB_UI_EVIDENCE_DIR` keeps `remote-open.png`, `remote-done.png`, `remote-failed.png` and `remote-advanced.png`.
+`OMB_UI_EVIDENCE_DIR` keeps `remote-open.png`, `remote-done.png`, `remote-failed.png`, `remote-expanded.png`,
+`remote-changed.png`, `remote-screen.png` and `remote-advanced.png`.
 
 ## With this Mac's Calculator
 
@@ -37,12 +42,14 @@ OMB_REMOTE_DRIVER=/Applications/CuaDriver.app/Contents/MacOS/cua-driver \
   pnpm exec vitest run scripts/testing/remote-ui.e2e.test.ts
 ```
 
-What it looks like when it passes: the area, worked out by the real Calculator, after a real click in the Remote tab; and the
-tab row in Advanced, with a second remote to pick.
+What it looks like when it passes: the area, worked out by the real Calculator, after a real click in the panel; and the
+tab row in Advanced, with the other apps to switch to.
 
-![20 m² in the Remote tab, from the real Calculator](evidence/app-remotes/done.png)
+![20 m² in the side panel, from the real Calculator](evidence/app-remotes/done.png)
 
-![The Remote tab in Advanced](evidence/app-remotes/advanced.png)
+![Expanded over the chat, with the line that asks for a change](evidence/app-remotes/expanded.png)
+
+![The Screen tab in Advanced](evidence/app-remotes/advanced.png)
 
 ## Whose computer
 

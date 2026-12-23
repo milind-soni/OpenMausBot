@@ -129,15 +129,16 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await browser("set", "viewport", "1360", "900");
     const { threadId } = (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === info.botId);
     await api("POST", `/api/bots/${info.botId}/messages`, { threadId, text: "Make me a simple room calculator", sendId: "remote-ui-send-00000001" });
-    const token = await until(() => { try { return JSON.parse(readFileSync(join(info.dataDir, "fake-claude-dump.json"), "utf8")).mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN as string; } catch { return null; } }, "the bot's turn");
+    const turnToken = () => { try { return JSON.parse(readFileSync(join(info.dataDir, "fake-claude-dump.json"), "utf8")).mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN as string; } catch { return null; } };
+    const token = await until(turnToken, "the bot's turn");
     const shown = await api("POST", "/api/internal/options-card", { tool: "show_html", html: PAGE, title: "Room maker", height: 330 }, { authorization: `Bearer ${token}` });
     expect(shown.messageId).toBeTruthy();
-    await api("POST", "/api/internal/options-card", { tool: "show_html", html: '<button data-run="paint-room">Paint</button>', title: "Paint box" }, { authorization: `Bearer ${token}` });
+    const painted = await api("POST", "/api/internal/options-card", { tool: "show_html", html: '<button data-run="paint-room">Paint</button>', title: "Paint box" }, { authorization: `Bearer ${token}` });
     const card = `[data-app="${shown.messageId}"] [data-page-remote]`;
 
     await until(() => evaluate(`Boolean(document.querySelector('${card}'))`), "the card's button");
     await evaluate(`document.querySelector('${card}').click(); true`);
-    await until(() => evaluate("Boolean(document.querySelector('[data-computer-panel] [data-remote-bar]'))"), "the Remote tab");
+    await until(() => evaluate("Boolean(document.querySelector('[data-computer-panel] [data-remote-bar]'))"), "the page in the side panel");
     // The panel slides in: the page is where it will stay once two looks agree.
     let last = "";
     const frame = await until(async () => {
@@ -169,22 +170,61 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(async () => (await shows("Calculator. (")) || (await shows("in Calculator")), "why it failed", 30_000);
     await shot("remote-failed");
 
-    // Advanced has a tab row: Remote is on it, another tab leaves it, and the card brings the panel back to its page.
+    const choice = (id: string) => `document.querySelector('[data-app-choice="${id}"]')`;
+    const pressed = () => evaluate(`document.querySelector('[data-app-switcher] [aria-pressed="true"]')?.textContent ?? ""`) as Promise<string>;
+    await evaluate(`${choice(painted.messageId)}.click(); true`);
+    await until(async () => (await pressed()) === "Paint box", "the other app");
+    await evaluate(`${choice(shown.messageId)}.click(); true`);
+    await until(() => shows("Paint it"), "the first app again");
+
+    await evaluate("document.querySelector('[data-remote-expand]').click(); true");
+    const room = await until(() => evaluate(`(() => {
+      const panel = document.querySelector('[data-computer-panel]').getBoundingClientRect(), chat = document.querySelector('main');
+      return getComputedStyle(chat).visibility === "hidden" && panel.width > 800 ? { panel: panel.width, right: panel.right, window: innerWidth } : null;
+    })()`), "the panel to take the chat's room") as { right: number; window: number };
+    expect(room.right).toBeLessThanOrEqual(room.window);
+    await until(() => shows("Paint it"), "the page in the wide panel");
+    await shot("remote-expanded");
+
+    const asked = "Make the buttons bigger";
+    await evaluate("document.querySelector('[data-remote-ask] textarea').focus(); true");
+    await browser("keyboard", "type", asked);
+    await browser("press", "Enter");
+    await until(async () => JSON.stringify(await api("GET", `/api/bots?messages=20`)).includes(asked), "the change to reach the bot's conversation");
+    await until(() => evaluate("Boolean(document.querySelector('[data-remote-status]'))"), "word that the bot is on it");
+    const again = await api("POST", "/api/internal/options-card", { tool: "update_html", app_id: shown.messageId, title: "Room maker", html: PAGE.replace("Work out the area", "Work it out") }, { authorization: `Bearer ${token}` });
+    expect(again.messageId).toBe(shown.messageId);
+    await until(() => shows("Work it out"), "the changed page, in place");
+    expect(await evaluate("document.querySelectorAll('[data-app-choice]').length")).toBe(2);
+    await shot("remote-changed");
+    await evaluate("document.documentElement.dataset.skin = 'daylight'; true");
+    await shot("remote-light");
+    await evaluate("document.documentElement.dataset.skin = 'midnight'; true");
+    await evaluate("document.querySelector('[data-remote-expand]').click(); true");
+    await until(() => evaluate(`getComputedStyle(document.querySelector('main')).visibility === "visible"`), "the chat to come back");
+
+    await evaluate("document.querySelector('[data-app-switcher] button').click(); true");
+    await until(async () => (await pressed()) === "Screen", "the screen");
+    await shot("remote-screen");
+    await api("POST", `/api/bots/${info.botId}/messages`, { threadId, text: "Now the mixer", sendId: "remote-ui-send-00000002" });
+    await until(() => api("POST", "/api/internal/options-card", { tool: "show_html", html: '<button data-run="paint-room">Mix</button>', title: "Mixer" }, { authorization: `Bearer ${turnToken()}` }).catch(() => null), "the bot's next page");
+    await until(async () => (await pressed()) === "Mixer", "a new app's easy version to take the screen's place");
+
+    // This bot's home is its browser, which Advanced opens the panel on unless something asked for another view.
     await ui("eval", "--js", ENABLE_ADVANCED_UI);
     const tab = () => evaluate(`document.querySelector('[data-testid="computer-tabs"] [aria-selected="true"]')?.id ?? ""`) as Promise<string>;
     await until(() => evaluate(`Boolean(document.querySelector('[data-testid="computer-tabs"]'))`), "the tab row");
-    // This bot's home is its browser, which Advanced opens the panel on unless something asked for another view.
     await evaluate("document.querySelector('[data-computer-panel-close]').click(); true");
     await until(() => evaluate("!document.querySelector('[data-computer-panel]')"), "the panel to close");
     await until(() => evaluate(`Boolean(document.querySelector('${card}'))`), "the card in Advanced");
     await evaluate(`document.querySelector('${card}').click(); true`);
-    const remoteTab = await until(async () => { const id = await tab(); return id.includes("remote") ? id : null; }, "the Remote tab to be selected");
+    const screenTab = await until(async () => { const id = await tab(); return id.includes("computer-panel-tabs-tab-computer") ? id : null; }, "the Screen tab to be selected");
     await until(() => evaluate("(document.querySelector('[data-computer-panel] iframe')?.getBoundingClientRect().height ?? 0) > 200"), "the page in Advanced");
     await shot("remote-advanced");
     await evaluate(`[...document.querySelectorAll('[data-testid="computer-tabs"] [role="tab"]')].find((one) => one.id.includes("data")).click(); true`);
     await until(async () => (await tab()).includes("data"), "the Data tab");
     await evaluate(`document.querySelector('${card}').click(); true`);
-    await until(async () => (await tab()) === remoteTab, "the card to bring back the Remote tab");
+    await until(async () => (await tab()) === screenTab, "the card to bring back the Screen tab");
     expect(await evaluate(`document.querySelector('[data-remote-bar]').textContent`)).toContain("Room maker");
     writeFileSync(join(evidence, "remote.json"), JSON.stringify({ frame, snapshot: await ui("snapshot") }, null, 2));
   } catch (error) {

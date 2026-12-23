@@ -68,7 +68,8 @@ describe("mausbot.run", () => {
     const { bot, chatApps, show, run, calls } = await fixture();
     const id = show({ uses: ["run:draw-room"] });
     expect(await run(id, { ...DRAW, person: "bob", computer: "x" })).toEqual({ status: 200, body: { result: { area: 20 }, checked: true } });
-    expect(calls).toEqual([{ botId: bot.id, name: "draw-room", args: { w: 4 }, engaged: true, person: "lender:ada" }]);
+    expect(calls).toEqual([{ botId: bot.id, name: "draw-room", args: { w: 4 }, engaged: true, person: "lender:ada", allowed: expect.any(Function) }]);
+    expect((calls[0] as { allowed(): boolean }).allowed()).toBe(true);
     expect(chatApps.appDocument(bot.threadId, id)?.can.runs).toEqual(["draw-room"]);
   });
 

@@ -222,7 +222,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const save = usePageSave(threadId, message.id, payload.title);
   const pin = usePagePin({ botId, threadId, messageId: message.id }, payload.title);
   const saveApp = useSaveAsApp({ botId, threadId, messageId: message.id }, room || !page || !payload.doc);
-  const remote = payload.remote && !room ? { botId, messageId: message.id } : null;
+  const remote = payload.remote && !room ? { botId, page: { threadId, messageId: message.id, at: message.at, title: payload.title } } : null;
   const tools = { version, point, share, save, room, pin, saveApp, ...(remote ? { remote } : {}), ready: pointReady, fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setSelection(null); setFullScreen((open) => !open); } } };
 
   const reloadNow = () => {

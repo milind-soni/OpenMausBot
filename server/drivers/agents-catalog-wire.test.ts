@@ -105,7 +105,7 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 const BUDGET_BASELINE: Record<string, number> = {
   "default": 67380,
   "voice": 68484,
-  "shared": 68306,
+  "shared": 69739,
   "shared+voice": 70749,
   "skills": 71915,
   "skills+voice": 73143,
@@ -132,7 +132,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+x+team+images": 81638,
   "default+images": 69574,
   "skills+shared+voice+x+team+images+hosting": 83613,
-  "default+hosting": 67965,
+  "default+hosting": 69398,
   "default+tools-off": 62352,
   "skills+shared+voice+x+team+board": 81409,
   "default+room+board": 64502,

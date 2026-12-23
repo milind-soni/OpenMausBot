@@ -96,5 +96,6 @@ describe("controls bound to workflows", () => {
 
   it("reads the workflows a page's markup binds", () => {
     expect(boundRuns(`<b data-run="draw-room"></b><i data-run='spin'></i><a data-run="draw-room"></a><u data-run="\${x}"></u><s data-runner="no"></s>`)).toEqual(["draw-room", "spin"]);
+    expect(boundRuns(`<b data-run=draw-room>Draw</b><i DATA-RUN="spin"></i><u data-run="Bad Name"></u>`)).toEqual(["draw-room", "spin"]);
   });
 });

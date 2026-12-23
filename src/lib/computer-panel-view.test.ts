@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { computerPanelTabs, readComputerPanelView, resolveComputerPanelView, writeComputerPanelView } from "./computer-panel-view";
+import { computerPanelTabs, readComputerPanelView, resolveComputerPanelView, tabOfView, writeComputerPanelView } from "./computer-panel-view";
 
 describe("computer panel view persistence", () => {
   it("restores the browser for the same bot after the expanded workspace closes", () => {
@@ -41,9 +41,10 @@ describe("computer panel view persistence", () => {
 });
 
 describe("computer panel view availability", () => {
-  it("offers Remote first, and only when the bot has one", () => {
-    expect(computerPanelTabs({ advanced: false, androidConnected: false, remote: true })).toEqual(["remote", "computer", "browser", "data", "files"]);
-    expect(computerPanelTabs({ advanced: true, androidConnected: false, remote: true })[0]).toBe("remote");
+  it("shows an app's easy version under the Screen tab, never as a tab of its own", () => {
+    for (const advanced of [true, false]) expect(computerPanelTabs({ advanced, androidConnected: false, remote: true })).not.toContain("remote");
+    expect(tabOfView("remote")).toBe("computer");
+    expect(tabOfView("data")).toBe("data");
     expect(readComputerPanelView("scout", { getItem: () => "remote" })).toBe("remote");
     expect(resolveComputerPanelView("remote", { advanced: false, androidConnected: false, remote: true })).toBe("remote");
     expect(resolveComputerPanelView("remote", { advanced: false, androidConnected: false })).toBe("computer");

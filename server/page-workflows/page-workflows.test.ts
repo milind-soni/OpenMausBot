@@ -66,6 +66,13 @@ function desktop(broker: SharedComputers, options: { name?: string; broken?: boo
   return { id, calls, state, loop };
 }
 
+async function until(done: () => boolean) {
+  for (const deadline = Date.now() + 5_000; !done();) {
+    if (Date.now() > deadline) throw new Error("it never happened");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 function setup(source = ADD, header = "", deps: Partial<PageWorkflowDeps> = {}) {
   const broker = new SharedComputers(() => true);
   brokers.push(broker);
@@ -76,6 +83,24 @@ function setup(source = ADD, header = "", deps: Partial<PageWorkflowDeps> = {}) 
 }
 
 describe("page workflows", () => {
+  it("stops at the next action once the viewer may no longer run it, or the workflow changes", async () => {
+    let allowed = true;
+    const first = setup();
+    const studio = desktop(first.broker, { delayMs: 20 });
+    const stopped = first.run({ allowed: () => allowed });
+    await until(() => studio.calls.some((call) => call.tool === "click"));
+    allowed = false;
+    expect(await stopped).toMatchObject({ ok: false, message: expect.stringContaining("no longer run") });
+
+    let source = ADD;
+    const second = setup(ADD, "", { workflow: () => parseWorkflow(`\`\`\`js\n${source}\n\`\`\``) });
+    const other = desktop(second.broker, { delayMs: 20 });
+    const changed = second.run();
+    await until(() => other.calls.some((call) => call.tool === "click"));
+    source = "return 1;";
+    expect(await changed).toMatchObject({ ok: false, message: expect.stringContaining("changed or switched off") });
+  });
+
   it("runs a program on the person's lent computer and says what it checked", async () => {
     const { broker, run } = setup();
     const app = desktop(broker);

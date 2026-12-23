@@ -170,7 +170,7 @@ export function createChatAppRoutes(deps: ChatAppRouteDeps): RouteHandler {
       }, {
         botId: bot.id, threadId, messageId: row.id, method: body.method as PageRpcMethod, params: isRecord(body.params) ? body.params : {},
         ...(connectorCall && linked ? { viewer: { person: linked.person(auth), fullAccess: () => linked.fullAccess(bot.id, threadId) } } : {}),
-        ...(runs ? { lender: runs.lender(auth) } : {}),
+        ...(runs ? { lender: () => ((deps.threadVisible?.(auth, threadId) ?? true) && runs.mayAct(auth, bot.id) && !runs.confined(threadId) ? runs.lender(auth) : null) } : {}),
       });
       return json(res, answer.status, answer.body);
     }

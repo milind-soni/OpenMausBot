@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
-import { CalendarClock, Database, FolderOpen, Globe, Monitor, MousePointerClick, Smartphone, type LucideIcon } from "lucide-react";
-import { useBotRemotes } from "@/lib/bot-remotes";
+import { CalendarClock, Database, FolderOpen, Globe, Monitor, Smartphone, type LucideIcon } from "lucide-react";
+import { chooseRemote, useBotRemotes } from "@/lib/bot-remotes";
 import { takeComputerPanelView } from "@/lib/computer-panel-focus";
-import { computerPanelTabs, readComputerPanelView, resolveComputerPanelView, writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+import { computerPanelTabs, readComputerPanelView, resolveComputerPanelView, tabOfView, writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
 import type { Bot } from "@/state/store";
 import type { AndroidUsbDevicesStatus } from "./AndroidDevicePanel";
 import type { LocaleKey } from "@/locales";
 
-export const PANEL_TABS: Record<ComputerPanelView, { Icon: LucideIcon; label: LocaleKey; tour?: string }> = {
+export const PANEL_TABS: Record<Exclude<ComputerPanelView, "remote">, { Icon: LucideIcon; label: LocaleKey; tour?: string }> = {
   computer: { Icon: Monitor, label: "computer.tab.computer" },
   routines: { Icon: CalendarClock, label: "computer.tab.routines" },
   android: { Icon: Smartphone, label: "computer.tab.android" },
   browser: { Icon: Globe, label: "computer.tab.browser", tour: "computer-browser" },
   data: { Icon: Database, label: "computer.tab.data", tour: "computer-data" },
   files: { Icon: FolderOpen, label: "computer.tab.files" },
-  remote: { Icon: MousePointerClick, label: "computer.tab.remote" },
 };
 
 export const TAB_PANEL_FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60";
 
-const tabId = (view: ComputerPanelView) => `computer-panel-tabs-tab-${view}`;
-const panelId = (view: ComputerPanelView) => `computer-panel-tabs-panel-${view}`;
+const tabId = (view: ComputerPanelView) => `computer-panel-tabs-tab-${tabOfView(view)}`;
+const panelId = (view: ComputerPanelView) => `computer-panel-tabs-panel-${tabOfView(view)}`;
 
 export const panelTabProps = (view: ComputerPanelView, selected: boolean) => ({
   id: tabId(view),
@@ -79,15 +78,28 @@ export function useAndroidTabFallback(
   }, [botId, confirmedGone, setView]);
 }
 
-/** The panel's tabs and the one it shows. `openedOn`: the view this open asked for, which the bot's home must not replace. */
+/** The panel's tabs and the view it shows; an easy version the bot has just made takes the Screen tab. `openedOn`: the view this open asked for, which the bot's home must not replace. */
 export function usePanelTabs(botId: string, bot: Bot, advanced: boolean, androidConnected: boolean) {
   const openedOn = useRef<ComputerPanelView | null>(null);
   const [stored, setPanelView] = useState<ComputerPanelView>(() => {
-    openedOn.current = takeComputerPanelView(botId);
-    return openedOn.current ?? (advanced ? readComputerPanelView(botId) : "computer");
+    // StrictMode runs this twice, and the request can be taken only once.
+    openedOn.current ??= takeComputerPanelView(botId);
+    const last = readComputerPanelView(botId);
+    return openedOn.current ?? (advanced || last === "remote" ? last : "computer");
   });
   const remotes = useBotRemotes(bot);
-  // Until the bot's pages are known, a panel left on Remote stays there rather than showing the computer first.
+  const seen = useRef<Set<string> | null>(null);
+  const onScreenTab = tabOfView(stored) === "computer";
+  useEffect(() => {
+    if (!remotes) return;
+    const made = seen.current && remotes.find((one) => !seen.current!.has(one.messageId));
+    seen.current = new Set(remotes.map((one) => one.messageId));
+    if (!made || !onScreenTab) return;
+    chooseRemote(botId, made);
+    setPanelView("remote");
+    writeComputerPanelView(botId, "remote");
+  }, [botId, remotes, onScreenTab]);
+  // Until the bot's pages are known, a panel left on one stays there rather than showing the screen first.
   const context = { advanced, androidConnected, remote: remotes ? remotes.length > 0 : stored === "remote" };
   return { openedOn, setPanelView, remotes, panelTabs: computerPanelTabs(context), panelView: resolveComputerPanelView(stored, context) };
 }

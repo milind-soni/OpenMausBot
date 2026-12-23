@@ -14,12 +14,15 @@ no turn of yours in between.
 - **Any layout you like.** Draw the room, drag the light, type the change: never copy the app's own menus.
 - **One control can stand for one intention,** even when it changes ten settings in the app.
 - **Controls stay where they are** once the person has used them. Add beside them when you replace the page.
+- **One app, one page.** Name the page after the app ("Room", "Mail"): that name is its button in the panel, where the
+  person switches between apps.
 - **Say what happened, where they are looking.** Give each control a place for its answer. A failure stays on the page in
   plain words, and a change is never shown as done before the run says so.
 
 ## 1. Learn the app first
 
-Use `shared_computer` to open the app and do the job once yourself. Note the exact names of the buttons and fields, and
+If the app has an API, a connected app or a command that does the job, that is surer than its screen: offer to do it that way
+in the chat, since a page's workflows can only work the screen. Otherwise use `shared_computer` to open the app and do the job once yourself. Note the exact names of the buttons and fields, and
 what on screen proves the job is done. If the app draws its controls itself and lists no names, say so: a workflow can only
 click fixed points there, which breaks when the window changes.
 
@@ -90,8 +93,15 @@ For a drawing, a drag or a gesture, call it from your own script instead, after 
 fails. Only names written in the page's HTML as `data-run` are known by themselves: for a name that appears only in a script,
 pass `uses: ["run:draw-room"]` to `show_html`.
 
-A page can run at most 16 workflows, and runs on one computer wait their turn. The page also opens beside the chat, in the
-Remote tab, so make it work at about 400 px wide.
+A page can run at most 16 workflows, and runs on one computer wait their turn. The page opens beside the chat, where that
+computer's screen is shown, at about 400 px wide, and the person can expand it to the whole window: fit both.
+
+## 4. Change it when they ask
+
+Under the page the person can type a change ("let me turn the room"). It reaches you with the page's app_id. Call `show_html`
+with that `app_id`, never a new page, so it changes in place. Add the workflow a new control needs first. A replaced page
+starts over, so keep what the person set with `uses: ["state"]` and `mausbot.state`, and put it back when the page opens.
+Answer in one short sentence: it shows above the line they typed in.
 
 Tell the person which computer it uses and what each control does there. Ask them to try each control once, and fix the
 workflow, not the page, when a run fails.

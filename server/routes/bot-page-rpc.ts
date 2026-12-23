@@ -126,11 +126,11 @@ async function run(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAnswer> {
   if (!declared.includes(name)) return refuse(409, pageRunUndeclared(name.slice(0, 80)));
   if (!deps.workflows) return refuse(503, "This page cannot run workflows on this computer.");
   if (deps.apps.paused()) return refuse(503, PAUSED);
-  const done = await deps.workflows.run({ botId: call.botId, name, args: args ?? {}, engaged: call.params.engaged === true, person: call.lender ?? null });
+  const done = await deps.workflows.run({ botId: call.botId, name, args: args ?? {}, engaged: call.params.engaged === true, person: call.lender?.() ?? null, allowed: () => Boolean(call.lender?.()) && deps.apps.declaredRuns(call.threadId, call.messageId).includes(name) });
   return done.ok ? answer({ result: done.result, checked: done.checked }) : refuse(done.status, done.message);
 }
 
-type PageCall = { botId: string; threadId: string; messageId: string; method: PageRpcMethod; params: Record<string, unknown>; viewer?: PageViewer; /** Whose lent computers the viewer may use. */ lender?: string | null };
+type PageCall = { botId: string; threadId: string; messageId: string; method: PageRpcMethod; params: Record<string, unknown>; viewer?: PageViewer; /** Whose lent computers the viewer may use now. */ lender?(): string | null };
 
 export async function pageRpc(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAnswer> {
   const use = pageMethodUse(call.method);

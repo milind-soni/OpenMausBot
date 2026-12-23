@@ -689,6 +689,8 @@ jobs:
             .omb-scratch/verify-evidence/mobile-code-blocks/
             .omb-scratch/verify-evidence/inline-page-height/
             .omb-scratch/verify-evidence/room-pages-*.png
+            .omb-scratch/verify-evidence/remote*
+            .omb-scratch/verify-evidence/failed.*
           if-no-files-found: warn
           retention-days: 7
 

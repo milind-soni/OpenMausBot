@@ -124,12 +124,12 @@ function isId(value: unknown): value is JsonRpcId {
   return (typeof value === "string" && value.length <= 200) || (typeof value === "number" && Number.isFinite(value));
 }
 
-function jsonBytes(value: unknown): number | null {
+function jsonBytes(value: unknown, within: number = APP_FRAME_LIMITS.messageBytes): number | null {
   let text: string | undefined;
   try { text = JSON.stringify(value); } catch { return null; }
   if (text === undefined) return null;
   // Under a third of the limit in UTF-16 units is under the limit in bytes.
-  if (text.length * 3 <= APP_FRAME_LIMITS.messageBytes) return text.length;
+  if (text.length * 3 <= within) return text.length;
   return utf8Bytes(text);
 }
 
@@ -241,7 +241,7 @@ function pageParamsProblem(method: PageRpcMethod, params: Record<string, unknown
     case "mausbot/run": {
       if (typeof params.name !== "string" || !PAGE_RUN_NAME.test(params.name)) return "mausbot.run needs (workflow name, arguments object).";
       if (params.arguments !== undefined && !isRecord(params.arguments)) return "mausbot.run arguments: one object.";
-      const bytes = jsonBytes(params.arguments ?? {});
+      const bytes = jsonBytes(params.arguments ?? {}, APP_LIMITS.pageRunArgsBytes);
       return bytes === null || bytes > APP_LIMITS.pageRunArgsBytes ? `mausbot.run arguments: at most ${APP_LIMITS.pageRunArgsBytes} bytes of JSON.` : null;
     }
     case "mausbot/connectors/call": {

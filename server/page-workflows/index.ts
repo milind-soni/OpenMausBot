@@ -18,7 +18,9 @@ export interface PageWorkflowDeps {
   runMs?: number;
 }
 
-export interface PageRunCall { botId: string; name: string; args: Record<string, unknown>; engaged: boolean; person: string | null }
+export interface PageRunCall { botId: string; name: string; args: Record<string, unknown>; engaged: boolean; person: string | null;
+  /** Asked again before every action: whether the viewer may still run it. */
+  allowed?(): boolean }
 export type PageRunAnswer = { ok: true; result: unknown; checked: boolean } | { ok: false; status: number; message: string };
 
 const QUEUE_MS = 60_000;
@@ -77,16 +79,22 @@ export function createPageWorkflows(deps: PageWorkflowDeps) {
       if (typeof computer === "string") return refuse(409, computer);
       const leave = await inLine(computer.id);
       if (!leave) return refuse(503, `${computer.name} is still busy with earlier clicks, so this one did not run. Try again in a moment.`);
+      const withdrawn = (): string | null => {
+        const now = deps.workflow(botId, call.name);
+        return deps.refusal(botId)
+          ?? (call.allowed && !call.allowed() ? "You can no longer run this page's workflows." : null)
+          ?? (!now || "error" in now || now.sha256 !== workflow.sha256 ? `${call.name} was changed or switched off, so it stopped.` : null);
+      };
       const hold = deps.computers.holdScreen(person, computer.id);
       try {
         const outcome = await runWorkflow(workflow.source, call.args, {
           async call(tool, args, signal) {
-            const stopped = deps.refusal(botId);
+            const stopped = withdrawn();
             if (stopped) return { ok: false, error: stopped };
             try {
-              return callOutcome(await deps.computers.request({ computer_id: computer.id, action: "computer_call", tool_name: tool, arguments: args }, person, () => !signal.aborted, deps.by(botId), hold));
+              return callOutcome(await deps.computers.request({ computer_id: computer.id, action: "computer_call", tool_name: tool, arguments: args }, person, () => !signal.aborted && withdrawn() === null, deps.by(botId), hold));
             } catch (error) {
-              return { ok: false, error: error instanceof Error ? error.message : "the computer could not be reached" };
+              return { ok: false, error: withdrawn() ?? (error instanceof Error ? error.message : "the computer could not be reached") };
             }
           },
         }, AbortSignal.timeout((deps.runMs ?? APP_LIMITS.pageRunMs) + 5_000), deps.runMs);

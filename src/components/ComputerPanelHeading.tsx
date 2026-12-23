@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { ComputerPanelView } from "@/lib/computer-panel-view";
+import { tabOfView, type ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
 import { roundButtonCls } from "./bot-panel/rows";
 import { PANEL_TABS } from "./computer-panel-tabs";
@@ -18,7 +18,7 @@ export function PanelBotSettingsButton({ onClick }: { onClick: () => void }) {
 export function SimplePanelHeading({ botName, view, onChoose, onPanel }: {
   botName: string; view: ComputerPanelView; onChoose: (view: ComputerPanelView) => void; onPanel: () => void;
 }) {
-  const toScreen = view !== "computer";
+  const toScreen = tabOfView(view) !== "computer";
   const label = t(toScreen ? PANEL_TABS.computer.label : "chat.openBotPanel");
   const heading = t("remoteDesktop.title", { name: botName });
   return (
@@ -37,6 +37,7 @@ export function SimplePanelLinks({ views, onChoose }: { views: ComputerPanelView
   return (
     <div data-computer-panel-links="" className="mt-3 divide-y divide-ink/[0.05] overflow-hidden rounded-xl bg-card">
       {views.map((view) => {
+        if (view === "remote") return null;
         const { Icon, label } = PANEL_TABS[view];
         return (
           <button key={view} type="button" data-computer-panel-link={view} onClick={() => onChoose(view)}

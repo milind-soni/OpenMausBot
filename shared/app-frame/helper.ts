@@ -357,7 +357,7 @@ const helperSource = (room: boolean) => `(function () {
     return call("mausbot/run", { name: String(name), arguments: args === undefined ? {} : args });
   };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
-  (${APP_BINDINGS_SOURCE})(window, document, api.run);
+  ${room ? "" : `(${APP_BINDINGS_SOURCE})(window, document, api.run);`}
 })();`;
 
 export const APP_HELPER_SOURCE = helperSource(false);

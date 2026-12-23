@@ -20,9 +20,9 @@ describe("a bot's remotes", () => {
     expect(mergeRemotes(bot, listed).map((one) => one.messageId)).toEqual(["fresh", "earlier"]);
   });
 
-  it("opens the panel on the page's Remote tab, once", () => {
+  it("opens the panel on the page, once", () => {
     const dispatch = vi.fn();
-    openRemote(dispatch, { botId: "scout", messageId: "fresh" }, document.createElement("button"), false);
+    openRemote(dispatch, "scout", { threadId: "t", messageId: "fresh", at: 1, title: "Room" }, document.createElement("button"), false);
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleComputer", open: true, botId: "scout" });
     expect(readComputerPanelView("scout")).toBe("remote");
     expect(takeComputerPanelView("scout")).toBe("remote");

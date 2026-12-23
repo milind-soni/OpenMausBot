@@ -1,17 +1,20 @@
 export type ComputerPanelView = "computer" | "android" | "browser" | "routines" | "files" | "data" | "remote";
 
-/** `remote`: the bot has made a page that works an app on the person's computer. */
+/** `remote`: the bot has made an easy version of an app, which shares the Screen tab with the screen itself. */
 type PanelTabsContext = { advanced: boolean; androidConnected: boolean; remote?: boolean };
 
-export function computerPanelTabs({ advanced, androidConnected, remote }: PanelTabsContext): ComputerPanelView[] {
+export function computerPanelTabs({ advanced, androidConnected }: PanelTabsContext): ComputerPanelView[] {
   const android = androidConnected ? (["android"] as const) : [];
-  const remotes = remote ? (["remote"] as const) : [];
   return advanced
-    ? [...remotes, "computer", "routines", ...android, "browser", "data"]
-    : [...remotes, "computer", ...android, "browser", "data", "files"];
+    ? ["computer", "routines", ...android, "browser", "data"]
+    : ["computer", ...android, "browser", "data", "files"];
 }
 
+/** The tab a view is shown under. */
+export const tabOfView = (view: ComputerPanelView): ComputerPanelView => (view === "remote" ? "computer" : view);
+
 export function resolveComputerPanelView(view: ComputerPanelView, context: PanelTabsContext): ComputerPanelView {
+  if (view === "remote") return context.remote ? "remote" : "computer";
   return computerPanelTabs(context).includes(view) ? view : "computer";
 }
 

@@ -101,7 +101,7 @@ async function folderPage(path: string, title: string, folders: BotFolders, botI
 /** The page with the workflows its markup binds (data-run) added to those it declared. */
 function withBoundRuns(page: PageText): PageText {
   const runs = [...new Set([...(page.runs ?? []), ...boundRuns(page.html)])];
-  return runs.length ? { ...page, runs: runs.slice(0, APP_LIMITS.pageRuns) } : page;
+  return runs.length ? { ...page, runs } : page;
 }
 
 /** A room's page runs nothing, so it is no remote. */
@@ -154,8 +154,10 @@ function placePage(
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [], runs: value.runs ?? [] } };
-  if (new Set([...(made.page.runs ?? []), ...boundRuns(made.page.html)]).size > APP_LIMITS.pageRuns) {
-    return { ok: false, status: 400, error: `data-run: a page can run at most ${APP_LIMITS.pageRuns} workflows. Give one workflow arguments (data-args) instead of making one for each button.` };
+  const replaced = value.appId !== undefined && made.page.uses === undefined ? appRow(store, threadId, value.appId) : undefined;
+  const kept = replaced ? docs.read(replaced.app.doc)?.data?.runs ?? [] : [];
+  if (new Set([...kept, ...(made.page.runs ?? []), ...boundRuns(made.page.html)]).size > APP_LIMITS.pageRuns) {
+    return { ok: false, status: 400, error: `data-run: a page can run at most ${APP_LIMITS.pageRuns} workflows. Give one workflow arguments (data-args) instead of making one for each button, or send uses again to drop the ones it no longer needs.` };
   }
   const page = withBoundRuns(made.page);
   if (value.appId === undefined) {
@@ -326,10 +328,12 @@ export function showPublishedPage(args: {
     const replaced = replacePage(store, docs, threadId, shown, made);
     return replaced && store.patchMessage(threadId, shown.id, { publishedPage: card }) ? shown.id : null;
   }
-  const stored = storePage(docs, made.page);
+  const page = withBoundRuns(made.page);
+  const stored = storePage(docs, page);
   if (!stored.ok) return null;
   const payload: AppPayload = {
-    v: 1, source: "html", title: made.title, doc: stored.doc, rev: 0, bytes: pageBytes(made.page), border: true,
+    v: 1, source: "html", title: made.title, doc: stored.doc, rev: 0, bytes: pageBytes(page), border: true,
+    ...(offersRemote(store, threadId, page) ? { remote: true as const } : {}),
     network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
   };
   return store.appendMessage(threadId, { role: "bot", kind: "app", text: pageFallback(made.title, made.page, undefined, args.bot.id), app: payload, publishedPage: card, ...speaker }).id;
