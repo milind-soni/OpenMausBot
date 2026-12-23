@@ -154,7 +154,7 @@ function db(): DatabaseSync {
 
 /** One prepared statement per SQL text for the life of the open database. A connection db() has since replaced (its file
  * went, or the data folder moved) prepares its own, uncached: a cached one would run on the other database. */
-function preparedOn(database: DatabaseSync, sql: string): StatementSync {
+export function preparedOn(database: DatabaseSync, sql: string): StatementSync {
   if (database !== handle) return database.prepare(sql);
   let statement = statements.get(sql);
   if (!statement) statements.set(sql, statement = database.prepare(sql));
@@ -215,7 +215,7 @@ export interface FollowupPayload {
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
   queuedAt?: number;
-  rowId?: string; mentions?: string[];
+  rowId?: string; mentions?: string[]; widgetPress?: Message["widgetPress"];
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {
@@ -228,7 +228,7 @@ export interface ChatFollowup {
 }
 
 /** A 202/cancel/dispatch claim must reach disk (FULL sync) before its result is published. */
-function writeFollowups(write: (connection: DatabaseSync) => void): void {
+export function writeFollowups(write: (connection: DatabaseSync) => void): void {
   const connection = db();
   connection.exec("PRAGMA synchronous = FULL");
   try {

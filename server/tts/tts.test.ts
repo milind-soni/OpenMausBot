@@ -28,6 +28,8 @@ const WAV = Buffer.from("RIFF....WAVEfmt ");
 let modelsFail = false;
 let modelsDrop = false;
 let audioVoicesFail = false;
+let oversizedAudio = false;
+const OVERSIZED_AUDIO = Buffer.alloc(8 * 1024 * 1024 + 1);
 let stubBase = "";
 // The streamed-response case: the first chunk goes out at once, the rest only when the test releases them.
 let speakStreamed: { first: Buffer; rest: Buffer; release: Promise<void> } | null = null;
@@ -84,7 +86,7 @@ beforeAll(async () => {
           return;
         }
         res.writeHead(200, { "content-type": "audio/mpeg" });
-        return res.end(MP3);
+        return res.end(oversizedAudio ? OVERSIZED_AUDIO : MP3);
       }
       if (path === `/model/${FISH_LONG_TAIL}`) {
         return send(200, { _id: FISH_LONG_TAIL, type: "tts", state: "trained", title: "Calm Narrator", description: "British" });
@@ -149,7 +151,7 @@ beforeAll(async () => {
           return res.end(JSON.stringify({ error: { message: "server busy: queue full", type: "invalid_request_error", code: speechBusy.status } }));
         }
         res.writeHead(200, { "content-type": "audio/wav" });
-        return res.end(WAV);
+        return res.end(oversizedAudio ? OVERSIZED_AUDIO : WAV);
       }
       if (path === "/v1/audio/voices") {
         if (audioVoicesFail) return send(404, { detail: "no audio voices route" });
@@ -347,6 +349,19 @@ describe("ElevenLabs", () => {
     const message = await speak(cfg(ready), "hi").catch((e: Error) => e.message);
     refuse = null;
     expect(message).toContain("exceeded your quota");
+  });
+
+  it("refuses audio past the shared speech cap instead of holding it in memory", async () => {
+    refuse = null;
+    oversizedAudio = true;
+    try {
+      const { speak } = await voice();
+      let error: Error | null = null;
+      try { await speak(cfg(ready), "hi"); } catch (e) { error = e as Error; }
+      expect(error?.message ?? "audio came back without an error").toMatch(/larger than 8 MB/);
+    } finally {
+      oversizedAudio = false;
+    }
   });
 });
 
@@ -839,6 +854,19 @@ describe("Chatterbox (local server)", () => {
       "Add the address of your Chatterbox server in Settings on the computer to turn on voice.",
     );
     expect(() => speak(cfg(chatCfg({ baseUrl: stubBase })), "hi")).toThrow("Pick a voice in the agent profile.");
+  });
+
+  it("refuses audio past the shared speech cap instead of holding it in memory", async () => {
+    refuse = null;
+    oversizedAudio = true;
+    try {
+      const { speak } = await voice();
+      let error: Error | null = null;
+      try { await speak(cfg(chatCfg({ baseUrl: stubBase, voice: "alex" })), "hi"); } catch (e) { error = e as Error; }
+      expect(error?.message ?? "audio came back without an error").toMatch(/larger than 8 MB/);
+    } finally {
+      oversizedAudio = false;
+    }
   });
 });
 
