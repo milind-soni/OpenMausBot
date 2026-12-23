@@ -563,7 +563,7 @@ describe("placeUnavailable", () => {
 });
 
 describe("a connected app before any screen", () => {
-  const RULE = "When a connected app can do the task, use it before any browser or screen. If that app is refused or fails, say so in one plain line with what fixes it (connecting it, or who can), and ask before doing the task on a screen instead.";
+  const RULE = "When a connected app can do the task, use it before any browser or screen. If that app is refused or fails, say so in one plain line with what fixes it (connecting it, or who can). If the app instructions rule out a screen, never offer or use one, even on request. Otherwise, ask before doing the task on a screen instead.";
   it("is said wherever a browser or a screen is mounted, a Cloud home's too", () => {
     for (const mounted of [{ computer: "local" as const, browser: true }, { computer: "local" as const, browser: false }, { computer: "cloud" as const, browser: true }, { computer: null, browser: true }]) {
       expect(surfacePrompt(mounted), JSON.stringify(mounted)).toContain(RULE);
