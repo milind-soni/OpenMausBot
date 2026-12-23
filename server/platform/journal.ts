@@ -1,0 +1,169 @@
+import { closeSync, constants, lstatSync, mkdirSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Change, Run, Scope, Status } from "../../packages/mausbot-sdk/src/index.ts";
+
+export type Entry = {
+  run: Run;
+  thread?: string;
+  messageId?: string;
+  signalKey?: string;
+  finished?: { key: string; receipt: string; outcome: string }[];
+  claimKey?: string;
+  reviewAfterFinish?: boolean;
+};
+
+export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
+  const directory = join(home, "platform-v1");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const file = join(directory, "runs.db");
+  if (!lstatSync(directory).isDirectory()) throw new Error("Invalid platform storage");
+  closeSync(openSync(file, constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0), 0o600));
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=1000;');
+  db.exec('CREATE TABLE IF NOT EXISTS bindings (bot TEXT PRIMARY KEY, tenant TEXT NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS installations (id TEXT PRIMARY KEY, bot TEXT UNIQUE NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS peers (sender TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' recipient TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE, PRIMARY KEY(recipient,sender));' +
+    'CREATE INDEX IF NOT EXISTS senders ON peers(sender);' +
+    'CREATE TABLE IF NOT EXISTS protection (installation TEXT PRIMARY KEY REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' generation TEXT NOT NULL, held INTEGER NOT NULL DEFAULT 0, backupAt INTEGER);' +
+    'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, installation TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,' +
+    ' subject TEXT NOT NULL, resource TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,' +
+    ' updated INTEGER NOT NULL, parent TEXT UNIQUE, data TEXT NOT NULL, UNIQUE(installation,subject,resource,request));' +
+    'CREATE INDEX IF NOT EXISTS recent ON runs(installation,updated);' +
+    'CREATE INDEX IF NOT EXISTS active ON runs(installation,state);' +
+    'CREATE TABLE IF NOT EXISTS changes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, runId TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,' +
+    ' installation TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL);' +
+    'CREATE INDEX IF NOT EXISTS feed ON changes(installation,cursor);' +
+    'CREATE INDEX IF NOT EXISTS by_run ON changes(runId);');
+
+  function commit(write: () => void) {
+    db.exec("BEGIN IMMEDIATE");
+    try { write(); db.exec("COMMIT"); }
+    catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
+
+  function record(installation: string, run: Run) {
+    db.prepare("INSERT INTO changes(runId,installation,status,at) VALUES (?,?,?,?)")
+      .run(run.id, installation, run.status, run.updatedAt);
+  }
+
+  const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
+  const scopeQuery = (scope?: Scope) => scope ? " AND r.subject=? AND r.resource=?" : "";
+  const args = (scope?: Scope) => scope ? [scope.subject, scope.resource] : [];
+  return {
+    close: () => db.close(),
+    binding(bot: string) { return db.prepare("SELECT tenant FROM bindings WHERE bot=?").get(bot)?.tenant; },
+    exists: (bot: string, id: string) => !!db.prepare("SELECT 1 FROM installations WHERE id=? AND bot=?").get(id, bot),
+    botFor(id: string) {
+      return db.prepare("SELECT bot FROM installations WHERE id=?").get(id)?.bot as string | undefined;
+    },
+    senders(recipient: string) {
+      return db.prepare("SELECT sender FROM peers WHERE recipient=? ORDER BY sender").all(recipient).map(row => String(row.sender));
+    },
+    setSenders(recipient: string, senders: string[]) {
+      commit(() => {
+        db.prepare("DELETE FROM peers WHERE recipient=?").run(recipient);
+        const add = db.prepare("INSERT INTO peers VALUES (?,?)");
+        for (const sender of new Set(senders)) add.run(sender, recipient);
+      });
+    },
+    protection(installation: string) {
+      return db.prepare("SELECT generation,held,backupAt FROM protection WHERE installation=?").get(installation);
+    },
+    activate(bot: string, installation: string, generation: string, tenantHash?: string) {
+      commit(() => {
+        if (tenantHash) db.prepare("INSERT OR IGNORE INTO bindings VALUES (?,?)").run(bot, tenantHash);
+        db.prepare("INSERT INTO installations VALUES (?,?) ON CONFLICT(id) DO NOTHING").run(installation, bot);
+        db.prepare("DELETE FROM peers WHERE sender=? OR recipient=?").run(installation, installation);
+        db.prepare("INSERT INTO protection (installation,generation) VALUES (?,?) ON CONFLICT(installation) DO UPDATE SET generation=excluded.generation,held=0")
+          .run(installation, generation);
+      });
+    },
+    summary(installation: string, at: number) {
+      const rows = db.prepare("SELECT state,count(*) n,min(updated) oldest FROM runs WHERE installation=? GROUP BY state").all(installation);
+      const counts = Object.fromEntries(rows.map(row => [String(row.state), Number(row.n)]));
+      const age = (state: Status) => Math.max(0, at - Number(rows.find(row => row.state === state)?.oldest ?? at));
+      const failed = db.prepare("SELECT count(*) n FROM runs WHERE installation=? AND state='failed' AND updated>=?").get(installation, at - 3600000);
+      const total = rows.reduce((sum, row) => sum + Number(row.n), 0);
+      const pending = total - ["failed", "completed", "expired", "cancelled", "rejected"].reduce((n, state) => n + (counts[state] ?? 0), 0);
+      return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
+    },
+    remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
+    /** The tenant (hashed) of each installation here, null for one without; a binding outlives its installation. */
+    tenants() {
+      return db.prepare("SELECT DISTINCT b.tenant FROM installations i LEFT JOIN bindings b ON b.bot=i.bot").all()
+        .map(row => row.tenant === null ? null : String(row.tenant));
+    },
+    /** Puts an installation on the same hold a restore leaves: only `recover` reopens it. */
+    hold(installation: string) {
+      db.prepare("INSERT INTO protection (installation,generation,held) SELECT id,'',1 FROM installations WHERE id=? " +
+        "ON CONFLICT(installation) DO UPDATE SET held=1").run(installation);
+    },
+    installationOf(bot: string) {
+      return db.prepare("SELECT id FROM installations WHERE bot=?").get(bot)?.id as string | undefined;
+    },
+    find(installation: string, id: string, scope?: Scope) {
+      const row = db.prepare("SELECT data FROM runs r WHERE installation=? AND id=?" + scopeQuery(scope))
+        .get(installation, id, ...args(scope));
+      return row && decode({ data: row.data });
+    },
+    replay(installation: string, scope: Scope, request: string) {
+      const row = db.prepare("SELECT digest,data FROM runs WHERE installation=? AND subject=? AND resource=? AND request=?")
+        .get(installation, scope.subject, scope.resource, request);
+      return row && { digest: row.digest, entry: decode({ data: row.data }) };
+    },
+    continued: (id: string) => !!db.prepare("SELECT 1 FROM runs WHERE parent=?").get(id),
+    recent(installation: string, scope?: Scope) {
+      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY updated DESC, rowid DESC LIMIT 25")
+        .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
+    },
+    work(installation: string) {
+      const rows = db.prepare("SELECT data FROM runs WHERE installation=? AND state IN ('approved','executing') ORDER BY updated,rowid").all(installation);
+      return rows.map(row => decode({ data: row.data }));
+    },
+    cursor(installation: string) {
+      return Number(db.prepare("SELECT max(cursor) AS latest FROM changes WHERE installation=?").get(installation)?.latest ?? 0);
+    },
+    active(installation: string, scope?: Scope) {
+      return db.prepare("SELECT data FROM runs r WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
+        .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
+    },
+    capacity(installation: string, now: number) {
+      db.prepare("DELETE FROM runs WHERE installation=? AND updated<? AND state IN ('failed','completed','expired','cancelled','rejected')")
+        .run(installation, now - 30 * 86400_000);
+      const row = db.prepare("SELECT count(*) total, sum(state NOT IN ('failed','completed','expired','cancelled','rejected')) pending FROM runs WHERE installation=?")
+        .get(installation)!;
+      return Number(row.total) < 20_000 && Number(row.pending) < 250;
+    },
+    create(installation: string, request: string, digest: string, entry: Entry) {
+      const { run } = entry;
+      commit(() => {
+        db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)").run(run.id, installation, run.subject, run.resource,
+          request, digest, run.status, run.updatedAt, run.kind === "message" ? run.parentId ?? null : null, JSON.stringify(entry));
+        record(installation, run);
+      });
+      notify(installation, run);
+    },
+    update(installation: string, entry: Entry, status: Status, at: number) {
+      const previous = entry.run.status;
+      if (previous === status) return;
+      const run = { ...entry.run, status, updatedAt: at };
+      commit(() => {
+        const result = db.prepare("UPDATE runs SET data=?,state=?,updated=?,parent=? WHERE installation=? AND id=? AND state=?")
+          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (status !== "failed" || entry.messageId) ? run.parentId ?? null : null, installation, run.id, previous);
+        if (!result.changes) throw new Error("Stale platform transition");
+        record(installation, run);
+      });
+      entry.run = run;
+      notify(installation, run);
+    },
+    events(installation: string, after: number, scope?: Scope): Change[] {
+      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM changes c JOIN runs r ON r.id=c.runId WHERE c.installation=? AND c.cursor>?" +
+        scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100").all(installation, after, ...args(scope)) as Change[];
+    },
+  };
+}
+
+export type Journal = ReturnType<typeof openJournal>;

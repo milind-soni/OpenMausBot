@@ -51,7 +51,12 @@ export function RoutineModelPicker({ bot, value, onChange }: {
     <label className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink">
       <span>{t("routines.model.label")}</span>
       <Select aria-label={t("routines.model.control")} value={value ? "specific" : "default"}
-        onChange={event => onChange(event.target.value === "default" ? null : { ...bot.modelSelection })}>
+        onChange={event => {
+          if (event.target.value === "default") return onChange(null);
+          const selection = { ...bot.modelSelection };
+          if (selection.effort === "persistent") delete selection.effort;
+          onChange(selection);
+        }}>
         <option value="default">{t("routines.model.default")}</option>
         <option value="specific">{t("routines.model.specific")}</option>
       </Select>
@@ -60,7 +65,7 @@ export function RoutineModelPicker({ bot, value, onChange }: {
       <StoreSourceContext.Provider value={scoped}>
         <StoreRefContext.Provider value={{ dispatch: scoped.dispatch, state: scoped.getState }}>
           <ModelPicker bot={draft} contained />
-          <EffortRow bot={draft} compact label={<span className="text-[12px] text-ink-secondary">{t("botSettings.simple.thinking")}</span>} />
+          <EffortRow bot={draft} allowPersistent={false} compact label={<span className="text-[12px] text-ink-secondary">{t("botSettings.simple.thinking")}</span>} />
         </StoreRefContext.Provider>
       </StoreSourceContext.Provider>
     </BotEditorStore> : null}

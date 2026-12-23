@@ -11,21 +11,22 @@ import { DEFAULT_PROFILE } from "./clean-workspace.mjs";
  *   places: { remembered(): any, remember(place: null): void },
  *   profiles: { open(id: string): Promise<boolean | null>, stayed?(): string | null } | null,
  *   server(id: string): Promise<boolean | "own" | "sign-in">,
+ *   ensureWindow(): void,
  *   log?(line: string): void,
  * }} deps `home`: the home window. `profiles`: the workspaces of this computer's own, null where there are
  * none; `stayed()`, the one that is this computer's own copy now (one-home-stayed.mjs), opens when nothing else is remembered. `server(id)`: opens the server saved by hand under that id without a dialog, false when it isn't saved or doesn't
  * answer in a short wait, "sign-in" when it answers but this app isn't signed in there, "own" when it is this computer's
- * own server (saved-server.mjs reopenSavedServerAtLaunch).
+ * own server (saved-server.mjs reopenSavedServerAtLaunch). `ensureWindow()`: makes the main window if there is none.
  * @returns {Promise<"remembered" | "cloud" | "this-mac" | "home">} where the window went: the remembered place, My Cloud
  * instead of it, This Mac instead of both, or home as worked out with nothing remembered (or nobody signed in).
  */
-export async function openStartPlace({ home, places, profiles, server, log = () => {} }) {
+export async function openStartPlace({ home, places, profiles, server, ensureWindow, log = () => {} }) {
   const { kind } = await home.refresh();
   const stayed = profiles?.stayed?.() ?? null;
   const last = places.remembered() ?? (stayed ? { profile: stayed } : null);
   if (!last) { await home.show(); return "home"; }
   // This computer's own copy needs no sign-in: it opens as This Mac does, whoever is signed in.
-  if (stayed && last.profile === stayed && (await profiles.open(stayed)) === true) return "remembered";
+  if (stayed && last.profile === stayed && (await opensProfile(stayed))) return "remembered";
   // A server saved by hand belongs to this computer, not to an account: it reopens even when nobody is signed in.
   const saved = typeof last.server === "string" ? await server(last.server).catch(() => false) : false;
   if (saved === true) return "remembered";
@@ -42,12 +43,18 @@ export async function openStartPlace({ home, places, profiles, server, log = () 
   if (typeof last.server !== "string" && (await reopens(last))) return "remembered";
   log(`start: the place open last time can't open now (${Object.keys(last)[0]}); My Cloud instead`);
   places.remember(null);
-  if (kind === "cloud" && home.opensNow("cloud") === false && profiles && (await profiles.open(DEFAULT_PROFILE)) === true) return "this-mac";
+  if (kind === "cloud" && home.opensNow("cloud") === false && (await opensProfile(DEFAULT_PROFILE))) return "this-mac";
   await home.show();
   return "cloud";
 
+  async function opensProfile(id) {
+    if (!profiles || (await profiles.open(id)) !== true) return false;
+    ensureWindow();
+    return true;
+  }
+
   async function reopens(place) {
-    if (typeof place.profile === "string") return Boolean(profiles) && (await profiles.open(place.profile)) === true;
+    if (typeof place.profile === "string") return opensProfile(place.profile);
     if (!home.opensNow(place)) return false;
     await home.show();
     return true;

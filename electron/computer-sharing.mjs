@@ -8,7 +8,6 @@ import { allowedServerOrigin } from "./server-address.mjs"; import { ownServerRe
 import { createSharedCua, executeSharedOperation, personalSecretPaths, sharedComputerError, validCommandSeconds } from "./shared-computer-access.mjs";
 import { createLentMcp, LENT_MCP_ACTIONS, ownPorts, validLentMcpJob } from "./lent-mcp.mjs";
 import { sharedCuaConnection } from "./shared-cua-connection.mjs";
-export { sharedCuaConnection };
 import { createLendingActivity, describeSharedOperation } from "./lending-activity.mjs";
 import { cuaUnavailable, SCREEN_LOCKED } from "./lent-screen-failures.mjs";
 import { createLentScreenPresence } from "./lent-screen-presence.mjs";
@@ -378,7 +377,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const ownGates = new Map();
   const sleepGate = env => {
     if (env.id === myCloud()?.id || cloud()?.origin === env.origin) return power;
-    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin) }));
+    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin), read: power?.read ?? null }));
     return ownGates.get(env.id);
   };
   const request = async (env, route, body, signal, secret) => {
@@ -463,14 +462,22 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
         await sleepGate(env).wait(signal);
         continue;
       }
-      let opened = false;
+      // The link opens only on a fresh "awake" (cloud-power.mjs `confirmedAwake`): the Admin may have put the Cloud to sleep
+      // since its last word, and opening the link would wake it. It isn't a fetch, so main's session can't hold it back.
+      if (sleepsHere(env) && sleepGate(env).awakeNow && !(await sleepGate(env).awakeNow())) {
+        await sleepGate(env).waitAwake(signal);
+        continue;
+      }
+      // While the link is open it proves the Cloud awake (a Cloud going to sleep ends it with LINK_ASLEEP first).
+      let opened = false, proof = () => {};
       const signIn = await Promise.resolve().then(() => linkHeaders(env)).catch(() => ({}));
       const ended = await runDeviceLink({
         url: linkUrl(env.origin, linkPath(grant.id)), signal, WebSocket: linkSocket, egress, traffic: traffic(env.id), onStream: browsed(env), chrome,
         lends: () => ({ internet: lendsInternet(grant), chrome: grant.chrome === true && supportsChrome.has(env.id) }),
         headers: { ...signIn, origin: env.origin, ...BACKGROUND_HEADERS, "x-omb-computer-secret": grant.secret },
-        onOpen: () => { opened = true; failures = 0; linked.add(env.id); changed(); },
+        onOpen: () => { opened = true; failures = 0; linked.add(env.id); if (sleepsHere(env)) proof = sleepGate(env).opened?.() ?? proof; changed(); },
       });
+      proof();
       linked.delete(env.id); changed();
       if (signal.aborted) return;
       if (ended.code === LINK_ASLEEP) { if (sleepsHere(env)) sleepGate(env).hold(); continue; }
@@ -727,7 +734,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       const keptFolders = kept?.cloud?.accountId === current.accountId && Array.isArray(kept.folders) ? await lendable(kept.folders) : [];
       const wanted = automaticGrant({ kept: keptFolders, home: homeFolder, screen: screenLent, projects: env.id === (target ?? myCloud())?.id ? projectFolders : [],
         terminal: terminalAccount === current.accountId });
-      if (closed || paused || turn !== accountTurn || records[env.id] !== kept) continue;
+      // A server removed while this pass waited (Remove forgets its grant, then drops it from the list) is not lent again.
+      if (closed || paused || turn !== accountTurn || records[env.id] !== kept || !ownClouds().some(listed => listed.id === env.id)) continue;
       if (!lendsAsWanted(kept, wanted)) lendNow(env, current, kept, wanted);
       else if (!running.has(env.id) && validRecord(kept) && cloudLendingVerdict(kept.cloud, cloud(env), env).allow) run(env, kept);
     }

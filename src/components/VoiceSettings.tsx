@@ -19,7 +19,8 @@ import {
   setRemoteVoiceProvider,
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
-import { t } from "@/lib/i18n";
+import { intlLocale, t } from "@/lib/i18n";
+import { rankedVoices } from "@/lib/meeting-voices";
 import type { LocaleKey } from "@/locales";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
@@ -59,7 +60,7 @@ export function VoiceSettings({
   const [savingFishModel, setSavingFishModel] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [voices, setVoices] = useState<Array<{ id: string; label: string; description?: string; previewUrl?: string }>>([]);
+  const [voices, setVoices] = useState<Array<{ id: string; label: string; locale?: string; description?: string; previewUrl?: string }>>([]);
   const [loadingVoices, setLoadingVoices] = useState(false);
   const [addingVoice, setAddingVoice] = useState<PickerVoice | null>(null);
   const addGeneration = useRef(0);
@@ -173,7 +174,7 @@ export function VoiceSettings({
     api(`/api/tts/voices${query ? `?${query}` : ""}`)
       .then((r: { voices?: typeof voices; error?: string }) => {
         if (!alive) return;
-        setVoices(r.voices ?? []);
+        setVoices(provider === "system" && !windowsVoices ? rankedVoices(r.voices ?? [], intlLocale()) : r.voices ?? []);
         if (r.error) setError(r.error);
       })
       .catch(() => alive && setVoices([]))
@@ -181,7 +182,7 @@ export function VoiceSettings({
     return () => {
       alive = false;
     };
-  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice]);
+  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice, windowsVoices]);
 
   const chooseDeviceProvider = (next: RemoteVoiceProvider) => {
     setRemoteVoiceProvider(next);
@@ -570,6 +571,7 @@ export function VoiceSettings({
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>
                     {provider !== "deepseek" ? v.label : v.id === "stella" ? t("voice.deepseek.stella") : v.id === "tide" ? t("voice.deepseek.tide") : v.label}
+                    {(usesLocalSystem || provider === "system") && v.locale ? ` (${v.locale})` : ""}
                   </option>
                 ))}
               </Select>

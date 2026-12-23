@@ -107,7 +107,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "privacy", owner: "app", labelKey: "settings.general.privacy", icon: ShieldCheck, when: () => true,
-    synonyms: ["privacy", "off the grid", "stealth", "analytics", "usage analytics", "usage data", "telemetry", "tracking", "website icons", "favicons", "@devs", "check-in"] },
+    synonyms: ["privacy", "off the grid", "stealth", "analytics", "usage analytics", "usage data", "telemetry", "tracking", "@devs", "check-in"] },
 ];
 
 export const OWNERS: readonly SettingsOwner[] = ["place", "account", "app"];
@@ -133,6 +133,7 @@ export const LEGACY_SETTINGS: Record<Exclude<AppSettingsSection, SettingsPageId>
   decisionModel: () => ({ page: "ai", anchor: "routing" }),
   imageGeneration: () => ({ page: "ai", anchor: "images" }),
   engines: () => ({ page: "ai", anchor: "providers" }),
+  externalMemory: () => ({ page: "features", anchor: "external-memory" }),
   phone: () => ({ page: "devices", anchor: "phones" }),
   companion: () => ({ page: "devices", anchor: "phones" }),
   remote: (ctx) => (ctx.client ? { page: "app", anchor: "your-computers" } : { page: "devices", anchor: ctx.here ? "reach" : "phones" }),
@@ -148,8 +149,6 @@ export const LEGACY_SETTINGS: Record<Exclude<AppSettingsSection, SettingsPageId>
   updates: (ctx) => (ctx.desktop ? { page: "app", anchor: "updates" } : { page: "overview" }),
   notifications: (ctx) => ({ page: ctx.advanced ? "general" : "app", anchor: "notification-status" }),
 };
-
-export { isSettingsPage };
 
 /** True when a row or section is one Advanced mode adds (on a page Simple shows, or on an Advanced-only page). */
 export function needsAdvanced(target: SettingsTarget, ctx: SettingsContext): boolean {
@@ -223,7 +222,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "sidebar-picture", page: "overview", anchor: "sidebar", labelKey: "placeLook.sidebarPicture", sectionKey: "settings.overview.sidebar", topFor: ["wallpaper", "background", "sidebar image"], synonyms: ["picture", "banner", "image"] },
   { id: "show-helper", page: "overview", anchor: "sidebar", labelKey: "settings.search.showHelper", sectionKey: "settings.overview.sidebar", synonyms: ["helper", "starter", "default bot"] },
   { id: "providers", page: "ai", anchor: "providers", labelKey: "settings.ai.providers", topFor: ["ollama", "lm studio", "local model", "model providers"], synonyms: ["models", "engines", "claude", "codex", "sign in", "subscription", "cli", "kimi", "cursor", "hidden providers", "unhide"] },
-  { id: "keys", page: "ai", anchor: "ai-keys", labelKey: "settings.ai.otherServices", topFor: ["api keys", "api key"], synonyms: ["keys", "key", "openai", "anthropic", "xai", "openrouter", "router", "base url", "mistral", "minimax", "groq", "cerebras", "deepseek", "opencode", "composio", "elevenlabs"] },
+  { id: "keys", page: "ai", anchor: "ai-keys", labelKey: "settings.ai.otherServices", topFor: ["api keys", "api key"], synonyms: ["keys", "key", "openai", "anthropic", "xai", "openrouter", "router", "base url", "mistral", "minimax", "groq", "cerebras", "deepseek", "opencode", "composio", "elevenlabs", "default voice", "read aloud voice", "live call voice", "voice for all bots"] },
+  { id: "external-memory", page: "features", anchor: "external-memory", labelKey: "settings.externalMemory.group", when: (ctx) => ctx.admin && !ctx.team, synonyms: ["hindsight", "memory", "long-term memory", "remember", "recall", "memory provider", "partner"] },
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
   { id: "continue-after-limit", page: "ai", anchor: "backup-model", labelKey: "settings.continueAfterLimit.title", sectionKey: "settings.continueAfterLimit.group", advanced: true, synonyms: ["usage limit", "limit reset", "continue", "resume", "quota"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai"] },
@@ -244,6 +244,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "desktop-kinds", page: "desktops", anchor: "desktops", labelKey: "settings.desktops.title", topFor: ["private desktop", "sandbox", "docker", "podman", "container", "vps", "own server"], synonyms: ["cloud desktops", "desktop", "vm"] },
   { id: "saved-steps", page: "desktops", anchor: "automation", labelKey: "settings.savedSteps.title", advanced: true, when: (ctx) => ctx.savedSteps === true, synonyms: ["repeat", "saved steps", "without ai"] },
   { id: "vault", page: "vault", labelKey: "settings.section.vault", topFor: ["password", "passwords", "login", "logins"], synonyms: ["secrets", "1password", "2fa", "totp"] },
+  { id: "masked-words", page: "vault", anchor: "masked-words", labelKey: "settings.vault.masked.title", when: adminPage,
+    synonyms: ["masked", "mask", "masked words", "hidden words", "••••••", "redact", "scrub", "unmask", "reveal"] },
   { id: "spending", page: "usage", labelKey: "settings.page.spending", topFor: ["spending", "cost", "costs", "tokens", "money"], synonyms: ["usage"] },
   { id: "mausbot-mcp", page: "transfer", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group",
     note: "The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there.",
@@ -254,6 +256,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "bring-in", page: "transfer", anchor: "bring-in", labelKey: "settings.data.bringIn", synonyms: ["import", "move from", "bring"] },
   { id: "backup-export", page: "transfer", anchor: "take-out", labelKey: "backup.export", sectionKey: "settings.data.takeOut", topFor: ["backup", "backups", "export"], synonyms: ["full backup", "download"] },
   { id: "take-out", page: "transfer", anchor: "take-out", labelKey: "settings.data.takeOut", synonyms: ["export", "backup"] },
+  { id: "copy-to-cloud", page: "transfer", anchor: "copy", labelKey: "cloudCopy.settings.group", when: hereOnly, topFor: ["copy to cloud", "copy my bots", "copy bots"], synonyms: ["my cloud", "copy"],
+    note: "it is the button \"Copy my bots to My Cloud\", shown only with a My Cloud of the person's own that is ready, and not on a computer whose bots moved to My Cloud. It copies this computer's bots with their chats, memory, skills, files and automations; nothing changes on this computer, automations arrive switched off on My Cloud, and copying again only adds and updates" },
   { id: "move", page: "transfer", anchor: "move", labelKey: "settings.data.move", when: hereOnly, topFor: ["keep here", "move back", "bring back", "move to cloud"],
     note: "it is the switch \"Keep this computer's bots on this computer\", shown only with a My Cloud of the person's own; off, this computer's bots move there. A Team plan's Cloud is a team, not My Cloud: there is no one-step move into it, and this computer's bots stay and keep working here. To bring bots from another app into the team, switch to the team's Cloud and use its Settings → Import & export → Bring things in (Move from Grok Bot, or From your AI apps). Never suggest Import backup on a team's Cloud: it replaces everything there" },
   { id: "storage", page: "data", anchor: "storage", labelKey: "settings.data.storage", synonyms: ["attachments", "clear attachments", "event log", "cleanup", "retention"] },
@@ -279,7 +283,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "notification-feed", page: "general", anchor: "notifications", labelKey: "settings.notificationFeed.title", sectionKey: "notifications.title", synonyms: ["feed", "bell", "notification history"] },
   { id: "startup", page: "general", anchor: "startup", labelKey: "settings.general.startup", when: desk, synonyms: ["open at login", "startup", "launch"] },
   { id: "analytics", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.usageData.title", topFor: ["analytics", "usage analytics", "telemetry"],
-    synonyms: ["privacy", "usage data", "tracking", "website icons", "favicons", "icons", "@devs", "devs feedback", "bug reports"] },
+    synonyms: ["privacy", "usage data", "tracking", "@devs", "devs feedback", "bug reports"] },
   { id: "off-the-grid", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.offTheGrid.title", topFor: ["off the grid", "stealth"],
     synonyms: ["privacy", "telemetry", "tracking", "analytics", "stealth", "send nothing"] },
   { id: "daily-checkin", page: "privacy", anchor: "privacy", labelKey: "settings.privacy.checkin.title", when: (ctx) => ctx.admin, synonyms: ["check-in", "daily check-in", "active installs", "install id"] },

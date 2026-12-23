@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { OwnListeners } from "../browser/egress/registry.ts";
 import { CONTROL_PLANE_ENV, WORKSPACE_CREDENTIAL_ENV } from "../config.ts";
 import { BOX_BRIDGE_SCRIPT, botBox, type BotBox } from "./box.ts";
 import { serverPath } from "./program-trust.ts";
@@ -35,10 +36,15 @@ export async function startBotBoxAtBoot(options: {
   /** Off in tests that only want the gates. */
   selfCheck?: boolean;
   delayMs?: number;
+  selfHosted?: boolean;
+  webhookPort?: number;
+  allow?: () => readonly string[] | undefined;
 }): Promise<void> {
   const box = options.box ?? botBox;
   const log = options.log ?? ((line: string) => console.log(line));
-  const detection = await box.start({ dataDir: options.dataDir, home: options.home ?? homedir(), port: options.port, denyEnv: BOX_DENY_ENV, log });
+  const listeners = options.selfHosted ? new OwnListeners("server") : undefined;
+  const detection = await box.start({ dataDir: options.dataDir, home: options.home ?? homedir(), port: options.port, denyEnv: BOX_DENY_ENV, log,
+    ...(listeners ? { egressAllow: options.allow, ownPorts: { has: (port: number) => port === options.port || port === options.webhookPort || listeners.has(port, true) } } : {}) });
   // What the server starts with no PATH of its own (a plain spawn) finds nothing in HOME either.
   if (box === botBox && box.enabled()) process.env.PATH = serverPath(process.env.PATH);
   if (detection.box !== "bwrap" || !detection.tools || options.selfCheck === false) return;

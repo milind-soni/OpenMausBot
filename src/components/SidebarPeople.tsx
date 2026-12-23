@@ -1,7 +1,4 @@
-// On a Team Cloud: the team's people as a row of faces above the bots, you first, with a dot on whoever is here now when
-// the server says so. People are who you share with and who you mention, never a chat of their own: your own face opens
-// your inbox, a teammate's puts @their name in the composer on screen. For the team's admins, one more opens the team's
-// People page, where invitations are sent, named in full while they are alone on the team.
+import { DirectList } from "./DirectMessages";
 import { UserPlus } from "lucide-react";
 import { botOwner } from "../../shared/bot-owner";
 import { openAsksOf } from "@/lib/bot-unread";
@@ -11,9 +8,9 @@ import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { openBot, openThread, type AppState, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
-import { sameFields, useStoreSelector } from "@/state/store-select";
+import { useStoreSelector } from "@/state/store-select";
 import { openInbox } from "@/state/inbox";
-import { retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPerson } from "@/state/team-people";
+import { retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPerson, type TeamPeople } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
 import { useTeamInviteLink } from "./InvitePeople";
@@ -63,14 +60,19 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
 }
 
 /** `onOpened`: a row was chosen (the phone's full-screen list closes then). */
-export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpened?: () => void }) {
+export function SidebarPeople(props: { compact: boolean; onOpened?: () => void; teamSide?: boolean }) {
   const team = useTeamPeople();
+  const id = useStoreSelector(state => state.config?.team?.id);
+  if (!team) return id && props.teamSide !== false ? <PeopleStatusLine compact={props.compact} /> : null;
+  return <People key={JSON.stringify([id, team.me?.email])} {...props} team={team} />;
+}
+
+function People({ team, compact, onOpened, teamSide = true }: { team: TeamPeople; compact: boolean; onOpened?: () => void; teamSide?: boolean }) {
   const store = useStoreRef();
   const showThreads = useShowThreads();
-  const meEmail = team?.me?.email;
-  const { teamConfig, inbox } = useStoreSelector((state) => ({ teamConfig: state.config?.team, inbox: inboxBotOf(state.bots, meEmail) }), sameFields);
+  const meEmail = team.me?.email;
+  const inbox = useStoreSelector(state => inboxBotOf(state.bots, meEmail));
   const invite = useTeamInviteLink();
-  if (!team) return teamConfig ? <PeopleStatusLine compact={compact} /> : null;
   const alone = team.people.length < 2;
   if (alone && !invite) return null;
   const presence = team.presence === true;
@@ -98,7 +100,10 @@ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpene
     focusComposer();
   };
   const face = compact ? 22 : 26;
-  return (
+  if (team.directMessages && !alone) return <DirectList people={people} compact={compact} teamSide={teamSide}
+    invite={invite} onOpened={onOpened} mention={open} />;
+  return <>
+    {teamSide && (
     <section aria-label={t("sidebar.people.title")} data-sidebar-people className={cn(compact ? "px-1" : "px-2 pb-1.5 pt-0.5")}>
       <ul className={cn("flex items-center gap-1", compact ? "flex-col" : "flex-wrap")}>
         {people.map((person) => {
@@ -133,6 +138,6 @@ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpene
           </li>
         )}
       </ul>
-    </section>
-  );
+    </section>)}
+  </>;
 }

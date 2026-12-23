@@ -147,6 +147,7 @@ export function plainWhen(schedule: RoutineSchedule): string {
   if (schedule.type === "once") {
     return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" }), time: clock(schedule.at, true) });
   }
+  if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") {
     // "Every 2 minutes" is a cron step: an interval runs at most every 5 minutes, so a bot asked for less writes this.
     const minutes = /^\*\/([1-5]?\d) \* \* \* \*$/.exec(schedule.expression.trim())?.[1];

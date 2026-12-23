@@ -4,6 +4,7 @@ export const TEMPORARY_BROWSER_PROFILE = "guest";
 
 const OWN_BROWSER_LABEL = "its own browser";
 const TEMPORARY_BROWSER_LABEL = "temporary browser";
+const MAUSBOT_LABEL = "the person's Chrome, through MausBot";
 const UNKNOWN_PROFILE = "browserProfile must name an existing browser profile";
 
 export type BrowserProfileChange =
@@ -53,10 +54,11 @@ export function resolveBrowserProfile(input: string, profiles: readonly Pick<Bro
   };
 }
 
-export function browserProfileLabel(id: string | undefined, profiles: readonly Pick<BrowserProfile, "id" | "name">[]): string {
+export function browserProfileLabel(id: string | undefined, profiles: readonly (Pick<BrowserProfile, "id" | "name"> & Partial<Pick<BrowserProfile, "browser">>)[]): string {
   if (!id) return OWN_BROWSER_LABEL;
   if (id === TEMPORARY_BROWSER_PROFILE) return TEMPORARY_BROWSER_LABEL;
   const profile = profiles.find((candidate) => candidate.id === id);
+  if (profile?.browser === "mausbot") return `"${profile.name}" (${MAUSBOT_LABEL})`;
   return profile ? `"${profile.name}"` : `"${id}"`;
 }
 

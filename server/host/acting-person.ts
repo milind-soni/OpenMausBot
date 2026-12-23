@@ -35,7 +35,7 @@ export type DirectRequest = {
 export type HandedRun = { person: string; since: number };
 /** A room run (index.ts GroupTurnOperation, server/host/cloud-lending-turns.ts): the person's line it answers, the queued
  * lines it joined, or the handed-on work it does. */
-export type RoomRun = { requestMessageId?: string; cancelled: boolean; queuedQueueIds?: readonly string[]; handedFor?: HandedRun };
+export type RoomRun = { meetingIdle?: string[]; meetingConsult?: boolean; requestMessageId?: string; cancelled: boolean; queuedQueueIds?: readonly string[]; handedFor?: HandedRun };
 
 const fileSchema = z.object({
   v: z.literal(1),
@@ -173,8 +173,6 @@ export function createActingPeople(deps: ActingPeopleDeps) {
     },
   };
 }
-
-export type ActingPeople = ReturnType<typeof createActingPeople>;
 
 type HandedBack = { ok: boolean; text: string; question?: string | null; evidence?: unknown; cards?: { question: string; ids: string[] }; privateQuestion?: boolean; approvalAsk?: string };
 type Place = { child: string | null; parent: string | null };

@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { cpSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
@@ -71,7 +71,9 @@ export const linkStateFile = (path: string): boolean => (LINK_STATE_FILES as rea
 export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|(?:bots\.json|groups\.json|registry\.db)\.placing-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
-  if (inSecretFolder(path)) return true;
+  if (inSecretFolder(path) || /^platform-v1(?:\/|$)/i.test(path)) return true;
+  // A portable restore must never replay live deliveries or import worker credentials.
+  if (/^automation-queues\.db(?:-journal|-wal|-shm|\.key)?$/i.test(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
   // aside: a sealed file another key wrote, a plain file that did not parse.
@@ -85,6 +87,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
   if (legacyMailboxCredentialPath(path)) return true;
+  // Restoring the sealed stores alongside their keys would copy the calendar password and Telegram token.
+  if (/^(?:icloud-calendar\.json\.enc|icloud-calendar-key|telegram\.json\.enc|telegram-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.
@@ -93,12 +97,108 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^people-connections(?:\/|$)/.test(path)) return true;
   // GitHub sign-ins (github/sign-in.ts): each holds its token in plain text for GitHub CLI, and stays on this server.
   if (/^github(?:\/|$)/.test(path)) return true;
+  // Host folder grants and desktop deletion records are valid on this computer only.
+  if (/^vm-homes\/[a-f0-9]{64}\.(?:folders\.json|cleanup-(?:pending|committed))(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/i.test(path)) return true;
   // A dated copy of the settings file, and the copy of one that could not be understood: they hold the credentials
   // the settings file holds, so they never leave the computer they were taken on.
   if (/^config\.json\.(?:bak\.\d{8}-\d{6}(?:-\d+)?|unreadable-[0-9a-f]{12})(?:\.\d+\.[0-9a-f-]+\.tmp)?$/.test(path)) return true;
   return /^(?:(?:providers|caddy|chrome-profile|\.agent-browser)(?:\/|$)|workspace-credentials\.json$|external-runtimes\.json$|browser-engine-key$)/.test(path) ||
     /^(?:config\.json|webhooks\.json|workspace-credentials\.json|external-runtimes\.json|browser-engine-key|sessions\.json|tunnel-account\.json)\.\d+(?:\.[0-9a-f-]+)?\.tmp$/.test(path) ||
-    /^(?:vm-home|vm-homes\/[^/]+)\/\.browser-profiles(?:\/|$)/.test(path);
+    /^(?:vm-home|vm-homes\/[^/]+)\/\.(?:browser|app)-profiles(?:\/|$)/.test(path);
+}
+
+/** Pre-exclusion backups could carry vm-home(s)/.app-profiles; accept canonical lowercase on restore, never install. */
+export function legacyVmAppProfilePath(path: string): boolean {
+  return /^(?:vm-home|vm-homes\/[^/]+)\/\.app-profiles(?:\/|$)/.test(path);
+}
+
+/** Local VM installed binaries and disposable runtime caches under vm-home(s)/ that stay on this computer. */
+export function excludedVmHomeRuntimePath(path: string): boolean {
+  return /^(?:vm-home|vm-homes\/[^/]+)\/(?:apps|\.cache|\.dbus|\.local\/share\/Trash)(?:\/|$)/.test(path);
+}
+
+/** Symlinks to nothing or outside the backup under bot workspaces or local VM homes are omitted with a warning. */
+export function canOmitRuntimeLink(path: string): boolean {
+  return /^(?:workspaces|vm-home|vm-homes)\//.test(path);
+}
+
+/** Live UNIX domain sockets or FIFOs (such as Chromium SingletonSocket) under workspace or local VM folders. */
+export function canOmitSpecialFile(path: string, stat: Stats): boolean {
+  return (stat.isSocket() || stat.isFIFO()) && /^(?:workspaces|vm-home|vm-homes|task-workspaces)\//.test(path);
+}
+
+/** Opt-in core-only backup scope: omits per-thread task workspaces and private desktop home folders. */
+export function backupScopeExcluded(path: string, coreOnly?: boolean): boolean {
+  return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/i.test(path);
+}
+
+/** True when a walk path (archive-relative or physical source-relative) is excluded from export. */
+export function excludedWalkPath(path: string, coreOnly?: boolean): boolean {
+  return excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
+    backupScopeExcluded(path, coreOnly) || ephemeralWorkspaceTokenPath(path) ||
+    redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
+}
+
+/** Top-level directories preserved in place when restoring a core-only backup onto an existing installation. */
+export function coreOnlyKeptDir(name: string): boolean {
+  return /^(?:task-workspaces|vm-home|vm-homes)$/i.test(name);
+}
+
+/** True when a dereferenced symlink target points into an excluded, runtime, dependency, auth, or out-of-scope path. */
+export function excludedSymlinkTargetPath(portableRel: string, coreOnly?: boolean): boolean {
+  const folded = portableRel.toLowerCase();
+  if (/(?:^|\/)(?:node_modules|__pycache__)(?:\/|$)/.test(folded)) return true;
+  return excludedWorkspaceAuthPath(portableRel) || excludedWorkspaceAuthPath(folded) ||
+    excludedVmHomeRuntimePath(portableRel) || excludedVmHomeRuntimePath(folded) ||
+    backupScopeExcluded(portableRel, coreOnly) || backupScopeExcluded(folded, coreOnly) ||
+    ephemeralWorkspaceTokenPath(portableRel) || ephemeralWorkspaceTokenPath(folded) ||
+    redownloadedOrgLibraryPath(portableRel) || redownloadedOrgLibraryPath(folded) ||
+    dataEngineSpillPath(portableRel) || dataEngineSpillPath(folded);
+}
+
+const VM_HOME_PRESERVED_DIRS = [".browser-profiles", ".app-profiles", "apps"] as const;
+
+/** Preserves destination local VM profiles and installed desktop apps when preparing a full restore. */
+export function preserveDestinationVmHomeDirs(
+  dataDir: string,
+  prepared: string,
+  validName: (name: string) => boolean,
+  ensureFolder: (path: string) => void,
+): void {
+  const exists = (target: string) => {
+    try { lstatSync(target); return true; } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return false;
+      throw error;
+    }
+  };
+  const copyFilter = (src: string) => {
+    try {
+      const stat = lstatSync(src);
+      return !stat.isSocket() && !stat.isFIFO();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return false;
+      throw error;
+    }
+  };
+  const homes = ["vm-home"];
+  const vmHomes = join(dataDir, "vm-homes");
+  if (exists(vmHomes)) {
+    if (!lstatSync(vmHomes).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
+    for (const name of readdirSync(vmHomes)) if (validName(name) && !excludedWorkspaceAuthPath(`vm-homes/${name}`)) homes.push(`vm-homes/${name}`);
+  }
+  for (const home of homes) {
+    const homePath = join(dataDir, home);
+    if (!exists(homePath)) continue;
+    if (!lstatSync(homePath).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
+    for (const preservedDir of VM_HOME_PRESERVED_DIRS) {
+      const source = join(dataDir, home, preservedDir);
+      if (!exists(source)) continue;
+      ensureFolder(join(prepared, home));
+      const dest = join(prepared, home, preservedDir);
+      if (exists(dest)) rmSync(dest, { recursive: true, force: true });
+      cpSync(source, dest, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false, filter: copyFilter });
+    }
+  }
 }
 
 export function redownloadedOrgLibraryPath(path: string): boolean {
@@ -196,4 +296,11 @@ export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
     if (pathUnder(root, target) === undefined && pathUnder(target, root) === undefined) links.push({ name, target });
   }
   return links;
+}
+
+/** A restore request set aside unread at start (workspace-restore-attempts.ts), named for backup `id`: the staged backup
+ * stays for it. */
+export const SET_ASIDE_REQUEST_PREFIX = "pending-restore.set-aside-";
+export function setAsideRequestFor(name: string, id: string): boolean {
+  return name.startsWith(`${SET_ASIDE_REQUEST_PREFIX}${id}-`);
 }

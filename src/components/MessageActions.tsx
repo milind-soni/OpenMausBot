@@ -62,7 +62,7 @@ function focusVisible(target: EventTarget | null): boolean {
 }
 
 /** The left and right edges the menu can be seen between: the window, cut to the nearest ancestor that clips sideways. */
-function menuRoom(from: Element | null): { left: number; right: number } {
+export function menuRoom(from: Element | null): { left: number; right: number } {
   for (let node = from?.parentElement; node; node = node.parentElement) {
     if (!["hidden", "clip", "auto", "scroll"].includes(getComputedStyle(node).overflowX)) continue;
     const box = node.getBoundingClientRect();
@@ -263,7 +263,7 @@ export function MessageActions({
         shown ? "z-20 opacity-100" : "pointer-events-none opacity-0",
         className,
       )}
-      data-testid="message-actions"
+      data-testid="message-actions" data-message-actions=""
       inert={streaming || undefined}
       data-shown={shown ? "true" : undefined}
       data-force-open={!streaming && forceOpen ? "true" : undefined}

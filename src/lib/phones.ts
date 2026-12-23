@@ -71,10 +71,6 @@ export function phoneAppChips(phone: PublicPhone): PhoneCapability[] {
   return PHONE_CAPABILITIES.filter((cap) => Boolean(phone.registration.capabilities[cap]));
 }
 
-export function phonePlatformLabel(platform: "ios" | "android"): string {
-  return platform === "ios" ? "iPhone" : "Android";
-}
-
 export function phoneRemovePath(key: string): string {
   return `/api/phones/${encodeURIComponent(key)}`;
 }

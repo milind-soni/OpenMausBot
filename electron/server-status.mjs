@@ -26,6 +26,17 @@ export function versionBehind(server, app) {
   return false;
 }
 
+/** The addresses of the person's Clouds in the session (`state`, cloud-account.mjs): My Cloud, the others of their own and
+ * their teams'. */
+export function accountCloudOrigins(state) {
+  const origins = new Set();
+  if (state?.status !== "connected") return origins;
+  for (const origin of [state.machine?.origin, ...(state.clouds ?? []).map((cloud) => cloud?.origin), ...(state.teams ?? []).map((team) => team?.machine?.origin)]) {
+    if (typeof origin === "string" && origin) origins.add(origin);
+  }
+  return origins;
+}
+
 /** A proxy in front of a server answers for it while the server itself is stopped. */
 const PROXY_DOWN = new Set([502, 503, 504]);
 
@@ -59,9 +70,12 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
  * change, the app coming to the front) looks at once at every server with a passing problem; `retry(id)` (Try now,
  * after Pair again) looks at that one whatever its state. `recheck(id)`: something here just changed that server (an
  * install or an update finished, its tunnel opened), so it is looked at now, once checks have started at all.
- * `entries()`: the saved servers, `{ id, origin }`.
+ * `entries()`: the saved servers, `{ id, origin }`. `cloud(origin)`: that address is one of the person's Clouds (My Cloud,
+ * another of theirs, a team's), even saved here by hand: never looked at here. The Admin reports on those, and this look's
+ * signed-in session check would count as someone using the Cloud, keeping one on a plan that sleeps awake for good.
  */
-export function createServerStatus({ entries, check, appVersion, onChange = () => {}, random = Math.random, now = Date.now, setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout }) {
+export function createServerStatus({ entries: saved, check, appVersion, onChange = () => {}, random = Math.random, now = Date.now, setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout, cloud = () => false }) {
+  const entries = () => saved().filter((entry) => !entry.origin || !cloud(entry.origin));
   const rows = new Map();
   let stopped = false;
   let started = false;

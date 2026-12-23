@@ -10,6 +10,7 @@ import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
 import type { Bot, Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ASK_DARK_PRIMARY, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskCard, AskError, returnFocusToComposer } from "./AskCard";
+import { CardLoginSave, canSaveCardLogin } from "./CardLoginSave";
 import { ELEVATED_CARD } from "./elevated";
 import { CookieImportDialog } from "./browser/cookie-import";
 import { HandoffPreview } from "./HandoffPreview";
@@ -61,6 +62,7 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
   const [explained, setExplained] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const importFor = useSignInImport(botId, threadId, !end && card.place === "browser" && card.need === "sign_in" ? card.site : "");
   const ref = { botId, threadId, messageId: message.id, place: card.place };
   const instruction = card.instruction ?? "";
@@ -99,6 +101,7 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
   const preview = showPreview ?? (newest === null || newest === message.id);
   const minutesLeft = card.expiresAt ? Math.max(1, Math.ceil((card.expiresAt - Date.now()) / 60_000)) : null;
   const here = signInHostIsHere();
+  const canSave = card.need === "sign_in" && Boolean(card.url) && canSaveCardLogin(card.place);
 
   return (
     <>
@@ -106,12 +109,17 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
         ariaLabel={t("handoff.cardLabel", { name: botName, instruction })}
         kicker={{ icon: placeIcon(card.place), label: placeLabel, meta: minutesLeft !== null && minutesLeft <= 30 ? t("handoff.minutesLeft", { minutes: minutesLeft }) : undefined }}
         title={handoffTitle(card.need)}
-        subtitle={<bdi dir="auto">{instruction}</bdi>}
+        subtitle={<>
+          <bdi dir="auto">{instruction}</bdi>
+          {card.place === "browser" && card.need === "captcha" && (
+            <p className="mt-2 font-medium text-ink">{t("handoff.captchaWarning")}</p>
+          )}
+        </>}
         media={preview && card.place !== "local" ? (
           <HandoffPreview botId={botId} threadId={threadId} place={card.place} onOpen={takeOver} disabled={pending !== null}
             label={t("handoff.previewLabel", { name: botName, place: placeLabel })} />
         ) : undefined}
-        footer={<>
+        footer={saving ? undefined : <>
           {!noting && (
             <button type="button" onClick={() => setNoting(true)} className={cn(ASK_QUIET_BUTTON, "me-auto -ms-2")}>{t("handoff.addNote")}</button>
           )}
@@ -130,31 +138,42 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
           </button>
         </>}
       >
-        {noting && (
-          <input
-            dir="auto"
-            autoFocus
-            value={note}
-            maxLength={HANDOFF_NOTE_MAX}
-            onChange={(event) => setNote(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") { setNoting(false); setNote(""); } }}
-            aria-label={t("handoff.noteLabel", { name: botName })}
-            placeholder={t("handoff.notePlaceholder", { name: botName })}
-            className="h-9 w-full rounded-full bg-ink/[0.045] px-3.5 text-[14px] text-ink outline-none ring-[0.5px] ring-ink/[0.14] placeholder:text-ink-tertiary focus:ring-ink/30"
-          />
-        )}
-        {explained && <p role="note" className="text-[13px] leading-snug text-ink">{t(here ? "signIn.local.explain" : "signIn.local.explainHost", { name: botName })}</p>}
-        {(card.need === "sign_in" || card.need === "payment") && (
-          <p className={cn("flex items-center gap-1 text-[12px] text-ink-tertiary", (noting || explained) && "mt-2")}>
-            <LockKeyhole size={11} aria-hidden="true" /> {t("handoff.private")}
-          </p>
-        )}
-        {importFor && (
-          <button type="button" onClick={() => setImporting(true)} disabled={pending !== null} data-handoff-import=""
-            className={cn(ASK_QUIET_BUTTON, "-ms-2 mt-2")}>
-            <KeyRound size={14} aria-hidden="true" />{t("handoff.importSignIn")}
-          </button>
-        )}
+        {saving ? (
+          <CardLoginSave botId={botId} botName={botName} threadId={threadId} messageId={message.id} url={card.url} site={card.site} note={note}
+            onClose={() => setSaving(false)} onSaved={onSettled} />
+        ) : <>
+          {noting && (
+            <input
+              dir="auto"
+              autoFocus
+              value={note}
+              maxLength={HANDOFF_NOTE_MAX}
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Escape") { setNoting(false); setNote(""); } }}
+              aria-label={t("handoff.noteLabel", { name: botName })}
+              placeholder={t("handoff.notePlaceholder", { name: botName })}
+              className="h-9 w-full rounded-full bg-ink/[0.045] px-3.5 text-[14px] text-ink outline-none ring-[0.5px] ring-ink/[0.14] placeholder:text-ink-tertiary focus:ring-ink/30"
+            />
+          )}
+          {explained && <p role="note" className="text-[13px] leading-snug text-ink">{t(here ? "signIn.local.explain" : "signIn.local.explainHost", { name: botName })}</p>}
+          {(card.need === "sign_in" || card.need === "payment") && (
+            <p className={cn("flex items-center gap-1 text-[12px] text-ink-tertiary", (noting || explained) && "mt-2")}>
+              <LockKeyhole size={11} aria-hidden="true" /> {t("handoff.private")}
+            </p>
+          )}
+          {canSave && (
+            <button type="button" onClick={() => setSaving(true)} disabled={pending !== null} data-handoff-save-login=""
+              className={cn(ASK_QUIET_BUTTON, "-ms-2 mt-2")}>
+              <KeyRound size={14} aria-hidden="true" />{t("signIn.saveLogin")}
+            </button>
+          )}
+          {importFor && (
+            <button type="button" onClick={() => setImporting(true)} disabled={pending !== null} data-handoff-import=""
+              className={cn(ASK_QUIET_BUTTON, "-ms-2 mt-2")}>
+              <KeyRound size={14} aria-hidden="true" />{t("handoff.importSignIn")}
+            </button>
+          )}
+        </>}
         {localError && <AskError>{localError}</AskError>}
       </AskCard>
       {importFor && (

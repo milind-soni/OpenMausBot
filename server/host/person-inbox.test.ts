@@ -127,7 +127,7 @@ describe("asks routed to a person", () => {
     const f = fixture();
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
-    const sent = f.team.route(ask("reporter", "Reporter", "rep-shared"));
+    const sent = f.team.route({ ...ask("reporter", "Reporter", "rep-shared"), denial: { threadId: "rep-shared", requestId: "req-1", messageId: asked.id } });
     const inbox = f.inboxOf(BEN);
     expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
     const copy = f.lines(inbox.threadId)[0]!;
@@ -174,10 +174,13 @@ describe("asks routed to a person", () => {
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("keeps the approval and its Deny action outside a team", () => {
     const f = fixture({ team: false });
-    const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    const denial = { threadId: "rep-main", requestId: "req", messageId: "card" };
+    const one = { ...ask("reporter", "Reporter", "rep-main"), denial };
+    const routed = f.team.route(one);
+    expect(routed).toBe(one);
+    expect(routed?.denial).toEqual(denial);
   });
 });
 
@@ -233,6 +236,19 @@ describe("what still waits on the person", () => {
     expect(f.team.inbox.wire(inbox)).toEqual({ inbox: true, inboxChangedAt: expect.any(Number) });
     expect(f.lines(inbox).map((row) => row.card)).toEqual([expect.objectContaining({ answered: "allow" }), expect.objectContaining({ dismissed: true })]);
     expect(f.team.inbox.wire("rep-shared"), "only the inbox says it is one").toEqual({});
+  });
+
+  it("sends an answer to the conversation whose ask is still open when one request reached two", () => {
+    const f = fixture();
+    const settled = asked(f, "rep-shared", "req-1");
+    asked(f, "rep-weekly", "req-1");
+    asked(f, "rep-q4", "req-2");
+    const inbox = f.inboxOf(BEN).threadId;
+    expect(f.team.inbox.openAsks(inbox)).toBe(3);
+    f.store.patchMessage("rep-shared", settled.id, { card: { ...card("req-1"), answered: "unavailable", dismissed: true } });
+    expect(f.team.inbox.openAsks(inbox), "the settled copy waits no longer; the rest still do").toBe(2);
+    expect(f.team.inbox.answeredIn(inbox, "req-1"), "the answer goes where the ask is still open").toBe("rep-weekly");
+    expect(f.team.inbox.answeredIn(inbox, "req-2"), "a different pending ask still waits").toBe("rep-q4");
   });
 
   it("never counts what is only news: a message, a routine's report or a failure", () => {

@@ -18,7 +18,8 @@ beforeEach(() => {
     const url = String(input instanceof Request ? input.url : input);
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const body = url.includes("/api/connectors/catalog") ? { cards: [{ slug: "github", label: "GitHub", blurb: "", logo: null, domain: null }], source: "api", configured: true, mode: "managed" }
-      : url.includes("/api/connectors?") ? { services: { github: { connected: false } } } : url.includes("/saved-logins") ? { choices: [] } : { done: true };
+      : url.includes("/api/connectors?") ? { services: { github: { connected: false } } } : url.includes("/saved-logins") ? { choices: [] }
+      : url.includes("/save-login?") ? { site: "example.edu", signInHost: "sso.example.org" } : { done: true };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -52,6 +53,16 @@ describe("a step the bot handed to the person", () => {
     expect(container.querySelector("[data-preview-phase]")?.getAttribute("aria-label")).toBe("Take over Scout's Browser");
     expect([...card.querySelectorAll("button")].map((one) => one.textContent?.trim()).slice(-3)).toEqual(["Skip", "I'm done", "Take over"]);
     expect(button("Take over")!.className).toContain("ui-button-primary");
+  });
+
+  it("warns about shared network restrictions only during a pending browser CAPTCHA", async () => {
+    const warning = "If the site blocks access, stop trying. Other devices on this network may also be affected.";
+    await show([row("m1", handoff())]);
+    expect(container.textContent).toContain(warning);
+    for (const fields of [{ place: "cloud" }, { place: "local" }, { need: "sign_in" }, { done: true }] as const) {
+      await show([row("m1", handoff(fields))]);
+      expect(container.textContent).not.toContain(warning);
+    }
   });
 
   it("Take over opens the place full size, on its request", async () => {
@@ -131,6 +142,93 @@ describe("a step the bot handed to the person", () => {
     await show([row("m1", { url: "https://notion.so", site: "notion.so", place: "browser" })]);
     expect(container.querySelector('[data-shell="kicker"]')).toBeNull();
     expect(container.textContent).toContain("notion.so");
+  });
+});
+
+const type = async (selector: string, value: string) => {
+  const field = container.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const submitLogin = async () => {
+  await act(async () => { container.querySelector<HTMLFormElement>("form[data-login-form]")!.requestSubmit(); await new Promise((done) => setTimeout(done, 0)); });
+};
+const signIn = (fields: Partial<SignInRequestCardData> = {}) => handoff({
+  need: "sign_in", instruction: "Sign in to the portal on the open page.", url: "https://example.edu/login", site: "example.edu", ...fields,
+});
+
+describe("saving a login from a bot's sign-in step", () => {
+  it("opens masked username and password fields in place of the answers, and saves them through the card", async () => {
+    await show([row("m1", signIn())]);
+    await act(async () => button("Save a login")!.click());
+    expect(container.querySelector('[data-testid="sign-in-save"]')?.textContent).toContain("Save the username and password for example.edu.");
+    expect(container.querySelector('input[name="password"]')?.getAttribute("type")).toBe("password");
+    for (const label of ["Skip", "I'm done", "Take over", "Save a login"]) expect(button(label)).toBeUndefined();
+    await type('input[name="username"]', "alice");
+    await type('input[name="password"]', "fake-card-pass");
+    await submitLogin();
+    const saved = calls.filter((call) => call.url.endsWith("/sign-in-cards/m1/save-login"));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.body).toEqual({ threadId: "t1", username: "alice", password: "fake-card-pass" });
+    expect(container.querySelector('[data-testid="sign-in-save"]')).toBeNull();
+  });
+
+  it("adds the sign-in page open on another site only when the person ticks it", async () => {
+    await show([row("m1", signIn())]);
+    await act(async () => button("Save a login")!.click());
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    const tick = container.querySelector<HTMLInputElement>('input[name="signInHost"]')!;
+    expect(tick.checked).toBe(false);
+    await act(async () => tick.click());
+    await type('input[name="password"]', "fake-card-pass");
+    await submitLogin();
+    expect(calls.find((call) => call.url.endsWith("/sign-in-cards/m1/save-login"))?.body)
+      .toEqual({ threadId: "t1", username: "", password: "fake-card-pass", signInHost: "sso.example.org" });
+  });
+
+  it("sends the note the person typed with the saved login", async () => {
+    await show([row("m1", signIn())]);
+    await act(async () => button("Add a note")!.click());
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Note for Scout"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Used the work account");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save a login")!.click());
+    await type('input[name="password"]', "fake-card-pass");
+    await submitLogin();
+    expect(calls.find((call) => call.url.endsWith("/sign-in-cards/m1/save-login"))?.body)
+      .toEqual({ threadId: "t1", username: "", password: "fake-card-pass", note: "Used the work account" });
+  });
+
+  it("Cancel goes back to the step's answers without saving", async () => {
+    await show([row("m1", signIn())]);
+    await act(async () => button("Save a login")!.click());
+    await act(async () => button("Cancel")!.click());
+    expect(button("I'm done")).toBeDefined();
+    expect(calls.some((call) => call.url.endsWith("/save-login"))).toBe(false);
+  });
+
+  it.each([
+    ["a step that is not a sign-in", { need: "captcha" as const }],
+    ["a sign-in with no page named", { url: "", site: "" }],
+    ["a sign-in on a computer, where fill_login cannot reach", { place: "cloud" as const }],
+  ])("is not offered for %s", async (_label, fields) => {
+    await show([row("m1", signIn(fields))]);
+    expect(button("I'm done")).toBeDefined();
+    expect(button("Save a login")).toBeUndefined();
+  });
+
+  it("is not offered from a desktop paired to another computer", async () => {
+    (window as unknown as { ogb: unknown }).ogb = { remoteClient: { active: true } };
+    try {
+      await show([row("m1", signIn())]);
+      expect(button("Save a login")).toBeUndefined();
+    } finally {
+      delete (window as unknown as { ogb?: unknown }).ogb;
+    }
   });
 });
 

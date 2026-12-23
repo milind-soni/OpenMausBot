@@ -252,6 +252,14 @@ whole window to a new ephemeral thread, with no failed-resume notice. ACP
 agents, Pi, Muse Code and the API models keep the call described above whatever
 the setting says, and so does Claude Code without the hook channel.
 
+On Codex 0.177.4 and newer, a warm room sends its current Skills index as
+application context on each turn. Compaction restores that context without
+restoring an older index from the launch instructions. Older or unrecognized
+versions start a fresh thread when the index changes. Changes to the
+requester, profile, standing rules, Team memory, connected app permissions
+(including allowed accounts), or saved browser logins start a fresh thread
+before the next prompt is sent.
+
 Every other turn is the call described above, unchanged:
 
 | When | The member's turn |
@@ -266,7 +274,7 @@ Every other turn is the call described above, unchanged:
 | **Its measured context here is lower than after its turn before, in the same native session** | whole transcript. A session's context only grows from one turn's end to the next, so it was compacted, trimmed or replaced, whatever the hooks said |
 | Its last turn here ended more than ten minutes ago (the driver's own idle time, counted from when that turn ended, however long it ran) | whole transcript |
 | It missed more lines than the window holds | whole transcript |
-| Its model, folder, instructions, approval level, tools, connections or `claudeUserMcp` changed, or the engine instance was reloaded | whole transcript |
+| Its model, folder, standing rules, approval level, tools, connections or `claudeUserMcp` changed, Claude Code's stable instructions changed, or the engine instance was reloaded | whole transcript |
 | A guest's turn | whole transcript, nothing remembered |
 
 A compaction is therefore noticed in two ways: the engine's hook says so
@@ -344,8 +352,8 @@ warm process, as before; with it on, the second turn holds only the new lines
 in the same process; a turn after another member's is the whole window on a
 new session; so is a turn after a failed one and after a stopped one; Compact
 now starts a fresh session with the usual line, and the next turn is a delta
-against it; a line posted with `post_to_room` while the member worked arrives
-once, in its next turn, under its provenance note; a refused `--resume` ends
+against it; a line posted with `post_to_room` while the member worked starts
+its own line in the room and never reaches the member's turns there; a refused `--resume` ends
 with the whole turn on a new session and the driver's notice; after the fake
 CLI compacts the session (its hooks reach the harness with the room's thread
 and the member) the next turn is the whole window again. No real engine

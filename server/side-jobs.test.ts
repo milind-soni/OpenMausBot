@@ -8,7 +8,7 @@ import { ChatHttpError } from "./drivers/openai-chat-refusals.ts";
 import { createMemoryUpkeep, NO_TEXT_ENGINE, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { createJobSlots } from "./job-slots.ts";
-import { createSideJobs, helperSelection, type SideJobBot, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
+import { createSideJobs, helperSelection, reliedOnEngines, type SideJobBot, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 import { ensureWorkspace, workspaceDir, WORKSPACES_DIR } from "./workspace.ts";
 
 type Booked = { row: Parameters<SideJobsDeps["book"]>[0]; tokensReported: boolean; notificationThreadId: string };
@@ -25,7 +25,7 @@ function textEngine(instanceId: string, driverKind: string, reply: (prompt: stri
     instanceId,
     driverKind,
     enabled: true,
-    models,
+    models: { ...models },
     adapter: { capabilities: { agentsMcp: true } },
     generateText: async (prompt, options) => {
       calls.push({ prompt, options });
@@ -102,6 +102,56 @@ function setup(options: { helper?: { instanceId: string; model?: string } | null
   return { jobs, state, claude, openrouter, acp, codex };
 }
 
+describe("the meeting's selected model", () => {
+  it("keeps a warm director on the chosen model and effort, and honors changes and spend limits", async () => {
+    const { state, jobs, claude } = setup();
+    const selection = { instanceId: "claude", model: "claude-opus-5-5", effort: "max" as const };
+    state.bots.get("claude")!.modelSelection = selection;
+    const ask = vi.fn(async () => "hello");
+    const open = vi.fn(() => ({ ask, closed: false, close: vi.fn() }));
+    claude.instance.openTextSession = open;
+    const session = jobs.session("meeting-director", "claude", "direct")!;
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ model: selection.model, effort: "max" }));
+    state.cappedBots.add("claude");
+    await expect(session.ask("more")).rejects.toThrow(/usage cap/);
+    expect(ask).not.toHaveBeenCalled();
+    state.bots.get("claude")!.modelSelection = { ...selection, model: "claude-sonnet-5-5" };
+    expect(session.closed).toBe(true);
+  });
+
+  it.each(["meeting-director", "meeting-route"] as const)("pins %s without silently switching to a helper or a cheaper model", async job => {
+    const { state, jobs, openrouter, codex } = setup();
+    const selection = { instanceId: "openrouter", model: "my-provider/mine", variant: "thinking" };
+    state.bots.get("openrouter")!.modelSelection = selection;
+    await jobs.text(job, "openrouter")!.generateText("Which person?");
+    expect(openrouter.calls[0]?.options).toMatchObject({ model: selection.model, variant: selection.variant });
+    expect(openrouter.calls[0]?.options?.fallback).toBeUndefined();
+    const native = { instanceId: "codex", model: "gpt-fake-default", effort: "xhigh" as const };
+    state.bots.get("codex")!.modelSelection = native;
+    await jobs.text(job, "codex")!.generateText("What changed?");
+    expect(codex.calls[0]?.options).toMatchObject({ model: native.model, effort: native.effort, requireModel: true });
+    expect(jobs.text(job, "pi")).toBeNull();
+    state.cappedBots.add("codex");
+    await expect(jobs.text(job, "codex")!.generateText("more")).rejects.toThrow(/usage cap/);
+    expect(codex.calls).toHaveLength(1);
+  });
+
+  it("respects the provider default and a blocked selection for both kinds of director", async () => {
+    const { state, jobs, claude } = setup({ modelAllowed: ({ model }) => model !== "blocked" });
+    const open = vi.fn<NonNullable<SideJobInstance["openTextSession"]>>(() => ({ ask: async () => "answer", closed: false, close: vi.fn() }));
+    claude.instance.openTextSession = open;
+    claude.instance.models.default = "chosen-default";
+    expect(jobs.session("meeting-director", "claude", "direct")).toBeTruthy();
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ model: "chosen-default" }));
+    expect(open.mock.calls[0]?.[0]).not.toHaveProperty("effort");
+    state.bots.get("claude")!.modelSelection.model = "blocked";
+    expect(jobs.session("meeting-director", "claude", "direct")).toBeNull();
+    expect(jobs.text("meeting-director", "claude")).toBeNull();
+    expect(jobs.text("meeting-route", "claude")).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("background model settings", () => {
   const file = join(DATA_DIR, "config.json");
   beforeEach(() => {
@@ -111,6 +161,12 @@ describe("background model settings", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     rmSync(file, { force: true });
+  });
+
+  it("names the engines the server relies on itself, each once: the helper and the saved model for new bots", () => {
+    expect(reliedOnEngines({}, {})).toEqual([]);
+    expect(reliedOnEngines({ helper: { instanceId: "grok" }, defaultModelSelection: { instanceId: "claude" }, newBotDefaults: { profile: { modelSelection: { instanceId: "claude" } } } }, {})).toEqual(["grok", "claude"]);
+    expect(reliedOnEngines({ helper: { instanceId: "grok" } }, { OMB_HELPER_INSTANCE: "" }), "switched off").toEqual([]);
   });
 
   it("is unset by default, and needs an instance before a model means anything", () => {
