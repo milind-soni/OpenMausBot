@@ -66,11 +66,11 @@ export class OwnListeners {
     this.now = options.now ?? Date.now;
   }
 
-  has(port: number): boolean {
+  has(port: number, freshDevTools = false): boolean {
     if (this.fixed.has(port) || processPorts.has(port) || reportedPorts.has(port)) return true;
     // Read fresh: a bot's page may look for a stream server the moment it opens.
     if (this.streamPorts().includes(port)) return true;
-    if (this.now() - this.devTools.at >= DEVTOOLS_SCAN_MS) this.devTools = { at: this.now(), ports: new Set(this.devToolsPorts()) };
+    if (freshDevTools || this.now() - this.devTools.at >= DEVTOOLS_SCAN_MS) this.devTools = { at: this.now(), ports: new Set(this.devToolsPorts()) };
     return this.devTools.ports.has(port);
   }
 
