@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
+import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
 import { admit } from "../admission.ts";
 import {
   beginHeldChannelQueueSteer,
@@ -30,7 +31,7 @@ import { messageTextRefusal } from "../message-text.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
 import { refusalBody } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
-import { personOf, promptWithReply, type PersonName } from "../replies.ts";
+import { personOf, pressedTarget, promptWithReply, type PersonName } from "../replies.ts";
 import { clientGroupPatchViolation, fromPairedDevice, pairedDeviceGroupPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import type { RoomContextTracker } from "../room-context.ts";
 import { parseConversationTurnTimeout } from "../room-turn-timeout.ts";
@@ -49,18 +50,20 @@ import { conversationLanguage } from "../server-lines.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import type { MeetingLineHandlers } from "./room-meeting.ts";
+import { parseMeetingCutOff } from "../../shared/meeting-cut-off.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
-export interface ChannelRouteDeps {
+export interface ChannelRouteDeps extends MeetingLineHandlers {
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;
   store: Pick<Store,
-    | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
+    | "patchMessage" | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
     | "createGroupTask" | "forkGroupTask" | "appendMessage">;
   cfg: Pick<AppConfig, "budgets">;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
@@ -117,7 +120,7 @@ export interface ChannelRouteDeps {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
+    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
@@ -398,14 +401,25 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/read$/);
     if (m && method === "POST") {
+      const body = await readBody(req);
       const room = store.group(m[1]);
       if (!room) return json(res, 404, { error: "no such room" });
-      const body = await readBody(req);
+      if (body?.unread === true) {
+        const { threadId } = body;
+        if (room.dm || typeof threadId !== "string" || body.threadIds !== undefined) return json(res, 400, { error: "expected one room thread" });
+        if (!store.groupTaskByThread(room.id, threadId)) return json(res, 404, { error: "no such channel task" });
+        const personal = deps.personMarkRoom?.(auth, room, true, threadId);
+        if (personal) return json(res, 200, { group: personal });
+        const group = store.markGroupThreadUnread(room.id, threadId, true, undefined, true)!;
+        broadcast({ kind: "group", group: publicGroupState(group) });
+        return json(res, 200, { group: own(publicGroupState(group)) });
+      }
       // Several of the room's threads in one request and one frame: the feed reads marks older than itself this way.
       if (Array.isArray(body?.threadIds)) {
         const asked: unknown[] = body.threadIds;
         if (room.dm || asked.length > MAX_READ_THREADS || asked.some((id) => typeof id !== "string")) return json(res, 400, { error: "threadIds must be up to 500 of the room's threads" });
-        const threadIds = [...new Set(asked as string[])].filter((id) => store.groupTaskByThread(room.id, id));
+        const held = new Set(own(publicGroupState(room)).tasks?.filter((task) => task.manualUnread).map((task) => task.threadId));
+        const threadIds = [...new Set(asked as string[])].filter((id) => !held.has(id) && store.groupTaskByThread(room.id, id));
         let personal: WireGroup | null = null;
         let shared: GroupRecord | null = null;
         for (const id of threadIds) {
@@ -425,6 +439,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ? threadId !== room.threadId
         : !store.groupTaskByThread(room.id, threadId))) {
         return json(res, 404, { error: "no such channel task" });
+      }
+      if (!room.dm && body?.reason === "seen") {
+        const group = own(publicGroupState(room));
+        if (group.tasks?.some((task) => task.threadId === threadId && task.manualUnread)) return json(res, 200, { group });
       }
       sawThread(threadId);
       deps.threadRead?.(auth, threadId);
@@ -476,10 +494,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const textRefused = messageTextRefusal(body.text);
-      if (textRefused) return json(res, 400, { error: textRefused });
-      const text = String(body.text ?? "").trim();
-      if (!text) return json(res, 400, { error: "text required" });
+      const answering = body.widgetAction !== undefined;
+      if (answering && (!body.threadId || !body.sendId || Object.keys(body).some(key => !["threadId", "sendId", "widgetAction"].includes(key)))) {
+        return json(res, 400, { error: "send only a widget answer with its thread and send id" });
+      }
+      if (answering && auth.kind === "loopback" && !auth.desktopViewer && !auth.companionDevice) {
+        return json(res, 403, { error: "answer this card from the app" });
+      }
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such group" });
       if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "goal") {
@@ -494,6 +515,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const mentions = parseMentionPicks(body.mentions);
       if (mentions === null) return json(res, 400, { error: "mentions must be a list of up to 20 bot ids" });
+      if (body.meetingId !== undefined && (typeof body.meetingId !== "string" || !/^meeting-[\w-]{1,80}$/.test(body.meetingId) || channelMode !== "chat")) {
+        return json(res, 400, { error: "meetingId must be a meeting's id, on a chat line" });
+      }
+      const meetingId: string | undefined = body.meetingId;
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
       try {
@@ -507,14 +532,32 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (!ownsThread) {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
       }
+      if (answering && deps.threadShown && !deps.threadShown(auth, threadId)) return json(res, 404, { error: "no such thread" });
+      const sendId = parseSendId(body.sendId);
+      const press = answering ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
+      if (press && !press.ok) return json(res, press.status, { error: press.error });
+      const widgetPress = press ? { label: press.label, action: press.action } : undefined;
+      const replyTo = pressedTarget(resolveReplyTarget(threadId, press ? press.messageId : body.replyToId), widgetPress);
+      const widgetBotId = press ? replyTo?.from?.botId : undefined;
+      if (press && (!widgetBotId || replyTo?.role !== "bot" || replyTo.serverCard || group.peopleOnly || !group.memberIds.includes(widgetBotId))) {
+        return json(res, 409, { error: "this room card is unavailable" });
+      }
+      const line = press ? press.text : body.text;
+      const textRefused = messageTextRefusal(line);
+      if (textRefused) return json(res, 400, { error: textRefused });
+      const text = String(line ?? "").trim();
+      if (!text) return json(res, 400, { error: "text required" });
+      const meetingRefused = !meetingId ? null : deps.meetingLine ? deps.meetingLine(auth, group.id, threadId, meetingId) : { status: 409, code: "meeting_over", error: "Meetings are not held here." };
+      // A line the meeting took before it ended still gets its receipt when its first answer was lost.
+      const taken = meetingRefused?.code === "meeting_over" && sendId !== undefined
+        && acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode).kind === "match";
+      if (meetingRefused && !taken) return json(res, meetingRefused.status, { error: meetingRefused.error, code: meetingRefused.code });
       // What the person pointed at in a member's page: only a typed chat line carries it, and it goes to the page's bot.
       const pointing = body.pointed !== undefined && body.pointed !== null;
       if (pointing && channelMode === "goal") return json(res, 400, { error: "a goal is a plain typed message" });
       const pointed = pointing ? prepareRoomPointed(store, threadId, body.pointed) : null;
       if (pointed && !pointed.ok) return json(res, pointed.status, refusalBody(pointed));
       const pick = pointed?.pick;
-      const sendId = parseSendId(body.sendId);
-      const replyTo = resolveReplyTarget(threadId, body.replyToId);
       // A bot's shell is a loopback caller too: with no paired session and no browser origin the message
       // is stamped, not trusted as typed (readers, posting budget and transcript see the stamp), and logged.
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
@@ -538,6 +581,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
             }
             if (accepted.kind === "match") {
+              if (accepted.message.widgetPress) press?.settle();
               return { ok: true as const, threadId, message: accepted.message };
             }
             const queued = queuedChannelMessage(group.id, threadId, sendId) ?? heldQueuedChannelMessage(group.id, threadId, sendId);
@@ -549,6 +593,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               ) {
                 throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
               }
+              if (queued.widgetPress) press?.settle(queued.id);
               return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
             }
             if (unrecordedChannelSteer(group.id, threadId, { sendId })) {
@@ -565,7 +610,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
           // A new pick only (a retry above keeps its receipt): every page bot must still be here and free to answer.
-          const pageBotIds = roomPickBots(pick);
+          const pageBotIds = widgetBotId ? [widgetBotId] : roomPickBots(pick);
           if (!pageBotIds.every((id) => current.memberIds.includes(id) && store.bot(id))) {
             throw Object.assign(new Error("the bot that made this page is no longer in this room"), { status: 409 });
           }
@@ -573,12 +618,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             throw Object.assign(new Error("the bot that made this page is on hold in this room; let it answer again first"), { status: 409 });
           }
           // A program on this machine (a bot's shell, a script) reads the ids it can send again with; a person never sees them.
-          const sameName = auth.kind === "loopback" && !browserOrigin
+          // A spoken line is never sent back: the meeting says the shared name out loud instead.
+          const sameName = meetingId || press ? null : auth.kind === "loopback" && !browserOrigin
             ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
-          if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
-          const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
+          // A spoken line never holds or releases anyone: "Maya, stop" in a meeting is talk, not a command for every thread.
+          if (!press && channelMode === "chat" && !meetingId && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
+          if (meetingId) deps.meetingHearing?.(meetingId, parseMeetingCutOff(body.cutOff));
+          const board = !press && channelMode === "chat" && !via && !meetingId && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
           const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
           const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
           const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
@@ -590,13 +638,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               via,
               sender: messageSender(auth),
               trigger,
-              mentions: lineMentions,
+              widgetBotId, widgetPress, mentions: lineMentions,
               ...(pick ? { pointed: pick } : {}),
+              ...(meetingId ? { meetingId } : {}),
             });
+            press?.settle(queued.id);
+            if (meetingId) deps.meetingLineTaken?.(meetingId);
             board?.resume();
             return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
           }
-          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
+          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, widgetBotId, widgetPress, mentions: lineMentions, ...(meetingId ? { meetingId } : {}), ...(pick ? { pointed: pick } : {}) });
+          if (meetingId) deps.meetingLineTaken?.(meetingId);
+          press?.settle();
           board?.resume();
           return { ok: true as const, threadId, message };
         },
@@ -610,8 +663,17 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const waiting = channelQueueItem(group.id, m[2]);
       const notYours = waiting && owners.removeRefusal(auth, waiting.threadId, waiting.item.sender);
       if (notYours) return json(res, 403, { error: notYours, code: "queued_not_yours" });
-      if (!cancelChannelMessage(group.id, m[2])) {
-        return json(res, 404, { error: "no such queued message" });
+      if (!waiting) return json(res, 404, { error: "no such queued message" });
+      const { threadId, item } = waiting;
+      const card = item.widgetBotId ? store.messagesFor(threadId).find(row => row.widget?.settled?.queueId === item.id) : undefined;
+      const before = card?.widget;
+      if (before) reopenCancelledPress(store, threadId, item.id);
+      let cancelled = false;
+      try {
+        cancelled = cancelChannelMessage(group.id, item.id);
+        if (!cancelled) return json(res, 404, { error: "no such queued message" });
+      } finally {
+        if (!cancelled && card && before) store.patchMessage(threadId, card.id, { widget: before });
       }
       return json(res, 200, { ok: true });
     }
@@ -640,6 +702,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const current = store.group(group.id);
       if (!current) return json(res, 404, { error: "no such room" });
+      if (deps.meetingOpen?.(targetThreadId)) return json(res, 409, { error: "a meeting is going on in this thread, so each line waits its turn", code: "meeting_open" });
       const speakerBotId =
         groupSpeakers.get(targetThreadId)?.botId ??
         (targetThreadId === current.threadId ? current.busyBotId : undefined);
@@ -711,7 +774,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         });
         let prefixLength = 0;
         while (prefixLength < headGroup.length && addressed[prefixLength]) prefixLength += 1;
-        const pointedIndex = headGroup.findIndex((item) => item.pointed);
+        const pointedIndex = headGroup.findIndex((item) => item.pointed || item.widgetBotId);
         const steerCount = pointedIndex >= 0 ? Math.min(prefixLength, pointedIndex) : prefixLength;
         const steerGroup = headGroup.slice(0, steerCount);
         const admissionGroup = steerGroup.length > 0 ? steerGroup : headGroup.slice(0, 1);
@@ -853,6 +916,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (drained === "started") return json(res, 200, { ok: true, started: true, threadId: targetThreadId });
           if (drained === "failed") return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, blockedBy: "interrupted" });
           if (drained === "missing") return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
+          if (drained === "ended") return json(res, 409, { error: "This meeting has ended.", code: "meeting_over" });
         }
         const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
         return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });

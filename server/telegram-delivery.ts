@@ -67,6 +67,10 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
         }
         const text = result.text?.trim();
         const parts = result.state === "joined" ? [] : telegramChunks(text || "No answer was available. Check the conversation in OpenMausBot.");
+        if (text && parts.length && !item.sent && allowed() && await api.rich(chatId, text, topic)) {
+          item.sent = parts.length;
+          save();
+        }
         for (let i = item.sent ?? 0; i < parts.length; i++) {
           if (!allowed()) return;
           await api.send(chatId, parts[i]!, topic);

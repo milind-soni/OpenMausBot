@@ -6,11 +6,13 @@ import { z } from "zod";
 import { BUILT_IN_SLASH_COMMANDS } from "../shared/skill-command.ts";
 import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, yamlFrontmatterValue } from "../shared/skill-md.ts";
 import type { PluginNotAdded, PluginReview, PluginReviewedSkill } from "../shared/workspace-skills.ts";
+import { readableText } from "../shared/skill-files.ts";
 import { isSkillScript, prepareSkillFolder, skillFileText, type SkillFolderFile } from "./skill-folder.ts";
 import { isPluginManifest, PLUGIN_MANIFEST as MANIFEST, splitSkillArchive } from "./workspace-skills-archive.ts";
 
 /** Read for the review only: a skill never takes them in. */
 const PLUGIN_ONLY = /(?:^|\/)(?:\.claude-plugin\/|\.mcp\.json$)/;
+const strictJson = new TextDecoder("utf-8", { fatal: true });
 const NAMES_SHOWN = 50;
 
 const pathsSchema = z.union([z.string(), z.array(z.string())]).optional().catch(undefined);
@@ -67,10 +69,17 @@ export function readPluginUpload(entries: readonly SkillFolderFile[]): PluginUpl
   return { manifest: parsed.data, files, digest: digestOf(files) };
 }
 
+/** A manifest is JSON this app parses and whose paths must match files byte for byte, so it decodes strictly:
+ * an invalid byte makes the manifest unreadable rather than turning a path into mojibake that matches nothing. */
 function readJson(files: readonly SkillFolderFile[], path: string): unknown {
   const file = files.find((entry) => entry.path === path);
-  const text = file ? skillFileText(file.content) : null;
-  if (text === null) return undefined;
+  if (!file) return undefined;
+  let text: string;
+  try {
+    text = typeof file.content === "string" ? file.content : strictJson.decode(file.content);
+  } catch {
+    return undefined;
+  }
   try {
     return JSON.parse(text.replace(/^﻿/, ""));
   } catch {
@@ -184,7 +193,7 @@ function reviewSkill(files: readonly SkillFolderFile[], label: string): PluginRe
     description: prepared.parsed.description,
     scripts: prepared.files.filter(isSkillScript).length,
     warnings: prepared.warnings,
-    ...(files.some((file) => skillFileText(file.content)?.includes("CLAUDE_PLUGIN_ROOT")) ? { needsPluginFiles: true as const } : {}),
+    ...(files.some((file) => readableText(file.content)?.includes("CLAUDE_PLUGIN_ROOT")) ? { needsPluginFiles: true as const } : {}),
   };
 }
 

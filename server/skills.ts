@@ -36,7 +36,7 @@ import {
 import { workspaceDir } from "./workspace.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
-export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
+export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;
@@ -189,7 +189,7 @@ export function manifestFromFile(path: string): SkillManifest | null {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     const result = skillManifestSchema.safeParse(parsed);
     if (!result.success) return null;
-    const manifest: SkillManifest = {};
+    const manifest: SkillManifest = Object.create(null);
     for (const [name, entry] of Object.entries(result.data)) {
       if (isSkillName(name)) manifest[name] = entry;
     }
@@ -202,14 +202,14 @@ export function manifestFromFile(path: string): SkillManifest | null {
 export function readManifest(botId: string): SkillManifest {
   const securePath = manifestPath(botId);
   // Corrupt protected state fails closed; never fall back to the agent-writable legacy manifest.
-  if (existsSync(securePath)) return manifestFromFile(securePath) ?? {};
+  if (existsSync(securePath)) return manifestFromFile(securePath) ?? Object.create(null);
 
   const legacyRoot = existingSkillsRoot(botId);
-  if (!legacyRoot) return {};
+  if (!legacyRoot) return Object.create(null);
   const legacyPath = join(legacyRoot, "skills.json");
-  if (!existsSync(legacyPath)) return {};
-  const legacy = manifestFromFile(legacyPath) ?? {};
-  const migrated: SkillManifest = {};
+  if (!existsSync(legacyPath)) return Object.create(null);
+  const legacy: SkillManifest = manifestFromFile(legacyPath) ?? Object.create(null);
+  const migrated: SkillManifest = Object.create(null);
   for (const [name, entry] of Object.entries(legacy)) {
     // No workspace-authored bit may carry enablement into secure state.
     const {
@@ -697,7 +697,7 @@ const stagedSkillWriteSchema = z.object({
     ctx.addIssue({ code: "custom", message: "updated skills require their reviewed base revision" });
   }
 });
-const stagedStoreSchema = z.object({ writes: z.record(z.string(), stagedSkillWriteSchema) });
+export const stagedStoreSchema = z.object({ writes: z.record(z.string(), stagedSkillWriteSchema) });
 
 function stagedPath(botId: string): string {
   return join(skillStateDir(botId), "staged.json");

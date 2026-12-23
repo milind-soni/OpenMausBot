@@ -7,9 +7,11 @@
 // one refuses that file instead.
 import { z } from "zod";
 
-import { holdsCredential, scrubHeldSecrets } from "./redact.ts";
+import { holdsCredential, holdsHeldCredential } from "./redact.ts";
+import { unsafeFileNameProblem } from "../electron/skill-folder-plan.mjs";
 
-/** Per skill: how many files beside SKILL.md, the bytes of each and of all together, and how deep a path may go. */
+/** Per skill: how many files beside SKILL.md, the bytes of each and of all together, and how deep a path may go. The
+ * bytes one path segment may hold are shared with the folder writer, so a file the gate admits can always be stored. */
 export const SKILL_FILE_LIMITS = { files: 30, fileBytes: 128 * 1024, bytes: 512 * 1024, depth: 6, segmentBytes: 120 } as const;
 
 export type SkillFileRefusal = "name" | "hidden" | "generated" | "deep" | "secret_name" | "binary" | "large" | "secret" | "duplicate" | "full";
@@ -21,20 +23,16 @@ export interface SkillFile {
 }
 
 const GENERATED = new Set(["node_modules", "__pycache__", "venv"]);
-const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$/i;
 const SECRET_NAME = /^(?:.+\.(?:env|pem|key|p12|pfx|keystore|jks|kdbx|ppk|gpg|asc|crt|cer|der)|env(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials?(?:\..*)?|secrets?(?:\..*)?|.+[-_.]secrets?\.[a-z]+|tokens?\.(?:json|txt|ya?ml)|auth\.json|service[-_]?account.*\.json|netrc|npmrc|pypirc)$/i;
 const encoder = new TextEncoder();
 const bytesOf = (text: string) => encoder.encode(text).length;
-const unsafeCharacter = (char: string) => char < " " || char === "\u007f" || '<>:"|?*\\'.includes(char);
-
 /** Why `path` can't be a file beside SKILL.md, by its name alone; null when it can. At least as strict as the rule a
  * skill folder is stored by, so whatever passes here is stored whole when it is added. */
 export function skillFilePathProblem(path: string): SkillFileRefusal | null {
   if (!path || path.length > 300) return "name";
   const parts = path.split("/");
   for (const part of parts) {
-    if (!part || part === "." || part === ".." || [...part].some(unsafeCharacter) || /[. ]$/.test(part) ||
-      WINDOWS_DEVICE.test(part) || bytesOf(part) > SKILL_FILE_LIMITS.segmentBytes) return "name";
+    if (unsafeFileNameProblem(part)) return "name";
     if (part.startsWith(".")) return "hidden";
     if (GENERATED.has(part.toLowerCase())) return "generated";
     if (part.toLowerCase() === "skill.md") return "name";
@@ -45,7 +43,16 @@ export function skillFilePathProblem(path: string): SkillFileRefusal | null {
 
 const strictText = new TextDecoder("utf-8", { fatal: true });
 
-/** The file's text, or null for one that is not UTF-8 text (a picture, an archive, a compiled file). */
+/** The file's text if it decodes at all, for reading: a stray byte becomes the replacement character rather
+ * than hiding the rest of the file. Admission and credential checks use `skillFileText`, never this. */
+export function readableText(content: string | Uint8Array): string | null {
+  const text = typeof content === "string" ? content : new TextDecoder("utf-8").decode(content);
+  return text.includes("\u0000") ? null : text;
+}
+
+/** The file's text, or null for one that is not UTF-8 text (a picture, an archive, a compiled file). Text that
+ * decodes only with a replacement character is refused. A caller that inspects the text for a credential must
+ * decide what `null` means itself; it is not a clean file. */
 export function skillFileText(content: string | Uint8Array): string | null {
   let text: string;
   if (typeof content === "string") text = content;
@@ -66,7 +73,7 @@ export function skillFileProblem(path: string, content: string | Uint8Array): Sk
   const text = skillFileText(content);
   if (text === null) return "binary";
   if (bytesOf(text) > SKILL_FILE_LIMITS.fileBytes) return "large";
-  return holdsCredential(text) || scrubHeldSecrets(text) !== text ? "secret" : null;
+  return holdsCredential(text) || holdsHeldCredential(text) ? "secret" : null;
 }
 
 const WORDS: Record<SkillFileRefusal, string> = {
