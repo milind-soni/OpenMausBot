@@ -8,7 +8,6 @@ const { englishText } = nativeText;
 export { createCloudPowerGate, openSleepingCloud } from "./cloud-power.mjs";
 
 export const CLOUD_HOME_NAME = "My Cloud";
-export const CLOUD_MACHINE_STATUSES = Object.freeze(["provisioning", "ready", "stopped", "payment-problem", "failed"]);
 export const CLOUD_MACHINE_CONNECTABLE = Object.freeze(["ready"]);
 // The Admin's `cloud.state` words, contract version 1.
 const ADMIN_STATES = Object.freeze({
@@ -368,4 +367,12 @@ export function cloudPageSenderAllowed(event, { contents, homeOrigin, activeOrig
   if (!contents || !homeOrigin || activeOrigin !== homeOrigin) return false;
   if (event?.sender !== contents || !event.senderFrame || event.senderFrame !== contents.mainFrame) return false;
   try { return new URL(event.senderFrame.url).origin === homeOrigin; } catch { return false; }
+}
+
+/** Whether this browser session (`fetch`: the window's own, with its cookie) is signed in at `origin`. */
+export async function cloudHomeSignedIn(fetch, origin, timeoutMs = 5_000) {
+  try {
+    const response = await fetch(`${origin}/api/auth/session`, { credentials: "include", signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok && (await response.json())?.kind === "session";
+  } catch { return false; }
 }

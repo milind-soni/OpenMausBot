@@ -383,6 +383,46 @@ describe("a person and the bot sharing one browser", () => {
     expect(refused.isError).toBe(true);
     expect(text(refused)).toContain("agent_browser_eval is refused here for now");
   });
+
+  it("keeps login evaluation on the original tab when another tab comes to the front", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const login = service.loginDeps(target);
+    await call("agent_browser_tabs", { action: "new", url: "https://example.com/other" });
+    expect(await login.engine(["eval", "document.title"])).toEqual({ result: "Sign up" });
+  });
+
+  it("retires login holds when the browser exits unexpectedly", async () => {
+    let exited!: () => void;
+    const stopped = new Promise<void>(resolve => { exited = resolve; });
+    const { service, call, target, backend } = setup({ releaseEgress: () => exited() });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    backend.chrome.exit("killed");
+    await stopped;
+    await call("agent_browser_open", { url: "https://example.com/other" });
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
+
+  it("refuses a room preview while a fill_login hold is active", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
+  });
+
+  it("drops a room preview whose capture overlapped fill_login typing", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const page = service.profile(target).active()!.page;
+    const screenshot = page.screenshot.bind(page);
+    vi.spyOn(page, "screenshot").mockImplementationOnce(async options => {
+      await service.withSecretInput(target, async () => ({ ok: false, text: "not filled" }));
+      return screenshot(options);
+    });
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
 });
 
 describe("a call the browser never answers", () => {
@@ -395,6 +435,16 @@ describe("a call the browser never answers", () => {
     expect(text(lost)).toContain("The browser did not answer this agent_browser_snapshot call.");
     const busy = await call("agent_browser_status");
     expect(text(busy)).toContain("still busy with an earlier agent_browser_snapshot call");
+  });
+
+  it("keeps a blank restart pending across a failed open", async () => {
+    const { call, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await call("restart_browser");
+    vi.spyOn(backend, "open").mockRejectedValueOnce(new Error("not ready"));
+    await call("agent_browser_status");
+    await call("agent_browser_status");
+    expect(backend.opened.at(-1)?.fresh).toBe(true);
   });
 
   it("refuses a restart while bot work runs, and restarts on one blank tab", async () => {
@@ -766,6 +816,17 @@ describe("browsers on one computer", () => {
     await call("agent_browser_get_url", {}, tempTarget);
     expect(backend.chromes[4]!.cookies).toEqual([]);
   });
+
+  it("saves the cookie jar shortly after a person signs in through the panel, so a Chrome that dies first still keeps the sign-in", async () => {
+    const { backend, call, dataDir } = setup();
+    await call("agent_browser_open", { url: "https://example.com" });
+    const jar = join(profileDir(dataDir, "bot:a"), "omb-cookies.enc");
+    expect(existsSync(jar)).toBe(false);
+    backend.chromes[0]!.cookies.push({ name: "web_session", value: "signed-in", domain: ".example.com", path: "/", secure: true, httpOnly: true, expires: -1 });
+    backend.personTyped();
+    await sleep(5_300);
+    expect(existsSync(jar)).toBe(true);
+  }, 15_000);
 
   it("keeps running browsers open when idle timeout is 0 and never recreates cookies when erase races a live snapshot", async () => {
     const { service, backend, call, dataDir } = setup({ idleMs: () => 0 });

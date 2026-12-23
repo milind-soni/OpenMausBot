@@ -14,7 +14,7 @@ import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { claudeSignedInText } from "@/lib/claude-sign-in";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
-import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
+import { EngineCard, engineReady, NotReadyDot, providerName, type EngineCardSummary } from "./EngineLibrary";
 import { AntigravitySignIn, EngineSetup, EngineWarningNotice } from "./EngineSetup";
 import { EngineUpdate } from "./CliUpdates";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
@@ -254,7 +254,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
       <div className="flex min-h-9 items-center gap-3">
         <span aria-hidden="true" className={cn("flex size-6 shrink-0 items-center justify-center rounded-full",
           state === "signedIn" ? "bg-success/15 text-success" : "bg-control text-ink-secondary")}>
-          {state === "signedIn" ? <Check size={13} /> : <span className={cn("size-1.5 rounded-full", state === "signedOut" ? "bg-warning" : "bg-ink-tertiary")} />}
+          {state === "signedIn" ? <Check size={13} /> : state === "signedOut" ? <NotReadyDot ids={[instance.instanceId]} /> : <span className="size-1.5 rounded-full bg-ink-tertiary" />}
         </span>
         {renaming ? <RenameForm instance={instance} onDone={() => setRenaming(false)} /> : (
           <>
@@ -385,7 +385,7 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
   const browserAccounts = group === "chatgpt" && accounts.some((instance) => instance.snapshot.chatgptPlan === true || instance.authentication?.method === "browser-pkce");
   const noteId = useId();
   return (
-    <EngineCard instance={primary} summary={summaryFor(group, accounts)} bare={bare}>
+    <EngineCard instance={primary} summary={summaryFor(group, accounts)} bare={bare} accounts={shown}>
       {policy && <p className="mb-3 text-[12px] leading-relaxed text-ink-secondary">
         <span className="font-medium text-ink">{t("policy.managedBy", { organization: policy.organizationName })}</span> · {policy.reason}
       </p>}

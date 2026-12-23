@@ -20,7 +20,7 @@ import { newEventId, newId } from "../contracts.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCli, killCliTree, spawnCli, type CliOwner } from "../procs.ts";
 import { redactSecretsInText } from "../redact.ts";
-import { answersAlone } from "./permission-command.ts";
+import { mayAnswerAlone } from "./auto-approve-gate.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { parseProtocolAskQuestions, questionAnswersById, type ProtocolAskQuestion } from "../../shared/ask-question.ts";
@@ -39,6 +39,18 @@ const INTERRUPT_CONFIRM_MS = 5_000;
 const SHUTDOWN_DRAIN_MS = 10_000;
 const SHUTDOWN_KILL_GRACE_MS = 2_000;
 const MAX_TOOL_OUTPUT = 4_000;
+
+export function cleanupMuseTempDir(
+  dir: string,
+  remove: typeof rmSync = rmSync,
+  warn: (message: string, error: unknown) => void = (message, error) => console.warn(message, error),
+): void {
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[muse-code] Failed to remove temp directory ${dir}:`, error);
+  }
+}
 
 // Muse's catalog for a signed-in account (`model/list`), until the live list answers.
 const DEFAULT_MODELS: ModelCatalog = {
@@ -220,7 +232,10 @@ interface ThreadState {
   host?: Host;
   sessionId?: string;
   model?: string;
+  /** Muse's own name for the level its session runs at, as `session/start` took it. */
   approvalMode?: string;
+  /** The level the person granted, as the harness reads it: the shared gate decides on it. */
+  grantedLevel?: string;
   active?: ActiveTurn;
   pending: Map<string, Pending>;
 }
@@ -346,7 +361,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         catalogError = error instanceof Error ? error.message : String(error);
       } finally {
         await host?.close().catch(() => {});
-        if (cwd) rmSync(cwd, { recursive: true, force: true });
+        if (cwd) cleanupMuseTempDir(cwd);
       }
     };
 
@@ -465,7 +480,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         case "approval/requested": {
           const approval = params as unknown as MuseApproval;
           if (!active || !Array.isArray(approval.availableChoices)) return;
-          if (state.approvalMode === "allowAll" && answersAlone(approval.subject?.command)) {
+          if (state.approvalMode === "allowAll" && mayAnswerAlone({ approvalMode: state.grantedLevel, command: approval.subject?.command })) {
             const choice = museChoice(approval.availableChoices, "allow");
             if (choice) void decide(state, approval, choice).catch(() => {});
             return;
@@ -557,6 +572,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           await state.host.connection.command("session/setApprovalMode", { sessionId: state.sessionId, mode: approvalMode });
           state.approvalMode = approvalMode;
         }
+        state.grantedLevel = turn.approvalMode;
         return { text: turn.text, rebuilt: false, started: false };
       }
       await closeHost(state);
@@ -579,6 +595,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           state.sessionId = resumeId;
           await host.connection.command("session/setApprovalMode", { sessionId: resumeId, mode: approvalMode });
           state.approvalMode = approvalMode;
+          state.grantedLevel = turn.approvalMode;
           return { text: turn.text, rebuilt: false, started: true };
         } catch (error) {
           const kind = error instanceof MspError ? (error as MspError & { kind?: string }).kind : undefined;
@@ -594,6 +611,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
       state.sessionId = session.sessionId;
       state.model = typeof session.modelId === "string" ? session.modelId : model;
       state.approvalMode = approvalMode;
+      state.grantedLevel = turn.approvalMode;
       const rebuilt = Boolean(resumeId && turn.recoveryText);
       return { text: rebuilt ? turn.recoveryText! : turn.text, rebuilt, started: true };
     };

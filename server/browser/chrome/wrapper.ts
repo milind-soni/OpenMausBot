@@ -113,9 +113,9 @@ function boxedLaunch(box: LauncherBox, chrome: string): string[] {
   ];
 }
 
-export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const [, argumentsFile] = launcherFiles(path, platform);
+export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform, flagsPath?: string): void {
+  const [, argumentsFile] = launcherFiles(path, platform, flagsPath);
+  mkdirSync(dirname(argumentsFile ?? path), { recursive: true, mode: 0o700 });
   if (argumentsFile) {
     writeFileAtomic(argumentsFile, windowsLauncherArguments(settings), { mode: 0o600 });
     return;
@@ -124,8 +124,8 @@ export function writeLauncher(path: string, settings: LauncherSettings, platform
   if (platform !== "win32") chmodSync(path, 0o700);
 }
 
-export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform): string[] {
-  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
+export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform, flagsPath?: string): string[] {
+  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, flagsPath ?? join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
 }
 
 type Run = (file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -136,6 +136,14 @@ const run: Run = (file, args, timeoutMs, added) => new Promise((resolve, reject)
 });
 
 const WINDOWS_LAUNCHER_ARGUMENTS = "chrome-launcher.args";
+
+export function windowsLauncherFlagsPath(dataDir: string): string {
+  return join(dataDir, "browser", WINDOWS_LAUNCHER_ARGUMENTS);
+}
+
+export async function checkWindowsLauncher(path: string): Promise<void> {
+  await run(path, [], 15_000);
+}
 
 const WINDOWS_LAUNCHER = String.raw`
 using System;
@@ -152,7 +160,9 @@ public static class ChromeLauncher {
       string passed = end > 0 ? line.Substring(end).Trim() : "";
       if (passed.Length == 0) return 0;
       string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-      string[] lines = File.ReadAllLines(Path.Combine(folder, "${WINDOWS_LAUNCHER_ARGUMENTS}"), Encoding.UTF8);
+      string flags = Environment.GetEnvironmentVariable("OMB_CHROME_LAUNCHER_ARGS");
+      if (String.IsNullOrEmpty(flags)) flags = Path.Combine(folder, "${WINDOWS_LAUNCHER_ARGUMENTS}");
+      string[] lines = File.ReadAllLines(flags, Encoding.UTF8);
       StringBuilder arguments = new StringBuilder(passed);
       for (int index = 1; index < lines.Length; index++) {
         string flag = lines[index];
@@ -161,6 +171,7 @@ public static class ChromeLauncher {
       }
       ProcessStartInfo start = new ProcessStartInfo(lines[0], arguments.ToString());
       start.UseShellExecute = false;
+      start.CreateNoWindow = true;
       using (Process chrome = Process.Start(start)) {
         chrome.WaitForExit();
         return chrome.ExitCode;
@@ -226,21 +237,31 @@ export async function primaryScreen(platform: NodeJS.Platform, env: NodeJS.Proce
   return SERVER_SCREEN;
 }
 
-/** Explicit OMB_BROWSER_LANG, app language, then the POSIX locale; "C" and "POSIX" name no language. */
+const LANGUAGE_TAG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u;
+
+function canonicalLanguage(value: string | undefined): string | undefined {
+  const tag = value?.trim();
+  if (!tag || !LANGUAGE_TAG.test(tag)) return undefined;
+  try {
+    const canonical = Intl.getCanonicalLocales(tag)[0];
+    return canonical?.toLowerCase() === "ko" ? "ko-KR" : canonical;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Explicit OMB_BROWSER_LANG, app language, the POSIX locale ("C" and "POSIX" name no language), then the system
+ * language the desktop app passes as OMB_HOST_LOCALE: a Mac or Windows app starts with no LANG. */
 export function browserLanguage(env: NodeJS.ProcessEnv, configured?: string): string | undefined {
   const named = env.OMB_BROWSER_LANG?.trim();
-  if (named && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(named)) return named;
-  const app = configured?.trim();
-  if (app && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(app)) {
-    try {
-      const canonical = Intl.getCanonicalLocales(app)[0];
-      return canonical?.toLowerCase() === "ko" ? "ko-KR" : canonical;
-    } catch {}
-  }
+  if (named && LANGUAGE_TAG.test(named)) return named;
+  const app = canonicalLanguage(configured);
+  if (app) return app;
   const locale = env.LC_ALL?.trim() || env.LC_MESSAGES?.trim() || env.LANG?.trim() || "";
   if (/^(?:C|POSIX)(?:[.@].*)?$/u.test(locale)) return "en-US";
   const match = /^([a-z]{2,3})(?:_([A-Z]{2}))?(?:[.@]|$)/u.exec(locale);
-  return match ? (match[2] ? `${match[1]}-${match[2]}` : match[1]) : undefined;
+  if (match) return match[2] ? `${match[1]}-${match[2]}` : match[1];
+  return canonicalLanguage(env.OMB_HOST_LOCALE);
 }
 
 /** The languages pages are told, best first, for the person's language: "pt-BR" gives "pt-BR,pt,en-US,en", none "en-US,en".

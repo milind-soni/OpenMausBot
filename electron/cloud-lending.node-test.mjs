@@ -6,6 +6,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { cloudLendingVerdict, createComputerSharing } from "./computer-sharing.mjs";
+import { createCloudPowerGate } from "./cloud-power.mjs";
+import { createQuietCloudFetch } from "./cloud-quiet-fetch.mjs";
 import nativeText from "./native-text.cjs";
 import { PERSON_AWAY_SECONDS, personActiveText } from "./lent-screen-presence.mjs";
 
@@ -45,7 +47,7 @@ async function scratch(t) {
   return dir;
 }
 
-function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = false, timeouts = false, long = false } = {}) {
+function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = false, timeouts = false, long = false, parallel = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const state = { paired: true, environmentId: randomUUID(), sessionId: randomUUID(), connects: [], disconnects: 0, disconnectBodies: [], results: [], queue: [], waiting: null };
   const nextJob = () => new Promise(resolve => { state.waiting = resolve; });
@@ -56,7 +58,7 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = f
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     if (route === "/api/auth/session") return state.paired ? json({ kind: "session", id: state.sessionId, scopes, ...(cloudHome ? { cloudHome: true } : {}) }) : json({ error: "unauthorized" }, 401);
-    if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(details ? { lendingDetails: true } : {}), ...(timeouts ? { commandTimeouts: true } : {}), ...(long ? { longCommands: true } : {}) } });
+    if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(details ? { lendingDetails: true } : {}), ...(timeouts ? { commandTimeouts: true } : {}), ...(long ? { longCommands: true } : {}), ...(parallel ? { parallelJobs: true } : {}) } });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
     if (route.endsWith("/poll")) {
@@ -64,7 +66,7 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = f
       init?.signal?.throwIfAborted();
       return json({ job });
     }
-    if (route.endsWith("/lease")) { await state.leaseHeld; return json({ active: true }); }
+    if (route.endsWith("/lease")) { state.leases = (state.leases ?? 0) + 1; await state.leaseHeld; return json({ active: true }); }
     if (route.endsWith("/result")) { state.results.push(body.result); return json({ ok: true }); }
     if (route.endsWith("/disconnect")) { state.disconnects++; state.disconnectBodies.push(body); return json({ ok: true }); }
     throw new Error(`no route ${route}`);
@@ -98,7 +100,8 @@ async function lendingFixture(t, options = {}) {
   const leases = [];
   const driver = await hangingDriver(dir);
   const sharing = createComputerSharing({
-    file: path.join(dir, "profile", "computer-sharing.json"), fetch: home.fetch, environments: () => [options.env ?? env],
+    file: path.join(dir, "profile", "computer-sharing.json"), fetch: options.fetch ? options.fetch(home) : home.fetch, environments: () => [options.env ?? env],
+    ...(options.power ? { power: options.power } : {}),
     ...(options.reconnect ? { reconnect: options.reconnect } : {}), ...(options.now ? { now: options.now } : {}), ...(options.ownClouds ? { ownClouds: options.ownClouds } : {}),
     ...(options.t ? { t: options.t } : {}),
     // The maintainer flag is off, as for every Cloud Pro user.
@@ -473,4 +476,91 @@ test("says it runs commands up to 900 seconds only to a Cloud that takes it, sin
     await connected(sharing, 1, home);
     assert.equal(home.connects[0].longCommands, long ? true : undefined);
   }
+});
+
+test("a Cloud that sends jobs side by side gets a file read while a screen action still runs, but never a second screen action, and signing out stops them all", async t => {
+  const { folderPath, home, sharing, driver, leases, setCloud } = await lendingFixture(t, { home: { parallel: true } });
+  await sharing.saveCloud(env, { folders: [{ id: randomUUID(), path: folderPath, write: false }], screen: true });
+  await connected(sharing, 1, home);
+  assert.equal(home.connects[0].parallelJobs, true);
+  home.push({ action: "computer_call", tool_name: "drag", arguments: {} });
+  await until(async () => (await readFile(driver.calls, "utf8").catch(() => "")).includes("drag"), "the drag to start");
+  home.push({ action: "read_file", folder_id: home.connects[0].folders[0].id, path: "plan.md" });
+  await until(() => home.results.length === 1, "the read beside the drag");
+  assert.notEqual(home.results[0].isError, true, home.results[0].content?.[0]?.text);
+  assert.equal(JSON.parse(home.results[0].content[0].text).content, "from the Mac");
+  home.push({ action: "computer_call", tool_name: "click", arguments: {} });
+  await until(() => home.results.length === 2, "the second screen action's answer");
+  assert.equal(home.results[1].isError, true);
+  assert.match(home.results[1].content[0].text, /busy/);
+  assert.equal(sharing.cloudState(env).busy, true, "the drag still runs");
+  const pid = Number(await readFile(driver.pid, "utf8"));
+  setCloud({ status: "signed-out", accountId: null, origin: null });
+  sharing.cloudChanged();
+  await until(() => !alive(pid), "the drag to be stopped");
+  await until(() => leases.some(entry => entry.startsWith("release:")), "the screen lease to be released");
+  assert.equal(sharing.cloudState(env).busy, false);
+});
+
+test("a Cloud that does not send jobs side by side still gets one at a time", async t => {
+  const { folderPath, home, sharing, driver } = await lendingFixture(t);
+  await sharing.saveCloud(env, { folders: [{ id: randomUUID(), path: folderPath, write: false }], screen: true });
+  await connected(sharing, 1, home);
+  assert.equal(home.connects[0].parallelJobs, undefined, "an older Cloud refuses a field it does not know");
+  home.push({ action: "computer_call", tool_name: "drag", arguments: {} });
+  await until(async () => (await readFile(driver.calls, "utf8").catch(() => "")).includes("drag"), "the drag to start");
+  home.push({ action: "read_file", folder_id: home.connects[0].folders[0].id, path: "plan.md" });
+  const leased = home.leases;
+  await until(() => home.leases >= leased + 2, "two more heartbeats of the running drag");
+  assert.equal(home.results.length, 0, "the read is never refused nor run beside the drag");
+  assert.equal(home.queue.length, 1, "the read waits for the drag");
+});
+
+test("lending never wakes My Cloud: after the Admin puts it to sleep, a restart of lending sends it nothing until a fresh word says awake", async t => {
+  // The Admin's session as this app reads it, and main's session guard (cloud-quiet-fetch.mjs) in front of the network.
+  const admin = { word: { state: "awake", since: 1, sleeps: true }, verifiedAt: Date.now(), reads: 0, says: { state: "awake", since: 1, sleeps: true } };
+  // One read at a time, as the account's own (cloud-account.mjs `refresh`).
+  let reading = null;
+  const read = { verifiedAt: () => admin.verifiedAt, refresh: () => (reading ??= (async () => { admin.reads++; await delay(10); admin.word = admin.says; admin.verifiedAt = Date.now(); })().finally(() => { reading = null; })) };
+  const reached = [];
+  const guarded = (gate) => home => createQuietCloudFetch({ fetch: (url, init) => { reached.push(new URL(url).pathname); return home.fetch(url, init); }, mine: () => ORIGIN, gate }).fetch;
+  const first = createCloudPowerGate({ power: () => admin.word, read });
+  const { folderPath, dir, sharing, home } = await lendingFixture(t, { fetch: guarded(first), power: first });
+  await sharing.saveCloud(env, { folders: [{ id: randomUUID(), path: folderPath, write: false }], screen: false });
+  await connected(sharing);
+  // In use, with the Admin down and its word old: lending goes on, its own answers vouching for the Cloud.
+  admin.verifiedAt = Date.now() - 60_000;
+  const down = read.refresh;
+  read.refresh = async () => { admin.reads++; throw new Error("the Admin is down"); };
+  const before = reached.length;
+  await delay(1_000);
+  assert.equal(sharing.cloudState(env).connected, true);
+  assert.ok(reached.length > before, "lending kept talking to it");
+  assert.equal(first.asleep(), false, "nothing held for an Admin that doesn't answer");
+  read.refresh = down;
+  admin.reads = 0;
+  sharing.close();
+
+  // Asleep at the Admin now; this app's word still says awake, from a minute ago. Lending starts again (the app reopened).
+  admin.says = { state: "asleep", since: 2, sleeps: true };
+  admin.verifiedAt = Date.now() - 60_000;
+  reached.length = 0;
+  const gate = createCloudPowerGate({ power: () => admin.word, read });
+  const again = createComputerSharing({
+    file: path.join(dir, "profile", "computer-sharing.json"), fetch: guarded(gate)(home), environments: () => [env], enabled: async () => false,
+    cloud: () => ({ status: "connected", accountId: "acct_1", origin: ORIGIN }), home: path.join(dir, "home"), cuaConnection: async () => null, power: gate,
+  });
+  t.after(() => again.close());
+  again.start();
+  await delay(1_500);
+  assert.deepEqual(reached, [], "nothing reached My Cloud");
+  assert.ok(admin.reads >= 1, "the Admin's word was read again, and it said asleep");
+  assert.equal(again.cloudState(env).connected, false);
+
+  // The person wakes it: a fresh word says awake, and lending goes on by itself.
+  admin.says = { state: "awake", since: 3, sleeps: true };
+  await read.refresh();
+  gate.woke();
+  await until(() => again.cloudState(env).connected, "lending again once awake");
+  assert.ok(reached.length > 0);
 });

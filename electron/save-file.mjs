@@ -4,8 +4,31 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
-export function revealDownloadWhenDone(item, reveal) {
+/** How many times in a row, without a byte more between, a download that was cut is asked to go on, and how long after
+ * each cut. */
+export const DOWNLOAD_RESUME_TRIES = 20;
+const DOWNLOAD_RESUME_WAIT_MS = 5_000;
+
+/** `reveal`s a download once it is whole. One cut on the way (a full backup is many GB and takes hours on a slow line) goes
+ * on from where it stopped, when its server can send the rest; left alone it would stay half a file for good. */
+export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_WAIT_MS, later = setTimeout, progress = () => {} } = {}) {
+  let left = DOWNLOAD_RESUME_TRIES, at = -1, waiting = false;
+  /** `progress`: how much of it has come (0 to 1) while it comes, and -1 once it has ended. */
+  const said = (part) => { try { progress(part); } catch {} };
+  item.on("updated", (_event, state) => {
+    const received = item.getReceivedBytes?.() ?? 0, total = item.getTotalBytes?.() ?? 0;
+    if (state === "progressing" && total > 0) said(Math.min(1, received / total));
+    if (state !== "interrupted" || waiting || !item.canResume?.()) return;
+    if (received > at) { at = received; left = DOWNLOAD_RESUME_TRIES; }
+    if (left-- <= 0) return;
+    waiting = true;
+    later(() => {
+      waiting = false;
+      try { if (item.getState?.() === "interrupted" && item.canResume()) item.resume(); } catch {}
+    }, waitMs);
+  });
   item.once("done", (_event, state) => {
+    said(-1);
     if (state === "completed") reveal(item.getSavePath());
   });
 }
@@ -83,7 +106,7 @@ async function openSavableFile(rawPath, { home, fsp, platform }) {
     if (platform === "win32" && !isSameFile(source.stats, openedStats)) {
       throw new Error("That file changed while it was being opened");
     }
-    return { handle, filePath: source.filePath };
+    return { handle, filePath: source.filePath, stats: openedStats };
   } catch (error) {
     await handle.close();
     throw error;
@@ -95,16 +118,42 @@ export async function withSavableFile(
   { home, fsp = fs.promises, platform = process.platform } = {},
   operation,
 ) {
-  const { handle, filePath } = await openSavableFile(rawPath, { home, fsp, platform });
+  const { handle, filePath, stats } = await openSavableFile(rawPath, { home, fsp, platform });
   try {
     return await operation({
       filePath,
       defaultName: path.basename(filePath),
       copyTo: async (destination) => {
-        await pipeline(
-          handle.createReadStream({ autoClose: false, start: 0 }),
-          fs.createWriteStream(destination),
-        );
+        // Saving onto the source itself, or a hard link or link to it, would truncate it before it is read.
+        // It is already saved there, so there is nothing to copy. Open the destination without truncating it
+        // and judge the opened file, so a destination swapped for a link to the source after a path check
+        // cannot slip past: only a different file is truncated, and only once it is open.
+        let out;
+        try {
+          out = await fsp.open(destination, fs.constants.O_WRONLY | fs.constants.O_CREAT);
+        } catch (error) {
+          // A read-only source saved onto itself cannot be opened for writing, but there is nothing to write.
+          if (error?.code === "EACCES" || error?.code === "EPERM") {
+            const destinationStats = await fsp.stat(destination, { bigint: true }).catch(() => null);
+            if (destinationStats && isSameFile(stats, destinationStats)) return;
+          }
+          throw error;
+        }
+        // Once the write stream exists it owns the handle and closes it, even when the copy fails;
+        // closing it again here would throw, and pipeline waits for that close to finish.
+        let writing = false;
+        try {
+          if (isSameFile(stats, await out.stat({ bigint: true }))) return;
+          await out.truncate(0);
+          const destinationStream = out.createWriteStream({ start: 0 });
+          writing = true;
+          await pipeline(
+            handle.createReadStream({ autoClose: false, start: 0 }),
+            destinationStream,
+          );
+        } finally {
+          if (!writing) await out.close();
+        }
       },
     });
   } finally {
@@ -135,6 +184,39 @@ export async function revealInFolder(rawPath, { reveal, fsp = fs.promises, pathA
   if (!stats.isFile() && !stats.isDirectory()) return "invalid";
   reveal(target);
   return "shown";
+}
+
+/** The only kinds of file a chat link may open in their default app: documents, pictures and media. Never a program,
+ * script, shortcut (.lnk, .url), installer, web page, SVG, Office file that can hold macros (.docm, and the older
+ * .doc, .xls, .ppt) or a Windows file stream (a:b). */
+export const OPENABLE_FILE = /^[^:]*\.(?:pdf|txt|md|csv|tsv|log|rtf|docx|xlsx|pptx|odt|ods|odp|pages|numbers|key|png|jpe?g|gif|webp|bmp|heic|avif|tiff?|mp3|m4a|aac|wav|ogg|flac|mp4|mov|m4v|webm)$/i;
+
+// shell.openPath runs whatever it is given, so a file reaches it only when it is a plain local file of an openable kind,
+// judged by its real path, so a link named report.pdf that points at a program opens nothing.
+// As in openFolder, an open still pending after openMs counts as done: xdg-open can keep running after the app shows the file.
+export async function openFileInApp(rawPath, { open, fsp = fs.promises, pathApi = path, checkMs = 3_000, openMs = 10_000 }) {
+  const target = localTarget(rawPath, pathApi);
+  if (!target) return "invalid";
+  if (!OPENABLE_FILE.test(pathApi.basename(target))) return "blocked";
+  const checked = await settleWithin(plainFile(target, fsp, pathApi), checkMs, { problem: "failed" });
+  if (checked.problem) return checked.problem;
+  let error = "";
+  try { error = await settleWithin(Promise.resolve(open(checked.real)), openMs, ""); } catch (failure) { error = failure?.message ?? String(failure); }
+  return error ? "failed" : "opened";
+}
+
+async function plainFile(target, fsp, pathApi) {
+  let real;
+  let stats;
+  try {
+    real = await fsp.realpath(target);
+    if (/^[\\/]{2}/.test(real)) return { problem: "invalid" };
+    stats = await fsp.stat(real);
+  } catch {
+    return { problem: "missing" };
+  }
+  if (!stats.isFile()) return { problem: "invalid" };
+  return OPENABLE_FILE.test(pathApi.basename(real)) ? { real } : { problem: "blocked" };
 }
 
 // shell.openPath runs whatever it is given, so only a plain folder may reach it: never a file, a Mac app bundle

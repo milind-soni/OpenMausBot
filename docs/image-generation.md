@@ -29,10 +29,9 @@ link from the avatar editor opens it in Simple mode too). Choose:
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
   Images an engine makes with its own tool count toward the same limit.
-- **A day's images**: bots make at most 100 images a day on one installation,
-  counted on disk so a restart does not reset it, starting again at local
-  midnight. There is no setting for it. Avatars made in Settings are not
-  counted; images an engine makes with its own tool are.
+- **No daily limit**: there is no cap on how many images bots make in a day;
+  the per-reply limit above and "Only for a person" below are what hold a bot
+  back.
 - **Only for a person**: `generate_image` makes an image only in a turn a
   person's own message started (or work handed on from one). A routine, a
   webhook, an outside app or a guest's turn is refused with a line the bot
@@ -75,16 +74,52 @@ toward **Images per reply**: it is a working file, such as a storyboard still
 for [video generation](video-generation.md), that the bot shows at full size
 with `attach_file` only when it is the result you asked for.
 
+## Shapes, sizes and file types
+
+`generate_image` takes `aspect` (a shape such as `3:4` or `21:9`), `resolution`
+(a size tier such as `2K` or `4K`) and `output_format` (`png`, `jpeg` or
+`webp`). Each provider takes its own:
+
+| Provider | Shapes | Resolution | File type |
+| --- | --- | --- | --- |
+| OpenAI | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
+| Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9 | 1K, 2K | - |
+| Gemini, gemini-3.1-flash-image | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 512, 1K, 2K, 4K | - |
+| Gemini, gemini-3-pro-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K, 2K, 4K | - |
+| Gemini, gemini-2.5-flash-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | fixed at 1K: leave resolution out | - |
+| Gemini, any other model | 1:1, 16:9, 9:16 | - | - |
+| OpenRouter | the model's own catalog | the model's own catalog | the model's own catalog |
+| ModelGo | 1:1, 16:9, 9:16 | - | - |
+| Custom | 1:1, 16:9, 9:16 | - | - |
+| Higgsfield | 1:1, 16:9, 9:16 | - | - |
+
+OpenRouter publishes what each model takes at
+`https://openrouter.ai/api/v1/images/models`; the server reads it once an hour.
+Preflight validation is best-effort: when the server knows what the model takes
+(OpenRouter's catalog, or the fixed list for the other providers), a value it
+does not take is refused before any request is sent, and the refusal names what
+it does take. Basic OpenRouter requests skip the catalog read, and when the
+catalog cannot be read or omits a field, nothing is refused locally: OpenRouter
+clamps or refuses the value itself.
+
+Both `generate_image` and `edit_image` accept `params.seed` (an integer) and
+`params.quality` (`auto`, `low`, `medium` or `high`) where supported.
+Keep `aspect`, `resolution` and `output_format` at the top level. Plain edits
+use models that support reference images. Native OpenAI GPT-Image-2.6 edits
+keep the input shape, so omit `aspect`. Only these edits accept a transparent
+`markup` mask.
+
 ## Reference images
 
 "Use this orb to make an image of orb gladiators in the colosseum" works when
-you attach the orb: `generate_image` takes `references`, one to four image paths
+you attach the orb: `generate_image` takes `references`, one to ten image paths
 that the new image is made from, such as a logo, a product shot or a character.
 Each path is in the bot's working folder or is an image attached in the same
 conversation, by you or by a bot, such as an image the bot made earlier.
 Attachments are read only, and a bot cannot read an attachment from another
 conversation. Each reference is a PNG, JPEG or WebP of up to 10 MB. A missing
-path, any other file type, or a fifth reference is refused before any request,
+path, any other file type, more than ten references (or more than a lower
+provider-specific limit, such as five on xAI) is refused before any request,
 and nothing counts toward the daily cap.
 
 Each provider gets the references in its own request shape:
@@ -106,7 +141,7 @@ never dropped silently.
 
 | Provider | Key | Default model | Endpoint |
 | --- | --- | --- | --- |
-| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2` | `api.openai.com/v1/images/generations` |
+| OpenAI | your OpenAI connection (`openai.key`) | `gpt-image-2.6-flare` | `api.openai.com/v1/images/generations` |
 | Grok (xAI) | your Grok (xAI) connection (`xai.key`) | `grok-imagine-image-2.0` | `api.x.ai/v1/images/generations` |
 | Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
@@ -158,11 +193,10 @@ The same limits hold:
   the engine with its image tool off (`features.image_generation=false` for
   Codex). Titles, suggested replies and other background calls run with it
   off too.
-- **A day's images**: once today's 50 are made, turns start with the tool off.
 - **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
   image past the limit is already made; it is not attached, and the chat
   shows a line saying why. The same holds for an image from a turn no person
-  started, and for one made after the day's cap was reached during the turn.
+  started.
 - A bot whose person turned off **Images** in its tools gets neither tool.
 
 ## When the backup is used
@@ -183,7 +217,7 @@ block) also stays on the base: OpenMausBot does not retry a refused prompt
 with another provider.
 
 When the backup makes the image, the bot is told why the base did not, such as
-`OpenAI image generation failed (HTTP 401, model gpt-image-2)`. When both fail,
+`OpenAI image generation failed (HTTP 401, model gpt-image-2.6-flare)`. When both fail,
 the error names both reasons.
 
 A provider chosen in Settings makes every image, whatever provider the bot's

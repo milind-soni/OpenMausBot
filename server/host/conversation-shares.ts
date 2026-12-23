@@ -17,8 +17,8 @@ const MAX_SHARES = 50_000;
 
 const person = z.string().regex(/^p_[\w-]{22}$/);
 const shareSchema = z.object({ owner: person, with: z.union([z.literal("team"), person]), at: z.number(), before: z.object({ with: person, at: z.number() }).optional(),
-  /** Its person opened it from a Slack channel, shared with the team from its first line (host/team-slack-host.ts). */
-  from: z.literal("slack").optional() });
+  // Older readers reject the whole file for any other `from` value and ignore unknown fields.
+  from: z.literal("slack").optional(), app: z.literal("msteams").optional(), telegram: z.literal(true).optional() });
 const fileSchema = z.record(z.string().regex(/^[\w-]{1,128}$/), shareSchema);
 
 export type ConversationShare = z.infer<typeof shareSchema>;
@@ -44,11 +44,12 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   }
   const keys = () => new Set(Object.entries(shares).filter(([, share]) => share.with !== "team").map(([threadId]) => shareKey(threadId)));
   let shareKeys = keys();
-  const save = () => {
-    const entries = Object.entries(shares);
-    if (entries.length > MAX_SHARES) shares = Object.fromEntries(entries.slice(-MAX_SHARES));
+  const save = (next = shares) => {
+    const entries = Object.entries(next);
+    if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
+    writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
+    shares = next;
     shareKeys = keys();
-    writeFileAtomic(file, `${JSON.stringify(shares)}\n`, { mode: 0o600 });
   };
 
   return {
@@ -61,9 +62,8 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       if (!share) return null;
       return share.with === "team" ? "team" : memberAudience(shareKey(threadId));
     },
-    /** A Slack channel's conversation: the team's, and never the chat its bot opens to. */
-    fromSlack(threadId: string): boolean {
-      return deps.team && shares[threadId]?.from === "slack";
+    fromChat(threadId: string): boolean {
+      return deps.team && (shares[threadId]?.from === "slack" || shares[threadId]?.telegram === true);
     },
     /** Who reads a conversation shared with one person: its owner and that person. Null for any other conversation. */
     readers(threadId: string): readonly string[] | null {
@@ -90,12 +90,11 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
       if (!share || entry.at >= share.at || person === share.owner) return true;
       return Boolean(share.before && person === share.before.with && entry.at >= share.before.at);
     },
-    share(threadId: string, owner: string, to: "team" | string, at = Date.now(), from?: "slack"): ConversationShare {
+    share(threadId: string, owner: string, to: "team" | string, at = Date.now(), app?: "slack" | "msteams" | "telegram"): ConversationShare {
       const earlier = shares[threadId];
       const before = earlier && earlier.with !== "team" ? { with: earlier.with, at: earlier.at } : undefined;
-      const share = shareSchema.parse({ owner, with: to, at, ...(before ? { before } : {}), ...(from ? { from } : {}) });
-      shares[threadId] = share;
-      save();
+      const share = shareSchema.parse({ owner, with: to, at, ...(before ? { before } : {}), ...(app === "telegram" ? { telegram: true } : app ? { from: "slack" } : {}), ...(app === "msteams" ? { app } : {}) });
+      save({ ...shares, [threadId]: share });
       return share;
     },
     /** Someone left: a conversation they shared with one person becomes that person's, one shared with them becomes its

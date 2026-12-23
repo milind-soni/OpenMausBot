@@ -76,6 +76,7 @@ export interface FleetDeps {
   usage(dataDir: string, owner: string, now: Date): FleetUsageTotals;
   writeText(path: string, content: string, mode: number, owner?: string): void;
   mkdir(path: string, mode: number, owner?: string): void;
+  append(path: string, line: string): void;
   appendOnce(path: string, line: string): void;
   remove(path: string): void;
   health(url: string, timeoutMs: number): Promise<boolean>;
@@ -136,8 +137,9 @@ if (action === "mkdir") {
     const to = Date.parse(content);
     const date = new Date(to);
     const from = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-    // Scan one bounded month's text without retaining rows or allocating groups.
+    // Scan one bounded month's text without retaining rows or allocating groups; only the turn ids seen are kept.
     const text = result || "";
+    const seenTurns = new Set();
     for (let offset = 0; offset < text.length;) {
       const end = text.indexOf("\n", offset);
       const line = text.slice(offset, end < 0 ? text.length : end);
@@ -147,7 +149,9 @@ if (action === "mkdir") {
       if (!row || typeof row !== "object" || typeof row.at !== "string" || typeof row.botId !== "string" || typeof row.model !== "string" || typeof row.input !== "number" || typeof row.output !== "number" || !row.trigger || typeof row.trigger !== "object" || typeof row.trigger.kind !== "string") continue;
       const at = Date.parse(row.at);
       if (!(at >= from && at <= to)) continue;
-      totals.turns++;
+      // A turn split into a row per model is one turn.
+      const turn = typeof row.turnId === "string" && row.turnId ? row.threadId + "\0" + row.turnId : null;
+      if (turn === null || !seenTurns.has(turn)) { if (turn !== null) seenTurns.add(turn); totals.turns++; }
       if (typeof row.costUsd === "number" && Number.isFinite(row.costUsd) && row.costUsd >= 0) {
         const sum = (totals.costUsd || 0) + row.costUsd;
         if (!Number.isFinite(sum)) throw Error("workspace usage total exceeds numeric range");
@@ -225,6 +229,10 @@ export function defaultFleetDeps(): FleetDeps {
       try { fsyncSync(directory); } finally { closeSync(directory); }
     },
     mkdir: (path, mode, owner) => { if (owner) tenantIo(owner, path, "mkdir", undefined, mode); else mkdirSync(path, { recursive: true, mode }); },
+    append: (path, line) => {
+      const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+      appendFileSync(path, `${current.endsWith("\n") || !current ? "" : "\n"}\n${line}\n`);
+    },
     appendOnce: (path, line) => {
       const current = existsSync(path) ? readFileSync(path, "utf8") : "";
       if (!current.split("\n").some((existing) => existing.trim() === line)) appendFileSync(path, `${current.endsWith("\n") || !current ? "" : "\n"}\n${line}\n`);
@@ -247,6 +255,36 @@ export function defaultFleetDeps(): FleetDeps {
 
 const HEALTH_TIMEOUT_MS = 60_000;
 
+/** The keys systemd's EnvironmentFile reads from `text`: leading whitespace and spaces around `=` are allowed, a line
+ * inside a quoted value belongs to that value rather than assigning anything, and a line without `=` assigns nothing. */
+function environmentFileKeys(text: string): string[] {
+  const keys: string[] = [];
+  let quote: string | null = null;
+  let atKey = true;
+  let valueOpen = false;
+  let key = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quote !== null) {
+      if (quote === '"' && char === "\\") index += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "\n") { atKey = true; valueOpen = false; key = ""; continue; }
+    if (!atKey) {
+      if (valueOpen || char === " " || char === "\t") continue;
+      valueOpen = true;
+      if (char === '"' || char === "'") quote = char;
+      continue;
+    }
+    if (char === " " || char === "\t") continue;
+    if (char === "#" || char === ";") { atKey = false; while (index + 1 < text.length && text[index + 1] !== "\n") index += 1; continue; }
+    if (char === "=") { keys.push(key.trimEnd()); atKey = false; valueOpen = false; key = ""; continue; }
+    key += char;
+  }
+  return keys;
+}
+
 /** Stops at the first failed step, showing only the tool's last lines, never a secret from the plan. */
 export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: FleetIo): Promise<number> {
   for (const step of steps) {
@@ -260,6 +298,11 @@ export async function executePlan(steps: FleetStep[], deps: FleetDeps, io: Fleet
       case "append-once":
         deps.appendOnce(step.path, step.line);
         break;
+      case "append-if-key-absent": {
+        const text = deps.readText(step.path);
+        if (text !== null && !environmentFileKeys(text).includes(step.key)) deps.append(step.path, step.line);
+        break;
+      }
       case "remove":
         deps.remove(step.path);
         break;
@@ -394,7 +437,7 @@ export function planFleetAction(input: FleetInput, deps: FleetDeps): FleetStep[]
       return deletePlan({ registry, slug: input.slug, keepData: input.keepData, layout }).steps;
     }
     case "upgrade":
-      return upgradePlan({ registry: loadRegistry(layout, deps) });
+      return upgradePlan({ registry: loadRegistry(layout, deps), layout });
     case "list":
       return [];
   }

@@ -10,6 +10,12 @@ describe("isolated creation draft", () => {
     expect(draft.bot.toolScope).toBeUndefined();
     expect(draft.export().profile.toolScope).toBeNull();
   });
+  it("shows cleared app and phone limits as absent while the template remembers the clear", () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    draft.patch({ connectorTools: null, phoneApps: null });
+    expect([draft.bot.connectorTools, draft.bot.phoneApps]).toEqual([undefined, undefined]);
+    expect(draft.export().profile).toEqual({ connectorTools: null, phoneApps: null });
+  });
   it("keeps profile, memory and routine edits local until commitment", async () => {
     const network = vi.fn();
     const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn(), network as typeof api);
@@ -26,6 +32,28 @@ describe("isolated creation draft", () => {
     expect(template.routines[0]).not.toHaveProperty("id");
     draft.dispose();
     expect(network).not.toHaveBeenCalled();
+  });
+
+  it("treats a null catch-up limit as the default rather than keeping the stored one", async () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id,
+      name: "Status", prompt: "Check status", schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: "catch_up", catchUpMaxMinutes: 30 }) });
+    expect(draft.export().routines[0]).toMatchObject({ catchUpMaxMinutes: 30 });
+    await draft.request(`/api/routines/${draft.routines[0].id}`, { method: "PATCH", body: JSON.stringify({ botId: draft.id,
+      schedule: { type: "daily", time: "09:00", weekdays: [1] }, catchUpMaxMinutes: null }) });
+    expect(draft.export().routines[0]).not.toHaveProperty("catchUpMaxMinutes");
+    draft.dispose();
+  });
+
+  it("treats a null misfire choice as the default rather than keeping the stored one", async () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id,
+      name: "Status", prompt: "Check status", schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: "skip" }) });
+    expect(draft.export().routines[0]).toMatchObject({ misfire: "skip" });
+    await draft.request(`/api/routines/${draft.routines[0].id}`, { method: "PATCH", body: JSON.stringify({ botId: draft.id,
+      schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: null }) });
+    expect(draft.export().routines[0]).not.toHaveProperty("misfire");
+    draft.dispose();
   });
 
   it("makes independent copies and new routine identities for every draft", () => {

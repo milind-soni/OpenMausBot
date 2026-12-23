@@ -6,6 +6,8 @@ import { staggerIndex } from "@/components/onboarding/beats/shared";
 import { withViewTransition } from "@/components/onboarding/view-transition";
 import { productName } from "@/lib/brand";
 import { cloudIntentDue, cloudIntentShown, jobRoutine, reopenCloudIntent, useCloudIntent } from "@/lib/cloud-intent";
+import { signInWanted } from "@/lib/cloud-sign-in";
+import { openEngineSettings } from "@/lib/engine-focus";
 import { cn } from "@/lib/cn";
 import { CLOUD_INTENT_GIVEN, CLOUD_SETUP_HIDDEN, cloudSetupItems, cloudSetupStage, cloudWelcomeStage, type CloudSetupItem, type CloudSetupStep } from "@/lib/cloud-setup";
 import { endWelcomeHere, returnToWelcome, saveWelcomeHints, useCloudWelcome, withEarlyHints } from "@/lib/cloud-welcome";
@@ -77,7 +79,6 @@ function CloudReady({ routine, onDone }: { routine?: Routine; onDone: () => void
   };
   const next = routine ? nextRunLabel(routine.nextRunAt) : null;
   return <aside aria-labelledby="cloud-ready-title" data-cloud-setup-ready className={cn(CARD, "flex flex-col items-center p-5 pt-6 text-center", leaving ? "animate-pop-out" : "animate-spot-in")}>
-    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[radial-gradient(60%_100%_at_50%_0%,color-mix(in_oklab,var(--color-success)_16%,transparent),transparent)]" />
     <MausAvatar color="green" state="celebrate" motion={motion.kind} motionKey={motion.key} size={56} label={productName()} />
     <div role="status" className="relative">
       <h2 id="cloud-ready-title" className="mt-3 text-[15px] font-semibold">{t("cloudSetup.ready.title")}</h2>
@@ -110,6 +111,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
     connected: s.connected,
     enginesKnown: s.instances.length > 0,
     engineReady: s.instances.some(engineReady),
+    signIn: signInWanted(s.bots, s.instances),
     activeView: s.activeView,
     selectedId: s.selectedId,
   }), sameFields);
@@ -130,17 +132,19 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const routine = jobRoutine(state.routines, intent.sent);
   const facts = {
     viewer, connected: state.connected, enginesKnown: state.enginesKnown,
-    engineReady: state.engineReady, onboarding, planned: Boolean(routine), welcomeShown,
+    engineReady: state.engineReady, signInWanted: Boolean(state.signIn), onboarding, planned: Boolean(routine), welcomeShown,
   };
+  // A Cloud already set up that only wants an AI signed in again: signing in does not finish its setup a second time.
+  const setUpApartFromSignIn = cloudSetupStage({ ...facts, signInWanted: false }) === "done";
   const welcomeStage = cloudWelcomeStage(facts);
   const welcoming = welcomeStage === "pending";
   const stage = hidden ? "hidden" : cloudSetupStage(facts);
   const shown = stage === "shown";
   useEffect(() => {
     if (welcoming) wasShown.current = false;
-    else if (stage === "shown") wasShown.current = true;
+    else if (stage === "shown" && !setUpApartFromSignIn) wasShown.current = true;
     else if (stage === "done" && wasShown.current) { wasShown.current = false; setFinale(true); }
-  }, [stage, welcoming]);
+  }, [stage, welcoming, setUpApartFromSignIn]);
   if (finale) return <CloudReady routine={routine} onDone={() => setFinale(false)} />;
   if (!shown) return null;
 
@@ -167,6 +171,11 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
   const action = (label: LocaleKey, onClick: () => void) => <button type="button" className={PRIMARY} onClick={onClick}>{t(label)}<ArrowRight size={13} aria-hidden="true" /></button>;
 
   const details = (id: CloudSetupStep): { body: ReactNode; act?: ReactNode } => {
+    const signIn = state.signIn;
+    if (id === "engine" && signIn) return {
+      body: <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{viewer?.teamName ? t("cloudSetup.engine.signInHintTeam", { name: signIn.displayName, team: viewer.teamName }) : t("cloudSetup.engine.signInHint", { name: signIn.displayName })}</p>,
+      act: <button type="button" className={PRIMARY} onClick={() => dispatch(openEngineSettings(signIn.instanceId))}>{t("chat.cloudSignIn.button", { name: signIn.displayName })}<ArrowRight size={13} aria-hidden="true" /></button>,
+    };
     const welcomeHint = WELCOME_HINT[id];
     if (welcoming && welcomeHint) return { body: hint(welcomeHint), act: action("cloudWelcome.compact.continue", () => {
       returnToWelcome(id === "move" ? "bring" : id);
@@ -203,7 +212,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
     </li>;
   };
   const inChat = state.activeView === "chat" && !asking;
-  const onScreen = (id: CloudSetupStep) => (id === "job" && asking) || (id === "engine" && inChat && !facts.engineReady)
+  const onScreen = (id: CloudSetupStep) => (id === "job" && asking) || (id === "engine" && inChat && !facts.engineReady && !state.signIn)
     || (id === "plan" && inChat && (!jobBot || state.selectedId === jobBot));
   const focus = (id: CloudSetupStep) => {
     const here = onScreen(id);

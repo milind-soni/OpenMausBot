@@ -25,6 +25,7 @@ import {
   replaceDraftAttachment,
   restoredSendId,
   restoredRequestText,
+  saveDrafts,
   setDraft,
   setDraftAttachments,
   setDraftChannelMode,
@@ -105,6 +106,14 @@ describe("channel draft delivery mode", () => {
     markDraftEdited(draftId);
     expect(recoverFailedComposerSend({ draftId, revision, sendId: "data-outbox-send", threadId: "task", text: "Fix this", requestText, attachments: [] })).toBe("outbox");
     expect(failedComposerSends(draftId)[0]?.requestText).toBe(requestText);
+  });
+
+  it("keeps what a failed send pointed at with its Retry, and sends it beside an untouched draft when its picks no longer fit back", () => {
+    const draftId = "bot:pointed-outbox:task";
+    const pointed = [{ kind: "browser" as const, what: "area" as const, pageUrl: "https://example.com/", title: "", viewport: { width: 800, height: 600 }, rect: { x: 0, y: 0, width: 10, height: 10 }, picture: "example.com-area-0a1b2c3d.png" }];
+    const sent = { draftId, revision: draftRevision(draftId), sendId: "pointed-send", threadId: "task", text: "Here", requestText: "Here", attachments: [], pointed };
+    expect(recoverFailedComposerSend(sent, true)).toBe("outbox");
+    expect(failedComposerSends(draftId)[0]?.pointed).toEqual(pointed);
   });
 
   it("keeps a failed outbox send's choice of how it meets the running turn", () => {
@@ -558,5 +567,85 @@ describe("saving typed drafts", () => {
     leavePage();
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0])).toEqual({ "bot:other-window:thread": "theirs" });
+  });
+});
+
+describe("forgetting a failed send's identity as the person edits", () => {
+  function sendIdStorage() {
+    const store = memoryStorage();
+    const writes: string[] = [];
+    const counted: Storage = {
+      ...store,
+      key: store.key,
+      get length() { return store.length; },
+      setItem: (key, value) => {
+        if (key === "omb-draft-send-ids") writes.push(value);
+        store.setItem(key, value);
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: counted });
+    const stored = () => JSON.parse(store.getItem("omb-draft-send-ids") ?? "{}") as Record<string, unknown>;
+    return { writes, stored };
+  }
+  const restore = (draftId: string, sendId: string) => recoverFailedComposerSend({ draftId, revision: draftRevision(draftId), sendId, threadId: "task", text: "Fix this", requestText: "Fix this", attachments: [] });
+
+  beforeEach(() => {
+    leavePage();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    leavePage();
+    vi.useRealTimers();
+  });
+
+  it("writes storage once when typing pauses, not on every keystroke", () => {
+    const { writes, stored } = sendIdStorage();
+    const draftId = "bot:send-id-typing:task";
+    expect(restore(draftId, "first-send")).toBe("restored");
+    writes.length = 0;
+    for (let key = 0; key < 20; key += 1) {
+      markDraftEdited(draftId);
+      vi.advanceTimersByTime(100);
+    }
+    expect(writes).toHaveLength(0);
+    expect(restoredSendId(draftId)).toBeUndefined();
+    expect(restoredRequestText(draftId)).toBeUndefined();
+
+    vi.advanceTimersByTime(400);
+    expect(writes).toHaveLength(1);
+    expect(stored()[draftId]).toBeUndefined();
+  });
+
+  it("writes nothing while no identity is stored", () => {
+    const { writes } = sendIdStorage();
+    for (let key = 0; key < 20; key += 1) markDraftEdited("bot:send-id-none:task");
+    vi.advanceTimersByTime(1_000);
+    leavePage();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("forgets it at once on send and when the page closes", () => {
+    const { stored } = sendIdStorage();
+    const sent = "bot:send-id-sent:task", closed = "bot:send-id-closed:task";
+    restore(sent, "sent-send");
+    restore(closed, "closed-send");
+    markDraftEdited(sent);
+    saveDrafts();
+    expect(stored()[sent]).toBeUndefined();
+    expect(stored()[closed]).toEqual({ sendId: "closed-send", requestText: "Fix this" });
+    markDraftEdited(closed);
+    leavePage();
+    expect(stored()[closed]).toBeUndefined();
+  });
+
+  it("keeps the identity of a send that fails again after an edit", () => {
+    const { stored } = sendIdStorage();
+    const draftId = "bot:send-id-again:task";
+    restore(draftId, "first-send");
+    markDraftEdited(draftId);
+    expect(restore(draftId, "second-send")).toBe("restored");
+    vi.advanceTimersByTime(1_000);
+    expect(restoredSendId(draftId)).toBe("second-send");
+    expect(stored()[draftId]).toEqual({ sendId: "second-send", requestText: "Fix this" });
   });
 });

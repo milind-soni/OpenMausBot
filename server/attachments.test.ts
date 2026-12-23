@@ -1,11 +1,16 @@
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   unlinkSync,
   utimesSync,
@@ -13,25 +18,31 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { link, unlink } from "node:fs/promises";
+import { link, lstat, unlink } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, link: vi.fn(fs.link), unlink: vi.fn(fs.unlink) };
+  return { ...fs, link: vi.fn(fs.link), lstat: vi.fn(fs.lstat), unlink: vi.fn(fs.unlink) };
 });
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
-  return { ...fs, unlinkSync: vi.fn(fs.unlinkSync), writeFileSync: vi.fn(fs.writeFileSync) };
+  return { ...fs, linkSync: vi.fn(fs.linkSync), lstatSync: vi.fn(fs.lstatSync), unlinkSync: vi.fn(fs.unlinkSync), writeFileSync: vi.fn(fs.writeFileSync) };
 });
 const realUnlink = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).unlink;
 const realLink = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).link;
+const realLstat = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).lstat;
+const realLinkSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).linkSync;
 const realUnlinkSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).unlinkSync;
+const realLstatSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).lstatSync;
 const realWriteFileSync = (await vi.importActual<typeof import("node:fs")>("node:fs")).writeFileSync;
 afterEach(() => {
   vi.mocked(unlink).mockReset().mockImplementation(realUnlink);
   vi.mocked(link).mockReset().mockImplementation(realLink);
+  vi.mocked(lstat).mockReset().mockImplementation(realLstat);
+  vi.mocked(linkSync).mockReset().mockImplementation(realLinkSync);
   vi.mocked(unlinkSync).mockReset().mockImplementation(realUnlinkSync);
+  vi.mocked(lstatSync).mockReset().mockImplementation(realLstatSync);
   vi.mocked(writeFileSync).mockReset().mockImplementation(realWriteFileSync);
 });
 
@@ -61,7 +72,10 @@ const {
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
+  attachmentExists,
   attachmentExistsAsync,
+  hasContainedAttachment,
+  openNamedAttachmentStream,
   openAttachment,
   readAttachment,
   readAttachmentAsync,
@@ -73,6 +87,8 @@ const {
   saveNamedAttachment,
   validateAttachmentUploadId,
 } = await import("./attachments.ts");
+const { saveConfig } = await import("./config.ts");
+const { placePath } = await import("./app-settings/places.ts");
 
 // Anything that mutates ATTACHMENTS_DIR on disk must reset the in-memory quota cache, or the next check trusts stale counts.
 function resetDir() {
@@ -240,13 +256,21 @@ describe("saveAudio", () => {
 });
 
 describe("attachmentsMaxBytes", () => {
-  it("keeps 512 MB unless OMB_ATTACHMENTS_MAX_BYTES is a positive whole number of bytes", () => {
+  it("keeps 4 GB unless OMB_ATTACHMENTS_MAX_BYTES is a positive whole number of bytes", () => {
     expect(ATTACHMENTS_MAX_BYTES).toBe(DEFAULT_ATTACHMENTS_MAX_BYTES);
-    expect(attachmentsMaxBytes({})).toBe(512 * 1024 * 1024);
-    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: " 4294967296 " })).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({})).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: " 1073741824 " })).toBe(1 * 1024 * 1024 * 1024);
     for (const bad of ["", "0", "-1", "2GB", "1.5", "NaN"]) {
       expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: bad })).toBe(DEFAULT_ATTACHMENTS_MAX_BYTES);
     }
+  });
+
+  it("uses the size picked in Settings over the default, and OMB_ATTACHMENTS_MAX_BYTES over both", () => {
+    const twoGb = 2 * 1024 * 1024 * 1024;
+    expect(attachmentsMaxBytes({}, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_CLOUD_ROLE: "home" }, twoGb)).toBe(twoGb);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "4294967296" }, twoGb)).toBe(4 * 1024 * 1024 * 1024);
+    expect(attachmentsMaxBytes({ OMB_ATTACHMENTS_MAX_BYTES: "2GB" }, twoGb)).toBe(twoGb);
   });
 });
 
@@ -256,6 +280,37 @@ describe("aggregate attachment storage", () => {
   });
   afterEach(() => {
     resetDir();
+  });
+
+  it("accepts new attachments when a local store reaches 512 MB", () => {
+    const existing = saveImage(Buffer.from("x"), "image/png");
+    truncateSync(existing.path, 512 * 1024 * 1024);
+    __resetAttachmentAccountingForTests();
+
+    saveImage(Buffer.from("y"), "image/png");
+    expect(attachmentStorageUsage().usedBytes).toBe(512 * 1024 * 1024 + 1);
+  });
+
+  it("takes a larger limit picked in Settings on the next upload, without a restart", () => {
+    const referenced = saveImage(Buffer.from("x"), "image/png");
+    truncateSync(referenced.path, ATTACHMENTS_MAX_BYTES);
+    __resetAttachmentAccountingForTests();
+    expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/storage is full \(4 GB limit\)/);
+
+    const eightGb = 8 * 1024 * 1024 * 1024;
+    try {
+      saveConfig({ attachmentsMaxBytes: eightGb });
+      expect(attachmentStorageUsage()).toMatchObject({ maxBytes: eightGb, chosenBytes: eightGb, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+      expect(() => saveImage(Buffer.from("y"), "image/png")).not.toThrow();
+
+      truncateSync(referenced.path, eightGb);
+      __resetAttachmentAccountingForTests();
+      expect(() => saveImage(Buffer.from("z"), "image/png")).toThrow(/storage is full \(8 GB limit\)/);
+    } finally {
+      saveConfig({ attachmentsMaxBytes: null });
+    }
+    expect(attachmentStorageUsage()).toMatchObject({ maxBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).not.toHaveProperty("chosenBytes");
   });
 
   it("rejects new data at the aggregate ceiling without pruning committed attachments", () => {
@@ -268,7 +323,9 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
+      expect(error).toHaveProperty("message", "attachments storage is full (4 GB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
+      expect(error).toMatchObject({ errorKey: "serverError.attachment.storageFullClear", errorParams: { limit: "4 GB" } });
+      expect((error as Error).message).toContain(placePath("storage"));
     }
     expect(existsSync(referenced.path)).toBe(true);
     expect(statSync(referenced.path).size).toBe(ATTACHMENTS_MAX_BYTES);
@@ -481,6 +538,19 @@ describe("aggregate attachment storage", () => {
   });
 });
 
+const canSymlink = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "omb-symlink-probe-"));
+  try {
+    writeFileSync(join(probe, "target"), "ok");
+    symlinkSync(join(probe, "target"), join(probe, "link"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 describe("readAttachment name lock", () => {
   beforeEach(() => {
     resetDir();
@@ -528,15 +598,142 @@ describe("readAttachment name lock", () => {
     expect(openAttachment("../config.json")).toBeNull();
     expect(openAttachment("no-extension")).toBeNull();
   });
+
+  it("refuses symlinks and non-regular files across exists, read, and stream helpers", async () => {
+    const saved = saveImage(Buffer.from("real"), "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    const symlinkStats = { isFile: () => false, isSymbolicLink: () => true } as ReturnType<typeof realLstatSync>;
+    vi.mocked(lstatSync).mockImplementation(((target) =>
+      String(target) === saved.path ? symlinkStats : realLstatSync(target)) as typeof realLstatSync);
+    vi.mocked(lstat).mockImplementation((async (target) =>
+      String(target) === saved.path ? symlinkStats : realLstat(target)) as typeof realLstat);
+
+    expect(attachmentExists(name)).toBe(false);
+    expect(await attachmentExistsAsync(name)).toBe(false);
+    expect(await hasContainedAttachment(name)).toBe(false);
+    expect(await openNamedAttachmentStream(name, FILE_MAX_BYTES)).toBeNull();
+    expect(readAttachment(name)).toBeNull();
+    expect(await readAttachmentAsync(name)).toBeNull();
+    expect(openAttachment(name)).toBeNull();
+  });
+
+  it("refuses non-regular targets on saveImage and saveFile EEXIST collisions", async () => {
+    const bytes = Buffer.from("same-bytes");
+    vi.mocked(linkSync).mockImplementationOnce((_src, dst) => {
+      mkdirSync(String(dst), { recursive: true });
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    expect(() => saveImage(bytes, "image/png", UPLOAD_A)).toThrow(/not a regular file/);
+
+    vi.mocked(link).mockImplementationOnce(async (_src, dst) => {
+      mkdirSync(String(dst), { recursive: true });
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    await expect(saveFile((async function* () { yield bytes; })(), "doc.txt", "text/plain", { uploadId: UPLOAD_B }))
+      .rejects.toMatchObject({ status: 409 });
+  });
+
+  it("refuses streaming if the file changes or becomes a non-regular entry before stream() opens", async () => {
+    const saved = saveImage(Buffer.from("original"), "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    const download = openAttachment(name)!;
+    expect(download).not.toBeNull();
+    renameSync(saved.path, saved.path + ".previous");
+    writeFileSync(saved.path, "replaced");
+    await expect((async () => {
+      for await (const _chunk of download.stream()) { /* consume */ }
+    })()).rejects.toThrow(/changed|regular/);
+  });
+
+  it("refuses a stream after in-place truncation", async () => {
+    const saved = saveImage(Buffer.from("original"), "image/png");
+    const download = openAttachment(saved.path.split(/[\\/]/).pop()!)!;
+    truncateSync(saved.path, 1);
+    await expect((async () => {
+      for await (const chunk of download.stream()) void chunk;
+    })()).rejects.toThrow(/changed/);
+  });
+
+  it("still reads regular files when ATTACHMENTS_DIR sits under a symlinked parent directory", async () => {
+    if (!canSymlink) return;
+    const saved = saveImage(Buffer.from("inside"), "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    expect(realpathSync(dirname(saved.path))).toBe(realpathSync(ATTACHMENTS_DIR));
+    expect(attachmentExists(name)).toBe(true);
+    expect(await attachmentExistsAsync(name)).toBe(true);
+    expect(readAttachment(name)?.bytes.toString()).toBe("inside");
+    expect((await readAttachmentAsync(name))?.bytes.toString()).toBe("inside");
+  });
+
+  it.skipIf(!canSymlink)("refuses file symlinks pointing outside or inside ATTACHMENTS_DIR", async () => {
+    const outside = join(DATA_ROOT, "secret.txt");
+    writeFileSync(outside, "top-secret");
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    const outsideLink = `${UPLOAD_A}.png`;
+    symlinkSync(outside, join(ATTACHMENTS_DIR, outsideLink));
+
+    const real = saveImage(Buffer.from("png"), "image/png");
+    const insideLink = `${UPLOAD_B}.png`;
+    symlinkSync(real.path, join(ATTACHMENTS_DIR, insideLink));
+
+    for (const linked of [outsideLink, insideLink]) {
+      expect(attachmentExists(linked)).toBe(false);
+      expect(await attachmentExistsAsync(linked)).toBe(false);
+      expect(readAttachment(linked)).toBeNull();
+      expect(await readAttachmentAsync(linked)).toBeNull();
+      expect(openAttachment(linked)).toBeNull();
+    }
+  });
 });
 
 describe("saveNamedAttachment", () => {
+  beforeEach(() => {
+    resetDir();
+  });
+  afterEach(() => {
+    resetDir();
+  });
+
   it("refuses a name that is not a bare filename, so a synced attachment cannot land outside the folder", async () => {
     const chunks = (async function* () {
       yield Buffer.from("x");
     })();
 
     await expect(saveNamedAttachment("../escape.png", chunks)).rejects.toThrow(/filename/);
+  });
+
+  it("errors instead of reporting stored: false when target is a directory or symlink", async () => {
+    mkdirSync(join(ATTACHMENTS_DIR, "folder.png"), { recursive: true });
+    const chunks = async function* () {
+      yield Buffer.from("x");
+    };
+    await expect(saveNamedAttachment("folder.png", chunks())).rejects.toMatchObject({ status: 409 });
+
+    const junctionTarget = join(DATA_ROOT, "junction-target");
+    mkdirSync(junctionTarget, { recursive: true });
+    symlinkSync(junctionTarget, join(ATTACHMENTS_DIR, "link-dir.png"), process.platform === "win32" ? "junction" : "dir");
+    await expect(saveNamedAttachment("link-dir.png", chunks())).rejects.toMatchObject({ status: 409 });
+
+    if (canSymlink) {
+      symlinkSync(join(DATA_ROOT, "does-not-exist"), join(ATTACHMENTS_DIR, "dangling.png"));
+      await expect(saveNamedAttachment("dangling.png", chunks())).rejects.toMatchObject({ status: 409 });
+
+      const outside = join(DATA_ROOT, "outside-file.png");
+      writeFileSync(outside, "outside");
+      symlinkSync(outside, join(ATTACHMENTS_DIR, "outside-link.png"));
+      await expect(saveNamedAttachment("outside-link.png", chunks())).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
+  it("errors on link EEXIST when the raced target is not a regular file", async () => {
+    vi.mocked(link).mockImplementationOnce(async (_src, dst) => {
+      mkdirSync(String(dst), { recursive: true });
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    const chunks = async function* () {
+      yield Buffer.from("x");
+    };
+    await expect(saveNamedAttachment("raced-dir.png", chunks())).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -787,7 +984,7 @@ describe("clearing attachments from Settings", () => {
     expect(existsSync(old.path)).toBe(false);
     expect(existsSync(picture.path)).toBe(true);
     expect(existsSync(fresh.path)).toBe(true);
-    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES });
+    expect(attachmentStorageUsage()).toEqual({ usedBytes: "avatar".length + "fresh".length, maxBytes: ATTACHMENTS_MAX_BYTES, defaultBytes: DEFAULT_ATTACHMENTS_MAX_BYTES });
     expect(() => saveImage(Buffer.from("x".repeat(100)), "image/png")).not.toThrow();
   });
 
@@ -828,7 +1025,7 @@ describe("clearing attachments from Settings", () => {
     __resetAttachmentAccountingForTests();
     offerAttachmentClear(false);
     try {
-      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(512 MB limit\)$/);
+      expect(() => saveImage(Buffer.from("y"), "image/png")).toThrow(/^attachments storage is full \(4 GB limit\)$/);
     } finally {
       offerAttachmentClear(true);
     }

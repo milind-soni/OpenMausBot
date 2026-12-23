@@ -43,22 +43,27 @@ describe("usage limits a bot reads", () => {
     });
   });
 
-  it("never reads an Antigravity account's limits: Google's allowances are not this app's to read", () => {
+  it("reads an Antigravity account's limits from its CLI report", () => {
     const antigravity = instance("antigravity", "antigravityAgent", "Antigravity");
-    const unsupported = { account: "Antigravity", engine: "antigravityAgent", status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." };
-    expect(read({ instances: [antigravity] })).toEqual([unsupported]);
-    expect(read({ instances: [antigravity], report: report(row("antigravity", { name: "Antigravity" })) })).toEqual([unsupported]);
-    expect(read({ instances: [antigravity], status: () => ({ ...ready, authenticated: false }) })).toEqual([]);
+    const base = { account: "Antigravity", engine: "antigravityAgent" };
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { name: "Antigravity", driver: "antigravity", plan: null })) })).toEqual([{
+      ...base, status: "ok", checkedAt: AT,
+      windows: [{ name: "5-hour", usedPercent: 40.3, resetsAt: "2026-11-02T12:00:00.000Z" }, { name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances: [antigravity] })).toEqual([{ ...base, status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." }]);
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { driver: "antigravity", ok: false, error: "Sign in again in Antigravity", fiveHour: closed, weekly: closed })) }))
+      .toEqual([{ ...base, status: "unknown", checkedAt: AT, windows: [], why: "Sign in again in Antigravity" }]);
   });
 
   it("tells unknown from unsupported", () => {
     const accounts = read({
-      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key")],
-      status: (id) => id === "key" ? { ...ready, billing: "metered" } : ready,
+      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key"), instance("local", "codex", "Local")],
+      status: (id) => id === "key" ? { ...ready, billing: "metered" } : id === "local" ? { ...ready, billing: "local" } : ready,
       report: report(
         row("signed-out", { ok: false, error: "Sign in again in Claude", fiveHour: closed, weekly: closed }),
         row("quiet", { fiveHour: closed, weekly: closed, plan: null }),
         row("key"),
+        row("local"),
       ),
     });
     expect(accounts.map(({ account, status, checkedAt, windows, why }) => ({ account, status, checkedAt, windows: windows.length, why }))).toEqual([
@@ -66,6 +71,7 @@ describe("usage limits a bot reads", () => {
       { account: "Quiet", status: "unknown", checkedAt: AT, windows: 0, why: "The account answered but reported no usage windows." },
       { account: "Kimi", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
       { account: "Key", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Local", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
     ]);
   });
 
@@ -81,6 +87,34 @@ describe("usage limits a bot reads", () => {
       account: "student", engine: "codex", status: "unsupported", checkedAt: null, windows: [],
       why: "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage",
     });
+  });
+
+  it("shows a Grok subscription's reported weekly limit and no guessed window when absent", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, report: report(row("personal", { driver: "grok", plan: null, fiveHour: closed })) })).toEqual([{
+      account: "Grok", engine: "grokAgent", status: "ok", checkedAt: AT,
+      windows: [{ name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances })[0]).toMatchObject({ status: "unsupported", windows: [] });
+  });
+
+  it("does not borrow a cached provider timestamp for pending Grok reads", () => {
+    const instances = [instance("personal", "grokAgent"), instance("claude")];
+    const pending = row("personal", { driver: "grok", ok: false });
+    const result = read({ instances, report: { ...report(pending, row("claude")), grokPending: true } });
+    expect(result.map(item => item.checkedAt)).toEqual([null, AT]);
+  });
+
+  it("reports failed billing as unknown with retry guidance", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", fetchedAt: AT });
+    expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
+  });
+
+  it("omits a signed-out Grok subscription even with a cached report", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, status: () => ({ ...ready, authenticated: false }),
+      report: report(row("personal", { driver: "grok" })) })).toEqual([]);
   });
 
   it("calls a Grok Build account unsupported and points to Cursor's dashboard, reading nothing", () => {
@@ -173,6 +207,46 @@ describe("the internal route", () => {
     expect(status).toBe(200);
     expect(JSON.parse(body!.text!).accounts[0]).toMatchObject({ account: "Claude", status: "ok" });
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" })]);
+  });
+
+  it("asks for the Antigravity account's usage too", async () => {
+    const { run, load } = route({
+      instances: () => [instance("claude"), instance("antigravity", "antigravityAgent", "Antigravity")],
+      configs: () => ({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } }) as InstanceConfigMap,
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" }), expect.objectContaining({ id: "antigravity", driver: "antigravity" })]);
+  });
+
+  it("checks the live CLI when a queued billing read starts", async () => {
+    let cli = "/original";
+    const checks: Array<boolean | undefined> = [];
+    const { run } = route({
+      instances: () => [instance("personal", "grokAgent")],
+      configs: () => ({ personal: { driver: "grokAgent", config: { cli } } }) as InstanceConfigMap,
+      load: async accounts => {
+        const stillCurrent = accounts[0]?.stillCurrent;
+        checks.push(stillCurrent?.());
+        cli = "/replacement";
+        checks.push(stillCurrent?.());
+        return report(row("personal", { driver: "grok", plan: "old" }));
+      },
+    });
+    const { body } = await call(run);
+    expect(checks).toEqual([true, false]);
+    expect(JSON.parse(body!.text!).accounts[0]?.status).toBe("unknown");
+  });
+
+  it("only starts billing reads for visible, available subscriptions", async () => {
+    const ids = ["visible", "private", "out", "missing", "paid"];
+    const { run, load } = route({
+      instances: () => ids.map(id => instance(id, "grokAgent")),
+      configs: () => Object.fromEntries(ids.map(id => [id, { driver: "grokAgent", environment: id === "private"
+        ? { GROK_HOME: join(audienceHome(DATA, memberAudience("other")), ".grok") } : {} }])) as InstanceConfigMap,
+      status: id => id === "missing" ? undefined : id === "paid" ? { ...ready, billing: "metered" } : { ...ready, billing: undefined, authenticated: id !== "out" },
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "visible" })]);
   });
 
   it("refuses a turn someone else started, without reading anything", async () => {

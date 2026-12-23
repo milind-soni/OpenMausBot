@@ -14,6 +14,8 @@ const routineTemplate = (routine: Routine): BotRoutineTemplate => ({
   enabled: routine.enabled, runOn: routine.runOn, durationMinutes: routine.durationMinutes,
   timeoutMinutes: routine.timeoutMinutes, overlap: routine.overlap,
   attachments: routine.attachments,
+  ...(routine.misfire ? { misfire: routine.misfire } : {}),
+  ...(routine.misfire === "catch_up" && routine.catchUpMaxMinutes ? { catchUpMaxMinutes: routine.catchUpMaxMinutes } : {}),
 });
 
 export class BotCreationDraft {
@@ -32,13 +34,14 @@ export class BotCreationDraft {
   }
 
   get bot(): Bot {
-    const { computer, cwd, toolScope, ...profile } = this.template.profile;
+    const { computer, cwd, toolScope, connectorTools, phoneApps, ...profile } = this.template.profile;
     return {
       id: this.id, threadId: this.id, name: "", title: "", description: "", soul: "",
       color: "green", notifications: true, unread: false, messages: [],
       modelSelection: { instanceId: "", model: "" }, ...profile,
       computer: computer ?? undefined, cwd: cwd ?? undefined,
       toolScope: toolScope ?? undefined,
+      connectorTools: connectorTools ?? undefined, phoneApps: phoneApps ?? undefined,
     };
   }
 
@@ -94,7 +97,7 @@ export class BotCreationDraft {
   dispose() { if (this.avatarObjectUrl) URL.revokeObjectURL(this.avatarObjectUrl); }
 
   private routine(input: RoutineInput, previous?: Routine): Routine {
-    const { groupId: _group, resultsThreadId: _results, checks: _checks, accounts: _accounts, access: _access, deliver: _deliver, modelSelection: _model, computer: _computer, useLentComputer: _lent, schedule, ...fields } = input;
+    const { botIds: _bots, groupId: _group, mentions: _mentions, resultsThreadId: _results, checks: _checks, accounts: _accounts, access: _access, deliver: _deliver, modelSelection: _model, computer: _computer, useLentComputer: _lent, pushLine: _pushLine, misfire: _misfire, catchUpMaxMinutes: _catchUp, schedule, ...fields } = input;
     const normalizedSchedule = schedule.type === "interval" ? {
       ...schedule, weekdays: schedule.weekdays ?? undefined,
       window: schedule.window ?? undefined, endsAt: schedule.endsAt ?? undefined,
@@ -104,6 +107,7 @@ export class BotCreationDraft {
       updatedAt: Date.now(), nextRunAt: null, runOn: "maus", ...previous, ...fields,
       enabled: input.enabled ?? previous?.enabled ?? true, target: "bot", botId: this.id,
       timeoutMinutes: input.timeoutMinutes ?? undefined,
+      misfire: input.misfire === null ? undefined : input.misfire ?? previous?.misfire ?? "catch_up", catchUpMaxMinutes: input.catchUpMaxMinutes === null ? undefined : input.catchUpMaxMinutes ?? previous?.catchUpMaxMinutes,
       durationMinutes: input.durationMinutes ?? previous?.durationMinutes ?? 30,
       schedule: normalizedSchedule,
     };

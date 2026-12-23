@@ -74,6 +74,23 @@ describe("skin overlay chrome", () => {
     expect(isKnownSkin("diwali")).toBe(true);
   });
 
+  it("paints Christmas's pine-night ground behind the caption buttons", () => {
+    expect(skinChrome("christmas")).toEqual({ color: "#0c1517", symbolColor: "#b9c9cc" });
+    expect(isKnownSkin("christmas")).toBe(true);
+  });
+
+  it("paints Christmas Day's snow-white ground behind the caption buttons", () => {
+    expect(skinChrome("christmas-day")).toEqual({ color: "#f8fbfc", symbolColor: "#4f5d60" });
+    expect(isKnownSkin("christmas-day")).toBe(true);
+  });
+
+  it("paints the Classic skins' earlier page colours behind the caption buttons", () => {
+    expect(skinChrome("classic-daylight")).toEqual({ color: "#fcfcfc", symbolColor: "#575757" });
+    expect(skinChrome("classic-midnight")).toEqual({ color: "#121212", symbolColor: "#b5b5b5" });
+    expect(skinIsLight("classic-daylight")).toBe(true);
+    expect(skinIsLight("classic-midnight")).toBe(false);
+  });
+
   it("paints Aurora's near-black ground behind the caption buttons", () => {
     expect(skinChrome("aurora")).toEqual({ color: "#0b0c0b", symbolColor: "#b4bab4" });
     expect(skinIsLight("aurora")).toBe(false);

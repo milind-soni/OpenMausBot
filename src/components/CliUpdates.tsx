@@ -1,78 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
-
-import type { CliUpdateRow, CliUpdatesAnswer } from "../../shared/cli-update";
-import { unlessRefused } from "@/lib/admin-scope";
+import { useContext, useState } from "react";
+import { Check, Download, Loader2 } from "lucide-react";
+import type { CliUpdateRow } from "../../shared/cli-update";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { api, type InstanceInfo } from "@/state/store";
-import { useStoreActions } from "@/state/store-select";
+import type { InstanceInfo } from "@/state/store";
+import { dismissNotice, noticeSeen } from "@/lib/notices";
+import { useStoreSelector } from "@/state/store-select";
 import { CommandRow, EngineUpdateNotice } from "./EngineSetup";
+import { NoticeCard } from "./NoticeCard";
+import { CliUpdatesContext, CliUpdatesProvider } from "./CliUpdateState";
 
-/** How often an update under way is read again. */
-export const CLI_UPDATE_POLL_MS = 2_000;
-/** How long "Updated to" stays before the row goes away. */
-export const CLI_UPDATED_SHOWN_MS = 8_000;
-
-interface CliUpdates {
-  rows: CliUpdateRow[];
-  start(key: string): void;
-}
-
-const CliUpdatesContext = createContext<CliUpdates | null>(null);
-
-const ROUTE = "/api/updates/clis";
-
-/** Reads the AI apps with a newer release when Settings opens and while one updates; a session without the admin scope
- * is refused once and never asks again. */
-export function CliUpdatesProvider({ children }: { children: ReactNode }) {
-  const { refreshInstances } = useStoreActions();
-  const [rows, setRows] = useState<CliUpdateRow[]>([]);
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const states = useRef(new Map<string, CliUpdateRow["state"]>());
-  const clearing = useRef(new Map<string, number>());
-  useEffect(() => () => { for (const timer of clearing.current.values()) window.clearTimeout(timer); }, []);
-
-  const read = useCallback((fresh: boolean) => {
-    void unlessRefused(ROUTE, () => api<CliUpdatesAnswer>(`${ROUTE}${fresh ? "?fresh=1" : ""}`, { background: !fresh }), { clis: [] })
-      .then((answer) => setRows(Array.isArray(answer?.clis) ? answer.clis : []), () => {});
-  }, []);
-
-  useEffect(() => { read(true); }, [read]);
-
-  const updating = rows.some((row) => row.state === "waiting" || row.state === "updating");
-  useEffect(() => {
-    if (!updating) return;
-    const timer = window.setInterval(() => read(false), CLI_UPDATE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [updating, read]);
-
-  useEffect(() => {
-    const running = (state: CliUpdateRow["state"] | undefined) => state === "waiting" || state === "updating";
-    let ended = false;
-    for (const row of rows) {
-      if (running(states.current.get(row.key)) && !running(row.state)) ended = true;
-      const shown = `${row.key}@${row.version ?? row.latest}`;
-      if (row.state === "updated" && !clearing.current.has(shown)) {
-        clearing.current.set(shown, window.setTimeout(() => setGone((now) => new Set(now).add(shown)), CLI_UPDATED_SHOWN_MS));
-      }
-    }
-    for (const [key, before] of states.current) if (running(before) && !rows.some((row) => row.key === key)) ended = true;
-    states.current = new Map(rows.map((row) => [row.key, row.state]));
-    if (ended) void Promise.resolve(refreshInstances()).catch(() => {});
-  }, [rows, refreshInstances]);
-
-  const start = useCallback((key: string) => {
-    setRows((now) => now.map((row) => row.key === key ? { ...row, state: "waiting" } : row));
-    api<{ cli: CliUpdateRow }>(`${ROUTE}/${encodeURIComponent(key)}`, { method: "POST", body: "{}" })
-      .then(({ cli }) => setRows((now) => now.map((row) => row.key === key ? cli : row)))
-      .catch((cause: unknown) => setRows((now) => now.map((row) => row.key === key
-        ? { ...row, state: "failed", reason: cause instanceof Error ? cause.message : String(cause) } : row)));
-  }, []);
-
-  const shown = rows.filter((row) => !(row.state === "updated" && gone.has(`${row.key}@${row.version ?? row.latest}`)));
-  return <CliUpdatesContext.Provider value={{ rows: shown, start }}>{children}</CliUpdatesContext.Provider>;
-}
+export { CliUpdatesProvider, CLI_UPDATED_SHOWN_MS, CLI_UPDATE_POLL_MS, CLI_UPDATE_REREAD_MS } from "./CliUpdateState";
 
 /** The update for the app this AI runs, when one is on offer; never for an organization's read-only AI. */
 export function useCliUpdate(instance: Pick<InstanceInfo, "instanceId" | "readOnly">): { row: CliUpdateRow; start(): void } | null {
@@ -133,4 +71,33 @@ export function EngineUpdate({ instance, className }: { instance: InstanceInfo; 
   const update = useCliUpdate(instance);
   if (update) return <CliUpdateLine row={update.row} start={update.start} className={className} />;
   return instance.snapshot.update ? <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className={className} quiet /> : null;
+}
+
+const noticeOf = (row: CliUpdateRow) => `cli-update:${row.key}:${row.latest}`;
+
+/** The top corner card offering each new release of an AI app the person installed (Claude Code, Codex, Gemini CLI…),
+ * one app at a time; Not now hides that app until its next release. */
+function CliUpdateNotice() {
+  const updates = useContext(CliUpdatesContext);
+  const instances = useStoreSelector((s) => s.instances);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<string>();
+  const eligible = updates?.rows.filter(one => !dismissed.has(noticeOf(one)) && !noticeSeen(undefined, noticeOf(one))
+    && one.instanceIds.some(id => instances.some(instance => instance.instanceId === id && !instance.readOnly)));
+  const row = eligible?.find(one => one.key === selected) ?? eligible?.[0];
+  if (!updates || !row) return null;
+  const dismiss = () => {
+    dismissNotice(undefined, noticeOf(row));
+    setDismissed(current => new Set(current).add(noticeOf(row)));
+    setSelected(undefined);
+  };
+  return <NoticeCard titleId="cli-update-title" notice="cli-update" corner="top-end" icon={Download}
+    title={t("cliUpdateNotice.title", { name: row.name })} onDismiss={dismiss} dismissLabel={t("notice.notNow")}>
+    <p className="mb-3 mt-1 text-[13px] text-ink-secondary">{t("cliUpdateNotice.body")}</p>
+    <CliUpdateLine key={row.key} row={row} start={() => { setSelected(row.key); updates.start(row.key); }} />
+  </NoticeCard>;
+}
+
+export function CliUpdateCorner() {
+  return <CliUpdatesProvider><CliUpdateNotice /></CliUpdatesProvider>;
 }

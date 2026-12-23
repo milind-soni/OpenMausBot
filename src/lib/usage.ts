@@ -10,15 +10,26 @@ export function hasFiniteCost(value: unknown): value is number {
 
 export function sumUsage(items: Array<TaskUsage | undefined>): TaskUsage {
   const out: TaskUsage = { ...EMPTY_USAGE };
+  let sawPriced = false;
+  let billing: TaskUsage["billing"];
   for (const u of items) {
     if (!u) continue;
     out.input += u.input;
     out.output += u.output;
     out.turns += u.turns;
     if (hasFiniteCost(u.cachedInput)) out.cachedInput = (out.cachedInput ?? 0) + u.cachedInput;
-    if (hasFiniteCost(u.costUsd)) out.costUsd = (out.costUsd ?? 0) + u.costUsd;
+    if (hasFiniteCost(u.costUsd)) {
+      out.costUsd = (out.costUsd ?? 0) + u.costUsd;
+      if (!sawPriced) {
+        sawPriced = true;
+        billing = u.billing;
+      } else if (billing !== u.billing) {
+        billing = "mixed";
+      }
+    }
   }
   if (items.some((u) => u && u.input > 0 && !cachedKnown(u))) delete out.cachedInput;
+  if (billing) out.billing = billing;
   return out;
 }
 
@@ -90,15 +101,6 @@ export function tokensColumnLabel(total: TaskUsage): string {
   return t(cachedKnown(total) ? "usage.colNewTokens" : "usage.colTokens");
 }
 
-export function cachedUsageNote(total: TaskUsage): string | null {
-  const cached = cachedInput(total);
-  if (cached <= 0) return null;
-  return t("usage.cachedNote", {
-    cached: formatTokens(cached),
-    total: formatTokens(total.input + total.output),
-  });
-}
-
 export type ContextTone = "quiet" | "warning" | "danger";
 
 export function contextShare(u: TaskUsage): { tokens: number; window?: number; percent?: number; tone: ContextTone } | null {
@@ -108,12 +110,6 @@ export function contextShare(u: TaskUsage): { tokens: number; window?: number; p
   const percent = window ? Math.min(999, Math.round((ctx.tokens / window) * 100)) : undefined;
   const tone: ContextTone = percent === undefined ? "quiet" : percent >= 80 ? "danger" : percent >= 50 ? "warning" : "quiet";
   return { tokens: ctx.tokens, window, percent, tone };
-}
-
-export function contextChip(u: TaskUsage): string {
-  const share = contextShare(u);
-  if (!share) return "";
-  return t("chat.usage.contextShort", { value: share.percent === undefined ? formatTokens(share.tokens) : `${share.percent}%` });
 }
 
 export function contextDetail(u: TaskUsage): string | null {
@@ -137,8 +133,9 @@ export function usageChip(u: TaskUsage): string {
   return t("chat.usage.inputShort", { tokens: formatTokens(u.input) });
 }
 
-export function costCaption(billing: "metered" | "subscription" | undefined): string {
+export function costCaption(billing: TaskUsage["billing"] | undefined): string {
   if (billing === "subscription") return t("chat.usage.captionSubscription");
+  if (billing === "local") return t("chat.usage.captionLocal");
   if (billing === "metered") return t("chat.usage.captionMetered");
   return t("chat.usage.captionEngine");
 }

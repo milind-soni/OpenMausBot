@@ -117,10 +117,26 @@ describe("owner tool selection status", () => {
   });
 
   it("explains native restrictions that the selected engine cannot enforce", () => {
-    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const engine = { driverKind: "codex" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
     const markup = render(makeBot({ toolScope: { allow: ["native:read"] } } as Partial<Bot>), makeDerived({ engine }));
     expect(markup).toContain("This AI cannot limit native tools");
     expect(markup).toContain("native:*");
+    expect(markup).toContain("will stop before sending a prompt");
+  });
+
+  it("warns only for what an engine that excludes native tools by name cannot do", () => {
+    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const named = render(makeBot({ toolScope: { allow: ["native:*"], deny: ["native:GenerateImage"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(named).not.toContain("will stop before sending a prompt");
+    const narrowed = render(makeBot({ toolScope: { allow: ["native:read"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(narrowed).toContain("This AI can only exclude native tools by name");
+    expect(narrowed).toContain("will stop before sending a prompt");
+  });
+
+  it("warns for an exclusion that engine would read as a rule rather than a tool", () => {
+    const engine = { driverKind: "claudeAgent" } as NonNullable<ReturnType<typeof useBotSettingsDerived>["engine"]>;
+    const markup = render(makeBot({ toolScope: { deny: ["native:Bash(git status)"] } } as Partial<Bot>), makeDerived({ engine }));
+    expect(markup).toContain("Remove everything after the name");
     expect(markup).toContain("will stop before sending a prompt");
   });
 
@@ -188,6 +204,16 @@ describe("AccessSection always-allowed list", () => {
     expect(markup).toContain('aria-label="Remove shell.run from always allowed"');
     expect(markup).toContain('aria-label="Remove fs.write from always allowed"');
     expect(markup).not.toContain("Nothing standing yet.");
+  });
+
+  it("shows a saved tool grant in words and in full, with the AI's name, and removes it by that name", () => {
+    fixture.instances = [{ instanceId: "openrouter", displayName: "OpenRouter" }];
+    const key = "provider-tool:openrouter:composio:COMPOSIO_MULTI_EXECUTE_TOOL:486d62ab5c1c4cd1";
+    const markup = render(makeBot({ alwaysAllow: [key] }));
+    expect(markup).toContain("Multi execute tool");
+    expect(markup).toContain("composio · OpenRouter");
+    expect(markup).toContain(key);
+    expect(markup).toContain('aria-label="Remove Multi execute tool (composio · OpenRouter, openrouter, COMPOSIO_MULTI_EXECUTE_TOOL, 486d62ab) from always allowed"');
   });
 });
 

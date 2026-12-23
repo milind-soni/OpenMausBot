@@ -168,4 +168,40 @@ describe("computer control client", () => {
     await expect(client.state()).resolves.toEqual(released);
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
+
+  it("cancels unread non-OK or oversized control streams and reads JSON behind a UTF-8 BOM", async () => {
+    let cancelled401 = false;
+    const stream401 = new ReadableStream<Uint8Array>({ cancel() { cancelled401 = true; } });
+    const fetch401 = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream401, { status: 401 }));
+    await expect(createControlClient({ ...options, fetchImpl: fetch401 }).state(true))
+      .resolves.toEqual({ held: true, helpOpen: false, blockedReason: CONTROL_TURN_ENDED });
+    expect(cancelled401).toBe(true);
+
+    let cancelled503 = false;
+    const stream503 = new ReadableStream<Uint8Array>({ cancel() { cancelled503 = true; } });
+    const fetch503 = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream503, { status: 503 }));
+    await expect(createControlClient({ ...options, fetchImpl: fetch503 }).state(true)).resolves.toEqual(unavailable);
+    expect(cancelled503).toBe(true);
+
+    let chunkedCancelled = false;
+    let pulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+        if (pulled >= 10) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    });
+    const fetchChunked = vi.fn<typeof fetch>().mockResolvedValue(new Response(hugeStream, { status: 200 }));
+    await expect(createControlClient({ ...options, fetchImpl: fetchChunked }).state(true)).resolves.toEqual(unavailable);
+    expect(chunkedCancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    const jsonBytes = new TextEncoder().encode(JSON.stringify({ held: false, helpOpen: false }));
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...jsonBytes]);
+    const fetchBom = vi.fn<typeof fetch>().mockResolvedValue(new Response(bomBytes, { status: 200 }));
+    await expect(createControlClient({ ...options, fetchImpl: fetchBom }).state(true))
+      .resolves.toEqual({ held: false, helpOpen: false });
+  });
 });

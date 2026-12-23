@@ -20,6 +20,16 @@ export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void
     lastReadMessageId: task.lastReadMessageId });
 }
 
+/** Pins or clears a message on one room thread, keeping the active thread's pin mirrored on the room record. */
+export function applyGroupTaskPinnedMessage(group: GroupRecord, task: GroupTask, patch: { pinnedMessageId?: string | null }): void {
+  if (!Object.hasOwn(patch, "pinnedMessageId")) return;
+  if (patch.pinnedMessageId === null || patch.pinnedMessageId === "") delete task.pinnedMessageId;
+  else if (patch.pinnedMessageId !== undefined) task.pinnedMessageId = patch.pinnedMessageId;
+  if (task.threadId !== group.threadId) return;
+  if (task.pinnedMessageId) group.pinnedMessageId = task.pinnedMessageId;
+  else delete group.pinnedMessageId;
+}
+
 export function migrateGroupTaskRead(group: GroupRecord, active: GroupTask): boolean {
   let changed = false;
   if (group.lastReadMessageId && !active.lastReadMessageId) {
@@ -37,14 +47,19 @@ export function syncGroupReadPatch(group: GroupRecord, patch: Partial<Pick<Group
   if (group.dm) return;
   const active = taskIn(group.tasks, group.threadId);
   if (patch.unread !== undefined) {
-    if (active) active.unread = patch.unread;
+    if (active) {
+      active.unread = patch.unread;
+      if (!patch.unread) delete active.manualUnread;
+    }
     group.unread = Boolean(group.tasks?.some((task) => task.unread));
   }
   if (patch.lastReadMessageId && active) active.lastReadMessageId = patch.lastReadMessageId;
 }
 
-export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: boolean, lastReadMessageId?: string): void {
+export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: boolean, lastReadMessageId?: string, manual = false): void {
   task.unread = unread;
+  if (!unread) delete task.manualUnread;
+  else if (manual) task.manualUnread = true;
   group.unread = Boolean(group.tasks?.some((candidate) => candidate.unread));
   if (!unread && lastReadMessageId) {
     task.lastReadMessageId = lastReadMessageId;

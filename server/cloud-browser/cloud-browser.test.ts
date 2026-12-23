@@ -47,8 +47,8 @@ afterEach(async () => {
 
 function browser(overrides: Partial<CloudBrowserDeps> & { budget?: number; awakeMinutes?: number } = {}) {
   const now = () => clock;
-  const { budget, awakeMinutes, ...rest } = overrides;
-  const created = createCloudBrowser({
+  const { budget, awakeMinutes } = overrides;
+  const deps: CloudBrowserDeps = {
     dataDir: dir,
     ops: () => providerOps(() => ({}) as AppConfig),
     used: (owner, windowMs) => { used.push([owner, windowMs]); },
@@ -60,8 +60,13 @@ function browser(overrides: Partial<CloudBrowserDeps> & { budget?: number; awake
     rails: createCloudBrowserRails({ dataDir: dir, now, ...(budget ? { budget } : {}), ...(awakeMinutes ? { awakeMinutes } : {}) }),
     // A roomy disk, whatever this machine's own is.
     disk: () => ({ free: 100 * 1024 ** 3, total: 200 * 1024 ** 3 }),
-    ...rest,
-  });
+  };
+  // Copied as written, getters included (a spread would read them once): a test can change a dep between calls.
+  const rest = Object.getOwnPropertyDescriptors(overrides);
+  delete rest.budget;
+  delete rest.awakeMinutes;
+  Object.defineProperties(deps, rest);
+  const created = createCloudBrowser(deps);
   browsers.push(created);
   return created;
 }
@@ -329,21 +334,25 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
   it("never keeps a call waiting past the open deadline: a sandbox stuck coming up opens the home's browser, and is ready for the next call", async () => {
     expect(OPEN_DEADLINE_MS).toBe(12_000);
     fake.state = "archived";
-    fake.stall.set("/browser", 600);
-    const cloud = browser({ openDeadlineMs: 150 });
+    fake.stall.set("/browser", 1_500);
+    let openDeadlineMs = 150;
+    const cloud = browser({ get openDeadlineMs() { return openDeadlineMs; } });
     const started = Date.now();
     expect(await cloud.open(request())).toEqual({ home: "slow" });
-    expect(Date.now() - started, "answered at the deadline, not when the sandbox was").toBeLessThan(550);
+    expect(Date.now() - started, "answered at the deadline, not when the sandbox was").toBeLessThan(1_400);
     expect(cloud.report().fallbacks).toMatchObject({ slow: 1 });
     // It went on coming up meanwhile, timed by the idle path from its start: the next call finds it awake.
-    await vi.waitFor(() => expect(fake.launches()).toBe(1));
-    await vi.waitFor(() => expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false));
+    await vi.waitFor(() => expect(fake.launches()).toBe(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false), { timeout: 10_000 });
     // Given up during the launch: nothing more was spent on the abandoned call: no connection, no carry, its Chrome quit.
     expect(fake.upgrades).toEqual([]);
     expect(fake.commands, "no cookie carried").toEqual([]);
     expect(fake.quits()).toEqual([`quit:${profileKey("scout")}`]);
     expect(used[0]).toEqual([BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS]);
     expect(cloud.active("bot-scout"), "this call stayed in the home: its session is not on the sandbox").toBeNull();
+    // The next call has the real deadline: a whole open (probe, launch, door, companion) can take longer than 150 ms on a
+    // busy runner, which would send it home too and leave its own launch running into the next test's fake.
+    openDeadlineMs = OPEN_DEADLINE_MS;
     urlOf(await cloud.open(request()));
     expect(fake.resumes(), "the next call needs no start").toBe(1);
   });
@@ -494,6 +503,49 @@ describe("a personal Cloud's bot browsers in the Cloud's browser sandbox", () =>
     expect(fake.quits().at(-1)).toBe("quit-all");
     expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false);
     expect(used.at(-1)).toEqual([BROWSER_SANDBOX_OWNER, 1_000]);
+  });
+
+  it("quits a bot's Chrome when the bot closes its whole browser, never for one tab or a close that failed", async () => {
+    const lines: string[] = [];
+    const cloud = browser({ log: (line) => lines.push(line) });
+    urlOf(await cloud.open(request("scout")));
+    urlOf(await cloud.open(request("writer")));
+    const close = (args: Record<string, unknown>) => ({ name: "agent_browser_close", arguments: args });
+    await cloud.closedByBot("bot-scout", close({ tab: "t2" }), { content: [] });
+    await cloud.closedByBot("bot-scout", close({}), { isError: true, content: [] });
+    await cloud.closedByBot("bot-scout", { name: "agent_browser_get_url", arguments: {} }, { content: [] });
+    expect(fake.quits()).toEqual([]);
+    expect(engineClosed).toEqual([]);
+    await cloud.closedByBot("bot-scout", close({}), { content: [] });
+    expect(engineClosed).toEqual(["bot-scout"]);
+    expect(fake.quits()).toEqual([`quit:${profileKey("scout")}`]);
+    expect(cloud.active("bot-scout")).toBeNull();
+    expect(cloud.takeNotes("bot-scout"), "the bot closed it itself: nothing to tell it").toEqual([]);
+    expect(lines).toContain("browser bot-scout: closed in the Cloud's browser sandbox: the bot closed it");
+    await cloud.closedByBot("bot-writer", close({}), { content: [] });
+    expect(fake.quits().at(-1)).toBe("quit-all");
+    expect(used.at(-1), "the sandbox keeps its idle window: a bot that opens again soon spends no start").toEqual([BROWSER_SANDBOX_OWNER, CLOUD_BROWSER_IDLE_MS]);
+    expect(cloud.busy(BROWSER_SANDBOX_OWNER)).toBe(false);
+    const resumes = fake.resumes();
+    urlOf(await cloud.open(request("scout")));
+    expect(fake.resumes(), "opened again within the window: no resume").toBe(resumes);
+    expect(fake.launches()).toBe(3);
+  });
+
+  it("counts the sandbox's awake time through the idle window a close the bot asked for leaves it, and a reopen inside it goes on with the same spell", async () => {
+    const cloud = browser();
+    const close = { name: "agent_browser_close", arguments: {} };
+    urlOf(await cloud.open(request()));
+    clock += 60_000;
+    await cloud.closedByBot("bot-scout", close, { content: [] });
+    clock += 60_000;
+    expect(cloud.report().awakeMinutes, "still awake inside the window").toBe(2);
+    urlOf(await cloud.open(request()));
+    clock += 60_000;
+    await cloud.closedByBot("bot-scout", close, { content: [] });
+    clock += CLOUD_BROWSER_IDLE_MS + 60_000;
+    expect(cloud.report().awakeMinutes, "one spell: 3 minutes, then the window, never the minute after it").toBe(6);
+    expect(fake.resumes()).toBe(0);
   });
 
   it("spends at most the day's start budget (creates and resumes), then opens in the home without sending another", async () => {
@@ -723,6 +775,8 @@ describe("what a browser in the sandbox is kept from", () => {
       expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url } }), url).toBe(LOCAL_SCHEME_REFUSAL);
     }
     expect(localSchemeRefusal({ name: "agent_browser_tab_new", arguments: { options: { url: "file:///tmp/x" } } })).toBe(LOCAL_SCHEME_REFUSAL);
+    const deep = (value: unknown, levels: number): unknown => levels === 0 ? value : { a: deep(value, levels - 1) };
+    expect(localSchemeRefusal({ name: "agent_browser_batch", arguments: deep("file:///tmp/x", 8) }), "eight levels deep").toBe(LOCAL_SCHEME_REFUSAL);
     expect(localSchemeRefusal({ name: "agent_browser_open", arguments: { url: "https://example.com/file:x" } })).toBeNull();
     expect(localSchemeRefusal({ name: "agent_browser_snapshot", arguments: {} })).toBeNull();
   });
@@ -999,12 +1053,35 @@ describe("downloads and uploads of a browser in the sandbox", () => {
     await finish("0f3e2a1b-guid", "report.pdf", bytes);
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
-    expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
+    const notes: string[] = [];
+    const expected = `Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`;
+    await vi.waitFor(() => {
+      notes.push(...cloud.takeNotes("bot-scout"));
+      expect(notes).toContain(expected);
+    });
+    expect(notes).toEqual([expected]);
+    expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false);
     expect(cloud.takeNotes("bot-scout")).toEqual([]);
     // A second file of the same name is kept beside it, as a browser names a second copy.
     await finish("1a2b3c4d-guid", "report.pdf", Buffer.from("second"));
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report (2).pdf"))).toBe(true));
+  });
+
+  it("a close the bot asked for answers within its cap while a download still comes home; the download arrives and the next open waits for the close", async () => {
+    const cloud = browser({ folder: () => folder, closeAnswerMs: 50 });
+    urlOf(await cloud.open(request()));
+    fake.stall.set("/file", 1_000);
+    await finish("5e6f7a8b-guid", "slow.pdf", Buffer.from("slow bytes"));
+    await vi.waitFor(() => expect(fake.stall.has("/file"), "the download is on its way home").toBe(false));
+    const asked = performance.now();
+    await cloud.closedByBot("bot-scout", { name: "agent_browser_close", arguments: {} }, { content: [] });
+    expect(performance.now() - asked).toBeLessThan(800);
+    expect(engineClosed, "the teardown goes on after the answer").toEqual([]);
+    const reopened = cloud.open(request());
+    await vi.waitFor(() => expect(readFileSync(join(folder, "downloads", "slow.pdf")).toString()).toBe("slow bytes"), { timeout: 5_000 });
+    urlOf(await reopened);
+    expect(engineClosed, "the open waited for the close").toEqual(["bot-scout"]);
+    expect(fake.launches()).toBe(2);
   });
 
   it("cancels a download over the in-home browser's size limit and says so", async () => {

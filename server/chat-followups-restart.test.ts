@@ -27,6 +27,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
   // written straight to the database below keeps the older name-only shape.
   const PAIRED = { name: "Safari on Mac", id: expect.stringMatching(/^p_[\w-]{22}$/) };
   const PAIRED_ROW = { name: "Safari on Mac" };
+  const WIDGET_PRESS = { label: "Ship", action: { type: "submit" } };
   let pairedToken = "";
   const asPairedPerson = async (path: string, body: unknown) => {
     const response = await fetch(`${url}${path}`, {
@@ -52,7 +53,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     finally { db.close(); }
   };
   const restart = async () => {
-    const env: NodeJS.ProcessEnv = {};
+    const env: NodeJS.ProcessEnv = process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {};
     for (const [key, value] of Object.entries(process.env)) {
       if (["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"].includes(key.toUpperCase()) && value) env[key.toUpperCase()] = value;
     }
@@ -180,6 +181,15 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     });
     expect(lostQueued).toMatchObject({ queued: true, queueId: expect.any(String) });
     const unappended = (await api("POST", "/api/bots", { name: "Claimed before append" }, 201)).bot;
+    const direct = (await api("POST", "/api/bots", { name: "Interrupted steer" }, 201)).bot;
+    const addition = { threadId: direct.threadId, text: "Only once", sendId: "direct_steer_retry_123456" };
+    const confirmed = { threadId: holder.threadId, text: "Already recorded", sendId: "direct_steer_recorded_1234" };
+    const original = await api("POST", `/api/bots/${bot.id}/messages`, confirmed, 202);
+    expect(original).toMatchObject({ steered: true, message: { sendId: confirmed.sendId } });
+    const folded = { threadId: holder.threadId, text: "Already folded", sendId: "queued_steer_recorded_1234" };
+    const pending = await api("POST", `/api/bots/${bot.id}/messages`, { ...folded, followUp: "queue" }, 202);
+    const receipt = await api("POST", `/api/bots/${bot.id}/queue/${pending.queueId}/steer`, { threadId: holder.threadId });
+    expect(receipt).toMatchObject({ steered: true, queueIds: [pending.queueId] });
     expect(journal()).toEqual(expect.arrayContaining([
       { id: queued.queueId, status: "pending" }, { id: cancelled.queueId, status: "cancelled" },
       { id: claimed.queueId, status: "dispatching" }, { id: channelQueued.queueId, status: "pending" },
@@ -198,10 +208,43 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
       claim.run("claimed_before_append_legacy", unappended.id, unappended.threadId, JSON.stringify({ text: "Claimed by an older build" }));
       claim.run("claimed_before_append_call", unappended.id, unappended.threadId, JSON.stringify({ text: "Claimed from a call", via: "call", callId: "call-restart-fixture" }));
       claim.run("claimed_before_append_stray", unappended.id, unappended.threadId, JSON.stringify({ text: "Typed, with a stray call id", callId: "call-stray" }));
+      const steer = crashed.prepare("INSERT INTO chat_followups(id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, 'bot', ?, ?, ?, 'dispatching', ?)");
+      steer.run("direct_steer_claim", direct.id, direct.threadId, addition.sendId,
+        JSON.stringify({ text: addition.text, sendId: addition.sendId, directSteer: true, sender: PAIRED_ROW }));
+      steer.run("direct_steer_recorded", bot.id, holder.threadId, confirmed.sendId,
+        JSON.stringify({ text: confirmed.text, sendId: confirmed.sendId, directSteer: true }));
+      steer.run(pending.queueId, bot.id, holder.threadId, folded.sendId,
+        JSON.stringify({ text: folded.text, sendId: folded.sendId }));
+      // A room widget answer claimed before its line was written keeps the control it pressed.
+      crashed.prepare("INSERT INTO chat_followups(id, kind, owner_id, thread_id, send_id, status, payload) VALUES (?, 'channel', ?, ?, NULL, 'dispatching', ?)")
+        .run("channel_press_claimed", channel.id, channel.threadId, JSON.stringify({ text: "Ship: @Bob", mode: "chat", widgetPress: WIDGET_PRESS }));
       crashed.prepare("UPDATE messages SET json = json_set(json, '$.text', '') WHERE thread_id = ? AND id = ?")
         .run(lost.threadId, lostTarget.message.id);
     } finally { crashed.close(); }
+    const files = ["bots.json", "groups.json"].map(name => join(dataDir, name));
+    const saved = files.map(file => readFileSync(file));
+    const pendingRows = journal();
+    for (const file of files) writeFileSync(file, "{}");
+    try {
+      await restart();
+      await api("GET", "/api/health");
+      expect(journal()).toEqual(pendingRows);
+    } finally {
+      await waitForExit(restarted, { signal: "SIGTERM" });
+      files.forEach((file, index) => writeFileSync(file, saved[index]!));
+    }
     await restart();
+    const retried = await api("POST", `/api/bots/${direct.id}/messages`, addition, 202);
+    expect(retried).toMatchObject({ steered: true, message: { text: addition.text, sendId: addition.sendId, steered: true, steerUnconfirmed: true, sender: PAIRED_ROW } });
+    expect((await messages(direct.threadId)).filter((message) => message.sendId === addition.sendId)).toHaveLength(1);
+    expect(prompts(direct.threadId)).toHaveLength(0);
+    await api("POST", `/api/bots/${direct.id}/messages`, { ...addition, text: "Not the same message" }, 409);
+    const recorded = await api("POST", `/api/bots/${bot.id}/messages`, confirmed, 202);
+    expect(recorded.message.id).toBe(original.message.id);
+    expect(recorded.message.steerUnconfirmed).toBeUndefined();
+    expect((await messages(holder.threadId)).filter((message) => message.sendId === confirmed.sendId)).toHaveLength(1);
+    expect((await messages(holder.threadId)).filter((message) => message.queueId === pending.queueId))
+      .toMatchObject([{ id: receipt.messages[0].id, steered: true }]);
     expect((await messages(stoppedTask.threadId)).some((message) => message.queueId === stoppedReceipt.queueId && message.kind === "activity")).toBe(false);
     expect(prompts(stoppedTask.threadId)).toHaveLength(1);
     await expect.poll(async () => (await messages(bot.threadId)).filter((message) => message.sendId === body.sendId).length, { timeout: 15_000 }).toBe(1);
@@ -224,6 +267,8 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     expect(prompts(bot.threadId)).toHaveLength(2);
     expect(prompts(bot.threadId)[1].message.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: "image" })]));
 
+    expect((await messages(channel.threadId)).filter((message) => message.queueId === "channel_press_claimed" && message.role === "user").map((message) => [message.role, message.text, message.widgetPress]))
+      .toEqual([["user", "Ship: @Bob", WIDGET_PRESS]]);
     await expect.poll(async () => (await messages(channel.threadId)).filter((message) => message.sendId === channelBody.sendId).length, { timeout: 15_000 }).toBe(1);
     expect((await api("POST", `/api/groups/${channel.id}/messages`, channelBody, 202)).message).toMatchObject({
       text: channelBody.text, queueId: channelQueued.queueId, replyToId: initial.message.id, channelMode: "chat", via: "api",

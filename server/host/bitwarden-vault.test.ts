@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { fakeBw, type FakeBwItem } from "../testing/fake-bw.ts";
 import { parseTotpKey, totpCode } from "../totp.ts";
 import { findLinkedSecret, linkedCandidates, linkedSecrets, linkedSites, readLinkedSecret } from "../vault/providers.ts";
+import { loginOriginCheck } from "../../shared/logins.ts";
 import { parseBitwardenCredentials } from "../routes/logins.ts";
 import { BITWARDEN_BAD_KEY, BITWARDEN_WRONG_PASSWORD, BitwardenLogins, bitwardenServerUrl, parseBitwardenReference } from "./bitwarden-vault.ts";
+import { BitwardenCliUnavailable } from "./bitwarden-cli.ts";
 import { teamVaultReport } from "./team-vault-report.ts";
 
 // Obvious fakes only; no network.
@@ -22,6 +24,17 @@ const ITEMS: FakeBwItem[] = [
   { id: "i-dup-1", name: "Deploy", type: 1, login: { password: "fake-deploy-1" } },
   { id: "i-dup-2", name: "Deploy", type: 1, login: { password: "fake-deploy-2" } },
 ];
+
+async function vaultOf(items: FakeBwItem[]) {
+  const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+  const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+  await vault.refresh(CREDENTIALS);
+  return vault;
+}
+
+function usernamesOn(vault: BitwardenLogins, pageUrl: string) {
+  return linkedCandidates(vault, new URL(pageUrl).hostname, "pepper", pageUrl).map((login) => login.username);
+}
 
 function setup(options: { credentials?: typeof CREDENTIALS | null; now?: () => number } = {}) {
   const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
@@ -72,8 +85,8 @@ describe("Bitwarden through its command line tool", () => {
   it("fills a login on its site with its password and 2FA key, read from Bitwarden at fill time", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    expect(linkedCandidates(vault, "evil-github.com.example", "pepper")).toEqual([]);
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    expect(linkedCandidates(vault, "evil-github.com.example", "pepper", "https://evil-github.com.example/")).toEqual([]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toMatchObject({ site: "github.com", username: "deploy-bot", source: "bitwarden" });
     fake.calls.length = 0;
     expect(await candidate!.secrets()).toEqual({ password: GITHUB_PASSWORD, totp: parseTotpKey(TOTP) });
@@ -181,6 +194,346 @@ describe("Bitwarden through its command line tool", () => {
       .toEqual([{ kind: "1password", connected: false, label: "" }, { kind: "bitwarden", connected: true, label: "vault.bitwarden.com", lastError: "cant-connect" }]);
   });
 
+  it("never shows what the tool printed: a failure it cannot name says only that it could not be read", async () => {
+    // The tool's own output is not what the person reads. An error this code does not
+    // recognise must not put its message into the status, where the UI shows it.
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async () => { throw new Error("vault failed for client_id user.0f3c1a2b with client_secret fake-client-secret-xyz"); },
+    });
+    await vault.refresh();
+    expect(vault.status().error).toBe("Bitwarden could not be read. Try again, or connect it again.");
+    expect(vault.status().error).not.toContain("fake-client-secret-xyz");
+    expect(vault.failure()).toBe("unavailable");
+  });
+
+  it("says the tool is missing when it could not be set up, because that is what the person has to do", async () => {
+    // The tool failing to install is a setup problem, not a vault that could not be read.
+    // Its own message names the download, never the account, so it may be shown.
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async () => { throw new BitwardenCliUnavailable("the download failed its SHA-256 check"); },
+    });
+    await vault.refresh();
+    expect(vault.status().error).toBe("Bitwarden's command line tool is missing on this computer. Connect again to set it up.");
+    expect(vault.failure()).toBe("unavailable");
+  });
+
+  it("offers a regular-expression login only on a URL the pattern matches", async () => {
+    const vault = await vaultOf([{ id: "i-re", name: "Example", type: 1, login: { uris: [{ uri: String.raw`^https://example\.com/login$`, match: 4 }], username: "ada", password: "fake-re-pass" } }]);
+    const [offered] = linkedCandidates(vault, "example.com", "pepper", "https://example.com/login");
+    expect(offered?.username).toBe("ada");
+    expect(loginOriginCheck("https://example.com/login", offered!).ok).toBe(true);
+    expect(offered?.acceptsPage?.("https://example.com/login")).toBe(true);
+    expect(offered?.acceptsPage?.("https://example.com/other")).toBe(false);
+    expect(usernamesOn(vault, "https://EXAMPLE.com/login"), "regular expressions are case insensitive").toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://example.com/other")).toEqual([]);
+  });
+
+  it("treats a URI with no match, and base domain, as the registrable domain", async () => {
+    const vault = await vaultOf([
+      { id: "i-def", name: "Default", type: 1, login: { uris: [{ uri: "https://example.com/login" }], username: "def", password: "fake-pass" } },
+      { id: "i-base", name: "Base", type: 1, login: { uris: [{ uri: "https://example.net/login", match: 0 }], username: "base", password: "fake-pass" } },
+    ]);
+    expect(usernamesOn(vault, "https://accounts.example.com/app")).toEqual(["def"]);
+    expect(usernamesOn(vault, "http://example.com/other")).toEqual(["def"]);
+    expect(usernamesOn(vault, "https://example.com.evil.test/login")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.net/home")).toEqual(["base"]);
+    expect(usernamesOn(vault, "https://example.com/home")).not.toContain("base");
+  });
+
+  it("fills a default-match login on localhost, an IP address and a host with a port, as before match modes were read", async () => {
+    const vault = await vaultOf([
+      { id: "i-local", name: "Local app", type: 1, login: { uris: [{ uri: "http://localhost:3000/login" }], username: "dev", password: "fake-pass" } },
+      { id: "i-loop", name: "Loopback", type: 1, login: { uris: [{ uri: "http://127.0.0.1:5173/" }], username: "loop", password: "fake-pass" } },
+      { id: "i-lan", name: "Router", type: 1, login: { uris: [{ uri: "https://192.168.1.10:8443/", match: 0 }], username: "admin", password: "fake-pass" } },
+      { id: "i-port", name: "Ported", type: 1, login: { uris: [{ uri: "https://example.com:8443/login" }], username: "port", password: "fake-pass" } },
+      { id: "i-bare", name: "Bare port", type: 1, login: { uris: [{ uri: "localhost:4000" }], username: "bare", password: "fake-pass" } },
+    ]);
+    const [local] = linkedCandidates(vault, "localhost", "pepper", "http://localhost:8080/app");
+    expect(local?.username).toBe("dev");
+    expect(loginOriginCheck("http://localhost:3000/login", local!).ok).toBe(true);
+    expect(local?.acceptsPage?.("http://localhost:9999/")).toBe(true);
+    expect(local?.acceptsPage?.("http://127.0.0.1:3000/login")).toBe(false);
+    expect(usernamesOn(vault, "http://127.0.0.1:5173/app")).toEqual(["loop"]);
+    const [lan] = linkedCandidates(vault, "192.168.1.10", "pepper", "https://192.168.1.10/admin");
+    expect(lan?.username).toBe("admin");
+    expect(loginOriginCheck("https://192.168.1.10/admin", lan!).ok).toBe(true);
+    expect(usernamesOn(vault, "https://192.168.1.11:8443/")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/other")).toEqual(["port"]);
+    expect(usernamesOn(vault, "https://app.example.com:9000/")).toEqual(["port"]);
+    expect(linkedSites(vault, "pepper").map((site) => site.site).sort()).toEqual(["127.0.0.1", "192.168.1.10", "example.com", "localhost"]);
+    expect(linkedSecrets(vault).map((secret) => secret.name), "a bare name and port is still a secret").toContain("Bare port");
+  });
+
+  it("matches host mode on hostname and port only", async () => {
+    const vault = await vaultOf([{ id: "i-host", name: "Host", type: 1, login: { uris: [{ uri: "https://sub.domain.com:4000/page.html", match: 1 }], username: "ada", password: "fake-pass" } }]);
+    const [onPort] = linkedCandidates(vault, "sub.domain.com", "pepper", "https://sub.domain.com:4000/page.html");
+    expect(onPort?.username).toBe("ada");
+    expect(onPort?.acceptsPage?.("http://sub.domain.com:4000/other")).toBe(true);
+    expect(onPort?.acceptsPage?.("https://sub.domain.com/page.html")).toBe(false);
+    expect(onPort?.acceptsPage?.("https://sub.domain.com:5000/page.html")).toBe(false);
+    expect(usernamesOn(vault, "https://sub.domain.com/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com:5000/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://domain.com")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub2.sub.domain.com:4000/")).toEqual([]);
+  });
+
+  it("matches starts-with only when the page URL begins with the saved URI", async () => {
+    const vault = await vaultOf([{ id: "i-sw", name: "Prefix", type: 1, login: { uris: [{ uri: "https://sub.domain.com/path/", match: 2 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path/")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path/page.html")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://sub.domain.com")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com:4000/path/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://sub.domain.com/path")).toEqual([]);
+  });
+
+  it("matches exact only for the same URL", async () => {
+    const vault = await vaultOf([{ id: "i-ex", name: "Exact", type: 1, login: { uris: [{ uri: "https://www.example.com/page.html", match: 3 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://www.example.com/page.html")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "http://www.example.com/page.html")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.com/page.html?query=123")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.example.com")).toEqual([]);
+  });
+
+  it("never offers a URI marked never, including when another URI on the item does match", async () => {
+    const neverOnly = await vaultOf([{ id: "i-never", name: "Nope", type: 1, login: { uris: [{ uri: "https://example.com/login", match: 5 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(neverOnly, "https://example.com/login")).toEqual([]);
+    expect(linkedSecrets(neverOnly).map((secret) => secret.name)).not.toContain("Nope");
+    const mixed = await vaultOf([{ id: "i-mix", name: "Mix", type: 1, login: { uris: [{ uri: "https://example.com", match: 5 }, { uri: String.raw`^https://example\.com/login$`, match: 4 }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(mixed, "https://example.com/login")).toEqual(["ada"]);
+    expect(usernamesOn(mixed, "https://example.com")).toEqual([]);
+    expect(usernamesOn(mixed, "https://example.com/other")).toEqual([]);
+  });
+
+  it("fails closed on an invalid regular expression and still matches other URIs and items", async () => {
+    const vault = await vaultOf([
+      { id: "i-bad", name: "Broken", type: 1, login: { uris: [{ uri: "(", match: 4 }, { uri: "https://example.com/ok", match: 3 }], username: "ada", password: "fake-pass" } },
+      { id: "i-ok", name: "Other", type: 1, login: { uris: [{ uri: "https://other.example.net/login" }], username: "bea", password: "fake-pass" } },
+    ]);
+    expect(usernamesOn(vault, "https://example.com/ok")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://example.com/no")).toEqual([]);
+    expect(usernamesOn(vault, "https://www.other.example.net/home")).toEqual(["bea"]);
+  });
+
+  it("does not offer a login whose stored match is not a number, and does not list it as a secret", async () => {
+    const vault = await vaultOf([{ id: "i-bad-match", name: "Bad match", type: 1, login: { uris: [{ uri: "https://example.com/login", match: "5" as unknown as number }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual([]);
+    expect(linkedSecrets(vault).map((secret) => secret.name)).not.toContain("Bad match");
+  });
+
+  it("offers no Bitwarden login when the page URL is missing", async () => {
+    const vault = await vaultOf([{ id: "i-exact", name: "Exact", type: 1, login: { uris: [{ uri: "https://example.com/login", match: 3 }], username: "ada", password: "fake-pass" } }]);
+    expect(linkedCandidates(vault, "example.com", "pepper")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual(["ada"]);
+  });
+
+  it("offers no cached Bitwarden login after the saved credentials are gone", async () => {
+    const { vault, setSaved } = setup();
+    await vault.refresh();
+    expect(usernamesOn(vault, "https://github.com/login")).toContain("deploy-bot");
+    setSaved(null);
+    expect(usernamesOn(vault, "https://github.com/login")).toEqual([]);
+  });
+
+  it("offers one login when any of its URIs matches, and not where none do", async () => {
+    const vault = await vaultOf([{ id: "i-multi", name: "Multi", type: 1, login: {
+      uris: [{ uri: "https://example.com/login", match: 0 }, { uri: "https://other.test/only", match: 3 }],
+      username: "ada", password: "fake-pass",
+    } }]);
+    expect(usernamesOn(vault, "https://accounts.example.com/anywhere")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://other.test/only")).toEqual(["ada"]);
+    expect(usernamesOn(vault, "https://other.test/else")).toEqual([]);
+  });
+
+  it("reads Bitwarden on demand before a fill, shares reads close together, and keeps the 10-minute cache for display", async () => {
+    let now = 1_000_000;
+    const items: FakeBwItem[] = [
+      { id: "i-portal", name: "Portal", type: 1, login: { uris: [{ uri: "https://wrong.example.test/login", match: 3 }], username: "ada", password: "fake-portal-pass" } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run, now: () => now });
+    await vault.refresh();
+    fake.calls.length = 0;
+    now += 10_000;
+    items[0]!.login!.uris = [{ uri: "https://right.example.test/login", match: 3 }];
+    await vault.fresh();
+    expect(fake.calls).toEqual([]);
+    expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
+    await vault.freshForFill();
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(usernamesOn(vault, "https://right.example.test/login")).toEqual(["ada"]);
+    fake.calls.length = 0;
+    now += 2_000;
+    await vault.freshForFill();
+    expect(fake.calls, "fills within the window share one read").toEqual([]);
+    now += 4_000;
+    items[0]!.login!.uris = [{ uri: "https://third.example.test/login", match: 3 }];
+    await Promise.all([vault.freshForFill(), vault.freshForFill()]);
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
+    expect(usernamesOn(vault, "https://third.example.test/login")).toEqual(["ada"]);
+  });
+
+  it("takes username and address rules from the live item at fill time, and refuses when a rule narrowed or vanished", async () => {
+    let now = 1_000_000;
+    const items: FakeBwItem[] = [
+      { id: "i-app", name: "App", type: 1, login: { uris: [{ uri: "https://app.example.test/login", match: 0 }], username: "old-user", password: "fake-old-password", totp: TOTP } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run, now: () => now });
+    await vault.refresh();
+    const [candidate] = linkedCandidates(vault, "app.example.test", "pepper", "https://app.example.test/login");
+    expect(candidate?.username).toBe("old-user");
+    items[0]!.login!.username = "new-user";
+    items[0]!.login!.password = "fake-new-password";
+    items[0]!.login!.uris = [{ uri: "https://app.example.test/login", match: 3 }];
+    fake.calls.length = 0;
+    const live = await candidate!.prepare!("https://app.example.test/login");
+    expect(fake.calls).toEqual(["get item i-app [session]"]);
+    expect(live?.login.username).toBe("new-user");
+    expect(live?.login.exactHost).toBe(true);
+    expect(live?.login.acceptsPage?.("https://app.example.test/login")).toBe(true);
+    expect(live?.login.acceptsPage?.("https://other.example.test/login")).toBe(false);
+    expect(live?.secrets).toEqual({ password: "fake-new-password", totp: parseTotpKey(TOTP) });
+    items[0]!.login!.uris = [{ uri: "https://admin.example.test/login", match: 3 }];
+    expect(await candidate!.prepare!("https://app.example.test/login"), "narrowed URI").toBeNull();
+    await expect(candidate!.secrets()).rejects.toThrow("does not match this page");
+    items[0]!.login!.uris = [{ uri: "https://app.example.test/login", match: 5 }];
+    expect(await candidate!.prepare!("https://app.example.test/login"), "never-match URI").toBeNull();
+    items[0]!.login!.uris = [];
+    expect(await candidate!.prepare!("https://app.example.test/login"), "removed URI").toBeNull();
+    items[0]!.login!.uris = [{ uri: "https://app.example.test/login", match: 3 }];
+    fake.calls.length = 0;
+    now += 6_000;
+    expect((await candidate!.prepare!("https://app.example.test/login"))?.login.username).toBe("new-user");
+    expect(fake.calls).toEqual(["sync [session]", "get item i-app [session]"]);
+  });
+
+  it("backs off after a failed fill refresh and recovers once Bitwarden is reachable", async () => {
+    let now = 1_000_000;
+    const { vault, fake } = setup({ now: () => now });
+    await vault.refresh();
+    fake.state.unreachable = true;
+    fake.calls.length = 0;
+    now += 6_000;
+    await vault.freshForFill();
+    expect(fake.calls).toEqual(["sync [session]"]);
+    expect(vault.failure()).toBe("cant-connect");
+    fake.calls.length = 0;
+    now += 2_000;
+    await vault.freshForFill();
+    expect(fake.calls).toEqual([]);
+    fake.state.unreachable = false;
+    now += 4_000;
+    await vault.freshForFill();
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(vault.failure()).toBeUndefined();
+  });
+
+  it("drops an in-flight refresh or item read overtaken by disconnect", async () => {
+    let now = 1_000_000;
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let saved: typeof CREDENTIALS | null = CREDENTIALS;
+    let onPaused: (() => void) | null = null;
+    let releasePaused: (() => void) | null = null;
+    let pauseCommand: string | null = null;
+    const vault = new BitwardenLogins({
+      credentials: () => saved,
+      now: () => now,
+      run: async (args, env) => {
+        if (pauseCommand && args[0] === pauseCommand) {
+          onPaused?.();
+          await new Promise<void>((resolve) => { releasePaused = resolve; });
+        }
+        return fake.run(args, env);
+      },
+    });
+    await vault.refresh();
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    const getStarted = new Promise<void>((resolve) => { onPaused = resolve; });
+    pauseCommand = "get";
+    const pendingRead = candidate!.prepare!("https://github.com/login");
+    await getStarted;
+    saved = null;
+    vault.clear();
+    releasePaused!();
+    await expect(pendingRead).rejects.toThrow("no longer in Bitwarden");
+    saved = CREDENTIALS;
+    pauseCommand = null;
+    await vault.refresh();
+    now += 6_000;
+    const listStarted = new Promise<void>((resolve) => { onPaused = resolve; });
+    pauseCommand = "list";
+    const pendingRefresh = vault.freshForFill();
+    await listStarted;
+    saved = null;
+    vault.clear();
+    releasePaused!();
+    await pendingRefresh;
+    expect(vault.items()).toEqual([]);
+  });
+
+  it("runs a forced sync after an in-flight sync instead of overlapping it", async () => {
+    let now = 1_000_000;
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let activeSyncs = 0;
+    let maxConcurrentSyncs = 0;
+    let releaseFirstSync: (() => void) | null = null;
+    let onFirstSync: (() => void) | null = null;
+    let syncCount = 0;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      now: () => now,
+      run: async (args, env) => {
+        if (args[0] === "sync") {
+          syncCount++;
+          activeSyncs++;
+          maxConcurrentSyncs = Math.max(maxConcurrentSyncs, activeSyncs);
+          try {
+            if (syncCount === 2) {
+              onFirstSync?.();
+              await new Promise<void>((resolve) => { releaseFirstSync = resolve; });
+            }
+            return await fake.run(args, env);
+          } finally {
+            activeSyncs--;
+          }
+        }
+        return fake.run(args, env);
+      },
+    });
+    await vault.refresh();
+    now += 61_000;
+    const firstStarted = new Promise<void>((resolve) => { onFirstSync = resolve; });
+    const secretRead = readLinkedSecret(findLinkedSecret([vault], "Stripe", "pepper")!);
+    await firstStarted;
+    const forcedRefresh = vault.refresh();
+    releaseFirstSync!();
+    await Promise.all([secretRead, forcedRefresh]);
+    expect(maxConcurrentSyncs).toBe(1);
+    expect(syncCount).toBe(3);
+  });
+
+  it("never leaks raw errors from a fill-time item read", async () => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let failNext = false;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (failNext) throw new Error(`boom with ${CREDENTIALS.clientSecret}`);
+        return fake.run(args, env);
+      },
+    });
+    await vault.refresh();
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    failNext = true;
+    const caught = await candidate!.prepare!("https://github.com/login").catch((error: unknown) => error as Error);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("Bitwarden could not be read. Try again, or connect it again.");
+    expect((caught as Error).message).not.toContain(CREDENTIALS.clientSecret);
+  });
+
   it("connecting another account signs the tool out first; disconnecting signs out and forgets its folder", async () => {
     const { vault, fake, setSaved, forgotten } = setup();
     await vault.refresh();
@@ -193,5 +546,103 @@ describe("Bitwarden through its command line tool", () => {
     expect(forgotten()).toBe(1);
     expect(vault.status()).toEqual({ connected: false });
     expect(vault.items()).toEqual([]);
+  });
+
+  it("serializes a running sync across reconnect and clear", async () => {
+    let now = 1_000_000;
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let activeSyncs = 0;
+    let maxConcurrentSyncs = 0;
+    let pauseNextSync = false;
+    let onPausedSync: (() => void) | null = null;
+    let releasePausedSync: (() => void) | null = null;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      now: () => now,
+      run: async (args, env) => {
+        if (args[0] === "sync") {
+          activeSyncs++;
+          maxConcurrentSyncs = Math.max(maxConcurrentSyncs, activeSyncs);
+          try {
+            if (pauseNextSync) {
+              pauseNextSync = false;
+              onPausedSync?.();
+              await new Promise<void>((resolve) => { releasePausedSync = resolve; });
+            }
+            return await fake.run(args, env);
+          } finally {
+            activeSyncs--;
+          }
+        }
+        return fake.run(args, env);
+      },
+    });
+    await vault.refresh();
+
+    now += 6_000;
+    let syncStarted = new Promise<void>((resolve) => { onPausedSync = resolve; });
+    pauseNextSync = true;
+    const firstFill = vault.freshForFill();
+    await syncStarted;
+    const reconnect = vault.refresh(CREDENTIALS);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(activeSyncs).toBe(1);
+    releasePausedSync!();
+    await Promise.all([firstFill, reconnect]);
+    expect(maxConcurrentSyncs).toBe(1);
+
+    now += 6_000;
+    syncStarted = new Promise<void>((resolve) => { onPausedSync = resolve; });
+    pauseNextSync = true;
+    const secondFill = vault.freshForFill();
+    await syncStarted;
+    vault.clear();
+    const afterClear = vault.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(activeSyncs).toBe(1);
+    releasePausedSync!();
+    await Promise.all([secondFill, afterClear]);
+    expect(maxConcurrentSyncs).toBe(1);
+  });
+
+  it("propagates failed fill-refresh backoff through candidate collection and preparation without extra syncs", async () => {
+    let now = 1_000_000;
+    const { vault, fake } = setup({ now: () => now });
+    await vault.refresh();
+    fake.state.unreachable = true;
+    fake.calls.length = 0;
+    now += 6_000;
+
+    await vault.freshForFill();
+    expect(fake.calls).toEqual(["sync [session]"]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    expect(candidate).toBeDefined();
+
+    fake.calls.length = 0;
+    await expect(candidate!.prepare!("https://github.com/login")).rejects.toThrow("Could not reach the Bitwarden server");
+    expect(fake.calls).toEqual([]);
+
+    now += 2_000;
+    await vault.freshForFill();
+    await expect(candidate!.prepare!("https://github.com/login")).rejects.toThrow("Could not reach the Bitwarden server");
+    expect(fake.calls).toEqual([]);
+
+    fake.state.unreachable = false;
+    now += 4_000;
+    await vault.freshForFill();
+    const prepared = await candidate!.prepare!("https://github.com/login");
+    expect(prepared?.login.username).toBe("deploy-bot");
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]", "get item i-github [session]"]);
+  });
+
+  it("invalidates a prepared Bitwarden candidate after disconnect", async () => {
+    const { vault, setSaved } = setup();
+    await vault.refresh();
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    const prepared = await candidate!.prepare!("https://github.com/login");
+    expect(prepared?.login.revalidate?.()).toBeNull();
+    setSaved(null);
+    vault.clear();
+    expect(prepared?.login.revalidate?.()).toContain("no longer in Bitwarden");
   });
 });
