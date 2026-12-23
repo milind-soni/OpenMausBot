@@ -8389,5 +8389,6 @@
   "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
   "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
   "hindsightOffer.setUp": "Skonfiguruj",
-  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno."
+  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno.",
+  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa."
 }

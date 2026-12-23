@@ -7720,5 +7720,6 @@
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
   "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
   "hindsightOffer.setUp": "Configurar",
-  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta."
+  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta.",
+  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo."
 }
