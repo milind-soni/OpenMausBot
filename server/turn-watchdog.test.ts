@@ -622,7 +622,7 @@ describe("the stall handler", () => {
       RoomTurnStallRegistry: class { stall() {} },
       TurnStops, stoppedTurnOutcome, reportsToRequester: () => true, stallLimitMs, ENGINE_EXIT_STALL_MS,
       TurnWatchdog: class { options: unknown; constructor(options: { onStall: (turn: WatchedTurn) => void }) { this.options = options; } },
-      store: { messagesFor: () => messages, activePath: () => messages, appendMessage() {} },
+      store: { messagesFor: () => messages, activePath: () => messages, appendMessage: () => ({ id: "stall-row" }) },
       turnResourceOwners: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), directRequestOwners: new Map(),
       localVmThreadTargets: new Map(), liveTurnByThread: new Map([["t1", "turn-1"]]), turnUsage: new Map(), turnContext: new Map(),
       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
@@ -635,6 +635,7 @@ describe("the stall handler", () => {
       engineMemory,
     });
     vm.runInContext(code, context, { filename: "index.ts (stall handler fixture)" });
+    context.turnMountedMcp = { release: vi.fn() };
     return { context, settled, delegations };
   }
 
@@ -650,6 +651,21 @@ describe("the stall handler", () => {
     const { context, settled } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 120 * 60_000, "silent");
     expect(settled[0]!.text).toMatch(/^No activity for 120 minutes — the turn was stopped\. Before it stopped/);
+  });
+
+  it.each([
+    { name: "no pending work", changes: {}, eligible: true },
+    { name: "a running tool", changes: { runningTools: new Map([["tool", { startedAt: 1 }]]) }, eligible: false },
+    { name: "a pending approval", changes: { waitingOnHuman: true }, eligible: false },
+    { name: "a computer wait", changes: { waitingOnComputer: true }, eligible: false },
+    { name: "missing tool state", changes: { runningTools: undefined }, eligible: false },
+  ])("checks for $name before considering engine recovery", ({ changes, eligible }) => {
+    const { context } = load();
+    const settle = vi.fn();
+    context.settleDirectFollowup = settle;
+    const turn = { threadId: "t1", botId: "eli", runningTools: new Map(), waitingOnHuman: false, waitingOnComputer: false, ...changes };
+    context.watchdog.options.onStall(turn, ENGINE_EXIT_STALL_MS, "engine-exited");
+    expect(settle).toHaveBeenCalledWith("gen-1", expect.objectContaining({ cleanEngineExit: eligible, stallNoticeId: "stall-row" }));
   });
 
   it("says the engine's process ended when the turn was stopped for that", () => {

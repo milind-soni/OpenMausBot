@@ -7,6 +7,7 @@ import type { MemoryDoc } from "@/lib/memory";
 import type { Bot, BotSettingsSection, InstanceInfo } from "@/state/store";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN } from "../../shared/bot-avatar";
 import { EVERYDAY_BODY_IDS } from "../../shared/bot-body";
+import { winkfoldPackBodies } from "../../shared/winkfold-bodies";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { McpServerSummary } from "@/lib/mcp-servers";
 import type { BotApps } from "./bot-settings/useBotApps";
@@ -599,6 +600,7 @@ describe("the avatar editor", () => {
     expect(rendered.html.match(/aria-label="Use \w+ mascot color"/g)).toHaveLength(12);
     expect(rendered.html).not.toContain(">Halloween<");
     expect(rendered.html).not.toContain(">Diwali<");
+    expect(rendered.html).not.toContain(">Winkfold<");
     expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
     expect(find(rendered, "aria-label", "Use the Cursor body").props["aria-pressed"]).toBe(true);
     click(find(rendered, "aria-label", "Use the Blob body"));
@@ -618,7 +620,12 @@ describe("the avatar editor", () => {
     click(more);
     const open = editor(bot);
     expect(find(open, "data-avatar-more").props["aria-expanded"]).toBe(true);
-    expect(open.html.match(/aria-label="Use the [\w ]+ body"/g)).toHaveLength(EVERYDAY_BODY_IDS.length + 20);
+    expect(open.html.match(/aria-label="Use the [^"]+ body"/g)).toHaveLength(
+      EVERYDAY_BODY_IDS.length + 20 + winkfoldPackBodies("doodles").length,
+    );
+    expect(open.html).toContain(">Winkfold<");
+    expect(open.html).toMatch(/aria-pressed="true"[^>]*data-winkfold-pack="doodles"|data-winkfold-pack="doodles"[^>]*aria-pressed="true"/);
+    expect(open.html).toContain('aria-label="Use the Side-Eye body"');
     expect(open.html).toContain(">Halloween<");
     expect(open.html).toContain(">Diwali<");
     click(find(open, "aria-label", "Use the Pumpkin body"));
@@ -639,6 +646,18 @@ describe("the avatar editor", () => {
     expect(find(editor(makeBot({ mascotExpression: "proud" })), "data-avatar-more").props["aria-expanded"]).toBe(true);
     fresh();
     expect(find(editor(makeBot()), "data-avatar-more").props["aria-expanded"]).toBe(false);
+  });
+
+  it("hides the face picker for a Winkfold avatar, which has no faces", () => {
+    const bot = makeBot({ mascotBody: "wf-bauhaus-dizzy" });
+    let rendered = editor(bot);
+    if (find(rendered, "data-avatar-more").props["aria-expanded"] !== true) {
+      click(find(rendered, "data-avatar-more"));
+      rendered = editor(bot);
+    }
+    expect(find(rendered, "data-avatar-more").props["aria-expanded"]).toBe(true);
+    expect(rendered.html).toContain('aria-label="Use the Dizzy body"');
+    expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
   });
 
   it("switches back to the mascot when a body is picked over a picture", () => {

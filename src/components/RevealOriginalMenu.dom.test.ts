@@ -239,4 +239,3 @@ it("offers no Open in default app in a window connected to another computer", as
   expect([...document.querySelectorAll("[role=group] button")].some(button => button.textContent === "Open in default app")).toBe(false);
   act(() => remote.unmount());
 });
-

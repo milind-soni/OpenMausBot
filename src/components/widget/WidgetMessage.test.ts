@@ -30,8 +30,8 @@ const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>
 const openExternal = vi.fn(async (_url: string) => {});
 const flushBotPatches = vi.fn<(botId: string) => Promise<null>>();
 const store = { state: {}, dispatch: vi.fn(), flushBotPatches } as unknown as ReturnType<typeof useStore>;
-const inStore = (message: Message, viewOnly?: boolean) =>
-  createElement(BotEditorStore, { value: store, children: createElement(WidgetMessage, { botId: "scout", threadId: "t1", message, ...(viewOnly ? { viewOnly } : {}) }) });
+const inStore = (message: Message, viewOnly?: boolean, groupId?: string) =>
+  createElement(BotEditorStore, { value: store, children: createElement(WidgetMessage, { botId: "scout", threadId: "t1", groupId, message, ...(viewOnly ? { viewOnly } : {}) }) });
 
 let host: HTMLDivElement;
 let root: Root;
@@ -320,6 +320,17 @@ describe("a settled widget", () => {
 });
 
 describe("pressing", () => {
+  it("submits a room form to its room and original thread", async () => {
+    fetchMock.mockResolvedValueOnce(reply(202, { ok: true }));
+    act(() => root.render(inStore(row(sample("routineForm")), false, "launch")));
+    pickTime("at", "08:30");
+    await press(button("Create routine")!);
+    expect(posted()).toMatchObject({ path: "/api/groups/launch/messages", body: {
+      threadId: "t1", widgetAction: { messageId: "w1", ref: "confirm", values: { at: "08:30" } },
+    } });
+  });
+
+
   it("posts confirm with the edited values on the send route, with no text, locks while it is sent, and folds on the server's answer", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
