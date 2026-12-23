@@ -212,6 +212,11 @@ export interface Routine {
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
+  /** What a run missed while nothing could start it does once OpenMausBot is back: skip it, or run the newest one late. */
+  misfire?: "skip" | "catch_up";
+  /** How late the newest missed occurrence may still run, in minutes, 5 to 10080; only with `catch_up`. Missing means
+   * twelve hours. */
+  catchUpMaxMinutes?: number;
   /** The person's own line, shown after the bot's name by the phone push of a finished run. Missing keeps the usual one. */
   pushLine?: string;
   checks?: RoutineCheck[];
@@ -357,6 +362,10 @@ export interface RoutineInput {
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
+  /** Omission preserves it on updates; a routine created without it catches up the newest run it missed, within twelve hours. */
+  misfire?: "skip" | "catch_up" | null;
+  /** `null` clears it back to twelve hours; omission preserves it. Kept only with `misfire: "catch_up"`. */
+  catchUpMaxMinutes?: number | null;
   /** `null` or an empty line removes it; omission preserves it on updates. */
   pushLine?: string | null;
   /** `null` explicitly removes them on updates; omission preserves them. */
