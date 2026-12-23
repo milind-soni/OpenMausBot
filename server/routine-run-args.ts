@@ -29,24 +29,25 @@ const BUSY = "This routine is already running. Wait for it to finish, then run i
 const CHANGED = "The routine changed before this run started, so its own args were not used.";
 const SPENT_STARTED = "A run with its own args was interrupted; its side effects may have happened. Inspect before running it again.";
 const SPENT_UNSTARTED = "A run with its own args was interrupted before its script started.";
+const PARKED = "This routine's script is parked until its next event, so a run with args of its own cannot start. Send the event first.";
 
 export function clearScriptArgs(run: ScriptArgsFields): void {
   delete run.scriptArgsProvided; delete run.scriptArgs; delete run.scriptArgsStarted; delete run.scriptArgsDefinition;
 }
 
-/** The runs that wait to start with args of their own, kept here rather than on the row: the args are cleared while
- * such a run is still queued, and its routine's scheduled tick must keep waiting for it. */
+/** The runs that took args of their own, kept here rather than on the row: the args are cleared once such a run's
+ * script has run, and its routine's scheduled tick must keep waiting for it until the run settles. */
 const argsRuns = new Set<string>();
 
 export function holdArgsRun(runId: string): void { argsRuns.add(runId); }
 
-/** The routines that still have a run of their own args waiting to start, so their scheduled tick waits for it. Read
- * once per scheduler pass; a hold whose run is gone or no longer queued is dropped as it goes. */
+/** The routines that still have a run of their own args unfinished, so their scheduled tick waits for it. Read once
+ * per scheduler pass; a hold whose run is gone or has settled is dropped as it goes. */
 export function heldArgsRoutines(runs: readonly RoutineRun[]): Set<string> {
   const held = new Set<string>();
   for (const id of argsRuns) {
     const run = runs.find((candidate) => candidate.id === id);
-    if (!run || run.status !== "queued") { argsRuns.delete(id); continue; }
+    if (!run || !ACTIVE.has(run.status)) { argsRuns.delete(id); continue; }
     held.add(run.routineId);
   }
   return held;
@@ -69,6 +70,8 @@ export function assertArgsRun(routine: Routine, runs: readonly RoutineRun[], che
   if (refused) throw Object.assign(new Error(refused), { status: 400 });
   if (!routine.script) throw Object.assign(new Error(NO_SCRIPT), { status: 400 });
   if (checking.has(routine.id) || runs.some((run) => run.routineId === routine.id && ACTIVE.has(run.status))) throw Object.assign(new Error(BUSY), { status: 409 });
+  // A parked script resumes at its event alone: this run brings none, so its args would be cleared without ever reaching the script.
+  if (routine.scriptRun?.resume) throw Object.assign(new Error(PARKED), { status: 409 });
 }
 
 /** Marks the run's own args as spent before its script starts; a save that fails leaves the mark off. */

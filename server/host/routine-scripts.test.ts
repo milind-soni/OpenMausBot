@@ -770,6 +770,36 @@ describe("a Run now with args of its own", () => {
     expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
     expect(onDisk(h)).not.toContain("scriptArgs");
   });
+
+  it("refuses args of its own while the routine's script is parked for its next event", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return { state: 'waiting', resume: { types: ['approved'], key: '42', at: now + 60000 } }; return { state: event.type };", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "build", data: { key: "42" } });
+    await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeDefined();
+    const runs = h.manager.listRuns().length;
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "staging" }))).toMatchObject({ status: 409 });
+    expect(h.manager.listRuns()).toHaveLength(runs);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeDefined();
+  });
+
+  it("keeps the scheduled tick waiting while a run of its own args has started the AI, and runs it with the saved args", async () => {
+    const h = harness();
+    const code = "return { state: args, send: { prompt: 'look at ' + args.env } };";
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    h.advance(CHECK_BOOT_HOLD_MS + 5 * MINUTE);
+    const manual = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    await expect.poll(() => h.manager.runById(manual.id)?.status).toBe("running");
+    expect(h.started).toHaveLength(1);
+    const due = h.manager.routineById(routine.id)?.nextRunAt;
+    await h.tick();
+    expect(h.manager.routineById(routine.id)?.nextRunAt).toBe(due);
+    expect(h.started).toHaveLength(1);
+    h.complete(h.manager.runById(manual.id)!);
+    await h.tick();
+    expect(h.started).toHaveLength(2);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ env: "saved" });
+  });
 });
 
 describe("what a script's send gives the woken run", () => {
