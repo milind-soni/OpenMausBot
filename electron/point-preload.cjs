@@ -18,6 +18,7 @@ for (const [channel, kind] of [["speech:transcript", "dictation"], ["speech:end"
   ipcRenderer.on(channel, (_event, value) => { for (const listener of listeners) listener({ kind, value }); });
 }
 
+const pressed = () => location.protocol === "http:" || navigator.userActivation?.isActive === true;
 const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
 /** The Show and tell input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
@@ -34,8 +35,8 @@ contextBridge.exposeInMainWorld("pointCard", {
   mode: (chat, busy) => ipcRenderer.send("point-card:mode", { chat: chat === true, busy: busy === true }),
   drag: (dx, dy) => ipcRenderer.send("point-card:drag", { dx: number(dx), dy: number(dy) }),
   look: (accent, dark, bot) => ipcRenderer.send("point-card:look", { accent: String(accent), dark: dark === true, bot: String(bot) }),
-  allowScreen: () => ipcRenderer.send("point-card:allow-screen"),
+  allowScreen: () => { if (pressed()) ipcRenderer.send("point-card:allow-screen"); },
   cancelVoiceDownload: () => ipcRenderer.send("point-card:voice-cancel"),
-  dictate: (on) => ipcRenderer.send("point-card:dictate", on === true),
+  dictate: (on) => { if (!on || pressed()) ipcRenderer.send("point-card:dictate", on === true); },
   openInApp: (botId, threadId) => ipcRenderer.send("point-card:open-in-app", { botId: String(botId), threadId: String(threadId) }),
 });

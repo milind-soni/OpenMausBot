@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { personKey } from "../person-key.ts";
-import { createConversationShares, shareKey } from "./conversation-shares.ts";
+import { CONVERSATION_SHARES_FILE, createConversationShares, shareKey } from "./conversation-shares.ts";
 import { teamMemoryLine, TEAM_MEMORY_TEXT_MAX } from "./team-memory-saves.ts";
 
 const rui = personKey({ id: "", email: "rui@acme.test" });
@@ -36,9 +37,30 @@ describe("conversation shares", () => {
     shares.share("t1", rui, "team", 100, "slack");
     shares.share("t2", rui, "team", 100);
     const again = createConversationShares({ dataDir: dir, team: true });
-    expect([again.fromSlack("t1"), again.fromSlack("t2"), again.fromSlack("t3")]).toEqual([true, false, false]);
+    expect([again.fromChat("t1"), again.fromChat("t2"), again.fromChat("t3")]).toEqual([true, false, false]);
     expect(again.audienceOf("t1")).toBe("team");
-    expect(createConversationShares({ dataDir: dir, team: false }).fromSlack("t1")).toBe(false);
+    expect(createConversationShares({ dataDir: dir, team: false }).fromChat("t1")).toBe(false);
+  });
+
+  it("keeps every share readable by a Cloud that only knows the Slack marker", () => {
+    const shares = createConversationShares({ dataDir: dir, team: true });
+    shares.share("pair", rui, marta, 100);
+    shares.share("ordinary", rui, "team", 101);
+    shares.share("slack", rui, "team", 102, "slack");
+    shares.share("teams", rui, "team", 103, "msteams");
+    const person = z.string().regex(/^p_[\w-]{22}$/);
+    const previous = z.record(z.string().regex(/^[\w-]{1,128}$/), z.object({
+      owner: person, with: z.union([z.literal("team"), person]), at: z.number(),
+      before: z.object({ with: person, at: z.number() }).optional(), from: z.literal("slack").optional(),
+    }));
+    const raw = JSON.parse(readFileSync(join(dir, CONVERSATION_SHARES_FILE), "utf8"));
+    expect(previous.parse(raw)).toEqual({
+      pair: { owner: rui, with: marta, at: 100 }, ordinary: { owner: rui, with: "team", at: 101 },
+      slack: { owner: rui, with: "team", at: 102, from: "slack" }, teams: { owner: rui, with: "team", at: 103, from: "slack" },
+    });
+    const again = createConversationShares({ dataDir: dir, team: true });
+    expect(again.get("teams")?.app).toBe("msteams");
+    expect(again.fromChat("teams")).toBe(true);
   });
 
   it("is nothing off a team", () => {
@@ -90,5 +112,30 @@ describe("a team memory line", () => {
     const line = teamMemoryLine(Array.from({ length: 400 }, () => "word").join(" "), "Rui", Date.UTC(2026, 10, 11));
     expect(line).toMatch(/^word( word)*… \(shortened; saved by Rui, 2026-11-11\)$/);
     expect(line.length).toBeLessThanOrEqual(TEAM_MEMORY_TEXT_MAX + 50);
+  });
+
+  it("keeps the last word when the cut lands exactly at its end, however long that word is", () => {
+    const long = "b".repeat(TEAM_MEMORY_TEXT_MAX - 2);
+    expect(teamMemoryLine(`a ${long} c`, "Rui", Date.UTC(2026, 10, 11))).toBe(`a ${long}… (shortened; saved by Rui, 2026-11-11)`);
+    const exact = `${"w".repeat(TEAM_MEMORY_TEXT_MAX - 5)} word`;
+    expect(teamMemoryLine(`${exact} more`, "Rui", Date.UTC(2026, 10, 11))).toBe(`${exact}… (shortened; saved by Rui, 2026-11-11)`);
+  });
+
+  it("still drops a word the cut falls inside, and trims a cut that lands on the space", () => {
+    expect(teamMemoryLine(`hello ${"x".repeat(TEAM_MEMORY_TEXT_MAX)}`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe("hello… (shortened; saved by Rui, 2026-11-11)");
+    const head = "a".repeat(TEAM_MEMORY_TEXT_MAX - 1);
+    expect(teamMemoryLine(`${head} bbbb`, "Rui", Date.UTC(2026, 10, 11))).toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
+  });
+
+  it("does not leave half a character when the cut falls inside one", () => {
+    const head = "x".repeat(TEAM_MEMORY_TEXT_MAX - 1);
+    expect(teamMemoryLine(`${head}😀 more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${head}… (shortened; saved by Rui, 2026-11-11)`);
+    expect(teamMemoryLine(`hello ${"x".repeat(TEAM_MEMORY_TEXT_MAX - 7)}😀tail`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe("hello… (shortened; saved by Rui, 2026-11-11)");
+    const whole = `${"x".repeat(TEAM_MEMORY_TEXT_MAX - 2)}😀`;
+    expect(teamMemoryLine(`${whole} more`, "Rui", Date.UTC(2026, 10, 11)))
+      .toBe(`${whole}… (shortened; saved by Rui, 2026-11-11)`);
   });
 });

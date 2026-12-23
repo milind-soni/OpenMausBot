@@ -65,6 +65,9 @@ likewise stores its canvas position without changing membership. Both orders
 and positions survive reload. Panning, zoom controls, and fitting teams to view
 are checked against the rendered layout. Leaving a pending gesture permits the
 next bot click, and Escape during arrangement restores the original position.
+Dropping a Chief's **+** on another department puts it in charge there
+(`managedSections`), which draws a solid line and stacks the departments; **×**
+on the line takes it off, and **Undo** restores the list as it was.
 Idle cards omit the redundant Ready label. A computer shortcut appears only on
 the selected bot and opens that bot's access settings while Team map remains
 mounted.

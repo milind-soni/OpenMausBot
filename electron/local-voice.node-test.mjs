@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { createVoiceModels } from "./voice-models.mjs";
 import { createLocalVoice, sweepVoiceFolders } from "./local-voice.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -153,8 +154,8 @@ test("a late result from a stopped dictation never reaches the page's next mic s
   }
 });
 
-test("calls, push-to-talk holds and a mic during a call keep the system recognizer, exactly as before", () => {
-  for (const [options, extra] of [[{ endpointMs: 900 }, {}], [{ finishOnRelease: ["control", "option"] }, {}], [{}, { call: true }]]) {
+test("calls and a mic during a call keep the system recognizer, exactly as before", () => {
+  for (const [options, extra] of [[{ endpointMs: 900 }, {}], [{}, { call: true }], [{ finishOnRelease: ["control", "option"] }, { call: true }]]) {
     const h = harness(extra);
     try {
       assert.equal(h.voice.start(h.win, options), undefined);
@@ -181,4 +182,158 @@ test("a voice helper that dies fails what it was hearing at once, so the page st
   } finally {
     h.done();
   }
+});
+
+/** The talk shortcut's box as talk-session.mjs hands it to the mic. */
+function talkBox() {
+  const heard = [];
+  return { heard, transcript: (line) => heard.push(["transcript", line]), end: (info) => heard.push(["end", info]), replaced: () => heard.push(["replaced"]) };
+}
+
+test("the talk shortcut hears with the model in use: the system's live words while held, then the model's words before it ends", async () => {
+  const h = harness();
+  try {
+    const box = talkBox();
+    assert.equal(h.voice.start(box, { finishOnRelease: ["control", "option"] }), 1);
+    const { owner, options } = h.started[0];
+    assert.notEqual(owner, box, "the mic records for the model");
+    assert.deepEqual(options.finishOnRelease, ["control", "option"], "the hold still ends when the keys are let go");
+    assert.equal(options.onDeviceOnly, true);
+    assert.equal(h.sent[0].type, "voice-load", "the model is loaded while the person talks");
+    owner.transcript({ partial: true, text: "whats the wether" });
+    writeFileSync(options.record, Buffer.alloc(16));
+    owner.recording({ recorded: options.record, start: 2, seconds: 1.2 });
+    owner.end({ code: 0, reason: "completed" });
+    await tick();
+    const ask = h.sent.find((each) => each.type === "transcribe");
+    h.voice.event({ type: "transcript", job: ask.job, text: "What's the weather?", words: [], marks: [] });
+    await tick();
+    assert.deepEqual(box.heard, [
+      ["transcript", { partial: true, text: "whats the wether", session: 1 }],
+      ["transcript", { partial: false, text: "What's the weather?", local: true, session: 1 }],
+      ["end", { code: 0, reason: "completed", session: 1 }],
+    ]);
+    assert.equal(existsSync(options.record), false);
+  } finally {
+    h.done();
+  }
+});
+
+test("the talk shortcut goes with the system's live words when the model fails, and is let go when another mic takes over", async () => {
+  const h = harness();
+  try {
+    const box = talkBox();
+    h.voice.start(box, { finishOnRelease: ["control", "option"] });
+    const first = h.started[0];
+    first.owner.transcript({ partial: false, text: "open my notes" });
+    writeFileSync(first.options.record, Buffer.alloc(16));
+    first.owner.recording({ recorded: first.options.record, start: 2, seconds: 1 });
+    first.owner.end({ code: 0, reason: "completed" });
+    await tick();
+    h.voice.event({ type: "transcript", job: h.sent.find((each) => each.type === "transcribe").job, error: "failed" });
+    await tick();
+    assert.deepEqual(box.heard.map(([kind, line]) => [kind, line?.text ?? line?.reason]), [["transcript", "open my notes"], ["end", "completed"]]);
+    const next = talkBox();
+    h.voice.start(next, { finishOnRelease: ["control", "option"] });
+    h.started[1].owner.replaced();
+    assert.deepEqual(next.heard, [["replaced"]], "the box closes as it did when the system recognizer was replaced");
+    h.voice.stop(next);
+    assert.deepEqual(h.stopped, [next], "a replaced recording is already let go; the stop reaches the box itself, as a window's does");
+  } finally {
+    h.done();
+  }
+});
+
+test("with no model in use the talk shortcut's box is the system recognizer's alone, exactly as before", () => {
+  const h = harness({ installed: false });
+  try {
+    const box = talkBox();
+    assert.equal(h.voice.start(box, { finishOnRelease: ["control", "option"] }), undefined);
+    assert.deepEqual(h.started, [{ owner: box, options: { finishOnRelease: ["control", "option"] } }]);
+    h.voice.finish(box);
+    h.voice.stop(box);
+    assert.deepEqual(h.finished, [box]);
+    assert.deepEqual(h.stopped, [box]);
+    assert.deepEqual(h.life, []);
+  } finally {
+    h.done();
+  }
+});
+
+for (const engine of ["whisper", "parakeet"]) {
+  test(`compatibility reader preserves ${engine} across settings writes and blocks capture until an explicit switch`, async t => {
+    const h = harness();
+    t.after(h.done);
+    const dir = join(h.dir, "managed");
+    const folder = join(h.dir, "external");
+    mkdirSync(dir);
+    mkdirSync(folder);
+    const marker = join(folder, "untouched");
+    writeFileSync(marker, "fixture");
+    const selected = { external: { engine, folder } };
+    const file = join(dir, "voice.json");
+    writeFileSync(file, JSON.stringify(selected));
+    const models = createVoiceModels({ dir });
+    assert.equal(models.state().external, engine);
+    assert.ok(!JSON.stringify(models.state()).includes(folder));
+    await models.cancel("whisper-base");
+    await models.remove("parakeet-v3");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), selected);
+    const restored = createVoiceModels({ dir });
+    const notices = [];
+    let here = true;
+    const voice = createLocalVoice({ models: restored, supported: () => true, here: () => here, tmpdir: h.dir,
+      helper: { start: assert.fail, stop() {} }, speech: { start: () => notices.push("system"), stop: owner => notices.push(owner) },
+      missingModel: () => notices.push("missing") });
+    assert.equal(voice.ref(), null);
+    assert.equal(voice.missingExternal(), true);
+    for (const options of [{}, { endpointMs: 900 }]) {
+      notices.length = 0;
+      voice.start(h.win, options);
+      assert.deepEqual(notices, [h.win, "missing"]);
+      assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 2, reason: "missing-local-model" }]);
+    }
+    here = false;
+    voice.start(h.win, {});
+    assert.deepEqual(h.win.webContents.sent.at(-1), ["speech:end", { code: 1, reason: "desktop-unavailable" }]);
+    here = true;
+    notices.length = 0;
+    voice.start(h.win, {}, true);
+    voice.start(h.win, { endpointMs: 800 }, true);
+    assert.deepEqual(notices, ["system", "system"]);
+    assert.equal(typeof models.link, "undefined");
+    assert.equal(typeof voice.link, "undefined");
+    restored.use(null);
+    assert.equal(createVoiceModels({ dir }).state().external, undefined);
+    voice.start(h.win, {});
+    assert.equal(notices.length, 3);
+    assert.ok(existsSync(marker));
+  });
+}
+
+test("refusing a replacement stops the recording owned by that page", t => {
+  const h = harness();
+  t.after(h.done);
+  h.voice.start(h.win, {});
+  const owner = h.started[0].owner;
+  h.voice.models.inUse = () => null;
+  h.voice.models.state = () => ({ external: "whisper", inUse: null, models: [] });
+  h.voice.start(h.win, {});
+  assert.deepEqual(h.stopped, [owner]);
+  assert.equal(h.started.length, 1);
+});
+
+test("an unsupported Mac can explicitly clear a restored link only on its own desktop", async t => {
+  const h = harness();
+  t.after(h.done);
+  const file = join(h.dir, "voice.json");
+  writeFileSync(file, JSON.stringify({ external: { engine: "whisper", folder: h.dir } }));
+  let here = false;
+  const voice = createLocalVoice({ models: createVoiceModels({ dir: h.dir }), supported: () => false, here: () => here,
+    helper: { send: assert.fail, start: assert.fail, stop() {} }, speech: {}, tmpdir: h.dir });
+  assert.equal((await voice.act("use", null)).external, "whisper");
+  here = true;
+  assert.equal((await voice.act("use", "whisper-base")).external, "whisper");
+  assert.equal((await voice.act("use", null)).external, undefined);
+  assert.equal(createVoiceModels({ dir: h.dir }).state().external, undefined);
 });

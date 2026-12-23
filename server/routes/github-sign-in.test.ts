@@ -14,6 +14,7 @@ const session = (fields: Partial<SessionRecord>, scopes: Array<"admin" | "client
 });
 const OWNER_WINDOW: RequestAuth = { kind: "loopback", scopes: ["admin"] };
 const BOT_SHELL: RequestAuth = { kind: "loopback", scopes: ["admin"], trust: "service" };
+const PAIRED_PHONE: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "dev_1" };
 const ADMIN_DEVICE = session({}, ["admin"]);
 const PHONE = session({}, ["client"]);
 const ADA = session({ email: "ada@example.com", teamRole: "member", membershipAuthority: "team" }, ["client"]);
@@ -49,8 +50,8 @@ async function call(team: boolean, auth: RequestAuth, method: string, path: stri
 }
 
 describe("GitHub sign-in routes", () => {
-  it("off a Team Cloud: the owner's window and an admin reach the server's one sign-in, nobody else", async () => {
-    for (const auth of [OWNER_WINDOW, ADMIN_DEVICE]) {
+  it("off a Team Cloud: the owner's window, the owner's paired phone and an admin reach the server's one sign-in, nobody else", async () => {
+    for (const auth of [OWNER_WINDOW, PAIRED_PHONE, ADMIN_DEVICE]) {
       const { answer, seen } = await call(false, auth, "POST", "/api/github/sign-in/start");
       expect(answer?.status).toBe(200);
       expect(seen).toEqual([{ action: "start", audience: "owner" }]);

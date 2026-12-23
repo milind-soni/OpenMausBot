@@ -45,7 +45,11 @@ const as = (name: string, args: Args) => ({ name, arguments: args });
  * the update is refused for its type rather than quietly creating a page or widget instead. */
 const required = (args: Args, key: string): Args => ({ ...args, [key]: given(args[key]) ? args[key] : false });
 
+/** A tool's earlier name, answered as the tool it became, and read as that tool in a saved tool selection. */
+export const RENAMED_AGENTS_TOOLS: Readonly<Record<string, string>> = { burst: "swarm" };
+
 export const AGENTS_TOOL_ALIASES: Readonly<Record<string, AgentsAlias>> = {
+  ...Object.fromEntries(Object.entries(RENAMED_AGENTS_TOOLS).map(([old, tool]) => [old, { tools: [tool], resolve: (args: Args) => as(tool, args) }])),
   list_triggers: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "list" }) },
   list_trigger_events: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "events" }) },
   create_trigger: { tools: ["trigger"], resolve: (args) => as("trigger", { ...args, action: "create" }) },
@@ -90,6 +94,8 @@ function named(tool: string, member: string): string[] {
 /** The names that identify an agents call in a tool selection. With no arguments (a tool being listed), one set per
  * call the name can make. */
 export function agentsCallIdentities(name: string, args?: unknown): string[][] {
+  const renamed = Object.entries(RENAMED_AGENTS_TOOLS).find(([old, tool]) => name === old || name === tool);
+  if (renamed) return [[renamed[1], renamed[0]]];
   const alias = aliasOf(name);
   if (alias) {
     if (args === undefined) return alias.tools.map((tool) => named(tool, name));

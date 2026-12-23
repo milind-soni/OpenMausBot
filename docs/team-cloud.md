@@ -192,8 +192,8 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   open in a browser and the rule is theirs to change.
 - **The first screen.** An invited person's first time in the team, a User's or an Admin's (TeamWelcome): "Welcome to Acme", who invited them (the Admin's
   `member.invitedBy`, named from the people list), who else is in it with their pictures, the bots shared with them with one
-  line each, the privacy sentence (said here, so the first private chat doesn't say it again) and one action, Start a chat
-  with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
+  line each, the privacy sentence and one action. When a room thread is assigned to the new member, the action opens
+  the most recently updated open assignment. Otherwise it starts a chat with the first bot they can chat with. Shown once per person, in the app or a browser: kept in
   `people/<person>/welcome.json` (`GET /api/me` `welcome: { invitedBy, welcomedAt, hints }`, `PUT /api/me/welcome {
   welcomed: true }`). Only the Owner, who set the team up, gets the Cloud's own welcome and its setup list (the session's
   `team.role`); its record (shown, done, hidden: `TEAM_PERSONAL_HINTS`) is each person's, kept in the same file (the Owner
@@ -830,7 +830,11 @@ exactly the bots that person owns, in every department: they are its team in its
 to it (into a notices chat of the person's own, "Problems to look at"; a notice from someone else's
 private chat goes to that person instead), and it retries their threads and changes their setup. The person's private
 chat with it is their inbox (below). A crowned bot nobody owns stays its department's Chief, as on any other server.
-The app offers no crown on a team, so this is reached only through the API (`PATCH /api/bots/<id>` with `chiefOfStaff`).
+On a team only admins crown a bot directly: **Make Chief of Staff** in its sidebar menu (never offered for a person's
+MausBot, `offersChief` in src/state/team-people.ts), or the API (`PATCH /api/bots/<id>` with `chiefOfStaff`). A Chief of
+Staff can also propose crowning a bot in its own department, or in a department it was put in charge of
+(`managedSections`), with `propose_team_setup` (`chiefOfStaff`), like its other set-up changes; a bot elsewhere is refused
+(`hasTeamAuthority`, server/team-setup-requests.ts). So a User asks an admin, or that department's Chief, to crown a bot.
 
 **A person's MausBot hands work to the bots they can use.** A member's MausBot is not crowned and has no authority over any
 bot, but from a chat private to its person, with their own request behind the turn, it can hand work to any team bot that
@@ -959,8 +963,17 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   until they are removed, so the levels keep working underneath for a finer switch later. Someone who can only view a
   bot sees "You can view Payroll, not chat with it." where the composer would be (and in a room with that bot), opens
   its main chat rather than a new one of their own, and is offered no New conversation. Off a team none of this shows.
+- **Who "Only people added" leaves out.** It narrows a bot for Users only: every admin, the Owner included, still sees
+  and edits every team bot, so a second admin sees a bot one admin keeps to themselves. The dialog says so ("Only the
+  people above and the team's admins can find it.", "Admins can always see and edit every bot."). To keep a bot from
+  someone, make them a User and also remove them from the bot's people added: access is matched by email, so an entry
+  stays after the role change, and an `@domain` entry matching their address still lets them in (remove it and add
+  back anyone else it covered). A department's people see every bot in it (department-access.ts), so also take them
+  off the bot's department or move the bot to one whose people don't include them. Whoever looks after the bot keeps it, so hand it to someone
+  else first. A person's own MausBot is the exception: it is theirs alone, so it is hidden from every other admin.
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own MausBot stays
-  out) with its owner, what everyone gets and the faces of those added; a row opens that bot's Share dialog.
+  out, the viewing admin's own included, and the page says why: it is theirs alone, hidden from other admins too) with its owner, what everyone gets and the
+  faces of those added; a row opens that bot's Share dialog.
   Everyone's access reads as one column, "Everyone can use it" or "Only people added". By person lists each User, and
   opening one shows their bots, each with Remove where they were added. The same sharing as the Share dialog, applied at
   once with Undo. Editing a bot stays with admins and its owner; "Ask Ada to chat" stays (below).
@@ -1024,6 +1037,33 @@ for each person (`server/host/no-ai-notice.ts`). The machine learns who the owne
 until then the User reads that the owner will be told, and the line goes when the owner first opens it
 (`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told; a run nobody
 started by hand reads *"No AI is connected yet, so nothing can run."*
+
+## Direct messages and group chats
+
+Choose a teammate in the Team sidebar or open **Direct messages** to search by name or email.
+Messages open in the main chat area. Drafts stay in memory for each conversation while the app is open.
+Messages are plain text.
+Only the two signed-in members can read them through the app. They have their own history and unread state.
+A message here never starts a bot or joins its context. The live update only signals a change to the participants.
+Search, bot memory, portable workspace backups and transfers omit the text.
+
+The server stores the messages in `team-direct/messages.sqlite` on that Team Cloud. The app controls access.
+The messages lack end-to-end encryption. A host operator with disk access can read the database. Removing someone from the
+team clears both sides of their direct conversations. An invitation back starts a fresh history.
+
+Choose **New group chat** and enter a name to start a people-only group for the whole team.
+Expand **Add bots** while creating a group if it should include bots. In these new groups, use an
+@mention to ask a bot to reply. It can use the group conversation as context. Existing groups keep their reply rules.
+
+Choose **+ → Browse team bots** to search by name, description or department. **Private chat** opens
+your own conversation with the bot. **Shared chat** opens the conversation visible to people with access.
+Viewers can open the shared conversation to read it.
+
+Owners and admins can use **+ → Manage team** to review access by person or bot. When the team has a
+Cloud page, they can also invite people or open the team admin page there. Only owners see the seats link.
+Under **By person**, choose a teammate and change their access to a bot. **Edit and share** lets them
+change the bot and who can use it. Removing a direct grant preserves access from the team, domain or department.
+In Team mode, use Advanced for departments, coordination, templates and imports.
 
 ## One inbox per person
 
@@ -1127,8 +1167,9 @@ listed), two of that name, the person the bot is already talking with, a person 
 inbox here, and more than 10 passes an hour from one conversation (answers from an inbox included).
 
 **People.** The composer's @ list offers the teammates after the bots, with their picture and a "Person" tag; the
-sidebar shows the team's people as a row of faces above the bots, never as rows of their own: your own face opens your
-inbox, a teammate's puts their @name in the composer on screen. Each person is tagged by their whole name, and by their first name when no other teammate shares
+sidebar shows the team's people as a row of faces above the bots. Your own face opens your inbox. A teammate's
+opens a direct conversation. Use the @ button there to mention them in the current chat. On older servers,
+pressing a face still mentions the person directly. Each person is tagged by their whole name, and by their first name when no other teammate shares
 it (`shared/person-mention.ts`). A tag a bot shares is the person's: "@Ben" reaches Ben even with a bot called Ben, and
 that bot is not told it was named; only a longer bot name ("@Ben Bot") reaches a bot. A bot made or renamed with a
 person's name says so once in its own chat, and the Chief's `create_bot` result warns (`server/host/bot-name-clash.ts`).

@@ -13,6 +13,12 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const node = (over: Partial<HandoffNode> = {}): HandoffNode => ({ id: "a1", status: "queued", botId: "coder", threadId: "work", result: "", ...over });
 
 describe("handoffLine", () => {
+  it("marks pending recovery until execution starts and distinguishes a stop", () => {
+    const line = (over: Partial<HandoffNode>) => handoffLine(node(over), { waitingBots: [] }, 5);
+    expect(line({ status: "resume", restart: "rerun" })).toMatchObject({ state: "claimed", recovering: true });
+    expect(line({ status: "running", restart: "rerun" })).not.toHaveProperty("recovering");
+    expect(line({ status: "cancelled", outcome: "stopped" })).toHaveProperty("stopped", true);
+  });
   it("maps the record's status to claimed, working, waiting, done and failed", () => {
     const at = 5;
     expect(handoffLine(node({ status: "queued" }), { waitingBots: [] }, at)).toEqual({ id: "a1", state: "claimed", at });

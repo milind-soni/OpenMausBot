@@ -401,6 +401,31 @@ it("T5 reruns a person's cut turn once after a restart, with the restart note fi
   expect(f.turns(f.clive.id).filter((record: any) => record.planKey === "C-RERUN")).toHaveLength(1);
 }), hostTimeout(90_000));
 
+it("ends a step-capped Bot API call after reporting failure to the caller", async () => {
+  const model = await loopbackModel();
+  try {
+    await scenario(async (f) => {
+      const bot = (await f.cli("new-bot", "--name", "Worker")).bot;
+      const compat = { key: "synthetic-fixture-key", url: model.url, model: "loop-model" };
+      expect((await f.api("PATCH", "/api/config", { openaiCompat: compat })).status).toBe(200);
+      await f.cli("set-model", "--bot", bot.id, "--instance", "openaiCompat", "--model", "loop-model");
+      model.answer(({ lastUser }) => lastUser.includes(STEP_CAP_CONTINUES) ? { say: "Unexpected continuation" } : { call: true });
+      const { url, key } = (await f.api("POST", `/api/bots/${bot.id}/bot-api`, { enabled: true })).body;
+      const response = await fetch(url, {
+        method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ message: "API-LIMIT: build an export", wait: 100 }),
+      });
+      expect(response.status).toBe(502);
+      expect(model.requests.filter(r => r.lastUser.includes("API-LIMIT") && !r.lastUser.includes(STEP_CAP_CONTINUES))).toHaveLength(201);
+      const root = f.roots().find((row: any) => row.assignee.botId === bot.id);
+      expect(f.eventsOf(root.id)).not.toContain("continued");
+      expect(root).toMatchObject({ status: "failed", executions: 1 });
+    });
+  } finally {
+    await model.close();
+  }
+}, hostTimeout(150_000));
+
 it("T6 continues a person's step-capped turn in place on the same root", async () => {
   const model = await loopbackModel();
   try {
@@ -877,3 +902,32 @@ it("T12 a turn the watchdog stops after it posted a sign-in card fails as stalle
   expect(done.body).toEqual({ done: true, resumed: false });
   await answerStartsNothing(f, job);
 }, { fake: STALL_CLOCK }), hostTimeout(60_000));
+
+it.each([false, true])("reports the outcome of a stalled owner API turn after delegation (failure: %s)", (failure) => scenario(async f => {
+  const mira = (await f.cli("new-bot", "--name", "Mira", "--section", "Engineering")).bot;
+  const path = `/api/bots/${f.clive.id}`;
+  expect((await f.api("PATCH", path, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true })).status).toBe(200);
+  f.script(f.clive.id,
+    { key: "C1", match: [SETTLED, "EXPORT-RESULT"], ...(failure ? { failWith: "private runtime failure" } : { reply: "Export ready" }) },
+    { key: "C0", match: ["API-EXPORT"], steps: [{ arguments: { bot_ids: [mira.id], message: "Prepare the export" } }],
+      gateFile: f.gate("c0"), reply: "Never delivered" });
+  f.script(mira.id, { key: "M1", match: ["Prepare the export"], reply: "EXPORT-RESULT" });
+  const { url, key } = (await f.api("POST", path + "/bot-api", { enabled: true })).body;
+  expect((await f.api("POST", path + "/bot-api/acts-as-owner", { enabled: true })).status).toBe(200);
+  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+  const pending = fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ message: "API-EXPORT: have Mira prepare the export", wait: 100 }) });
+  await expect.poll(() => f.db().assignments.find((row: Row) => row.parentId)?.status, { timeout: 30_000 }).toBe("completed");
+  const marker = join(f.dataDir, "stall-turns");
+  writeFileSync(marker, "now");
+  const response = await pending.finally(() => rmSync(marker, { force: true }));
+  expect(response.status).toBe(502);
+  const thread = f.roots()[0].assignee.destination.threadId;
+  expect(await response.json()).toMatchObject({ thread, error: expect.stringMatching(/could not answer/) });
+  await expect.poll(async () => {
+    const read = await fetch(url + "?thread=" + thread, { headers, signal: AbortSignal.timeout(5_000) });
+    return { status: read.status, body: await read.json() };
+  }, { timeout: 20_000 }).toMatchObject(failure
+    ? { status: 502, body: { error: expect.stringMatching(/could not answer/) } }
+    : { status: 200, body: { thread, reply: expect.stringContaining("Export ready") } });
+  expect(f.db().assignments.filter((row: Row) => row.parentId)).toHaveLength(1);
+}, { fake: STALL_CLOCK }), hostTimeout(120_000));

@@ -279,6 +279,8 @@ describe("an unattended run that fails for a passing reason", () => {
     ["the repeat guard", (h) => h.manager.failThread("thread-1", "The bot repeated the same call 6 times, so it was stopped", { cause: "cap" })],
     ["an AI that declined", (h) => h.fail("thread-1", "I can't help with that.", { stopReason: "refusal" })],
     ["a tool call the person denied", (h) => h.fail("thread-1", DENIED, { stopReason: "tool_error" })],
+    ["a Codex session whose encrypted reasoning could not be verified", (h) => h.fail("thread-1", "Request failed", { stopReason: "invalid_encrypted_content" })],
+    ["an invalid_request_error with no HTTP status", (h) => h.fail("thread-1", "invalid_request_error: bad input")],
   ])("never retries a run ended by %s", async (_what, end) => {
     const h = harness();
     const run = await h.start(h.routine().id);
@@ -400,6 +402,23 @@ describe("an unattended run only its owner can fix", () => {
     const fourth = await h.start(h.manager.listRoutines().find((routine) => routine.name === "Inbox sweep")!.id);
     h.fail(fourth.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
+  });
+
+  it("checks quota backups against the failing run's thread and only retries an eligible run once", async () => {
+    const h = harness({ limitBackup: (_botId, scope, threadId) => scope === "model" && threadId === "thread-1" });
+    const routine = h.routine();
+    const run = await h.start(routine.id);
+    const limited = (id: string) => h.fail(id, "Model limit reached", { stopReason: "quota", limit: "model" });
+    limited(run.threadId!);
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId]);
+    limited(run.threadId!);
+    expect(h.run(run.id).status).toBe("failed");
+
+    const next = await h.start(routine.id);
+    limited(next.threadId!);
+    expect(h.run(next.id).status).toBe("failed");
   });
 
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {

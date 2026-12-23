@@ -1,9 +1,12 @@
-import type { CloudAccountState, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
+import type { CloudAccountState, CloudCheckoutOutcome, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import type { CloudSignInBlocked } from "../../electron/cloud-signin.mjs";
 import type { CloudCredit, CloudOffer, CloudOfferPlan, CloudPlanAllowances, CloudSetupStep, CloudTrial, CloudTrialState } from "../../electron/cloud-home.mjs";
 import { CLOUD_TEAM_TIERS, planTeam, teamPlan } from "../../electron/cloud-team-plan.mjs";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+
+/** The Cloud account as main reports it and what a checkout request came to, for modules that only need the types. */
+export type { CloudAccountState, CloudCheckoutOutcome };
 
 const PLAN_LABEL: Record<string, string> = { starter: "Starter", personal: "Personal", pro: "Pro", max: "Max" };
 const CHEAPEST_FIRST: readonly string[] = ["starter", "personal", "pro", "max"];
@@ -214,7 +217,7 @@ function planCard(plan: CloudOfferPlan, recommended: string, current: string | n
   return { tier: plan.tier, name, price, popular: plan.tier === recommended, current: mine,
     promise: Object.hasOwn(PROMISE, plan.tier) ? t(PROMISE[plan.tier]!) : plan.allowances?.seats ? t("cloudBuy.promise.teamPlan") : null,
     action: mine ? null : plan.trialDays ? t("cloudIntro.start") : t("cloudBuy.card.get", { plan: name }),
-    terms: mine ? null : plan.trialDays ? trialTerms(plan.trialDays, price) : t("cloudBuy.card.paid", { price }),
+    terms: mine || plan.trialUnknown ? null : plan.trialDays ? trialTerms(plan.trialDays, price) : t("cloudBuy.card.paid", { price }),
     rows: plan.allowances ? planCardRows(plan.allowances) : [] };
 }
 /** The plans on sale as cards, in the Admin's order. `current` is the person's own tier; `own` is that plan when it is not

@@ -101,15 +101,6 @@ export function tokensColumnLabel(total: TaskUsage): string {
   return t(cachedKnown(total) ? "usage.colNewTokens" : "usage.colTokens");
 }
 
-export function cachedUsageNote(total: TaskUsage): string | null {
-  const cached = cachedInput(total);
-  if (cached <= 0) return null;
-  return t("usage.cachedNote", {
-    cached: formatTokens(cached),
-    total: formatTokens(total.input + total.output),
-  });
-}
-
 export type ContextTone = "quiet" | "warning" | "danger";
 
 export function contextShare(u: TaskUsage): { tokens: number; window?: number; percent?: number; tone: ContextTone } | null {
@@ -119,12 +110,6 @@ export function contextShare(u: TaskUsage): { tokens: number; window?: number; p
   const percent = window ? Math.min(999, Math.round((ctx.tokens / window) * 100)) : undefined;
   const tone: ContextTone = percent === undefined ? "quiet" : percent >= 80 ? "danger" : percent >= 50 ? "warning" : "quiet";
   return { tokens: ctx.tokens, window, percent, tone };
-}
-
-export function contextChip(u: TaskUsage): string {
-  const share = contextShare(u);
-  if (!share) return "";
-  return t("chat.usage.contextShort", { value: share.percent === undefined ? formatTokens(share.tokens) : `${share.percent}%` });
 }
 
 export function contextDetail(u: TaskUsage): string | null {

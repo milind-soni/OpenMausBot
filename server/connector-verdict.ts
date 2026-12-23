@@ -9,8 +9,8 @@ import { APP_SANDBOX_TOOLS, appSandboxUse } from "../shared/app-sandbox.ts";
 /** The connected apps' sandbox: Composio's code tools. Code run there can reach any connected app, past a bot's per-app
  * grants and scopes, and can put a file in Composio's storage behind a link anyone can open. The managed connection
  * service never has it. With the person's own Composio key every bot runs it only at Full access, only by a direct call,
- * never while its scopes limit its apps (a read-only app holds even at Full access), and each run waits on the person's
- * approval (server/outbound-hold.ts). */
+ * never while its scopes limit its apps (a read-only app holds even at Full access); a run waits on the person's approval
+ * only where a send would (server/outbound-hold.ts). */
 export { APP_SANDBOX_TOOLS };
 
 /** The service Composio's own tools are named for (COMPOSIO_REMOTE_WORKBENCH → composio). */
@@ -19,8 +19,8 @@ export const APP_SANDBOX_SERVICE = "composio";
 /** A bot asked to run code in the apps' sandbox below Full access, with its apps limited, or inside a batch. */
 export const APP_SANDBOX_REFUSAL = "This call was not performed. Running code in the apps' sandbox is not available on OpenMausBot's "
   + "connected-apps service. With the person's own Composio key, a bot runs it only at Full access, only by calling "
-  + "COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL), and only after the "
-  + "person approves that run. It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
+  + "COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL). "
+  + "It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
   + "because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
 
 /** A JSON-RPC batch: the checks here read one request, so more than one at a time is never sent on. */
@@ -56,7 +56,7 @@ export function appSandboxRule(frame: unknown, available: () => boolean): {
 }
 
 /** The last check before a request leaves for Composio (composio.relayMcp). Security: `allowed` is true only from a bot's
- * relay, on the person's own Composio key, for a run the person approved on a card. Any other caller's sandbox call is answered
+ * relay, on the person's own Composio key, for a run the person approved on a card or by setting the bot to Full access. Any other caller's sandbox call is answered
  * here and never sent: the managed connection service has no sandbox. So is one hidden inside another tool, and any batch of
  * requests, which no check upstream of here reads. */
 export function appSandboxRelayRefusal(payload: unknown, allowed: boolean): { status: number; bytes: Uint8Array; contentType: string } | null {
@@ -196,6 +196,26 @@ export function evaluateConnectorTools(
   return { allowed: denials.length === 0, legacy: false, denials, rule };
 }
 
+/** What the decision log records for one tools call: a row per refused tool, or one row for a call that went through. */
+export function connectorVerdictRows(
+  names: string[],
+  verdict: ConnectorVerdict,
+): Array<{ tool: string; summary: string; decision: "auto-denied" | "auto-approved"; rule: string }> {
+  if (verdict.allowed) {
+    return [{ tool: names[0], summary: ("allowed " + names.join(", ")).slice(0, 240), decision: "auto-approved", rule: verdict.rule }];
+  }
+  return verdict.denials.map((denial) => ({
+    tool: denial.tool,
+    summary: denial.service === null
+      ? "tool name does not name a service"
+      : denial.onGrantedService
+        ? "tool is not in this service's grant"
+        : "service is not granted",
+    decision: "auto-denied" as const,
+    rule: denial.service ? "connectorTools." + denial.service : "connectorTools",
+  }));
+}
+
 /** Never lists what the bot could have called instead: enumerating adjacent grants teaches the model to probe. */
 export function connectorRefusalText(denials: ConnectorDenial[]): string {
   if (denials.length && denials.every((denial) => APP_SANDBOX_TOOLS.includes(denial.tool))) return APP_SANDBOX_REFUSAL;
@@ -221,8 +241,11 @@ export function connectorUnrecognizedText(invoked: string, reason: string): stri
 export function connectorScopeRefusalText(call: ConnectorCall, reason: "app" | "write" | "account", bot: string, app: string, tool: string, allowed: readonly string[] = []): string {
   if (call.kind === "unrecognized") return connectorUnrecognizedText(call.invoked, call.reason);
   if (reason === "account") {
+    const guidance = call.kind === "tools" && call.invoked === COMPOSIO_MULTI_EXECUTE_TOOL
+      ? `For each ${app} item, put the intended account ID in tools[].account alongside tool_slug and outside arguments. If you need another account, ask the user to allow it in Access settings.`
+      : "Name one of those in the call's account field, or ask the user to allow another account under the bot's Access settings.";
     return `OpenMausBot did not run this: ${bot} may use only account id ${allowed.map((id) => `"${id}"`).join(" or ")} in ${app}. `
-      + "Name one of those in the call's account field, or ask the user to allow another account under the bot's Access settings.";
+      + guidance;
   }
   return reason === "app"
     ? `OpenMausBot did not run this: ${bot} has not been given access to ${app}. Ask the user to allow it under the bot's Access settings, and do not retry.`

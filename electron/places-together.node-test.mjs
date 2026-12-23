@@ -5,7 +5,7 @@ import test from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, parseTogether, readyAis } from "./places-together.mjs";
+import { botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, readyAis } from "./places-together.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLOUD = "https://mine.cloud.test";
@@ -47,8 +47,6 @@ function setup(over = {}) {
 test("the switch starts off, and off reads nothing, keeps nothing and starts no timer", async () => {
   const f = setup({ saved: null });
   f.together.linkChanged();
-  assert.equal(parseTogether(null), false);
-  assert.equal(parseTogether({ v: 1, on: "yes" }), false);
   assert.deepEqual(f.together.state("computer"), { v: 1, available: true, on: false, here: "computer", other: null, notice: true, commands: false }, "never chosen: off until its notice is shown");
   await f.together.refresh("cloud");
   assert.equal(f.together.open("computer", "nova"), false);
@@ -520,7 +518,7 @@ test("main wires it to the one rule for this app's own pages, and the preload of
   const preload = readFileSync(join(HERE, "preload.cjs"), "utf8");
   assert.match(preload.match(/const REMOTE_SAFE = new Set\(\[([^\]]*)\]\)/)[1], /"placesTogether"/);
   const bridge = preload.slice(preload.indexOf("  placesTogether: "), preload.indexOf("  twoPlaces: {"));
-  assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:place-on-rail"', '"places-together:place"', '"places-together:cloud-awake"', '"places-together:open-in-place"', '"places-together:arrange"', '"places-together:changed"', '"places-together:changed"',
+  assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:place-on-rail"', '"places-together:place"', '"places-together:cloud-awake"', '"places-together:open-in-place"', '"places-together:arrange"', '"places-together:changed"',
     '"places-together:notice-shown"', '"places-together:notice-done"', '"places-together:commands"', '"places-together:commands-between"', '"places-together:set-commands-between"', '"places-together:new-bot-choice"', '"places-together:new-bot"']);
 });
 

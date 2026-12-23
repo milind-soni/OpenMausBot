@@ -475,8 +475,9 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   return fileAttachment(saved.name || file.name, saved.path, saved.bytes);
 }
 
-export function pasteAttachment(text: string): PasteAttachment {
+export function pasteAttachment(raw: string): PasteAttachment {
   const id = newId();
+  const text = raw.replace(/\r\n?/g, "\n");
   return { kind: "paste", id, text, size: byteLength(text), lines: countLines(text) };
 }
 

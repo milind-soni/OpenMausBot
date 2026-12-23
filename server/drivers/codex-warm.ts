@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { findCliCandidates } from "../env-path.ts";
 import { captureCliTree, killCliTree } from "../procs.ts";
 import { keepStopping } from "./codex-process.ts";
-import { storedCodexLogin } from "./codex-login.ts";
+import { codexLoginStamp, knownCodexAccount, refreshCodexAccount } from "./codex-login.ts";
+import type { CodexAccount } from "./codex-identity.ts";
 import { appendNative } from "./native.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose } from "./session-idle.ts";
 
@@ -53,7 +54,8 @@ export class CodexConnection {
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
-  private buffer = "";
+  private pending: string[] = [];
+  private carried = "";
   private readonly asked = new Map<number, (result: unknown) => void>();
   readonly child: ChildProcessWithoutNullStreams;
 
@@ -101,26 +103,37 @@ export class CodexConnection {
     } catch {}
   }
 
-  private read(chunk: string): void {
-    this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, newline);
-      this.buffer = this.buffer.slice(newline + 1);
-      if (!line.trim()) continue;
-      let message: any;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
+  // V8 (Node 24) flattens an appended string before each search, so searching the whole line costs quadratic time.
+  private read(input: string): void {
+    const chunk = this.carried ? this.carried + input : input;
+    this.carried = "";
+    let start = 0, newline: number, finished = false;
+    try {
+      while ((newline = chunk.indexOf("\n", start)) !== -1) {
+        const tail = chunk.slice(start, newline);
+        const line = this.pending.length ? this.pending.join("") + tail : tail;
+        this.pending = [];
+        start = newline + 1;
+        if (!line.trim()) continue;
+        let message: any;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        this.stderrSinceOutput = "";
+        const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
+        if (answer) {
+          this.asked.delete(message.id);
+          answer(message.result);
+        } else if (this.link) this.link.message(message);
+        else this.absorb(message);
       }
-      this.stderrSinceOutput = "";
-      const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
-      if (answer) {
-        this.asked.delete(message.id);
-        answer(message.result);
-      } else if (this.link) this.link.message(message);
-      else this.absorb(message);
+      finished = true;
+    } finally {
+      const rest = start < chunk.length ? (start ? chunk.slice(start) : chunk) : "";
+      if (!finished) this.carried = rest;
+      else if (rest) this.pending.push(rest);
     }
   }
 
@@ -139,17 +152,13 @@ export class CodexConnection {
 }
 
 /** The Codex login a process started with, by account rather than by token: Codex rewrites auth.json when it renews
- * a token (codex-cli 0.160.1), and that is no reason to start again. */
-export function codexLoginIdentity(stored: string | null): string | null {
-  if (stored === null) return null;
-  try {
-    const auth = JSON.parse(stored) as { auth_mode?: unknown; OPENAI_API_KEY?: unknown; tokens?: { account_id?: unknown } };
-    const account = auth.tokens?.account_id;
-    if (auth.tokens && typeof account !== "string") return digest(stored);
-    return digest({ mode: auth.auth_mode ?? null, key: auth.OPENAI_API_KEY ?? null, account: account ?? null });
-  } catch {
-    return digest(stored);
-  }
+ * a token (codex-cli 0.160.1), and that is no reason to start again. The account is Codex's own `account/read` answer for the
+ * file as it is (`stamp`); an API key it does not tell apart, nor an answer not yet had, so those stand for the file itself. */
+export function codexLoginIdentity(stamp: string | null, account: CodexAccount | null | undefined): string | null {
+  if (stamp === null) return null;
+  return account?.type === "chatgpt"
+    ? digest({ type: account.type, email: account.email, user: account.user, account: account.account, workspace: account.workspace, plan: account.plan })
+    : digest({ type: account === undefined ? null : account?.type ?? "none", stamp });
 }
 
 /** Which copy of the CLI a launch runs: an update in place replaces the file. */
@@ -181,8 +190,16 @@ function configFileDigest(env: CodexIdentityInputs["env"]): string | null {
   }
 }
 
+/** By what Codex last said about the file there now: `refreshCodexAccount` first, or a login it was not asked about yet stands
+ * for its file. */
 export const codexOwnLogin = (ownLogin: boolean, env: CodexIdentityInputs["env"]): string | null =>
-  codexLoginIdentity(ownLogin ? storedCodexLogin(env) : null);
+  ownLogin ? codexLoginIdentity(codexLoginStamp(env), knownCodexAccount(env)) : null;
+
+/** `codexOwnLogin` after asking Codex about a file that changed since it last answered. */
+export async function codexOwnLoginNow(cli: string, ownLogin: boolean, env: CodexIdentityInputs["env"]): Promise<string | null> {
+  if (ownLogin) await refreshCodexAccount(cli, env);
+  return codexOwnLogin(ownLogin, env);
+}
 
 export function codexOutsideIdentity(inputs: CodexIdentityInputs): { config: string | null; cli: string; login: string | null } {
   return { config: configFileDigest(inputs.env), cli: cliIdentity(inputs.cli, inputs.env.PATH), login: codexOwnLogin(inputs.ownLogin, inputs.env) };
