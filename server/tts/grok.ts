@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Audio, Voice } from "./elevenlabs.ts";
+import { AudioTooLargeError, readAudioBody } from "./audio-body.ts";
 
 const API = (process.env.OMB_XAI_TTS_API || "https://api.x.ai/v1").replace(/\/+$/, "");
 const voicesSchema = z.object({
@@ -62,8 +63,9 @@ export async function synthesize(text: string, voiceId: string, key: string, sig
   }
   let bytes: Uint8Array;
   try {
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch {
+    bytes = await readAudioBody(response, "speech");
+  } catch (error) {
+    if (error instanceof AudioTooLargeError) throw error;
     throw new Error("Grok audio download was interrupted. Try again.");
   }
   if (!bytes.byteLength) throw new Error("Grok returned empty audio. Try again.");

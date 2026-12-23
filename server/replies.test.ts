@@ -352,3 +352,15 @@ describe("a bot message with a voice note", () => {
     expect(transcriptText(reply, new Map([["v1", voiceOnly]]), "Milind")).toBe("[replying to Assistant: “Call me back.”]\nWill do");
   });
 });
+
+describe("a room answer to a widget", () => {
+  it("names the pressed control, its action and payload in the room transcript", () => {
+    const card = message({ id: "w1", kind: "widget", text: "Pick a topic", from: { botId: "b1", name: "Scout", color: "#888888" } });
+    const answer = message({ id: "u1", role: "user", text: "Choose\nTopic: ships", replyToId: "w1", widgetPress: { label: "Choose", action: { type: "choose", payload: { id: 7 } } } });
+    expect(transcriptText(answer, new Map([["w1", card]]))).toBe(
+      "[answering Scout's widget: \u201cPick a topic\u201d]\n[pressed \"Choose\", action: choose, payload: {\"id\":7}]\nChoose\nTopic: ships",
+    );
+    const typed = message({ id: "u2", role: "user", text: "ships", replyToId: "w1" });
+    expect(transcriptText(typed, new Map([["w1", card]]))).toBe("[answering Scout's widget: \u201cPick a topic\u201d]\nships");
+  });
+});

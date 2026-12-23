@@ -4,6 +4,7 @@ import { ApiError, api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { cn } from "@/lib/cn";
 import { botInDepartment, filterableDepartments, GENERAL_DEPARTMENT } from "@/lib/department-filter";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -51,7 +52,8 @@ export function BulkAccessDialog({ bot, bots, sections = [], onClose }: { bot: B
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && isTopLayer() && !widening && !busy && !undoing) {
+      if (event.key !== "Escape" || event.defaultPrevented || imeComposing(event)) return;
+      if (isTopLayer() && !widening && !busy && !undoing) {
         event.preventDefault();
         onClose();
       }

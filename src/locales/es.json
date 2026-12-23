@@ -6694,6 +6694,13 @@
   "settings.profile.awayEmails": "Avísame por email cuando no esté",
   "settings.savedSteps.title": "Repetir tareas del ordenador sin IA",
   "settings.section.vault": "Caja fuerte",
+  "settings.vault.masked.title": "Palabras enmascaradas",
+  "settings.vault.masked.name.customWord": "Palabra personalizada",
+  "settings.vault.masked.name.githubToken": "Token de inicio de sesión de GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Token de la cuenta de servicio de 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Secreto de cliente de la API de Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Contraseña maestra de Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Token de acceso de Bitwarden Secrets Manager",
   "settings.simple.advanced": "Avanzado",
   "settings.simple.billing.plan": "Plan",
   "settings.simple.group.typing": "Idioma y escritura",
@@ -6980,6 +6987,11 @@
   "settings.externalMemory.hindsight.needsKey": "Añade tu clave de Hindsight abajo para activarla.",
   "settings.externalMemory.hindsight.on": "Activada para todos los bots.",
   "settings.externalMemory.hindsight.rejected": "Hindsight no aceptó esta clave. Añade una nueva abajo.",
+  "settings.externalMemory.hindsight.replace": "Usar en lugar de la memoria propia de cada bot",
+  "settings.externalMemory.hindsight.replaceHint": "Desactivado: Hindsight complementa la memoria que cada bot guarda en MausBot. Activado: los bots dejan de usar y escribir sus propias notas de memoria, y Hindsight es su única memoria. Las notas ya guardadas se quedan en este equipo.",
+  "settings.externalMemory.hindsight.shared": "Un único banco compartido para todos los bots",
+  "settings.externalMemory.hindsight.sharedHint": "Desactivado: cada bot tiene su propio banco de Hindsight.",
+  "settings.externalMemory.hindsight.sharedOn": "Activado: todos los bots leen y escriben en el mismo banco. Los recuerdos guardados en el banco propio de cada bot permanecen en tu cuenta de Hindsight, pero no se usan hasta que lo desactives.",
   "chat.botExchange.open": "Abrir el intercambio entre {asker} y {helper}",
   "chat.botExchange.teammate": "Un compañero",
   "chat.botExchange.asking": "preguntando…",
@@ -7687,5 +7699,6 @@
   "native.menu.pointAt": "Señalar algo",
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
   "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
-  "hindsightOffer.setUp": "Configurar"
+  "hindsightOffer.setUp": "Configurar",
+  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta."
 }
