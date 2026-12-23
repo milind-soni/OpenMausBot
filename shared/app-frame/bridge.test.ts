@@ -578,3 +578,31 @@ describe("a bot page's connector tools", () => {
   });
 });
 
+describe("a bot page's workflows", () => {
+  const declared = (): AppDocument => ({ ...botDoc(), can: { ...botDoc().can, runs: ["draw-room"] } });
+
+  it("runs only a declared workflow, with the host's word on a click, which the page cannot set", async () => {
+    const h = harness(declared());
+    h.answerRpc(async () => ({ result: { area: 20 }, checked: true }));
+    await h.connect();
+    h.setEngaged(true);
+    expect((await h.request("mausbot/run", { name: "draw-room", arguments: { w: 4 }, engaged: false, computer: "x" }))?.result).toEqual({ result: { area: 20 }, checked: true });
+    h.setEngaged(false);
+    await h.request("mausbot/run", { name: "draw-room", engaged: true });
+    expect((await h.request("mausbot/run", { name: "wipe-disk" }))?.error).toEqual({ code: RPC_HOST_REFUSED, message: 'This page did not declare wipe-disk: list "run:wipe-disk" in show_html uses to run it.' });
+    expect((await h.request("mausbot/run", { name: "draw-room", arguments: [1] }))?.error?.code).toBe(RPC_INVALID_PARAMS);
+    expect(h.calls.rpc).toEqual([
+      { method: "mausbot/run", params: { name: "draw-room", arguments: { w: 4 }, engaged: true } },
+      { method: "mausbot/run", params: { name: "draw-room", arguments: {}, engaged: false } },
+    ]);
+  });
+
+  it("refuses a page that declared none, and a room's page", async () => {
+    const none = harness(botDoc()), room = harness({ ...botDoc(), room: true });
+    await none.connect();
+    await room.connect();
+    expect((await none.request("mausbot/run", { name: "draw-room" }))?.error?.message).toContain("declared no workflows");
+    expect((await room.request("mausbot/run", { name: "draw-room" }))?.error?.message).toBe("In a room, a page cannot run workflows.");
+    expect([...none.calls.rpc, ...room.calls.rpc]).toEqual([]);
+  });
+});

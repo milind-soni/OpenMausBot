@@ -22,15 +22,18 @@ export type AppRpcMethod = (typeof APP_RPC_METHODS)[number];
  * `mausbot/state/set` {key, value?} (no value removes the key) → {}; `mausbot/state/keys` {} → {keys};
  * `mausbot/connectors/call` {connector | server, tool, arguments?, engaged} → {result, truncated?} where `engaged` is the
  * host's own word on whether the person clicked in the page just now, never the page's;
+ * `mausbot/run` {name, arguments?, engaged} → {result?, checked}: one declared workflow on the viewer's lent computer;
  * `mausbot/connectors/list` {} → {connectors: [{connector | server, label, connected, tools}]}. */
 export const PAGE_RPC_METHODS = [
   "mausbot/data/query", "mausbot/state/get", "mausbot/state/set", "mausbot/state/keys", "mausbot/connectors/call", "mausbot/connectors/list",
+  "mausbot/run",
 ] as const;
 export type PageRpcMethod = (typeof PAGE_RPC_METHODS)[number];
 /** What a page method needs the page to have declared. */
-export type PageUse = "data" | "state" | "connectors";
+export type PageUse = "data" | "state" | "connectors" | "runs";
 
 export function pageMethodUse(method: PageRpcMethod): PageUse {
+  if (method === "mausbot/run") return "runs";
   return method === "mausbot/data/query" ? "data" : method.startsWith("mausbot/connectors/") ? "connectors" : "state";
 }
 

@@ -12,7 +12,7 @@ import type { PublishedPageRecord } from "./pages/store.ts";
 const FILE_REPLIES_READ = 600;
 
 export interface BotLibraryRows {
-  apps(threadIds: readonly string[], limit: number): Array<{ threadId: string; messageId: string; at: number; title: unknown }>;
+  apps(threadIds: readonly string[], limit: number): Array<{ threadId: string; messageId: string; at: number; title: unknown; remote?: unknown }>;
   fileReplies(threadIds: readonly string[], limit: number): Array<{ threadId: string; messageId: string; at: number; text: unknown; attachments: unknown }>;
 }
 
@@ -24,7 +24,7 @@ export const LIBRARY_FILE_REPLIES_SQL = `
   ORDER BY at DESC, rowid LIMIT ?`;
 
 const APPS_WHERE = "kind = 'app' AND coalesce(json_extract(json, '$.app.doc'), '') <> '' ORDER BY at DESC, rowid LIMIT ?";
-const APPS_SELECT = "SELECT thread_id AS threadId, id AS messageId, at, json_extract(json, '$.app.title') AS title FROM messages";
+const APPS_SELECT = "SELECT thread_id AS threadId, id AS messageId, at, json_extract(json, '$.app.title') AS title, json_extract(json, '$.app.remote') AS remote FROM messages";
 /** A few conversations are read row by row (messages_thread). Past APPS_BY_THREAD_MAX of them that reads far more rows
  * than there are apps (10 s for 1,000 conversations of a 2 GB store), so the apps are read from their own partial
  * index (messages_app), newest first; the unary + keeps SQLite from choosing messages_thread. Same rows, same order. */
@@ -90,7 +90,7 @@ export function collectBotLibrary(input: { botId: string; threadIds: readonly st
   const apps: BotLibraryApp[] = rows.apps(ids, BOT_LIBRARY_MAX * 2).flatMap((row) => {
     if (seenApps.has(row.messageId)) return [];
     seenApps.add(row.messageId);
-    return [{ threadId: row.threadId, messageId: row.messageId, at: row.at, title: typeof row.title === "string" ? row.title : "" }];
+    return [{ threadId: row.threadId, messageId: row.messageId, at: row.at, title: typeof row.title === "string" ? row.title : "", ...(row.remote ? { remote: true as const } : {}) }];
   }).slice(0, BOT_LIBRARY_MAX);
   const seenReplies = new Set<string>();
   const files: BotLibraryFileMessage[] = [];

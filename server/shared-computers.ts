@@ -94,6 +94,8 @@ type Job = {
   id: string; operation: Operation; by?: ActingBot; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void;
   timer: NodeJS.Timeout; delivery?: NodeJS.Timeout;
 };
+/** One workflow's use of a lent screen: until it is released, no other screen action comes between its own. */
+export interface ScreenHold { release(): void }
 type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; polls: number };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
 const TOTAL = 100;
@@ -494,8 +496,16 @@ export class SharedComputers {
     this.computers.delete(key); entry.wake?.(); this.links?.drop(key);
     for (const job of entry.jobs.values()) this.finish(entry, job, failure(why));
   }
-  /** Another person's computer answers exactly like one that does not exist. */
-  async request(operation: Operation, principal: string | null, active: () => boolean, by?: ActingBot | null): Promise<unknown> {
+  private readonly screenHolds = new Map<string, ScreenHold>();
+  holdScreen(principal: string, id: string): ScreenHold {
+    const key = `${principal}\u0000${id}`;
+    if (this.screenHolds.has(key)) throw failure("This shared computer's screen is already in use.");
+    const hold: ScreenHold = { release: () => { if (this.screenHolds.get(key) === hold) this.screenHolds.delete(key); } };
+    this.screenHolds.set(key, hold);
+    return hold;
+  }
+  /** Another person's computer answers exactly like one that does not exist. `hold`: the caller's own holdScreen. */
+  async request(operation: Operation, principal: string | null, active: () => boolean, by?: ActingBot | null, hold?: ScreenHold): Promise<unknown> {
     if (!principal) throw failure("This conversation cannot use a shared computer: only a conversation started by the person who shared it can.", 403);
     const lent = () => this.chosen(principal, operation.computer_id);
     for (const deadline = Date.now() + RECONNECT_WAIT_MS; ;) {
@@ -520,7 +530,11 @@ export class SharedComputers {
     if (operation.action === "run_command" && entry.registration.commandTimeouts && !entry.registration.longCommands && (operation.timeout_seconds ?? 0) > OLD_MAX_COMMAND_SECONDS) {
       throw failure(`${entry.registration.name} runs an older OpenMausBot that stops a command after at most ${OLD_MAX_COMMAND_SECONDS} seconds. Give timeout_seconds of ${OLD_MAX_COMMAND_SECONDS} or less, or run longer jobs in the background with output to a file.`, 400);
     }
-    for (const until = Date.now() + (isMcp(operation) ? MCP_QUEUE_MS : 0); busyFor(entry, operation);) {
+    const heldByOther = () => {
+      const holder = this.screenHolds.get(`${principal}\u0000${operation.computer_id}`);
+      return onScreen(operation) && holder !== undefined && holder !== hold;
+    };
+    for (const until = Date.now() + (isMcp(operation) || hold ? MCP_QUEUE_MS : 0); heldByOther() || busyFor(entry, operation);) {
       if (Date.now() >= until || !active()) throw failure("This shared computer is busy. Wait for its current action to finish.");
       await new Promise(resolve => setTimeout(resolve, 250));
       const again = lent();

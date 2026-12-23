@@ -1,15 +1,17 @@
 // mausbot.data, mausbot.state and mausbot.connectors for a bot's own page, on its rpc route once the route has checked the
 // bot, the conversation and the row. Each answers only for what the page's current version declared (show_html `uses`).
 import { APP_LIMITS } from "../../shared/app.ts";
-import { pageConnectorTarget, pageMethodUse, pageUseRefusal, RPC_HOST_REFUSED, RPC_INVALID_PARAMS, type PageRpcMethod } from "../../shared/app-frame/bridge.ts";
+import { pageConnectorTarget, pageMethodUse, pageRunUndeclared, pageUseRefusal, RPC_HOST_REFUSED, RPC_INVALID_PARAMS, type PageRpcMethod } from "../../shared/app-frame/bridge.ts";
 import type { ChatApps } from "../chat-apps.ts";
 import type { ConnectorGate } from "../connector-gate.ts";
+import type { PageWorkflows } from "../page-workflows/index.ts";
 import { boundRows } from "../data/tools.ts";
 import { DataFailure, type DataEngine, type RunResult } from "../data/types.ts";
 
 export interface PageRpcDeps {
-  apps: Pick<ChatApps, "declaredUses" | "declaredConnectors" | "states" | "paused">;
+  apps: Pick<ChatApps, "declaredUses" | "declaredConnectors" | "declaredRuns" | "states" | "paused">;
   connectors?: ConnectorGate;
+  workflows?: PageWorkflows;
   data?: Pick<DataEngine, "unavailable" | "forBot">;
   /** True when the person switched this bot's Data tools off. */
   dataOff?(botId: string): boolean;
@@ -114,11 +116,26 @@ async function connectors(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAns
   return answer({ result: result.result, ...(result.truncated ? { truncated: true } : {}) });
 }
 
-type PageCall = { botId: string; threadId: string; messageId: string; method: PageRpcMethod; params: Record<string, unknown>; viewer?: PageViewer };
+async function run(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAnswer> {
+  const declared = deps.apps.declaredRuns(call.threadId, call.messageId);
+  if (!declared.length) return refuse(409, pageUseRefusal("runs", false));
+  const { name, arguments: args } = call.params;
+  if (typeof name !== "string" || (args !== undefined && !isRecord(args)) || Buffer.byteLength(JSON.stringify(args ?? {})) > APP_LIMITS.pageRunArgsBytes) {
+    return refuse(400, `mausbot.run needs (workflow name, arguments object of at most ${APP_LIMITS.pageRunArgsBytes} bytes).`, RPC_INVALID_PARAMS);
+  }
+  if (!declared.includes(name)) return refuse(409, pageRunUndeclared(name.slice(0, 80)));
+  if (!deps.workflows) return refuse(503, "This page cannot run workflows on this computer.");
+  if (deps.apps.paused()) return refuse(503, PAUSED);
+  const done = await deps.workflows.run({ botId: call.botId, name, args: args ?? {}, engaged: call.params.engaged === true, person: call.lender ?? null });
+  return done.ok ? answer({ result: done.result, checked: done.checked }) : refuse(done.status, done.message);
+}
+
+type PageCall = { botId: string; threadId: string; messageId: string; method: PageRpcMethod; params: Record<string, unknown>; viewer?: PageViewer; /** Whose lent computers the viewer may use. */ lender?: string | null };
 
 export async function pageRpc(deps: PageRpcDeps, call: PageCall): Promise<PageRpcAnswer> {
   const use = pageMethodUse(call.method);
   if (use === "connectors") return connectors(deps, call);
+  if (use === "runs") return run(deps, call);
   if (!deps.apps.declaredUses(call.threadId, call.messageId).includes(use)) return refuse(409, pageUseRefusal(use, false));
   if (call.method === "mausbot/data/query") return query(deps, call.botId, call.params);
   const { states } = deps.apps;

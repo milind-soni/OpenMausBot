@@ -14,10 +14,13 @@
 //       call(connectorOrServer, tool, args?): Promise<result>,         // mausbot/connectors/call: the tool's answer
 //       list(): Promise<Array<{ connector | server, label, connected, tools }>>,  // mausbot/connectors/list
 //     },
+//     run(workflow, args?): Promise<{ result, checked }>,  // mausbot/run: a saved workflow on the person's lent computer
 //   }
 //
-// data, state and connectors answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
-// reason. A connector call that changes something runs only after the person clicked in the page.
+// A control can also name its workflow in the markup, data-run="…": see bindings.ts.
+//
+// data, state, connectors and run answer only for a page shown with show_html `uses` naming them; otherwise they reject with the
+// reason. A connector call that changes something, and every run, goes ahead only after the person clicked in the page.
 //
 // Everywhere it reports the person's text selection (mausbot/notifications/selection), so the host can
 // offer to cite it in the chat's composer, and whether the page, as rendered, opens with a heading
@@ -27,6 +30,7 @@
 // ("mausbot:1"), never the SDK's numeric ones, and it answers no host request but teardown, so it never
 // races the SDK's answer.
 import { APP_PROTOCOL_VERSION } from "../app.ts";
+import { APP_BINDINGS_SOURCE } from "./bindings.ts";
 
 export const APP_THEME_STYLE = [
   ":root{color-scheme:light dark;",
@@ -38,6 +42,7 @@ export const APP_THEME_STYLE = [
   "--font-sans:system-ui,-apple-system,\"Segoe UI\",Roboto,\"Helvetica Neue\",Arial,sans-serif;",
   "--font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}",
   ":where(html){-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}",
+  ":where([data-run]){cursor:pointer}:where([data-run][data-state=working]){opacity:.6;cursor:progress}",
   ":where(body){font-family:var(--font-sans);line-height:1.385;color:var(--color-text-primary)}",
 ].join("");
 
@@ -348,7 +353,11 @@ const helperSource = (room: boolean) => `(function () {
       return call("mausbot/connectors/list", {}).then(function (answer) { return answer && Array.isArray(answer.connectors) ? answer.connectors : []; });
     }
   };
+  api.run = function (name, args) {
+    return call("mausbot/run", { name: String(name), arguments: args === undefined ? {} : args });
+  };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
+  (${APP_BINDINGS_SOURCE})(window, document, api.run);
 })();`;
 
 export const APP_HELPER_SOURCE = helperSource(false);

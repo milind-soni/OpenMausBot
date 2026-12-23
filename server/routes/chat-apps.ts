@@ -8,6 +8,7 @@ import { messageFileDisposition } from "../message-file.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { refusalBody, userError } from "../user-errors.ts";
+import type { PageWorkflows } from "../page-workflows/index.ts";
 import { pageRpc } from "./bot-page-rpc.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -55,6 +56,14 @@ export interface ChatAppRouteDeps {
     fullAccess(botId: string, threadId: string): boolean;
     /** A conversation whose turns are confined (a guest's, a read-and-draft run's): its pages call no connected apps. */
     confined?(threadId: string): boolean;
+  };
+  /** The workflows a bot's page declared, run on the viewer's own lent computer. */
+  workflows?: {
+    runner: PageWorkflows;
+    /** Whose lent computers this viewer may use; null when nobody's. */
+    lender(auth: RequestAuth): string | null;
+    mayAct(auth: RequestAuth, botId: string): boolean;
+    confined(threadId: string): boolean;
   };
 }
 
@@ -150,12 +159,18 @@ export function createChatAppRoutes(deps: ChatAppRouteDeps): RouteHandler {
       if (connectorCall && linked?.confined?.(threadId)) {
         return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: "In this conversation, pages cannot use connected apps." } });
       }
+      const runs = pageMethodUse(body.method as PageRpcMethod) === "runs" ? deps.workflows : undefined;
+      if (runs && !runs.mayAct(auth, bot.id)) {
+        return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: `Only someone who can chat with ${bot.name} can run this page's workflows.` } });
+      }
+      if (runs?.confined(threadId)) return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: "In this conversation, pages cannot run workflows." } });
       if (!pageRate.take(`${threadId}:${row.id}`)) return json(res, 429, { error: { code: -32000, message: "Too many calls from this page. Wait a moment." } });
       const answer = await pageRpc({
-        apps, ...(deps.data ? { data: deps.data } : {}), ...(deps.dataOff ? { dataOff: deps.dataOff } : {}), ...(linked ? { connectors: linked.gate } : {}),
+        apps, ...(deps.data ? { data: deps.data } : {}), ...(deps.dataOff ? { dataOff: deps.dataOff } : {}), ...(linked ? { connectors: linked.gate } : {}), ...(runs ? { workflows: runs.runner } : {}),
       }, {
         botId: bot.id, threadId, messageId: row.id, method: body.method as PageRpcMethod, params: isRecord(body.params) ? body.params : {},
         ...(connectorCall && linked ? { viewer: { person: linked.person(auth), fullAccess: () => linked.fullAccess(bot.id, threadId) } } : {}),
+        ...(runs ? { lender: runs.lender(auth) } : {}),
       });
       return json(res, answer.status, answer.body);
     }

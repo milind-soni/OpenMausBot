@@ -15,14 +15,14 @@ export type ComputerPanelOpen = {
 };
 
 let pendingTabFocus: string | null = null;
-let pendingBrowserView: string | null = null;
+let pendingView: { botId: string; view: "browser" | "remote" } | null = null;
 let opener: { botId: string; element: HTMLElement | null } | null = null;
 const openPanels = new Map<string, (view: ComputerPanelView) => void>();
 
 function askView(botId: string, view: ComputerPanelView | undefined): void {
   const openPanel = view && openPanels.get(botId);
   if (openPanel) openPanel(view);
-  pendingBrowserView = view === "browser" && !openPanel ? botId : null;
+  pendingView = (view === "browser" || view === "remote") && !openPanel ? { botId, view } : null;
 }
 
 export function rememberComputerPanelOpen(open: ComputerPanelOpen): void {
@@ -61,9 +61,16 @@ export function openComputerPanelOn(dispatch: (action: { type: "toggleComputer";
 
 /** One shot per open, like the tab focus: whether this open asked for the Browser view. */
 export function takeComputerPanelBrowserView(botId: string): boolean {
-  if (pendingBrowserView !== botId) return false;
-  pendingBrowserView = null;
-  return true;
+  if (pendingView?.view !== "browser") return false;
+  return takeComputerPanelView(botId) === "browser";
+}
+
+/** One shot per open: the view this open asked for, when it asked for one Simple does not open on. */
+export function takeComputerPanelView(botId: string): "browser" | "remote" | null {
+  if (pendingView?.botId !== botId) return null;
+  const { view } = pendingView;
+  pendingView = null;
+  return view;
 }
 
 /** One shot per open: a panel that remounts for the same bot (a bot switch, or

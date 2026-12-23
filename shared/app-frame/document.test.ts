@@ -54,7 +54,7 @@ describe("buildSrcdoc", () => {
     expect(base).toBeLessThan(doc.indexOf("body{font-family:Georgia}"));
     const rules = APP_THEME_STYLE.replace(/:root\{[^}]*\}/, "").match(/[^{}]+(?=\{)/g) ?? [];
     expect(rules.length).toBeGreaterThan(0);
-    for (const selector of rules) expect(selector).toMatch(/^:where\([a-z]+\)$/);
+    for (const selector of rules) expect(selector).toMatch(/^:where\([^()]+\)$/);
   });
 
   it("keeps the helper free of anything that would end its script element", () => {

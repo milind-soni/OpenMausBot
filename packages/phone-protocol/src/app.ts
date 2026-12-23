@@ -53,6 +53,10 @@ export const APP_LIMITS = {
   pageConnectorMs: 60_000,
   pageConnectorErrorChars: 1_000,
   pageConnectorCallsPerMinute: 30,
+  /** mausbot.run: workflows one page names, arguments' JSON bytes, and one run's wall clock once it starts. */
+  pageRuns: 16,
+  pageRunArgsBytes: 16 * 1024,
+  pageRunMs: 120_000,
   connectorCallsPerMinute: 60,
 } as const;
 
@@ -65,6 +69,10 @@ export type AppUse = (typeof APP_USES)[number];
  * toolkit (`connector`, as "gmail:GMAIL_FETCH_EMAILS" in `uses`), or an MCP server's by the server's name (`server`, as
  * "mcp:notes:search"). Calls run with the viewing person's own connection and the bot's own grants. */
 export type AppConnectorUse = { connector: string; tools: string[] } | { server: string; tools: string[] };
+
+/** The workflows a bot's page declared it runs (show_html `uses`, as "run:draw-room"): skills of its bot that work an app
+ * on the viewing person's lent computer. */
+export const PAGE_RUN_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 /** Versions of one bot page kept for stepping back, the current one included. */
 export const APP_PAGE_VERSIONS = 10;
@@ -160,6 +168,8 @@ export interface AppPayload {
   blocked?: AppBlockedReason;
   /** A page from a folder that reloads in place when a file in its folder changes (show_html `live`). */
   live?: true;
+  /** The page runs workflows on the viewer's own computer (show_html `uses`, "run:…"), so it is offered beside the chat. */
+  remote?: true;
   /** Set while a live page's folder cannot make a page; cleared by the next version shown. */
   liveHeld?: AppLiveHeld;
 }
@@ -195,6 +205,8 @@ export interface AppCan {
   state?: boolean;
   /** The connector tools the page declared, outside a room; whether each can run is decided when it is called. */
   connectors?: AppConnectorUse[];
+  /** The workflows the page declared, outside a room. */
+  runs?: string[];
 }
 
 export interface AppToolDefinition {
@@ -256,6 +268,8 @@ export interface ShowHtmlInput {
   uses?: AppUse[];
   /** Given exactly when `uses` is. */
   connectors?: AppConnectorUse[];
+  /** Given exactly when `uses` is. */
+  runs?: string[];
 }
 
 export interface UpdateHtmlInput {
@@ -272,6 +286,8 @@ export interface UpdateHtmlInput {
   uses?: AppUse[];
   /** Given exactly when `uses` is. */
   connectors?: AppConnectorUse[];
+  /** Given exactly when `uses` is. */
+  runs?: string[];
 }
 
 export type AppInputResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -361,14 +377,14 @@ function checkLive(value: unknown, path: string | undefined): AppInputResult<boo
   return { ok: true, value };
 }
 
-const USES_HELP = 'uses: a list of "data", "state" and connector tools by exact name: "gmail:GMAIL_FETCH_EMAILS" for a connected app, '
+const USES_HELP = 'uses: a list of "data", "state", workflows ("run:<skill>") and connector tools by exact name: "gmail:GMAIL_FETCH_EMAILS" for a connected app, '
   + '"mcp:<server>:<tool>" for an MCP server; no wildcards. E.g. ["data", "gmail:GMAIL_FETCH_EMAILS"].';
 const TOOLKIT_NAME = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
 const SERVER_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const SERVER_TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 
 type ConnectorEntry = { kind: "connector" | "server"; name: string; tool: string };
-type DeclaredUses = { uses: AppUse[]; connectors: AppConnectorUse[] };
+type DeclaredUses = { uses: AppUse[]; connectors: AppConnectorUse[]; runs: string[] };
 
 /** A connected app's own tool, by exact name: never Composio's own tools or its connection tools. */
 function connectorToolProblem(toolkit: string, tool: string): string | null {
@@ -438,23 +454,31 @@ function checkUses(value: unknown): AppInputResult<DeclaredUses | undefined> {
   if (!Array.isArray(list)) return { ok: false, error: USES_HELP };
   const uses: AppUse[] = [];
   const entries: ConnectorEntry[] = [];
+  const runs: string[] = [];
   for (const item of list) {
     const name = typeof item === "string" ? item.trim().toLowerCase() : "";
     if ((APP_USES as readonly string[]).includes(name)) {
       if (!uses.includes(name as AppUse)) uses.push(name as AppUse);
       continue;
     }
+    if (name.startsWith("run:")) {
+      const run = name.slice(4).trim();
+      if (!PAGE_RUN_NAME.test(run)) return { ok: false, error: `uses: "${run.slice(0, 80)}" is not a workflow's name; use "run:<skill name>".` };
+      if (!runs.includes(run)) runs.push(run);
+      continue;
+    }
     const found = connectorEntries(item);
     if (!found.ok) return found;
     entries.push(...found.value);
   }
+  if (runs.length > APP_LIMITS.pageRuns) return { ok: false, error: `uses: at most ${APP_LIMITS.pageRuns} workflows.` };
   const connectors = groupConnectors(entries);
-  return connectors.ok ? { ok: true, value: { uses, connectors: connectors.value } } : connectors;
+  return connectors.ok ? { ok: true, value: { uses, connectors: connectors.value, runs } } : connectors;
 }
 
 /** `uses` as one list of strings, the form checkUses reads back. */
-export function appUsesList(uses: readonly AppUse[], connectors: readonly AppConnectorUse[] = []): string[] {
-  return [...uses, ...connectors.flatMap((group) => group.tools.map((tool) => ("server" in group ? `mcp:${group.server}:${tool}` : `${group.connector}:${tool}`)))];
+export function appUsesList(uses: readonly AppUse[], connectors: readonly AppConnectorUse[] = [], runs: readonly string[] = []): string[] {
+  return [...uses, ...runs.map((run) => `run:${run}`), ...connectors.flatMap((group) => group.tools.map((tool) => ("server" in group ? `mcp:${group.server}:${tool}` : `${group.connector}:${tool}`)))];
 }
 
 export function parseShowHtmlInput(input: unknown): AppInputResult<ShowHtmlInput> {
@@ -472,9 +496,10 @@ export function parseShowHtmlInput(input: unknown): AppInputResult<ShowHtmlInput
   if (live.value) out.live = true;
   const uses = checkUses(input.uses);
   if (!uses.ok) return uses;
-  if (uses.value?.uses.length || uses.value?.connectors.length) {
+  if (uses.value?.uses.length || uses.value?.connectors.length || uses.value?.runs.length) {
     out.uses = uses.value.uses;
     out.connectors = uses.value.connectors;
+    out.runs = uses.value.runs;
   }
   if (input.height !== undefined && input.height !== null) {
     if (typeof input.height !== "number" || !Number.isFinite(input.height)) return { ok: false, error: "height: must be a number of pixels, 80 to 720." };
@@ -508,6 +533,7 @@ export function parseUpdateHtmlInput(input: unknown): AppInputResult<UpdateHtmlI
   if (uses.value !== undefined) {
     out.uses = uses.value.uses;
     out.connectors = uses.value.connectors;
+    out.runs = uses.value.runs;
   }
   if (input.title !== undefined && input.title !== null) {
     const title = checkTitle(input.title);

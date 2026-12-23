@@ -1,7 +1,7 @@
 // The host side of the MCP Apps bridge (io.modelcontextprotocol/ui, stable 2026-01-26) for one app frame. It
 // runs in the desktop renderer and, bundled, in the phones' web views, so it never touches a window: a platform
 // hands it each `message` event and an adapter for the rest.
-import { APP_LIMITS, APP_PROTOCOL_VERSION, ROOM_VIEW_ONLY, utf8Bytes, type AppConnectorUse, type AppDocument } from "../app.ts";
+import { APP_LIMITS, APP_PROTOCOL_VERSION, PAGE_RUN_NAME, ROOM_VIEW_ONLY, utf8Bytes, type AppConnectorUse, type AppDocument } from "../app.ts";
 import {
   APP_RPC_METHODS,
   PAGE_RPC_METHODS,
@@ -186,6 +186,9 @@ export function pageUseRefusal(use: PageUse, room: boolean): string {
   if (use === "connectors") {
     return room ? "In a room, a page cannot call connected apps." : 'This page declared no connector tools: show it with uses naming each tool, e.g. ["gmail:GMAIL_FETCH_EMAILS"].';
   }
+  if (use === "runs") {
+    return room ? "In a room, a page cannot run workflows." : 'This page declared no workflows: show it with uses naming each one, e.g. ["run:draw-room"].';
+  }
   if (room) return "In a room, a page cannot read its bot's data or keep state.";
   return `This page did not declare "${use}": show it with uses: ["${use}"] to ${use === "data" ? "read its bot's data" : "keep state"}.`;
 }
@@ -216,6 +219,10 @@ export function pageConnectorUndeclared(target: PageConnectorTarget): string {
   return `This page did not declare ${target.tool}: list "${named}" in show_html uses to call it.`;
 }
 
+export function pageRunUndeclared(name: string): string {
+  return `This page did not declare ${name}: list "run:${name}" in show_html uses to run it.`;
+}
+
 /** The params a page's own call needs, or what is wrong with them. */
 function pageParamsProblem(method: PageRpcMethod, params: Record<string, unknown>): string | null {
   const key = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= APP_LIMITS.pageStateKeyChars;
@@ -231,6 +238,12 @@ function pageParamsProblem(method: PageRpcMethod, params: Record<string, unknown
     case "mausbot/state/keys":
     case "mausbot/connectors/list":
       return null;
+    case "mausbot/run": {
+      if (typeof params.name !== "string" || !PAGE_RUN_NAME.test(params.name)) return "mausbot.run needs (workflow name, arguments object).";
+      if (params.arguments !== undefined && !isRecord(params.arguments)) return "mausbot.run arguments: one object.";
+      const bytes = jsonBytes(params.arguments ?? {});
+      return bytes === null || bytes > APP_LIMITS.pageRunArgsBytes ? `mausbot.run arguments: at most ${APP_LIMITS.pageRunArgsBytes} bytes of JSON.` : null;
+    }
     case "mausbot/connectors/call": {
       if (!pageConnectorTarget(params, [])) return "mausbot.connectors.call needs (connector or server, tool name, arguments object).";
       if (params.arguments !== undefined && !isRecord(params.arguments)) return "mausbot.connectors.call arguments: one object.";
@@ -240,9 +253,10 @@ function pageParamsProblem(method: PageRpcMethod, params: Record<string, unknown
   }
 }
 
-/** Only what the host should send on: a connector call's own fields, with the host's word on engagement. */
+/** Only what the host should send on: a connector call's or a run's own fields, with the host's word on engagement. */
 function pageParamsSent(method: PageRpcMethod, params: Record<string, unknown>, target: PageConnectorTarget | null, engaged: () => boolean): Record<string, unknown> {
   if (method === "mausbot/connectors/list") return {};
+  if (method === "mausbot/run") return { name: params.name, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: engaged() };
   if (!target) return params;
   return { ...target, arguments: isRecord(params.arguments) ? params.arguments : {}, engaged: engaged() };
 }
@@ -363,11 +377,12 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     if (mcp) return fail(id, RPC_METHOD_NOT_FOUND, "Method not found");
     const use = pageMethodUse(method);
     const declared = use === "connectors" ? doc.can.connectors ?? [] : [];
-    if (use === "connectors" ? !declared.length : !doc.can[use]) return fail(id, RPC_HOST_REFUSED, pageUseRefusal(use, Boolean(doc.room)));
+    if (use === "connectors" ? !declared.length : use === "runs" ? !doc.can.runs?.length : !doc.can[use]) return fail(id, RPC_HOST_REFUSED, pageUseRefusal(use, Boolean(doc.room)));
     const problem = pageParamsProblem(method, params);
     if (problem) return fail(id, RPC_INVALID_PARAMS, problem);
     const target = method === "mausbot/connectors/call" ? pageConnectorTarget(params, declared)! : null;
     if (target && !declaredConnectorTool(declared, target)) return fail(id, RPC_HOST_REFUSED, pageConnectorUndeclared(target));
+    if (method === "mausbot/run" && !doc.can.runs?.includes(String(params.name))) return fail(id, RPC_HOST_REFUSED, pageRunUndeclared(String(params.name)));
     if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many calls from this page. Wait a moment.");
     try {
       respond(id, (await adapter.callRpc(method, pageParamsSent(method, params, target, () => adapter.engaged()))) ?? {});

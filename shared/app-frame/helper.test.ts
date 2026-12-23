@@ -214,6 +214,14 @@ describe("the bot-page helper", () => {
     await expect(page.mausbot().connectors.call("gmail", "GMAIL_SEND_EMAIL")).rejects.toThrow("This page did not declare GMAIL_SEND_EMAIL");
   });
 
+  it("runs a declared workflow and answers with what it returned and whether it checked", async () => {
+    const asked: Array<[string, Record<string, unknown>]> = [];
+    const page = boot(false, { can: { runs: ["draw-room"] }, rpc: async (method, params) => { asked.push([method, params]); return { result: { area: 20 }, checked: true }; } });
+    expect(await page.mausbot().run("draw-room", { w: 4, h: 5 })).toEqual({ result: { area: 20 }, checked: true });
+    expect(asked).toEqual([["mausbot/run", { name: "draw-room", arguments: { w: 4, h: 5 }, engaged: false }]]);
+    await expect(page.mausbot().run("other")).rejects.toThrow("This page did not declare other");
+  });
+
   it("rejects data and state with the reason when the page did not declare them", async () => {
     const page = boot();
     await expect(page.mausbot().data.query("SELECT 1")).rejects.toThrow('This page did not declare "data"');

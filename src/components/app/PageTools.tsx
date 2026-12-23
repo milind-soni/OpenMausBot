@@ -3,12 +3,13 @@ import { cloudEntry } from "@/lib/cloud-entry";
 import { useStoreDispatch } from "@/state/store-select";
 import { createContext, useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, PanelRight, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { openRemote } from "@/lib/bot-remotes";
 import { usePageOpener } from "@/lib/page-open";
 import { serverErrorText } from "@/lib/server-error";
 import { addPointedChip, usePointedChips } from "@/lib/pointed-chips";
@@ -234,10 +235,21 @@ export interface PageToolsProps {
   room?: boolean;
   pin?: ReturnType<typeof usePagePin>;
   saveApp?: ReturnType<typeof useSaveAsApp>;
+  /** The page works an app on the person's computer: it opens in the Remote tab beside the chat. */
+  remote?: { botId: string; messageId: string };
+}
+
+export function OpenRemoteButton({ remote }: { remote: NonNullable<PageToolsProps["remote"]> }) {
+  const dispatch = useStoreDispatch();
+  return (
+    <button type="button" data-page-remote onClick={(event) => openRemote(dispatch, remote, event.currentTarget, event.detail === 0)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+      <PanelRight size={14} className="rtl:-scale-x-100" />{t("chat.preview.openRemote")}
+    </button>
+  );
 }
 
 /** The card's toolbar: ‹ v2 › and Updated on the left; Point, Share, Open in new tab and Full screen on the right. */
-export function PageToolbar({ version, point, share, save, ready, fullScreen, room, pin, saveApp, className }: PageToolsProps & { className?: string }) {
+export function PageToolbar({ version, point, share, save, ready, fullScreen, room, pin, saveApp, remote, className }: PageToolsProps & { className?: string }) {
   const openPage = usePageOpener();
   const label = version.latest ? t("chat.preview.version", { n: version.rev + 1 }) : t("chat.preview.versionOf", { n: version.rev + 1, count: version.last + 1 });
   const busy = share.share.kind === "busy", owner = share.visibility === "owner";
@@ -257,6 +269,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
           className={cn(ASK_CHIP, point.pointing ? ASK_CHIP_PICKED : ASK_CHIP_IDLE)}>
           <Crosshair size={14} />{t("chat.preview.point")}
         </button>
+        {!room && remote && <OpenRemoteButton remote={remote} />}
         {!room && <>
           {!share.url && (
             <button type="button" data-page-visibility aria-pressed={owner} onClick={share.toggleVisibility} disabled={busy}

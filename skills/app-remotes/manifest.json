@@ -1,0 +1,20 @@
+{
+  "id": "app-remotes",
+  "name": "Easier Interfaces for Apps",
+  "version": "1.0.0",
+  "description": "Build a simpler page over a desktop app on the person's shared computer, whose controls run saved workflows in the real app.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "simpler blender",
+    "easier blender",
+    "simpler version of",
+    "easier version of",
+    "easier interface",
+    "simpler interface",
+    "interface for my app",
+    "remote for my",
+    "control my app",
+    "mausbot.run"
+  ],
+  "requiredCapabilities": []
+}
