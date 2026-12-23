@@ -465,6 +465,27 @@ describe("a Gemini Live session that only hears", () => {
     expect(said(t)).toEqual(["book a table", "for two"]);
   });
 
+  it("keeps consecutive completed turns separate when Gemini sends no answer", async () => {
+    const t = harness({ earsOnly: true });
+    await t.connect();
+    t.socket().receive({ serverContent: { inputTranscription: { text: "hello" } } });
+    t.socket().receive({ serverContent: { turnComplete: true } });
+    t.socket().receive({ serverContent: { inputTranscription: { text: "can you hear me" }, turnComplete: true } });
+    expect(said(t)).toEqual(["hello", "can you hear me"]);
+  });
+
+  it("does not split speech across an interruption or the end of a previous answer", async () => {
+    const t = harness({ earsOnly: true });
+    await t.connect();
+    t.socket().receive({ serverContent: { outputTranscription: { text: "Okay" } } });
+    t.socket().receive({ serverContent: { inputTranscription: { text: "book " } } });
+    t.socket().receive({ serverContent: { turnComplete: true } });
+    t.socket().receive({ serverContent: { inputTranscription: { text: "a " }, interrupted: true, turnComplete: true } });
+    expect(said(t)).toEqual([]);
+    t.socket().receive({ serverContent: { inputTranscription: { text: "table" }, turnComplete: true } });
+    expect(said(t)).toEqual(["book a table"]);
+  });
+
   it("ends an utterance Gemini does not answer after a pause", async () => {
     vi.useFakeTimers();
     const t = harness({ earsOnly: true });
