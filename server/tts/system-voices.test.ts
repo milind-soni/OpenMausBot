@@ -4,7 +4,16 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { listSystemVoices, synthesizeSystem, systemVoicesAvailable, type Runner } from "./system-voices.ts";
+import { parseVoiceList, parseWindowsVoices, listSystemVoices, synthesizeSystem, systemVoicesAvailable, type Runner } from "./system-voices.ts";
+
+it("keeps the Mac locale separate from the sample and Windows gender separate from locale", () => {
+  expect(parseVoiceList("Thomas   fr_FR   # Bonjour")).toEqual([
+    { id: "Thomas", label: "Thomas", locale: "fr_FR", description: "fr_FR — Bonjour" },
+  ]);
+  expect(parseWindowsVoices(JSON.stringify({ name: "Alex", gender: "Male" }))).toEqual([
+    { id: "Alex", label: "Alex", description: "Male" },
+  ]);
+});
 
 describe("synthesizeSystem", () => {
   it("passes the text after `--`, so text that looks like an option is spoken, never parsed", async () => {
@@ -44,10 +53,10 @@ describe("Windows' own voices", () => {
       return { stdout: answers[calls.length - 1] };
     };
     expect(await listSystemVoices(run, "win32")).toEqual([
-      { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop", description: "en-US — Female" },
-      { id: "Microsoft Maria Desktop", label: "Microsoft Maria Desktop", description: "pt-BR — Female" },
+      { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop", locale: "en-US", description: "en-US — Female" },
+      { id: "Microsoft Maria Desktop", label: "Microsoft Maria Desktop", locale: "pt-BR", description: "pt-BR — Female" },
     ]);
-    expect(await listSystemVoices(run, "win32")).toEqual([{ id: "Microsoft David Desktop", label: "Microsoft David Desktop", description: "en-US — Male" }]);
+    expect(await listSystemVoices(run, "win32")).toEqual([{ id: "Microsoft David Desktop", label: "Microsoft David Desktop", locale: "en-US", description: "en-US — Male" }]);
     expect(await listSystemVoices(run, "win32")).toEqual([]);
     expect(await listSystemVoices(run, "win32")).toEqual([]);
     expect(calls[0].file).toMatch(/WindowsPowerShell\\v1\.0\\powershell\.exe$/);
