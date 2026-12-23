@@ -14,6 +14,15 @@ it on the computer the viewing person lends to MausBot:
 - The page opens in the side panel's Screen tab, where a row switches between the screen and each app's easy version. It can
   expand over the chat, and the line under it asks the bot to change it.
 
+## What a click allows
+
+The host asks the browser whether the person clicked or typed in the page just now (`navigator.userActivation`), and phones pass
+on the time of the last touch. This limits what a page's own script can start, and does not tie one click to one run:
+
+- for about 5 seconds after a click (10 after a touch on a phone), a script can start any workflow the page declares, up to the
+  page's limit on calls;
+- a held press stays good for one run for 30 seconds, and the page is what reports the hold.
+
 ## With a pretend app
 
 ```sh
@@ -28,6 +37,7 @@ pretend calculator checks every action against the lent screen's own allow-list.
 - **Expand** gives the panel the chat's room, and **Show the chat** gives it back;
 - a change typed under the page reaches the bot, and the bot's replacement shows in place;
 - a real mouse click shows the area the calculator worked out, and only after the workflow's `check`;
+- the first click in a page counts, straight from another page in the chat or after the page in use was replaced;
 - a control held for longer than a click lasts still runs once when it is let go, and a script that runs a workflow well after
   the click is refused, with the app untouched;
 - a workflow whose button is missing shows why in the page, and never "Done".

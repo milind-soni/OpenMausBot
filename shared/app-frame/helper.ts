@@ -64,7 +64,8 @@ const HEADING_TOP = 96;
 const HEADING_WAIT_MS = 600;
 /** The same for a jsx page, whose libraries come over the network before it draws anything. */
 const HEADING_DRAWING_MS = 8_000;
-/** A press held this long is told to the host: by then the browser has moved the focus into the page, and a click is over. */
+/** A press held this long is told to the host: by then the browser has moved the focus into the page, and a click is over. A list or picker
+ * the browser opens stays open after the press, so there a click counts as held. */
 const HELD_MS = 1_000;
 
 /** `(window, document) => true | false | null`: whether the first text the page shows sits in a heading near its top;
@@ -364,8 +365,13 @@ const helperSource = (room: boolean) => `(function () {
   api.run = function (name, args) { return run(name, args); };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
   ${room ? "" : `var held;
-  var letGo = function () { clearTimeout(held); };
-  window.addEventListener("pointerdown", function () { letGo(); held = setTimeout(function () { notify("mausbot/notifications/press"); }, ${HELD_MS}); }, true);
+  var picking = false;
+  var letGo = function () { if (!picking) clearTimeout(held); };
+  window.addEventListener("pointerdown", function (event) {
+    clearTimeout(held);
+    picking = Boolean(event.target && event.target.closest && event.target.closest("select, input[type=color], input[type=date], input[type=time], input[type=month], input[type=week], input[type=datetime-local]"));
+    held = setTimeout(function () { notify("mausbot/notifications/press"); }, ${HELD_MS});
+  }, true);
   window.addEventListener("pointerup", letGo, true);
   window.addEventListener("pointercancel", letGo, true);
   (${APP_BINDINGS_SOURCE})(window, document, run);`}

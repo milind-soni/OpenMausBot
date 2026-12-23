@@ -324,17 +324,6 @@ describe("a row leaving the page", () => {
 });
 
 describe("a page's run", () => {
-  it("gives the focus back to the window as its page goes, so the next page's first click is seen", () => {
-    const host = mountAppFrame({ container, doc, title: "Room", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
-    const focus = vi.spyOn(window, "focus");
-    host.iframe.focus();
-    host.destroy();
-    expect(focus).toHaveBeenCalledTimes(1);
-    const other = mountAppFrame({ container, doc, title: "Room", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
-    other.destroy();
-    expect(focus).toHaveBeenCalledTimes(1);
-  });
-
   it("is vouched for only while the browser calls the click fresh, and only with the focus in the page", async () => {
     let active = true;
     vi.stubGlobal("navigator", Object.create(window.navigator, { userActivation: { get: () => ({ isActive: active, hasBeenActive: true }) } }));
@@ -390,6 +379,24 @@ describe("engagement", () => {
     window.dispatchEvent(new Event("focus"));
     expect(engagement.engaged()).toBe(false);
     engagement.dispose();
+  });
+
+  it("counts focus that came straight from another frame, with a recent click and the pointer there", () => {
+    let active = false;
+    vi.stubGlobal("navigator", Object.create(window.navigator, { userActivation: { get: () => ({ isActive: active, hasBeenActive: true }) } }));
+    const { iframe, engagement } = setup();
+    iframe.focus();
+    iframe.dispatchEvent(new Event("pointerenter"));
+    expect(engagement.engaged()).toBe(false);
+    active = true;
+    iframe.dispatchEvent(new Event("pointerleave"));
+    expect(engagement.engaged()).toBe(false);
+    iframe.dispatchEvent(new Event("pointerenter"));
+    expect(engagement.engaged()).toBe(true);
+    active = false;
+    expect(engagement.engaged()).toBe(true);
+    engagement.dispose();
+    vi.unstubAllGlobals();
   });
 
   it("counts focus that entered by Tab, and ends when focus leaves the frame", async () => {

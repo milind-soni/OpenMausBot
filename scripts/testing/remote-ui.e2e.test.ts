@@ -181,6 +181,13 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate(`${choice(painted.messageId)}.click(); true`);
     await until(async () => (await pressed()) === "Paint box", "the other app");
     await until(() => shows("Later"), "the other app's controls");
+    // The first press comes straight from the same page in the chat, as a person going back and forth does.
+    const inChat = await evaluate(`(() => { const b = document.querySelector('[data-app="${painted.messageId}"] iframe').getBoundingClientRect(); return { x: b.x + 300, y: b.y + 40 }; })()`) as { x: number; y: number };
+    await browser("mouse", "move", String(Math.round(inChat.x)), String(Math.round(inChat.y) - 60));
+    await browser("mouse", "move", String(Math.round(inChat.x)), String(Math.round(inChat.y)));
+    await browser("mouse", "down");
+    await browser("mouse", "up");
+    expect(await evaluate(`document.activeElement === document.querySelector('[data-app="${painted.messageId}"] iframe')`)).toBe(true);
     await click(50, false);
     await new Promise((done) => setTimeout(done, 7_000));
     await browser("mouse", "move", String(Math.round(frame.x) + 180), String(Math.round(frame.y) + 86));
@@ -190,6 +197,8 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(() => shows("right after you click"), "the refusal of a run long after its click", 20_000);
     await evaluate(`${choice(shown.messageId)}.click(); true`);
     await until(() => shows("Paint it"), "the first app again");
+    await click(190);
+    await until(() => shows("20 m²"), "the first click in a page that replaced the one in use", DRIVER ? 60_000 : 20_000);
 
     await evaluate("document.querySelector('[data-remote-expand]').click(); true");
     const room = await until(() => evaluate(`(() => {

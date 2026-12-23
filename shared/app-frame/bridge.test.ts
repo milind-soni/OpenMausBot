@@ -625,7 +625,7 @@ describe("a bot page's workflows", () => {
     h.setClicked(true);
     h.notify("mausbot/notifications/press");
     h.setClicked(false);
-    await h.advance(61_000);
+    await h.advance(31_000);
     expect(await run()).toBe(false);
   });
 
@@ -651,6 +651,18 @@ describe("a bot page's workflows", () => {
     await h.flush();
     await change("a", 80);
     expect(asked().at(-1)).toEqual({ ...run(80), engaged: false });
+  });
+
+  it("counts only the values sent against the page's calls, so a slider moved many times still ends where it was left", async () => {
+    const h = harness({ ...botDoc(), can: { ...botDoc().can, runs: ["set-light"] } });
+    await h.connect();
+    const ends: Array<() => void> = [];
+    h.answerRpc(() => new Promise((done) => { ends.push(() => done({ checked: true })); }));
+    for (let sun = 1; sun <= 15; sun += 1) await h.request("mausbot/run", { name: "set-light", arguments: { sun }, field: "a" });
+    ends[0]!();
+    await h.flush();
+    expect(h.calls.rpc.map(({ params }) => (params as { arguments: { sun: number } }).arguments.sun)).toEqual([1, 15]);
+    expect(JSON.stringify(h.sent)).not.toContain("Too many calls");
   });
 
   it("refuses a page that declared none, and a room's page", async () => {

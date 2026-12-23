@@ -31,7 +31,7 @@ export const APP_FRAME_LIMITS = {
   engagedTouchMs: 10_000,
   contextCoalesceMs: 1_000,
   /** How long a drag may last between the press and the run it starts on release. */
-  pressMs: 60_000,
+  pressMs: 30_000,
   logsPerMinute: 50,
   /** [window ms, max calls] pairs, all of which must have room. */
   rates: {
@@ -399,10 +399,10 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     const target = method === "mausbot/connectors/call" ? pageConnectorTarget(params, declared)! : null;
     if (target && !declaredConnectorTool(declared, target)) return fail(id, RPC_HOST_REFUSED, pageConnectorUndeclared(target));
     if (method === "mausbot/run" && !doc.can.runs?.includes(String(params.name))) return fail(id, RPC_HOST_REFUSED, pageRunUndeclared(String(params.name)));
-    if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many calls from this page. Wait a moment.");
     const sent = pageParamsSent(method, params, target, { clicked: takeClick, engaged: () => adapter.engaged() });
     const send = async () => {
       if (disposed) return;
+      if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many calls from this page. Wait a moment.");
       try {
         respond(id, (await adapter.callRpc(method, sent)) ?? {});
       } catch (error) {

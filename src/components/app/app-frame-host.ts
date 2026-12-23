@@ -13,6 +13,10 @@ const TAB_ENTRY_MS = 1_000;
  * process of its own (px). */
 const NEAR_PX = 40;
 
+/** The person clicked or typed in this window or a frame in it within about 5 s: a click in a frame activates every page
+ * around it (HTML spec, "activation notification"). */
+const recentlyActive = (win: Window | null) => win?.navigator.userActivation?.isActive === true;
+
 export interface AppEngagement {
   /** The person is interacting with this frame now: focus entered it while
    * the pointer was over it (or by Tab), has not left it, and the window
@@ -25,7 +29,8 @@ export interface AppEngagement {
  * `focus`) with the iframe as the active element; the pointer must be over it then, so a frame cannot focus
  * itself into being engaged. A frame Chromium puts in a process of its own (Chrome isolates sandboxed
  * frames) gives the page no pointer events once the pointer is inside it, so the page keeps where it last
- * saw the pointer: on its way in, that is at the frame's edge. */
+ * saw the pointer: on its way in, that is at the frame's edge. Chromium reports nothing when the focus moves from one
+ * such frame straight to another, or into one after the frame that had it was removed: a recent click stands in there. */
 export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   const doc = iframe.ownerDocument;
   const win = doc.defaultView;
@@ -71,6 +76,7 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   return {
     engaged: () => {
       if (doc.activeElement !== iframe) entered = false;
+      else if (!entered && recentlyActive(win) && (over || near())) entered = true;
       return entered && doc.activeElement === iframe && doc.hasFocus();
     },
     dispose() {
@@ -215,9 +221,7 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
         if (!leaving) options.adapter.resize(height);
       },
       engaged: () => !leaving && engagement.engaged(),
-      // A click in a frame activates every page around it (HTML spec, "activation notification"), for about 5 s in
-      // Chromium. A click outside the frame does too, but takes the focus engagement needs with it.
-      clicked: () => !leaving && engagement.engaged() && win?.navigator.userActivation?.isActive === true,
+      clicked: () => !leaving && engagement.engaged() && recentlyActive(win),
       now: () => Date.now(),
     },
   });
@@ -245,16 +249,9 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
   iframe.srcdoc = doc.srcdoc;
   container.appendChild(iframe);
 
-  // Chromium leaves the window without focus when the frame holding it goes, and then reports no blur as the next frame takes it.
-  const giveFocusBack = () => {
-    if (ownerDocument.activeElement !== iframe || !ownerDocument.hasFocus()) return;
-    iframe.blur();
-    win?.focus();
-  };
   const destroy = () => {
     if (gone) return;
     gone = true;
-    giveFocusBack();
     win?.removeEventListener("message", onMessage);
     bridge.dispose();
     engagement.dispose();
@@ -279,8 +276,7 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
     retire() {
       if (gone || leaving) return;
       leaving = true;
-      giveFocusBack();
-      // A row leaving the page takes its element with it, and removing a
+        // A row leaving the page takes its element with it, and removing a
       // frame unloads it before the View could answer. Element.moveBefore
       // moves it with its page still running (Chromium 133 on); elsewhere,
       // or before the View is initialized, it goes now.
