@@ -83,18 +83,24 @@ describe("a phone's PUT /api/config", () => {
     // Past the bound the reader drops the connection, whether or not its 400 got out first.
     await put(JSON.stringify({ mistral: { key: "k".repeat(9000) } })).catch(() => {});
     expect((await put(JSON.stringify({ mistral: { key: "k2" } }), "not-paired")).status).toBe(401);
-    expect(patches).toHaveLength(1);
+    for (const key of ["hsk_fixture", ""]) {
+      const patch = { hindsight: { key } };
+      expect((await put(JSON.stringify(patch))).status).toBe(200);
+      expect(patches.at(-1)).toEqual(patch);
+    }
+    expect(patches).toHaveLength(3);
     expect(harness).toEqual([]);
   });
 
   it("routes settings to the authenticated harness but keeps mixed credentials on the desktop", async () => {
     const { harness, put } = await companion(async () => ({ status: 403, body: { error: "only keys" } }));
-    for (const patch of [{ profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }]) {
+    const settings = [{ hindsight: { enabled: true } }, { profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }];
+    for (const patch of settings) {
       expect((await put(JSON.stringify(patch, null, 2))).status).toBe(200);
       expect(harness.at(-1)?.body).toBe(JSON.stringify(patch));
     }
     expect((await put(JSON.stringify({ profile: {}, mistral: { key: "fixture" } }))).status).toBe(403);
-    expect(harness).toHaveLength(5);
+    expect(harness).toHaveLength(settings.length);
   });
 
   it("passes the desktop's refusal through", async () => {
