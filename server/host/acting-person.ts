@@ -174,8 +174,6 @@ export function createActingPeople(deps: ActingPeopleDeps) {
   };
 }
 
-export type ActingPeople = ReturnType<typeof createActingPeople>;
-
 type HandedBack = { ok: boolean; text: string; question?: string | null; evidence?: unknown; cards?: { question: string; ids: string[] }; privateQuestion?: boolean; approvalAsk?: string };
 type Place = { child: string | null; parent: string | null };
 

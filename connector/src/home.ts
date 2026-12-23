@@ -770,8 +770,6 @@ export function backupId(now: number): string {
   return `${stamp}-${randomBytes(2).toString("hex")}`;
 }
 
-export { registerHomeSecrets };
-
 /** The free bytes on the filesystem of `path`; 0 when it cannot be read. */
 export function freeBytes(statfs: () => { bavail: number | bigint; bsize: number | bigint }): number {
   try {
