@@ -68,8 +68,8 @@ export interface WorkspaceBackupProgress {
 
 export type WorkspaceBackupExportStatus =
   | { state: "running"; progress?: WorkspaceBackupProgress; resumable?: boolean }
-  | { state: "paused"; progress?: WorkspaceBackupProgress; resumable: true }
-  | { state: "paused_needs_key"; progress?: WorkspaceBackupProgress; resumable: true }
+  | { state: "paused"; progress?: WorkspaceBackupProgress; resumable: true; pauseReason?: "user" | "interrupted" }
+  | { state: "paused_needs_key"; progress?: WorkspaceBackupProgress; resumable: true; pauseReason?: "user" | "interrupted" }
   | { state: "cancelled" }
   | { state: "ready"; id: string; filename: string; expiresInMs: number; summary?: WorkspaceBackupSummary; archiveFormat?: 1 | 2 }
   | ({ state: "failed"; error: string; errorKey?: string; errorParams?: Record<string, string | number> } & WorkspaceBusyRefusal);

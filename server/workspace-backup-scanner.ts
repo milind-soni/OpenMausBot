@@ -24,7 +24,7 @@ import {
   privateJson, privateText, record, RESTORE_WARNING, writeJson,
 } from "./workspace-backup-common.ts";
 import {
-  BackupInterruptedError, writeV2DataChunk, type ChunkFileInput, type V2ChunkRecord,
+  BackupInterruptedError, MAX_V2_CHUNK_MANIFEST_BYTES, writeV2DataChunk, type ChunkFileInput, type V2ChunkRecord,
 } from "./workspace-backup-v2-format.ts";
 
 export interface SerializedPrivacy {
@@ -503,6 +503,7 @@ export function planBulkChunks(db: DatabaseSync, maxEntries: number, maxBytes: n
       let chunkFiles = 0;
       let chunkDirs = 0;
       let chunkBytes = 0;
+      let chunkManifestBytes = 0;
       const flushChunk = () => {
         if (!chunkEntries) return;
         const fileName = `${String(chunkIndex).padStart(6, "0")}.ombpart`;
@@ -512,13 +513,20 @@ export function planBulkChunks(db: DatabaseSync, maxEntries: number, maxBytes: n
         chunkFiles = 0;
         chunkDirs = 0;
         chunkBytes = 0;
+        chunkManifestBytes = 0;
       };
-      for (const row of db.prepare("SELECT id, type, size FROM entries WHERE chunk_index IS NULL ORDER BY id").iterate() as Iterable<{ id: number; type: string; size: number }>) {
-        if (chunkEntries > 0 && (chunkEntries >= maxEntries || (chunkBytes > 0 && chunkBytes + row.size > maxBytes))) {
+      for (const row of db.prepare("SELECT id, path, type, size FROM entries WHERE chunk_index IS NULL ORDER BY id").iterate() as Iterable<{ id: number; path: string; type: string; size: number }>) {
+        const entryManifestBytes = Buffer.byteLength(JSON.stringify(row.path), "utf8") + (row.type === "file" ? 160 : 80);
+        if (chunkEntries > 0 && (
+          chunkEntries >= maxEntries ||
+          (chunkBytes > 0 && chunkBytes + row.size > maxBytes) ||
+          chunkManifestBytes + entryManifestBytes > MAX_V2_CHUNK_MANIFEST_BYTES
+        )) {
           flushChunk();
         }
         updateEntry.run(chunkIndex, row.id);
         chunkEntries++;
+        chunkManifestBytes += entryManifestBytes;
         if (row.type === "file") { chunkFiles++; chunkBytes += row.size; }
         else chunkDirs++;
       }

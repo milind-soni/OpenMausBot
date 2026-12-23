@@ -662,7 +662,7 @@ export function extractAuthenticatedV2ChunkTar(
   tarPath: string,
   targetDataDir: string,
   verifiedDirs?: Set<string>,
-  budget?: { maxFiles: number; maxPlainBytes: number },
+  budget?: { maxFiles: number; maxPlainBytes: number; maxDirs?: number },
 ): {
   manifestEntries: V2Entry[];
   extractedFiles: Map<string, { size: number; sha256: string }>;
@@ -753,7 +753,7 @@ export function extractAuthenticatedV2ChunkTar(
       extractedBytes += size;
 
       const outPath = join(targetDataDir, relPath);
-      ensurePrivateDir(dirname(outPath), targetDataDir, dirs);
+      ensurePrivateDir(dirname(outPath), targetDataDir, dirs, budget?.maxDirs);
       const outFd = openSync(outPath, "wx", 0o600);
       const hash = createHash("sha256");
       try {

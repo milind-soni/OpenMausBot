@@ -1,7 +1,7 @@
 // End-to-end tests for chunked, batched, background, resumable and interruptible V2 workspace backups.
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,8 @@ import { forEachStagedV2Entry, validateV2Index } from "./workspace-backup-restor
 import { JOB_SCHEMA_SQL } from "./workspace-backup-job-store.ts";
 import { planBulkChunks } from "./workspace-backup-scanner.ts";
 import {
-  encodeV2Footer, encodeV2Header, HEADER_V2_BYTES, isV2BackupFile,
+  CHUNK_FLAG_CORE, CHUNK_FRAME_OVERHEAD, decryptV2ChunkFromFd, encodeV2Footer, encodeV2Header,
+  extractAuthenticatedV2ChunkTar, HEADER_V2_BYTES, isV2BackupFile, MAX_V2_CHUNK_MANIFEST_BYTES,
   writeV2DataChunk, writeV2IndexChunk, type V2Index,
 } from "./workspace-backup-v2-format.ts";
 
@@ -54,12 +55,16 @@ async function startServer(
     ...extra,
   });
   const server: Server = createServer(async (req, res) => {
+    // Prevent undici from reusing an idle keep-alive socket after long synchronous NTFS restore calls on Windows.
+    res.setHeader("connection", "close");
     const path = new URL(req.url!, "http://localhost").pathname;
     if (!await routes(req, res, path, { kind: "local", scopes: ["admin", "client"] } as never)) {
       res.writeHead(404);
       res.end();
     }
   });
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Fixture did not listen");
@@ -309,6 +314,7 @@ describe("resumable chunked V2 workspace backups", () => {
 
     // If paused, test in-process resume (no password needed), then simulate server restart!
     if (paused.state === "paused") {
+      expect(paused.pauseReason).toBe("user");
       expect((await postJson(srv1.url, `${jobPath}/resume`, {})).status).toBe(202);
       // Shut down server mid-job to simulate crash/restart!
       await srv1.close();
@@ -323,6 +329,7 @@ describe("resumable chunked V2 workspace backups", () => {
       expect(["paused_needs_key", "ready"]).toContain(recoveredState);
 
       if (recoveredState === "paused_needs_key") {
+        expect(statusAfterRestart.activeExport?.status.state === "paused_needs_key" && statusAfterRestart.activeExport.status.pauseReason).toBe("interrupted");
         // Missing password and wrong password must be rejected without losing progress.
         expect((await postJson(srv2.url, `${jobPath}/resume`, {})).status).toBe(400);
         const wrong = await postJson(srv2.url, `${jobPath}/resume`, { password: "wrong backup password 123" });
@@ -711,7 +718,198 @@ describe("resumable chunked V2 workspace backups", () => {
       key.fill(0);
     }
     const targetDir = makeTempDir("omb-v2-case-dst-");
-    await expect(stageWorkspaceBackup(targetDir, archivePath, { password: PASSWORD })).rejects.toThrow(/unsafe parent/i);
+    await expect(stageWorkspaceBackup(targetDir, archivePath, { password: PASSWORD })).rejects.toThrow(/unsafe parent|backup chunk budget/i);
     expect(readdirSync(join(targetDir, ".backups"))).toEqual([]);
   }, TIMEOUT_MS);
+
+  it("enforces archive-wide directory budgets before creation and splits chunks by serialized manifest bytes", async () => {
+    // 1. Directory budget blocks implicit parent creation during tar extraction before mkdir runs.
+    const tmp = makeTempDir("omb-v2-dir-budget-");
+    const jobId = randomUUID();
+    const salt = randomBytes(16);
+    const key = await passwordKey(PASSWORD, salt);
+    const chunkPath = join(tmp, "implicit-dirs.ombpart");
+    const indexPath = join(tmp, "implicit-dirs-index.ombpart");
+    const archivePath = join(tmp, "implicit-dirs.ombbackup");
+    try {
+      const { record: chunkRec } = writeV2DataChunk({
+        destination: chunkPath,
+        masterKey: key,
+        jobId,
+        salt,
+        chunkIndex: 0,
+        kind: "core",
+        items: [
+          { path: "a/b/c/d/file.txt", type: "file", mode: 0o600, content: Buffer.from("nested") },
+        ],
+      });
+      expect(chunkRec.directories).toBe(0);
+      const index: V2Index = {
+        format: "openmaus.workspace-backup",
+        archiveVersion: 2,
+        summary: {
+          format: "openmaus.workspace-backup",
+          version: 1,
+          id: jobId,
+          createdAt: new Date().toISOString(),
+          appVersion: "0.1.213",
+          files: 1,
+          directories: 0,
+          bytes: chunkRec.plainBytes,
+          bots: 0,
+          groups: 0,
+          threads: 0,
+          messages: 0,
+          exclusions: [],
+          warnings: [],
+        },
+        sourceDataDir: tmp,
+        clientState: {},
+        chunks: [chunkRec],
+      };
+      const indexRes = writeV2IndexChunk({ destination: indexPath, masterKey: key, jobId, salt, index });
+      const chunkBuf = readFileSync(chunkPath);
+      const footerBuf = encodeV2Footer({
+        indexOffset: HEADER_V2_BYTES + chunkBuf.length,
+        indexLength: indexRes.cipherBytes,
+        chunkCount: 1,
+        formatVersion: 2,
+        jobId,
+      });
+      writeFileSync(archivePath, Buffer.concat([encodeV2Header(jobId, salt), chunkBuf, readFileSync(indexPath), footerBuf]));
+    } finally {
+      key.fill(0);
+    }
+    const targetDir = makeTempDir("omb-v2-dir-budget-dst-");
+    await expect(stageWorkspaceBackup(targetDir, archivePath, { password: PASSWORD })).rejects.toThrow(/backup chunk budget/i);
+    expect(readdirSync(join(targetDir, ".backups"))).toEqual([]);
+
+    // Direct tar extraction with maxDirs=0 must reject before creating any implicit parent directories.
+    const rawTar = join(tmp, "raw.tar");
+    const extractTarget = makeTempDir("omb-v2-extract-dirs-");
+    const decryptKey = randomBytes(32);
+    const decryptJob = randomUUID();
+    const decryptSalt = randomBytes(16);
+    const encChunk = join(tmp, "enc.ombpart");
+    const { record: rawRec } = writeV2DataChunk({
+      destination: encChunk,
+      masterKey: decryptKey,
+      jobId: decryptJob,
+      salt: decryptSalt,
+      chunkIndex: 0,
+      kind: "core",
+      items: [{ path: "x/y/z.txt", type: "file", mode: 0o600, content: Buffer.from("hi") }],
+    });
+    const encFd = openSync(encChunk, "r");
+    try {
+      decryptV2ChunkFromFd({
+        fd: encFd,
+        offset: 0,
+        expectedLength: rawRec.cipherBytes,
+        expectedSha256: rawRec.cipherSha256,
+        expectedIndex: 0,
+        expectedFlags: CHUNK_FLAG_CORE,
+        headerFlags: 0,
+        masterKey: decryptKey,
+        jobId: decryptJob,
+        salt: decryptSalt,
+        outputPath: rawTar,
+        maxPlainBytes: rawRec.cipherBytes - CHUNK_FRAME_OVERHEAD,
+      });
+    } finally { closeSync(encFd); }
+    expect(() => extractAuthenticatedV2ChunkTar(rawTar, extractTarget, new Set([extractTarget]), {
+      maxFiles: 1,
+      maxPlainBytes: 100,
+      maxDirs: 0,
+    })).toThrow(/backup chunk budget/i);
+    expect(readdirSync(extractTarget)).toEqual([]);
+
+    // Mismatched manifest directory count (chunk declares 0 dirs, manifest lists 2 dirs) fails before materializing dirs.
+    const mismatchJob = randomUUID();
+    const mismatchSalt = randomBytes(16);
+    const mismatchKey = await passwordKey(PASSWORD, mismatchSalt);
+    const mismatchChunkPath = join(tmp, "mismatch.ombpart");
+    const mismatchIndexPath = join(tmp, "mismatch-index.ombpart");
+    const mismatchArchivePath = join(tmp, "mismatch.ombbackup");
+    try {
+      const { record: dirChunk } = writeV2DataChunk({
+        destination: mismatchChunkPath,
+        masterKey: mismatchKey,
+        jobId: mismatchJob,
+        salt: mismatchSalt,
+        chunkIndex: 0,
+        kind: "core",
+        items: [
+          { path: "d1", type: "directory", mode: 0o700 },
+          { path: "d1/d2", type: "directory", mode: 0o700 },
+        ],
+      });
+      const fakeIndex: V2Index = {
+        format: "openmaus.workspace-backup",
+        archiveVersion: 2,
+        summary: {
+          format: "openmaus.workspace-backup",
+          version: 1,
+          id: mismatchJob,
+          createdAt: new Date().toISOString(),
+          appVersion: "0.1.213",
+          files: 0,
+          directories: 0,
+          bytes: 0,
+          bots: 0,
+          groups: 0,
+          threads: 0,
+          messages: 0,
+          exclusions: [],
+          warnings: [],
+        },
+        sourceDataDir: tmp,
+        clientState: {},
+        chunks: [{ ...dirChunk, entries: 0, directories: 0 }],
+      };
+      const fakeIdxRes = writeV2IndexChunk({ destination: mismatchIndexPath, masterKey: mismatchKey, jobId: mismatchJob, salt: mismatchSalt, index: fakeIndex });
+      const mismatchChunkBuf = readFileSync(mismatchChunkPath);
+      const mismatchFooter = encodeV2Footer({
+        indexOffset: HEADER_V2_BYTES + mismatchChunkBuf.length,
+        indexLength: fakeIdxRes.cipherBytes,
+        chunkCount: 1,
+        formatVersion: 2,
+        jobId: mismatchJob,
+      });
+      writeFileSync(mismatchArchivePath, Buffer.concat([encodeV2Header(mismatchJob, mismatchSalt), mismatchChunkBuf, readFileSync(mismatchIndexPath), mismatchFooter]));
+    } finally {
+      mismatchKey.fill(0);
+    }
+    const mismatchTarget = makeTempDir("omb-v2-mismatch-dst-");
+    await expect(stageWorkspaceBackup(mismatchTarget, mismatchArchivePath, { password: PASSWORD })).rejects.toThrow(/do not match the backup chunk manifest/i);
+    expect(readdirSync(join(mismatchTarget, ".backups"))).toEqual([]);
+
+    // 2. Chunk planner splits quote-heavy long paths so every planned chunk stays within MAX_V2_CHUNK_MANIFEST_BYTES.
+    const dbDir = makeTempDir("omb-v2-plan-quotes-");
+    const db = new DatabaseSync(join(dbDir, "state.db"));
+    try {
+      db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;");
+      db.exec(JOB_SCHEMA_SQL);
+      db.prepare("INSERT INTO chunks (chunk_index, kind, status, entries_count, files_count, dirs_count, plain_bytes, cipher_bytes, cipher_sha256, file_name, committed_at) VALUES (0, 'core', 'committed', 1, 1, 0, 10, 100, ?, '000000.ombpart', ?)")
+        .run("a".repeat(64), Date.now());
+      const insert = db.prepare("INSERT INTO entries (path, path_lower, fs_path, type, size, mode, chunk_index, special_kind) VALUES (?, ?, '', 'directory', 0, 448, NULL, NULL)");
+      const quotePrefix = Array.from({ length: 18 }, () => '"'.repeat(210)).join("/");
+      db.exec("BEGIN");
+      for (let i = 0; i < 5_000; i++) {
+        const rel = `workspaces/bot-1/${quotePrefix}/d-${String(i).padStart(4, "0")}`;
+        insert.run(rel, rel.toLowerCase());
+      }
+      db.exec("COMMIT");
+      const plan = planBulkChunks(db, 5_000, 128 * 1024 ** 2);
+      expect(plan.totalChunks).toBeGreaterThan(2);
+      const chunkIds = db.prepare("SELECT chunk_index FROM chunks WHERE kind = 'bulk' ORDER BY chunk_index").all() as Array<{ chunk_index: number }>;
+      for (const { chunk_index } of chunkIds) {
+        const rows = db.prepare("SELECT path, type, size, mode FROM entries WHERE chunk_index = ?").all(chunk_index) as Array<{ path: string; type: string; size: number; mode: number }>;
+        const ndjsonBytes = Buffer.byteLength(rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+        expect(ndjsonBytes).toBeLessThanOrEqual(MAX_V2_CHUNK_MANIFEST_BYTES);
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

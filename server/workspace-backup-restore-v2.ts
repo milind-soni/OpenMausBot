@@ -304,6 +304,7 @@ export async function stageV2WorkspaceBackup(
     const selectSeen = stageDb.prepare("SELECT type FROM seen WHERE path = ?");
     entriesFd = openSync(join(staged, "entries.ndjson"), "wx", 0o600);
     const verifiedDirs = new Set<string>([stagedData]);
+    const maxArchiveDirs = index.summary.directories;
 
     let offset = HEADER_V2_BYTES;
     let totalFiles = 0;
@@ -331,34 +332,42 @@ export async function stageV2WorkspaceBackup(
       const { manifestEntries, extractedFiles } = extractAuthenticatedV2ChunkTar(chunkTmpPath, stagedData, verifiedDirs, {
         maxFiles: chunk.files,
         maxPlainBytes: chunk.plainBytes,
+        maxDirs: maxArchiveDirs,
       });
       rmSync(chunkTmpPath, { force: true });
 
+      if (manifestEntries.length !== chunk.entries) {
+        throw new Error("Archive contents do not match the backup chunk manifest.");
+      }
+
+      const validatedEntries: V2Entry[] = [];
       let chunkFiles = 0;
       let chunkDirs = 0;
       let chunkBytes = 0;
-      const lines: string[] = [];
+      for (const raw of manifestEntries) {
+        const entry = validateV2Entry(raw);
+        if (entry.type === "directory") {
+          chunkDirs++;
+        } else {
+          const actual = extractedFiles.get(entry.path);
+          if (!actual || actual.size !== entry.size || actual.sha256 !== entry.sha256) {
+            throw new Error("A workspace backup file failed its checksum.");
+          }
+          chunkFiles++;
+          chunkBytes += entry.size;
+        }
+        validatedEntries.push(entry);
+      }
+
+      if (extractedFiles.size !== chunkFiles || chunkFiles !== chunk.files || chunkDirs !== chunk.directories || chunkBytes !== chunk.plainBytes) {
+        throw new Error("Archive contents do not match the backup chunk manifest.");
+      }
 
       stageDb.exec("BEGIN");
       try {
-        for (const raw of manifestEntries) {
-          const entry = validateV2Entry(raw);
+        for (const entry of validatedEntries) {
           try { insertSeen.run(entry.path, entry.path.toLowerCase(), entry.type); }
           catch { throw new Error("Unsafe or duplicate workspace backup entry."); }
-          const destPath = join(stagedData, entry.path);
-          if (entry.type === "directory") {
-            ensurePrivateDir(destPath, stagedData, verifiedDirs);
-            chunkDirs++;
-          } else {
-            const actual = extractedFiles.get(entry.path);
-            if (!actual || actual.size !== entry.size || actual.sha256 !== entry.sha256) {
-              throw new Error("A workspace backup file failed its checksum.");
-            }
-            if (process.platform !== "win32" && entry.mode !== 0o600) chmodSync(destPath, entry.mode);
-            chunkFiles++;
-            chunkBytes += entry.size;
-          }
-          lines.push(JSON.stringify(entry));
         }
         stageDb.exec("COMMIT");
       } catch (error) {
@@ -366,8 +375,15 @@ export async function stageV2WorkspaceBackup(
         throw error;
       }
 
-      if (extractedFiles.size !== chunkFiles || chunkFiles !== chunk.files || chunkDirs !== chunk.directories || chunkBytes !== chunk.plainBytes) {
-        throw new Error("Archive contents do not match the backup chunk manifest.");
+      const lines: string[] = [];
+      for (const entry of validatedEntries) {
+        const destPath = join(stagedData, entry.path);
+        if (entry.type === "directory") {
+          ensurePrivateDir(destPath, stagedData, verifiedDirs, maxArchiveDirs);
+        } else if (process.platform !== "win32" && entry.mode !== 0o600) {
+          chmodSync(destPath, entry.mode);
+        }
+        lines.push(JSON.stringify(entry));
       }
 
       if (lines.length) {

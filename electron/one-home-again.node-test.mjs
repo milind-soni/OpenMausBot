@@ -14,20 +14,27 @@ const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to f
  * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready;
  * `starts`: what asks to start one answer before one starts, an Error for an answer lost on the way) unless `jobs` is
  * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this computer's server's. */
-function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
+function world(restores, { jobs = [], starts = [], resumes = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
   download = () => new Response("the backup"), stalledMs, version = "0.1.201", uploads = [], previews = [] } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
-  const w = { asked: 0, exports: 0, polls: 0, posts: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], cancelled: [], tempRoot, clock: 0 };
+  const w = { asked: 0, exports: 0, polls: 0, posts: [], resumeCalls: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], cancelled: [], tempRoot, clock: 0 };
   let polls = [], job = null;
   const pending = [...starts];
+  const pendingResumes = [...resumes];
   w.again = createHomeAgain({
     async exportGrant() { w.asked++; return { grant: { origin: CLOUD, code: `code-${w.asked}`, expiresAt: Date.now() + 300_000 } }; },
     async open() {
       return {
-        async call(method, route, _body, options) {
+        async call(method, route, body, options) {
           w.calls.push([method, route, options ?? null]);
           if (route === "/api/cloud-send/manifest") return manifest;
           if (method === "POST" && route === "/api/workspace-backup/export") { w.exports++; return reply(200, { id: `export-${w.exports}` }); }
+          if (jobs && method === "POST" && /^\/api\/workspace-backup\/export-jobs\/[\w-]+\/resume$/u.test(route)) {
+            w.resumeCalls.push([route, body?.password ?? null]);
+            const answer = pendingResumes.shift() ?? reply(202, { state: "running" });
+            if (answer instanceof Error) throw answer;
+            return answer;
+          }
           if (jobs && /^\/api\/workspace-backup\/export-jobs\/[\w-]+$/u.test(route)) {
             if (method === "POST") {
               w.posts.push(route);
@@ -358,4 +365,38 @@ test("a copy of My Cloud is never saved onto a disk without room for it: nothing
   assert.ok("short" in short, JSON.stringify(short));
   assert.ok(short.short.need > short.short.free);
   assert.deepEqual(readdirSync(w.tempRoot), [], "no part, no password left behind");
+});
+
+test("an interrupted export paused by a busy refusal is resumed on the next try with the same job and password", async (t) => {
+  const w = world([], {
+    jobs: [
+      reply(200, { state: "paused_needs_key", pauseReason: "interrupted" }),
+      reply(200, { state: "paused_needs_key", pauseReason: "interrupted" }),
+    ],
+    resumes: [
+      reply(409, { error: "Another backup operation is in progress. Wait for it to finish." }),
+      reply(202, { state: "running" }),
+    ],
+  });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await w.again.bring(), { later: CLOUD_BUSY_MS });
+  assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(w.exports, 1, "reuses the paused export instead of creating a new one");
+  assert.equal(w.resumeCalls.length, 2);
+  assert.equal(w.resumeCalls[0][0], w.resumeCalls[1][0], "resumes the same job");
+  assert.equal(w.resumeCalls[0][1], w.resumeCalls[1][1], "reuses the same password");
+});
+
+test("a user-paused My Cloud export is not resumed automatically, while an interruption pause is", async (t) => {
+  const w = world([], {
+    jobs: [
+      reply(200, { state: "paused", pauseReason: "user" }),
+      reply(200, { state: "paused_needs_key", pauseReason: "user" }),
+      reply(200, { state: "paused_needs_key", pauseReason: "interrupted" }),
+    ],
+    resumes: [reply(202, { state: "running" })],
+  });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(w.resumeCalls.length, 1, "only resumes the interruption pause, never the user pauses");
 });

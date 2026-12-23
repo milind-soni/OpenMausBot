@@ -34,6 +34,7 @@ const CONTROL_CANCEL = 2;
 interface PendingOp {
   cancelled: boolean;
   paused: boolean;
+  pauseReason?: "user" | "interrupted";
   done: Promise<void>;
 }
 
@@ -46,6 +47,7 @@ interface LiveWorker {
   controlBuffer: SharedArrayBuffer;
   done: Promise<void>;
   progress?: WorkspaceBackupProgress;
+  pauseReason?: "user" | "interrupted";
   sessionWatch?: ReturnType<typeof setInterval>;
 }
 
@@ -77,7 +79,7 @@ export interface DownloadableV2Archive {
   release: () => void;
 }
 
-const JOB_ROW_COLUMNS = "id, request_id, updated_at, status, phase, created_at_iso, expires_at, summary_json, error, error_key, error_params_json, error_code, error_reasons_json";
+const JOB_ROW_COLUMNS = "id, request_id, updated_at, status, phase, created_at_iso, expires_at, summary_json, error, error_key, error_params_json, error_code, error_reasons_json, pause_reason";
 
 export class WorkspaceBackupJobManager {
   private readonly options: BackupJobManagerOptions;
@@ -164,7 +166,7 @@ export class WorkspaceBackupJobManager {
             remove = true;
           } else {
             if (row.status === "running" || row.status === "paused" || row.status === "queued") {
-              db.prepare("UPDATE job SET status = 'paused_needs_key', expires_at = ?, updated_at = ? WHERE id = ?")
+              db.prepare("UPDATE job SET status = 'paused_needs_key', pause_reason = COALESCE(pause_reason, 'interrupted'), expires_at = ?, updated_at = ? WHERE id = ?")
                 .run(now + this.pausedTtlMs, now, row.id);
             }
             this.byRequest.set(`${row.owner}/${row.request_id}`, row.id);
@@ -413,7 +415,7 @@ export class WorkspaceBackupJobManager {
           }
           if (pending.paused) {
             const dbPause = openJobDb(jobDir!);
-            try { dbPause.prepare("UPDATE job SET status = 'paused', updated_at = ? WHERE id = ?").run(Date.now(), jobId); }
+            try { dbPause.prepare("UPDATE job SET status = 'paused', pause_reason = ?, expires_at = ?, updated_at = ? WHERE id = ?").run(pending.pauseReason ?? "interrupted", Date.now() + this.pausedTtlMs, Date.now(), jobId); }
             finally { dbPause.close(); }
             releasePending();
             return;
@@ -454,9 +456,9 @@ export class WorkspaceBackupJobManager {
       this.holdKey(jobId, masterKey);
       if (pending.paused) {
         const dbPause = openJobDb(jobDir);
-        try { dbPause.prepare("UPDATE job SET status = 'paused', expires_at = ?, updated_at = ? WHERE id = ?").run(Date.now() + this.pausedTtlMs, Date.now(), jobId); }
+        try { dbPause.prepare("UPDATE job SET status = 'paused', pause_reason = ?, expires_at = ?, updated_at = ? WHERE id = ?").run(pending.pauseReason ?? "interrupted", Date.now() + this.pausedTtlMs, Date.now(), jobId); }
         finally { dbPause.close(); }
-        return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused", resumable: true };
+        return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused", resumable: true, pauseReason: pending.pauseReason ?? "interrupted" };
       }
 
       void this.spawnWorker(jobId, params.requestId, params.owner, masterKey, false, params.stillAuthorized);
@@ -527,6 +529,7 @@ export class WorkspaceBackupJobManager {
 
     const liveEntry: LiveWorker = { jobId, requestId, owner, worker, control, controlBuffer, done: Promise.resolve(), progress: initialProgress };
     const timeout = setTimeout(() => {
+      liveEntry.pauseReason ??= "interrupted";
       Atomics.store(control, 0, CONTROL_PAUSE);
     }, this.options.exportMaxMs ?? 6 * 60 * 60_000);
     timeout.unref();
@@ -567,8 +570,8 @@ export class WorkspaceBackupJobManager {
             const db = openJobDb(jobDir);
             try {
               const status = this.heldKeys.has(jobId) ? "paused" : "paused_needs_key";
-              db.prepare("UPDATE job SET status = ?, expires_at = ?, updated_at = ? WHERE id = ?")
-                .run(status, Date.now() + this.pausedTtlMs, Date.now(), jobId);
+              db.prepare("UPDATE job SET status = ?, pause_reason = ?, expires_at = ?, updated_at = ? WHERE id = ?")
+                .run(status, liveEntry.pauseReason ?? "interrupted", Date.now() + this.pausedTtlMs, Date.now(), jobId);
             } finally { db.close(); }
           } catch {}
         } else if (outcome === "cancelled") {
@@ -589,7 +592,7 @@ export class WorkspaceBackupJobManager {
             try {
               const db = openJobDb(jobDir);
               try {
-                db.prepare("UPDATE job SET status = 'paused_needs_key', expires_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
+                db.prepare("UPDATE job SET status = 'paused_needs_key', pause_reason = 'interrupted', expires_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
                   .run(Date.now() + this.pausedTtlMs, Date.now(), jobId);
               } finally { db.close(); }
             } catch {}
@@ -615,6 +618,7 @@ export class WorkspaceBackupJobManager {
     const pending = this.pendingStarts.get(`${owner}/${requestId}`);
     if (pending) {
       pending.paused = true;
+      pending.pauseReason = "user";
       await pending.done;
     }
     const jobId = this.resolveJobId(owner, requestId);
@@ -622,12 +626,23 @@ export class WorkspaceBackupJobManager {
     const resuming = this.resuming.get(jobId);
     if (resuming) {
       resuming.paused = true;
+      resuming.pauseReason = "user";
       await resuming.done;
     }
     const active = this.live.get(jobId);
     if (active) {
+      active.pauseReason = "user";
       Atomics.store(active.control, 0, CONTROL_PAUSE);
       await active.done;
+    }
+    const jobDir = join(jobsBaseDir(this.options.dataDir), jobId);
+    if (existsSync(join(jobDir, "state.db"))) {
+      try {
+        const db = openJobDb(jobDir);
+        try {
+          db.prepare("UPDATE job SET pause_reason = 'user', updated_at = ? WHERE id = ? AND status IN ('paused', 'paused_needs_key')").run(Date.now(), jobId);
+        } finally { db.close(); }
+      } catch {}
     }
     const status = this.readStatusByJobId(jobId, sees);
     if (!status) throw Object.assign(new Error("This backup export is no longer available."), { status: 404 });
@@ -694,6 +709,23 @@ export class WorkspaceBackupJobManager {
         strictQuiesce = row.strict_quiesce === 1;
       } finally { db.close(); }
 
+      const markPausedReason = (reason: "user" | "interrupted") => {
+        try {
+          const dbWrite = openJobDb(jobDir);
+          try {
+            dbWrite.prepare("UPDATE job SET pause_reason = ?, updated_at = ? WHERE id = ? AND status IN ('paused', 'paused_needs_key')")
+              .run(reason, Date.now(), jobId);
+          } finally { dbWrite.close(); }
+        } catch {}
+      };
+      const markRunning = () => {
+        const dbWrite = openJobDb(jobDir);
+        try {
+          dbWrite.prepare("UPDATE job SET status = 'running', pause_reason = NULL, expires_at = ?, updated_at = ? WHERE id = ?")
+            .run(Date.now() + this.pausedTtlMs, Date.now(), jobId);
+        } finally { dbWrite.close(); }
+      };
+
       const held = this.heldKeys.get(jobId);
       if (held) {
         keyToUse = Buffer.from(held.key);
@@ -719,7 +751,8 @@ export class WorkspaceBackupJobManager {
         this.resumeFailures.delete(jobId);
         if (pendingResume.paused) {
           derived.fill(0);
-          return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused_needs_key", resumable: true };
+          markPausedReason(pendingResume.pauseReason ?? "interrupted");
+          return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused_needs_key", resumable: true, pauseReason: pendingResume.pauseReason ?? "interrupted" };
         }
         keyToUse = derived;
         this.holdKey(jobId, derived);
@@ -731,16 +764,9 @@ export class WorkspaceBackupJobManager {
         return { state: "cancelled" };
       }
       if (pendingResume.paused) {
-        return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused", resumable: true };
+        markPausedReason(pendingResume.pauseReason ?? "interrupted");
+        return this.readStatusByJobId(jobId, params.sees) ?? { state: "paused", resumable: true, pauseReason: pendingResume.pauseReason ?? "interrupted" };
       }
-
-      const markRunning = () => {
-        const dbWrite = openJobDb(jobDir);
-        try {
-          dbWrite.prepare("UPDATE job SET status = 'running', expires_at = ?, updated_at = ? WHERE id = ?")
-            .run(Date.now() + this.pausedTtlMs, Date.now(), jobId);
-        } finally { dbWrite.close(); }
-      };
 
       if (strictQuiesce && params.exclusive) {
         handoffToStrict = true;
@@ -755,6 +781,7 @@ export class WorkspaceBackupJobManager {
             return;
           }
           if (pendingResume.paused) {
+            markPausedReason(pendingResume.pauseReason ?? "interrupted");
             releaseResume();
             return;
           }
@@ -867,12 +894,15 @@ export class WorkspaceBackupJobManager {
 
   async shutdown(): Promise<void> {
     const starting = [...this.pendingStarts.values()];
-    for (const pending of starting) pending.paused = true;
+    for (const pending of starting) { pending.paused = true; pending.pauseReason ??= "interrupted"; }
     const resumingOps = [...this.resuming.values()];
-    for (const op of resumingOps) op.paused = true;
+    for (const op of resumingOps) { op.paused = true; op.pauseReason ??= "interrupted"; }
     await Promise.allSettled([...starting, ...resumingOps].map((pending) => pending.done));
     const running = [...this.live.values()];
-    for (const active of running) Atomics.store(active.control, 0, CONTROL_PAUSE);
+    for (const active of running) {
+      active.pauseReason ??= "interrupted";
+      Atomics.store(active.control, 0, CONTROL_PAUSE);
+    }
     await Promise.allSettled(running.map((active) => active.done));
     for (const jobId of this.heldKeys.keys()) this.dropKey(jobId);
   }

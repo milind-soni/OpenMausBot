@@ -85,7 +85,7 @@ export function folder(path: string): void {
 }
 
 /** Creates private 0o700 subdirectories under an already-verified root, skipping redundant syscalls for cached dirs. */
-export function ensurePrivateDir(target: string, root: string, verified: Set<string>): void {
+export function ensurePrivateDir(target: string, root: string, verified: Set<string>, maxCreatedDirs?: number): void {
   if (verified.has(target)) return;
   if (target === root) {
     folder(root);
@@ -93,7 +93,11 @@ export function ensurePrivateDir(target: string, root: string, verified: Set<str
     return;
   }
   const parent = dirname(target);
-  if (parent !== target && parent.length >= root.length) ensurePrivateDir(parent, root, verified);
+  if (parent !== target && parent.length >= root.length) ensurePrivateDir(parent, root, verified, maxCreatedDirs);
+  const created = verified.has(root) ? verified.size - 1 : verified.size;
+  if (maxCreatedDirs !== undefined && created >= maxCreatedDirs) {
+    throw new Error("Archive contents exceed the declared backup chunk budget.");
+  }
   try {
     mkdirSync(target, { mode: 0o700 });
   } catch (error) {

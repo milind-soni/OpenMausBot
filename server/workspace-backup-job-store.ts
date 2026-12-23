@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS job (
   error_key TEXT,
   error_params_json TEXT,
   error_code TEXT,
-  error_reasons_json TEXT
+  error_reasons_json TEXT,
+  pause_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS scan_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,6 +98,7 @@ export interface JobStatusRow {
   error_params_json: string | null;
   error_code?: string | null;
   error_reasons_json?: string | null;
+  pause_reason?: string | null;
 }
 
 export function jobsBaseDir(dataDir: string, create = false): string {
@@ -195,11 +197,12 @@ export function buildJobStatusFromRow(
     };
   }
   const progress = readProgressFromDb(db, row.phase);
+  const pauseReason = row.pause_reason === "user" || row.pause_reason === "interrupted" ? row.pause_reason : undefined;
   if (row.status === "paused") {
-    return { state: hasHeldKey ? "paused" : "paused_needs_key", progress, resumable: true };
+    return { state: hasHeldKey ? "paused" : "paused_needs_key", progress, resumable: true, ...(pauseReason ? { pauseReason } : {}) };
   }
   if (row.status === "paused_needs_key") {
-    return { state: "paused_needs_key", progress, resumable: true };
+    return { state: "paused_needs_key", progress, resumable: true, ...(pauseReason ? { pauseReason } : {}) };
   }
   return { state: "running", progress, resumable: true };
 }
