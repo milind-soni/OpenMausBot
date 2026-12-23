@@ -7731,6 +7731,15 @@
   "canvas.moving": "Moving {name}…",
   "canvas.moved": "Moved {name} to {team}.",
   "canvas.whoHandsOn": "Who hands work to whom",
+  "canvas.lead.list": "Who is in charge of which department",
+  "canvas.lead.line": "{name} is in charge of {team}",
+  "canvas.lead.handle": "Choose the departments {name} is in charge of",
+  "canvas.lead.handleHint": "Drag to a department to put {name} in charge of it",
+  "canvas.lead.drop": "Put {name} in charge of {team}",
+  "canvas.lead.remove": "Take {name} off {team}",
+  "canvas.lead.added": "{name} is now in charge of {team}.",
+  "canvas.lead.removed": "{name} is no longer in charge of {team}.",
+  "canvas.lead.arrange": "Arrange by who is in charge",
   "canvas.title": "Team map",
   "canvas.computers": "Desktops",
   "canvas.addToMap": "Add to team map",
@@ -14840,5 +14849,6 @@
   "native.cloud.copy.unavailable": "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again.",
   "native.cloud.copy.failed": "The copy to My Cloud stopped. Try again.",
   "native.cloud.copy.cutShort": "The app closed before the copy finished. Copy again to send the rest.",
-  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped."
+  "native.cloud.copy.otherCloud": "Another account signed in, so the copy stopped.",
+  "voice.microphone.lost": "The microphone you chose was disconnected, so the call can't hear you. Reconnect it, or choose another microphone in Settings, then start the call again."
 }
