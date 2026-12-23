@@ -7,7 +7,7 @@ import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
-import { splitHiddenModels, useHiddenModels } from "@/lib/hidden-models";
+import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
 import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
 import { modelName, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
@@ -503,12 +503,7 @@ export function ModelPicker({
     close(true);
   } : undefined;
 
-  const modelInstanceId = railInstance?.instanceId ?? "";
-  const split = splitHiddenModels(railInstance?.models.options ?? [], modelInstanceId, hidden, selection.instanceId === modelInstanceId ? selection.model : undefined);
-  const official = split.visible.filter((option) => !option.custom);
-  const custom = split.visible.filter((option) => option.custom);
-  const hiddenOfficial = split.hidden.filter((option) => !option.custom);
-  const hiddenCustom = split.hidden.filter((option) => option.custom);
+  const { modelInstanceId, official, custom, hiddenOfficial, hiddenCustom } = pickerModelGroups(railInstance, hidden, selection);
   const currentModel = selection.instanceId === railInstance?.instanceId
     ? official.find((option) => option.id === selection.model)?.id : undefined;
   const filteredOfficial = filterCustomModels(official, query);

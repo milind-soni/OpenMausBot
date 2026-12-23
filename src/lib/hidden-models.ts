@@ -1,3 +1,4 @@
+import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { useSyncExternalStore } from "react";
 import { favoriteKey } from "./favorite-models";
 
@@ -55,6 +56,18 @@ export function splitHiddenModels<T extends { id: string; nativeModel?: string }
     else visible.push(option);
   }
   return { visible, hidden: hiddenOptions };
+}
+
+export function pickerModelGroups(
+  railInstance: InstanceInfo | null | undefined, hidden: ReadonlySet<string>, selection: ModelSelection,
+) {
+  const modelInstanceId = railInstance?.instanceId ?? "";
+  const split = splitHiddenModels(railInstance?.models.options ?? [], modelInstanceId, hidden, selection.instanceId === modelInstanceId ? selection.model : undefined);
+  const official = split.visible.filter((option) => !option.custom);
+  const custom = split.visible.filter((option) => option.custom);
+  const hiddenOfficial = split.hidden.filter((option) => !option.custom);
+  const hiddenCustom = split.hidden.filter((option) => option.custom);
+  return { modelInstanceId, official, custom, hiddenOfficial, hiddenCustom };
 }
 
 export function forgetHiddenModelsForTest(): void {
