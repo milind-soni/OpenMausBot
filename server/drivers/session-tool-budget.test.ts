@@ -87,7 +87,8 @@ function plan(servers: AcpMcpServer[], recordsDir: string, env: NodeJS.ProcessEn
 
 
 /** The relay gets what the own servers leave at their shortest: all its tools but at most three, in order. wait_until's
- * thread fields, automation_event, and start_thread's variant field take the room its last ones had. */
+ * thread fields (thread_idle, then the other threads it can wait on), automation_event and the room fields list_threads
+ * and post_to_room gained took the room its last ones had. */
 function expectRelayKeepsAllButThree(lists: Record<string, readonly ListedTool[]>): void {
   const relayed = lists.composio!.map((tool) => tool.name);
   expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));

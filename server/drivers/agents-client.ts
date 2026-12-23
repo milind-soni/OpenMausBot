@@ -29,7 +29,7 @@ function send(url: URL, init: HarnessRequest): Promise<{ status: number; text: s
   });
 }
 
-export function createHarnessClient(baseUrl: string, token: string): HarnessClient {
+export function createHarnessClient(baseUrl: string, token: string, signal?: AbortSignal): HarnessClient {
   async function api(path: string, init?: HarnessRequest): Promise<Json> {
     const { ok, status, body } = await apiResponse(path, init);
     if (!ok) throw new Error(String(body.error ?? `HTTP ${status}`));
@@ -37,8 +37,10 @@ export function createHarnessClient(baseUrl: string, token: string): HarnessClie
   }
 
   async function apiResponse(path: string, init: HarnessRequest = {}): Promise<{ ok: boolean; status: number; body: Json }> {
+    const requestSignal = signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal ?? signal;
     const { status, text } = await send(new URL(baseUrl + path), {
       ...init,
+      ...(requestSignal ? { signal: requestSignal } : {}),
       headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...init.headers },
     });
     const ok = status >= 200 && status < 300;
@@ -55,6 +57,6 @@ export function createHarnessClient(baseUrl: string, token: string): HarnessClie
 /** The client a spawned proxy was given:
  *   OMB_HARNESS_URL  base URL of the harness (http://127.0.0.1:8799)
  *   OMB_COMMS_TOKEN  the capability token for the internal endpoints */
-export function harnessClientFromEnv(env: NodeJS.ProcessEnv): HarnessClient {
-  return createHarnessClient(env.OMB_HARNESS_URL ?? "http://127.0.0.1:8799", env.OMB_COMMS_TOKEN ?? "");
+export function harnessClientFromEnv(env: NodeJS.ProcessEnv, signal?: AbortSignal): HarnessClient {
+  return createHarnessClient(env.OMB_HARNESS_URL ?? "http://127.0.0.1:8799", env.OMB_COMMS_TOKEN ?? "", signal);
 }
