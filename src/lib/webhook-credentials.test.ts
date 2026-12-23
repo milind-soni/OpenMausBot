@@ -35,11 +35,25 @@ describe("webhook credential storage", () => {
     expect(await loadWebhookCredentials(store)).toEqual({});
   });
 
+  it("migrates old records, keeps the key outside localStorage and binds entries to their id", async () => {
+    const store = memoryStore();
+    const key = "omb-webhook-credentials";
+    store.setItem(key, JSON.stringify({ old: credential }));
+    expect((await loadWebhookCredentials(store)).old).toEqual(credential);
+    expect(store.getItem(key)).not.toContain(credential.secret);
+    expect(store.getItem("omb-webhook-key")).toBeNull();
+    const encrypted = JSON.parse(store.getItem(key)!).old;
+    store.setItem(key, JSON.stringify({ old: encrypted, swapped: encrypted, bad: "broken" }));
+    expect(await loadWebhookCredentials(store)).toEqual({ old: credential });
+    const copied = memoryStore();
+    copied.setItem(key, store.getItem(key)!);
+    expect(await loadWebhookCredentials(copied)).toEqual({});
+  });
+
   it("round-trips through encrypted storage", async () => {
     const store = memoryStore();
     await saveWebhookCredential(store, "hook-2", credential);
     const raw = store.getItem("omb-webhook-credentials");
-    // Stored ciphertext must not contain the plaintext secret or url.
     expect(raw).not.toContain("whsec_demo");
     expect(raw).not.toContain("hooks/wh_demo");
     expect(await loadWebhookCredentials(store)).toEqual({ "hook-2": credential });

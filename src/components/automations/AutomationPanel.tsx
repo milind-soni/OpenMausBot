@@ -52,12 +52,20 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
   // Shown only on Show: More is opened for Recent calls, often on a shared screen.
   const [secretShown, setSecretShown] = useState(false);
   const [secretCopied, setSecretCopied] = useState(false);
-  const [credential, setCredential] = useState<WebhookCredential | undefined>(undefined);
+  const [loaded, setLoaded] = useState<{ id: string; version: number; value?: WebhookCredential }>();
   const [credentialVersion, setCredentialVersion] = useState(0);
+  const webhookId = webhook?.id;
+  const credential = loaded && loaded.id === webhookId && loaded.version === credentialVersion ? loaded.value : undefined;
   useEffect(() => {
-    if (!webhook) return;
-    loadWebhookCredentials(webhookCredentialStore()).then((creds) => setCredential(creds[webhook.id]));
-  }, [webhook, credentialVersion]);
+    setSecretShown(false);
+    setSecretCopied(false);
+    if (!webhookId) return;
+    let active = true;
+    void loadWebhookCredentials(webhookCredentialStore()).then((creds) => {
+      if (active) setLoaded({ id: webhookId, version: credentialVersion, value: creds[webhookId] });
+    });
+    return () => { active = false; };
+  }, [webhookId, credentialVersion]);
   const copySecret = async (secret: string) => {
     if (await copyText(secret) !== "copied") { actions.setError(t("automations.address.copyFailed")); return; }
     setSecretCopied(true);

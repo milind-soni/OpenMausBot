@@ -49,7 +49,7 @@ export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredenti
     try {
       const response = await api(webhook ? `/api/webhooks/${webhook.id}` : "/api/webhooks", { method: webhook ? "PATCH" : "POST", body: JSON.stringify(input) });
       dispatch({ type: "webhookPatched", webhook: response.webhook });
-      if (response.credential) await onCredential(response.credential, response.webhook.id);
+      if (response.credential) await Promise.resolve(onCredential(response.credential, response.webhook.id)).catch(() => undefined);
       onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

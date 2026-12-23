@@ -1,167 +1,127 @@
 import type { WebhookCredential } from "./webhooks.js";
 
 const KEY = "omb-webhook-credentials";
-const KEY_ID = "omb-webhook-key";
-const ENCRYPTED_PREFIX = "omb-enc:";
-
-type Store = Pick<Storage, "getItem" | "setItem"> | undefined;
+type Store = Pick<Storage, "getItem" | "setItem">;
+const keys = new WeakMap<Store, Promise<CryptoKey>>();
+const encoder = new TextEncoder();
 
 function isCredential(value: unknown): value is WebhookCredential {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const candidate = value as Record<string, unknown>;
-  return [candidate.endpointUrl, candidate.secret, candidate.url].every(
-    (part) => typeof part === "string" && part.length > 0,
-  );
+  const credential = value as Record<string, unknown>;
+  return [credential.endpointUrl, credential.secret, credential.url].every(part => typeof part === "string" && part.length > 0);
 }
 
-/** Key promise cache scoped by store identity, so independent stores (tests,
- * separate renderer contexts) each initialize and persist their own key.
- * Calls sharing the same store reuse one promise. Cleared on failure so later
- * calls retry after the stored key is repaired. */
-const keyPromiseByStore = new Map<Store, Promise<CryptoKey>>();
-
-async function subtleKey(store: Store): Promise<CryptoKey> {
-  let promise = keyPromiseByStore.get(store);
-  if (!promise) {
-    promise = (async () => {
-      const acquireKey = async () => {
-        const raw = store?.getItem(KEY_ID);
-        if (raw) {
-          const jwk = JSON.parse(raw) as JsonWebKey;
-          return crypto.subtle.importKey("jwk", jwk, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-        }
-        const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
-          "encrypt",
-          "decrypt",
-        ]);
-        const jwk = await crypto.subtle.exportKey("jwk", key);
-        store?.setItem(KEY_ID, JSON.stringify(jwk));
-        return key;
+// The non-exportable key must never be written alongside the localStorage records.
+// Same-origin scripts still have access to decryption through Web Crypto.
+async function acquire(store: Store): Promise<CryptoKey> {
+  const candidate = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  if (store !== webhookCredentialStore()) return candidate;
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open(KEY, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("keys");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => resolve(open.result);
+  });
+  try {
+    return await new Promise<CryptoKey>((resolve, reject) => {
+      const tx = db.transaction("keys", "readwrite");
+      const bucket = tx.objectStore("keys");
+      const read = bucket.get("current");
+      read.onsuccess = () => {
+        if (!read.result) bucket.add(candidate, "current");
       };
-      // Atomic read-or-create across same-origin contexts. navigator.locks is
-      // only available in browser contexts; tests and Node fall back to a plain
-      // read-then-write (each tab has its own module instance, so cross-tab
-      // races are a browser-only concern).
-      if (typeof navigator !== "undefined" && (navigator as { locks?: unknown }).locks) {
-        return (navigator as { locks: { request: (name: string, fn: () => Promise<unknown>) => Promise<unknown> } }).locks.request("omb-webhook-key", async () => {
-          // Re-read inside the lock: another context may have created the key.
-          return acquireKey();
-        }) as Promise<CryptoKey>;
-      }
-      return acquireKey();
-    })().catch((error) => {
-      keyPromiseByStore.delete(store);
-      throw error;
+      tx.oncomplete = () => resolve(read.result ?? candidate);
+      tx.onabort = () => reject(tx.error);
     });
-    keyPromiseByStore.set(store, promise);
+  } finally {
+    db.close();
   }
-  return promise;
 }
 
-async function encryptValue(store: Store, plaintext: string): Promise<string> {
-  const key = await subtleKey(store);
+function keyFor(store: Store) {
+  const pending = keys.get(store);
+  if (pending) return pending;
+  const key = acquire(store).catch(error => { keys.delete(store); throw error; });
+  keys.set(store, key);
+  return key;
+}
+
+function records(store: Store): Record<string, unknown> {
+  const raw = store.getItem(KEY);
+  const parsed = raw ? JSON.parse(raw) : {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid webhook credential store");
+  return Object.assign(Object.create(null), parsed);
+}
+
+async function seal(store: Store, id: string, credential: WebhookCredential) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(plaintext);
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
-  const combined = new Uint8Array(iv.length + cipher.byteLength);
-  combined.set(iv);
-  combined.set(new Uint8Array(cipher), iv.length);
-  return ENCRYPTED_PREFIX + btoa(String.fromCharCode(...combined));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(id) },
+    await keyFor(store), encoder.encode(JSON.stringify(credential)));
+  const bytes = new Uint8Array(iv.length + cipher.byteLength);
+  bytes.set(iv);
+  bytes.set(new Uint8Array(cipher), iv.length);
+  return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
 }
 
-async function decryptValue(store: Store, ciphertext: string): Promise<string> {
-  // Legacy plaintext: no prefix, return as-is for backwards compatibility.
-  if (!ciphertext.startsWith(ENCRYPTED_PREFIX)) return ciphertext;
-  const body = ciphertext.slice(ENCRYPTED_PREFIX.length);
-  try {
-    const key = await subtleKey(store);
-    const combined = Uint8Array.from(atob(body), (ch) => ch.charCodeAt(0));
-    const iv = combined.subarray(0, 12);
-    const cipher = combined.subarray(12);
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
-    return new TextDecoder().decode(plain);
-  } catch {
-    // Encrypted entry that cannot be decrypted.
-    throw new Error("Unable to decrypt credential");
-  }
+async function unseal(store: Store, id: string, entry: string): Promise<unknown> {
+  const bytes = Uint8Array.from(atob(entry), char => char.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: encoder.encode(id) },
+    await keyFor(store), bytes.subarray(12));
+  return JSON.parse(new TextDecoder().decode(plain));
 }
 
-/** Raw stored credential records, ciphertext preserved. Aborts on invalid JSON. */
-function readRawRecords(store: Store): Record<string, unknown> {
-  const raw = store?.getItem(KEY);
-  if (!raw) return {};
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid credential store");
-  return parsed as Record<string, unknown>;
+function locked<T>(action: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks) return navigator.locks.request(KEY, action);
+  return action();
 }
 
-/** Decrypted credential map for loading; skips undecryptable entries. */
-async function readCredentials(store: Store): Promise<Record<string, WebhookCredential>> {
-  try {
-    const records = readRawRecords(store);
-    const out: Record<string, WebhookCredential> = {};
-    for (const [webhookId, entry] of Object.entries(records)) {
-      if (!isCredential(entry)) continue;
+export async function loadWebhookCredentials(store?: Store): Promise<Record<string, WebhookCredential>> {
+  const result: Record<string, WebhookCredential> = Object.create(null);
+  if (!store) return result;
+  let entries: Record<string, unknown>;
+  try { entries = records(store); } catch { return result; }
+  for (const [id, entry] of Object.entries(entries)) {
+    if (isCredential(entry)) {
+      result[id] = entry;
       try {
-        out[webhookId] = {
-          endpointUrl: await decryptValue(store, entry.endpointUrl),
-          secret: await decryptValue(store, entry.secret),
-          url: await decryptValue(store, entry.url),
-        };
-      } catch {
-        // Skip credentials that can no longer be decrypted.
-      }
+        const sealed = await seal(store, id, entry);
+        await locked(async () => {
+          const current = records(store);
+          if (JSON.stringify(current[id]) !== JSON.stringify(entry)) return;
+          current[id] = sealed;
+          store.setItem(KEY, JSON.stringify(current));
+        });
+      } catch { continue; }
+    } else if (typeof entry === "string") {
+      try {
+        const value = await unseal(store, id, entry);
+        if (isCredential(value)) result[id] = value;
+      } catch { continue; }
     }
-    return out;
-  } catch {
-    return {};
   }
+  return result;
 }
 
-export async function loadWebhookCredentials(store: Store): Promise<Record<string, WebhookCredential>> {
-  return readCredentials(store);
-}
-
-let writeLock = Promise.resolve();
-
-/** Serializes writes across mutations. A failed mutation keeps a recovered
- * promise as the queue tail so later saves/removals still run, while the
- * original mutation's rejection reaches its caller. */
-async function serializeWrite(fn: () => Promise<void>): Promise<void> {
-  const current = writeLock;
-  const queued = current.then(fn);
-  writeLock = queued.catch(() => undefined);
-  await queued;
-}
-
-export async function saveWebhookCredential(
-  store: Store,
-  webhookId: string,
-  credential: WebhookCredential,
-): Promise<void> {
-  await serializeWrite(async () => {
-    const records = readRawRecords(store);
-    records[webhookId] = {
-      endpointUrl: await encryptValue(store, credential.endpointUrl),
-      secret: await encryptValue(store, credential.secret),
-      url: await encryptValue(store, credential.url),
-    };
-    store?.setItem(KEY, JSON.stringify(records));
+export async function saveWebhookCredential(store: Store | undefined, id: string, credential: WebhookCredential): Promise<void> {
+  if (!store) return;
+  await locked(async () => {
+    const sealed = await seal(store, id, credential);
+    const current = records(store);
+    current[id] = sealed;
+    store.setItem(KEY, JSON.stringify(current));
   });
 }
 
-export async function removeWebhookCredential(store: Store, webhookId: string): Promise<void> {
-  await serializeWrite(async () => {
-    const records = readRawRecords(store);
-    delete records[webhookId];
-    store?.setItem(KEY, JSON.stringify(records));
+export async function removeWebhookCredential(store: Store | undefined, id: string): Promise<void> {
+  if (!store) return;
+  await locked(async () => {
+    const current = records(store);
+    delete current[id];
+    store.setItem(KEY, JSON.stringify(current));
   });
 }
 
-export function webhookCredentialStore(): Store {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
+export function webhookCredentialStore(): Store | undefined {
+  try { return typeof localStorage === "undefined" ? undefined : localStorage; }
+  catch { return undefined; }
 }

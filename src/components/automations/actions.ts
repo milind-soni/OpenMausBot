@@ -74,15 +74,21 @@ export function useAutomationActions() {
   const copyAddress = (webhookId: string, replace = false) => attempt(`copy:${webhookId}`, async () => {
     let credential: WebhookCredential | undefined;
     if (!replace) {
-      credential = await api(`/api/webhooks/${webhookId}/address`).then((response) => response.credential as WebhookCredential, () => undefined)
-        ?? (await loadWebhookCredentials(webhookCredentialStore()))[webhookId];
-      if (credential) await saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+      try {
+        credential = (await api(`/api/webhooks/${webhookId}/address`)).credential as WebhookCredential;
+        if (!credential) throw new Error(t("automations.address.unavailable"));
+      } catch (error) {
+        const failure = error as { status?: number; body?: { kept?: boolean } };
+        if (failure?.status !== 404 || failure.body?.kept !== false) throw error;
+        credential = (await loadWebhookCredentials(webhookCredentialStore()))[webhookId];
+      }
+      if (credential) await saveWebhookCredential(webhookCredentialStore(), webhookId, credential).catch(() => undefined);
     }
     if (!credential) {
       const response = await api(`/api/webhooks/${webhookId}/rotate`, { method: "POST" });
       credential = response.credential as WebhookCredential;
       dispatch({ type: "webhookPatched", webhook: response.webhook });
-      await saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+      await saveWebhookCredential(webhookCredentialStore(), webhookId, credential).catch(() => undefined);
     }
     if (await copyText(credential.url) !== "copied") throw new Error(t("automations.address.copyAddressFailed"));
     setCopied(webhookId);
