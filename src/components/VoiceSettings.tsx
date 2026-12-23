@@ -19,7 +19,8 @@ import {
   setRemoteVoiceProvider,
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
-import { t } from "@/lib/i18n";
+import { intlLocale, t } from "@/lib/i18n";
+import { rankedVoices } from "@/lib/meeting-voices";
 import type { LocaleKey } from "@/locales";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
@@ -173,7 +174,7 @@ export function VoiceSettings({
     api(`/api/tts/voices${query ? `?${query}` : ""}`)
       .then((r: { voices?: typeof voices; error?: string }) => {
         if (!alive) return;
-        setVoices(r.voices ?? []);
+        setVoices(provider === "system" && !windowsVoices ? rankedVoices(r.voices ?? [], intlLocale()) : r.voices ?? []);
         if (r.error) setError(r.error);
       })
       .catch(() => alive && setVoices([]))
@@ -181,7 +182,7 @@ export function VoiceSettings({
     return () => {
       alive = false;
     };
-  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice]);
+  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice, windowsVoices]);
 
   const chooseDeviceProvider = (next: RemoteVoiceProvider) => {
     setRemoteVoiceProvider(next);
