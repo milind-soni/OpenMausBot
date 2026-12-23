@@ -1,6 +1,6 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import { DATA_DIR, ensureDirs } from "../config.ts";
 import { startupModelCachePath } from "../startup-model-catalog.ts";
 import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
+import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { lightModelFor } from "../suggested-reply/light-model.ts";
@@ -32,6 +33,7 @@ import {
   validateAntigravityRuntime,
 } from "./antigravity-acp.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
+import { antigravityAgentsHome } from "./antigravity-agents-home.ts";
 import {
   ANTIGRAVITY_RELEASE_VERSION,
   resolveAntigravityReleaseAsset,
@@ -1713,5 +1715,53 @@ describe("Antigravity driver over shared ACP", () => {
       source: "user",
     });
     expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+  });
+
+  it("runs each bot's child with a home of its own whose ~/.agents/skills links only what stays on for it", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const person = mkdtempSync(join(tmpdir(), "omb-agy-person-"));
+    scratch.push(person);
+    const skills = join(person, ".agents", "skills");
+    for (const name of ["pdf", "review", "learned"]) {
+      mkdirSync(join(skills, name), { recursive: true });
+      writeFileSync(join(skills, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const [botA, botB] = ["bot-anna", "bot-ben"];
+    setNativeSkillEnabled(botA, "review", false);
+    const instanceId = "antigravity-agents-home";
+    const profile = resolve(antigravityProfileDirectory(instanceId));
+    const tokenDirectory = join(profile, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const dump = join(fake.directory, "dump.json");
+    instance = await AntigravityDriver.create({
+      instanceId, displayName: "Antigravity", enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+      environment: {
+        HOME: person, USERPROFILE: person,
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-3.8-flash", FAKE_ACP_DUMP: dump,
+      },
+    });
+    recorder = recordEvents(instance.adapter);
+    try {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "thread-anna", text: "hello", botId: botA, approvalMode: "ask", model: "gemini-3.8-flash", cwd: fake.directory });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      const homeA = antigravityAgentsHome(profile, botA);
+      const childEnv = JSON.parse(readFileSync(dump, "utf8")).env;
+      expect(childEnv.HOME).toBe(homeA);
+      expect(childEnv.USERPROFILE).toBe(homeA);
+      const linkedA = join(homeA, ".agents", "skills");
+      expect(readdirSync(linkedA).sort()).toEqual(["learned", "pdf"]);
+      expect(resolve(readlinkSync(join(linkedA, "pdf")).replace(/^\\\\\?\\/, ""))).toBe(resolve(join(skills, "pdf")));
+      const { turnId: turnB } = await instance.adapter.sendTurn({ threadId: "thread-ben", text: "hello", botId: botB, approvalMode: "ask", model: "gemini-3.8-flash", cwd: fake.directory });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnB);
+      const homeB = antigravityAgentsHome(profile, botB);
+      expect(JSON.parse(readFileSync(dump, "utf8")).env.HOME).toBe(homeB);
+      expect(readdirSync(join(homeB, ".agents", "skills")).sort()).toEqual(["learned", "pdf", "review"]);
+    } finally {
+      rmSync(join(DATA_DIR, "skill-state", botA), { recursive: true, force: true });
+      rmSync(join(DATA_DIR, "skill-state", botB), { recursive: true, force: true });
+    }
   });
 });

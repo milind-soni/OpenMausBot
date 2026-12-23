@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { SKILL_FILE_MAX_BYTES } from "../../shared/skill-md.ts";
 import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage.ts";
 import type { AppConfig } from "../config.ts";
 import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setImportedSkillEnabled } from "../imported-skills.ts";
@@ -10,6 +11,7 @@ import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
 import { skillBurgerEnabled, workflowSkillListings } from "../skill-burger/store.ts";
 import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
+import { archiveOrphanSkillDir, listBotOrphanSkillDirs, reimportOrphanSkillDir, type OrphanSkillSummary } from "../skill-orphans.ts";
 import {
   formatSkillScanWarning, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill,
   scanSkillText, setSkillEnabled,
@@ -73,6 +75,8 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       // The thread names a folder on disk: only one of this bot's own threads may pick it.
       const asked = url.searchParams.get("threadId");
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;
+      const orphans: OrphanSkillSummary[] = listBotOrphanSkillDirs(bot.id)
+        .map(({ name, hasSkillMd, fileCount, unsafe }) => ({ name, hasSkillMd, fileCount, unsafe }));
       if (skillsLibraryEnabled(cfg)) {
         const { skills, library } = listBotSkillsWithOrigin(bot, bot.assignedSkills);
         const names = new Set(skills.map((skill) => skill.name));
@@ -81,6 +85,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           library,
           assignedSkills: store.bot(m[1])!.assignedSkills,
           staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
+          ...(orphans.length ? { orphans } : {}),
         });
       }
       const skills = listBotSkills(bot, threadId);
@@ -89,6 +94,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       return json(res, 200, {
         skills: [...withAllBotsOffer(bot, auth, skills), ...burgers],
         staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
+        ...(orphans.length ? { orphans } : {}),
       });
     }
     if (m && method === "POST") {
@@ -189,6 +195,23 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (origin === "native") return json(res, 404, { error: `"${name}" comes from this bot's engine and can't be removed here.` });
       return json(res, 404, { error: removed.error });
     }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/skills\/orphans\/([a-z0-9-]+)\/recover$/);
+    if (m && method === "POST") {
+      if (!store.bot(m[1]!)) return json(res, 404, { error: "no such bot" });
+      if (auth.kind !== "loopback" || auth.trust === "service" || fromPairedDevice(req, auth)) {
+        return json(res, 403, { error: "Recover orphaned skill folders on your computer." });
+      }
+      const parsed = z.strictObject({ action: z.enum(["archive", "reimport-disabled"]) }).safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: 'action must be "archive" or "reimport-disabled"' });
+      if (parsed.data.action === "archive") {
+        const result = archiveOrphanSkillDir(m[1]!, m[2]!);
+        if ("error" in result) return json(res, result.notFound ? 404 : 422, { error: result.error });
+        return json(res, 200, { ok: true, archived: true, ...("unlinkedSymlink" in result ? { unlinkedSymlink: true } : {}) });
+      }
+      const result = reimportOrphanSkillDir(m[1]!, m[2]!);
+      if ("error" in result) return json(res, result.notFound ? 404 : 422, { error: result.error });
+      return json(res, 201, { ok: true, skill: result.skill, skipped: result.skipped, archivedOriginal: result.archivedOriginal });
+    }
 
     m = path.match(/^\/api\/skills-library$/);
     if (m && method === "GET") {
@@ -206,7 +229,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           everyBot: index[listing.name]?.everyBot === true,
           departments: departments.withSkill(listing.name),
           tags: listing.tags ?? [],
-          version: index[listing.name]?.package?.release ?? null,
+          version: index[listing.name]?.package?.release ?? index[listing.name]?.version ?? null,
           importedAt: listing.importedAt,
           ...(listing.license ? { license: listing.license } : {}),
           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
@@ -223,6 +246,9 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
       const parsed = z.object({ text: z.string().min(1) }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "text must be the SKILL.md contents to import" });
+      if (Buffer.byteLength(parsed.data.text, "utf8") > SKILL_FILE_MAX_BYTES) {
+        return json(res, 422, { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024}KB` });
+      }
       const skill = parseSkillMd(parsed.data.text);
       if ("error" in skill) return json(res, 400, { error: skill.error });
       const installed = installLibrarySkill({

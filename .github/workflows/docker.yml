@@ -133,14 +133,29 @@ jobs:
           docker rm -f omb >/dev/null
           docker tag openmausbot:ci ghcr.io/milind-soni/openmausbot:latest
           printf 'DOMAIN=localhost\nENGINES=\n' > deploy/.env
-          docker compose -f deploy/docker-compose.yml up -d --no-build
+          # Hosted runners can reserve 443 for their outbound proxy. Keep the public origin and the container ports unchanged.
+          cat > "$RUNNER_TEMP/smoke-ports.yaml" <<'EOF'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1::80"
+                - "127.0.0.1::443"
+          EOF
+          compose() { docker compose -f deploy/docker-compose.yml -f "$RUNNER_TEMP/smoke-ports.yaml" "$@"; }
+          compose up -d --no-build
+          smoke_curl() {
+            local http https
+            http=$(compose port caddy 80)
+            https=$(compose port caddy 443)
+            curl --connect-to "localhost:80:$http" --connect-to "localhost:443:$https" "$@"
+          }
           for i in $(seq 1 45); do
-            curl -sk -o /dev/null --max-time 2 https://localhost/.well-known/openmausbot/environment && break
+            smoke_curl -fsk -o /dev/null --max-time 2 https://localhost/.well-known/openmausbot/environment && break
             sleep 2
             if [ "$i" = "45" ]; then docker compose -f deploy/docker-compose.yml logs; echo "caddy never answered"; exit 1; fi
           done
-          code() { curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
-          body() { curl -sk --max-time 10 "$@"; }
+          code() { smoke_curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
+          body() { smoke_curl -sk --max-time 10 "$@"; }
           H=https://localhost
           grep -q '"environmentId"' <<<"$(body $H/.well-known/openmausbot/environment)"   # descriptor is public
           grep -q '^{"app":"openmausbot"}$' <<<"$(body $H/api/health)"             # the probe is public, and says only the app name
@@ -153,7 +168,7 @@ jobs:
           pcode=$(grep -o 'code=[A-Z2-9-]*' <<<"$pairing" | head -1 | cut -d= -f2)
           test -n "$pcode"
           jar=$(mktemp)
-          paired=$(curl -sk --max-time 10 -c "$jar" -D - -X POST $H/api/auth/pair -H 'content-type: application/json' -d "{\"code\":\"$pcode\",\"cookie\":true}")
+          paired=$(smoke_curl -sk --max-time 10 -c "$jar" -D - -X POST $H/api/auth/pair -H 'content-type: application/json' -d "{\"code\":\"$pcode\",\"cookie\":true}")
           grep -qi 'set-cookie: omb_session_' <<<"$paired"                        # cookie session
           grep -qi 'Secure' <<<"$paired"                                          # over TLS the cookie is Secure
           grep -qi 'HttpOnly' <<<"$paired"
@@ -166,14 +181,14 @@ jobs:
           grep -q error <<<"$(body -X POST $H/hooks/wh_nope)"                      # hook path reaches the receiver without a session
           # The event stream never ends, so curl's own --max-time exit (28) is expected;
           # the proof is that bytes arrived within the window (a buffering proxy sends none).
-          sse=$( (curl -sk -b "$jar" -N --max-time 4 $H/api/events || true) | head -c 64 )
+          sse=$( (smoke_curl -sk -b "$jar" -N --max-time 4 $H/api/events || true) | head -c 64 )
           test -n "$sse"                                                           # SSE streams, not buffered
           grep -q '"baseUrl":"https://localhost"' <<<"$(body -b "$jar" $H/api/webhooks)"   # OMB_WEBHOOK_PUBLIC_URL is advertised
           test "$(code $H/api/bots)" = 403                                        # and without the cookie it is still closed
           # Caddy has its own container and reaches the server over a Unix socket, so HTTPS comes back by itself
           # whenever the server does. When Caddy shared the server's network, each of these left it in the old,
           # dead network: 443 refused while both containers said healthy.
-          C="docker compose -f deploy/docker-compose.yml"
+          C=compose
           back() { # $1: what happened; HTTPS through Caddy answers again within two minutes, and is still remote
             for i in $(seq 1 60); do
               if grep -q '^{"app":"openmausbot"}$' <<<"$(body $H/api/health || true)" && [ "$(code $H/api/bots)" = 403 ]; then echo "HTTPS back after: $1"; return 0; fi
