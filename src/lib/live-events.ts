@@ -20,8 +20,10 @@ let livePhaseNow: LivePhase = "idle";
 export function livePhase(): LivePhase {
   return livePhaseNow;
 }
+const isHiddenBrowser = (platform: Pick<LiveEventsPlatform, "isVisible">) =>
+  !globalThis.window?.ogb?.platform && !platform.isVisible();
 const holdReason = (platform: Pick<LiveEventsPlatform, "isOnline" | "isVisible">): LivePhase | null =>
-  !platform.isOnline() ? "offline" : !platform.isVisible() ? "hidden" : cloudAsleep() ? "asleep" : null;
+  !platform.isOnline() ? "offline" : isHiddenBrowser(platform) ? "hidden" : cloudAsleep() ? "asleep" : null;
 
 export function retryLiveEvents(): void {
   window.dispatchEvent(new Event(RETRY_LIVE_EVENTS));
@@ -313,15 +315,17 @@ export function openLiveEvents(
   let connect: () => void;
   const scheduleReconnect = () => {
     // A Cloud home that went to sleep: reconnecting would wake it. The person's next action does (src/lib/cloud-power.ts).
-    if (!stopped) livePhaseNow = holdReason(platform) ?? "retrying";
-    if (stopped || retryTimer !== null || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped) return;
+    const hold = holdReason(platform);
+    livePhaseNow = hold ?? "retrying";
+    if (retryTimer !== null || hold) return;
     const exponent = Math.min(retryAttempt, 20);
     const delay = Math.min(retryMaxMs, retryMinMs * 2 ** exponent);
     retryAttempt += 1;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      if (!platform.isVisible()) return;
-      unlessAsleep(() => { if (platform.isVisible()) connect(); });
+      if (isHiddenBrowser(platform)) return;
+      unlessAsleep(() => { if (!isHiddenBrowser(platform)) connect(); });
     }, delay);
   };
   /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
@@ -363,7 +367,7 @@ export function openLiveEvents(
   let quietCheck: ReturnType<typeof setInterval> | null = null;
   const stopQuietCheck = () => { quietByDesktop = false; if (quietCheck !== null) clearInterval(quietCheck); quietCheck = null; };
   const checkQuiet = () => {
-    if (stopped || !quietByDesktop || !cloudAsleep() || !platform.isVisible() || !platform.isOnline() || askingDesktop) return;
+    if (stopped || !quietByDesktop || !cloudAsleep() || isHiddenBrowser(platform) || !platform.isOnline() || askingDesktop) return;
     const asking = platform.asleepElsewhere?.(false) ?? null;
     if (!asking) return;
     askingDesktop = true;
@@ -531,7 +535,7 @@ export function openLiveEvents(
   /** `person`: the window came to the front, so it reconnects at once (waking the Cloud); otherwise it asks first (`unlessAsleep`). */
   const recover = (person = false) => {
     // Background tabs suspend timers and network delivery: recover once on wake.
-    if (stopped || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped || holdReason(platform)) return;
     if (source && sourceIsSocket && !helloReceived) return;
     if (!source || shouldReconnectLiveEvents(lastHeardAt, platform.now(), staleMs)) {
       if (person) reconnectNow(source !== null);

@@ -719,7 +719,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       await whileClosed?.();
       home = launchHome();
       localProfiles = makeLocal();
-      await openStartPlace({ home, places: homePlaces, profiles: localProfiles, server: async () => false });
+      await openStartPlace({ home, places: homePlaces, profiles: localProfiles, ensureWindow: () => {}, server: async () => false });
       if (railRef) await railRef.loadURL(`${localOrigin}/rail`);
     },
     cloudOrigin, localOrigin, teamOrigin, otherOrigin, window: win, get home() { return homeRef!; }, account, network, admin, cloudRequests, notifications, hostCache,
