@@ -186,5 +186,5 @@ export function createTelegramHost(deps: MessagingDeps & {
     }
     return json(res, 200, telegram.status(person));
   };
-  return { route, forgetPerson: telegram.forgetPerson, start() { telegram.start(); started(); }, stop: telegram.stop, scrub: telegram.scrub };
+  return { route, forgetPerson: telegram.forgetPerson, start() { telegram.start(); started(); }, stop: telegram.stop, scrub: telegram.scrub, heldCount: telegram.heldCount };
 }
