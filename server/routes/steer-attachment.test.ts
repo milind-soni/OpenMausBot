@@ -681,6 +681,26 @@ describe("room steer acknowledgement", () => {
     cancelChannelMessage(room.id, queued.id);
   });
 
+  it("says the meeting is over when a refused steer's line was dropped with it", async () => {
+    const { store, room } = roomFixture();
+    const queued = queueChannelMessage(room.id, room.threadId, "one more thing", { meetingId: "meeting" });
+    const base = await listen([createChannelRoutes({
+      store,
+      routines: () => null,
+      groupSpeakers: new Map(),
+      runningTurnInstance: () => ({ adapter: { capabilities: { queueing: true }, steer: async (): Promise<SteerOutcome> => "refused" } }),
+      engineSteersImages: () => false,
+      speakerOnHandedWork: () => false,
+      userName: () => "Alex",
+      groupThreadIsWorking: () => false,
+      drainQueuedChannelSends: () => { cancelChannelMessage(room.id, queued.id); return "ended"; },
+    } as unknown as ChannelRouteDeps)]);
+    const response = await fetch(`${base}/api/groups/${room.id}/queue/${queued.id}/steer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId: room.threadId }),
+    });
+    expect([response.status, await response.json()]).toEqual([409, { error: "This meeting has ended.", code: "meeting_over" }]);
+  });
+
   it("answers a concurrent steer of any submitted line as pending, and a waiting line as ahead", async () => {
     const { store, room } = roomFixture();
     const firstLine = queueChannelMessage(room.id, room.threadId, "first eligible line");

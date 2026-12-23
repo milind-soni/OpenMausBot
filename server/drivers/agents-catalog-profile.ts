@@ -40,6 +40,8 @@ export interface CatalogProfile {
   localVm?: boolean;
   /** A room's thread: the wait tools are not mounted, since a room holds no wait. */
   room?: boolean;
+  /** A room thread a meeting was held in: meeting_work is mounted. */
+  roomMeeting?: boolean;
   imageGeneration?: boolean;
   /** A video provider's key is saved: generate_video is mounted. Absent means off. */
   videoGeneration?: boolean;
@@ -75,6 +77,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     computerSelection: env.OMB_COMPUTER_SELECTION === "1",
     localVm: env.OMB_LOCAL_VM !== "0",
     room: env.OMB_ROOM === "1",
+    roomMeeting: env.OMB_ROOM_MEETING === "1",
     imageGeneration: env.OMB_IMAGE_GENERATION === "1",
     videoGeneration: env.OMB_VIDEO_GENERATION === "1",
     hindsight: env.OMB_HINDSIGHT === "1",
