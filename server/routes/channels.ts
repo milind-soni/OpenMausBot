@@ -68,7 +68,6 @@ export interface ChannelRouteDeps {
     | "patchMessage" | "group" | "groupTaskByThread" | "bot" | "switchGroupTask" | "patchGroupTask" | "patchGroup" | "markGroupThreadUnread" | "messagesFor" | "groupTasks" | "deleteGroupTasks" | "deleteGroup"
     | "createGroupTask" | "forkGroupTask" | "appendMessage">;
   cfg: Pick<AppConfig, "budgets">;
-  /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
   /** The desktop app owns this server, so a loopback caller is its owner. */
   desktopManaged: boolean;
@@ -131,7 +130,6 @@ export interface ChannelRouteDeps {
   /** What a resent line may have been saved as by `boardReply`. */
   boardAddressed?(groupId: string, threadId: string, text: string): string | null;
   cancelGroupTurnOperations(groupId: string, threadId: string): void;
-  /** Whether this bot's live turn in the thread is a job another bot handed it. */
   speakerOnHandedWork(threadId: string, botId: string): boolean;
   drainQueuedChannelSends(threadId?: string): ChannelQueueDrainResult | undefined;
   clearTurnDigestState(threadId: string): void;
@@ -604,7 +602,6 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
           if (speech && (req.aborted || res.destroyed || !sameRoomAudience(deps, auth, current, threadId, body.audience))) {
             return { code: "speech_changed", error: "room audience changed" };
-          }
           }
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {
