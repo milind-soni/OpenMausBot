@@ -39,6 +39,10 @@ ipcRenderer.on("places-together:new-bot", () => {
 });
 ipcRenderer.on("places-together:new-bot-cancel", () => { pendingNewBotAt = null; });
 let pendingNotificationOpen = null;
+const notificationDenyListeners = new Set();
+ipcRenderer.on("desktop-notifications:deny", (_event, target) => {
+  for (const listener of notificationDenyListeners) listener(target);
+});
 const notificationOpenListeners = new Set();
 ipcRenderer.on("desktop-notifications:open", (_event, target) => {
   if (!notificationOpenListeners.size) {
@@ -876,6 +880,10 @@ const bridge = {
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
+    onDeny: (cb) => {
+      notificationDenyListeners.add(cb);
+      return () => notificationDenyListeners.delete(cb);
+    },
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {

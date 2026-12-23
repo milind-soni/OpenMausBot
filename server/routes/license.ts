@@ -11,6 +11,7 @@ import type { IncomingMessage } from "node:http";
 import { licenseEverOffered, licenseFilesUsed, licenseProofMatch, licenseState, type LicenseState } from "../enterprise.ts";
 import { CONNECTOR_HEADER, LICENSE_PROOF_HEADER } from "../license-proof.ts";
 import { seatDomains, seatsInUse } from "../license-seats.ts";
+import { tenantsInUse } from "../license-tenants.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext } from "./pass.ts";
 
@@ -27,7 +28,8 @@ export function licenseForConnector(state: LicenseState) {
   return { valid: state.valid, plan: state.plan, seats: state.seats, expiresAt: state.expiresAt, graceDaysLeft: state.graceDaysLeft, source: state.source };
 }
 
-/** What the owner's Settings shows: the state, how many people can sign in now, whether licence files are used here at all
+/** What the owner's Settings shows: the state, how many people can sign in now, how many tenants have a platform
+ * installation, whether licence files are used here at all
  * (false on a desktop or a Cloud home), whether the licence in force is one the MausBot connector delivered and still
  * reads, and `shown`: whether Settings has a licence card at all. That is a server that reads licence files and has, or
  * has had, a licence, or that the connector reads; a free server that never had a licence shows nothing new. */
@@ -35,7 +37,7 @@ export function licenseForSettings(state: LicenseState, now: number = Date.now()
   const recent = (at: number | null) => at !== null && now - at < CONNECTED_MS;
   const connected = recent(connectorReadAt) && state.source === "file";
   const files = licenseFilesUsed();
-  return { ...state, seatsUsed: seatsInUse(), seatDomains: seatDomains(), files, connected, shown: files && (licenseEverOffered() || state.source !== null || recent(connectorSeenAt)) };
+  return { ...state, seatsUsed: seatsInUse(), seatDomains: seatDomains(), tenantsUsed: tenantsInUse(), files, connected, shown: files && (licenseEverOffered() || state.source !== null || recent(connectorSeenAt)) };
 }
 
 const proofOf = (req: IncomingMessage): string | undefined => {
