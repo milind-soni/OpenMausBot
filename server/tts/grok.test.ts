@@ -102,4 +102,12 @@ describe("Grok voice", () => {
     contentType = "audio/mp3; charset=binary";
     expect((await (await voice()).speak(config, "hi")).mime).toBe("audio/mpeg");
   });
+
+  it("refuses audio past the shared speech cap instead of holding it in memory", async () => {
+    audio = Buffer.alloc(8 * 1024 * 1024 + 1);
+    const { speak } = await voice();
+    let error: Error | null = null;
+    try { await speak(config, "hi"); } catch (e) { error = e as Error; }
+    expect(error?.message ?? "audio came back without an error").toMatch(/larger than 8 MB/);
+  });
 });

@@ -54,7 +54,7 @@ A note posted to a shared room works the same way: the agent records the note, t
 
 Voice notes can be turned off per agent. The switch sits with the voice settings in the agent profile; while it is off, the agent is not offered the voice-note tool at all, even with a voice configured.
 
-The audio itself is an mp3 file in the attachments directory on your computer, with a generated name and owner-only permissions. It counts against the same 512 MiB attachment quota as images and documents.
+The audio itself is an mp3 file in the attachments directory on your computer, with a generated name and owner-only permissions. It shares an upload quota with images and documents. The default is 4 GiB on local and self-hosted servers and 8 GiB on personal and team Cloud services. Server operators can set `OMB_ATTACHMENTS_MAX_BYTES` to a positive whole number of bytes and restart the server to change the quota.
 
 ## Call mode
 
@@ -100,6 +100,8 @@ Live calls are free for everyone, from the desktop app, a web browser or your ph
 ## Dictation
 
 On macOS, the composer microphone uses Apple's local speech recognition. On Windows and Linux it uses Fish Audio speech-to-text with the Fish Audio key you saved for voices. Click the microphone to start and click it again to stop. The clip is sent to Fish Audio when you stop, with the silence trimmed, and the text lands in the composer. The microphone is hidden until a Fish Audio key is saved. A server's page in a browser has no dictation.
+
+When ElevenLabs Scribe turns your speech into text, the transcript is word for word. On a server you run, set `OMB_HEAR_NO_VERBATIM=1` in its environment and Scribe leaves out filler words, false starts and non-speech sounds. Fish Audio and DeepSeek are not affected.
 
 ## Memory
 

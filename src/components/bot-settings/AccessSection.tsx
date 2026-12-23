@@ -16,6 +16,7 @@ import { isOwnThreadFolder } from "../../../shared/thread-folder";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
+import { GrantDetails, grantLabel } from "../GrantDetails";
 import { Switch } from "../SettingsPrimitives";
 import { PrivateDesktopFolders } from "./PrivateDesktopFolders";
 import { KeepDesktopRunning } from "./KeepDesktopRunning";
@@ -676,6 +677,7 @@ export function AccessSection({
 
   const webhooks = state.webhooks.filter((webhook) => webhook.botId === bot.id);
   const alwaysAllow = bot.alwaysAllow ?? [];
+  const aiName = (id: string) => state.instances.find((instance) => instance.instanceId === id)?.displayName;
   const shows = (part: AccessPart) => !parts || parts.includes(part);
 
   return (
@@ -850,10 +852,10 @@ export function AccessSection({
           <div className="mt-3 divide-y divide-hairline/40 overflow-hidden rounded-lg border border-hairline/40">
             {alwaysAllow.map((entry) => (
               <div key={entry} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink">{entry}</span>
+                <GrantDetails entry={entry} aiName={aiName} instances={state.instances.map((instance) => instance.instanceId)} />
                 <button
                   type="button"
-                  aria-label={t("botAccess.always.remove", { entry })}
+                  aria-label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName, state.instances.map((instance) => instance.instanceId)) })}
                   onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
                   className="shrink-0 rounded-md px-2 py-1 text-[12px] text-ink-secondary hover:bg-danger/10 hover:text-danger"
                 >

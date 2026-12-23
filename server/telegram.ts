@@ -257,6 +257,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     save(s);
     for (const group of s.state.groups) if (group.pending.length) void s.delivery.flush(group);
   }
+  const heldValues = (): string[] => active ? [active.state.token, ...[...active.pairs.values(), ...active.links.values()].map(({ nonce }) => nonce)] : [];
   function disconnect() {
     stop();
     try { disk.clear(); problem = undefined; }
@@ -265,11 +266,9 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   return {
     start, stop, status, disconnect, forgetPerson,
     scrub(text: string) {
-      if (!active) return text;
-      let clean = text.replaceAll(active.state.token, "[redacted]");
-      for (const { nonce } of [...active.pairs.values(), ...active.links.values()]) clean = clean.replaceAll(nonce, "[redacted]");
-      return clean;
+      return heldValues().reduce((clean, value) => clean.replaceAll(value, "[redacted]"), text);
     },
+    heldCount: () => heldValues().length,
     pending(threadId?: string) {
       for (const route of pending) {
         if (!route.pending.length) pending.delete(route);

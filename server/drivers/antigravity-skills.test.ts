@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -43,6 +43,17 @@ describe("Antigravity skill staging", () => {
     expect(readFileSync(join(target, "..", "references", "guide.md"), "utf8")).toBe("Reviewed reference");
   });
 
+  it("keeps a long side-file path referenced by a previously installed skill when staging", () => {
+    const { source, cwd, file } = fixture("legacy-long-path");
+    const name = `${"x".repeat(121)}.md`;
+    const reference = `references/${name}`;
+    writeFileSync(join(source, reference), "Previously installed file");
+    writeFileSync(file, `Read ${reference}.`);
+    const staged = stageAntigravitySkills({ threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file, join(source, reference)] }, cwd, true);
+    const target = JSON.parse(staged.text.slice(5)) as string;
+    expect(readFileSync(join(dirname(target), reference), "utf8")).toBe("Previously installed file");
+  });
+
   it("does not stage a path supplied only by prompt text", () => {
     const { cwd, file } = fixture("unselected");
     const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [] };
@@ -58,6 +69,30 @@ describe("Antigravity skill staging", () => {
     writeFileSync(target, "Unreviewed");
     expect(() => stageAntigravitySkills(turn, cwd, true)).toThrow("staged skill files changed");
     expect(readFileSync(file, "utf8")).toBe("Read references/guide.md.");
+  });
+
+  it.each([true, false])("reports only safe staging details (native: %s)", (native) => {
+    const { cwd, file } = fixture("private-name-" + String(native));
+    const turn = { threadId: "private-thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    const target = stageAntigravitySkills(turn, cwd, native).skillFiles![0]!;
+    const extra = join(dirname(target), "private-extra.md");
+    const check = (reason: string) => {
+      const expected = new RegExp("^Antigravity staged skill files changed[.] [(]" + reason + ", " + (native ? "native" : "ACP") + ", reused, version (unknown|[0-9.]+)[)]$");
+      expect(() => stageAntigravitySkills(turn, cwd, native)).toThrow(expected);
+    };
+    writeFileSync(extra, "private data");
+    check("extra entry");
+    rmSync(extra);
+    writeFileSync(target, "private data");
+    check("content");
+    expect(readFileSync(target, "utf8")).toBe("private data");
+    if (process.platform !== "win32") {
+      chmodSync(target, 0o700);
+      check("owner execute bit");
+    }
+    rmSync(target);
+    check("missing entry");
+    expect(existsSync(target)).toBe(false);
   });
 
   it("rejects source links", () => {
@@ -99,6 +134,7 @@ describe("Antigravity skill staging", () => {
     expect(readdirSync(join(folder, "references"))).toEqual(["guide.md"]);
     expect(stageAntigravitySkills(turn, cwd, true).text).toBe(staged.text);
 
+    if (process.platform !== "win32") writeFileSync(join(folder, ".cache."), "temporary");
     mkdirSync(join(folder, "references", "__pycache__"));
     writeFileSync(join(folder, "references", "__pycache__", "guide.pyc"), "bytecode");
     mkdirSync(join(folder, "node_modules", "x"), { recursive: true });
