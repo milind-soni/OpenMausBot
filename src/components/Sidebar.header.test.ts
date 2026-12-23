@@ -158,7 +158,7 @@ describe("sidebar top row", () => {
     expect(row, "the window frame's bar drags the window: no drag region here").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bh-12\b[^"]*">/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["items-center", "ps-5", "pe-3"]));
     expect(classesOf(row, "data-sidebar-top-slot")).toEqual(expect.arrayContaining(["me-2", "min-w-0", "flex-1"]));
-    expect(row).toMatch(/data-sidebar-top-slot="true"[^>]*><div data-sidebar-search-pill="true" class="[^"]*\bh-9\b[^"]*\brounded-full\b[^"]*\bbg-ink\/\[0\.06\][^"]*\bfocus-within:ring-focus\b[^"]*"><svg[^>]*width="16"[\s\S]*?<\/svg><input placeholder="Search" aria-label="Search bots and messages"/);
+    expect(row).toMatch(/data-sidebar-top-slot="true"[^>]*><div data-sidebar-search-pill="true" class="[^"]*\bh-9\b[^"]*\brounded-full\b[^"]*\bbg-ink\/\[0\.06\][^"]*\bfocus-within:ring-focus\b[^"]*"><svg[^>]*width="16"[\s\S]*?<\/svg><input[^>]*placeholder="Search" aria-label="Search bots and messages"/);
     expect(row).not.toContain("data-workspace-switcher");
     expect(html).not.toContain("Switch server:");
     const { lights, slot, buttons } = order(row);
@@ -225,7 +225,7 @@ describe("sidebar top row", () => {
     expect(row).toMatch(/^data-sidebar-top-row="simple"/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-center", "py-3"]));
     const round = [...row.matchAll(/<button(?![^>]*data-keep-open)[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
-    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Inbox and +").toEqual(["size-9", "size-8", "size-8"]);
+    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Back, Forward, Inbox and +").toEqual(["size-9", "size-8", "size-8", "size-8", "size-8"]);
     expect(row, "no room beside the traffic lights: the pill takes its own line under the row").not.toContain("data-sidebar-search-pill");
     expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div data-sidebar-search-pill="true"/);
     expect(row).toMatch(/data-rail-toggle/);

@@ -1,0 +1,94 @@
+---
+title: Embed MausBot
+description: Install the TypeScript SDK, scope a conversation to one customer record and run approved actions through MCP.
+icon: Code
+---
+
+Use the TypeScript SDK to put chat, approvals and automated tasks inside your existing app. You provide the interface and sign-in. MausBot tracks the conversation and workflow. For a single text reply, use Bot API in the bot’s advanced access settings.
+
+## Try a dealership CRM
+
+A salesperson clicks **Remind me when this car is in stock**. Your CRM saves a proposal. When the stock system confirms availability, the salesperson reviews a callback task and clicks **Approve**. A worker creates the task in the CRM and returns its ID. The workflow waits without model calls. It never calls the customer.
+
+Run this [local simulation](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/dealership.mjs) with Node 24, Git and pnpm. It uses disposable data and simulates approval.
+
+```sh
+git init omb-demo
+cd omb-demo
+git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git mausbot-sdk-v0.2.0-rc.3
+git checkout --detach FETCH_HEAD
+pnpm install --frozen-lockfile
+pnpm demo:platform --crm
+```
+
+You should see **One CRM task after two deliveries**. The demo also pauses the dealer’s subscription after approval. No task is created until access is restored.
+
+Run `pnpm demo:team` in the same checkout to create two bots, delegate a question and approve a stock check. The example uses a fake model and disposable data.
+
+## Choose how to deploy
+
+Self-host the open-source core on your own infrastructure. For production enterprise features, request a licence. For white-labelling or hosting the enterprise product for others, [contact the team](https://mausbot.com/enterprise) for partner terms. See [self-hosted onboarding](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md) for the steps from evaluation through first deployment.
+
+## Connect your admin panel
+
+- **Provision a customer.** An OMB admin enables Bot API and uses the admin setup endpoint to bind a dedicated bot to the tenant. Store the returned credentials in your secret manager.
+- **Control access.** Your backend checks the subscription and record permissions, routes each signed-in user to their own tenant and grants a short session. Your worker rechecks access before writing.
+- **Manage usage.** Enterprise Settings → Installations manages whole workspaces when fleet management is configured. Enterprise billing can show billable model usage. Your own billing service handles plans, payments and invoices. Pause subscriptions in your application. Disabling the installation deletes its history.
+
+## Install the SDK
+
+For your own product, use Node 22 or later in your backend and the matching [server release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.3).
+
+```sh
+npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.3/mausbot-sdk-0.2.0-rc.3.tgz
+```
+
+## Let your users create bots
+
+Show your own form with a name, role and approved capabilities. In a private provisioning service, check the operator’s role and choose the tenant and bot ID from your own directory. Keep the workspace admin token on that service.
+
+```ts
+import { createAdminClient } from "@mausbot/sdk"
+
+const admin = createAdminClient({
+  endpoint: process.env.OMB_ADMIN_ENDPOINT!,
+  token: process.env.OMB_ADMIN_TOKEN!
+})
+const { bot, installation } = await admin.bots.provision({
+  id: "north-sales", tenant: "north", name: "Piper",
+  instructions: "Summarize enquiries for the sales team."
+})
+```
+
+Save the one-time keys separately. Return only display fields to the form. The receiving bot must allow the sender before a backend can delegate a completed reply within the same tenant. Use separate native bots for privileged tasks. The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) covers app consent, MCP, workspaces, native rooms, Boat, VM tasks and headless Chromium.
+
+## Start a conversation
+
+Follow the [tenant setup guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform.md) to enable a dedicated bot. Give each independent customer a separate workspace when they need separate operators or storage. Store the installation ID, endpoint and backend token in a private directory keyed by tenant.
+
+```ts
+import { createTenantRouter, createSessionClient } from "@mausbot/sdk"
+
+const route = createTenantRouter(async tenant => directory.get(tenant))
+const backend = await route(identity.tenant)
+const grant = await backend.createSession({
+  subject: identity.id,
+  resource: authorizedRecord.id,
+  permissions: ["read", "chat"],
+})
+const { endpoint } = await directory.get(identity.tenant)
+const chat = createSessionClient({
+  endpoint, tenant: identity.tenant, token: grant.token,
+})
+const run = await chat.send({ message }, { idempotencyKey: requestId })
+```
+
+Your app supplies the authorized record details in the message or through a permitted tool. A record ID alone gives the bot no CRM data. Derive the identity from your signed-in session. Check record access before creating a grant. Reuse the same request ID for a retry. Read the result with `chat.get(run.id)`. Keep installation, worker and monitoring keys out of the browser.
+
+## Run a workflow
+
+In the server checkout, `pnpm demo:platform` starts a temporary bot, waits for a ticket event, simulates approval, resolves the ticket through MCP and archives it. Up to eight ordered actions can share one approval. Waiting uses no model calls.
+
+- [Complete MCP example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/embedded-platform.mjs)
+- [SDK and HTTP reference](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/packages/mausbot-sdk/README.md)
+- [Monitoring, encrypted backups and recovery drill](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operations.md)

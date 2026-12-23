@@ -1,7 +1,6 @@
 // The desktop app's launch, stage by stage, for usage analytics: the app's pages can count only launches that got as
-// far as a page, so main says how far each launch got. It honours the same "Share usage data and fetch website icons"
-// switch as the pages. Every event goes under this install's analytics id (desktop-prefs.mjs), the one this computer's
-// own page sends under.
+// far as a page, so main says how far each launch got. It honours the same "Share usage data" switch as the pages.
+// Every event goes under this install's analytics id (desktop-prefs.mjs), the one this computer's own page sends under.
 import { randomUUID } from "node:crypto";
 import { desktopPrivacy, usageDataForced } from "./desktop-privacy.mjs";
 import { readLastRunVersion } from "./startup-cache-eviction.mjs";

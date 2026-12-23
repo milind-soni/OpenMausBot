@@ -1,7 +1,7 @@
 // The sidebar's list of every place of the person's own (src/lib/place-list.ts), around the list this page already
 // draws for its own bots: this computer's header above it (PlaceListTop), and each other place's bots under a header of
 // their own after it (PlaceGroups). The avatars-only sidebar has no headers: a thin line stands between places.
-import type { ComponentType, Dispatch, ReactNode } from "react";
+import type { ComponentType, Dispatch } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -15,6 +15,7 @@ import { askServerSetup } from "@/lib/server-setup-request";
 import type { Action, Bot } from "@/state/store";
 import { PlaceGroupHeader } from "./PlaceGroupHeader";
 import type { BotRowProps } from "./Sidebar";
+import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarRailSeparator } from "./SidebarSimpleRail";
 
@@ -95,16 +96,13 @@ function header(list: PlaceList, place: ListedPlace, simple: boolean, dispatch: 
     onNewBot={!makes || list.searching ? undefined : own.here ? () => dispatch({ type: "newBot" }) : own.kind === "my-cloud" ? newBotInOtherPlace : () => makeOn(place, dispatch)} />;
 }
 
-/** Above this page's own list: this computer's header while places have headers. `children`: this page's own MausBot
- * as a row under that header, where the sidebar draws it in the list (never Simple's tile, which stays where it is). */
-export function PlaceListTop({ list, simple, dispatch, children }: { list: PlaceList; simple: boolean; dispatch: Dispatch<Action>; children?: ReactNode }) {
+export function PlaceListTop({ list, simple, dispatch }: { list: PlaceList; simple: boolean; dispatch: Dispatch<Action> }) {
   const { here } = list;
   const shown = list.grouped && (!list.searching || here.count > 0);
   return <>
     {/* Simple's Everyone row leaves room above this header, and search results start right under the field; Advanced's
       recent chats end in a row, so there it keeps the space every other place's header has. */}
     {shown && <div data-place-group={here.own.key} className="flex flex-col">{header(list, here, simple, dispatch, simple || list.searching)}</div>}
-    {list.grouped && list.ownShown && children}
   </>;
 }
 
@@ -120,18 +118,18 @@ export function PlaceGroups({ list, simple, dispatch, row, Item }: { list: Place
       const { loose, departments } = layPlaceGroup(place.bots, own.sections, (bot) => bot.placedFrom.chief === true);
       return <div key={own.key} data-place-group={own.key} data-place-dimmed={place.health.dim || undefined} className="flex flex-col gap-0.5">
         {list.icons ? <SidebarRailSeparator /> : header(list, place, simple, dispatch, false)}
-        {!folded && <div className={cn("flex flex-col gap-0.5", place.health.dim && "opacity-60")}>
+        <SidebarFold open={!folded} className={cn("flex flex-col gap-1", place.health.dim && "opacity-60")}>
           {loose.map(draw)}
           {departments.map((department) => {
             const departmentId = `${id}:${department.name}`, shut = !list.icons && list.collapsed(departmentId);
-            return <div key={department.name} data-place-department={department.name} className="flex flex-col gap-0.5">
-              {!list.icons && <SidebarSectionHeader name={department.name} department quiet={list.grouped} line={simple} reserveMenu={simple} collapsed={shut} reorderable={false} dragging={false}
+            return <div key={department.name} data-place-department={department.name} className="flex flex-col gap-1">
+              {!list.icons && <SidebarSectionHeader name={department.name} department line={simple} reserveMenu={simple} collapsed={shut} reorderable={false} dragging={false}
                 onToggle={list.toggle ? () => list.toggle!(departmentId) : undefined} />}
-              {!shut && department.bots.map(draw)}
+              <SidebarFold open={!shut}>{department.bots.map(draw)}</SidebarFold>
             </div>;
           })}
           {place.bots.length === 0 && !list.icons && own.state === "ready" && <p className="px-2.5 py-1.5 text-[12px] leading-4 text-ink-tertiary">{t("places.empty")}</p>}
-        </div>}
+        </SidebarFold>
       </div>;
     })}
     {!list.searching && !list.icons && <button type="button" data-place-add="" onClick={() => { askServerSetup(); dispatch({ type: "toggleAppSettings", open: true, section: "devices" }); }}

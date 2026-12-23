@@ -3,7 +3,7 @@ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 /** A command that acts on the conversation itself instead of sending a message. */
 export type ComposerThreadCommand = "archive" | "delete" | "compact" | "context" | "new";
 
-export type ComposerSlashCommandId = "goal" | "schedule" | "setup" | "burst" | "fork" | "btw" | "refine" | ComposerThreadCommand;
+export type ComposerSlashCommandId = "goal" | "schedule" | "setup" | "swarm" | "fork" | "btw" | "refine" | ComposerThreadCommand;
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string; aliases?: readonly string[] }
@@ -23,7 +23,9 @@ export function skillSlashCommands(skills: readonly SlashSkill[]): ComposerSlash
 
 export function slashCommandMatches(command: ComposerSlashCommand, query: string): boolean {
   const needle = query.toLowerCase();
-  return !needle || command.id.startsWith(needle) || command.description.toLowerCase().includes(needle) ||
+  return !needle || command.id.startsWith(needle) ||
+    (command.kind === "skill" && command.id.split("-").some((word) => word.startsWith(needle))) ||
+    command.description.toLowerCase().includes(needle) ||
     (command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.startsWith(needle))));
 }
 

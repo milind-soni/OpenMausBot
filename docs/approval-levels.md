@@ -32,7 +32,7 @@ from the operator's dedicated policy.
 
 **A thread a bot opens from a conversation takes that conversation's level**
 when the conversation has one of its own that differs from the bot's: its own
-`start_thread` (with `report_back` too), a burst's parts, and a teammate's new
+`start_thread` (with `report_back` too), a swarm's parts, and a teammate's new
 thread or work thread opened by a hand-off (`coordinate_bots`, `start_thread`
 on a teammate). It works both ways: a chat set to Full access in its composer
 opens Full access threads even on a bot saved at Ask, and a chat at Ask opens
@@ -162,7 +162,9 @@ at shutdown is left to that change's own recovery.
 OpenMausBot adds no review card of its own at any level: a bot's profile,
 working folder, model, skill, team setup and team memory changes apply at
 once and leave a one-line receipt with Undo, so the bot continues in the same
-turn. Routine requests keep their own rule until Triggers v2 replaces them,
+turn. A department set to
+**Bot notes: Ask me first** is the exception: its bots' team memory changes wait
+on a card. Routine requests keep their own rule until Triggers v2 replaces them,
 and on My Cloud a turn a guest or a webhook drove still waits for the owner. Invalid input, unavailable services, or failed
 writes return errors, not a request to approve again. An expired native
 permission request is not turned into another Allow/Deny card.

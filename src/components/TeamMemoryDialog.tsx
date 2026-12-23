@@ -5,10 +5,13 @@ import { Brain, Check, Loader2, Pencil, Pin, Plus, Trash2, X } from "lucide-reac
 
 import { api } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
+import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { imeComposing } from "@/lib/send-key";
 import type { LocaleKey } from "@/locales";
 import { cn } from "@/lib/cn";
+import { KeyHint } from "./ShortcutHint";
 import { Select } from "./Select";
+import { Segmented } from "./SettingsPrimitives";
 
 type Kind = "person" | "place" | "decision" | "term";
 
@@ -94,11 +97,11 @@ function NoteForm({ value, onChange, onSubmit, onCancel, submitLabel, disabled, 
         ref={textRef}
         value={value.detail}
         readOnly={saving}
-        rows={3}
+        rows={6}
         maxLength={600}
         onChange={(event) => onChange({ ...value, detail: event.target.value })}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || imeComposing(event.nativeEvent)) return;
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || imeComposing(event.nativeEvent)) return;
           event.preventDefault();
           onSubmit();
         }}
@@ -115,6 +118,7 @@ function NoteForm({ value, onChange, onSubmit, onCancel, submitLabel, disabled, 
         >
           {submitLabel}
         </button>
+        <KeyHint keys={isMacPlatform() ? "⌘↵" : "Ctrl+↵"} />
         <button onClick={onCancel} className="text-[13px] text-ink-secondary hover:text-ink">
           {t("common.cancel")}
         </button>
@@ -127,6 +131,11 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   const dialogRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadedIds, setLoadedIds] = useState<string[]>([]);
+  const [review, setReview] = useState<boolean>();
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewSaves = useRef(0);
+  const savingReview = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [edit, setEdit] = useState<Edit | null>(null);
   const dirtyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,9 +154,11 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
   const load = useCallback(async (keepError = false) => {
     const requestGeneration = ++generation.current;
+    const savesBefore = reviewSaves.current;
     try {
-      const result: { entries: Entry[]; loadedIds: string[] } = await api(`/api/team-memory?${query}`);
+      const result: { entries: Entry[]; loadedIds: string[]; review?: boolean } = await api(`/api/team-memory?${query}`);
       if (generation.current !== requestGeneration) return;
+      if (reviewSaves.current === savesBefore) setReview(result.review);
       setEntries(result.entries);
       setLoadedIds(result.loadedIds);
       if (!keepError) setError(null);
@@ -212,6 +223,22 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
   const accept = (entry: Entry) =>
     run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ accept: true, expectedRevision: entry.revision }) }));
+  const chooseReview = async (next: boolean) => {
+    if (savingReview.current || next === review) return;
+    savingReview.current = true;
+    setReviewBusy(true);
+    try {
+      const saved: { review: boolean } = await api(`/api/team-memory/review?${query}`, { method: "PUT", body: JSON.stringify({ review: next }) });
+      reviewSaves.current++;
+      setReview(saved.review);
+      setReviewError(null);
+    } catch (cause) {
+      setReviewError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      savingReview.current = false;
+      setReviewBusy(false);
+    }
+  };
   const remove = (entry: Entry) => run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}&revision=${entry.revision}`, { method: "DELETE" }));
   const restore = (entry: Entry, { name, detail }: { name: string; detail: string }) => {
     if (name === entry.name && detail === entry.detail) return;
@@ -289,8 +316,18 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
               </h2>
             </div>
             <p className="mt-1.5 max-w-[560px] text-[13px] leading-relaxed text-ink-secondary">
-              {t("teamMemory.description")}
+              {review !== undefined && t(review ? "teamMemory.descriptionAsk" : "teamMemory.descriptionShare")}
             </p>
+            {review !== undefined && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+                <span>{t("teamMemory.botNotes")}</span>
+                <fieldset disabled={reviewBusy}>
+                  <Segmented label={t("teamMemory.botNotes")} value={review ? "ask" : "share"} onChange={(next) => chooseReview(next === "ask")}
+                  options={[{ value: "share", label: t("teamMemory.shareAtOnce") }, { value: "ask", label: t("teamMemory.askFirst") }]} />
+                </fieldset>
+                {reviewError && <span role="alert" className="text-[12px] text-danger">{reviewError}</span>}
+              </div>
+            )}
           </div>
           <button
             onClick={close}
@@ -321,7 +358,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                       <span className="text-ink-secondary">{t(`teamMemory.kind.${entry.kind}`)}: </span>
                       <span className="font-medium text-ink">{entry.name}</span>
                       {entry.aliases.length > 0 && <span className="text-ink-secondary"> ({t("teamMemory.also")} {entry.aliases.join(", ")})</span>}
-                      <span className="text-ink"> — {entry.detail}</span>
+                      <span className="whitespace-pre-wrap break-words text-ink"> — {entry.detail}</span>
                       <span className="block text-[11px] text-ink-secondary">{t("teamMemory.source", { name: entry.source.botName })}{entry.source.quote && ` · ${t("teamMemory.sourceQuote", { quote: entry.source.quote })}`}</span>
                     </span>
                     <button
@@ -370,7 +407,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                         <span className="block px-1 text-[11px] text-ink-secondary">
                           {entry.source.botName || t("teamMemory.you")} · {new Date(entry.updatedAt).toLocaleDateString(intlLocale())} · {loadedIds.includes(entry.id) ? t("teamMemory.loaded") : t("teamMemory.searchable")}
                         </span>
-                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => restore(entry, version)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
+                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1 whitespace-pre-wrap break-words">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => restore(entry, version)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
                       </span>
                       <button aria-label={t("teamMemory.edit", { name: entry.name })} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => startEdit(entry)}><Pencil size={13} /></button>
                       <button aria-label={t(entry.pinned ? "teamMemory.unpin" : "teamMemory.pin", { name: entry.name })} aria-pressed={entry.pinned ?? false} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => void run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ pinned: !entry.pinned, expectedRevision: entry.revision }) }))}><Pin size={13} /></button>

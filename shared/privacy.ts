@@ -7,8 +7,8 @@ export type DailyCheckinForcedBy = "OMB_DAILY_CHECKIN";
 export type OffTheGridForcedBy = "OMB_OFF_THE_GRID";
 
 /**
- * GET /api/config `privacy`. `usageData`: "Share usage data and fetch website icons": page events, the desktop's launch
- * events, @devs feedback, website icons and the engines' own telemetry. `dailyCheckin`: the one anonymous check-in a
+ * GET /api/config `privacy`. `usageData`: "Share usage data": page events, the desktop's launch events, @devs feedback
+ * and the engines' own telemetry. Website icons follow neither switch. `dailyCheckin`: the one anonymous check-in a
  * day. Each is the value in force, after `…ForcedBy`, which is present only while the server's environment holds it off.
  * `offTheGrid`: MausBot sends nothing about the person; both detailed switches are then in force as off, while their own
  * kept choices (`usageDataChoice`, `dailyCheckinChoice`) stay as they were, to come back when it is turned off again. The

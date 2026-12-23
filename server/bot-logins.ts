@@ -110,9 +110,9 @@ export class BotLogins {
 
   /** Secrets are read only when one is filled. */
   async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
-    await this.fresh();
+    await Promise.all(this.providers.map((provider) => provider.freshForFill?.() ?? provider.fresh()));
     const bots = this.cardBots(botId);
-    return [
+    const collect = () => [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
         bots: login.bots, botId,
@@ -120,6 +120,11 @@ export class BotLogins {
       })),
       ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
+    const found = collect();
+    if (found.length) return found;
+    // A login added to a manager since its last read is missing from the lists just walked: ask each for one more.
+    for (const provider of this.providers) await provider.refreshOnMiss?.();
+    return collect();
   }
 
   markUsed(id: string): void {

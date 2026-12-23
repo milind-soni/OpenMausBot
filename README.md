@@ -72,14 +72,30 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Memory partner</sub>
+<br>
+<a href="https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/hindsight-logo-white.svg">
+    <img src="docs/assets/sponsors/hindsight-logo.svg" alt="Hindsight (hindsight.ai)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Long-term memory with a separate bank for each bot: turn it on in Settings and connect your Hindsight account.</sub>
+
+<br>
+<br>
+
 <sub>Ads MCP sponsor</sub>
 <br>
-<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership">
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
     <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
   </picture>
 </a>
+<br>
+<sub>Lets your bots audit your ad accounts and stage safe changes.</sub>
 
 <br>
 <br>
@@ -282,6 +298,8 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory for your bots, each with its own bank or all on one shared bank, switched on in Settings · our memory partner |
+| **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
 | **ElevenLabs · Fish Audio** | Hosted voices for bots that talk back |
@@ -347,6 +365,10 @@ openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --expor
 ```
 
 See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
+
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. Run `pnpm demo:team` to create two bots and delegate a question. See the [self-hosted onboarding guide](docs/platform-onboarding.md) and [operator SDK](docs/platform-operators.md).
 
 ## Quick start
 
@@ -492,8 +514,8 @@ see [Other model providers](apps/docs/content/docs/providers/model-providers.mdx
 ## Privacy
 
 Settings → Privacy starts with **Off the grid** (off by default, or `OMB_OFF_THE_GRID=1` on a server): on, MausBot sends
-nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data and fetch website icons** sends anonymous
-product events, @devs bug reports and requests for icons the app does not ship; turning it off also asks Gemini CLI,
+nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data** sends anonymous
+product events and @devs bug reports; turning it off also asks Gemini CLI,
 Qwen Code and Kimi CLI to turn off their own telemetry. **Daily check-in** sends one anonymous event a day so active installs can be counted. Never
 keys, names, addresses or conversations. On a server, `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns the first off for every
 page, and `OMB_DAILY_CHECKIN=0` the second. [`docs/analytics.md`](docs/analytics.md) lists everything each one sends and
@@ -558,7 +580,7 @@ scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 
-[Apache License 2.0](LICENSE) © 2026 Milind Soni and OpenMausBot contributors,
+[Apache License 2.0](LICENSE) © 2026 Supamaus Software Private Limited and OpenMausBot contributors,
 except `enterprise/`, which is source-available under its
 [own license](enterprise/LICENSE); delete that folder and what remains is the
 open-source edition. Details, including how contributions are signed off, are

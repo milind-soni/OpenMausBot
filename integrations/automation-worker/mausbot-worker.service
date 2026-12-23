@@ -1,0 +1,29 @@
+[Unit]
+Description=MausBot queue worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mausbot-worker
+Group=mausbot-worker
+StateDirectory=mausbot-worker
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/mausbot-worker
+ExecStart=/usr/bin/python3 -I /opt/mausbot-worker/worker.py /etc/mausbot-worker.json
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
