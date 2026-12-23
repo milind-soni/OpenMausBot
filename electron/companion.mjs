@@ -67,10 +67,6 @@ export function companionStartsAtLaunch({ remoteClient, serverReady }) {
   return phoneLinkStartsAtLaunch({ remoteClient, serverReady, settings: companionSettings(), pairedPhones: countPairedPhones() });
 }
 
-export function companionKeepAwakeAtRest() {
-  return companionSettings().keepAwake;
-}
-
 function writeCompanionSettings(next) {
   const file = settingsFile();
   const temporary = `${file}.${process.pid}.tmp`;

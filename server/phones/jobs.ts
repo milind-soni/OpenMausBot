@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isPhoneWrite } from "../../shared/phone-apps.ts";
 import type { PhoneJobDelivery, PhoneJobOutcome } from "../../shared/phone-jobs.ts";
 
-export { PHONE_JOB_CODES, phoneJobOutcome, type PhoneJobCode, type PhoneJobDelivery, type PhoneJobOutcome } from "../../shared/phone-jobs.ts";
+export { phoneJobOutcome, type PhoneJobDelivery, type PhoneJobOutcome } from "../../shared/phone-jobs.ts";
 
 export const PHONE_JOB_TIMEOUT_MS = 45_000;
 export const PHONE_SEND_TIMEOUT_MS = 120_000;
