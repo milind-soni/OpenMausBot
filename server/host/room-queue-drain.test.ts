@@ -11,7 +11,9 @@ afterEach(() => { vi.restoreAllMocks(); });
 function setup(name: string, meetings: Record<string, MeetingState>) {
   const groupId = `room-${name}`, threadId = `thread-${name}`;
   const messages: Partial<Message>[] = [];
+  const patchMessage = vi.fn();
   const store = {
+    patchMessage,
     group: () => ({ id: groupId }), groupTaskByThread: () => ({ threadId }), messagesFor: () => messages,
     appendMessage: (_threadId: string, message: Partial<Message>) => messages.push(message),
   } as unknown as Store;
@@ -21,11 +23,22 @@ function setup(name: string, meetings: Record<string, MeetingState>) {
     meetingState: (meetingId) => meetings[meetingId],
   });
   return {
-    drain, messages, groupId, threadId,
+    drain, messages, groupId, threadId, start, patchMessage,
     queue: (text: string, meetingId: string) => queueChannelMessage(groupId, threadId, text, { meetingId }).id,
     started: () => start.mock.calls.map(([, text]) => text),
   };
 }
+
+it("reopens only the card whose queued answer failed to start", () => {
+  const { drain, messages, groupId, threadId, start, patchMessage } = setup("failed-card", {});
+  const { id } = queueChannelMessage(groupId, threadId, "Yes", { widgetBotId: "author" });
+  for (const queueId of [id, "other"]) {
+    messages.push({ id: queueId, kind: "widget", widget: { settled: { queueId } } } as Message);
+  }
+  start.mockImplementation(() => { throw new Error("offline"); });
+  drain();
+  expect(patchMessage).toHaveBeenCalledExactlyOnceWith(threadId, id, { widget: {} });
+});
 
 it("drops a line still waiting from a meeting that has ended, and goes on with the ones after it", async () => {
   const { drain, messages, threadId, queue, started } = setup("ended-meeting", { over: "ended", now: "open" });

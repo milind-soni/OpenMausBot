@@ -4,6 +4,7 @@ import {
 } from "../channel-queue.ts";
 import { pressedTarget } from "../replies.ts";
 import { settleChatFollowups } from "../message-db.ts";
+import { reopenCancelledPress } from "../chat-widgets.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { Message, Store } from "../store.ts";
@@ -14,7 +15,7 @@ import type { RoomPick } from "../room-pointed.ts";
 export interface RoomQueueDrainDeps {
   /** Queued lines are restored and the server takes turns. */
   ready(): boolean;
-  store: Pick<Store, "group" | "groupTaskByThread" | "messagesFor" | "appendMessage">;
+  store: Pick<Store, "group" | "groupTaskByThread" | "messagesFor" | "appendMessage" | "patchMessage">;
   working(groupId: string, threadId: string): boolean;
   replyTarget(threadId: string, replyToId: string | undefined): Message | undefined;
   start(groupId: string, text: string, replyTo: Message | undefined, sendId: string | undefined, mode: "chat" | "goal", queueId: string, options: {
@@ -52,6 +53,7 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
         });
       } catch (error) {
         for (const item of items) {
+          if (item.widgetBotId) reopenCancelledPress(store, threadId, item.id);
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
             store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender, ...(item.widgetPress ? { widgetPress: item.widgetPress } : {}) });
           }
