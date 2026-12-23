@@ -44,7 +44,8 @@ import { moveBetweenTabs, PANEL_TABS, panelTabProps, scrollTabsWithWheel, TAB_PA
 import { PanelBotSettingsButton, SimplePanelHeading, SimplePanelLinks } from "./ComputerPanelHeading";
 import { AppSwitcher, RemotePanel } from "./RemotePanel";
 import { releaseComputerPanelFocus, useComputerPanelEntry, useComputerPanelViewRequests } from "@/lib/computer-panel-focus";
-import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
+import { useComputerPanelResize } from "./computer-panel-resize";
+import { ComputerPanelResizeHandle } from "./ComputerPanelResizeHandle";
 import {
   readComputerPanelView,
   tabOfView,
@@ -118,7 +119,7 @@ export function ComputerPanel({
   onOpenVmWorkspace?: (botId: string) => void;
 }) {
   const { dragProps } = useCaptionChrome();
-  const { panelWidth, maxWidth, separatorRef, separatorWidth, onSeparatorKeyDown, onResizeStart, onResizeMove, onResizeEnd } = useComputerPanelResize();
+  const resize = useComputerPanelResize();
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, dataResultFocus: s.dataResultFocus?.botId === profileBot.id ? s.dataResultFocus : undefined, signInFocus: s.signInFocus?.botId === profileBot.id ? s.signInFocus : undefined, routines: s.routines, routineRuns: s.routineRuns, computerControl: s.computerControl, bots: s.bots }), sameFields); const { dispatch, flushBotPatches } = useStoreActions();
   const liveTask = profileBot.tasks?.find((task) => task.threadId === profileBot.threadId);
   const livePlace = effectivePlace(profileBot, liveTask);
@@ -1195,24 +1196,9 @@ export function ComputerPanel({
       ref={panelRef}
       data-computer-panel
       data-panel-expanded={expanded ? "" : undefined}
-      style={expanded ? undefined : { width: panelWidth }}
+      style={expanded ? undefined : { width: resize.panelWidth }}
     >
-      <div
-        ref={separatorRef}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t("computer.resizeAria")}
-        aria-valuemin={PANEL_MIN_WIDTH}
-        aria-valuemax={maxWidth}
-        aria-valuenow={separatorWidth ?? undefined}
-        tabIndex={0}
-        onKeyDown={onSeparatorKeyDown}
-        onPointerDown={onResizeStart}
-        onPointerMove={onResizeMove}
-        onPointerUp={onResizeEnd}
-        onPointerCancel={onResizeEnd}
-        className={cn("absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/60 max-md:hidden", expanded && "hidden")}
-      />
+      <ComputerPanelResizeHandle resize={resize} hidden={expanded} />
       {/* ml-1.5 keeps the drag region clear of the resize handle: a later drag region in the DOM wins. */}
       <div {...dragProps} className="@container/paneltabs ml-1.5 py-3 pl-2.5 pr-4">
         <div className={cn("relative flex items-center justify-center", advanced ? "min-h-7" : "min-h-[34px]")}>
