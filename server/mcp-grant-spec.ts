@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { McpServerSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
 import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
-import { providerToolAllowKey } from "./provider-tool-allow.ts";
+import { providerResolvedToolAllowKey } from "./provider-tool-allow.ts";
 import type { GrantRewrite } from "./always-allow.ts";
 
 const PREFIX = "provider-tool:";
@@ -68,7 +68,7 @@ export function grantMover(servers: Record<string, GrantServer>): GrantRewrite {
         let prints = earlier.get(name);
         if (!prints) earlier.set(name, prints = earlierFingerprints(server.started));
         if (!prints.has(print)) continue;
-        const now = providerToolAllowKey(body.slice(0, at), `mcp__${name}__${body.slice(at + marker.length)}`, server.names);
+        const now = providerResolvedToolAllowKey(body.slice(0, at), { server: name, tool: body.slice(at + marker.length) }, server.names);
         if (now && now !== key && now.slice(0, now.lastIndexOf(":")) === key.slice(0, cut)) return now;
       }
     }
