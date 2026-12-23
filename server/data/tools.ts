@@ -431,12 +431,7 @@ function databaseHosts(source: string, url: URL): string[] {
   return [...hosts];
 }
 
-/** Security: a source DuckDB fetches itself is read with the server's own network, and a bot's turn chooses it. The
- * browser's and the bot box's egress gates check a destination before they connect; this reader has none, so a turn
- * could reach this machine's loopback routes, the local network or a cloud's metadata service and read the answer back
- * as a table. Every host the source can make the reader connect to is judged on the literal, before anything is
- * fetched, as the other URL validators here do (cloud-computer-files.ts); a name that resolves private is not covered
- * by a literal check, the same as those. */
+/** DuckDB uses the host network. Literal checks cannot enforce DNS or redirect policy at connection time. */
 function refuseForbiddenFetch(source: string, database: boolean): void {
   const invalid = () => fail("source_unsupported", "Choose a data source with an explicit, public network host.");
   const keyword = database && !/^[a-z]+:\/\//i.test(source);
@@ -464,9 +459,6 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const { source } = input;
   const kind = input.kind ?? "auto";
   const warnings: string[] = [];
-  // A source the reader fetches or connects to over the network, whatever branch below serves it: a database
-  // connection string opens a socket to its host as surely as a URL is downloaded from one, and its keyword form
-  // (`host=… dbname=…`) names no scheme at all.
   if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url" || kind === "postgres" || kind === "mysql") refuseForbiddenFetch(source, kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source));
   const gsheet = /^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(source);
   if (kind === "gsheet" || (kind === "auto" && gsheet)) {
