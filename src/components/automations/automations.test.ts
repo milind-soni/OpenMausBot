@@ -295,6 +295,49 @@ describe("the Automations list switch", () => {
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
     afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
+    it("keeps the filtered list when a refresh returns an incomplete folder response", async () => {
+      fixture.state.routines = [routine, evening];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      fixture.api.mockResolvedValue({});
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[role=alert]")).not.toBeNull());
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(setAll()).toBeNull();
+      fixture.api.mockRejectedValue({ status: 403 });
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).toBeNull());
+      expect(container.textContent).not.toContain("Reports");
+    });
+
+    it("filters a private folder across bots and pauses only its members", async () => {
+      fixture.state.routines = [routine, { ...evening, botId: "bot-b" }];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports", "webhook:hook-1": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(row("hook-1")).not.toBeNull();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(sorted(writes())).toEqual([["/api/routines/routine-2", false], ["/api/webhooks/hook-1", false]]));
+    });
+
     it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
       fixture.state.routines = [routine, evening];
       const confirm = vi.fn(() => true);

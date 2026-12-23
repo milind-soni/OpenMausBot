@@ -547,17 +547,18 @@ export class VaultStore {
   }
 
   /** A secret arriving from this person's other computer, under the id it has there: an MCP server's `vault:<id>` moves
-   * with it. Sent again, it replaces the one it came from; never a member's own (null). */
-  receiveSecret(input: Omit<NewSecret, "person"> & { id: string }): VaultSecret | null {
+   * with it. Sent again, it replaces the one it came from; never another person's own. */
+  receiveSecret(input: Omit<NewSecret, "person"> & { id: string; person?: string }): VaultSecret | null {
     const data = this.read();
     const secrets = data.secrets ?? [];
     const at = this.now();
     const current = secrets.find((secret) => secret.id === input.id);
-    if (current?.person) return null;
+    if (current && (!current.person || current.person !== input.person)) return null;
     checkNewSecretValue(input.value);
     const received: StoredSecret = {
       id: input.id, name: input.name, value: input.value, source: input.source, bots: input.bots, ...(input.refOnly ? { refOnly: true } : {}),
       createdAt: current?.createdAt ?? at, updatedAt: at, ...(current?.lastUsedAt === undefined ? {} : { lastUsedAt: current.lastUsedAt }),
+      ...(input.person ? { person: input.person } : {}),
     };
     this.write({ ...data, secrets: current ? secrets.map((secret) => secret.id === input.id ? received : secret) : [...secrets, received] });
     this.secretChanged(input.id);

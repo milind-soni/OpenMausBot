@@ -421,7 +421,7 @@ export class LimitResetClock {
       await this.loading;
       return this.refresh(force, background);
     }
-    const accounts = this.options.accounts();
+    const accounts = this.options.accounts().filter((account) => REPORTED_DRIVERS.has(account.driver));
     this.loadingInBackground = background;
     this.loading = (async () => {
       try {
