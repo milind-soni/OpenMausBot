@@ -153,6 +153,15 @@ it("sends a reply once as a rich message and as plain text only when Telegram re
   expect(refused.sent).toEqual(telegramChunks(reply.trim()));
 });
 
+it("falls back to the original text if Telegram refuses both rich and entity formatting", async () => {
+  const { telegram, send, parts, disk } = fixture(() => ({ state: "ended", text: "**hello**" }), account());
+  send.mockImplementationOnce(() => error(400));
+  telegram.start();
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
+  expect(parts.map(part => part.text)).toEqual(["hello", "**hello**"]);
+  expect(parts[1]?.entities).toBeUndefined();
+});
+
 it("sends HTML tags outside code as text, so Telegram neither applies nor drops them", async () => {
   const reply = "Set <your-token>, keep `<code>` and a < b.\n\n<div>\nblock\n</div>\n\n| A |\n|---|\n| <b>x</b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.";
   expect(telegramMarkdown(reply)).toBe("Set &lt;your-token>, keep `<code>` and a < b.\n\n&lt;div>\nblock\n&lt;/div>\n\n| A |\n|---|\n| &lt;b>x&lt;/b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.");

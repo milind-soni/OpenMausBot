@@ -83,8 +83,13 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
         }
         for (let i = item.sent ?? 0; i < parts.length; i++) {
           if (!allowed()) return;
-          const part = telegramFormat(parts[i]!);
-          await api.send(chatId, part.text, topic, part.entities);
+          const part = parts.length === 1 ? telegramFormat(parts[i]!) : { text: parts[i]!, entities: undefined };
+          try {
+            await api.send(chatId, part.text, topic, part.entities);
+          } catch (error) {
+            if (!part.entities || !(error instanceof TelegramError) || error.issue !== "delivery" || !allowed()) throw error;
+            await api.send(chatId, parts[i]!, topic);
+          }
           item.sent = i + 1;
           save();
         }
