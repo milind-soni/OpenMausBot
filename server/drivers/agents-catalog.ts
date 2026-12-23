@@ -25,6 +25,7 @@ import { VIDEO_TOOL_DEFINITIONS, VIDEO_TOOL_NAMES } from "./agents-video-tools.t
 import { SPEECH_TOOL_DEFINITIONS, SPEECH_TOOL_NAMES } from "./agents-speech-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
+import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -254,18 +255,19 @@ const TOOL_DEFINITIONS = [
       "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. A bounded summary of recently settled assignments includes their completion state, finish time and short result preview, so missed wakes remain discoverable. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       page: { type: "integer", minimum: 1, description: "100 per page; default 1." },
+      group_id: { type: "string", description: "A room's id: list its threads." },
     } },
   },
   {
     name: "close_thread",
     description:
-      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends; a thread_id from list_threads(group_id) closes it now. If refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         thread_id: { type: "string", description: "The thread id from list_threads or start_thread." },
-        archive: { type: "boolean", description: "Also archive it, even if closed. Not rooms or pinned." },
+        archive: { type: "boolean", description: "Also archive it, even if closed. Not pinned." },
       },
     },
   },
@@ -359,6 +361,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         group_id: { type: "string", description: "The room's id, copied exactly from list_rooms." },
         message: { type: "string", description: "The complete message to post, written for the room to read as it stands." },
+        thread_id: { type: "string", description: "A thread id from post_to_room or list_threads(group_id)." },
         attach_voice_note: { type: "boolean", description: "True to attach this turn's send_voice_note recording; the message is its caption. Call send_voice_note first." },
         mention_ids: { type: "array", items: { type: "string" }, description: "Ids of the bots a shared @name in message means." },
       },
@@ -543,7 +546,7 @@ const TOOL_DEFINITIONS = [
       required: ["text"],
     },
   },
-  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
+  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...HINDSIGHT_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
   {
     name: "memory_update",
     description:
@@ -936,6 +939,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
+    (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring

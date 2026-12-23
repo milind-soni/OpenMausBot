@@ -99,6 +99,15 @@ describe("request source for the lockout", () => {
 });
 
 describe("scopes", () => {
+  it("only opens room preview reads to signed-in clients", () => {
+    const list = "/api/groups/launch/browser-previews";
+    for (const path of [list, list + "/topic/bot"]) {
+      expect(requiredScope("GET", path)).toBe("client");
+      expect(requiredScope("POST", path)).toBe("admin");
+    }
+    expect(requiredScope("GET", list + "/topic/bot/action")).toBe("admin");
+  });
+
   it("lets signed-in clients fork bot and room conversations without opening other task actions", () => {
     for (const path of ["/api/bots/bot-1/tasks/thread-1/forks", "/api/groups/room-1/tasks/thread-1/forks"]) {
       expect(requiredScope("POST", path), path).toBe("client");

@@ -35,6 +35,7 @@ function machine(root: string, options: { failing?: string[]; beforeRun?: (argv:
     },
     writeText: (path, content) => { files.set(path, content); },
     mkdir: () => {},
+    append: () => {},
     appendOnce: () => {},
     remove: (path) => { files.delete(path); },
     health: async () => true,
