@@ -6,8 +6,11 @@ import { join } from "node:path";
 
 import { browserMatesOf, loginHeldBackFor } from "../shared/logins.ts";
 import { BotLogins, cardLoginPlace, cardSignInElsewhere, observeSignInPage } from "./bot-logins.ts";
+import { BitwardenLogins } from "./host/bitwarden-vault.ts";
+import { fillLogin } from "./login-fill.ts";
 import { TEAM_READER, VaultStore } from "./vault-store.ts";
 import type { OnePasswordLogins } from "./onepassword.ts";
+import { fakeBw, type FakeBwItem } from "./testing/fake-bw.ts";
 import { FakeLoginPage, LOGIN_FORM } from "./testing/fake-login-page.ts";
 
 let page: FakeLoginPage | null = null;
@@ -101,6 +104,49 @@ describe("a login kept to some bots, and bots that share a browser", () => {
     // A manager without one more read never breaks the fill.
     const still = new BotLogins(store, { ...provider, refreshOnMiss: undefined } as unknown as OnePasswordLogins);
     expect((await still.candidates("pepper", "example.com")).map((login) => login.username)).toEqual(["late"]);
+  });
+
+  it("refreshes Bitwarden before matching candidates so URI and username edits take effect without a manual refresh", async () => {
+    let now = 1_000_000;
+    const creds = { serverUrl: "https://vault.bitwarden.com", clientId: "user.fake", clientSecret: "fake-secret", password: "fake-master-password" };
+    const items: FakeBwItem[] = [
+      { id: "i-1", name: "Site", type: 1, login: { uris: [{ uri: "https://wrong.example.test/login", match: 3 }], username: "old-user", password: "fake-password-1" } },
+    ];
+    const fake = fakeBw({ ...creds, email: "bot@acme.test", items });
+    const bitwarden = new BitwardenLogins({ credentials: () => creds, run: fake.run, now: () => now });
+    await bitwarden.refresh();
+    const store = new VaultStore({ dataDir: mkdtempSync(join(tmpdir(), "omb-bot-logins-")) });
+    const logins = new BotLogins(store, onePassword, () => [{ id: "pepper" }], () => {}, bitwarden);
+    const tryFill = (url: string) => {
+      page?.close();
+      page = new FakeLoginPage(url, LOGIN_FORM);
+      return fillLogin({
+        submit: false,
+        candidates: (host, pageUrl) => logins.candidates("pepper", host, pageUrl),
+        available: async () => logins.sitesFor("pepper"),
+      }, {
+        engine: (args) => page!.engine(args),
+        insertText: (text) => page!.insertText(text),
+        press: (key) => page!.press(key),
+        click: (selector) => page!.click(selector),
+        remember: () => {},
+        now: () => now,
+        sleep: async () => {},
+      });
+    };
+    expect((await tryFill("https://right.example.test/login")).ok).toBe(false);
+    now += 10_000;
+    items[0]!.login!.uris = [{ uri: "https://right.example.test/login", match: 3 }];
+    expect((await tryFill("https://right.example.test/login")).ok).toBe(true);
+    expect(page!.field("#email").value).toBe("old-user");
+    now += 10_000;
+    items[0]!.login!.username = "new-user";
+    expect((await tryFill("https://right.example.test/login")).ok).toBe(true);
+    expect(page!.field("#email").value).toBe("new-user");
+    now += 10_000;
+    items[0]!.login!.uris = [{ uri: "https://other.example.test/login", match: 3 }];
+    expect((await tryFill("https://right.example.test/login")).ok).toBe(false);
+    expect(page!.field("#password").value).toBe("");
   });
 
   it("is never filled into a browser a bot it isn't kept to also signs in through", async () => {

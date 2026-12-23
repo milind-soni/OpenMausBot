@@ -321,6 +321,10 @@
           "page": {
             "type": "integer",
             "description": "100 per page; default 1."
+          },
+          "group_id": {
+            "type": "string",
+            "description": "A room's id: list its threads."
           }
         }
       },
@@ -333,7 +337,7 @@
     },
     {
       "name": "close_thread",
-      "description": "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
+      "description": "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends; a thread_id from list_threads(group_id) closes it now. If refused, do not retry it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -344,7 +348,7 @@
           },
           "archive": {
             "type": "boolean",
-            "description": "Also archive it, even if closed. Not rooms or pinned."
+            "description": "Also archive it, even if closed. Not pinned."
           }
         }
       }
@@ -649,7 +653,7 @@
     },
     {
       "name": "show_widget",
-      "description": "Use for numbers over time or across items, or options to choose from. Shows a widget in this chat: a chart, a question answered with a tap (a time, a day, one of a few options), a form prefilled (defaultValue) with what they want to change, or a live status. A pick-one is a Card with a Row of Buttons, at most six. `widget` is one JSON tree. The root is {type:\"Card\"|\"ListView\", title?, caption?, children:[...], confirm?:{label,action}, cancel?:{label,action}}. Nodes: Row, Col, Box, Spacer, Divider, Text, Title, Caption, Markdown, Badge{label,color}, Icon{name}, Image{src}, Progress{value 0-1}, Chart, Button{label,onClickAction}, Form{onSubmitAction,children}. Fields, each with a name and a short label: Select|RadioGroup{options:[{label,value}]}, DatePicker (YYYY-MM-DD), TimePicker (HH:MM), DayPicker, Checkbox, Input, Textarea. A ListView holds ListViewItem{children}; give it a name and each row a value to let the person choose one. An action is {type,payload?}; {type:\"open_url\",payload:{url}} opens a link. Labels are plain words, no emoji. A press arrives as their next message; if they type something else instead, that is their answer. Never wait for it. Call again with its widget_id to replace it in place, until it is answered. At most 8 rows. The whole widget is JSON: keep it under 32000 characters, and one action's payload (a Button's onClickAction, a Form's onSubmitAction, or a Card's confirm action) at most 2000 characters of JSON. Never ask for passwords here. In rooms it is view-only: ask in text there.",
+      "description": "Use for numbers over time or across items, or options to choose from. Shows a widget in this chat: a chart, a question answered with a tap (a time, a day, one of a few options), a form prefilled (defaultValue) with what they want to change, or a live status. A pick-one is a Card with a Row of Buttons, at most six. `widget` is one JSON tree. The root is {type:\"Card\"|\"ListView\", title?, caption?, children:[...], confirm?:{label,action}, cancel?:{label,action}}. Nodes: Row, Col, Box, Spacer, Divider, Text, Title, Caption, Markdown, Badge{label,color}, Icon{name}, Image{src}, Progress{value 0-1}, Chart, Button{label,onClickAction}, Form{onSubmitAction,children}. Fields, each with a name and a short label: Select|RadioGroup{options:[{label,value}]}, DatePicker (YYYY-MM-DD), TimePicker (HH:MM), DayPicker, Checkbox, Input, Textarea. A ListView holds ListViewItem{children}; give it a name and each row a value to let the person choose one. An action is {type,payload?}; {type:\"open_url\",payload:{url}} opens a link. Labels are plain words, no emoji. A press arrives as their next message; if they type something else instead, that is their answer. Never wait for it. Call again with its widget_id to replace it in place, until it is answered. At most 8 rows. The whole widget is JSON: keep it under 32000 characters, and one action's payload (a Button's onClickAction, a Form's onSubmitAction, or a Card's confirm action) at most 2000 characters of JSON. Never ask for passwords here. In rooms answers are visible to everyone in the thread.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -865,6 +869,10 @@
           "message": {
             "type": "string",
             "description": "The complete message to post, written for the room to read as it stands."
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "A thread id from post_to_room or list_threads(group_id)."
           },
           "attach_voice_note": {
             "type": "boolean",

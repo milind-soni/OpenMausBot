@@ -37123,7 +37123,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51480,7 +51483,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64688,7 +64694,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -79162,7 +79171,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -105992,7 +106004,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -136673,7 +136688,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -158795,7 +158813,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -176140,7 +176161,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -190738,7 +190762,10 @@
       "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
-      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
+      "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
+      "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
+      "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c"
     }
   }
 }
