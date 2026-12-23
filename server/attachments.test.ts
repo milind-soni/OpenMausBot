@@ -452,7 +452,7 @@ describe("aggregate attachment storage", () => {
 
   it.each([1, 2])("counts a committed upload after %i partial-cleanup failures and an idempotent retry", async (failures) => {
     vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", "1024");
-    onTestFinished(() => vi.unstubAllEnvs());
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const existing = saveImage(Buffer.from("x"), "image/png");
     truncateSync(existing.path, 1024 - 3);
     __resetAttachmentAccountingForTests();
