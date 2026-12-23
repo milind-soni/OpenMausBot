@@ -4074,6 +4074,13 @@
   "settings.section.people": "Personnes",
   "settings.section.skills": "Skills",
   "settings.section.vault": "Coffre",
+  "settings.vault.masked.title": "Mots masqués",
+  "settings.vault.masked.name.customWord": "Mot personnalisé",
+  "settings.vault.masked.name.githubToken": "Jeton de connexion GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Jeton de compte de service 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Secret client de l'API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Mot de passe principal Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Jeton d'accès Bitwarden Secrets Manager",
   "settings.section.workspaces": "Installations",
   "settings.simple.advanced": "Avancé",
   "settings.simple.billing.plan": "Forfait",
@@ -5115,5 +5122,6 @@
   "hindsightOffer.setUp": "Configurer",
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
-  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré"
+  "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré",
+  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté."
 }
