@@ -700,8 +700,8 @@
     ]
   },
   "default+room+meeting": {
-    "bytes": 17683,
-    "sha256": "f0131c41ce88774f4a2398111968fc7aba3da1860f71736226bd9bd9dcbb84aa",
+    "bytes": 17786,
+    "sha256": "1d6aa44c9181fd013a403e738a57febcf66fa9d0386ae5276694012d7d710243",
     "tools": [
       "tool_result_read",
       "list_room_targets",
