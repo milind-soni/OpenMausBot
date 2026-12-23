@@ -62,6 +62,7 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
     ["beside the input", { inputTokens: 5030, outputTokens: 3, cachedReadTokens: 152960, totalTokens: 157993 }, { input: 157990, output: 3, cachedInput: 152960 }],
     ["inside the input", { inputTokens: 1000, outputTokens: 10, cachedReadTokens: 800, totalTokens: 1010 }, { input: 1000, output: 10, cachedInput: 800 }],
     ["not at all", { inputTokens: 900, outputTokens: 20, totalTokens: 920 }, { input: 900, output: 20 }],
+    ["with overflowing cache reads", { inputTokens: 1e308, outputTokens: 10, cachedReadTokens: 1e308 }, { input: 1e308, output: 10 }],
     ["with no input count", { outputTokens: 20, cachedReadTokens: 800 }, { output: 20 }],
   ])("books cache reads the agent reports %s", async (_name, reported, booked) => {
     process.env.FAKE_ACP_TEXT_REPLY = "[]";

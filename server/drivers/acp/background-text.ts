@@ -296,9 +296,9 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       if (tokens) {
         usage = {
           model: model ?? input.defaultModel,
-          input: hasInput ? tokens.input : undefined,
+          input: hasInput ? count(tokens.input) ?? count(reported.inputTokens) : undefined,
           output: hasOutput ? tokens.output : undefined,
-          ...(hasInput && tokens.cachedInput !== undefined ? { cachedInput: tokens.cachedInput } : {}),
+          ...(hasInput && count(tokens.input) !== undefined && count(tokens.cachedInput) !== undefined ? { cachedInput: tokens.cachedInput } : {}),
         };
       }
       if (result?.stopReason !== "end_turn") throw new Error(`${name} background call stopped: ${String(result?.stopReason ?? "unknown")}`);
