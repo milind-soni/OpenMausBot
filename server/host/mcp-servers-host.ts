@@ -48,8 +48,6 @@ export interface McpServersHostDeps {
   forgetSignIn?(name: string): void;
   /** Rewrites the bot's saved "Always allow" grants with `move`, which answers null when it changes nothing. */
   moveGrants?(bot: Bot, move: (keys: readonly string[]) => string[] | null): void;
-  /** Servers every bot gets beside config.json's, whatever its own list: Hindsight's while it is on. */
-  memory?(bot: Bot): Record<string, McpServerSpec>;
 }
 
 const CLAIMED_FILE = (dataDir: string) => join(dataDir, "mcp-bot-servers.json");
@@ -102,7 +100,7 @@ function withRestarts(servers: Record<string, McpServerSpec>, restarts: Readonly
 }
 
 export function createMcpServersHost(deps: McpServersHostDeps) {
-  const configured = (bot: Bot): Record<string, McpServerSpec> => deps.policy({ ...customMcpServers(deps.cfg(), bot.mcpServers, bot.id), ...deps.memory?.(bot) });
+  const configured = (bot: Bot): Record<string, McpServerSpec> => deps.policy(customMcpServers(deps.cfg(), bot.mcpServers, bot.id));
   /** The bot's servers with their Vault keys read, and those whose key it can't have now, with why. */
   const keyed = (bot: Bot): { servers: Record<string, McpServerSpec>; off: McpServerOff[] } => {
     const servers: Record<string, McpServerSpec> = {}, off: McpServerOff[] = [];

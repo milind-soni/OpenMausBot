@@ -1,6 +1,13 @@
+export interface DesktopNotificationDenial {
+  threadId: string;
+  requestId: string;
+  messageId: string;
+}
+
 export interface DesktopNotificationNote {
   title: string;
   body: string;
+  denial?: DesktopNotificationDenial & { label: string };
   tag?: string;
   silent?: boolean;
   /** The bot's picture, on the page's own origin. */
@@ -28,6 +35,8 @@ export interface DesktopNotificationTest extends DesktopNotificationStatus {
 export interface DesktopNotificationsBridge {
   /** Resolves false when main shows nothing (no system support, or not this window's page): the page shows its own. */
   show(note: DesktopNotificationNote): Promise<boolean>;
+  /** A notification action for the page that showed the approval. */
+  onDeny?(cb: (target: DesktopNotificationDenial) => void): () => void;
   /** A click on one of them brought this page up: open that thread. */
   onOpen(cb: (target: { botId: string; threadId: string }) => void): () => void;
   /** Absent in an app older than this page. Null when this page may not ask. */

@@ -662,6 +662,7 @@ describe("a key that acts as the owner", () => {
     expect(task.outside).toBeUndefined();
     const turn = h.turns.at(-1)!;
     expect(turn.opts).toMatchObject({ automationSource: "api", unattended: true });
+    expect(turn.opts).not.toHaveProperty("automationRunId");
     expect(turn.opts.userMessage).toMatchObject({ via: "api", apiAsOwner: true });
     expect(turn.prompt).toContain("on their behalf at your level");
     expect(turn.prompt).not.toContain("[UNTRUSTED BOT API MESSAGE]");

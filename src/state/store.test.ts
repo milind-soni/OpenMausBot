@@ -2841,6 +2841,23 @@ describe("conversation model variant discoveries", () => {
     expect(state.modelVariantSessions.second).toBeUndefined();
   });
 
+  it("keeps discoveries for an engine that is not local, and prunes them once a local copy lacks variants", () => {
+    const placedSelection = { instanceId: "placed-engine", model: "placed/model", variant: "minimal" };
+    const placedOwner: Bot = { ...owner, modelSelection: placedSelection,
+      tasks: owner.tasks!.map((task) => ({ ...task, modelSelection: placedSelection })) };
+    const placedBase = { ...base(), providerInstanceId: "placed-engine" };
+    let state: AppState = { ...start(), instancesLoaded: true, bots: [placedOwner] };
+    state = run(state, { ...placedBase, type: "turn.started" });
+    state = run(state, { ...placedBase, type: "session.model-variants", model: placedSelection.model,
+      variants: { options: [{ id: "minimal", label: "Minimal" }], currentValue: "minimal" } });
+    expect(state.modelVariantSessions.first.variants?.currentValue).toBe("minimal");
+    const localInstances = start().instances;
+    state = reducer(state, { type: "instances", instances: localInstances });
+    expect(state.modelVariantSessions.first.variants?.currentValue).toBe("minimal");
+    state = reducer(state, { type: "instances", instances: [{ ...localInstances[0], instanceId: "placed-engine", capabilities: { modelVariants: false } }] });
+    expect(state.modelVariantSessions.first).toBeUndefined();
+  });
+
   it("clears runtime capabilities on reload while preserving the saved variant", () => {
     let state = run(start(), { ...base(), type: "turn.started" });
     state = run(state, discovery());
