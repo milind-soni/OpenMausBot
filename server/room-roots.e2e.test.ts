@@ -571,24 +571,49 @@ it("R8 runs a chained @mention as a root of its own, with the hop recorded", () 
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));
 
-it("R8 answers a direct bot @mention again for a bot that already spoke, up to three hops", () => scenario(async (f) => {
+it("R8 answers a direct bot @mention again for a bot that already spoke, up to six hops", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C0", match: ["R8B-JOB"], reply: "R8B-C0: @Mira please check the total." },
     { key: "C2", match: ["R8B-M1"], reply: "R8B-C2: @Mira and the tax line?" },
+    { key: "C4", match: ["R8B-M3"], reply: "R8B-C4: @Mira and shipping?" },
+    { key: "C6", match: ["R8B-M5"], reply: "R8B-C6: @Mira one more?" },
     { key: "C-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   f.script(mira.id,
     { key: "M1", match: ["R8B-C0"], reply: "R8B-M1: 42. @Clive anything else?" },
-    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive done." },
+    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive next?" },
+    { key: "M5", match: ["R8B-C4"], reply: "R8B-M5: shipping is 2. @Clive next?" },
     { key: "M-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   await f.post(room, "R8B-JOB: what is the week's total?");
-  await f.final(room.threadId, "R8B-M3");
-  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed", "completed", "completed"]);
-  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)"]);
-  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3"]);
+  await f.final(room.threadId, "R8B-C6");
+  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(Array(7).fill("completed"));
+  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)", "Mentioned by Mira (hop 4)", "Mentioned by Clive (hop 5)", "Mentioned by Mira (hop 6)"]);
+  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3", "C4", "M5", "C6"]);
   expect(nothingLive(f)).toEqual([]);
-}), hostTimeout(90_000));
+}), hostTimeout(120_000));
+
+it("R8 shares twelve automatic replies across branches of one message", () => scenario(async (f) => {
+  const members = [f.clive.id];
+  for (const [left, right] of [["Mira", "Bee"], ["Scout", "Aster"], ["Otto", "Quinn"]] as const) {
+    for (const [name, peer] of [[left, right], [right, left]]) {
+      const bot = await f.bot(name, "Engineering");
+      members.push(bot.id);
+      f.script(bot.id, { key: name, match: ["R8E"], repeat: true, reply: `R8E: @${peer} please check.` });
+    }
+  }
+  const room = await f.room("Engineering", members, { kind: "member", botId: f.clive.id });
+  f.script(f.clive.id, { key: "lead", match: ["R8E"], repeat: true, reply: "R8E: @Mira @Scout @Otto please review." });
+  await f.post(room, "R8E: check the totals.");
+  await f.final(room.threadId, "R8E: @Mira");
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 90_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(13);
+  await f.post(room, "R8E: check the next totals.");
+  await expect.poll(() => f.turns().length, { timeout: 60_000 }).toBeGreaterThan(13);
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 60_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(26);
+  expect(nothingLive(f)).toEqual([]);
+}), hostTimeout(150_000));
 
 it("R8 does not run a bot twice for one reply when a nested mention already woke it", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");

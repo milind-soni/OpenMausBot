@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
@@ -192,6 +192,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
 
+  /** The folders of the bot's enabled library skills: what turnSkillFiles offers, less its own and imported ones. */
+  const skillReadRoots = (bot: BotRecord): { skillReadRoots?: string[] } => {
+    if (!skillsLibraryEnabled(cfg)) return {};
+    const assigned = liveAssigned(bot), library = join(skillsLibraryRoot(), "skills");
+    const names = resolveBotSkills(liveBot(bot), assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
+    const roots = [...enabledSkillFiles(liveBot(bot), names, assigned).values()].map(dirname).filter((folder) => dirname(folder) === library).sort();
+    return roots.length ? { skillReadRoots: roots } : {};
+  };
+
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {
     if (!instance) return undefined;
     const saved = deps.engineConfig?.(instance.instanceId);
@@ -368,6 +377,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       to: change.to,
       expectSha256: entry.sha256,
       bots: store.bots,
+      botsLoaded: !store.botsUnreadable,
       patchAssigned,
     });
     if ("stale" in renamed) return { error: `skill "${change.name}" changed since it was read — read it again first` };
@@ -446,7 +456,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     turnSettings(bot: BotRecord, threadId: string, instance: TurnInstance, restrictsMcp: boolean, cwd?: string) {
       return {
         ...settingsTurnFields(cfg, DATA_DIR, restrictsMcp, undefined, cwd),
-        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : {}),
+        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : skillReadRoots(bot)),
       };
     },
 
@@ -616,6 +626,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
         to: request.from,
         expectSha256: request.sha256,
         bots: store.bots,
+        botsLoaded: !store.botsUnreadable,
         patchAssigned,
       });
       if ("stale" in renamed) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };

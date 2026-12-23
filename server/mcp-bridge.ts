@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 
-import { CONTROL_ACT_WITHIN_MS, CONTROL_CALL_LATE, CONTROL_UNCONFIRMED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
+import { CONTROL_ACT_WITHIN_MS, CONTROL_WAIT_MS, CONTROL_HANDED_BACK, CONTROL_CALL_LATE, CONTROL_UNCONFIRMED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { textOnlyErrorResultLine } from "./mcp-error-result.ts";
 import { createToolListNormalizer } from "./mcp-tool-schema.ts";
@@ -108,6 +108,7 @@ export interface ChildCalls {
 }
 
 export interface BridgeOptions {
+  discovery?: ReturnType<typeof import("./local-vm-discovery.ts").vmDiscovery>;
   command: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
@@ -178,8 +179,11 @@ export function createGateInterceptor(options: {
         await options.forward(line);
         return;
       }
+      const checkingAt = Date.now();
       const state = await options.check(frame).catch((): ControlState => ({ held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED }));
-      if (!state.held && Date.now() - arrivedAt <= actWithinMs) {
+      const now = Date.now();
+      const startupMs = Math.min(state.startupMs ?? 0, Math.max(0, now - checkingAt));
+      if (!state.held && now - arrivedAt <= CONTROL_WAIT_MS && now - arrivedAt - startupMs <= actWithinMs) {
         // A relayed call is checked once, when it arrives; the next frame's check waits until it has acted.
         await options.forward(line);
         return;
@@ -351,7 +355,11 @@ export function runMcpBridge(options: BridgeOptions): void {
   const { command, args } = resolveCliSpawn(options.command, options.args, env);
   const respawn = options.respawn;
   const spawnChild = () => spawnBridgeChild(command, args, env, options.consoleChild === true);
-  let child = spawnChild();
+  const discovery = options.discovery;
+  if (discovery && (!options.gate || options.liveness || options.respawn || options.relay)) {
+    throw new Error("Deferred discovery requires a gated Local VM");
+  }
+  let child = discovery ? undefined : spawnChild();
 
   const client = options.gate
     ? createControlClient({ url: options.gate.url, token: options.gate.token })
@@ -369,10 +377,10 @@ export function runMcpBridge(options: BridgeOptions): void {
   // Injected responses must never land inside one of the child's half-written frames.
   const rewrite = options.rewriteResponse ?? ((line: string) => line);
   const respond = (line: string) => reply(line, textOnlyErrorResultLine(rewrite(toolLists.rewriteResponse(line))));
-  const newChildCalls = () => createChildCalls((line) => child.stdin.write(line + "\n"), respawn?.stopped);
+  const newChildCalls = () => createChildCalls((line) => child?.stdin.write(line + "\n"), respawn?.stopped);
   let children = newChildCalls();
 
-  let childGone = false;
+  let childGone = Boolean(discovery);
   let stopping = false;
   let revival: Promise<boolean> | null = null;
   let initializeParams: unknown;
@@ -429,6 +437,21 @@ export function runMcpBridge(options: BridgeOptions): void {
     proc.once("error", () => finish(false));
     proc.once("close", () => finish(false));
     wireChildOutput(proc, (line) => {
+      if (discovery) {
+        if (settled) return false;
+        try {
+          const message = JSON.parse(line);
+          if (message.id === handshake && discovery.matches("initialize", message.result)) {
+            proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+            proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: handshake + "-list", method: "tools/list" }) + "\n");
+          } else if (message.id === handshake + "-list" && discovery.matches("list", message.result)) {
+            adopt();
+          } else {
+            finish(false);
+          }
+        } catch { finish(false); }
+        return true;
+      }
       if (!line.includes(handshake)) return false;
       proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
       adopt();
@@ -464,7 +487,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     const relayed = frame && options.relay?.(frame.call, children.forCall(frame.meta));
     if (!frame || !relayed) {
       if (respawn) noteRequest(line);
-      child.stdin.write(line + "\n");
+      child?.stdin.write(line + "\n");
       return;
     }
     // Fail-closed: a relayed answer is the bridge's, never the driver's, so it is not journalled. The gate check the call
@@ -476,20 +499,46 @@ export function runMcpBridge(options: BridgeOptions): void {
   let sending: Promise<void> = Promise.resolve();
   const forward = (line: string): void | Promise<void> => {
     if (!options.relay && !respawn) {
-      child.stdin.write(line + "\n");
+      child?.stdin.write(line + "\n");
       return;
     }
     sending = sending.then(() => send(line)).catch(() => {});
     return sending;
   };
+  const check = async (frame: unknown): Promise<ControlState> => {
+    if (!client) return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
+    const state = await client.state(true, options.gate?.describe?.(frame));
+    if (!discovery || !childGone || state.held) return state;
+    if (initializeParams === undefined || state.takeSequence === undefined || !(await startChild())) {
+      return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
+    }
+    const current = await client.state(true);
+    if (current.held) return current;
+    if (current.takeSequence !== state.takeSequence) return { held: true, helpOpen: false, blockedReason: CONTROL_HANDED_BACK };
+    return state;
+  };
   const intercept = createMcpBridgeInterceptor({
     answer,
     forward,
-    ...(client ? { gate: { check: (frame: unknown) => client.state(true, options.gate?.describe?.(frame)) } } : {}),
+    ...(client ? { gate: { check } } : {}),
   });
   let pendingInput = Promise.resolve();
   function fromClient(line: string): void {
     toolLists.observeRequest(line);
+    if (discovery && childGone) {
+      let request;
+      try { request = JSON.parse(line); } catch { return; }
+      if (request?.method !== "tools/call") {
+        if (request?.id == null) return;
+        const { method, id } = request;
+        if (method === "initialize") initializeParams = request.params;
+        const result = method === "initialize" ? discovery.initialize : method === "tools/list" ? discovery.list :
+          method === "ping" ? {} : method === "resources/list" ? { resources: [] } : undefined;
+        respond(JSON.stringify(result ? { jsonrpc: "2.0", id, result } :
+          { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
+        return;
+      }
+    }
     tap?.request(line);
     const completion = intercept(line);
     if (completion) pendingInput = completion;
@@ -501,10 +550,10 @@ export function runMcpBridge(options: BridgeOptions): void {
   process.stdin.on("end", () => {
     inbound.flush();
     // A final tools/call may still await the gate: close the far end only after it is forwarded.
-    void pendingInput.finally(() => child.stdin.end());
+    void pendingInput.finally(() => child?.stdin.end());
   });
 
-  const wireChildOutput = (proc: typeof child, take: (line: string) => boolean) => {
+  const wireChildOutput = (proc: ReturnType<typeof spawnChild>, take: (line: string) => boolean) => {
     const outbound = createLineSplitter((line) => {
       if (take(line) || children.take(line)) return;
       if (respawn) noteResponse(line);
@@ -513,7 +562,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     proc.stdout.on("data", (chunk) => outbound.push(chunk));
     proc.stdout.on("end", () => outbound.flush());
   };
-  wireChildOutput(child, () => false);
+  if (child) wireChildOutput(child, () => false);
 
   const detach = () => {
     process.stdin.off("data", onStdin);
@@ -521,7 +570,7 @@ export function runMcpBridge(options: BridgeOptions): void {
   };
 
   let watchdog: WatchdogHandle | null = null;
-  if (options.liveness) {
+  if (options.liveness && child) {
     const liveness = options.liveness;
     watchdog = createInactivityWatchdog({
       inactivityMs: BRIDGE_INACTIVITY_MS,
@@ -532,7 +581,7 @@ export function runMcpBridge(options: BridgeOptions): void {
         );
         process.exitCode = 1;
         detach();
-        child.kill("SIGKILL");
+        child?.kill("SIGKILL");
         // A docker wedged on a dead ssh link may never deliver close; after 45 quiet seconds nothing is buffered to truncate.
         const failsafe = setTimeout(() => process.exit(1), 2_000);
         failsafe.unref?.();
@@ -544,7 +593,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     child.stderr.on("data", touch);
   }
 
-  const childLost = (proc: typeof child) => {
+  const childLost = (proc: ReturnType<typeof spawnChild>) => {
     if (!respawn || proc !== child) return;
     childGone = true;
     children.close();
@@ -553,7 +602,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     process.stderr.write(`${options.label}: its helper stopped; a new one starts on the next call\n`);
     if (stopping) detach();
   };
-  function watchChild(proc: typeof child) {
+  function watchChild(proc: ReturnType<typeof spawnChild>) {
     proc.on("error", (error) => {
       process.stderr.write(`could not connect to ${options.label}: ${error.message}\n`);
       if (respawn) {
@@ -579,13 +628,13 @@ export function runMcpBridge(options: BridgeOptions): void {
       detach();
     });
   }
-  watchChild(child);
+  if (child) watchChild(child);
 
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
       stopping = true;
       if (childGone) process.exit(0);
-      child.kill(signal);
+      child?.kill(signal);
     });
   }
 }

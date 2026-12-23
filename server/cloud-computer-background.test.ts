@@ -259,11 +259,19 @@ describe.each([
     const processId = await start();
     processes.get(`${BOX}:${processId.split("-")[1]}`)!.stdout = "partial output";
     holdStatusAfterFirst = true;
-    const result = await call("exec_status", { process_id: processId, wait_seconds: 3 }).done;
-    expect(result.isError).not.toBe(true);
-    expect(json(result)).toMatchObject({ status: "running", stdout: "partial output", observedAt: expect.any(String), note: expect.stringContaining("may have changed") });
-    expect(calls.filter(entry => entry.method === "GET")).toHaveLength(2);
-    server.closeAllConnections();
+    const reads = vi.spyOn(globalThis, "fetch");
+    try {
+      const result = await call("exec_status", { process_id: processId, wait_seconds: 3 }).done;
+      expect(result.isError).not.toBe(true);
+      expect(json(result)).toMatchObject({ status: "running", stdout: "partial output", observedAt: expect.any(String), note: expect.stringContaining("may have changed") });
+      expect(reads).toHaveBeenCalledTimes(2);
+      const [url, init] = reads.mock.calls[1]!;
+      expect(new URL(String(url)).pathname).toBe(`${root}/${BOX}/commands/${processId.split("-")[1]}`);
+      expect(init?.signal?.aborted).toBe(true);
+    } finally {
+      reads.mockRestore();
+      server.closeAllConnections();
+    }
   });
 
   it("propagates cancellation during a follow-up status read", async () => {
@@ -274,7 +282,8 @@ describe.each([
     const controller = new AbortController();
     const pending = background.backgroundStatus(cfg, BOX, { process_id: processId, wait_seconds: 1 }, controller.signal, stoppedClock);
     await held;
-    expect(calls.filter(entry => entry.method === "GET")).toHaveLength(2);
+    const path = `${root}/${BOX}/commands/${processId.split("-")[1]}`;
+    expect(calls.filter(entry => entry.method === "GET" && entry.path === path)).toHaveLength(2);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });

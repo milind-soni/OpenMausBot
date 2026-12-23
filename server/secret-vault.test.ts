@@ -100,6 +100,27 @@ describe("secretRef", () => {
   });
 });
 
+it("expires each Vault copy independently when a turn moves from host to guest", () => {
+  const vault = new SecretVault(clock);
+  const host = join(root, "workspaces", "atlas");
+  const guest = join(root, "vm-home");
+  const original = vault.mintFile(ATLAS, "item-1", "fixture", { host, shown: host });
+  now += SECRET_FILE_TTL_MS / 2;
+  vault.mintFile(ATLAS, "item-1", "fixture", { host: guest, shown: "/workspace" });
+  const later = join(guest, SECRET_FOLDER, ATLAS.threadId, "vault-item-1");
+  const sweep = () => vault.sweep([host, guest], () => null, () => true);
+  now += SECRET_FILE_TTL_MS / 2 - 1;
+  sweep();
+  expect(existsSync(original)).toBe(true);
+  now++;
+  sweep();
+  expect(existsSync(original)).toBe(false);
+  expect(existsSync(later)).toBe(true);
+  now += SECRET_FILE_TTL_MS / 2;
+  sweep();
+  expect(existsSync(later)).toBe(false);
+});
+
 posix("secret files", () => {
   const home = () => ({ host: join(root, "workspaces", "atlas"), shown: join(root, "workspaces", "atlas") });
 

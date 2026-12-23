@@ -9,7 +9,8 @@ describe("phone tool vocabulary", () => {
     expect(phoneToolCapability("PHONE_FIND_PLACES_NEARBY")).toBe("location");
   });
   it("splits reads from writes by verb", () => {
-    expect(PHONE_TOOL_NAMES.filter((n) => !isPhoneWrite(n))).toEqual(["PHONE_LIST_EVENTS", "PHONE_GET_EVENT", "PHONE_FIND_FREE_TIME", "PHONE_LIST_REMINDERS", "PHONE_SEARCH_CONTACTS", "PHONE_GET_CONTACT", "PHONE_GET_LOCATION", "PHONE_FIND_PLACES_NEARBY", "PHONE_LIST_HOME"]);
+    expect(PHONE_TOOL_NAMES.filter((n) => !isPhoneWrite(n))).toEqual(["PHONE_LIST_EVENTS", "PHONE_GET_EVENT", "PHONE_FIND_FREE_TIME", "PHONE_LIST_REMINDERS", "PHONE_SEARCH_CONTACTS", "PHONE_GET_CONTACT", "PHONE_GET_LOCATION", "PHONE_FIND_PLACES_NEARBY", "PHONE_LIST_HOME", "PHONE_LIST_ALARMS", "PHONE_LIST_SHORTCUTS"]);
+    expect(isOutboundTool("PHONE_RUN_SHORTCUT") || isOutboundTool("PHONE_CREATE_ALARM") || isOutboundTool("PHONE_DELETE_ALARM")).toBe(false);
   });
   it("is classed by the existing outbound rules with no special case", () => {
     expect(isOutboundTool("PHONE_SEND_MESSAGE")).toBe(true);

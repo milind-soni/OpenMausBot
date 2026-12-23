@@ -1,3 +1,4 @@
+import { ChevronDown, Mail } from "lucide-react";
 import { useState } from "react";
 
 import { openExternalLink } from "@/lib/app-links";
@@ -68,9 +69,11 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
   const [error, setError] = useState<string | null>(null);
   const live = !viewOnly && Boolean(threadId) && !card.sentAt;
   // A card sent meanwhile (the bot sent it) drops what was being edited: it only shows what was sent.
+  const [expanded, setExpanded] = useState(false);
   const [sentAt, setSentAt] = useState(card.sentAt);
   if (sentAt !== card.sentAt) {
     setSentAt(card.sentAt);
+    setExpanded(false);
     setEditing(null);
   }
 
@@ -95,11 +98,23 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
   const send = (): Promise<boolean> => press({ action: "send", draftId: card.draftId, base: baseOf(card) });
   const save = (draft: EmailDraftEdit, base: EmailDraftEdit): Promise<boolean> => press({ action: "save", base, draft });
 
+  const folded = card.sentAt && !expanded;
+  const recipient = card.to.join(", ") || t("chat.emailDraft.noRecipient");
   const button = "ui-button ui-button-sm";
   return (
     <div data-email-draft={card.draftId} data-email-draft-sent={card.sentAt ? "" : undefined}
       className="flex w-full max-w-[600px] flex-col gap-2 rounded-2xl border border-hairline/45 bg-card px-3.5 py-3 shadow-sm">
-      <div className="text-[12px] font-medium text-ink-tertiary">{t(card.sentAt ? "chat.emailDraft.sent" : "chat.emailDraft.title")}</div>
+      {card.sentAt ? (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="flex min-w-0 items-center gap-2 rounded-md text-start text-[13px] text-ink">
+          <Mail aria-hidden="true" size={16} className="shrink-0" />
+          <span className="truncate font-medium">{t("chat.emailDraft.sent")}</span>
+          <bdi dir="auto" className="min-w-0 flex-1 truncate text-ink-secondary">{recipient}</bdi>
+          <ChevronDown aria-hidden="true" size={16} className={expanded ? "shrink-0 rotate-180" : "shrink-0"} />
+        </button>
+      ) : (
+        <div className="text-[12px] font-medium text-ink-tertiary">{t("chat.emailDraft.title")}</div>
+      )}
       {editing && live ? (
         <form className="flex flex-col gap-2" onSubmit={(event) => {
           event.preventDefault();
@@ -115,21 +130,21 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
             <button type="button" disabled={saving} onClick={() => { setEditing(null); setError(null); }} className={button}>{t("common.cancel")}</button>
           </div>
         </form>
-      ) : (
+      ) : folded ? null : (
         <>
-          <Line label={t("chat.emailDraft.to")} value={card.to.join(", ") || t("chat.emailDraft.noRecipient")} />
+          <Line label={t("chat.emailDraft.to")} value={recipient} />
           {card.cc.length > 0 && <Line label={t("chat.emailDraft.cc")} value={card.cc.join(", ")} />}
           {card.bcc.length > 0 && <Line label={t("chat.emailDraft.bcc")} value={card.bcc.join(", ")} />}
           <Line label={t("chat.emailDraft.subject")} value={card.subject || t("chat.emailDraft.noSubject")} />
           <p dir="auto" className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-t border-hairline/45 pt-2 text-[14px] leading-relaxed text-ink">{draftBodyText(card)}</p>
-          <div className="flex flex-wrap gap-2">
+          {!card.sentAt && <div className="flex flex-wrap gap-2">
             {live && !card.html && <button type="button" disabled={saving} aria-busy={saving || undefined} onClick={() => void send()} className={`${button} ui-button-primary`}>{t(saving ? "chat.emailDraft.sending" : "chat.send")}</button>}
             {live && !card.html && <button type="button" disabled={saving} onClick={() => setEditing({ fields: fieldsOf(card), base: baseOf(card) })} className={button}>{t("chat.emailDraft.edit")}</button>}
-            {!card.sentAt && <button type="button" onClick={() => void openExternalLink(card.url ?? GMAIL_DRAFTS)} className={button}>{t("chat.emailDraft.openInGmail")}</button>}
-          </div>
+            <button type="button" onClick={() => void openExternalLink(card.url ?? GMAIL_DRAFTS)} className={button}>{t("chat.emailDraft.openInGmail")}</button>
+          </div>}
         </>
       )}
-      {error && <p role="alert" dir="auto" className="text-[13px] text-danger">{error}</p>}
+      {!card.sentAt && error && <p role="alert" dir="auto" className="text-[13px] text-danger">{error}</p>}
     </div>
   );
 }

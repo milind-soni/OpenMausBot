@@ -104,7 +104,7 @@ function detours(from: CardBox, to: CardBox, blocking: CardBox[]): Curve[] {
 }
 
 /** A small filled triangle at the receiving end, pointing the way the work goes. */
-function arrowHead({ second, end, start }: Curve): string {
+export function arrowHead({ second, end, start }: Curve): string {
   const from = second.x === end.x && second.y === end.y ? start : second;
   const length = Math.hypot(end.x - from.x, end.y - from.y) || 1;
   const dx = (end.x - from.x) / length, dy = (end.y - from.y) / length;

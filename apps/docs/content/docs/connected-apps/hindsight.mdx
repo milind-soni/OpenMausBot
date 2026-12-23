@@ -1,0 +1,96 @@
+---
+title: Hindsight
+description: Give your bots long-term memory with Hindsight, a MausBot partner. Switch it on in Settings and paste your Hindsight Cloud key.
+icon: Brain
+---
+
+[Hindsight](https://hindsight.ai) is long-term memory for AI agents, and a MausBot partner. Bots with memory enabled can use it to pick up where you left off in earlier chats.
+
+By default it works beside each bot's own memory in MausBot, and nothing is replaced. If you would rather have Hindsight as the only memory, see [Use Hindsight instead of each bot's own memory](#use-hindsight-instead-of-each-bots-own-memory).
+
+## What you need
+
+- **A Hindsight Cloud account and API key.** Sign up at [Hindsight](https://hindsight.ai), then copy a key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect). Keys start with `hsk_`.
+
+## Setup
+
+1. Open **Settings → Features** and find **External memory**.
+2. Switch **Hindsight** on.
+3. In the app on your computer, choose **Connect with Hindsight** beside the key field. Your browser opens Hindsight's connect page; sign in, pick an organization and approve. Hindsight sends the new key back to MausBot on this computer only, MausBot checks it with Hindsight and saves it. Or paste a key in the field and choose **Save**; MausBot checks a pasted key before it keeps it too. The row then says **On for every bot**.
+
+MausBot may also offer this once in a small card, **Give your bots long-term memory**. **Set up** opens the same place in Settings. **Not now** hides the card for good.
+
+## What your bots do with it
+
+By default each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something. You can [share one bank between all bots](#one-bank-for-all-bots) instead.
+
+- **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
+- **After a reply**, MausBot can save an exchange from the bot's main conversation. Group messages have separate controls. See [Where memories are saved](#where-memories-are-saved).
+- **During a task**, the bot can also search, reflect on and add to its memories with three built-in Hindsight tools. See [Only the API, with three tools in chat](#only-the-api-with-three-tools-in-chat).
+
+This happens in your one-to-one chats with a bot and in group rooms. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
+
+### Rooms read the same bank
+
+In a group room, each bot recalls from the same bank as in a one-to-one chat (its own, or the shared bank) with the same key. That bank holds what the bot learned in your private chats, so **anything the bot recalls from it can show up in the room's reply, and everyone in the room can read it**. Only switch Hindsight on if you are happy for the bots' rooms to draw on their private chats.
+
+Automatic saving from rooms is off by default. A bot with permission to use `hindsight_retain` can still save information from a room.
+
+Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what different people said.
+
+## Where memories are saved
+
+Memories are looked up in every one-to-one chat you have with a bot and in group rooms, but MausBot only saves to Hindsight automatically from the bot's **main conversation**: the one you set with **Set as main thread** while it is open, else the bot's oldest conversation. A bot's other one-to-one conversations still get what's already in its bank, and MausBot adds nothing from them. This follows the same split MausBot makes for a bot's own memory notes, which keep its other conversations apart from the main one.
+
+So something you say in a side conversation isn't saved automatically, and won't be in the bank for the bot's other chats. To have it remembered, say it in the main conversation, or ask the bot to save it with `hindsight_retain`, which works from any conversation where the bot has the [built-in tools](#only-the-api-with-three-tools-in-chat).
+
+Group rooms are separate. They are never treated as side conversations, and a bot's turns in a room are saved whether or not it is the main conversation, only when all of these hold: **Learn from group chats** is on (one switch for every bot, off by default, in the **Memory upkeep** card at **Bot Settings → Memory**), that bot's own **Memory** and **Memory upkeep** switches are on (the Learn from group chats switch only shows while they are), the bot is a member of the room, and the room isn't visible to fewer people than the bot is (a room more private than the bot never feeds its memory). Direct-message rooms and Cloud workspaces are never saved. When eligible, a bot can send its reply and up to 12 messages since it last spoke, including other bots’ messages and speaker names. At least one message must come from a person. Rooms recall from the bank whether or not they save to it. For details, see [Rooms read the same bank](#rooms-read-the-same-bank).
+
+## Use Hindsight instead of each bot's own memory
+
+Because Hindsight adds to MausBot's memory by default, the same fact can reach a bot more than once: from its notes, from earlier chats and from Hindsight. If you want one memory, switch on **Use instead of each bot's own memory** under the Hindsight key in **Settings → Features → External memory**. It is off until you switch it on.
+
+While it is on, and Hindsight is working:
+
+- Bots no longer get their memory notes, team memory or earlier chats added to their prompt, and they don't write new notes or tidy old ones. Hindsight's memories, which they search with the three built-in Hindsight tools (see below), are the only memory they use.
+- Hindsight needs nothing from MausBot's own memory, so you don't have to leave it on.
+- A bot whose own **Memory** switch is off stays out of Hindsight too.
+
+Nothing is deleted. The notes each bot already saved stay on this computer, unchanged, and come back the moment you switch the setting off. If Hindsight is switched off, has no key, or its key is refused, bots use their own memory again until it works.
+
+## One bank for all bots
+
+By default each bot has its own bank. Switch on **One shared bank for all bots** in the same place and every bot reads and writes one bank, named `mausbot_shared`, so what one bot learns is there for the others. Use it when the bots work for you on the same things. Anything any bot saves can then be recalled by every bot.
+
+Switching between the two never deletes or moves anything:
+
+- **Per bot to shared.** Each bot's `mausbot-` bank stays in your Hindsight account with everything in it, but bots stop reading it. The shared bank fills from the next message on; it starts empty unless you have used it before, in which case MausBot reuses it with the memories already in it. Nothing is copied over.
+- **Shared back to per bot.** Each bot goes back to its own bank and finds what it had. The shared bank stays in your account until you delete it in Hindsight.
+
+To bring old memories into the shared bank, copy them in Hindsight yourself.
+
+## Cost
+
+Hindsight bills your Hindsight account, not MausBot. Saving memories is billed by the amount of text, so MausBot keeps each saved exchange to about 8,000 characters. Hindsight's pricing page has the current rates.
+
+## Turn it off
+
+Switch **Hindsight** off in **Settings → Features → External memory**. Bots stop using it from their next message. To remove the key, choose **Remove** under the switch. Your banks stay in your Hindsight account until you delete them there, and if you had Hindsight replacing each bot's own memory, the bots' own memory is back from their next message.
+
+## Only the API, with three tools in chat
+
+MausBot talks to Hindsight through its HTTP API only. **Apps** has no Hindsight card, and no Hindsight server is added to a bot's tools. If you connected the old card earlier, that connection stays in your MCP server list as one of your own servers until you remove it.
+
+Around each reply, MausBot recalls and saves automatically. On top of that, a bot with memory on gets three built-in tools in a one-to-one chat or a room, all on the bank the automatic recall and saving use (its own `mausbot-<bot id>`, or `mausbot_shared` when you switch on **One shared bank for all bots**) and with the same key. They stay available when Hindsight is used instead of the bot's own memory, since they are then how the bot reaches its memories:
+
+| Tool | What it does |
+| --- | --- |
+| `hindsight_recall` | Searches the bot's memories for what fits a question. |
+| `hindsight_reflect` | Has Hindsight think a question through from the bot's memories and answer in prose. Slower. |
+| `hindsight_retain` | Keeps one fact or note in the bot's memories. |
+
+Rooms get the tools too, from the same bank, so what a bot finds with them is visible to the room, as above. They are not offered on a Team Cloud, in another person's thread or room on your own Cloud, for a bot whose memory is off, or without a working key.
+
+Used instead of each bot's own memory, Hindsight is the only memory in rooms as well: a room's bots recall from it before each reply and have the tools. (Routines, webhooks and unattended runs still pull no memories in automatically, and the Bot API gets neither memories nor tools. A routine or webhook run has the three tools and can search Hindsight itself, but nothing is put in front of it.)
+
+Automatic saving is stricter than the tool. It only saves your main one-to-one conversation (and group rooms, under the conditions in [Where memories are saved](#where-memories-are-saved)), and skips routines, unattended turns, side threads and other people's threads. When a bot calls `hindsight_retain` it saves what it chose from any one-to-one thread or room, routines included, so use it for a fact worth keeping from one of those. Hindsight bills saving by the amount of text.
