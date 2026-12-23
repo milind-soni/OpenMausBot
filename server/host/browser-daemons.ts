@@ -93,4 +93,3 @@ export function createBrowserDaemons(options: BrowserDaemonsOptions = {}) {
     },
   };
 }
-export type BrowserDaemons = ReturnType<typeof createBrowserDaemons>;

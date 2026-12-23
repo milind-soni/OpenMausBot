@@ -14880,5 +14880,6 @@
   "automations.recipes.webhookNext": "Open in Automations to copy the address and secret, then add them on the repository's webhooks settings page on GitHub.",
   "automations.recipes.done": "The automation is paused. Verify it, then turn it on in Automations.",
   "automations.recipes.openTrigger": "Open in Automations",
-  "automations.recipes.close": "Close"
+  "automations.recipes.close": "Close",
+  "voice.microphone.lost": "The microphone you chose was disconnected, so the call can't hear you. Reconnect it, or choose another microphone in Settings, then start the call again."
 }
