@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DecisionRow } from "./decision-log.ts";
+import { changeEmptySection, ensureSections } from "./section-context.ts";
 import { TeamMemory } from "./team-memory.ts";
 import { createTeamMemoryRequests } from "./team-memory-requests.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -17,6 +18,7 @@ let rows: Row[];
 let decisions: Array<Omit<DecisionRow, "at">>;
 let requests: ReturnType<typeof createTeamMemoryRequests>;
 let failAppend: boolean;
+let reviews: boolean;
 const scout = { id: "b1", name: "Scout", color: "#000", section: "" };
 
 beforeEach(() => {
@@ -25,6 +27,7 @@ beforeEach(() => {
   rows = [];
   decisions = [];
   failAppend = false;
+  reviews = false;
   requests = createTeamMemoryRequests({
     teamMemory: memory,
     store: {
@@ -42,6 +45,7 @@ beforeEach(() => {
       botByThread: () => scout,
     },
     sectionKey: (section) => section ?? "",
+    reviewsNotes: () => reviews,
     language: () => undefined,
     decide: (row) => decisions.push(row),
   });
@@ -60,6 +64,62 @@ function save(name: string, detail: string) {
   expect(saved.status).toBe(201);
   return saved;
 }
+
+describe("a team that reviews bot notes", () => {
+  it("holds a bot's note for the person even when the conversation would apply it", () => {
+    reviews = true;
+    const saved = requests.submit(scout, "t1", false, { kind: "term", name: "OKR", detail: "The quarter's goals." }, "full-access");
+    expect(saved).toMatchObject({ status: 201, body: { status: "proposed", state: "pending" } });
+    expect(accepted()).toEqual([]);
+    const requestId = String(saved.body.requestId);
+    expect(card(requestId)).toMatchObject({ title: "Remember this for the team?", options: ["Remember", "Skip"] });
+    expect(card(requestId).answered).toBeUndefined();
+    expect(decisions.at(-1)).toMatchObject({ requestId, decision: "card-shown", source: "team-memory" });
+  });
+
+  it("holds a bot's forget request too", () => {
+    save("OKR", "The quarter's goals.");
+    reviews = true;
+    const forgotten = requests.forget(scout, "t1", false, { kind: "term", name: "OKR" }, "Saved in the wrong team.", "level");
+    expect(forgotten).toMatchObject({ status: 201, body: { status: "proposed" } });
+    expect(accepted()).toEqual(["OKR"]);
+    expect(card(String(forgotten.body.requestId)).answered).toBeUndefined();
+  });
+});
+
+describe("a note answered somewhere else", () => {
+  const held = () => {
+    reviews = true;
+    return String(requests.submit(scout, "t1", false, { kind: "term", name: "OKR", detail: "The quarter's goals." }, "level").body.requestId);
+  };
+  const entryOf = (id: string) => memory.list("").find((entry) => entry.id === id)!;
+
+  it("closes its card when the person accepts or dismisses it in the department memory", () => {
+    const kept = held();
+    const entry = entryOf(kept);
+    memory.resolve("", kept, "accept");
+    requests.settle(entry, "allow");
+    expect(card(kept).answered).toBe("allow");
+  });
+
+  it("closes the card instead of answering 'allowed' over it when the note is already shared", () => {
+    const id = held();
+    memory.resolve("", id, "accept");
+    expect(requests.resolve("t1", id, "deny")).toMatchObject({ outcome: "allowed-once", alreadySettled: true });
+    expect(card(id).answered).toBe("allow");
+  });
+});
+
+it("removes the note when a held forget is allowed after the team was renamed", () => {
+  ensureSections(["Dev"]);
+  const dev = { ...scout, section: "Dev" };
+  requests.submit(dev, "t1", false, { kind: "term", name: "OKR", detail: "The quarter's goals." }, "level");
+  reviews = true;
+  const forgotten = requests.forget(dev, "t1", false, { kind: "term", name: "OKR" }, "Wrong team.", "level");
+  changeEmptySection("Dev", "Engineering");
+  expect(requests.resolve("t1", String(forgotten.body.requestId), "allow")).toMatchObject({ outcome: "allowed-once" });
+  expect(memory.list("Engineering").filter((entry) => entry.status === "accepted")).toEqual([]);
+});
 
 describe("forget", () => {
   it("removes the entry at once with an Undo that brings it back", () => {
