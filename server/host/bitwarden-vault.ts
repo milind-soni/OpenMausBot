@@ -570,10 +570,6 @@ export class BitwardenLogins implements VaultProvider {
   }
 }
 
-export function isBitwardenLoginId(id: string): boolean {
-  return id.startsWith(ID_PREFIX);
-}
-
 /** Bitwarden for this server: the tool is fetched into `<data>/tools/bitwarden` the first time it is needed, and keeps
  * its own settings and the account's encrypted copy of the vault beside it, which no backup or move carries. */
 export function createBitwardenVault(options: { dataDir: string; credentials: () => BitwardenCredentials | null }): BitwardenLogins {

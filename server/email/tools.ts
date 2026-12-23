@@ -2,7 +2,7 @@
 // engine's normal approval quiets them and asks about a send or a move.
 import type { ValidateFunction } from "ajv";
 
-import { EMAIL_READ_TOOL_NAMES, EMAIL_TOOL_NAMES, type EmailToolName } from "../../shared/email.ts";
+import { EMAIL_TOOL_NAMES, type EmailToolName } from "../../shared/email.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
 import { checkSendBudget, MAX_FILE_ATTACHMENTS, MAX_FILE_ATTACHMENT_BYTES, MAX_INLINE_BASE64_CHARS, inlineAttachments, LIST_MAX, MOVE_MAX, MOVE_ROLES } from "./client.ts";
 
@@ -50,8 +50,6 @@ export type EmailToolResult = { content: Array<{ type: "text"; text: string }>; 
 export function isEmailToolName(name: unknown): name is EmailToolName {
   return typeof name === "string" && (EMAIL_TOOL_NAMES as readonly string[]).includes(name);
 }
-
-export const isEmailRead = (name: EmailToolName) => (EMAIL_READ_TOOL_NAMES as readonly string[]).includes(name);
 
 let validators: Map<string, ValidateFunction> | undefined;
 export function emailToolCallProblem(name: unknown, args: unknown): string | null {

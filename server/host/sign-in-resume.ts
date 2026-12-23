@@ -309,8 +309,6 @@ export function createSignInResume(deps: SignInResumeDeps) {
   };
 }
 
-export type SignInResume = ReturnType<typeof createSignInResume>;
-
 /** Both sign-in events, a status read that turns signed in and a sign-in in the app, clear the takeover's hold before a
  * pass, so the turn it sends again is not held at its start. */
 export function createSignInResumeHost(deps: Omit<SignInResumeDeps, "file" | "signedInNow" | "retry"> & {

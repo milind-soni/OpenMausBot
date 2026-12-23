@@ -55,7 +55,7 @@ import { ServiceIcon, type ToolkitCard } from "./ServiceIcon"; import { AppsSect
 import { AppTile, tileStanding, useTileActions, type ConnectWhom } from "./AppTile";
 import { useAppTileWindow } from "./app-tile-window";
 import { appCatalogMemory, loadAppCatalog, onAppCatalog, type AppCatalog, type CatalogPagination, type ConnectorSetup } from "@/lib/app-catalog-cache";
-export { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
+export { type ToolkitCard } from "./ServiceIcon";
 
 export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-apps";
 
