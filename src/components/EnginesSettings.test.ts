@@ -47,6 +47,17 @@ describe("Settings → Engines → ChatGPT accounts", () => {
     expect(row(render(false, { assigned: true }))).toContain("bg-warning");
   });
 
+  it("gives the card's own dot the same rule, also for an AI with no account rows", () => {
+    const header = (html: string, id: string) => html.slice(html.indexOf(`data-engine-card="${id}"`)).split("</summary>")[0]!;
+    expect(header(render(false), "codex")).toContain("rounded-full bg-ink-tertiary");
+    expect(header(render(false), "codex")).not.toContain("bg-warning");
+    expect(header(render(false, { assigned: true }), "codex")).toContain("bg-warning");
+    fixture.instances = [{ ...fixture.instances[0]!, instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok" }];
+    expect(header(renderToStaticMarkup(createElement(EnginesSettings)), "grokBuild")).not.toContain("bg-warning");
+    fixture.bots = [{ modelSelection: { instanceId: "grokBuild" } } as Bot];
+    expect(header(renderToStaticMarkup(createElement(EnginesSettings)), "grokBuild")).toContain("bg-warning");
+  });
+
   it("shows a signed-in account by its email and offers nothing to replace it", () => {
     const html = render(true, { email: "ada@example.test", signOut: true });
     expect(html).toContain('data-account-state="signedIn"');

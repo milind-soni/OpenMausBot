@@ -143,7 +143,7 @@ export function ModelEngineRail({ instances, used, selectedInstance, claudeInsta
   instances: InstanceInfo[];
   /** The AIs something is set to run on: only these ask for attention. One signed out of and used nowhere stays listed,
    * so it can be signed in to again, without a warning dot. */
-  used?: ReadonlySet<string>;
+  used: ReadonlySet<string>;
   selectedInstance?: InstanceInfo;
   claudeInstance?: InstanceInfo;
   openaiInstance?: InstanceInfo;
@@ -156,7 +156,7 @@ export function ModelEngineRail({ instances, used, selectedInstance, claudeInsta
   const railButton = ({ instance, target, selected, label }: RailProvider) => {
     const family = signInFamily(target);
     // A Claude or OpenAI button stands for every account of its family: whichever of them is in use counts.
-    const attention = instances.some((entry) => used?.has(entry.instanceId) === true && (entry === target || (family !== undefined && signInFamily(entry) === family))
+    const attention = instances.some((entry) => used.has(entry.instanceId) && (entry === target || (family !== undefined && signInFamily(entry) === family))
       && (needsCli(entry) || needsSignIn(entry) || Boolean(entry.snapshot.update)));
     const managedBy = target.policy ? t("policy.managedBy", { organization: target.policy.organizationName }) : undefined;
     return (

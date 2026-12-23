@@ -173,6 +173,9 @@ describe("ModelPicker with a signed-out or missing Claude", () => {
     fixture.bots = [{ ...bot("claude", "claude-opus-5-5"), id: "other" }];
     fixture.values = [];
     expect(open(onCodex).html.match(dot), "another bot runs on it").toHaveLength(1);
+    fixture.bots = [{ ...onCodex, tasks: [{ threadId: "put-away", title: "Put away", createdAt: 1, archivedAt: 2, modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } }] }];
+    fixture.values = [];
+    expect(open(onCodex).html, "only an archived thread is on it").not.toMatch(dot);
     fixture.bots = [];
     fixture.values = [];
     expect(open(bot("claude", "claude-opus-5-5")).html.match(dot), "this bot runs on it").toHaveLength(1);
