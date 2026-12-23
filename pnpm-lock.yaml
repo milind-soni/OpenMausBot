@@ -116,6 +116,9 @@ importers:
       katex:
         specifier: ^0.16.47
         version: 0.16.47
+      livekit-client:
+        specifier: 2.23.0
+        version: 2.23.0(@types/dom-mediacapture-record@1.0.22)
       lucide-react:
         specifier: ^0.539.0
         version: 0.539.0(react@19.2.8)

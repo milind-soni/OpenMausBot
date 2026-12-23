@@ -14859,5 +14859,6 @@
   "native.directSpeech.ask": "Let this Mac listen and send your words to this bot for this call?",
   "native.directSpeech.readersUnknown": "This server does not list who has access to this conversation.",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nConversation: {threadId}\nEveryone who can read your words:",
-  "call.turns.repeatBusy": "The bot was busy. Your words weren’t sent. Please repeat them."
+  "call.turns.repeatBusy": "The bot was busy. Your words weren’t sent. Please repeat them.",
+  "voice.microphone.lost": "The microphone you chose was disconnected, so the call can't hear you. Reconnect it, or choose another microphone in Settings, then start the call again."
 }

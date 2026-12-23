@@ -5672,5 +5672,6 @@
   "native.directSpeech.ask": "Darf dieser Mac für diesen Anruf zuhören und deine Worte an diesen Bot senden?",
   "native.directSpeech.readersUnknown": "Dieser Server zeigt nicht an, wer Zugriff auf diesen Chat hat.",
   "native.directSpeech.destination": "Server: {server}\nBot: {room}\nChat: {threadId}\nAlle, die deine Worte lesen können:",
-  "call.turns.repeatBusy": "Der Bot war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie."
+  "call.turns.repeatBusy": "Der Bot war beschäftigt. Deine Worte wurden nicht gesendet. Bitte wiederhole sie.",
+  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu."
 }
