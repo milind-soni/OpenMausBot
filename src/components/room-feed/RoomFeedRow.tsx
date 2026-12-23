@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState } from "react";
-import { MoreHorizontal, Pin } from "lucide-react";
+import { BellDot, MoreHorizontal, Pin } from "lucide-react";
 import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
@@ -51,6 +51,7 @@ export interface FeedRowData {
 
 /** What a thread row's menu does, the same as the sidebar's room thread rows. */
 export interface FeedRowActions {
+  onMarkUnread: (threadId: string) => void;
   onRename: (task: { threadId: string }, title: string) => void;
   onDelete: (task: { threadId: string }) => void;
   onPin: (task: { threadId: string; title: string }, pinned: boolean) => void;
@@ -125,6 +126,12 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const actionTitle = row.named ? task.title : localizedTaskTitle(task.title);
   const menuSheet = useThreadRowMenu({ task, displayTitle: actionTitle, ownerId: groupId, menu, setMenu, actionRef: moreRef,
     onStartRename: () => { setMenu(null); setRenaming(true); }, onDelete: actions?.onDelete ?? (() => {}), onPin: actions?.onPin, onArchive: actions?.onArchive, onSetClosed: actions?.onSetClosed,
+    extra: actions && row.mark !== "unread" ? (close) => (
+      <button type="button" onClick={() => { close(); actions.onMarkUnread(row.threadId); }}
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover">
+        <BellDot size={16} />{t("sidebar.bot.markUnread")}
+      </button>
+    ) : undefined,
     deletable: actions?.deletable !== false });
   const fromBot = "botId" in row.speaker;
   const text = useMemo(() => previewText(row, fromBot), [row, fromBot]);

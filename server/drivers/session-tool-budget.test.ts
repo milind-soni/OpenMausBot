@@ -96,6 +96,35 @@ function expectRelayKeepsAllButTwo(lists: Record<string, readonly ListedTool[]>)
 describe("the session's tool budget over every server", () => {
   const session = [agents, harness("browser"), harness("data"), composio];
 
+  it("keeps custom-only relay estimates separate by turn owner, selection and effective count limit", () => {
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const docs = Array.from({ length: 10 }, (_, n) => ({ name: `lookup_${n}` }));
+    const planFor = (botId: string, limit?: number, selection?: string) => {
+      const servers = ["docs", "notes"].map((name) => ({ ...workspace, name,
+        env: limit === undefined ? [] : pairs({ OMB_TOOL_LIMIT: String(limit) }) }));
+      return withSessionToolBudget(servers, ANTIGRAVITY_CLI_TOOL_BUDGET, { recordsDir, botId, selection, env: {} }).map(envOf);
+    };
+    const fresh = planFor("b")[0]!;
+    const check = () => {
+      const current = planFor("b")[0]!;
+      expect(current[TOOL_LIST_SHARE_ENV]).toBe(fresh[TOOL_LIST_SHARE_ENV]);
+      expect(toolsForSessionShare(docs, { [TOOL_LIST_SHARE_ENV]: current[TOOL_LIST_SHARE_ENV] })).toHaveLength(10);
+    };
+    check();
+    const other = planFor("a");
+    recordToolList(other[0]![TOOL_LIST_RECORD_ENV]!, [{ name: "lookup" }]);
+    check();
+    recordToolList(other[1]![TOOL_LIST_RECORD_ENV]!, Array.from({ length: 100 }, (_, n) => ({ name: `notes_${n}` })));
+    check();
+    for (const restricted of [planFor("b", 0), planFor("b", 1), planFor("b", undefined, "docs-only")]) {
+      recordToolList(restricted[0]![TOOL_LIST_RECORD_ENV]!, []);
+      check();
+    }
+    recordToolList(fresh[TOOL_LIST_RECORD_ENV]!, docs);
+    expect(planFor("b")[0]![TOOL_LIST_RECORD_ENV]).toBe(fresh[TOOL_LIST_RECORD_ENV]);
+    expect(planFor("b")[0]![TOOL_LIST_SHARE_ENV]).not.toBe(fresh[TOOL_LIST_SHARE_ENV]);
+  });
+
   it("a Chief with 74 connected-app tools: without it the CLI leaves out a whole size class, Drive, Docs and Photos with own tools", () => {
     const ownOnly = withSessionToolShares(session, ANTIGRAVITY_CLI_TOOL_BUDGET, () => {});
     const lists = { ...shown(ownOnly.filter((server) => server.name in OWN)), composio: [...LISTS.composio!] };
@@ -224,7 +253,7 @@ describe("the session's tool budget over every server", () => {
       expect(lists.agents!.map((tool) => tool.name)).toEqual(OWN.agents!.map((tool) => tool.name));
       expect(lists.rea!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
-      expect(readRecordedToolList(toolListRecordPath(recordsDir, "b1", "rea"))).toHaveLength(255);
+      expect(readRecordedToolList(toolListRecordPath(recordsDir, "b1", JSON.stringify(["rea", null, null, "gemini"])))).toHaveLength(255);
     } finally {
       for (const name of mine) delete LISTS[name];
       LISTS.composio = apps;
@@ -241,7 +270,7 @@ describe("the session's tool budget over every server", () => {
     try {
       shown(plan([...session, notes, odd], recordsDir).planned);
       const { planned } = plan([...session, notes, odd], recordsDir);
-      expect(JSON.parse(envOf(planned[4]!).OMB_REMOTE_MCP_DIRECTORY!)).toEqual({ toolScope: scope, name: "notes", always: true, record: toolListRecordPath(recordsDir, "b1", "notes") });
+      expect(JSON.parse(envOf(planned[4]!).OMB_REMOTE_MCP_DIRECTORY!)).toEqual({ toolScope: scope, name: "notes", always: true, record: toolListRecordPath(recordsDir, "b1", JSON.stringify(["notes", null, null, "gemini"])) });
       expect(envOf(planned[4]!)[TOOL_LIST_RECORD_ENV]).toBeUndefined();
       expect(envOf(planned[5]!).OMB_REMOTE_MCP_DIRECTORY).toBeUndefined();
       expect(envOf(planned[3]!).OMB_GATE_SEARCH).toBeUndefined();

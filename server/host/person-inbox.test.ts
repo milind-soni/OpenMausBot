@@ -127,7 +127,7 @@ describe("asks routed to a person", () => {
     const f = fixture();
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
-    const sent = f.team.route(ask("reporter", "Reporter", "rep-shared"));
+    const sent = f.team.route({ ...ask("reporter", "Reporter", "rep-shared"), denial: { threadId: "rep-shared", requestId: "req-1", messageId: asked.id } });
     const inbox = f.inboxOf(BEN);
     expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
     const copy = f.lines(inbox.threadId)[0]!;
@@ -174,10 +174,13 @@ describe("asks routed to a person", () => {
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("keeps the approval and its Deny action outside a team", () => {
     const f = fixture({ team: false });
-    const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    const denial = { threadId: "rep-main", requestId: "req", messageId: "card" };
+    const one = { ...ask("reporter", "Reporter", "rep-main"), denial };
+    const routed = f.team.route(one);
+    expect(routed).toBe(one);
+    expect(routed?.denial).toEqual(denial);
   });
 });
 

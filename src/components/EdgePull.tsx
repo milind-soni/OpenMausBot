@@ -45,20 +45,19 @@ export function KeepOpen({ edge, className }: { edge: Edge; className?: string }
 }
 
 const GLOW = "pointer-events-none fixed z-[46] bg-[rgba(245,245,245,0.45)] shadow-[0_0_8px_rgba(245,245,245,0.25)] transition-opacity duration-[120ms] motion-reduce:transition-none";
-// The right edge reaches over the window's margin into the chat card's empty edge (no button sits within 40px of it): a
-// thin edge meant hunting for the last pixel. The left has the whole rail; the top, in a window, the whole strip.
-const ZONE: Record<Edge, string> = { top: "inset-x-0 top-0 h-2", left: "bottom-0 left-0 top-10 w-2", right: "bottom-0 right-0 top-10 w-8" };
-const LINE: Record<Edge, string> = { top: "inset-x-[120px] top-0 h-px", left: "inset-y-[120px] left-0 w-px", right: "inset-y-[120px] right-0 w-px" };
+const ZONE = { top: "inset-x-0 top-0 h-2", left: "bottom-0 left-0 top-10 w-2" };
+const LINE = { top: "inset-x-[120px] top-0 h-px", left: "inset-y-[120px] left-0 w-px" };
 
 /**
  * The focus layout's edges: the cursor resting on one (ARM_MS) pulls its panel in, a faint line marking the push; the
  * panel goes LEAVE_MS after the cursor leaves it, unless it is kept open. `top`: whether the frame's top bar takes part.
- * `botPanel`: the bot panel is open, from its edge or a click. `canOpenBotPanel`: a bot's chat is on screen.
+ * `botPanel`: the bot panel is open, from its shortcut or a click. `canOpenBotPanel`: a bot's chat is on screen.
  * `captionRoom`: the Windows caption buttons' width at the top right, which no edge covers.
  */
 export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number }) {
   const pull = useEdgePull(), dispatch = useStoreDispatch();
-  const edges = EDGES.filter((edge) => edge !== "top" || top), withTop = useRef(top);
+  const edges: (keyof typeof ZONE)[] = top ? ["top", "left"] : ["left"];
+  const withTop = useRef(top);
   withTop.current = top;
 
   useEffect(() => {
@@ -105,7 +104,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
 
   return <>
     {edges.map((edge) => {
-      const shown = edgeShown(pull, edge) || (edge === "right" && botPanel);
+      const shown = edgeShown(pull, edge);
       return <div key={edge} aria-hidden="true" data-edge-zone={edge} style={{ ...NO_DRAG, ...(edge === "top" && captionRoom ? { right: captionRoom } : null) }}
         // A cursor dragging something, or sliding along the edge on its way elsewhere, is not pushing: see moveOnEdge.
         onPointerEnter={(event) => { if (event.buttons === 0) armEdge(edge, { x: event.clientX, y: event.clientY }); }}

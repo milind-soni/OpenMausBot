@@ -13,7 +13,7 @@ export class AudioTooLargeError extends Error {
 
 /** Every byte of `response`, and no more than MAX_AUDIO_BYTES of them: the reader is cancelled as soon as the cap
  * is passed, so a runaway body never becomes a runaway string. */
-export async function readAudioBody(response: Response, what = "speech"): Promise<Uint8Array<ArrayBuffer>> {
+export async function readAudioBody(response: Response, what = "speech", onChunk?: (chunk: Uint8Array) => void): Promise<Uint8Array<ArrayBuffer>> {
   const reader = response.body?.getReader();
   if (!reader) return new Uint8Array(await response.arrayBuffer());
   const chunks: Uint8Array[] = [];
@@ -27,6 +27,7 @@ export async function readAudioBody(response: Response, what = "speech"): Promis
       throw new AudioTooLargeError(what);
     }
     chunks.push(value);
+    onChunk?.(value);
   }
   const bytes = new Uint8Array(total);
   let at = 0;

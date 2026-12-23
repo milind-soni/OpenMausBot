@@ -14,6 +14,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { Store } from "../store.ts";
 import { oneLine } from "./text-clip.ts";
+import { ENGINE_RECOVERY } from "./engine-recovery.ts";
 
 export const HANDOFF_LINES_FILE = "handoff-lines.json";
 const WHY_MAX = 160;
@@ -25,7 +26,7 @@ const trackedSchema = z.object({ id, threadId: id, messageId: id, workThreadId: 
 const fileSchema = z.object({ version: z.literal(1), lines: z.array(trackedSchema) });
 type Tracked = z.infer<typeof trackedSchema> & { line?: HandoffStatusLine };
 
-export type HandoffNode = Pick<HandoffView, "id" | "status" | "botId" | "threadId" | "parentId" | "question" | "cards" | "outcome" | "outcomeDetail" | "result" | "origin">;
+export type HandoffNode = Pick<HandoffView, "id" | "status" | "recovering" | "continuation" | "restart" | "botId" | "threadId" | "parentId" | "question" | "cards" | "outcome" | "outcomeDetail" | "result" | "origin">;
 
 export interface HandoffLineFacts {
   /** The bots it waits on, by name. */
@@ -55,6 +56,10 @@ function whyFailed(node: HandoffNode): string {
 /** The status line for one hand-off, from its record and what the host knows around it. */
 export function handoffLine(node: HandoffNode, facts: HandoffLineFacts, at: number): HandoffStatusLine {
   const onPerson = Boolean(node.question || node.cards?.length);
+  const queued = node.status === "queued" || node.status === "resume";
+  if (node.recovering || (queued && (node.restart === "rerun" || node.continuation?.note === ENGINE_RECOVERY))) {
+    return { id: node.id, at, state: "claimed", recovering: true, ...(facts.forPerson ? { forPerson: facts.forPerson } : {}) };
+  }
   const state = stateOf(node) === "waiting" && !onPerson && facts.waitingBots.length === 0 ? "working" : stateOf(node);
   const line: HandoffStatusLine = { id: node.id, state, at };
   if (state === "waiting") {
@@ -62,13 +67,14 @@ export function handoffLine(node: HandoffNode, facts: HandoffLineFacts, at: numb
       ? { kind: "person", ...(facts.askedPerson ? { name: facts.askedPerson } : {}) }
       : { kind: "bot", name: facts.waitingBots.length > 2 ? `${facts.waitingBots.slice(0, 2).join(", ")} +${facts.waitingBots.length - 2}` : facts.waitingBots.join(", ") };
   }
+  if (node.status === "cancelled" && node.outcome === "stopped") line.stopped = true;
   if (state === "failed" && !facts.forPerson?.private) line.why = whyFailed(node);
   if (facts.forPerson) line.forPerson = facts.forPerson;
   return line;
 }
 
 const sameLine = (a: HandoffStatusLine | undefined, b: HandoffStatusLine) =>
-  a !== undefined && a.state === b.state && a.why === b.why && JSON.stringify(a.waitingOn) === JSON.stringify(b.waitingOn)
+  a !== undefined && a.state === b.state && a.recovering === b.recovering && a.stopped === b.stopped && a.why === b.why && JSON.stringify(a.waitingOn) === JSON.stringify(b.waitingOn)
   && JSON.stringify(a.forPerson) === JSON.stringify(b.forPerson);
 
 const ended = (line: HandoffStatusLine) => line.state === "done" || line.state === "failed";
