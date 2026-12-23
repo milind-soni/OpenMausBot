@@ -237,6 +237,8 @@ export interface SendTurnInput {
   userSkillsDir?: string;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
+  /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
+  skillReadRoots?: readonly string[];
   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
    * turn in any other folder takes their hooks, plugins, permission rules and env. */
   botSettingsFile?: string;
@@ -588,6 +590,7 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    imageInput?: false;
     local?: LocalModelFacts;
   }>;
 }

@@ -7435,6 +7435,13 @@
   "settings.profile.awayEmails": "Писать мне, когда меня нет",
   "settings.savedSteps.title": "Повторять задачи на компьютере без ИИ",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Скрытые слова",
+  "settings.vault.masked.name.customWord": "Своё слово",
+  "settings.vault.masked.name.githubToken": "Токен входа GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Токен сервисного аккаунта 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Секрет клиента API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Мастер-пароль Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Токен доступа Bitwarden Secrets Manager",
   "settings.simple.advanced": "Расширенные",
   "settings.simple.billing.plan": "План",
   "settings.simple.group.typing": "Язык и ввод",
@@ -7717,6 +7724,11 @@
   "settings.externalMemory.hindsight.needsKey": "Добавьте ниже ключ Hindsight, чтобы включить её.",
   "settings.externalMemory.hindsight.on": "Включена для всех ботов.",
   "settings.externalMemory.hindsight.rejected": "Hindsight не принял этот ключ. Добавьте ниже новый.",
+  "settings.externalMemory.hindsight.replace": "Использовать вместо собственной памяти каждого бота",
+  "settings.externalMemory.hindsight.replaceHint": "Выкл.: Hindsight дополняет память, которую каждый бот ведёт в MausBot. Вкл.: боты перестают использовать и записывать собственные заметки памяти, и Hindsight становится их единственной памятью. Уже сохранённые заметки остаются на этом компьютере.",
+  "settings.externalMemory.hindsight.shared": "Одно общее хранилище для всех ботов",
+  "settings.externalMemory.hindsight.sharedHint": "Выкл.: у каждого бота своё хранилище Hindsight.",
+  "settings.externalMemory.hindsight.sharedOn": "Вкл.: все боты читают и пишут в одно и то же хранилище. Воспоминания в отдельном хранилище каждого бота остаются в вашем аккаунте Hindsight, но не используются, пока вы не выключите эту настройку.",
   "chat.botExchange.open": "Открыть обмен между {asker} и {helper}",
   "chat.botExchange.teammate": "Коллега",
   "chat.botExchange.asking": "спрашивает…",
@@ -8424,5 +8436,6 @@
   "native.menu.pointAt": "Указать на что-то",
   "hindsightOffer.title": "Дайте ботам долговременную память",
   "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из каждого чата, чтобы боты продолжали с того места, где вы остановились.",
-  "hindsightOffer.setUp": "Настроить"
+  "hindsightOffer.setUp": "Настроить",
+  "routines.event.botsOwnRuns": "Каждый из этих ботов ({count}) выполняет её отдельно."
 }
