@@ -1,6 +1,6 @@
 # Chat widgets: prompts to try with a real bot
 
-Paste these into a direct chat with a bot (widgets are refused in rooms). Open the same chat on a phone to press the same widgets there. The recipe that proves the server and renderer is [Chat widgets](widgets.md).
+Paste these into a direct chat with a bot. Open the same chat on a phone to press the same widgets there. The recipe that proves the server and renderer is [Chat widgets](widgets.md).
 
 ## Ask in your own words
 
