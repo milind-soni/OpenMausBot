@@ -16,6 +16,8 @@ import { folderPageCsp } from "../shared/app-frame/csp.ts";
 import { PageBundleError, readPageBundle } from "./pages/bundle.ts";
 import { createAgentCard, type AgentCardStore } from "./chat-widgets.ts";
 import type { Message, StoreChange } from "./store.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
+import { HeldSecrets } from "./vault-store.ts";
 
 // The real reader, wrapped so a test can make one read fail or wait.
 vi.mock("./pages/bundle.ts", async (importOriginal) => {
@@ -67,6 +69,35 @@ function setup(rooms: string[] = [], maxBytes?: number) {
   const row = (id: string, thread = THREAD) => fake.rows(thread).find((message) => message.id === id)!;
   return { ...fake, docs, call, row };
 }
+
+describe("show_html and custom words kept to some bots", () => {
+  const WORD = "launch-codename-zeta";
+  const withWord = (bots: string[], check: () => void) => {
+    const words = (botId?: string) => (!botId || bots.includes(botId) ? [WORD] : []);
+    const remove = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: words }).attach();
+    try { check(); } finally { remove(); }
+  };
+  const page = `<p>plan ${WORD}</p>`;
+
+  it("masks the word in the page and its fallback text for the bot it names", () => {
+    withWord([SCOUT.id], () => {
+      const { call, row, docs } = setup();
+      call({ tool: "show_html", html: page, title: "Plan" });
+      expect(docs.read(row("m1").app!.doc)?.html).not.toContain(WORD);
+      expect(docs.read(row("m1").app!.doc)?.html).toContain(HELD_SECRET_MASK);
+      expect(row("m1").text).not.toContain(WORD);
+    });
+  });
+
+  it("leaves a word kept to other bots readable in this bot's page", () => {
+    withWord(["bot-other"], () => {
+      const { call, row, docs } = setup();
+      call({ tool: "show_html", html: page, title: "Plan" });
+      expect(docs.read(row("m1").app!.doc)?.html).toContain(WORD);
+      expect(row("m1").text).toContain(WORD);
+    });
+  });
+});
 
 describe("show_html", () => {
   it("posts an app row: the page stored by content id, the fallback as its text, and the turn told it authored it", () => {
