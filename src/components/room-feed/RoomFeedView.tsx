@@ -6,7 +6,6 @@ import { catchUpOldMarks, openFeedThread } from "@/lib/room-feed";
 import { simpleRoomHeader } from "@/lib/room-panel";
 import { foldClosedRuns, unfoldStep } from "@/lib/room-thread-close";
 import { useComposerDockPad } from "@/lib/composer-dock";
-import { sameDrawnBots } from "@/lib/drawn-bots";
 import { api, type Bot, type Group } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -24,7 +23,7 @@ import { JumpToLatestButton } from "../JumpToLatestButton";
 import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
-import { feedRow, foldsAway } from "./feed-rows";
+import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
 import { useRoomThreads } from "./use-room-threads";
 import { useRoomWorkStatuses } from "./use-room-work";
 
@@ -38,7 +37,7 @@ const INTENT_MS = 1_000;
 export function RoomFeedView({ group }: { group: Group }) {
   const dispatch = useStoreDispatch();
   const store = useStoreRef();
-  const bots = useStoreSelector((state) => state.bots, sameDrawnBots);
+  const bots = useStoreSelector((state) => state.bots, sameFeedBots);
   const you = useStoreSelector((state) => state.config?.profile?.name?.trim()) || t("room.feed.you");
   const yourPicture = useStoreSelector((state) => state.config?.profile?.avatarUrl) || undefined;
   const error = useStoreSelector((state) => state.error);

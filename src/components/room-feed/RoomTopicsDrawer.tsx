@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { X } from "lucide-react";
 import { groupDisplayName } from "@/lib/group-name";
 import { popoverClosesOnKey } from "@/hooks/use-popover-dismiss";
-import { sameDrawnBots } from "@/lib/drawn-bots";
 import { t } from "@/lib/i18n";
 import { foldClosedRuns, unfoldStep } from "@/lib/room-thread-close";
 import type { WorkStatus } from "@/lib/room-work";
@@ -10,7 +9,7 @@ import type { Group } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { isArchived, useRelativeNow } from "../SidebarThreadRow";
 import { JumpToLatestButton } from "../JumpToLatestButton";
-import { feedRow, foldsAway } from "./feed-rows";
+import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
 import { RoomFeedRow } from "./RoomFeedRow";
 import { useHiddenMark } from "./unread-offscreen";
 import { useRoomThreads } from "./use-room-threads";
@@ -34,7 +33,7 @@ export function RoomTopicsDrawer({ group, work, selected, trigger, onPick, onClo
 }) {
   const dialog = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const bots = useStoreSelector((state) => state.bots, sameDrawnBots);
+  const bots = useStoreSelector((state) => state.bots, sameFeedBots);
   const you = useStoreSelector((state) => state.config?.profile?.name?.trim()) || t("room.feed.you");
   const yourPicture = useStoreSelector((state) => state.config?.profile?.avatarUrl) || undefined;
   const now = useRelativeNow();

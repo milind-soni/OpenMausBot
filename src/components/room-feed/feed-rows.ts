@@ -1,3 +1,4 @@
+import { sameDrawnBot } from "@/lib/drawn-bots";
 import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { threadRowCloser } from "@/lib/room-thread-close";
 import type { WorkStatus } from "@/lib/room-work";
@@ -5,6 +6,13 @@ import type { Bot, Group } from "@/state/store";
 import { isArchived } from "../SidebarThreadRow";
 import type { FeedRowData } from "./RoomFeedRow";
 import type { FeedThread } from "./use-room-threads";
+
+export function sameFeedBots(previous: readonly Bot[], next: readonly Bot[]): boolean {
+  return previous.length === next.length && previous.every((bot, i) => {
+    const current = next[i]!;
+    return bot === current || (bot.activity === current.activity && sameDrawnBot(bot, current));
+  });
+}
 
 /** One of a room's threads as a feed row: the room's feed and the Topics drawer inside a thread draw the same row.
  * `latest`: how many of its last replies to show under its first line (all the summary carries when left out). */
