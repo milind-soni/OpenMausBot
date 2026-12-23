@@ -405,7 +405,6 @@ export function setLibraryChiefChoice(bot: LibraryBot, name: string, on: boolean
   writeFileAtomic(path, `${JSON.stringify(Object.fromEntries([...choices].sort()), null, 2)}\n`, { mode: 0o600 });
 }
 
-/** The bot a library skill is resolved for: its department decides department skills. */
 export interface LibraryBot {
   id: string;
   section?: string;
@@ -440,7 +439,6 @@ export function libraryGrantFor(
   };
 }
 
-/** Library skills this bot has, each with why it has it. */
 export function librarySkillsForBot(
   bot: LibraryBot,
   assigned: Iterable<string>,
@@ -612,7 +610,6 @@ export function readLibrarySkillFile(name: string, root: string = skillsLibraryR
   }
 }
 
-/** The top-level name line in the frontmatter and the first Markdown heading, when the heading names the skill. */
 function renamedSkillMd(raw: string, from: string, to: string): string {
   if (!SKILL_FRONTMATTER.test(raw)) throw new Error("the stored SKILL.md has no YAML frontmatter");
   const withFrontmatter = replaceSkillFrontmatterName(raw, to);

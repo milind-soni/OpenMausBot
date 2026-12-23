@@ -188,7 +188,7 @@ function readBlockScalar(
   }
 
   const blockIndent = indent ?? 0;
-  const contentLines = collected.map(line => line.slice(blockIndent));
+  const contentLines = collected.map(line => leadingSpaces(line) >= blockIndent ? line.slice(blockIndent) : "");
   let trailingBlanks = 0;
   while (contentLines.at(-1) === "") {
     contentLines.pop();
