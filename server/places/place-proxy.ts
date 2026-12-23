@@ -489,7 +489,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const bot = routineBot(listed, asked.routine);
     if (bot === null || !isOpen(place, bot)) return unsupported();
     const path = `/api/routines/${asked.routine}${asked.run ? "/run" : ""}`;
-    if (method !== "PATCH") { req.resume(); return forward(ctx, place, own, path, method === "POST" ? "{}" : null); }
+    if (method === "DELETE") { req.resume(); return forward(ctx, place, own, path, null); }
     const parsed = await bodyOf(ctx, place, own);
     if (parsed === REFUSED_BODY) return;
     if (!record(parsed) || (parsed.groupId ?? null) !== null) return unsupported();

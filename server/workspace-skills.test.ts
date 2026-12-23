@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -408,5 +408,55 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     if ("error" in copied) return;
     expect(copied.origin).toBe("workspace");
     expect(copied.files).toEqual(["SKILL.md", "templates/notes.md"]);
+  });
+
+  it("persists optional frontmatter version in workspace index, updates/clears it on edit, and rewrites top-level name safely on collision", () => {
+    const dataDir = makeTempDir("omb-ws-version-");
+    const skillMd = [
+      "---",
+      "description: |",
+      "  Example block:",
+      "  name: indented-decoy",
+      "metadata:",
+      '  version: "2.1.0"',
+      "name: release-audit",
+      "---",
+      "Audit releases.",
+    ].join("\n");
+    const first = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: skillMd, executable: false }],
+      dataDir,
+    });
+    expect("error" in first).toBe(false);
+    if ("error" in first) return;
+
+    const indexPath = join(dataDir, "workspace-skills", "index.json");
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"].version).toBe("2.1.0");
+
+    // Collision rename rewrites top-level name without corrupting indented description text.
+    const second = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: skillMd, executable: false }],
+      renameOnCollision: true,
+      dataDir,
+    });
+    expect("error" in second).toBe(false);
+    if ("error" in second) return;
+    expect(second.name).toBe("release-audit-2");
+    const secondText = readSkillItemFile(second.id, "SKILL.md", { dataDir });
+    expect(secondText).toContain("  name: indented-decoy");
+    expect(parseSkillMd(secondText!)).toMatchObject({ name: "release-audit-2", version: "2.1.0" });
+
+    // Editing SKILL.md updates and clears stored version.
+    const updated = writeWorkspaceSkillFile("release-audit", "SKILL.md", "---\nname: release-audit\ndescription: Updated.\nmetadata:\n  version: '2.2.0'\n---\nBody\n", dataDir);
+    expect("error" in updated).toBe(false);
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"].version).toBe("2.2.0");
+
+    const cleared = writeWorkspaceSkillFile("release-audit", "SKILL.md", "---\nname: release-audit\ndescription: No version.\n---\nBody\n", dataDir);
+    expect("error" in cleared).toBe(false);
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"]).not.toHaveProperty("version");
   });
 });

@@ -6920,7 +6920,6 @@
   "widget.days.none": "未選擇任何日子",
   "teamMemory.loadedSummary": "{total} 則已接受的筆記中有 {loaded} 則會自動載入。其他筆記仍可供機器人搜尋。釘選重要規則即可優先載入。",
   "teamMemory.title": "{name} 部門記憶",
-  "teamMemory.description": "這個部門中每個機器人共享的人物、地點、決定和用語。每項機器人提案在共享前都需要管理員審核。你自己新增的內容會立即共享。任何內容都可以編輯或移除。",
   "teamMemory.close": "關閉部門記憶",
   "teamMemory.loading": "正在載入部門記憶",
   "teamMemory.waiting": "等待你處理",

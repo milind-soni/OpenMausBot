@@ -7958,7 +7958,6 @@
   "widget.days.none": "曜日が選択されていません",
   "teamMemory.loadedSummary": "承認済みのメモ{total}件のうち、{loaded}件が自動的に読み込まれます。それ以外のメモも、ボットが検索できます。重要なルールは、固定すると優先的に読み込まれます。",
   "teamMemory.title": "{name}部署のメモリー",
-  "teamMemory.description": "この部署のすべてのボットが共有する、人物、場所、決定事項、用語です。ボットからの提案は、管理者が確認するまで共有されません。ご自身で追加したものは、すぐに共有されます。内容は自由に編集・削除できます。",
   "teamMemory.close": "部署メモリーを閉じる",
   "teamMemory.loading": "部署メモリーを読み込んでいます",
   "teamMemory.waiting": "あなたの確認待ち",
