@@ -20,7 +20,8 @@ function machine(options: { root?: boolean; files?: Record<string, string>; fail
     readText: (path, owner) => { if (owner) calls.push(`read ${path} as ${owner}`); return files.get(path) ?? null; },
     writeText: (path, content, mode, owner) => { calls.push(`write ${path} ${mode.toString(8)}${owner ? ` as ${owner}` : ""}`); files.set(path, content); },
     mkdir: (path, mode, owner) => { calls.push(`mkdir ${path} ${mode.toString(8)}${owner ? ` as ${owner}` : ""}`); },
-    appendOnce: (path, line) => { calls.push(`append ${path} ${line}`); },
+    append: (path, line) => { calls.push(`append ${path} ${line}`); },
+    appendOnce: (path, line) => { if (!(files.get(path) ?? "").split("\n").some((existing) => existing.trim() === line)) calls.push(`append ${path} ${line}`); },
     remove: (path) => { calls.push(`remove ${path}`); files.delete(path); },
     health: async (url) => { calls.push(`health ${url}`); return !options.failing?.includes("health"); },
   };
@@ -68,6 +69,52 @@ describe("openmausbot fleet", () => {
       expect(bad.calls.every((call) => call.startsWith("read "))).toBe(true);
       expect(log.err.join("\n")).not.toContain("scoped-secret");
     }
+  });
+
+  it("gives an upgraded workspace the webhook base its public host serves, and leaves an operator's own value alone", async () => {
+    const acme: FleetWorkspace = { slug: "acme", host: "acme.agentada.cc", port: 8810, webhookPort: 8811, status: "running", createdAt: "" };
+    const globex: FleetWorkspace = { ...acme, slug: "globex", host: "globex.agentada.cc", port: 8820, webhookPort: 8821, status: "suspended" };
+    const acmeEnv = "/etc/openmausbot/instances/acme.env";
+    const globexEnv = "/etc/openmausbot/instances/globex.env";
+    const m = machine({
+      root: true,
+      files: {
+        ...withRegistry({ acme, globex }),
+        [acmeEnv]: "OMB_PORT=8810\n",
+        [globexEnv]: "OMB_PORT=8820\nOMB_WEBHOOK_PUBLIC_URL=https://hooks.example.test\n",
+      },
+    });
+    const output = io();
+    expect(await runFleetCommand({ ...base, action: "upgrade" }, output.io, m.deps)).toBe(0);
+    expect(m.calls).toContain(`append ${acmeEnv} OMB_WEBHOOK_PUBLIC_URL=https://acme.agentada.cc`);
+    expect(m.calls).not.toContain(`append ${globexEnv} OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc`);
+  });
+
+  it("reads an environment file the way systemd does before backfilling the webhook base", async () => {
+    const acme: FleetWorkspace = { slug: "acme", host: "acme.agentada.cc", port: 8810, webhookPort: 8811, status: "running", createdAt: "" };
+    const globex: FleetWorkspace = { ...acme, slug: "globex", host: "globex.agentada.cc", port: 8820, webhookPort: 8821, status: "running" };
+    const initech: FleetWorkspace = { ...acme, slug: "initech", host: "initech.agentada.cc", port: 8830, webhookPort: 8831, status: "running" };
+    const umbrella: FleetWorkspace = { ...acme, slug: "umbrella", host: "umbrella.agentada.cc", port: 8840, webhookPort: 8841, status: "running" };
+    const hooli: FleetWorkspace = { ...acme, slug: "hooli", host: "hooli.agentada.cc", port: 8850, webhookPort: 8851, status: "running" };
+    const env = (slug: string) => `/etc/openmausbot/instances/${slug}.env`;
+    const m = machine({
+      root: true,
+      files: {
+        ...withRegistry({ acme, globex, initech, umbrella, hooli }),
+        [env("acme")]: "OMB_PORT=8810\nOMB_WEBHOOK_PUBLIC_URL\n",
+        [env("globex")]: "OTHER=\"first\n  OMB_WEBHOOK_PUBLIC_URL=https://inside.example\nlast\"\n",
+        [env("initech")]: "OTHER=\"first\n  OMB_WEBHOOK_PUBLIC_URL=https://inside.example\nlast\"\nOMB_WEBHOOK_PUBLIC_URL = https://hooks.example.test\n",
+        [env("umbrella")]: "OTHER=\"first\nOMB_WEBHOOK_PUBLIC_URL=https://umbrella.agentada.cc\nlast\"\n",
+        [env("hooli")]: "OTHER=don't\nOMB_WEBHOOK_PUBLIC_URL=https://hooks.example.test\n",
+      },
+    });
+    const output = io();
+    expect(await runFleetCommand({ ...base, action: "upgrade" }, output.io, m.deps)).toBe(0);
+    expect(m.calls).toContain(`append ${env("acme")} OMB_WEBHOOK_PUBLIC_URL=https://acme.agentada.cc`);
+    expect(m.calls).toContain(`append ${env("globex")} OMB_WEBHOOK_PUBLIC_URL=https://globex.agentada.cc`);
+    expect(m.calls).not.toContain(`append ${env("initech")} OMB_WEBHOOK_PUBLIC_URL=https://initech.agentada.cc`);
+    expect(m.calls).toContain(`append ${env("umbrella")} OMB_WEBHOOK_PUBLIC_URL=https://umbrella.agentada.cc`);
+    expect(m.calls).not.toContain(`append ${env("hooli")} OMB_WEBHOOK_PUBLIC_URL=https://hooli.agentada.cc`);
   });
 
   it("prints the plan instead of acting when not root, and on --dry-run even as root", async () => {
