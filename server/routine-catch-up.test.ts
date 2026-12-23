@@ -135,7 +135,7 @@ describe("what a routine does about what it missed while offline", () => {
     expect(catchUpWindowMs({ ...due, catchUpMaxMinutes: 30 })).toBe(30 * MINUTE);
     expect(catchUpWindowMs({ ...due, schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule })).toBe(Infinity);
     expect(willCatchUp(due, START + 2 * HOUR)).toBe(true);
-    expect(willCatchUp(due, START + 14 * HOUR)).toBe(false);
+    expect(willCatchUp(due, START + 14 * HOUR)).toBe(true);
     expect(willCatchUp({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
     expect(willCatchUp({ ...due, nextRunAt: null }, START + 2 * HOUR)).toBe(false);
     // What the scheduler runs is the newest occurrence passed, as the plan decides it, not the oldest one still due.

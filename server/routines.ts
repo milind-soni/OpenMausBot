@@ -962,7 +962,13 @@ export class RoutineManager {
           const startup = (botId = routine.botId) => Object.assign(this.newRun(routine, now, false, allocations, undefined, botId), { triggerSource: "startup" as const });
           if (!decision.run) { runs.push(recordSkip(this.runs, startup, { behind: decision.behind(routine.id), why: "routines.server.part.restartedSoon" }, now, now).row); continue; }
           for (const botId of free.get(routine.id)!) runs.push(startup(botId));
-          if (routine.nextRunAt != null && routine.nextRunAt <= now) this.advancePastOccurrence(routine, now, routine.nextRunAt);
+          if (routine.nextRunAt != null && routine.nextRunAt <= now) {
+            const plan = planOccurrence(routine, now, this.options.home?.cloud === true);
+            if (plan.fields.status === "missed") for (const botId of free.get(routine.id)!) {
+              runs.push(Object.assign(this.newRun(routine, plan.scheduledFor, false, allocations, undefined, botId), plan.fields));
+            }
+            this.advancePastOccurrence(routine, now, plan.through);
+          }
         }
       }, () => {
         this.startupLaunchId = previousLaunchId;
