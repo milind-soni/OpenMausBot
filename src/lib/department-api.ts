@@ -3,10 +3,6 @@ import type { MausColor } from "../../shared/wire";
 import { api } from "../state/api";
 import type { Group } from "../state/store";
 
-export async function fetchDepartmentMeta(): Promise<DepartmentMetaSnapshot> {
-  return api<DepartmentMetaSnapshot>("/api/sidebar-sections/meta");
-}
-
 export async function saveDepartmentMembers(
   section: string,
   people: Array<Partial<DepartmentPerson> & { name: string }>,
