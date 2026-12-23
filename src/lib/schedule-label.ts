@@ -1,5 +1,4 @@
 import type { RoutineSchedule } from "@/lib/routines";
-import { cronScheduleLabel } from "../../shared/cron-label";
 import { cronText } from "@/lib/cron-text";
 import { clockOptions } from "@/lib/clock-time";
 import { limitResetWhen } from "@/lib/limit-resets";
@@ -82,36 +81,4 @@ export function scheduleLabel(schedule: RoutineSchedule | { type: "once"; at: nu
         ? t("routines.schedule.weeklyOn", { day: dayName(days[0]!) })
         : days.map(dayName).join(", ");
   return t("routines.schedule.at", { label, time: niceTime(atLocalTime(Date.now(), schedule.time)) });
-}
-
-export function scheduleSentence(schedule: RoutineSchedule): string {
-  if (schedule.type === "event") return t("routines.eventSchedule");
-  if (schedule.type === "cron") return cronScheduleLabel(schedule);
-  if (schedule.type === "limit_reset") return limitResetWhen(schedule).toLocaleLowerCase();
-  if (schedule.type === "interval") {
-    const label = intervalLabel(schedule.everyMinutes);
-    const lowercase = label.replace(/^Every /, "every ");
-    const withMinutes = lowercase.replace(/(\d+) min(?!ute)/g, "$1 minutes");
-    const cadence = withMinutes.replace(/(\d+) hr(?!our)/g, (_match, num) => {
-      return num === "1" ? "1 hour" : `${num} hours`;
-    });
-    return [cadence, ...intervalRestrictions(schedule)].join(" · ");
-  }
-  if (schedule.type === "once") {
-    return `once on ${niceDate(schedule.at)}, ${niceTime(schedule.at)}`;
-  }
-  const days = schedule.weekdays;
-  const timeStr = niceTime(atLocalTime(Date.now(), schedule.time));
-
-  if (days.length === 7) {
-    return `every day at ${timeStr}`;
-  }
-  if (days.join(",") === "1,2,3,4,5") {
-    return `every weekday at ${timeStr}`;
-  }
-  if (days.length === 1) {
-    return `weekly on ${DAY_NAMES[days[0]!]} at ${timeStr}`;
-  }
-
-  return `${days.map((day) => DAY_NAMES[day]).join(", ")} at ${timeStr}`;
 }
