@@ -73,11 +73,6 @@ const look = (value) => (typeof value === "string" && COLOR.test(value) ? value 
 /** The other side of a page: This computer's page lists My Cloud's bots, My Cloud's page this computer's. */
 export const otherHome = (asking) => (asking === "cloud" ? "computer" : "cloud");
 
-/** Whether the switch is on, read back from its file: the person's own choice only. */
-export function parseTogether(value) {
-  return record(value) && value.v === 1 && value.on === true;
-}
-
 /** The switch's file as read for `account`: `choice` is that person's (true, false, or null when they never chose), `kept`
  * what a rewrite keeps. Choices are kept by account (`choices`); a file from before them has one `on` for everyone here,
  * which stands until the first choice made since. `on` stays written too, the last choice made here, for an older app.

@@ -72,20 +72,6 @@ function CopyValue({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** Security: a fixed placeholder, so a partially typed domain never becomes shell or Caddy configuration. */
-export function customDomainProxyExample(status: Pick<CustomDomainStatus, "appPort" | "webhookPort">): string {
-  return `bots.example.com {
-    handle /hooks/* {
-        reverse_proxy 127.0.0.1:${status.webhookPort}
-    }
-    handle {
-        reverse_proxy 127.0.0.1:${status.appPort} {
-            flush_interval -1
-        }
-    }
-}`;
-}
-
 /** The self-hosting guide's section on custom domains: the server steps (DNS, the HTTPS proxy, ports) live there, behind
  * the row's Learn more, never inline in Settings. */
 export const CUSTOM_DOMAIN_GUIDE_URL = "https://github.com/milind-soni/OpenMausBot/blob/main/docs/self-hosting.md#connect-a-custom-domain-in-settings";
