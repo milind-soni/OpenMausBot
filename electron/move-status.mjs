@@ -10,11 +10,6 @@ import { awayIn } from "./one-home.mjs";
 export const MOVE_STATUS_VERSION = 1;
 /** `none`: no move has started on this computer; the rest are the journal's phases (one-home.mjs). */
 export const MOVE_PHASES = Object.freeze(["none", "copy", "wait", "freeze", "final", "check", "switch", "done", "keeping", "home-again", "back"]);
-/** What holds the move now, as `reason`; null while it goes on. */
-export const MOVE_REASONS = Object.freeze([
-  "signed_out", "not_verified", "no_cloud", "team_only", "cloud_not_ready", "cloud_ended", "moves_off", "keep_here", "other_account",
-  "frozen_without_move", "local_unavailable", "already_moved", "cloud_outdated", "thaw_failed", "retry_wait", "waiting_quiet", "waiting_busy",
-]);
 export const MOVE_BUSY = Object.freeze(["bot", "room", "sign-in", "other"]);
 /** While a move is under way, the same report goes again after this long (spread ±20%). */
 export const MOVE_STATUS_HEARTBEAT_MS = 15 * 60_000;
