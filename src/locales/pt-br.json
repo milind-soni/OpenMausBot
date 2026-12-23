@@ -9655,6 +9655,7 @@
   "routines.event.assignBot": "Atribuir um bot",
   "routines.event.addGuests": "Adicionar convidados",
   "routines.event.botOwnsRuns": "Este bot é responsável por cada execução agendada.",
+  "routines.event.botsOwnRuns": "Cada um destes {count} bots a executa por conta própria.",
   "routines.event.invitedNone": "Nenhum bot convidado para a chamada.",
   "routines.event.invitedOne": "1 bot convidado para a chamada.",
   "routines.event.invitedMany": "{count} bots convidados para a chamada.",

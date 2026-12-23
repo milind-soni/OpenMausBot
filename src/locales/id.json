@@ -9815,6 +9815,7 @@
   "routines.event.assignBot": "Tetapkan bot",
   "routines.event.addGuests": "Tambahkan tamu",
   "routines.event.botOwnsRuns": "Bot ini menangani setiap eksekusi terjadwal.",
+  "routines.event.botsOwnRuns": "Masing-masing dari {count} bot ini menjalankannya sendiri.",
   "routines.event.invitedNone": "Tidak ada bot yang diundang ke panggilan.",
   "routines.event.invitedOne": "1 bot diundang ke panggilan.",
   "routines.event.invitedMany": "{count} bot diundang ke panggilan.",

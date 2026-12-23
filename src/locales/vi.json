@@ -7365,5 +7365,6 @@
   "native.menu.pointAt": "Chỉ vào thứ gì đó",
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
   "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
-  "hindsightOffer.setUp": "Thiết lập"
+  "hindsightOffer.setUp": "Thiết lập",
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
 }

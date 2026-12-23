@@ -9163,6 +9163,7 @@
   "routines.event.assignBot": "มอบหมายให้บอท",
   "routines.event.addGuests": "เพิ่มผู้เข้าร่วม",
   "routines.event.botOwnsRuns": "บอทนี้เป็นเจ้าของรอบการทำงานที่จัดตารางไว้แต่ละรอบ",
+  "routines.event.botsOwnRuns": "บอททั้ง {count} ตัวนี้ต่างทำงานนี้แยกกัน",
   "routines.event.invitedNone": "ไม่มีบอทที่ได้รับเชิญเข้าร่วมการโทร",
   "routines.event.invitedOne": "เชิญบอท 1 ตัวเข้าร่วมการโทร",
   "routines.event.invitedMany": "เชิญบอท {count} ตัวเข้าร่วมการโทร",

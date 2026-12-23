@@ -10127,6 +10127,7 @@
   "routines.event.assignBot": "Assign a bot",
   "routines.event.addGuests": "Add guests",
   "routines.event.botOwnsRuns": "This bot owns each scheduled run.",
+  "routines.event.botsOwnRuns": "Each of these {count} bots runs it on its own.",
   "routines.event.invitedNone": "No bots invited to the call.",
   "routines.event.invitedOne": "1 bot invited to the call.",
   "routines.event.invitedMany": "{count} bots invited to the call.",

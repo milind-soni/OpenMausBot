@@ -9144,6 +9144,7 @@
   "routines.event.assignBot": "指派机器人",
   "routines.event.addGuests": "添加来宾",
   "routines.event.botOwnsRuns": "每次按计划运行都归这个机器人负责。",
+  "routines.event.botsOwnRuns": "这 {count} 个机器人会各自运行。",
   "routines.event.invitedNone": "没有机器人被邀请参加通话。",
   "routines.event.invitedOne": "邀请了 1 个机器人参加通话。",
   "routines.event.invitedMany": "邀请了 {count} 个机器人参加通话。",
