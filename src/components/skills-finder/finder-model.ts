@@ -238,15 +238,6 @@ export function foldersForLocation(
   return out;
 }
 
-export function rootFolders(
-  snapshot: WorkspaceSkillsSnapshot,
-  departments: readonly string[],
-  bots: readonly FinderBotSummary[],
-  labels: { allBots: string; workspaceSubtitle: string; departmentSubtitle: string; botSubtitle: string },
-): FinderFolderEntry[] {
-  return foldersForLocation({ kind: "root" }, snapshot, departments, bots, labels);
-}
-
 export function scopeSummaryLabel(
   skill: WorkspaceSkillItem,
   bots: readonly FinderBotSummary[],

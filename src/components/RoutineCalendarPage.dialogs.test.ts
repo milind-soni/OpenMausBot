@@ -23,7 +23,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 const { setLocale, t } = await import("@/lib/i18n");
-const { EventDetails, EventEditor, PausedList } = await import("./RoutineCalendarPage");
+const { EventDetails, EventEditor } = await import("./RoutineCalendarPage");
 
 const bot = {
   id: "runner", threadId: "execution", name: "Runner", title: "", description: "", color: "green",
@@ -50,33 +50,6 @@ function render(element: () => ReactNode) {
 beforeEach(() => { fixture.calls = []; });
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => setLocale("en"));
-
-describe.each([
-  {
-    name: "paused routines",
-    closeLabel: t("routines.paused.close"),
-    render: (onClose: () => void) => PausedList({ routines: [routine], bots: [bot], groups: [], onClose, onEdit: vi.fn(), onOpenRoom: vi.fn() }),
-  },
-])("calendar $name dialog", ({ closeLabel, render: dialog }) => {
-  it("hands its dialog element to the modal keyboard handling", () => {
-    const onClose = vi.fn();
-    const tree = render(() => dialog(onClose));
-    const element = tree.find((node) => node.props.role === "dialog")!;
-    expect(fixture.calls).toHaveLength(1);
-    expect(element.props.ref).toBe(fixture.calls[0]!.ref);
-    expect(element.props.tabIndex).toBe(-1);
-    fixture.calls[0]!.onClose();
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-
-  it("names its close button", () => {
-    const onClose = vi.fn();
-    const close = render(() => dialog(onClose)).find((node) => node.type === "button" && node.props["aria-label"] === closeLabel);
-    expect(close).toBeDefined();
-    close!.props.onClick!();
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-});
 
 describe("calendar event details drawer", () => {
   const drawer = (onClose: () => void) => EventDetails({
