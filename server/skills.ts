@@ -36,7 +36,7 @@ import {
 import { workspaceDir } from "./workspace.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
-export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
+export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;

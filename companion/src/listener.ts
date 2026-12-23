@@ -1,6 +1,6 @@
 // Where this computer can be reached and what it is called there. Binds nothing and runs nothing.
-import { homedir, networkInterfaces } from "node:os";
-import { delimiter, join } from "node:path";
+import { networkInterfaces } from "node:os";
+import { delimiter } from "node:path";
 
 /** Interfaces that tunnel, bridge, virtualize or mesh. Their addresses stay
  * listed (the tailnet one is what an off-network phone dials, and a Hyper-V
@@ -75,24 +75,6 @@ export function tailnetName(): string | null {
 
 export function setTailnetName(name: string | null): void {
   currentTailnetName = name;
-}
-
-export function tailscaleCandidates(home = homedir()): string[] {
-  // Absolute paths first: an app opened from Finder gets
-  // /usr/bin:/bin:/usr/sbin:/sbin, no Homebrew and no /usr/local.
-  // The macOS app's own executable comes last: run without CLI mode it opens
-  // the Tailscale app, which then connects.
-  return [
-    "/opt/homebrew/bin/tailscale",
-    "/usr/local/bin/tailscale",
-    "/usr/bin/tailscale",
-    "/run/current-system/sw/bin/tailscale",
-    "C:\\Program Files\\Tailscale\\tailscale.exe",
-    "C:\\Program Files (x86)\\Tailscale\\tailscale.exe",
-    "tailscale",
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-    join(home, "Applications", "Tailscale.app", "Contents", "MacOS", "Tailscale"),
-  ];
 }
 
 export const searchPath = (): string =>

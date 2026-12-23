@@ -13219,5 +13219,6 @@
   "native.menu.pointAt": "指向某处",
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
-  "hindsightOffer.setUp": "设置"
+  "hindsightOffer.setUp": "设置",
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
 }

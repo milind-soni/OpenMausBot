@@ -5652,5 +5652,6 @@
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
   "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
   "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage",
-  "routines.event.botsOwnRuns": "Jeder dieser {count} Bots führt sie eigenständig aus."
+  "routines.event.botsOwnRuns": "Jeder dieser {count} Bots führt sie eigenständig aus.",
+  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu."
 }
