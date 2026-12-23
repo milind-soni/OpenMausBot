@@ -130,6 +130,8 @@ describe("resumable chunked V2 workspace backups", () => {
     const result = await waitForTerminal(srv.url, path);
     if (result.state !== "ready") throw new Error(JSON.stringify(result));
     expect(result.archiveFormat).not.toBe(2);
+    expect(result.expiresInMs).toBeGreaterThan(0);
+    expect(result).not.toHaveProperty("expiresAt");
     const response = await fetch(srv.url + '/api/workspace-backup/download/' + result.id);
     expect(response.status).toBe(200);
     expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);

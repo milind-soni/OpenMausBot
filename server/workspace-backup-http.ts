@@ -441,17 +441,23 @@ export function createWorkspaceBackupRoutes(options: {
         }
         const input = method === "POST" ? await readExport(req) : null;
         check(req, auth);
-        if (jobs && !input?.coreOnly) {
+        if (jobs) {
           const persisted = jobs.getStatus(owner(auth), id, seesFor(auth));
           if (persisted) {
             json(res, input ? 202 : 200, persisted);
             return true;
           }
-          const transient = exportJobs.get(key);
-          if (transient) {
-            json(res, input ? 202 : 200, transient);
-            return true;
-          }
+        }
+        const existing = exportJobs.get(key);
+        if (existing) {
+          const status: WorkspaceBackupExportStatus = existing.state === "ready"
+            ? { state: "ready", id: existing.id, filename: existing.filename, expiresInMs: Math.max(existing.expiresAt, artifacts.get(existing.id)?.expires ?? 0) - Date.now() }
+            : existing;
+          if (status.state === "ready" && status.expiresInMs <= 0) throw failure("This backup has expired. Start another export.", 404);
+          json(res, input ? 202 : 200, status);
+          return true;
+        }
+        if (jobs && !input?.coreOnly) {
           if (!input) throw failure("This backup export is no longer available. Start another export.", 404);
           const { busy, pendingRestore } = options.status();
           if (operating || busy || pendingRestore || jobs.hasActiveWork()) {
@@ -474,15 +480,6 @@ export function createWorkspaceBackupRoutes(options: {
             (error: unknown) => finishExport(key, { state: "failed", ...backupError(error, seesFor(auth)) }),
           );
           json(res, 202, running);
-          return true;
-        }
-        const existing = exportJobs.get(key);
-        if (existing) {
-          const status: WorkspaceBackupExportStatus = existing.state === "ready"
-            ? { state: "ready", id: existing.id, filename: existing.filename, expiresInMs: Math.max(existing.expiresAt, artifacts.get(existing.id)?.expires ?? 0) - Date.now() }
-            : existing;
-          if (status.state === "ready" && status.expiresInMs <= 0) throw failure("This backup has expired. Start another export.", 404);
-          json(res, input ? 202 : 200, status);
           return true;
         }
         if (!input) throw failure("This backup export is no longer available. Start another export.", 404);
