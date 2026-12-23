@@ -59,7 +59,7 @@ import { appendNative } from "../native.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts"; import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
-import { AcpRetryPreparation, type AcpTurnOwner } from "./retry-preparation.ts";
+import { AcpRetryPreparation, runBeforeSpawn, type AcpTurnOwner } from "./retry-preparation.ts";
 import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
 import { decodeAcpConfig } from "./config-decode.ts"; import { ToolCallDetails } from "./tool-call-details.ts";
@@ -174,7 +174,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     env: Record<string, string | undefined>,
     config: AcpConfig,
     instanceId: string,
-  ): Promise<{ command: string; args?: string[]; ephemeralArgs?: () => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
+  ): Promise<{ command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
     env: Record<string, string | undefined>,
@@ -887,7 +887,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           resolvedModel !== undefined && resolvedModel !== turn.model
             ? { ...turn, model: resolvedModel }
             : turn;
-        let launch: { command: string; args?: string[]; ephemeralArgs?: () => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
+        let launch: { command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
         try {
           launch = withSkillReads(support.resolveCommand
             ? await support.resolveCommand(env, turnConfig, instanceId)
@@ -947,7 +947,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const joining = sharedHost(hostKey, threadId, cwd);
           const admittingAt = Date.now();
           await turn.engineAdmission?.(joining ? "session" : "process", joining?.child.pid);
-          clock.waited("room", Date.now() - admittingAt); const extra = joining ? [] : await launch.ephemeralArgs?.() ?? [];
+          clock.waited("room", Date.now() - admittingAt); const extra = joining || !launch.ephemeralArgs ? [] : await runBeforeSpawn(active, threadId, turnId, retry, launch.ephemeralArgs, () => { throw new TurnNotStartedError(turnId, "turn stopped"); });
           requireAvailable();
           if (active.has(threadId) && active.get(threadId) !== retry) throw new Error("a turn is already running on this thread");
           session = launchSession(extra);
@@ -972,7 +972,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           rejectStartup = reject;
         }) : null;
         const asks = new Map<string, AcpAskFinish>();
-        let reportedModel = turn.model;
+        let reportedModel = turn.model, abortEphemeral: (() => void) | null = null;
         let variant = turn.variant;
         let staleProcess = false, modelsMissing = false; // modelsMissing: the session listed no models, as Antigravity can just after a cold start
       // Still set if configuring throws: the pooled session may keep an earlier turn's looser mode.
@@ -1019,7 +1019,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         };
 
         const interrupt = () => {
-          state.stopped = true;
+          state.stopped = true; abortEphemeral?.();
           if (session.sessionId) {
             session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: session.sessionId, ...(support.cancelMeta ? { _meta: support.cancelMeta } : {}) } });
             if (current.interruptTimer) clearTimeout(current.interruptTimer);
@@ -1032,7 +1032,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             closeSession(threadId, "stop");
           }
         };
-        const owner = { stop: () => { state.stopped = true; closeSession(threadId, "stop"); }, interrupt, turnId, asks };
+        const owner = { stop: () => { state.stopped = true; abortEphemeral?.(); closeSession(threadId, "stop"); }, interrupt, turnId, asks };
         if (retry) retry.take(owner); else active.set(threadId, owner);
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
@@ -1154,7 +1154,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (cursor && liveSessionId === cursor) {
                 session.current = null;
                 closeSession(threadId, "reestablish");
-                session = launchSession(await launch.ephemeralArgs?.() ?? []);
+                const ephemAbort = new AbortController(); abortEphemeral = () => ephemAbort.abort(); const reArgs = state.stopped ? [] : await launch.ephemeralArgs?.(ephemAbort.signal).finally(() => { abortEphemeral = null; }) ?? []; if (state.settled || state.stopped) throw new Error("turn stopped"); session = launchSession(reArgs);
                 sessions.set(threadId, session);
                 session.current = current;
                 runtimeAcceptsImages = await handshake();

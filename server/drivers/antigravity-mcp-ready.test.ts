@@ -8,7 +8,7 @@ import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../config.ts";
-import type { ProviderInstance } from "../contracts.ts";
+import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { createAcpDriver } from "./acp/core.ts";
@@ -701,5 +701,57 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
     await expect(instance.generateMemoryText!("summarize", { timeoutMs: 10_000 })).resolves.toBe("ok");
     expect(ephemeralSpy).toHaveBeenCalledTimes(1);
+  }, 30_000);
+
+  it("aborts pre-spawn ephemeralArgs discovery and does not spawn when Stop arrives", async () => {
+    if (process.platform === "win32") return;
+    ensureDirs();
+    const dir = tempDir();
+    const spawnMarker = join(dir, "spawned.txt");
+    const exe = join(dir, "never-spawn");
+    writeFileSync(exe, `#!/bin/sh\necho spawned > ${JSON.stringify(spawnMarker)}\nexit 1\n`);
+    chmodSync(exe, 0o755);
+
+    let enteredResolve!: () => void;
+    const entered = new Promise<void>((resolve) => { enteredResolve = resolve; });
+    let sawAbort = false;
+    const ephemeralSpy = vi.fn((signal?: AbortSignal) => new Promise<string[]>((resolve) => {
+      enteredResolve();
+      signal?.addEventListener("abort", () => {
+        sawAbort = true;
+        resolve([]);
+      }, { once: true });
+    }));
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      resolveCommand: async () => ({ command: exe, ephemeralArgs: ephemeralSpy }),
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+    });
+    const instance = await driver.create({
+      instanceId: "ephemeral-stop-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    driverInstances.push(instance);
+
+    const turnPromise = instance.adapter.sendTurn({ threadId: "t-stop", text: "hi", cwd: dir });
+    await entered;
+    expect(instance.adapter.hasSession("t-stop")).toBe(true);
+    await instance.adapter.interruptTurn("t-stop");
+    await expect(turnPromise).rejects.toBeInstanceOf(TurnNotStartedError);
+    expect(sawAbort).toBe(true);
+    expect(existsSync(spawnMarker)).toBe(false);
+    expect(instance.adapter.hasSession("t-stop")).toBe(false);
   }, 30_000);
 });

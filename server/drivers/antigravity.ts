@@ -266,7 +266,7 @@ const support: AcpSupport = {
     // Security: under botBox (--unshare-net), the child's loopback is unreachable from the host and
     // polling 127.0.0.1 on the host could hit an unrelated local service.
     const ephemeralArgs = nativeCli && !botBox.enabled()
-      ? () => prepareAntigravityMcpLogArgs(profile.directory)
+      ? (signal?: AbortSignal) => prepareAntigravityMcpLogArgs(profile.directory, { signal })
       : undefined;
     return {
       command: runtime.executablePath,
