@@ -912,7 +912,6 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       if (records[env.id]?.enabled !== true) throw new Error(t("native.lend.moveNotStarted"));
     },
     paused: () => paused,
-    /** This computer is lent to `env` by the Cloud rules: whether that is paused, or null. */
     ruled: env => (ownClouds().some(own => own.id === env.id) || (records[env.id]?.cloud && records[env.id].enabled === true)
       ? { paused, unsaved: Boolean(pauseError) } : null),
     /** Lending's last requests have been answered or have timed out (10 s at most). Security: a Cloud re-issues its session
