@@ -15,6 +15,7 @@ import type { SessionRecord } from "../sessions.ts";
 import type { BotRecord } from "../store.ts";
 import { buildSystemPrompt } from "../system-prompt.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { ownWindowSendStarting, settingsSendStarting } from "../own-window-sends.ts";
 import { personKey } from "../person-key.ts";
 import { createPhones, type PhonesDeps } from "./phones.ts";
 
@@ -56,7 +57,7 @@ function world(overrides: Partial<PhonesDeps> = {}) {
     lines.push({ id, role: "user", sendId, ...(sender ? { sender: { id: sender } } : {}) });
     requests.set(THREAD, { messageId: id, ...request });
   };
-  return { phones, send };
+  return { phones, send, lines };
 }
 
 describe("where the person is", () => {
@@ -256,4 +257,56 @@ it("limits voice memos to personal desktop pairings or the personal Cloud owner"
   expect(home.canTranscribeMemo(session({ ...PHONE_SESSION, cookieOnly: true }))).toBe(false);
   expect(home.canTranscribeMemo(paired)).toBe(false);
   expect(world({ ...cloud, shared: true }).phones.canTranscribeMemo(session(PHONE_SESSION))).toBe(false);
+});
+
+describe("settings after teammate reports", () => {
+  const request = { generation: TURN.generation, kind: "person", personLine: true as const, messageId: "line-2" };
+  const peer = { id: "peer", role: "user", peerAsk: { botId: "helper", name: "Helper" } };
+  function setup(overrides: Partial<PhonesDeps> = {}) {
+    const { phones, lines, send } = world({ request: () => request, ...overrides });
+    lines.push(peer);
+    const sendId = crypto.randomUUID();
+    send(sendId);
+    Object.assign(lines[1], { kind: "text", text: "change language" });
+    return { phones, lines, sendId };
+  }
+
+  it("accepts only the desktop window's exact send and leaves phone access denied", () => {
+    const { phones, lines, sendId } = setup();
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+    ownWindowSendStarting(THREAD, sendId, "change language")(true);
+    expect(phones.ownerAfterPeer(TURN)).toBe(true);
+    expect(phones.turnOwner(TURN)).toBeNull();
+    expect(phones.ownerAfterPeer({ ...TURN, generation: "old" })).toBe(false);
+    Object.assign(lines[1], { text: "different" });
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+  });
+
+  it("checks the Cloud owner again and keeps unrelated denials", () => {
+    const { phones, lines, sendId } = setup({ cloudHome: true, cloudOwnerKey: "owner", cloudLendingRefusal: () => "someone-else",
+      cloudLendingTurn: () => ({ thread: lines, request: { ...request, generations: new Set([TURN.generation]) },
+        generation: TURN.generation, ownerPerson: person => person === "owner", cardAnswerer: () => undefined, routineRun: () => null }) });
+    lines[1].sender = { id: "owner" };
+    settingsSendStarting(THREAD, sendId, "change language", "other")(true);
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+    settingsSendStarting(THREAD, sendId, "change language", "owner")(true);
+    expect(phones.ownerAfterPeer(TURN)).toBe(true);
+    lines.push({ id: "third", role: "user", sender: { id: "other" } });
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+  });
+
+  it.each([{ kind: "handoff" }, { kind: "continuation" }, { automation: "schedule" }, { personLine: undefined }])("rejects %j", extra => {
+    const { phones, sendId } = setup({ request: () => ({ ...request, ...extra }) });
+    ownWindowSendStarting(THREAD, sendId, "change language")(true);
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+  });
+
+  it.each([{ ...peer, id: "later" }, { id: "guest", role: "user", sender: { id: "guest" } },
+    { id: "card", role: "bot", card: { requestId: "q", answered: "yes", answeredBy: { kind: "session", person: "other" } } },
+    { id: "outside", role: "bot", webhookPost: true }])("does not overlook %j", other => {
+    const { phones, lines, sendId } = setup();
+    ownWindowSendStarting(THREAD, sendId, "change language")(true);
+    lines.push(other);
+    expect(phones.ownerAfterPeer(TURN)).toBe(false);
+  });
 });

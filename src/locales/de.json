@@ -3864,6 +3864,9 @@
   "servers.share.paused": "Pausiert: Die Bots von {name} können diesen Computer erst wieder nutzen, wenn du fortsetzt.",
   "servers.share.choose": "Auswählen, was er nutzen darf",
   "servers.share.for": "Diesen Computer mit {name} teilen",
+  "native.location.once": "Einmal teilen",
+  "native.location.title": "Standort dieses Computers mit „{name}“ teilen?",
+  "native.location.detail": "Der Bot erhält für diese Anfrage deine aktuellen Koordinaten und deren Genauigkeit.",
   "native.dialog.removeServer.button": "Entfernen",
   "native.dialog.removeServer.title": "{name} aus dieser App entfernen?",
   "native.dialog.removeServer.detail": "Der Server läuft weiter und deine Bots bleiben dort. Zum erneuten Hinzufügen brauchst du einen neuen Kopplungscode.",
@@ -4482,6 +4485,13 @@
   "settings.section.people": "Personen",
   "settings.section.skills": "Skills",
   "settings.section.vault": "Tresor",
+  "settings.vault.masked.title": "Maskierte Wörter",
+  "settings.vault.masked.name.customWord": "Eigenes Wort",
+  "settings.vault.masked.name.githubToken": "GitHub-Anmeldetoken",
+  "settings.vault.masked.name.onepasswordToken": "1Password-Servicekonto-Token",
+  "settings.vault.masked.name.bitwardenClientSecret": "Bitwarden-API-Client-Secret",
+  "settings.vault.masked.name.bitwardenPassword": "Bitwarden-Master-Passwort",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Zugriffstoken für Bitwarden Secrets Manager",
   "settings.section.workspaces": "Installationen",
   "settings.simple.advanced": "Erweitert",
   "settings.simple.billing.plan": "Plan",
@@ -5641,5 +5651,6 @@
   "hostedMcp.partner": "Partner",
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
   "approval.action.allowTurnHint": "Dieses Werkzeug bis zum Ende des aktuellen Durchlaufs erlauben; es wird nichts gespeichert",
-  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage"
+  "server.approvals.turnAllowGrant": "die Berechtigung für diese Anfrage",
+  "routines.event.botsOwnRuns": "Jeder dieser {count} Bots führt sie eigenständig aus."
 }
