@@ -187,6 +187,12 @@ describe("image edits", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a shape override for a native edit before sending an image", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await expect(generateImage(cfg("gpt-image-2.6-sunburst"), { prompt: "owl", aspect: "16:9", edit: { image: png(64, 64, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/shape/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("routes plain edits without markup through reference-capable providers", async () => {
     clearImageCatalogCache();
     const fetchMock = vi.fn<typeof fetch>(async (url) => String(url).includes("/images/models")
@@ -413,12 +419,6 @@ describe("provider requests", () => {
     expect(body.quality).toBe("high");
     expect(body).not.toHaveProperty("aspect_ratio");
     expect(body).not.toHaveProperty("webhook");
-  });
-
-  it("rejects a shape override for a native edit before sending an image", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
-    await expect(generateImage(cfg("gpt-image-2.6-sunburst"), { prompt: "owl", aspect: "16:9", edit: { image: png(64, 64, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/shape/);
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("maps a wide request to OpenAI's landscape size at the provider's normal quality", async () => {
