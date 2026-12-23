@@ -1,0 +1,46 @@
+# Remotes: a page that works a real app
+
+A bot can make an easier interface over a desktop app. The page names a saved workflow on each control, and a click runs
+it on the computer the viewing person lends to MausBot:
+
+```html
+<button data-run="draw-room" data-with="w h" data-into="#note" data-done="{area} m²">Draw the room</button>
+```
+
+- `shared/app-frame/bindings.ts` is the layer in the page: `data-run`, `data-with`, `data-args`, `data-into`,
+  `data-working`, `data-done`, and the `data-state` it sets.
+- `server/page-workflows/` runs the workflow: a program with only `computer.*`, one lent-screen job for each action.
+- `skills/app-remotes/SKILL.md` is what bots are taught. Its example is the program the check below runs.
+- The page opens in the side panel's Remote tab, which a bot has only once it has made one.
+
+## With a pretend app
+
+```sh
+pnpm exec vitest run scripts/testing/remote-ui.e2e.test.ts
+```
+
+It runs when an agent-browser binary resolves, as in [Chat UI, driven headlessly](chat-ui.md). A lent computer with a
+pretend calculator checks every action against the lent screen's own allow-list. Verify that:
+
+- the card's **Open beside chat** opens the page in the Remote tab, in Simple and in Advanced;
+- a real mouse click shows the area the calculator worked out, and only after the workflow's `check`;
+- a workflow whose button is missing shows why in the page, and never "Done".
+
+`OMB_UI_EVIDENCE_DIR` keeps `remote-open.png`, `remote-done.png`, `remote-failed.png` and `remote-advanced.png`.
+
+## With this Mac's Calculator
+
+Close Calculator first. The desktop app's real client and Cua Driver then work it in the background:
+
+```sh
+OMB_REMOTE_DRIVER=/Applications/CuaDriver.app/Contents/MacOS/cua-driver \
+  pnpm exec vitest run scripts/testing/remote-ui.e2e.test.ts
+```
+
+## Whose computer
+
+Always the viewer's own: their signed-in session, or the desktop app's own window on a server only they use. A bot's shell
+on the same machine, a phone through the companion, a guest and a room's page can't run a workflow
+(`server/person-key.test.ts`, `server/routes/bot-page-runs.test.ts`, `server/chat-apps.test.ts`).
+
+Not covered here: a second machine over Tailscale, a cloud VM, and workflows marked `confirm:`, which a page refuses.

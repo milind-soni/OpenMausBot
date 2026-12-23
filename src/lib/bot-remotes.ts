@@ -17,12 +17,12 @@ export function mergeRemotes(bot: Pick<Bot, "threadId" | "messages">, listed: re
     .map(({ threadId, messageId, at, title }) => ({ threadId, messageId, at, title })).sort((left, right) => right.at - left.at);
 }
 
-/** Null until the server has answered, unless the open conversation already holds one. */
+/** Null until the server has answered or failed to, unless the open conversation already holds one. */
 export function useBotRemotes(bot: Pick<Bot, "id" | "threadId" | "tasks" | "messages">): BotRemote[] | null {
   const library = useBotLibrary(bot);
   return useMemo(() => {
     const remotes = mergeRemotes(bot, library?.apps ?? []);
-    return library || remotes.length ? remotes : null;
+    return library === null && !remotes.length ? null : remotes;
   }, [bot.threadId, bot.messages, library]);
 }
 

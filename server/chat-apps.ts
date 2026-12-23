@@ -104,6 +104,9 @@ function withBoundRuns(page: PageText): PageText {
   return runs.length ? { ...page, runs: runs.slice(0, APP_LIMITS.pageRuns) } : page;
 }
 
+/** A room's page runs nothing, so it is no remote. */
+const offersRemote = (store: Pick<AgentCardStore, "groupByThread">, threadId: string, page: PageText) => Boolean(page.runs?.length) && !store.groupByThread(threadId);
+
 function storePage(docs: AppDocs, page: PageText): AppDocPut {
   const data = { ...(page.format ? { format: page.format } : {}), ...(page.folder ? { folder: page.folder } : {}), ...(page.videos ? { videos: page.videos } : {}),
     ...(page.uses?.length ? { uses: page.uses } : {}), ...(page.connectors?.length ? { connectors: page.connectors } : {}), ...(page.runs?.length ? { runs: page.runs } : {}) };
@@ -164,7 +167,7 @@ function placePage(
       ...(value.height !== undefined ? { height: value.height } : {}),
       border: value.frameless !== true,
       ...(value.live && page.folder ? { live: true as const } : {}),
-      ...(page.runs?.length ? { remote: true as const } : {}),
+      ...(offersRemote(store, threadId, page) ? { remote: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
     };
@@ -183,7 +186,7 @@ function placePage(
 
 /** The next version of a row's page; the row is unchanged when the page is the same document. */
 function replacePage(
-  store: Pick<AgentCardStore, "patchMessage">, docs: AppDocs, threadId: string, existing: Message & { app: AppPayload }, made: MadePage,
+  store: Pick<AgentCardStore, "patchMessage" | "groupByThread">, docs: AppDocs, threadId: string, existing: Message & { app: AppPayload }, made: MadePage,
   options: { frameless?: boolean; live?: boolean } = {},
 ): Message | null {
   // A version that says nothing about `uses` (a live folder's reload, a replacement without it) keeps what the page declared.
@@ -193,9 +196,10 @@ function replacePage(
   const border = options.frameless === undefined ? existing.app.border : !options.frameless;
   // Only a page from a folder can stay live; a page sent as html or jsx stops being live.
   const live = Boolean(page.folder) && (options.live ?? existing.app.live === true);
-  const liveField = { ...(live ? { live: true as const } : {}), ...(page.runs?.length ? { remote: true as const } : {}) };
+  const remote = offersRemote(store, threadId, page);
+  const liveField = { ...(live ? { live: true as const } : {}), ...(remote ? { remote: true as const } : {}) };
   if (stored.ok && stored.doc === existing.app.doc && made.title === existing.app.title) {
-    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld && Boolean(page.runs?.length) === (existing.app.remote === true)) return existing;
+    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld && remote === (existing.app.remote === true)) return existing;
     const { live: _wasLive, liveHeld: _held, remote: _wasRemote, ...same } = existing.app;
     return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
   }

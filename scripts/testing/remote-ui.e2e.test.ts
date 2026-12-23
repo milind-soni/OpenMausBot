@@ -15,7 +15,7 @@ import { createSharedCua } from "../../electron/shared-computer-access.mjs";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
 import { runControlOmb } from "../control-omb.ts";
-import { agentBrowser, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-omb-ui.ts";
+import { agentBrowser, ENABLE_ADVANCED_UI, sessionEnv, UI_TOOLS_DIR, type UiHandle } from "./control-omb-ui.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const enabled = process.env.OMB_UI_E2E === "1" || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
@@ -132,9 +132,11 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     const token = await until(() => { try { return JSON.parse(readFileSync(join(info.dataDir, "fake-claude-dump.json"), "utf8")).mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN as string; } catch { return null; } }, "the bot's turn");
     const shown = await api("POST", "/api/internal/options-card", { tool: "show_html", html: PAGE, title: "Room maker", height: 330 }, { authorization: `Bearer ${token}` });
     expect(shown.messageId).toBeTruthy();
+    await api("POST", "/api/internal/options-card", { tool: "show_html", html: '<button data-run="paint-room">Paint</button>', title: "Paint box" }, { authorization: `Bearer ${token}` });
+    const card = `[data-app="${shown.messageId}"] [data-page-remote]`;
 
-    await until(() => evaluate("Boolean(document.querySelector('[data-page-remote]'))"), "the card's button");
-    await evaluate("document.querySelector('[data-page-remote]').click(); true");
+    await until(() => evaluate(`Boolean(document.querySelector('${card}'))`), "the card's button");
+    await evaluate(`document.querySelector('${card}').click(); true`);
     await until(() => evaluate("Boolean(document.querySelector('[data-computer-panel] [data-remote-bar]'))"), "the Remote tab");
     // The panel slides in: the page is where it will stay once two looks agree.
     let last = "";
@@ -166,6 +168,24 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await until(() => shows("Paint"), "the failure in the page", 20_000);
     await until(async () => (await shows("Calculator. (")) || (await shows("in Calculator")), "why it failed", 30_000);
     await shot("remote-failed");
+
+    // Advanced has a tab row: Remote is on it, another tab leaves it, and the card brings the panel back to its page.
+    await ui("eval", "--js", ENABLE_ADVANCED_UI);
+    const tab = () => evaluate(`document.querySelector('[data-testid="computer-tabs"] [aria-selected="true"]')?.id ?? ""`) as Promise<string>;
+    await until(() => evaluate(`Boolean(document.querySelector('[data-testid="computer-tabs"]'))`), "the tab row");
+    // This bot's home is its browser, which Advanced opens the panel on unless something asked for another view.
+    await evaluate("document.querySelector('[data-computer-panel-close]').click(); true");
+    await until(() => evaluate("!document.querySelector('[data-computer-panel]')"), "the panel to close");
+    await until(() => evaluate(`Boolean(document.querySelector('${card}'))`), "the card in Advanced");
+    await evaluate(`document.querySelector('${card}').click(); true`);
+    const remoteTab = await until(async () => { const id = await tab(); return id.includes("remote") ? id : null; }, "the Remote tab to be selected");
+    await until(() => evaluate("(document.querySelector('[data-computer-panel] iframe')?.getBoundingClientRect().height ?? 0) > 200"), "the page in Advanced");
+    await shot("remote-advanced");
+    await evaluate(`[...document.querySelectorAll('[data-testid="computer-tabs"] [role="tab"]')].find((one) => one.id.includes("data")).click(); true`);
+    await until(async () => (await tab()).includes("data"), "the Data tab");
+    await evaluate(`document.querySelector('${card}').click(); true`);
+    await until(async () => (await tab()) === remoteTab, "the card to bring back the Remote tab");
+    expect(await evaluate(`document.querySelector('[data-remote-bar]').textContent`)).toContain("Room maker");
     writeFileSync(join(evidence, "remote.json"), JSON.stringify({ frame, snapshot: await ui("snapshot") }, null, 2));
   } catch (error) {
     await failed?.().catch(() => {});

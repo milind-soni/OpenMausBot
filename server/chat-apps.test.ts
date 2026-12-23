@@ -138,6 +138,15 @@ describe("show_html", () => {
     expect(call({ tool: "show_html", html: many, title: "Many" })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/^data-run:/) });
   });
 
+  it("a page shown in a room runs nothing and is no remote, whatever its markup binds", () => {
+    const { call, row, store, docs } = setup(["room-1"]);
+    call({ tool: "show_html", html: '<button data-run="draw-room">Draw</button>', title: "Room" }, "room-1");
+    expect(row("m1", "room-1").app).not.toHaveProperty("remote");
+    const shown = appDocument({ store, docs, threadId: "room-1", messageId: "m1" });
+    expect(shown?.room).toBe(true);
+    expect(shown?.can.runs).toBeUndefined();
+  });
+
   it("wraps a fragment and uses the bot's fallback text when it gives one", () => {
     const { call, row, docs } = setup();
     call({ tool: "show_html", html: "<b>hi</b>", title: "t", fallback_text: "A greeting" });

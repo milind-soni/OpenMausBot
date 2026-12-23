@@ -76,7 +76,7 @@ export async function runWorkflow(source: string, args: Record<string, unknown>,
     limits: { timeoutMs: runMs, maxOutputBytes: OUTPUT_MAX_BYTES },
     globals: () => ({
       computer: {
-        open: step("open", async (input, within) => { const { app } = targetOf(input, "open"); acted = true; checked = false; await screen.open(app, within); }),
+        open: step("open", async (input, within) => { const { app } = targetOf(input, "open"); checked = false; await screen.open(app, within); acted = true; }),
         click: act("click", "click", (input) => {
           const at = point(input.at);
           const target = targetOf(input, "click");

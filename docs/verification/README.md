@@ -81,6 +81,7 @@ Use only mapped, tested commands:
 - [A new Cloud's first hour](first-hour.md)
 - [Chat widgets](widgets.md)
 - [Pages and apps in a room](room-pages.md)
+- [Remotes: a page that works a real app](app-remotes.md)
 - [Published apps](published-apps.md)
 - [Included app hosting](included-hosting.md)
 - [The Inbox on every plan](inbox.md)

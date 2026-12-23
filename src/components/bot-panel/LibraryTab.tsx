@@ -36,7 +36,7 @@ export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void 
   const showThreads = useShowThreads();
   const remote = useBotLibrary(bot);
   const local = useMemo(() => libraryItems(bot), [bot]);
-  const { pages, apps, shared, unshared } = useMemo(() => allLibraryItems(bot, local, remote), [bot, local, remote]);
+  const { pages, apps, shared, unshared } = useMemo(() => allLibraryItems(bot, local, remote ?? null), [bot, local, remote]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const shown = <T,>(group: string, items: T[]) => (open.has(group) ? items : items.slice(0, LIBRARY_SHOWN));
   const more = (group: string, items: readonly unknown[]): ReactNode => !open.has(group) && items.length > LIBRARY_SHOWN

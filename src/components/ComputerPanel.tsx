@@ -245,8 +245,11 @@ export function ComputerPanel({
   const [error, setError] = useState<Error | string | null>(null);
   const errorText = panelErrorText(error);
   const advanced = useAdvancedMode();
-  const [storedPanelView, setPanelView] = useState<ComputerPanelView>(() => advanced ? readComputerPanelView(bot.id)
-    : takeComputerPanelView(bot.id) ?? "computer");
+  const openedOn = useRef<ComputerPanelView | null>(null);
+  const [storedPanelView, setPanelView] = useState<ComputerPanelView>(() => {
+    openedOn.current = takeComputerPanelView(bot.id);
+    return openedOn.current ?? (advanced ? readComputerPanelView(bot.id) : "computer");
+  });
   const requestedDataResult = state.dataResultFocus?.botId === bot.id ? state.dataResultFocus : undefined;
   const [dataRequest, setDataRequest] = useState<{ id: string; requestId: number }>();
   const androidStatus = useAndroidUsbDevices(usbPhoneTakeoverEnabled(state.config));
@@ -314,6 +317,8 @@ export function ComputerPanel({
     if (previous === panelTargetKey && (explicitPanelView.current || !browserHome)) return;
     if (previous !== panelTargetKey) explicitPanelView.current = false;
     previousPanelTarget.current = panelTargetKey;
+    // Opened to show one view: the bot's home does not take it over.
+    if (previous === null && openedOn.current) { explicitPanelView.current = true; return; }
     if (!advanced && previous === null) return;
     setPanelView(browserHome ? "browser" : previous === null ? readComputerPanelView(bot.id) : "computer");
   }, [panelTargetKey, bot.id, bot.computer, browserEnabled, advanced]);

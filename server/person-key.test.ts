@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { handedOwnServerLender, lendingPerson, lendingPersonKey, OWN_SERVER_LENDER, ownWindowLender, personKey } from "./person-key.ts";
+import { desktopWindowLender, handedOwnServerLender, lendingPerson, lendingPersonKey, OWN_SERVER_LENDER, ownWindowLender, personKey } from "./person-key.ts";
 import { SharedComputers } from "./shared-computers.ts";
 
 type Device = Parameters<typeof lendingPersonKey>[0];
@@ -106,6 +106,15 @@ describe("the desktop app's own window and work handed on, on a server of one pe
     expect(ownWindowLender(null, true)).toBeUndefined();
     expect(ownWindowLender(OWN, false)).toBeUndefined();
     expect(ownWindowLender(SIGNED_IN, true)).toBe(OWN_SERVER_LENDER);
+  });
+
+  it("a page in that window works the Mac too, but not from a local process, a phone, a browser session or a shared server", () => {
+    const local = { kind: "loopback", scopes: [] } as const;
+    expect(desktopWindowLender(OWN, true, { ...local, desktopViewer: true })).toBe(OWN_SERVER_LENDER);
+    expect(desktopWindowLender(OWN, true, local)).toBeNull();
+    expect(desktopWindowLender(OWN, true, { ...local, desktopViewer: true, companionDevice: "phone" })).toBeNull();
+    expect(desktopWindowLender(OWN, false, { ...local, desktopViewer: true })).toBeNull();
+    expect(desktopWindowLender(null, true, { ...local, desktopViewer: true })).toBeNull();
   });
 
   it("work the owner's turn handed on with the lent computer goes on seeing it", () => {

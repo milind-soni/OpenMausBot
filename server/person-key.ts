@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { RequestAuth } from "./request-auth.ts";
 import type { SessionRecord } from "./sessions.ts";
 
 const hashed = (basis: string) => `p_${createHash("sha256").update(basis).digest("base64url").slice(0, 22)}`;
@@ -50,6 +51,12 @@ export function lendingPerson(person: string | null, own: OwnServer, sessions: (
  * paired devices. That window has no session, so its lines name no sender. Nobody on any other server. */
 export function ownWindowLender(own: OwnServer, ownWindow: boolean): string | undefined {
   return own && ownWindow ? OWN_SERVER_LENDER : undefined;
+}
+
+/** Whose lent computers a page in the desktop app's own window may work. The window proves itself with the app's capability
+ * (`desktopViewer`), which a bot's shell on the same machine does not hold; a phone reached through the companion is not it. */
+export function desktopWindowLender(own: OwnServer, desktopManaged: boolean, auth: RequestAuth): string | null {
+  return desktopManaged && auth.kind === "loopback" && auth.desktopViewer === true && !auth.companionDevice ? ownWindowLender(own, true) ?? null : null;
 }
 
 /** Work handed on (a teammate's own thread) by a turn that could use the one person's lent computers: it may go on using
