@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { z } from "zod";
+import { guardedSendSchema } from "./guarded-send-schema.ts";
 
 import { ROOM_VIEW_ONLY } from "../../shared/app.ts";
 import { approvalModeFor } from "../../shared/approval-mode.ts";
@@ -34,13 +34,14 @@ import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, holdSteeredQueue, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue } from "../steer-queue.ts";
+import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { extractSteerImages } from "../turn-images.ts";
 import { followupFacts, helperFollowup, helperFollowupBody, mayFollowUp } from "../helper-followup.ts";
 import type { UsageTrigger } from "../usage-ledger.ts";
 import { forgetSendingSession, noteSendingSession } from "../sending-sessions.ts";
-import { ownWindowSendStarting } from "../own-window-sends.ts";
+import { ownWindowSendStarting, settingsSendStarting } from "../own-window-sends.ts";
 import { noteTypedSend } from "../typed-sends.ts";
 import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
@@ -163,24 +164,6 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   /** The answer to someone's ask to chat with a team bot; null for any other card. */
   resolveAccessRequest?(threadId: string, requestId: string, behavior: string, message: unknown): { status: number; body: unknown } | null;
 }
-
-/** External interfaces (the Slack worker) opt in. `onBehalfOf`, advertised by /api/health as
- * capabilities.guardedOnBehalfOf, books the turn to that person; only this admin-scoped route reads it. `reaction`
- * replaces `text` when the person reacted in that app: a 👍 or 👎 (Slack's name for it, or the emoji any platform
- * sends) on the message in `replyToId`, made by `onBehalfOf`. */
-const guardedSendSchema = z.object({
-  threadId: z.string().regex(/^[\w-]+$/),
-  sendId: z.string().regex(/^[A-Za-z0-9_-]{16,80}$/),
-  text: z.string().min(1).optional(),
-  reaction: z.string().max(64).optional(),
-  expectedActiveLeafId: z.string().regex(/^[\w-]+$/).nullable(),
-  expectedApprovalMode: z.enum(["ask", "full"]).optional(),
-  replyToId: z.string().optional(),
-  onBehalfOf: z.object({
-    email: z.string().trim().toLowerCase().max(254).pipe(z.email()).optional(),
-    name: z.string().trim().min(1).max(120).optional(),
-  }).strict().refine((who) => Boolean(who.email || who.name)).optional(),
-}).strict().refine((send) => (send.text === undefined) !== (send.reaction === undefined));
 
 /** Plain-send option: `answer: "never"` keeps the line from answering a card, and refuses while one waits. */
 const ANSWER_NEVER = "never";
@@ -426,10 +409,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const notedSession = auth.kind === "session" && sendId ? noteSendingSession(threadId, sendId, auth.session.id) : false;
       // The desktop app's own window: in the desktop app a loopback change needs its private capability.
       // Only a new line the send itself adds: a repeat or a collision must not lend the proof to a line already there or waiting.
-      const ownWindowSend = DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice && sendId && !guarded && !press && !appSent
-        && !retried;
+      const fresh = sendId && !guarded && !press && !appSent && !retried;
       if (pressKey) pressesInFlight.set(pressKey, sendId);
-      const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
+      const settleSend = fresh && DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice ? ownWindowSendStarting(threadId, sendId, text)
+        : fresh && auth.kind === "session" && auth.scopes.includes("admin") && sender?.id ? settingsSendStarting(threadId, sendId, text, sender.id) : undefined;
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
@@ -437,7 +420,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
           ...(apps?.length && !press && !appSent ? { apps } : {}),
         }, guardedStart);
-        ownWindowSettled?.(true);
+        settleSend?.(true);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);
@@ -445,7 +428,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 202, browserPage ? { ...receipt, page: true } : receipt);
       } catch (error) {
         slot?.release();
-        ownWindowSettled?.(false);
+        settleSend?.(false);
         if (notedSession) forgetSendingSession(threadId, sendId!);
         if (error instanceof DirectSendRefused) return json(res, error.status, error.body);
         throw error;
@@ -454,6 +437,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
     }
 
+    if (method === "PATCH" && (m = path.match(/^\/api\/bots\/([\w-]+)\/queue\/reorder$/))) return handleBotQueueReorder({ res, json, botId: m[1], body: await readBody(req), requirePinnedClientThread, requestedTaskBot, removeRefusal: (t, s) => owners.removeRefusal(auth, t, s) });
     m = path.match(/^\/api\/bots\/([\w-]+)\/queue\/([\w-]+)$/);
     if (m && method === "DELETE") {
       const body = await readBody(req);
