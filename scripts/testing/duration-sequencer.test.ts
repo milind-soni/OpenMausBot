@@ -89,16 +89,20 @@ describe("vitest shard balance", () => {
     expect(nodeTestsLoad("freebsd", 4)).toBe(0);
   });
 
-  it("starts a shard's slowest files first, and leaves a run without --shard in vitest's order", async () => {
+  it("starts a shard's slowest files first, and leaves Windows and a run without --shard in vitest's order", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     const vitestOrder = vi.spyOn(BaseSequencer.prototype, "sort").mockImplementation(async (files) => [...files]);
     try {
-      const slowest = Object.entries(WEIGHTS).sort(([, a], [, b]) => b - a).slice(0, 2).map(([file]) => file);
+      const slowest = Object.entries(loadShardWeights(ROOT, "linux")).sort(([, a], [, b]) => b - a).slice(0, 2).map(([file]) => file);
       const files = ["server/unlisted-b.test.ts", slowest[1], "server/unlisted-a.test.ts", slowest[0]];
       const sharded = await new DurationSequencer(context(1, 8)).sort(specs(files));
       expect(sharded.map(keyOf)).toEqual([slowest[0], slowest[1], "server/unlisted-b.test.ts", "server/unlisted-a.test.ts"]);
       const whole = { config: { root: ROOT }, logger: { log: () => {} } } as unknown as Vitest;
       expect((await new DurationSequencer(whole).sort(specs(files))).map(keyOf)).toEqual(files);
+      platform.mockReturnValue("win32");
+      expect((await new DurationSequencer(context(1, 8)).sort(specs(files))).map(keyOf)).toEqual(files);
     } finally {
+      platform.mockRestore();
       vitestOrder.mockRestore();
     }
   });
