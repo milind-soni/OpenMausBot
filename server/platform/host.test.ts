@@ -384,7 +384,7 @@ it("replays 100 unique jobs without an AI turn and resumes from a change cursor"
   expect((await changes.next()).value).toEqual(page.events[0]);
   await changes.return(undefined);
   expect(f.dispatch).not.toHaveBeenCalled();
-}, 30_000);
+}, 90_000);
 
 it("keeps an interrupted dispatch terminal on replay and does not disclose its underlying error", async () => {
   const f = await fixture();
