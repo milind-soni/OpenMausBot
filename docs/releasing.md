@@ -149,7 +149,12 @@ byte-identical desktop asset set.
 ## SDK package on npm
 
 `@mausbot/sdk` (`packages/mausbot-sdk`) is released on its own, separately from
-the app, by `.github/workflows/mausbot-sdk.yml`. Push a tag
+the app, by `.github/workflows/mausbot-sdk.yml`. Publishing stays disabled until
+the repository variable `MAUSBOT_SDK_PUBLISH_ENABLED` is set to `true`.
+Enable it only after configuring the protected `npm-sdk` environment and
+npm trusted publishing as described below. Tests and dry runs work without it.
+
+Push a tag
 `mausbot-sdk-v<version>` on a commit that is already on `main`, where
 `<version>` equals `packages/mausbot-sdk/package.json`'s version. The workflow
 then:

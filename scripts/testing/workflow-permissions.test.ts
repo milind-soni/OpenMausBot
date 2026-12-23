@@ -101,7 +101,7 @@ const OIDC_ENVIRONMENTS: Record<string, string> = { "mausbot-sdk.yml:publish": "
  * mistaken for one that does. */
 const VISIBLE_USE: Record<string, RegExp> = {
   // `npm publish --dry-run` sends nothing, so a job that only dry-runs need not, and should not, hold the token.
-  "id-token": /^\s*npm\s+publish\b(?![^\n]*--dry-run)|^\s*twine\b|^\s*poetry\s+publish\b/m,
+  "id-token": /^\s*npm\s+publish\b(?![^\n#;&|]*[ \t]--dry-run(?=[ \t\n]|$))|^\s*twine\b|^\s*poetry\s+publish\b/m,
   // The image is pushed by the build action's own `push: true`, so that is what a publishing job shows. A job that
   // only names the registry is not one that pushes. The step's `with:` is read as JSON, so the flag reads
   // `"push":true` there and `push: true` in a shell script that runs the CLI itself.
@@ -183,6 +183,9 @@ describe("what a workflow may do with the token", () => {
   it("an npm dry run is not mistaken for a publish, and a real publish is not hidden by one", () => {
     const publishes = VISIBLE_USE["id-token"]!;
     expect(publishes.test('npm publish "$TARBALL" --dry-run --access public')).toBe(false);
+    expect(publishes.test('npm publish a.tgz # --dry-run')).toBe(true);
+    expect(publishes.test('npm publish a.tgz --dry-run=false')).toBe(true);
+    expect(publishes.test('npm publish a.tgz && npm publish b.tgz --dry-run')).toBe(true);
     expect(publishes.test('npm publish "$TARBALL" --access public --provenance')).toBe(true);
     expect(publishes.test('npm publish a.tgz --dry-run\nnpm publish a.tgz')).toBe(true);
   });

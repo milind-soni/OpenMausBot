@@ -290,7 +290,7 @@ jobs:
   publish:
     name: publish to npm
     needs: [prove, dry-run]
-    if: needs.dry-run.outputs.publish == 'true'
+    if: needs.dry-run.outputs.publish == 'true' && vars.MAUSBOT_SDK_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The owner limits this environment to mausbot-sdk-v* tags and approves each run; npm's trusted publisher names it.
@@ -328,9 +328,12 @@ jobs:
           set -euo pipefail
           # The approval may have waited: check the tag and the registry once more right before sending.
           [[ "$GITHUB_REF" == "refs/tags/mausbot-sdk-v$VERSION" ]] || { echo "::error::$GITHUB_REF is not the tag of $VERSION"; exit 1; }
-          if [[ "$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@mausbot%2fsdk/$VERSION")" == 200 ]]; then
-            echo "::error::@mausbot/sdk@$VERSION is already on npm"; exit 1
-          fi
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@mausbot%2fsdk/$VERSION")
+          case "$status" in
+            404) ;;
+            200) echo "::error::@mausbot/sdk@$VERSION is already on npm"; exit 1 ;;
+            *) echo "::error::npm registry lookup returned HTTP $status"; exit 1 ;;
+          esac
           # A prerelease goes under `next`. A plain version gets no --tag: npm then applies `latest` itself, and
           # refuses to move it back below a higher version already published.
           tag=()
