@@ -80,6 +80,9 @@ importers:
       '@trycua/cua-driver':
         specifier: 0.63.3
         version: 0.63.3
+      '@winkfold/avatars':
+        specifier: 2.5.0
+        version: 2.5.0(react@19.2.8)
       ag-grid-community:
         specifier: 36.2.0
         version: 36.2.0
@@ -2795,6 +2798,15 @@ packages:
 
   '@wasm-audio-decoders/opus-ml@0.0.3':
     resolution: {integrity: sha512-SEeTmk0eb3q5etJA/NHCRWW6BivTx9tqvNTmG0kg2ynuATEQRUZnwQE6Ibvl1BBvqIGHqI57+qyJMWmJBwb5XQ==}
+
+  '@winkfold/avatars@2.5.0':
+    resolution: {integrity: sha512-6iO/Whz7p2Ng2WZyZUAoaf10cpw/Ul39sSNcwOyOk96KxebTFFG2LqxMyio4frpjP4bTItQs7dyVpPc/HQmgRQ==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      react: '>=18.0.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@xmldom/xmldom@0.8.15':
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
@@ -8239,6 +8251,10 @@ snapshots:
   '@wasm-audio-decoders/opus-ml@0.0.3':
     dependencies:
       '@wasm-audio-decoders/common': 9.0.7
+
+  '@winkfold/avatars@2.5.0(react@19.2.8)':
+    optionalDependencies:
+      react: 19.2.8
 
   '@xmldom/xmldom@0.8.15': {}
 

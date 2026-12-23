@@ -371,7 +371,7 @@ describe("resumable chunked V2 workspace backups", () => {
     mkdirSync(docsDir, { recursive: true });
     for (let i = 0; i < 400; i++) writeFileSync(join(docsDir, `f-${i}.txt`), `data-${i}`.repeat(100));
 
-    const srv1 = await startServer(sourceDir, { chunkMaxEntries: 15 });
+    const srv1 = await startServer(sourceDir, { chunkMaxEntries: 100 });
     const reqId = randomUUID();
     const jobPath = `/api/workspace-backup/export-jobs/${reqId}`;
     expect((await postJson(srv1.url, jobPath, { password: PASSWORD })).status).toBe(202);

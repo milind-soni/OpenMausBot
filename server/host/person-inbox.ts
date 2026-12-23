@@ -447,7 +447,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     if (!delivered) return notification;
     const bot = store.bot(delivered.botId);
     if (!bot || bot.notifications === false) return null;
-    const { groupId: _room, avatarUrl: _face, ...rest } = notification;
+    const { groupId: _room, avatarUrl: _face, denial: _denial, ...rest } = notification;
     return { ...rest, botId: bot.id, botName: bot.name, threadId: delivered.threadId, forPerson: person, ...(bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}) };
   }
 
