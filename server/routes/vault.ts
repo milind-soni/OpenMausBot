@@ -84,7 +84,7 @@ export function createVaultRoutes(deps: VaultRouteDeps): RouteHandler {
       if (body.id === undefined) return json(res, 201, { secret: deps.secrets.saveSecret({ ...fields, source: "settings", masked: body.masked }) });
       // A secret arriving from this person's computer keeps that computer's id, so an MCP server's `vault:<id>` still names it.
       if (typeof body.id !== "string" || !ID.test(body.id)) return json(res, 400, { error: "send the secret's id" });
-      const received = deps.secrets.receiveSecret({ ...fields, id: body.id, source: body.source === "card" ? "card" : "settings", ...(body.refOnly === true ? { refOnly: true } : {}) });
+      const received = deps.secrets.receiveSecret({ ...fields, id: body.id, person: reader.person ?? undefined, source: body.source === "card" ? "card" : "settings", ...(body.refOnly === true ? { refOnly: true } : {}) });
       return received ? json(res, 201, { secret: received }) : json(res, 404, { error: "no such secret" });
     }
     const id = path.slice(`${SECRETS}/`.length);
