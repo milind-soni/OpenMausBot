@@ -367,7 +367,7 @@ export function openLiveEvents(
   let quietCheck: ReturnType<typeof setInterval> | null = null;
   const stopQuietCheck = () => { quietByDesktop = false; if (quietCheck !== null) clearInterval(quietCheck); quietCheck = null; };
   const checkQuiet = () => {
-    if (stopped || !quietByDesktop || !cloudAsleep() || !platform.isVisible() || !platform.isOnline() || askingDesktop) return;
+    if (stopped || !quietByDesktop || !cloudAsleep() || isHiddenBrowser(platform) || !platform.isOnline() || askingDesktop) return;
     const asking = platform.asleepElsewhere?.(false) ?? null;
     if (!asking) return;
     askingDesktop = true;
