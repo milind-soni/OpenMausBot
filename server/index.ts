@@ -6871,6 +6871,7 @@ function runtimeWorkPending(threadId: string): boolean {
 }
 
 const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
+  allowsPeer: roleAllowsPeer,
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
   assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId),
   threadSettling: (threadId) => settlingTurns.has(threadId), threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
@@ -9644,7 +9645,7 @@ async function runClaimedGroupMemberTurn(
     readyBot.composio !== preparedComposio;
   if (setupChanged) {
     if (setupRetry === 0) {
-      return runGroupMemberTurn(
+      return await runGroupMemberTurn(
         groupId,
         threadId,
         botId,
@@ -11996,7 +11997,7 @@ ROUTES.push(createGroupRoutes({
   threadStarters,
   createChannel,
   publicGroupState,
-  groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup(defaultGroupsDeps) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
+  groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), roomAudienceConflict, ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup(defaultGroupsDeps) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
 }));
 ROUTES.push(createChannelRoutes({
   store, threadRead: teamMessages.seen, runOwners, runActor, activeRoleForThread, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,

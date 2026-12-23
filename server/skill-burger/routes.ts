@@ -290,7 +290,7 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const meta = skillMeta(name);
       if (runner) {
         if (!canSeeBot(runner)) return json(res, 404, { error: "No such skill." });
-        if (meta && !skillVisible(meta.botId)) return json(res, 404, { error: "No such skill." });
+        if (meta ? !skillVisible(meta.botId) : hideMissing) return json(res, 404, { error: "No such skill." });
         const found = findWorkflowSkill(runner, name, deps.root);
         return found ? json(res, 200, { workflow: found.workflow }) : json(res, 404, { error: "No such skill." });
       }

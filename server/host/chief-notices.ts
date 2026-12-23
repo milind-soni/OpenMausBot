@@ -20,6 +20,7 @@ import type { PeerDeliveryReceipt } from "../peer-delivery.ts";
 type PeerAsk = NonNullable<Message["peerAsk"]>;
 
 export interface ChiefNoticeDeps {
+  allowsPeer?(from: string, to: string, threadId: string, role?: string): boolean;
   store: Pick<Store, "bots" | "bot" | "tasks" | "taskByThread" | "groupByThread" | "createTask" | "appendMessage" | "messagesFor" | "activePath"> & Partial<Pick<Store, "patchMessage">>;
   assignerOf(threadId: string): unknown;
   /** Who asked, with reply resume, for this thread's newest assignment, and whether it was a question, when it failed (`failedRequester`). */
@@ -238,7 +239,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     };
     const routing = deps.routing;
     const person = chief && routing ? routing.personOf(chief) : null;
-    if (!chief || !reachesChief(chief, bot, threadId)) return tellThePerson();
+    if (!chief || !reachesChief(chief, bot, threadId) || (sessionRole && !deps.allowsPeer?.(bot.id, chief.id, threadId, sessionRole))) return tellThePerson();
     const notices = store.tasks(chief.id).find((candidate) => (candidate.title === input.title || (input.title === INCIDENTS_THREAD_TITLE && candidate.title === OLD_INCIDENTS_THREAD_TITLE)) && !candidate.archivedAt &&
         (!routing || routing.startedBy(candidate.threadId) === (person ?? undefined)))
       ?? store.createTask(chief.id, input.title, false, undefined, { botId: chief.id, name: chief.name, at: Date.now() }, undefined, undefined, undefined,

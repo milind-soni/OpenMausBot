@@ -21,6 +21,7 @@ export interface GroupRouteDeps {
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
   /** A Team Cloud: whether this person may open the department's own group (department-access.ts). */
+  roomAudienceConflict?(ids: string[]): string | null;
   mayOpenDepartment?(auth: RequestAuth, section: string): boolean;
   ensureDefaultGroup?(target: { kind: "team" } | { kind: "department"; section: string }): { group: GroupRecord; created: boolean } | { error: string; status: number };
   createCrossDepartmentGroup?(input: { sections: string[]; botIds?: string[]; name?: string; bulletin?: string }): { group: GroupRecord } | { error: string; status: number };
@@ -78,7 +79,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
           return json(res, 404, { error: "No such department" });
         }
         if (!visible.everything && store.bots && store.groups) {
-          const plan = previewDepartmentDefaultGroup({ bots: store.bots, groups: store.groups, bot: (id) => store.bot(id) }, section);
+          const plan = previewDepartmentDefaultGroup({ bots: store.bots, groups: store.groups, bot: (id) => store.bot(id) }, section, deps.roomAudienceConflict);
           if (plan.existing && typeof visible.group === "function" && !visible.group(plan.existing.id)) {
             return json(res, 404, { error: "No such department" });
           }

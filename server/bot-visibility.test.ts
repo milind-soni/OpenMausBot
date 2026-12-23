@@ -46,6 +46,13 @@ const groups = [
   { id: "room-empty", threadId: "t-room-empty", memberIds: ["gone"] },
 ];
 
+it("requires the role to allow linked room members outside the local bot registry", () => {
+  const rooms = [{ id: "mixed", threadId: "thread", memberIds: ["pub", "linked"] }];
+  const view = (allowedBotIds: string[]) => new VisibleSet(bots, rooms, { kind: "member", allowedBotIds });
+  expect(view(["pub"]).group("mixed")).toBe(false);
+  expect(view(["pub", "linked"]).group("mixed")).toBe(true);
+});
+
 describe("visibility values", () => {
   it("reads an admin's input and fails closed on anything it cannot read", () => {
     expect(parseVisibility("everyone")).toEqual({ ok: true, visibility: "everyone" });

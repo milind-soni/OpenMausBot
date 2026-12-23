@@ -101,6 +101,7 @@ export type RoutineRequestOperation =
  * can put it back. Room goals keep their room; attachments are not kept, so
  * a routine that has any is not offered an Undo for its update or delete. */
 export interface RoutineRequestSnapshot extends RoutineRequestDefinition {
+  createdByRole?: string;
   enabled: boolean;
   /** The person's own push line. A bot never sets it; kept so that undoing a delete brings it back. */
   pushLine?: string;

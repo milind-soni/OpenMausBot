@@ -2,7 +2,6 @@
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { isRestrictedRole, isValidRoleName, narrowRole } from "../roles.ts";
-import { routineOf } from "../routine-list.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { Scope } from "../sessions.ts";
 
@@ -63,19 +62,6 @@ export function narrowRoutineRequestRole(
   const narrowed = narrowRole(proposedByRole, callerRole);
   if (!narrowed.ok) return { ok: false, result: { claimed: true, state: "invalid", error: narrowed.error, status: 403 } };
   return { ok: true, role: narrowed.role };
-}
-
-/** Ensures a routine created via a previously committed receipt carries `createdByRole` when resolved under a restricted role. */
-export function stampReceiptCreatedByRole(
-  routines: RoutineManager,
-  receipt: { action: string; resultId: string },
-  effectiveRole?: string,
-): void {
-  if (receipt.action !== "create" || !isRestrictedRole(effectiveRole)) return;
-  const existing = routineOf(routines, receipt.resultId);
-  if (existing && !existing.createdByRole) {
-    routines.update(receipt.resultId, {}, undefined, { createdByRole: effectiveRole });
-  }
 }
 
 /** Blocks a restricted role from modifying, deleting, or triggering a routine owned by another role or admin. */

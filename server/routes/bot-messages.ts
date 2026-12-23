@@ -935,6 +935,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) json(res, 403, { error: refusal, code: "stop_not_yours" });
         return refusal !== null;
       };
+      const routineRun = routines!.activeBotRunForBot(bot.id);
+      if (routineRun && (expectedThreadId === undefined || !store.taskByThread(bot.id, expectedThreadId) || routineRun.threadId === expectedThreadId)) {
+        const roleInterruptRefusal = checkRoutineRunInterrupt(auth, routineRun, routines!);
+        if (roleInterruptRefusal) return json(res, 403, { error: roleInterruptRefusal });
+      }
       if (typeof expectedThreadId === "string" && store.taskByThread(bot.id, expectedThreadId)) {
         if (!stopReachesLiveTurn(turnId, liveTurn(expectedThreadId))) return json(res, 200, { ok: true, outcome: "already-stopped" });
         if (stopRefused(expectedThreadId)) return;
@@ -942,10 +947,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 200, { ok: true });
       }
       const directClaim = directTurnDispatchClaims.get(bot.threadId);
-      const routineRun = routines!.activeBotRunForBot(bot.id);
       if (routineRun) {
-        const roleInterruptRefusal = checkRoutineRunInterrupt(auth, routineRun, routines!);
-        if (roleInterruptRefusal) return json(res, 403, { error: roleInterruptRefusal });
         if (expectedThreadId !== undefined && routineRun.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.routineElsewhere"));
         }

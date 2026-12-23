@@ -12,7 +12,7 @@ import { normalizeCronSchedule, nextCronRuns } from "../shared/routine-schedule.
 import { newId } from "./contracts.ts";
 import { UNDO_STALE, type DirectApply, type DirectApplyCheck } from "./direct-apply.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { checkRoutineRequestOwnership, narrowRoutineRequestRole, restrictedRoleOf, stampReceiptCreatedByRole } from "./host/rbac-guards.ts";
+import { checkRoutineRequestOwnership, narrowRoutineRequestRole, restrictedRoleOf } from "./host/rbac-guards.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
 import {
   ENGINE_ID, intervalWindowMinutes, jsonObjectSchema, MAX_DATE_MS, ROUTINE_ID, routineProposalSchema, routineRequestCardDataSchema, storedScheduleSchema,
@@ -872,6 +872,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
   if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
   const snapshot: RoutineRequestSnapshot = {
+    ...(deleting && routine.createdByRole ? { createdByRole: routine.createdByRole } : {}),
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
     schedule: enabledOnly && routine.schedule.type === "once" ? { type: "once", at: Math.max(0, Math.trunc(routine.schedule.at)) } : requestSchedule(routine.schedule),
@@ -1123,7 +1124,7 @@ export class RoutineRequestService {
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
-          }, undefined, restrictedRoleOf(payload.proposedByRole) ? { createdByRole: payload.proposedByRole } : undefined).id;
+          }, undefined, restrictedRoleOf(before.createdByRole) ? { createdByRole: before.createdByRole } : undefined).id;
           break;
         }
         default:
@@ -1243,7 +1244,9 @@ export class RoutineRequestService {
         ) {
           throw new RoutineRequestError("This routine request does not match its durable commit receipt", 409);
         }
-        stampReceiptCreatedByRole(this.routines, receipt, effectiveRole);
+        if (receipt.action === "create" && restrictedRoleOf(effectiveRole) && routineOf(this.routines, receipt.resultId)?.createdByRole !== effectiveRole) {
+          throw new RoutineRequestError("The existing routine belongs to another role.", 403);
+        }
         return this.settleApplied(args.threadId, message.id, card, payload, receipt.resultId, receipt.appliedAt);
       }
       if (card.expired) {

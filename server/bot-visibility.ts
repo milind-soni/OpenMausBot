@@ -291,7 +291,7 @@ export class VisibleSet {
     const group = this.groups.get(id);
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
-    if (this.allowedBotIds !== null) return members.length > 0 && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
+    if (this.allowedBotIds !== null) return members.length > 0 && group.memberIds.every((member) => this.allowedBotIds!.has(member)) && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
     const peopleRoom = group.memberIds.length === 0 && (group.defaultKind === "team" || group.peopleOnly);
     if (members.length === 0 ? !peopleRoom : !memberMatch) return false;
