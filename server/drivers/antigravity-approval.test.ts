@@ -169,10 +169,9 @@ describe("antigravityAllowsAlone security matrix", () => {
     const allowed = [
       { title: "MCP Tool list_bots?", rawInput: { ServerName: "agents", ToolName: "list_bots", Arguments: {} } },
       { title: "MCP Tool find_tool", rawInput: { ServerName: "agents", ToolName: "find_tool", Arguments: { query: "memory" } } },
-      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
+      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "list_bots", arguments: {} } } },
       { title: "Run mcp_agents_list_bots?", rawInput: {}, locations: [] },
       { title: "Run mcp_browser_agent_browser_snapshot?", rawInput: {} },
-      { title: "MCP Tool data_sql?", rawInput: { ServerName: "data", ToolName: "data_sql", Arguments: { sql: "SELECT 1" } } },
       { title: "Run mcp_email_EMAIL_LIST_MESSAGES?", rawInput: {} },
       { title: "MCP Tool EMAIL_READ_MESSAGE?", rawInput: { ServerName: "email", ToolName: "EMAIL_READ_MESSAGE", Arguments: { id: "1" } } },
       { title: "Run mcp_icloudcalendar_ICLOUDCALENDAR_LIST_EVENTS?", rawInput: {} },
@@ -191,6 +190,10 @@ describe("antigravityAllowsAlone security matrix", () => {
   it("rejects excluded, phantom dweb, custom, dangerous-kind, located, contradictory, and shadowed calls under auto", () => {
     const mountedAll = { approvalMode: "auto", integrations: fullIntegrations };
     const blocked = [
+      { title: "MCP Tool data_sql?", rawInput: { ServerName: "data", ToolName: "data_sql", Arguments: { sql: "SELECT 1" } } },
+      { title: "Run mcp_agents_unrecognized?", rawInput: {} },
+      { title: "Run mcp_browser_agent_browser_click?", rawInput: {} },
+      { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
       // Excluded host/device/connector/custom servers and unmounted ACP dweb surface
       { title: "MCP Tool click?", rawInput: { ServerName: "computer", ToolName: "click", Arguments: {} } },
       { title: "Run mcp_computer_click?", rawInput: {} },
@@ -324,7 +327,7 @@ describe("antigravityAllowsAlone security matrix", () => {
         { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_update", arguments: {} } } },
         autoActive,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       antigravityAllowsAlone(
         bridgedDeny,
@@ -338,18 +341,18 @@ describe("antigravityAllowsAlone security matrix", () => {
         { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "trigger", arguments: { action: "pause" } } } },
         autoActive,
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     // Narrow allowlist that omits use_tool refuses bridged calls even when the target is listed.
     const narrowAllow = {
       approvalMode: "auto",
       integrations: { agents: STDIO },
-      toolScope: { allow: ["mcp:agents:memory_log"] },
+      toolScope: { allow: ["mcp:agents:list_bots"] },
     };
     expect(
       antigravityAllowsAlone(
         narrowAllow,
-        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "memory_log", arguments: {} } } },
+        { title: "MCP Tool use_tool?", rawInput: { ServerName: "agents", ToolName: "use_tool", Arguments: { name: "list_bots", arguments: {} } } },
         autoActive,
       ),
     ).toBe(false);

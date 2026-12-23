@@ -237,12 +237,14 @@ function isSafeMountedBuiltinMcpRequest(turn: AntigravityApprovalTurn, toolCall:
     ) {
       return false;
     }
+    return target === "list_bots";
   }
   if (isOutboundTool(`mcp__${server}__${tool}`)) return false;
   if (server === "email") return SAFE_EMAIL_TOOLS.has(tool);
   if (server === "icloudcalendar") return SAFE_ICLOUD_CALENDAR_TOOLS.has(tool);
   if (server === "device") return isPhoneToolName(tool) && !isPhoneWrite(tool);
-  return true;
+  if (server === "agents") return tool === "list_bots" || tool === FIND_TOOL;
+  return server === "browser" && tool === "agent_browser_snapshot";
 }
 
 /** Whether the native CLI driver answers an Antigravity permission request without prompting the user. */
