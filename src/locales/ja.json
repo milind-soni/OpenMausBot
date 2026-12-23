@@ -13733,5 +13733,6 @@
   "agentSessions.messagesMany": "{count} 件のメッセージ",
   "agentSessions.folderMissing": "フォルダーが見つかりません",
   "agentSessions.loadingMore": "さらにセッションを読み込み中…",
-  "agentSessions.retry": "もう一度試す"
+  "agentSessions.retry": "もう一度試す",
+  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。"
 }

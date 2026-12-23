@@ -8942,5 +8942,6 @@
   "agentSessions.messagesMany": "메시지 {count}개",
   "agentSessions.folderMissing": "폴더를 찾을 수 없음",
   "agentSessions.loadingMore": "세션 더 불러오는 중…",
-  "agentSessions.retry": "다시 시도"
+  "agentSessions.retry": "다시 시도",
+  "voice.microphone.lost": "선택한 마이크의 연결이 끊겨 통화에서 내 목소리가 들리지 않습니다. 다시 연결하거나 설정에서 다른 마이크를 고른 뒤 통화를 다시 시작하세요."
 }

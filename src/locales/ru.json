@@ -8474,5 +8474,6 @@
   "agentSessions.messagesMany": "Сообщений: {count}",
   "agentSessions.folderMissing": "Папка не найдена",
   "agentSessions.loadingMore": "Загружаем ещё сессии…",
-  "agentSessions.retry": "Повторить"
+  "agentSessions.retry": "Повторить",
+  "voice.microphone.lost": "Выбранный микрофон отключился, поэтому звонок вас не слышит. Подключите его снова или выберите другой микрофон в настройках и начните звонок заново."
 }

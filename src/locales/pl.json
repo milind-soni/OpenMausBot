@@ -8423,5 +8423,6 @@
   "agentSessions.messagesMany": "{count} wiadomości",
   "agentSessions.folderMissing": "Brak folderu",
   "agentSessions.loadingMore": "Wczytywanie kolejnych sesji…",
-  "agentSessions.retry": "Spróbuj ponownie"
+  "agentSessions.retry": "Spróbuj ponownie",
+  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa."
 }

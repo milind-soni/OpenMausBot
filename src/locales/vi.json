@@ -7410,5 +7410,6 @@
   "agentSessions.messagesMany": "{count} tin nhắn",
   "agentSessions.folderMissing": "Thiếu thư mục",
   "agentSessions.loadingMore": "Đang tải thêm phiên…",
-  "agentSessions.retry": "Thử lại"
+  "agentSessions.retry": "Thử lại",
+  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi."
 }

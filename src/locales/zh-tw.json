@@ -14519,5 +14519,6 @@
   "agentSessions.messagesMany": "{count} 則訊息",
   "agentSessions.folderMissing": "找不到資料夾",
   "agentSessions.loadingMore": "正在載入更多工作階段…",
-  "agentSessions.retry": "再試一次"
+  "agentSessions.retry": "再試一次",
+  "voice.microphone.lost": "你選的麥克風已中斷連接，所以通話聽不到你。請重新接上，或在設定中選擇其他麥克風，然後重新開始通話。"
 }

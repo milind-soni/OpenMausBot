@@ -5686,5 +5686,6 @@
   "agentSessions.messagesMany": "{count} Nachrichten",
   "agentSessions.folderMissing": "Ordner fehlt",
   "agentSessions.loadingMore": "Weitere Sitzungen werden geladen…",
-  "agentSessions.retry": "Erneut versuchen"
+  "agentSessions.retry": "Erneut versuchen",
+  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu."
 }

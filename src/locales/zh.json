@@ -13253,5 +13253,6 @@
   "agentSessions.messagesMany": "{count} 条消息",
   "agentSessions.folderMissing": "文件夹不存在",
   "agentSessions.loadingMore": "正在加载更多会话…",
-  "agentSessions.retry": "重试"
+  "agentSessions.retry": "重试",
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
 }

@@ -5427,5 +5427,6 @@
   "agentSessions.messagesMany": "Повідомлень: {count}",
   "agentSessions.folderMissing": "Папки немає",
   "agentSessions.loadingMore": "Завантажуємо більше сесій…",
-  "agentSessions.retry": "Спробувати ще раз"
+  "agentSessions.retry": "Спробувати ще раз",
+  "voice.microphone.lost": "Вибраний мікрофон від'єднався, тому дзвінок вас не чує. Під'єднайте його знову або виберіть інший мікрофон у налаштуваннях і почніть дзвінок заново."
 }

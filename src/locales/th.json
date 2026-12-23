@@ -13267,5 +13267,6 @@
   "agentSessions.messagesMany": "{count} ข้อความ",
   "agentSessions.folderMissing": "ไม่พบโฟลเดอร์",
   "agentSessions.loadingMore": "กำลังโหลดเซสชันเพิ่มเติม…",
-  "agentSessions.retry": "ลองอีกครั้ง"
+  "agentSessions.retry": "ลองอีกครั้ง",
+  "voice.microphone.lost": "ไมโครโฟนที่คุณเลือกถูกตัดการเชื่อมต่อ สายจึงไม่ได้ยินเสียงคุณ เสียบไมโครโฟนนั้นอีกครั้ง หรือเลือกไมโครโฟนอื่นในการตั้งค่า แล้วเริ่มสายใหม่"
 }

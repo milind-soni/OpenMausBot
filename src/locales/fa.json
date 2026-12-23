@@ -2900,5 +2900,6 @@
   "agentSessions.messagesMany": "{count} پیام",
   "agentSessions.folderMissing": "پوشه ناموجود",
   "agentSessions.loadingMore": "بارگذاری جلسه‌های بیشتر…",
-  "agentSessions.retry": "تلاش دوباره"
+  "agentSessions.retry": "تلاش دوباره",
+  "voice.microphone.lost": "میکروفونی که انتخاب کردید جدا شد، بنابراین تماس صدای شما را نمی‌شنود. دوباره وصلش کنید یا در تنظیمات میکروفون دیگری انتخاب کنید و تماس را دوباره شروع کنید."
 }

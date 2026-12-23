@@ -7754,5 +7754,6 @@
   "agentSessions.messagesMany": "{count} mensajes",
   "agentSessions.folderMissing": "Carpeta no encontrada",
   "agentSessions.loadingMore": "Cargando más sesiones…",
-  "agentSessions.retry": "Reintentar"
+  "agentSessions.retry": "Reintentar",
+  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo."
 }

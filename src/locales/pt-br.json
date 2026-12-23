@@ -14415,5 +14415,6 @@
   "agentSessions.messagesMany": "{count} mensagens",
   "agentSessions.folderMissing": "Pasta não encontrada",
   "agentSessions.loadingMore": "Carregando mais sessões…",
-  "agentSessions.retry": "Tentar novamente"
+  "agentSessions.retry": "Tentar novamente",
+  "voice.microphone.lost": "O microfone escolhido foi desconectado, então a chamada não está ouvindo você. Conecte-o de novo ou escolha outro microfone em Configurações e comece a chamada de novo."
 }

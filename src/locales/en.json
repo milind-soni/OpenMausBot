@@ -14873,5 +14873,6 @@
   "agentSessions.messagesMany": "{count} messages",
   "agentSessions.folderMissing": "Folder missing",
   "agentSessions.loadingMore": "Loading more sessions…",
-  "agentSessions.retry": "Try again"
+  "agentSessions.retry": "Try again",
+  "voice.microphone.lost": "The microphone you chose was disconnected, so the call can't hear you. Reconnect it, or choose another microphone in Settings, then start the call again."
 }

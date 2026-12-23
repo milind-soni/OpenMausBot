@@ -5157,5 +5157,6 @@
   "agentSessions.messagesMany": "{count} messages",
   "agentSessions.folderMissing": "Dossier introuvable",
   "agentSessions.loadingMore": "Chargement d'autres sessions…",
-  "agentSessions.retry": "Réessayer"
+  "agentSessions.retry": "Réessayer",
+  "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel."
 }

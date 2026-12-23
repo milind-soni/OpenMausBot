@@ -5014,5 +5014,6 @@
   "agentSessions.messagesMany": "{count} संदेश",
   "agentSessions.folderMissing": "फ़ोल्डर मौजूद नहीं",
   "agentSessions.loadingMore": "और सत्र लोड हो रहे हैं…",
-  "agentSessions.retry": "फिर कोशिश करें"
+  "agentSessions.retry": "फिर कोशिश करें",
+  "voice.microphone.lost": "आपका चुना माइक्रोफ़ोन डिस्कनेक्ट हो गया, इसलिए कॉल आपको नहीं सुन सकती। उसे फिर से जोड़ें, या सेटिंग्स में दूसरा माइक्रोफ़ोन चुनें, फिर कॉल दोबारा शुरू करें।"
 }

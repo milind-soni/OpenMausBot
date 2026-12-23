@@ -14117,5 +14117,6 @@
   "agentSessions.messagesMany": "{count} mesaj",
   "agentSessions.folderMissing": "Klasör bulunamadı",
   "agentSessions.loadingMore": "Daha fazla oturum yükleniyor…",
-  "agentSessions.retry": "Tekrar dene"
+  "agentSessions.retry": "Tekrar dene",
+  "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat."
 }

@@ -13911,5 +13911,6 @@
   "agentSessions.messagesMany": "{count} messaggi",
   "agentSessions.folderMissing": "Cartella mancante",
   "agentSessions.loadingMore": "Caricamento di altre sessioni…",
-  "agentSessions.retry": "Riprova"
+  "agentSessions.retry": "Riprova",
+  "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata."
 }

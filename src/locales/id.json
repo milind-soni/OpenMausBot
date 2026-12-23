@@ -14528,5 +14528,6 @@
   "agentSessions.messagesMany": "{count} pesan",
   "agentSessions.folderMissing": "Folder tidak ditemukan",
   "agentSessions.loadingMore": "Memuat sesi lainnya…",
-  "agentSessions.retry": "Coba lagi"
+  "agentSessions.retry": "Coba lagi",
+  "voice.microphone.lost": "Mikrofon yang kamu pilih terputus, jadi panggilan tidak bisa mendengarmu. Sambungkan lagi, atau pilih mikrofon lain di Pengaturan, lalu mulai panggilan lagi."
 }
