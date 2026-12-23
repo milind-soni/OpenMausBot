@@ -36,8 +36,8 @@ describe("a lasting rule for how to do a kind of task", () => {
   it("names skill_manage's patch and the person's rules, and keeps the named-skill rule for skills the bot did not write", () => {
     const manage = description("skill_manage");
     expect(manage).toContain("A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true.");
-    expect(manage).toContain("patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name.");
-    expect(manage).toContain("Change an imported, library or shared skill only when the person named it.");
+    expect(manage).toContain("patch swaps one exact, unique old_string in SKILL.md for new_string (read it first); update changes SKILL.md and named files while keeping unmentioned files; sync replaces the whole folder; create refuses an existing name.");
+    expect(manage).toContain("Change imported, library, workspace or shared skills only when the person explicitly names that skill and asks;");
     expect(manage).not.toContain("Never change a skill unless the person explicitly asked for that named skill.");
     const schema = fullInputSchema("skill_manage") as { properties: Record<string, { enum?: string[] }> };
     expect(schema.properties.action!.enum).toContain("patch");

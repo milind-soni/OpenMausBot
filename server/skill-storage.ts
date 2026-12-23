@@ -1,28 +1,21 @@
-// Learned-skill files on disk: SKILL.md plus at most MAX_SKILL_REFERENCES references/<topic>.md files,
-// published as one immutable reviewed revision and never read through a symlink.
+// Skill folders on disk: SKILL.md plus the files beside it, published as one immutable reviewed revision and never
+// read through a symlink.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-path.ts";
+import { readNoFollow, SKILL_FOLDER_LIMITS, skillFilePathProblem } from "./skill-folder.ts";
 
-/** A learned skill's SKILL.md. */
-export const STAGED_SKILL_FILE_MAX_BYTES = 64 * 1024;
-/** Each of its references/<topic>.md files. */
-export const STAGED_SKILL_REFERENCE_MAX_BYTES = 32 * 1024;
-export const MAX_SKILL_REFERENCES = 8;
-const SKILL_REFERENCE_PATH = /^references\/[a-z0-9][a-z0-9-]{0,63}\.md$/;
+export { directoryEntryState, entryExistsWithoutFollowing, type DirectoryEntryState } from "./skill-path.ts";
 
-export function isSkillReferencePath(path: string): boolean {
-  return SKILL_REFERENCE_PATH.test(path);
-}
+/** A skill's SKILL.md. */
+export const STAGED_SKILL_FILE_MAX_BYTES = SKILL_FILE_MAX_BYTES;
 
-export function referencePathError(path: string): string {
-  return `learned skill files must be SKILL.md or references/<topic>.md (lowercase letters, digits, and hyphens), not "${path}"`;
-}
-
-/** One hash over the reference files (paths and bytes), or undefined when there are none; SKILL.md keeps its own sha256. */
-export function skillReferencesSha256(files: ReadonlyArray<{ path: string; content: string | Buffer }>): string | undefined {
+/** One hash over every file beside SKILL.md (paths and bytes), or undefined when there are none. */
+export function skillReferencesSha256(files: ReadonlyArray<{ path: string; content: string | Uint8Array }>): string | undefined {
   const references = files
     .filter((file) => file.path !== "SKILL.md")
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -39,74 +32,120 @@ export function formatKb(bytes: number): string {
 }
 
 export const REFERENCES_ADVICE =
-  "Keep SKILL.md to the core steps and move detail (long rule lists, examples, lookup tables) into " +
-  "references/<topic>.md files inside the skill — pass them as skill_manage references — then link each one " +
-  "from SKILL.md, for example \"For edge cases, read references/<topic>.md.\"";
+  "Keep SKILL.md to the core steps and move detail (long rule lists, examples, lookup tables) into files beside it " +
+  "inside the skill folder — pass them as skill_manage files — then link each one from SKILL.md.";
 
-export type DirectoryEntryState = "missing" | "directory" | "unsafe";
+const legacyReferencePath = (path: string): boolean => /^references\/[a-z0-9][a-z0-9-]{0,63}\.md$/.test(path);
 
-export function directoryEntryState(path: string): DirectoryEntryState {
-  try {
-    const stat = lstatSync(path);
-    return stat.isDirectory() && !stat.isSymbolicLink() ? "directory" : "unsafe";
-  } catch {
-    return "missing";
-  }
-}
-
-export function entryExistsWithoutFollowing(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function referenceLimitError(files: Array<{ path: string; content: string }>): string | null {
-  const references = files.filter((file) => file.path !== "SKILL.md");
-  for (const file of references) {
-    if (!isSkillReferencePath(file.path)) return referencePathError(file.path);
-    const bytes = Buffer.byteLength(file.content, "utf8");
-    if (bytes > STAGED_SKILL_REFERENCE_MAX_BYTES) {
-      return `${file.path} must be at most ${STAGED_SKILL_REFERENCE_MAX_BYTES / 1024}KB; it is ${formatKb(bytes)}. Split it into more references/<topic>.md files.`;
-    }
-  }
-  if (new Set(references.map((file) => file.path)).size !== references.length) {
-    return "each references/<topic>.md file may appear only once";
-  }
-  if (references.length > MAX_SKILL_REFERENCES) {
-    return `a learned skill may have at most ${MAX_SKILL_REFERENCES} references/<topic>.md files; it would have ${references.length}. Merge related topics.`;
-  }
-  return null;
-}
-
-/** Null when the directory holds anything review could not have produced. */
+/** Null when the directory holds anything review could not have produced. Legacy flat references only. */
 export function readReferenceFiles(directory: string): Array<{ path: string; content: string }> | null {
   const references = join(directory, "references");
   if (directoryEntryState(references) !== "directory") return null;
   const names = readdirSync(references).sort();
-  if (!names.length || names.length > MAX_SKILL_REFERENCES) return null;
+  if (!names.length) return null;
   const files: Array<{ path: string; content: string }> = [];
   for (const name of names) {
     const path = `references/${name}`;
-    if (!isSkillReferencePath(path)) return null;
+    if (!legacyReferencePath(path)) return null;
     const stat = lstatSync(join(references, name));
-    if (!stat.isFile() || stat.size > STAGED_SKILL_REFERENCE_MAX_BYTES) return null;
-    files.push({ path, content: readFileSync(join(references, name), "utf8") });
+    if (!stat.isFile() || stat.size > SKILL_FOLDER_LIMITS.fileBytes) return null;
+    const content = readNoFollow(join(references, name));
+    if (content === null) return null;
+    files.push({ path, content: content.toString("utf8") });
   }
   return files;
 }
 
-export function learnedSkillDirectoryMatches(directory: string, sha256: string, referencesSha256?: string): boolean {
+function listedSkillFiles(directory: string, paths: readonly string[]): Array<{ path: string; content: Buffer; executable: boolean }> | null {
+  const files: Array<{ path: string; content: Buffer; executable: boolean }> = [];
+  for (const path of [...paths].sort()) {
+    if (path === "SKILL.md" || skillFilePathProblem(path)) return null;
+    const parts = path.split("/");
+    let at = directory;
+    for (const part of parts.slice(0, -1)) {
+      at = join(at, part);
+      if (directoryEntryState(at) !== "directory") return null;
+    }
+    try {
+      const full = join(directory, ...parts);
+      const stat = lstatSync(full);
+      if (!stat.isFile() || stat.size > SKILL_FOLDER_LIMITS.fileBytes) return null;
+      const content = readNoFollow(full);
+      if (content === null) return null;
+      files.push({ path, content, executable: (stat.mode & 0o100) !== 0 });
+    } catch {
+      return null;
+    }
+  }
+  return files;
+}
+
+function supportFilesSha256(files: ReadonlyArray<{ path: string; content: Uint8Array; executable: boolean }>): string {
+  const hash = createHash("sha256");
+  for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    hash.update(`${file.path}\0${file.executable ? "x" : "-"}\0${createHash("sha256").update(file.content).digest("hex")}\n`);
+  }
+  return hash.digest("hex");
+}
+
+function onlyExpectedEntries(directory: string, paths: readonly string[]): boolean {
+  const expected = new Set(["SKILL.md", ...paths]);
+  const directories = new Set<string>();
+  for (const path of expected) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i += 1) directories.add(parts.slice(0, i).join("/"));
+  }
+  const walk = (folder: string, prefix: string, depth: number): boolean => {
+    if (depth > SKILL_FOLDER_LIMITS.depth) return false;
+    let names: string[];
+    try {
+      names = readdirSync(folder).sort();
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      const full = join(folder, name);
+      let stat;
+      try {
+        stat = lstatSync(full);
+      } catch {
+        return false;
+      }
+      if (stat.isSymbolicLink()) return false;
+      if (stat.isDirectory()) {
+        if (!directories.has(path) || !walk(full, path, depth + 1)) return false;
+      } else if (!stat.isFile() || !expected.has(path)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return walk(directory, "", 1);
+}
+
+export function learnedSkillDirectoryMatches(
+  directory: string,
+  sha256: string,
+  referencesSha256?: string,
+  files?: readonly string[],
+  filesSha256?: string,
+  options: { strict?: boolean } = {},
+): boolean {
   if (directoryEntryState(directory) !== "directory") return false;
   try {
+    const file = join(directory, "SKILL.md");
+    if (!lstatSync(file).isFile()) return false;
+    const skillMd = readNoFollow(file);
+    if (skillMd === null || createHash("sha256").update(skillMd).digest("hex") !== sha256) return false;
+    if (filesSha256) {
+      if (!files || (options.strict && !onlyExpectedEntries(directory, files))) return false;
+      const support = listedSkillFiles(directory, files);
+      return support !== null && supportFilesSha256(support) === filesSha256;
+    }
     const entries = readdirSync(directory).sort();
     const expected = referencesSha256 ? ["SKILL.md", "references"] : ["SKILL.md"];
     if (entries.length !== expected.length || entries.some((entry, index) => entry !== expected[index])) return false;
-    const file = join(directory, "SKILL.md");
-    if (!lstatSync(file).isFile()) return false;
-    if (createHash("sha256").update(readFileSync(file)).digest("hex") !== sha256) return false;
     if (!referencesSha256) return true;
     const references = readReferenceFiles(directory);
     return references !== null && skillReferencesSha256(references) === referencesSha256;
@@ -133,9 +172,10 @@ function sameDirectoryIdentity(path: string, expected: { dev: number; ino: numbe
 export function publishReviewedRevision(
   dirs: { state: string; ensureSkillsRoot: () => string | null },
   stageId: string,
-  files: Array<{ path: string; content: string }>,
+  files: Array<{ path: string; content: string | Uint8Array; executable?: boolean }>,
   sha256: string,
   referencesSha256: string | undefined,
+  filesSha256?: string,
 ): string {
   // No agent-writable path is opened until the complete directory is published as one rename.
   const state = dirs.state;
@@ -151,7 +191,8 @@ export function publishReviewedRevision(
   if (preparedRootState === "missing") mkdirSync(preparedRoot, { mode: 0o700 });
   const revision = createHash("sha256").update(stageId).digest("hex");
   const prepared = join(preparedRoot, revision);
-  if (!learnedSkillDirectoryMatches(prepared, sha256, referencesSha256)) {
+  const supportPaths = files.filter((file) => file.path !== "SKILL.md").map((file) => file.path);
+  if (!learnedSkillDirectoryMatches(prepared, sha256, referencesSha256, supportPaths, filesSha256, { strict: true })) {
     if (entryExistsWithoutFollowing(prepared)) {
       if (directoryEntryState(prepared) !== "directory") {
         throw new Error("the protected reviewed revision is not a real directory");
@@ -164,9 +205,9 @@ export function publishReviewedRevision(
       for (const file of files) {
         const path = join(temporary, file.path);
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        writeFileAtomic(path, file.content, { mode: 0o600 });
+        writeFileAtomic(path, file.content, { mode: file.executable ? 0o700 : 0o600 });
       }
-      if (!learnedSkillDirectoryMatches(temporary, sha256, referencesSha256)) {
+      if (!learnedSkillDirectoryMatches(temporary, sha256, referencesSha256, supportPaths, filesSha256, { strict: true })) {
         throw new Error("the protected reviewed bytes do not match the approval card");
       }
       renameSync(temporary, prepared);
@@ -188,7 +229,7 @@ export function publishReviewedRevision(
   if (!revisionsIdentity) throw new Error("the skill revisions path could not be created safely");
 
   const target = join(revisions, revision);
-  if (learnedSkillDirectoryMatches(target, sha256, referencesSha256)) {
+  if (learnedSkillDirectoryMatches(target, sha256, referencesSha256, supportPaths, filesSha256, { strict: true })) {
     try {
       rmSync(prepared, { recursive: true, force: true });
     } catch {}
@@ -205,7 +246,7 @@ export function publishReviewedRevision(
   if (
     !sameDirectoryIdentity(root, rootIdentity) ||
     !sameDirectoryIdentity(revisions, revisionsIdentity) ||
-    !learnedSkillDirectoryMatches(target, sha256, referencesSha256)
+    !learnedSkillDirectoryMatches(target, sha256, referencesSha256, supportPaths, filesSha256, { strict: true })
   ) {
     throw new Error("the reviewed revision changed while it was being published");
   }

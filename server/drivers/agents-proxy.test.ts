@@ -2298,7 +2298,7 @@ describe("agents-proxy MCP surface", () => {
     };
     try {
       const listed = await callTool("skills_list", {});
-      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported: read-only, not in your prompt: search to read it)");
+      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported/shared/workspace: change only when the person explicitly asks, not in your prompt: search to read it)");
       const found = (await callTool("skills_list", { query: "chase unpaid invoices and expenses" })).result.content[0].text as string;
       expect(found).toContain(`- invoice-reminders: Chases unpaid invoices. Read ${JSON.stringify(invoiceFile)}.`);
       expect(found).toContain("- learned-expense: PRIVATE LEARNED INSTRUCTIONS");
@@ -2334,11 +2334,11 @@ describe("agents-proxy MCP surface", () => {
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");
     expect(JSON.stringify(manage.inputSchema)).not.toMatch(/"(oneOf|anyOf|allOf|const|format)":/);
     expect(manage.inputSchema.required).toEqual(["action"]);
-    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates", "batch"]);
+    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "patch", "sync", "rename", "import", "enable", "disable", "delete", "teammates", "batch", "scope", "archive", "rollback"]);
 
     const listed = await callTool("skills_list", {});
     expect(listed.result.content[0].text).toContain("file-expense");
-    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported: read-only)");
+    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported/shared/workspace: change only when the person explicitly asks)");
     expect(listed.result.content[0].text).toContain("learned-expense (enabled, learned: yours to patch)");
     expect(listed.result.content[0].text).toContain("team-cut (enabled, learned: yours to patch, shared with your team, revision 0123456789ab)");
     expect(listed.result.content[0].text).toContain("pending-skill");

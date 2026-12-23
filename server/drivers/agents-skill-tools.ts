@@ -43,7 +43,7 @@ function skillsListing(skills: unknown[], staged: unknown[]): string {
       // Unreviewed imports: a hostile description is still prompt content, so only names and status.
       const revision = typeof row.revision === "string" ? `, shared with your team, revision ${row.revision}` : "";
       const unlisted = row.enabled && row.listed === false ? ", not in your prompt: search to read it" : "";
-      const kind = row.allBots === true ? "on all your bots: update/delete changes all" : row.editable === true ? "learned: yours to patch" : "imported: read-only";
+      const kind = row.allBots === true ? "on all your bots: update/delete changes all" : row.editable === true ? "learned: yours to patch" : "imported/shared/workspace: change only when the person explicitly asks";
       return `- ${row.name} (${row.enabled ? "enabled" : "disabled"}, ${kind}${revision}${unlisted})`;
     }).join("\n")
     : "(none)";
@@ -60,18 +60,32 @@ function needed(args: Json): string | null {
     const baseRevision = typeof args.base_revision === "string" ? args.base_revision.trim() : "";
     return baseRevision ? null : `skill_manage needs base_revision to rename skill “${skillName}”: call skills_list and pass the revision it lists for that skill.`;
   }
-  if (args.action !== "create" && args.action !== "update" && args.action !== "patch" && args.action !== "import") {
-    return `skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates" or "batch". It takes ${argumentNames(fullInputSchema("skill_manage"))}.`;
+  const actions = ["create", "update", "patch", "sync", "rename", "import", "scope", "archive", "rollback", "enable", "disable", "delete", "teammates", "batch"];
+  if (typeof args.action !== "string" || !actions.includes(args.action)) {
+    return `skill_manage action must be one of ${actions.map((action) => `"${action}"`).join(", ")}. It takes ${argumentNames(fullInputSchema("skill_manage"))}.`;
   }
   const skillName = typeof args.skill_name === "string" ? args.skill_name.trim() : "";
-  if ((args.action === "update" || args.action === "patch") && !skillName) return `skill_manage needs skill_name for ${args.action === "patch" ? "a patch" : "an update"}. Copy the exact name from skills_list.`;
+  if (args.action === "scope") {
+    if (!skillName) return "skill_manage scope needs skill_name: the exact name from skills_list.";
+    const touched = args.all_bots !== undefined || args.departments !== undefined || args.bots !== undefined ||
+      args.devices !== undefined || args.is_private !== undefined;
+    return touched ? null : "skill_manage scope needs at least one of all_bots, departments, bots, devices or is_private.";
+  }
+  if (args.action === "archive" || args.action === "rollback") {
+    return skillName ? null : `skill_manage ${args.action} needs skill_name: the exact name from skills_list.`;
+  }
+  if ((args.action === "update" || args.action === "patch" || args.action === "sync") && !skillName) {
+    return `skill_manage needs skill_name for ${args.action === "patch" ? "a patch" : args.action === "sync" ? "a folder sync" : "an update"}. Copy the exact name from skills_list.`;
+  }
   if (args.action === "patch") {
     return typeof args.old_string === "string" && args.old_string && typeof args.new_string === "string"
       ? null
       : "skill_manage patch needs old_string (an exact, unique passage of the current SKILL.md: read the file first) and new_string (its replacement).";
   }
   const skillMd = typeof args.skill_md === "string" ? args.skill_md : "";
-  if (!skillMd.trim() && args.action !== "import") {
+  const files = Array.isArray(args.files) ? args.files : Array.isArray(args.references) ? args.references : [];
+  const hasSkillMd = files.some((file) => jsonRecord(file) && file.path === "SKILL.md" && typeof file.content === "string");
+  if (!skillMd.trim() && !hasSkillMd && args.action !== "import") {
     return 'skill_manage needs skill_md: the full SKILL.md including YAML frontmatter, e.g. "---\\nname: file-expense\\ndescription: Use when filing an expense in the company portal.\\n---\\n\\n# File expense\\n".';
   }
   const source = typeof args.source === "string" ? args.source.trim() : "";
@@ -91,13 +105,19 @@ async function stageSkillWrite(args: Json, context: ToolCallContext): Promise<To
       skill_md: typeof args.skill_md === "string" ? args.skill_md : "",
       ...(args.action === "patch" ? { old_string: args.old_string, new_string: args.new_string } : {}),
       ...(args.person_rules === true ? { person_rules: true } : {}),
-      ...(Array.isArray(args.references) ? { references: args.references } : {}),
+      ...(Array.isArray(args.files) ? { files: args.files } : Array.isArray(args.references) ? { references: args.references } : {}),
+      ...(args.replace_files === true ? { replace_files: true } : {}),
+      ...(Array.isArray(args.departments) ? { departments: args.departments } : {}),
+      ...(Array.isArray(args.bots) ? { bots: args.bots } : {}),
+      ...(Array.isArray(args.devices) ? { devices: args.devices } : {}),
+      ...(args.is_private === true ? { is_private: true } : {}),
+      ...(typeof args.revision === "string" ? { revision: args.revision } : {}),
       gist: typeof args.gist === "string" ? args.gist : undefined,
       base_revision: typeof args.base_revision === "string" ? args.base_revision : undefined,
       source: typeof args.source === "string" ? args.source.trim() : undefined, ...(args.all_bots === true ? { all_bots: true } : {}),
     }),
   });
-  const changes = args.action === "update" || args.action === "patch";
+  const changes = args.action === "update" || args.action === "patch" || args.action === "sync" || args.action === "scope" || args.action === "archive" || args.action === "rollback";
   const nameLabel = typeof r.name === "string" ? r.name : "the skill";
   const warningText = Array.isArray(r.warnings) ? describeSkillScanWarnings(r.warnings) : "";
   const completed = completedProposalResult(r, changes ? `the ${args.action === "patch" ? "patch" : "update"} to skill “${nameLabel}”` : `the new skill “${nameLabel}”`);

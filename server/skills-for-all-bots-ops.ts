@@ -15,7 +15,7 @@ import {
 export interface SkillCopy {
   skillMd: string;
   /** The files beside SKILL.md: a learned skill's references/*.md, or an import's folder. */
-  files: Array<{ path: string; content: string | Uint8Array }>;
+  files: Array<{ path: string; content: string | Uint8Array; executable?: boolean }>;
   source: string;
 }
 
@@ -23,7 +23,7 @@ const hex = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).d
 
 /** One digest over SKILL.md and every file beside it, so two copies match only when all of their bytes do. */
 export function copyDigest(copy: Pick<SkillCopy, "skillMd" | "files">): string {
-  const files = [...copy.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((file) => `${file.path}\0${hex(file.content)}`);
+  const files = [...copy.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map((file) => `${file.path}\0${file.executable ? "x" : "-"}\0${hex(file.content)}`);
   return hex([hex(copy.skillMd), ...files].join("\n"));
 }
 
@@ -134,7 +134,7 @@ export function putOnAllBots(scope: string, name: string, copy: SkillCopy): Fann
   if (current && !existing) return { error: `the copy of "${name}" on all your bots changed outside OpenMausBot; remove it and add it again` };
   try {
     if (!existing || copyDigest(existing) !== copyDigest(copy)) {
-      const files = copy.files.map((file) => ({ path: file.path, content: file.content }));
+      const files = copy.files.map((file) => ({ path: file.path, content: file.content, executable: file.executable === true }));
       if (current && !current.files?.length && !files.length) {
         const updated = updateLibrarySkill({ name, instructions: copy.skillMd, expectSha256: current.sha256, source: copy.source, root });
         if ("stale" in updated) return { error: `"${name}" changed while it was being updated; try again` };

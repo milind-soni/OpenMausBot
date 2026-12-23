@@ -10,7 +10,7 @@ import type { SkillImportSummary, SkippedSkillFile } from "../shared/skill-impor
 import {
   formatSkillScanWarning, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill,
 } from "../shared/skill-md.ts";
-import { directoryEntryState } from "./skill-storage.ts";
+import { directoryEntryState } from "./skill-path.ts";
 
 export { planSkillFolder, SKILL_FOLDER_LIMITS, skillFilePathProblem, unsafeFileNameProblem, type FolderEntry } from "../electron/skill-folder-plan.mjs";
 export type { GitHubSkillOrigin } from "../shared/skill-import.ts";

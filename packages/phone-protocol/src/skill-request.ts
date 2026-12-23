@@ -35,6 +35,29 @@ export interface SkillShareRecord {
   skipped: Array<{ botId: string; name: string; reason: string }>;
 }
 
+export interface SkillRequestFile {
+  path: string;
+  /** UTF-8 text, or base64 bytes when encoding is "base64". */
+  content: string;
+  encoding?: "base64";
+  executable?: boolean;
+}
+
+export interface SkillRequestScope {
+  allBots: boolean;
+  departments: string[];
+  bots: string[];
+  devices?: string[];
+  isPrivate?: boolean;
+}
+
+export interface SkillRequestCatalog {
+  operation: "update" | "sync" | "scope" | "rollback" | "archive";
+  kind: "bot" | "library" | "workspace";
+  revision?: string;
+  previousRevision?: string;
+}
+
 export interface SkillRequestCardData {
   version: 1;
   requestId: string;
@@ -52,15 +75,32 @@ export interface SkillRequestCardData {
   preview?: string;
   /** Binds approval to the exact bytes shown in preview. */
   sha256?: string;
-  /** references/<topic>.md files shown in full beside the SKILL.md; absent when the skill is SKILL.md alone. */
-  references?: Array<{ path: string; content: string }>;
-  /** Binds approval to the exact references shown. */
+  /** Files beside SKILL.md. Older cards use references/<topic>.md text files here. */
+  references?: SkillRequestFile[];
+  /** Binds approval to the exact side-file bytes and paths in older cards. */
   referencesSha256?: string;
+  /** Binds approval to every file in a full skill folder, executable bits included. */
+  filesSha256?: string;
+  /** The complete file tree reviewed on the card, including binary files that are not sent as previews. */
+  fileTree?: Array<{ path: string; size: number; sha256: string; executable?: boolean; binary?: boolean }>;
+  /** A plain unified diff of SKILL.md against the installed version, when one exists. */
+  diff?: string;
+  /** Library/workspace assignments the change applies to. */
+  scope?: SkillRequestScope;
+  catalog?: SkillRequestCatalog;
   warnings: string[];
   createdAt: number;
   /** An update or delete that applied without a person: the SKILL.md it replaced or removed, so
    * Undo can put it back while the skill is unchanged since. enabled is false for a deleted skill that was off. */
-  previous?: { preview: string; source: string; references?: Array<{ path: string; content: string }>; enabled?: boolean };
+  previous?: {
+    preview: string;
+    source: string;
+    references?: SkillRequestFile[];
+    filesSha256?: string;
+    scope?: SkillRequestScope;
+    enabled?: boolean;
+    revision?: string;
+  };
   shared?: SkillShareRecord;
   shareError?: string;
   /** The change is to a skill on all of the person's bots, not this bot's own. */

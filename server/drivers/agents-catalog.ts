@@ -759,14 +759,14 @@ const TOOL_DEFINITIONS = [
     name: "skill_manage",
     description:
       "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true." +
-      " patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it." +
-      " Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one." +
+      " patch swaps one exact, unique old_string in SKILL.md for new_string (read it first); update changes SKILL.md and named files while keeping unmentioned files; sync replaces the whole folder; create refuses an existing name. Change imported, library, workspace or shared skills only when the person explicitly names that skill and asks; the card shows file tree, SKILL.md diff, warnings and scope, and built-ins stay immutable." +
+      " Also import from GitHub or skills.sh (source; reviewed like create), change assignments with scope, archive, roll back a saved revision, turn your skills on or off, or delete one." +
       " For several installs or writes, call batch once with full content and provenance. Its decision resumes you with per-item outcomes; verify each applied skill is enabled and matches the approved SKILL.md, and never repeat rejected or failed items." + CHIEF_SKILLS_TARGET + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates", "batch"] },
+        action: { type: "string", enum: ["create", "update", "patch", "sync", "rename", "import", "enable", "disable", "delete", "teammates", "batch", "scope", "archive", "rollback"] },
         skills: {
           type: "array",
           minItems: 2,
@@ -782,13 +782,33 @@ const TOOL_DEFINITIONS = [
               source: { type: "string", description: "Import URL or conversation." },
               gist: { type: "string" },
               person_rules: { type: "boolean" },
-              references: {
+              files: {
                 type: "array",
-                maxItems: 8,
+                maxItems: 200,
                 items: {
                   type: "object",
                   additionalProperties: false,
-                  properties: { path: { type: "string" }, content: { type: "string" } },
+                  properties: {
+                    path: { type: "string" },
+                    content: { type: "string" },
+                    encoding: { type: "string", enum: ["base64"], description: "Use base64 only for binary files." },
+                    executable: { type: "boolean" },
+                  },
+                  required: ["path", "content"],
+                },
+              },
+              references: {
+                type: "array",
+                maxItems: 200,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    path: { type: "string" },
+                    content: { type: "string" },
+                    encoding: { type: "string", enum: ["base64"], description: "Use base64 only for binary files." },
+                    executable: { type: "boolean" },
+                  },
                   required: ["path", "content"],
                 },
               },
@@ -802,24 +822,26 @@ const TOOL_DEFINITIONS = [
         old_string: { type: "string", description: "patch: an exact passage of the current SKILL.md, found once." },
         new_string: { type: "string", description: "patch: its replacement; empty deletes it." },
         person_rules: { type: "boolean", description: "true: it holds the person's own rules for this task (a patch always does)." },
-        references: {
-          type: "array",
-          maxItems: 8,
-          description: "Optional detail files of up to 32KB, linked from SKILL.md, once it would pass 64KB. On update, omitted ones stay; empty content removes one.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              path: { type: "string", description: "references/<topic>.md; topic in lowercase letters, digits and hyphens." },
-              content: { type: "string" },
-            },
-            required: ["path", "content"],
-          },
+        files: {
+          type: "array", maxItems: 200,
+          description: "Full folder files beside SKILL.md: scripts, references, templates, assets, up to 8 levels. Empty text removes a file on update/sync. Limits: 200 files, 16MiB total, 2MiB each; SKILL.md is UTF-8 text.",
+          items: { type: "object", additionalProperties: false, properties: { path: { type: "string", description: "Path inside the skill folder, using / separators." }, content: { type: "string" }, encoding: { type: "string", enum: ["base64"], description: "Use base64 only for binary files." }, executable: { type: "boolean", description: "Keep the executable bit on scripts." } }, required: ["path", "content"] },
         },
+        references: {
+          type: "array", maxItems: 200,
+          description: "Older alias for files. Full folder files are preferred; omitted files stay on update, unless replace_files is true.",
+          items: { type: "object", additionalProperties: false, properties: { path: { type: "string", description: "Path inside the skill folder, using / separators." }, content: { type: "string" }, encoding: { type: "string", enum: ["base64"], description: "Use base64 only for binary files." }, executable: { type: "boolean" } }, required: ["path", "content"] },
+        },
+        replace_files: { type: "boolean", description: "update/sync: true replaces the whole file set; sync always does." },
         gist: { type: "string", description: "Optional one-line summary of the change." },
         base_revision: { type: "string", description: "To update or rename a shared skill: its revision from skills_list." },
         source: { type: "string", description: "create, update or patch: the URL, folder or 'conversation' it came from. import: owner/repo, a GitHub link to the skill's folder or SKILL.md, or a skills.sh link." },
         all_bots: { type: "boolean", description: "create/import: on all the person's bots, if they asked." },
+        departments: { type: "array", maxItems: 100, items: { type: "string", description: "Department name." }, description: "scope: departments that receive this workspace or library skill." },
+        bots: { type: "array", maxItems: 200, items: { type: "string", description: "Bot id." }, description: "scope: individual bots that receive this workspace or library skill." },
+        devices: { type: "array", maxItems: 100, items: { type: "string", description: "Device or cloud id." }, description: "scope: devices that receive this workspace skill." },
+        is_private: { type: "boolean", description: "scope: keep this skill private to the calling bot." },
+        revision: { type: "string", description: "rollback: saved revision id; omit to restore the previous version." },
         changes: {
           type: "array",
           minItems: 1,

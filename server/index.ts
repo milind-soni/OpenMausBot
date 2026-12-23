@@ -381,8 +381,7 @@ import {
 } from "./skills.ts";
 import { skillImportToken } from "./skill-fetch.ts"; import { readScriptSkill } from "./skill-burger/script/skill.ts";
 import { ensureTaskWorkspaceWithSkills, harnessSkillLinks } from "./skill-task-links.ts"; import { changedWords, createLendingLifts, handedInSince } from "./host/lending-lifts.ts"; import { deviceWord } from "./lent-computers.ts"; import { noteTurnTypingSession, sendingSession, turnTypingSession } from "./sending-sessions.ts";
-import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestData, skillStagesForMessage } from "./skill-request-card.ts"; import { skillWriteRequest } from "./skill-patch.ts"; import { personRuleSkillTexts } from "./skills-index.ts";
-import { skillReferencesSha256 } from "./skill-storage.ts";
+import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestData, skillRequestDigestsMatch, skillStagesForMessage } from "./skill-request-card.ts"; import { createSkillCatalogHost } from "./host/skill-catalog-host.ts"; import { skillWriteRequest } from "./skill-patch.ts"; import { personRuleSkillTexts } from "./skills-index.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts"; import { startSkillUsageHost } from "./host/skill-usage-host.ts";
 import { skillExport } from "./skill-export.ts";
 import { newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts";
@@ -9168,11 +9167,11 @@ function undoSkillCard(botId: string, threadId: string, messageId: string): Undo
   const request = card?.skillRequest;
   if (!message || !card || !request) return { claimed: false };
   if (card.undone) return { claimed: true, state: "already_undone" };
-  if (!card.autoApplied || card.answered !== "allow") {
+  if ((!card.autoApplied && !request.catalog) || card.answered !== "allow") {
     return { claimed: true, state: "invalid", error: "Only a change that applied on its own can be undone here.", status: 409 };
   }
   if (request.botId !== botId || request.threadId !== threadId) return { claimed: true, state: "invalid", error: "this skill request belongs to a different bot", status: 403 };
-  const action = request.action; if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action }); if (action === "rename") return skillsHost.undoRename(botId, threadId, message, { ...request, action });
+  const action = request.action; if (request.catalog) return catalogSkills.undo(botId, threadId, message.id, request); if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action }); if (action === "rename") return skillsHost.undoRename(botId, threadId, message, { ...request, action });
   if (request.shared) return skillsHost.undoReceipt(botId, threadId, message, { ...request, action, shared: request.shared });
   const undone = undoSkillWrite(botId, { stagedId: request.stagedId, name: request.name, action,
     ...(request.previous ? { previous: { skillMd: request.previous.preview, source: request.previous.source, references: request.previous.references ?? [] } } : {}),
@@ -10983,14 +10982,14 @@ function appendSkillRequestCard(args: {
     action: "create" | "update" | "rename"; name: string; from?: string;
     gist: string;
     source: string;
-    files: Array<{ path: string; content: string }>;
+    files: Array<{ path: string; content: string; encoding?: "base64"; executable?: boolean }>;
     sha256: string;
-    referencesSha256?: string;
+    referencesSha256?: string; filesSha256?: string; diff?: string; scope?: SkillRequestCardData["scope"]; catalog?: SkillRequestCardData["catalog"];
     warnings: string[];
   };
 } & Pick<SkillRequestCardData, "shared" | "postTurnReview">): { requestId: string; summary: string } {
   const copy = skillCardCopy(args.staged);
-  const payload = skillRequestData(args), requestId = payload.requestId;
+  const payload = skillRequestData({ ...args, diff: args.staged.diff, scope: args.staged.scope, catalog: args.staged.catalog }), requestId = payload.requestId;
   const from = store.bot(args.botId);
   skillReview.noteSkillChange(args.botId, args.threadId);
   store.appendMessage(args.threadId, {
@@ -11015,7 +11014,7 @@ function appendSkillRequestCard(args: {
   };
 }
 
-const skillSwitch = createSkillSwitchHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, listBotSkills, readBotSkillFile, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId) }); const teammateSkills = createTeammateSkillsHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, refusal: chiefPeerTargetRule("skills"), skill: (bot, name) => { const current = skillSwitch.switchableSkill(bot, name); return skillsLibraryEnabled(cfg) ? teammateLibrarySkill(bot, name, current) : current; }, turn: (botId, name, on, kind) => { const bot = store.bot(botId); return kind === "library" && bot ? turnTeammateLibrarySkill(bot, name, on) : skillSwitch.turn(botId, name, on, kind); }, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId), mode: liveTeammateSkillsMode }); wireAllBotsSkills({ team: Boolean(CLOUD_TEAM), sharedWithoutTeam: () => !CLOUD_TEAM && sharedMembership(), bot: (id) => store.bot(id), bots: () => store.bots }); const allBotsSkills = createSkillsForAllBotsHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId) });
+const skillSwitch = createSkillSwitchHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, listBotSkills, readBotSkillFile, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId) }); const teammateSkills = createTeammateSkillsHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, refusal: chiefPeerTargetRule("skills"), skill: (bot, name) => { const current = skillSwitch.switchableSkill(bot, name); return skillsLibraryEnabled(cfg) ? teammateLibrarySkill(bot, name, current) : current; }, turn: (botId, name, on, kind) => { const bot = store.bot(botId); return kind === "library" && bot ? turnTeammateLibrarySkill(bot, name, on) : skillSwitch.turn(botId, name, on, kind); }, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId), mode: liveTeammateSkillsMode }); wireAllBotsSkills({ team: Boolean(CLOUD_TEAM), sharedWithoutTeam: () => !CLOUD_TEAM && sharedMembership(), bot: (id) => store.bot(id), bots: () => store.bots }); const allBotsSkills = createSkillsForAllBotsHost({ store, dataDir: DATA_DIR, persistence: skillProposalPersistence, noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId) }); const catalogSkills = createSkillCatalogHost({ store, dataDir: DATA_DIR, libraryEnabled: () => skillsLibraryEnabled(cfg), visible: (bot, name) => listBotSkills(bot, bot.threadId, false).some((skill) => skill.name === name), noteSkillChange: (botId, threadId) => skillReview.noteSkillChange(botId, threadId) });
 function resolveSkillRequest(args: {
   botId: string;
   botName?: string;
@@ -11039,7 +11038,7 @@ function resolveSkillRequest(args: {
   if (request.botId !== args.botId) {
     return { claimed: true, status: 403, error: "this skill request belongs to a different bot" };
   }
-  if (request.teammates) return teammateSkills.resolve(args, message.id, card, request); if (request.allBots) return allBotsSkills.resolve(args, message.id, card, request); if (isSkillSwitchAction(request.action)) return skillSwitch.resolve(args, message.id, card, { ...request, action: request.action });
+  if (request.teammates) return teammateSkills.resolve(args, message.id, card, request); if (request.allBots) return allBotsSkills.resolve(args, message.id, card, request); if (request.catalog) return catalogSkills.resolve(args, message.id, card, request); if (isSkillSwitchAction(request.action)) return skillSwitch.resolve(args, message.id, card, { ...request, action: request.action });
   if (card.answered || card.dismissed) {
     const cleanup = rejectStagedSkillWrite(args.botId, request.stagedId);
     if ("applied" in cleanup && cleanup.applied && card.answered !== "allow") {
@@ -11101,14 +11100,13 @@ function resolveSkillRequest(args: {
     };
   }
   const previewSha256 = createHash("sha256").update(request.preview).digest("hex");
-  if (previewSha256 !== request.sha256 || skillReferencesSha256(request.references ?? []) !== request.referencesSha256) {
+  if (previewSha256 !== request.sha256 || !skillRequestDigestsMatch(request)) {
     return { claimed: true, status: 422, error: "the skill preview changed after review — deny and recreate it" };
   }
   const staged = getStagedSkillWrite(args.botId, request.stagedId);
   if (!staged) {
     const replayed = applyStagedSkillWrite(args.botId, request.stagedId, {
-      expectedSha256: request.sha256,
-      expectedReferencesSha256: request.referencesSha256 ?? null,
+      expectedSha256: request.sha256, expectedReferencesSha256: request.referencesSha256 ?? null, expectedFilesSha256: request.filesSha256 ?? null,
     });
     if (
       "error" in replayed ||
@@ -11151,8 +11149,7 @@ function resolveSkillRequest(args: {
     return { claimed: true, status: 422, error: "the staged skill no longer matches this approval card" };
   }
   const applied = applyStagedSkillWrite(args.botId, request.stagedId, {
-    expectedSha256: request.sha256,
-    expectedReferencesSha256: request.referencesSha256 ?? null,
+    expectedSha256: request.sha256, expectedReferencesSha256: request.referencesSha256 ?? null, expectedFilesSha256: request.filesSha256 ?? null,
     onApplied: () => {
       const patched = store.patchMessage(args.threadId, message.id, {
         card: { ...card, answered: "allow", held: undefined },
@@ -13173,7 +13170,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
         if (received.action === "teammates") { const staged = teammateSkills.stage(from, fromThreadId, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); } const everywhere = await allBotsSkills.stage(from, fromThreadId, received, () => appliesDirectly(from.id, fromThreadId), (asked) => importedSkillRequest(asked, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId))), () => internalCapabilityIsActive(internalCapability) && skillAuthoringEnabled(cfg), () => (CLOUD_TEAM ? actingPeople.requester(fromThreadId, internalCapability.generation) : null)); if (everywhere) return json(res, everywhere.status, everywhere.body); if (isSkillSwitchAction(received.action)) { const staged = skillSwitch.stage(from, fromThreadId, received.action, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); }
-        if (received.action === "rename") { const renamed = skillsHost.harnessRename(from, fromThreadId, typeof received.skill_name === "string" ? received.skill_name.trim() : "", typeof received.new_name === "string" ? received.new_name.trim() : "", received.base_revision, appliesDirectly(from.id, fromThreadId)); return json(res, renamed[0], renamed[1]); }
+        if (received.action === "rename") { const renamed = skillsHost.harnessRename(from, fromThreadId, typeof received.skill_name === "string" ? received.skill_name.trim() : "", typeof received.new_name === "string" ? received.new_name.trim() : "", received.base_revision, appliesDirectly(from.id, fromThreadId)); return json(res, renamed[0], renamed[1]); } const catalog = await catalogSkills.stage(from, fromThreadId, received, appliesDirectly(from.id, fromThreadId)); if (catalog) return json(res, catalog.status, catalog.body);
         const body = await importedSkillRequest(received, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId)), (source) => mcpSkills.fetch(from, source, callSignal)); if ("importError" in body) return json(res, 422, { error: body.importError }); if (!internalCapabilityIsActive(internalCapability)) return json(res, 401, { error: TURN_ENDED_REFUSAL }); if (!skillAuthoringEnabled(cfg)) return json(res, 403, { error: "skill authoring is not enabled in Settings" });
         const level = appliesDirectly(from.id, fromThreadId), direct = skillImportApplies(level, received.action === "import" || (received.action === "batch" && Array.isArray(received.skills) && received.skills.some((item: { action?: unknown }) => item?.action === "import")), received.action === "import" && isMcpSkillSource(String(received.source ?? "").trim()));
         if (received.action === "batch") {
@@ -13201,7 +13198,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (action === "update" && !targetName) {
           return json(res, 400, { error: "skill_name is required when action is update" });
         }
-        const references = parseSkillManageReferences(body.references);
+        const references = parseSkillManageReferences(body.files ?? body.references);
         if ("error" in references) return json(res, 400, references);
         if (action === "update" && skillsHost.editable(from.id, targetName)) return references.length ? json(res, 400, { error: "A skill shared through the team library cannot keep reference files yet; put that guidance in SKILL.md." }) : json(res, ...skillsHost.harnessUpdate(from, fromThreadId, targetName, skillMd, body.gist, body.base_revision, level));
         const staged = stageSkillWrite(from.id, {
@@ -13210,6 +13207,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           files: [{ path: "SKILL.md", content: skillMd }, ...references],
           gist: typeof body.gist === "string" ? body.gist : undefined,
           source: learnSource(source),
+          keepReferences: body.replace_files === true ? false : undefined,
         });
         if ("error" in staged) return json(res, 422, { error: staged.error });
         if (direct) {

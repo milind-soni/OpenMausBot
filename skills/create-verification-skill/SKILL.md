@@ -56,8 +56,11 @@ permission to retain secrets, audio, screenshots, or coordinates.
 
 Call `skills_list` first. If an existing skill already covers the project,
 report that and do not overwrite it. Otherwise call `skill_manage` with
-`action="create"`, the complete `skill_md`, a short `gist`, and the exact
-source used (repository path, URL, or `conversation`).
+`action="create"`, the complete `skill_md`, any supporting files in `files`
+(nested references, scripts, templates or assets), a short `gist`, and the exact
+source used (repository path, URL, or `conversation`). For an existing
+verification skill the person explicitly asked to revise, use `action="sync"`
+to replace the folder or `action="update"` to change only named files.
 
 Read the `skill_manage` result. If it applied, tell the user the skill's name,
 that it is on, and that they can undo it from the chat. Only if it is pending,

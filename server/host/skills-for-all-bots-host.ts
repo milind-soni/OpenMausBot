@@ -19,7 +19,8 @@ import { personKey } from "../person-key.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "../server-lines.ts";
 import { learnSource } from "../skill-learn.ts";
-import { parseSkillManageReferences } from "../skill-request-card.ts";
+import { parseSkillManageReferences, skillMdDiff, skillRequestReferences } from "../skill-request-card.ts";
+import { encodeSkillFile, folderFiles, skillFolderSideSha256, stagedSkillReferencesSha256, type StagedSkillFile } from "../skill-folder-files.ts";
 import { listSkills, preparedLearnedSkill, STAGED_GIST_MAX, STAGED_SKILL_FILE_MAX_BYTES } from "../skills.ts";
 import { allBotsScopeOfBot, allBotsUnavailable, SHARED_WITHOUT_TEAM, SKILLS_FOR_ALL_BOTS_DIR, skillsForAllBotsOnTeam } from "../skills-for-all-bots.ts";
 import { copyDigest, ownCopy, putOnAllBots, removeFromAllBots, restoreSwitches, sharedCopy, type SkillCopy } from "../skills-for-all-bots-ops.ts";
@@ -35,7 +36,7 @@ export interface SkillsForAllBotsHostDeps {
   noteSkillChange(botId: string, threadId: string): void;
 }
 
-const fileSchema = z.object({ path: z.string(), content: z.string(), base64: z.boolean().optional() });
+const fileSchema = z.object({ path: z.string(), content: z.string(), base64: z.boolean().optional(), executable: z.boolean().optional() });
 const copySchema = z.object({ skillMd: z.string(), files: z.array(fileSchema), source: z.string() });
 const recordSchema = z.object({
   scope: z.string(), action: z.enum(["create", "update", "delete"]), name: z.string(), digest: z.string(),
@@ -47,11 +48,13 @@ type SkillRecord = z.infer<typeof recordSchema>;
 
 const stored = (copy: SkillCopy): StoredCopy => ({
   skillMd: copy.skillMd, source: copy.source,
-  files: copy.files.map((file) => typeof file.content === "string" ? { path: file.path, content: file.content } : { path: file.path, content: Buffer.from(file.content).toString("base64"), base64: true }),
+  files: copy.files.map((file) => typeof file.content === "string"
+    ? { path: file.path, content: file.content, ...(file.executable ? { executable: true } : {}) }
+    : { path: file.path, content: Buffer.from(file.content).toString("base64"), base64: true, ...(file.executable ? { executable: true } : {}) }),
 });
 const loaded = (copy: StoredCopy): SkillCopy => ({
   skillMd: copy.skillMd, source: copy.source,
-  files: copy.files.map((file) => ({ path: file.path, content: file.base64 ? new Uint8Array(Buffer.from(file.content, "base64")) : file.content })),
+  files: copy.files.map((file) => ({ path: file.path, content: file.base64 ? new Uint8Array(Buffer.from(file.content, "base64")) : file.content, executable: file.executable === true })),
 });
 
 const OPTION: Record<Action, string> = { create: "Enable", update: "Update", delete: "Delete" };
@@ -65,6 +68,7 @@ const LINES = {
 function claimed(bot: BotRecord, body: Record<string, unknown>): { action: Action; name: string } | null {
   const name = typeof body.skill_name === "string" ? body.skill_name.trim() : "";
   if ((body.action === "create" || body.action === "import") && body.all_bots === true) return { action: "create", name };
+  if (body.action === "archive" && listSkills(bot.id).some((skill) => skill.name === name && skill.allBots)) return { action: "delete", name };
   if (body.action !== "update" && body.action !== "delete") return null;
   if (body.all_bots !== true && !listSkills(bot.id).some((skill) => skill.name === name && skill.allBots)) return null;
   return { action: body.action, name };
@@ -94,28 +98,48 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
     if (Buffer.byteLength(skillMd, "utf8") > STAGED_SKILL_FILE_MAX_BYTES) return { error: `SKILL.md files must be at most ${STAGED_SKILL_FILE_MAX_BYTES / 1024}KB` };
     const source = typeof body.source === "string" ? body.source.trim() : "";
     if (!source) return { error: 'source must be a URL, folder, or "conversation"' };
-    const references = parseSkillManageReferences(body.references);
+    const references = parseSkillManageReferences(body.files ?? body.references);
     if ("error" in references) return references;
-    const removals = new Set(references.filter((file) => !file.content.trim()).map((file) => file.path));
+    const removals = new Set(references.filter((file) => !file.encoding && !file.executable && !file.content.trim()).map((file) => file.path));
     if (removals.size && action !== "update") return { error: `empty reference content removes a file only on update; give ${[...removals][0]} its content` };
-    const prepared = preparedLearnedSkill([{ path: "SKILL.md", content: skillMd }, ...references.filter((file) => !removals.has(file.path)).map((file) => ({ path: file.path, content: redactSecretsInText(file.content) }))]);
+    const prepared = preparedLearnedSkill([
+      { path: "SKILL.md", content: skillMd },
+      ...references.filter((file) => !removals.has(file.path)).map((file) => file.encoding === "base64" ? file : { ...file, content: redactSecretsInText(file.content) }),
+    ]);
     if ("error" in prepared) return prepared;
     if (action === "update" && prepared.parsed.name !== name) return { error: `updated SKILL.md name must remain "${name}"` };
-    const files = new Map((action === "update" ? current?.files ?? [] : []).map((file) => [file.path, file] as const));
+    const files = new Map<string, ReturnType<typeof encodeSkillFile>>((action === "update" ? current?.files ?? [] : []).map((file) => {
+      const encoded = encodeSkillFile(file);
+      return [encoded.path, encoded] as const;
+    }));
     for (const path of removals) if (!files.delete(path)) return { error: `cannot remove ${path}: the skill has no such reference file` };
     for (const file of prepared.files.slice(1)) files.set(file.path, file);
     const gist = redactSecretsInText(typeof body.gist === "string" ? body.gist : "").replace(/\s+/g, " ").trim().slice(0, STAGED_GIST_MAX) || prepared.parsed.description.slice(0, STAGED_GIST_MAX);
-    const kept = [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return { copy: { skillMd: prepared.files[0]!.content, files: kept, source: learnSource(source) }, name: prepared.parsed.name, gist, warnings: prepared.warnings };
+    const kept = [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map((file) => folderFiles([file])[0]!);
+    return { copy: { skillMd: prepared.files[0]!.content, files: kept, source: current?.source || learnSource(source) }, name: prepared.parsed.name, gist, warnings: prepared.warnings };
   }
 
-  function appendCard(args: { requestId: string; bot: BotRecord; threadId: string; action: Action; name: string; gist: string; preview: string; source: string; warnings: string[]; applied?: { previous?: SkillRequestCardData["previous"] } }): string {
+  function appendCard(args: {
+    requestId: string; bot: BotRecord; threadId: string; action: Action; name: string; gist: string; preview: string; source: string; warnings: string[];
+    files?: Array<{ path: string; content: string | Uint8Array; executable?: boolean }>;
+    diff?: string;
+    applied?: { previous?: SkillRequestCardData["previous"] };
+  }): string {
     const language = conversationLanguage(args.threadId);
     const preview = redactSecretsInText(args.preview);
+    const encoded: StagedSkillFile[] = args.files
+      ? [{ path: "SKILL.md", content: preview }, ...args.files.map((file) => encodeSkillFile(file))]
+      : [];
+    const extra = encoded.length ? skillRequestReferences({
+      files: encoded,
+      referencesSha256: stagedSkillReferencesSha256(encoded),
+      filesSha256: skillFolderSideSha256(encoded),
+    }) : {};
     const payload: SkillRequestCardData = {
       version: 1, requestId: args.requestId, botId: args.bot.id, threadId: args.threadId, stagedId: `all-bots-${args.requestId}`,
       action: args.action, name: args.name, gist: args.gist, source: args.source, preview, sha256: createHash("sha256").update(preview).digest("hex"),
-      warnings: args.warnings, createdAt: Date.now(), allBots: true, ...(args.applied?.previous ? { previous: args.applied.previous } : {}),
+      ...extra, ...(args.diff ? { diff: args.diff } : {}), warnings: args.warnings, createdAt: Date.now(), allBots: true, ...(args.applied?.previous ? { previous: args.applied.previous } : {}),
     };
     const title = serverLine(language, LINES[args.action].title, { name: args.name });
     const done = serverLine(language, LINES[args.action].done, { name: args.name });
@@ -158,14 +182,27 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
     return owner ? personKey({ id: "", email: owner }) : false;
   };
 
-  function applyWithReceipt(bot: BotRecord, threadId: string, record: SkillRecord, card: { gist: string; preview: string; source: string; warnings: string[] }, direct: DirectApply):
+  function applyWithReceipt(bot: BotRecord, threadId: string, record: SkillRecord, card: { gist: string; preview: string; source: string; warnings: string[]; diff?: string }, direct: DirectApply):
     { ok: true; done: string; kept: string[]; failed: string[] } | { error: string } {
     const applied = apply(record);
     if ("error" in applied) return applied;
     const requestId = randomUUID();
     writeRecord(requestId, applied.record);
-    const previous = applied.record.previous ? { preview: applied.record.previous.skillMd, source: applied.record.previous.source } : undefined;
-    const done = appendCard({ requestId, bot, threadId, action: record.action, name: record.name, ...card, applied: { previous } });
+    const appliedCopy = applied.record.copy ? loaded(applied.record.copy) : null;
+    const previousCopy = applied.record.previous ? loaded(applied.record.previous) : null;
+    const previousFiles = previousCopy?.files.map((file) => encodeSkillFile(file));
+    const previous = previousCopy ? {
+      preview: previousCopy.skillMd,
+      source: previousCopy.source,
+      ...(previousFiles?.length ? { references: previousFiles } : {}),
+      ...(previousFiles && skillFolderSideSha256(previousFiles) ? { filesSha256: skillFolderSideSha256(previousFiles)! } : {}),
+    } : undefined;
+    const done = appendCard({
+      requestId, bot, threadId, action: record.action, name: record.name, ...card,
+      files: appliedCopy?.files ?? previousCopy?.files,
+      diff: previousCopy && appliedCopy ? skillMdDiff(previousCopy.skillMd, appliedCopy.skillMd) : card.diff,
+      applied: { previous },
+    });
     appendDecision(deps.dataDir, { threadId, requestId, botId: bot.id, botName: bot.name, tool: "stage_skill", summary: done, decision: "auto-approved", source: direct });
     deps.noteSkillChange(bot.id, threadId);
     return { ok: true, done, kept: applied.kept, failed: applied.failed };
@@ -193,11 +230,11 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
     const applies = store.groupByThread(threadId) ? null : direct();
     const persistence = deps.persistence(from.id, threadId, !applies);
     if (!persistence.ok) return { status: persistence.status, body: { error: persistence.error } };
-    let record: SkillRecord, gist: string, warnings: string[] = [], preview: string, source: string;
+    let record: SkillRecord, gist: string, warnings: string[] = [], preview: string, source: string, diff: string | undefined;
     if (claim.action === "delete") {
       const current = sharedCopy(scope, claim.name);
       if (!current) return { status: 422, body: { error: `no skill named "${claim.name}" is on all your bots; copy the exact name from skills_list` } };
-      record = { scope, action: "delete", name: claim.name, digest: copyDigest(current) };
+      record = { scope, action: "delete", name: claim.name, digest: copyDigest(current), previous: stored(current) };
       gist = ""; preview = current.skillMd; source = current.source;
     } else {
       const change = proposed(body, claim.action, claim.name, claim.action === "update" ? sharedCopy(scope, claim.name) : null);
@@ -207,9 +244,10 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
       if (claim.action === "update" && !current) return { status: 422, body: { error: `no skill named "${claim.name}" is on all your bots; to put one on all of them, call create with all_bots and its full SKILL.md` } };
       record = { scope, action: claim.action, name: change.name, digest: current ? copyDigest(current) : "", copy: stored(change.copy) };
       ({ gist, warnings } = change); preview = change.copy.skillMd; source = change.copy.source;
+      diff = claim.action === "update" && current ? skillMdDiff(current.skillMd, change.copy.skillMd) : undefined;
     }
     if (applies) {
-      const done = applyWithReceipt(from, threadId, record, { gist, preview, source, warnings }, applies);
+      const done = applyWithReceipt(from, threadId, record, { gist, preview, source, warnings, ...(diff ? { diff } : {}) }, applies);
       if ("error" in done) return { status: 422, body: { state: "failed", error: done.error } };
       return { status: 201, body: { state: "applied", name: record.name, action: claim.action, allBots: true, warnings, summary: `${done.done}.${outcomeLine(done.kept, done.failed)}` } };
     }
@@ -217,7 +255,10 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
     writeRecord(requestId, record);
     let summary: string;
     try {
-      summary = appendCard({ requestId, bot: from, threadId, action: claim.action, name: record.name, gist, preview, source, warnings });
+      summary = appendCard({
+        requestId, bot: from, threadId, action: claim.action, name: record.name, gist, preview, source, warnings, ...(diff ? { diff } : {}),
+        files: record.copy ? loaded(record.copy).files : record.previous ? loaded(record.previous).files : undefined,
+      });
     } catch (error) {
       dropRecord(requestId);
       throw error;

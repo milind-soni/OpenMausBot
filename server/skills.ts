@@ -1,4 +1,4 @@
-// Per-bot Agent Skills: imports keep their whole folder and land disabled; learned skills may add reviewed references/<topic>.md files.
+// Per-bot Agent Skills: every skill keeps its whole folder and lands disabled until reviewed.
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -24,20 +24,27 @@ import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { redactSecretsInText } from "./redact.ts";
 import {
-  githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
+  githubSkillOriginSchema, prepareSkillFolder, skillFilePathProblem, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
 } from "./skill-folder.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
 import { libraryGrantFor, librarySkillFilePath, librarySkillsForBot, listLibrarySkills, type LibraryBot, type LibraryGrant, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
-  directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
-  readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
+  directoryEntryState, entryExistsWithoutFollowing, formatKb, learnedSkillDirectoryMatches, publishReviewedRevision,
+  readReferenceFiles, REFERENCES_ADVICE, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
+import {
+  encodePreparedSkillFolder, encodeSkillFile, folderFiles, prepareSkillWrite, readSkillFolderFiles, skillFolderSideSha256,
+  stagedSkillFileBytes, stagedSkillReferencesSha256, type PreparedSkillWrite, type StagedSkillFile,
+} from "./skill-folder-files.ts";
+import { stagedStoreSchema, type StagedSkillAction, type StagedSkillWrite, type StagedStore } from "./skill-staged-store.ts";
+import { catalogTargetKey, recordCatalogRevision } from "./skill-revision-store.ts";
 import { workspaceDir } from "./workspace.ts";
-import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 
 export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
+export type { StagedSkillAction, StagedSkillWrite } from "./skill-staged-store.ts";
 
 export const INDEX_MAX_SKILLS = 100;
 export const INDEX_MAX_BYTES = 32_000;
@@ -460,19 +467,10 @@ export interface SkillListing {
 }
 
 function skillContentMatches(botId: string, name: string, entry: SkillManifestEntry): boolean {
-  try {
-    const directory = skillDirectory(botId, name, entry);
-    if (!directory) return false;
-    const file = join(directory, "SKILL.md");
-    if (!lstatSync(file).isFile()) return false;
-    if (createHash("sha256").update(readFileSync(file)).digest("hex") !== entry.sha256) return false;
-    if (entry.filesSha256 && skillFolderDigest(directory, entry.files ?? []) !== entry.filesSha256) return false;
-    if (!entry.referencesSha256) return true;
-    const references = readReferenceFiles(directory);
-    return references !== null && skillReferencesSha256(references) === entry.referencesSha256;
-  } catch {
-    return false;
-  }
+  const directory = skillDirectory(botId, name, entry);
+  return Boolean(directory && learnedSkillDirectoryMatches(
+    directory, entry.sha256, entry.referencesSha256, entry.files, entry.filesSha256,
+  ));
 }
 
 function skillListing(botId: string, name: string, entry: SkillManifestEntry): SkillListing {
@@ -541,7 +539,13 @@ export function installSkill(botId: string, source: string, files: readonly Skil
   const folder = prepareSkillFolder(files);
   if ("error" in folder) return folder;
   const { skillMd: content, parsed, warnings, skipped } = folder;
-  const prepared = { files: [{ path: "SKILL.md", content }], parsed, warnings, skippedFiles: skipped.map((file) => file.path), folder: folder.files };
+  const prepared = {
+    skillMd: content,
+    files: encodePreparedSkillFolder(folder),
+    parsed,
+    warnings,
+    skippedFiles: skipped.map((file) => file.path),
+  };
   return installPreparedSkill(botId, source, prepared, { enabled: false, github });
 }
 
@@ -579,13 +583,20 @@ export function setSkillEnabled(botId: string, name: string, enabled: boolean): 
   return skillListing(botId, name, entry);
 }
 
-function removeReviewedRevision(botId: string, revision: string, sha256: string, referencesSha256?: string): void {
+function removeReviewedRevision(
+  botId: string,
+  revision: string,
+  sha256: string,
+  referencesSha256?: string,
+  files?: string[],
+  filesSha256?: string,
+): void {
   const root = existingSkillsRoot(botId);
   if (!root) return;
   const revisions = join(root, ".revisions");
   if (directoryEntryState(revisions) !== "directory") return;
   const directory = join(revisions, revision);
-  if (!learnedSkillDirectoryMatches(directory, sha256, referencesSha256)) return;
+  if (!learnedSkillDirectoryMatches(directory, sha256, referencesSha256, files, filesSha256, { strict: true })) return;
   try {
     rmSync(directory, { recursive: true, force: true });
   } catch {
@@ -594,11 +605,11 @@ function removeReviewedRevision(botId: string, revision: string, sha256: string,
 
 function retireReviewedSkillStorage(botId: string, name: string, entry: SkillManifestEntry): void {
   if (entry.storageRevision) {
-    removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
+    removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256, entry.files, entry.filesSha256);
     return;
   }
   const directory = existingSkillDirectory(botId, name);
-  if (!directory || !learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256)) return;
+  if (!directory || !learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256, entry.files, entry.filesSha256, { strict: true })) return;
   try {
     rmSync(directory, { recursive: true, force: true });
   } catch {
@@ -647,57 +658,13 @@ export function removeSkill(botId: string, name: string): { removed: true } | { 
   // While the target still exists, so ownership can be proven without deleting a user-replaced path.
   syncSkillLinks(botId);
   if (entry.storageRevision) {
-    removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256);
+    removeReviewedRevision(botId, entry.storageRevision, entry.sha256, entry.referencesSha256, entry.files, entry.filesSha256);
   } else if (target && targetState === "directory") {
     rmSync(target, { recursive: true, force: true });
   }
   removeReviewedRevisionsNamed(botId, name);
   return { removed: true };
 }
-
-export type StagedSkillAction = "create" | "update";
-
-export interface StagedSkillWrite {
-  id: string;
-  action: StagedSkillAction;
-  name: string;
-  gist: string;
-  source: string;
-  files: Array<{ path: string; content: string }>;
-  sha256: string;
-  referencesSha256?: string;
-  warnings: string[];
-  skippedFiles: string[];
-  createdAt: string;
-  /** Updates fail closed if the live skill changed after the proposal was staged. */
-  baseSha256?: string;
-  baseAppliedStageId?: string;
-}
-
-interface StagedStore {
-  writes: Record<string, StagedSkillWrite>;
-}
-
-const stagedSkillWriteSchema = z.object({
-  id: z.string(),
-  action: z.enum(["create", "update"]),
-  name: z.string().refine(isSkillName),
-  gist: z.string(),
-  source: z.string(),
-  files: z.array(z.object({ path: z.string(), content: z.string() })),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  referencesSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  warnings: z.array(z.string()),
-  skippedFiles: z.array(z.string()),
-  createdAt: z.string(),
-  baseSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  baseAppliedStageId: z.string().optional(),
-}).superRefine((entry, ctx) => {
-  if (entry.action === "update" && (!entry.baseSha256 || !entry.baseAppliedStageId)) {
-    ctx.addIssue({ code: "custom", message: "updated skills require their reviewed base revision" });
-  }
-});
-const stagedStoreSchema = z.object({ writes: z.record(z.string(), stagedSkillWriteSchema) });
 
 function stagedPath(botId: string): string {
   return join(skillStateDir(botId), "staged.json");
@@ -734,57 +701,33 @@ function writeStaged(botId: string, store: StagedStore): void {
   writeFileAtomic(stagedPath(botId), `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
 }
 
-interface PreparedSkillFiles {
-  files: Array<{ path: string; content: string }>;
-  parsed: ParsedSkill;
-  warnings: string[];
-  skippedFiles: string[];
-  /** An import's files beside SKILL.md: kept whole and checked by one hash, not by the learned layout. */
-  folder?: Array<{ path: string; content: Buffer; executable: boolean }>;
-}
+type PreparedSkillFiles = PreparedSkillWrite;
 
 function preparedSkillFiles(skillMd: string): PreparedSkillFiles | { error: string } {
   if (Buffer.byteLength(skillMd, "utf8") > SKILL_FILE_MAX_BYTES) return { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024}KB` };
   const parsed = parseSkillMd(skillMd);
   if ("error" in parsed) return parsed;
-  return { files: [{ path: "SKILL.md", content: skillMd }], parsed, warnings: scanSkillTextWarnings(skillMd), skippedFiles: [] };
+  return { skillMd, files: [{ path: "SKILL.md", content: skillMd }], parsed, warnings: scanSkillTextWarnings(skillMd), skippedFiles: [] };
 }
 
 export function preparedLearnedSkill(
-  files: Array<{ path: string; content: string }>,
+  files: StagedSkillFile[],
 ): PreparedSkillFiles | { error: string } {
-  const skillMds = files.filter((file) => file.path === "SKILL.md");
-  if (skillMds.length !== 1 || files.some((file) => file.path !== "SKILL.md" && file.path.endsWith("SKILL.md"))) {
-    return { error: "learned skills must contain exactly one SKILL.md" };
-  }
-  const limitError = referenceLimitError(files);
-  if (limitError) return { error: limitError };
-  const prepared = preparedSkillFiles(skillMds[0]!.content);
-  if ("error" in prepared) return prepared;
-  const references = files
-    .filter((file) => file.path !== "SKILL.md")
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-    .map((file) => ({ path: file.path, content: file.content }));
-  return {
-    ...prepared,
-    files: [prepared.files[0]!, ...references],
-    warnings: [
-      ...prepared.warnings,
-      ...references.flatMap((file) => scanSkillTextWarnings(file.content, file.path)),
-    ],
-  };
+  return prepareSkillWrite(files);
 }
 
-/** Empty when the skill has no references; null when they no longer match review. */
-export function readSkillReferences(botId: string, name: string): Array<{ path: string; content: string }> | null {
+/** Empty when the skill has no side files; null when they no longer match review. */
+export function readSkillReferences(botId: string, name: string): StagedSkillFile[] | null {
   if (!isSkillName(name)) return null;
   const entry = readManifest(botId)[name];
   if (!entry) return null;
-  if (!entry.referencesSha256) return [];
+  if (!entry.files?.length && !entry.referencesSha256) return [];
   const directory = skillDirectory(botId, name, entry);
-  if (!directory || !learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256)) return null;
+  if (!directory || !skillContentMatches(botId, name, entry)) return null;
   try {
-    return readReferenceFiles(directory);
+    if (entry.files?.length) return readSkillFolderFiles(directory, entry.files)?.filter((file) => file.path !== "SKILL.md") ?? null;
+    const references = readReferenceFiles(directory);
+    return references?.map((file) => encodeSkillFile(file)) ?? null;
   } catch {
     return null;
   }
@@ -795,14 +738,13 @@ function installedLearnedSkillMatches(
   name: string,
   entry: SkillManifestEntry,
 ): boolean {
-  const directory = skillDirectory(botId, name, entry);
-  return directory ? learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256) : false;
+  return skillContentMatches(botId, name, entry);
 }
 
 function commitNewSkillFiles(
   botId: string,
   name: string,
-  files: ReadonlyArray<{ path: string; content: string | Buffer; executable?: boolean }>,
+  files: ReadonlyArray<{ path: string; content: string | Uint8Array; executable?: boolean }>,
   commitManifest: (filesSha256: string | null) => void,
 ): void {
   const root = ensureSkillsRoot(botId);
@@ -837,13 +779,16 @@ function installPreparedSkill(
   const manifest = readManifest(botId);
   const skillMd = prepared.files[0]!.content;
   const sha256 = createHash("sha256").update(skillMd).digest("hex");
-  const referencesSha256 = skillReferencesSha256(prepared.files);
+  const referencesSha256 = stagedSkillReferencesSha256(prepared.files);
+  const filesSha256 = skillFolderSideSha256(prepared.files);
+  const sidePaths = prepared.files.filter((file) => file.path !== "SKILL.md").map((file) => file.path);
   const existing = manifest[name];
   if (existing) {
     if (options.appliedStageId && existing.appliedStageId === options.appliedStageId) {
       if (
         existing.sha256 !== sha256 ||
         existing.referencesSha256 !== referencesSha256 ||
+        existing.filesSha256 !== filesSha256 ||
         !installedLearnedSkillMatches(botId, name, existing)
       ) {
         return { error: "the installed learned skill no longer matches the reviewed content" };
@@ -864,6 +809,7 @@ function installPreparedSkill(
     warnings: prepared.warnings,
     skippedFiles: prepared.skippedFiles,
     ...(referencesSha256 ? { referencesSha256 } : {}),
+    ...(filesSha256 ? { files: sidePaths, filesSha256 } : {}),
     appliedStageId: options.appliedStageId,
     ...(options.package ? { package: options.package } : {}),
     ...(options.github ? { github: options.github } : {}),
@@ -889,9 +835,9 @@ function installPreparedSkill(
     }
   }
   try {
-    commitNewSkillFiles(botId, name, prepared.folder ? [...prepared.files, ...prepared.folder] : prepared.files, (filesSha256) => {
-      if (!filesSha256) throw new Error("the stored skill could not be read back");
-      if (prepared.folder?.length) Object.assign(entry, { files: prepared.folder.map((file) => file.path), filesSha256 });
+    commitNewSkillFiles(botId, name, folderFiles(prepared.files), (storedFilesSha256) => {
+      if (sidePaths.length && !storedFilesSha256) throw new Error("the stored skill could not be read back");
+      if (sidePaths.length) Object.assign(entry, { files: sidePaths, filesSha256: storedFilesSha256 });
       manifest[name] = entry;
       writeManifest(botId, manifest);
     });
@@ -906,19 +852,24 @@ function updatePreparedSkill(
   botId: string,
   source: string,
   prepared: PreparedSkillFiles,
-  options: { appliedStageId: string; baseSha256: string; baseAppliedStageId: string },
+  options: { appliedStageId: string; baseSha256: string; baseFilesSha256?: string; baseAppliedStageId?: string },
 ): SkillListing | { error: string } {
   const name = prepared.parsed.name;
   const manifest = readManifest(botId);
   const existing = manifest[name];
   const skillMd = prepared.files[0]!.content;
   const sha256 = createHash("sha256").update(skillMd).digest("hex");
-  const referencesSha256 = skillReferencesSha256(prepared.files);
+  const referencesSha256 = stagedSkillReferencesSha256(prepared.files);
+  const filesSha256 = skillFolderSideSha256(prepared.files);
+  const sidePaths = prepared.files.filter((file) => file.path !== "SKILL.md").map((file) => file.path);
+  const sameBase = (entry: SkillManifestEntry) => entry.sha256 === options.baseSha256 &&
+    (options.baseFilesSha256 ? entry.filesSha256 === options.baseFilesSha256 : entry.appliedStageId === options.baseAppliedStageId);
   if (!existing) return { error: `no imported skill named "${name}" — create it instead` };
   if (existing.appliedStageId === options.appliedStageId) {
     if (
       existing.sha256 !== sha256 ||
       existing.referencesSha256 !== referencesSha256 ||
+      existing.filesSha256 !== filesSha256 ||
       !installedLearnedSkillMatches(botId, name, existing)
     ) {
       return { error: "the installed learned skill no longer matches the reviewed update" };
@@ -927,34 +878,35 @@ function updatePreparedSkill(
     return skillListing(botId, name, existing);
   }
   if (
-    !existing.source.startsWith(LEARN_SOURCE_PREFIX) ||
-    existing.sha256 !== options.baseSha256 ||
-    existing.appliedStageId !== options.baseAppliedStageId ||
+    !sameBase(existing) ||
     !installedLearnedSkillMatches(botId, name, existing)
   ) {
     return { error: "the installed skill changed after this update was proposed — review a fresh update" };
   }
+  const previousSkillMd = existing.source.startsWith(LEARN_SOURCE_PREFIX) ? readSkillFile(botId, name) : null;
+  const previousSideFiles = previousSkillMd === null ? null : readSkillReferences(botId, name);
   try {
     const dirs = { state: skillStateDir(botId), ensureSkillsRoot: () => ensureSkillsRoot(botId) };
-    const storageRevision = publishReviewedRevision(dirs, options.appliedStageId, prepared.files, sha256, referencesSha256);
+    const storageRevision = publishReviewedRevision(
+      dirs, options.appliedStageId, folderFiles(prepared.files), sha256, referencesSha256, filesSha256,
+    );
     // Re-read just before the swap: keeps unrelated manifest changes and the user's latest enabled choice.
     const latestManifest = readManifest(botId);
     const latest = latestManifest[name];
     if (
       !latest ||
-      !latest.source.startsWith(LEARN_SOURCE_PREFIX) ||
-      latest.sha256 !== options.baseSha256 ||
-      latest.appliedStageId !== options.baseAppliedStageId ||
+      !sameBase(latest) ||
       !installedLearnedSkillMatches(botId, name, latest)
     ) {
       return { error: "the installed skill changed after this update was proposed — review a fresh update" };
     }
-    const { referencesSha256: _previousReferences, ...unchanged } = latest;
+    const { referencesSha256: _previousReferences, files: _previousFiles, filesSha256: _previousFilesSha, ...unchanged } = latest;
     const entry: SkillManifestEntry = {
       ...unchanged,
       ...(referencesSha256 ? { referencesSha256 } : {}),
+      ...(filesSha256 ? { files: sidePaths, filesSha256 } : {}),
       description: prepared.parsed.description,
-      source,
+      source: existing.source.startsWith(LEARN_SOURCE_PREFIX) ? source : existing.source,
       sha256,
       importedAt: new Date().toISOString(),
       license: prepared.parsed.license,
@@ -967,6 +919,17 @@ function updatePreparedSkill(
     latestManifest[name] = entry;
     writeManifest(botId, latestManifest);
     syncSkillLinks(botId);
+    if (previousSkillMd !== null && previousSideFiles !== null) {
+      try {
+        recordCatalogRevision(
+          DATA_DIR,
+          catalogTargetKey({ kind: "bot", botId, name, dataDir: DATA_DIR }),
+          { files: [{ path: "SKILL.md", content: previousSkillMd }, ...previousSideFiles], source: existing.source, description: existing.description, warnings: existing.warnings, enabled: existing.enabled },
+          { files: prepared.files, source: entry.source, description: entry.description, warnings: entry.warnings, enabled: latest.enabled },
+        );
+      } catch {
+      }
+    }
     retireReviewedSkillStorage(botId, name, latest);
     return skillListing(botId, name, entry);
   } catch (error) {
@@ -981,8 +944,8 @@ export function stageSkillWrite(
   input: {
     action: StagedSkillAction;
     targetName?: string;
-    /** A reference with empty content removes that file. */
-    files: Array<{ path: string; content: string }>;
+    /** A side file with empty text content removes that file. */
+    files: StagedSkillFile[];
     gist?: string;
     source?: string;
     /** False replaces the whole reference set; by default an update keeps references it does not mention. */
@@ -992,27 +955,30 @@ export function stageSkillWrite(
   if (input.action !== "create" && input.action !== "update") {
     return { error: 'learned skills support action "create" or "update"' };
   }
-  const redactedFiles = input.files.map((file) => ({
-    path: file.path,
-    content: redactSecretsInText(file.content),
-  }));
+  const redactedFiles = input.files.map((file) => file.encoding === "base64"
+    ? file
+    : { ...file, content: redactSecretsInText(file.content) });
   const candidate = redactedFiles.find((file) => file.path === "SKILL.md" || file.path.endsWith("/SKILL.md"));
-  if (candidate && Buffer.byteLength(candidate.content, "utf8") > STAGED_SKILL_FILE_MAX_BYTES) {
+  if (candidate && Buffer.byteLength(stagedSkillFileBytes(candidate)) > STAGED_SKILL_FILE_MAX_BYTES) {
+    if (candidate.encoding === "base64") return { error: "SKILL.md must be UTF-8 text, not base64" };
     const attempted = Buffer.byteLength(candidate.content, "utf8");
     const currentText = input.action === "update" && input.targetName ? readSkillFile(botId, input.targetName.trim()) : null;
     const current = currentText === null ? "" : `, the current version is ${formatKb(Buffer.byteLength(currentText, "utf8"))}`;
     return {
       error:
-        `learned SKILL.md files must be at most ${STAGED_SKILL_FILE_MAX_BYTES / 1024}KB; ` +
+        `SKILL.md files must be at most ${STAGED_SKILL_FILE_MAX_BYTES / 1024}KB; ` +
         `this SKILL.md is ${formatKb(attempted)}${current}. ${REFERENCES_ADVICE}`,
     };
   }
   const removals = new Set(
-    redactedFiles.filter((file) => file.path !== "SKILL.md" && !file.content.trim()).map((file) => file.path),
+    redactedFiles.filter((file) => file.path !== "SKILL.md" && !file.encoding && !file.executable && !file.content.trim()).map((file) => file.path),
   );
-  for (const path of removals) if (!isSkillReferencePath(path)) return { error: referencePathError(path) };
+  for (const path of removals) {
+    const problem = skillFilePathProblem(path);
+    if (problem) return { error: `${path} is not a valid file path inside a skill folder` };
+  }
   if (removals.size && input.action !== "update") {
-    return { error: `empty reference content removes a file only on update; give ${[...removals][0]} its content` };
+    return { error: `empty file content removes a file only on update; give ${[...removals][0]} its content` };
   }
   let prepared = preparedLearnedSkill(redactedFiles.filter((file) => file.path === "SKILL.md" || !removals.has(file.path)));
   if ("error" in prepared) return prepared;
@@ -1032,19 +998,13 @@ export function stageSkillWrite(
   if (input.action === "update" && !existing) {
     return { error: `no imported skill named "${parsed.name}" — create it instead` };
   }
-  if (input.action === "update" && existing && !existing.source.startsWith(LEARN_SOURCE_PREFIX)) {
-    return { error: `skill "${parsed.name}" was imported — remove and re-import it instead of rewriting it` };
-  }
-  if (input.action === "update" && existing && !existing.appliedStageId) {
-    return { error: `skill "${parsed.name}" predates reviewed updates — remove and learn it again first` };
-  }
   if (input.action === "update" && existing && !skillContentMatches(botId, parsed.name, existing)) {
     return { error: "stored SKILL.md changed after review — restore or remove it before proposing an update" };
   }
   if (input.action === "update" && input.keepReferences !== false) {
     const installed = readSkillReferences(botId, parsed.name);
     if (installed === null) {
-      return { error: "stored skill references changed after review — restore or remove the skill before proposing an update" };
+      return { error: "stored skill files changed after review — restore or remove the skill before proposing an update" };
     }
     const merged = new Map(installed.map((file) => [file.path, file]));
     for (const path of removals) {
@@ -1070,10 +1030,13 @@ export function stageSkillWrite(
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, STAGED_GIST_MAX);
-  const source = redactSecretsInText(input.source?.trim() || `${LEARN_SOURCE_PREFIX}${parsed.name}`);
+  const source = existing && !existing.source.startsWith(LEARN_SOURCE_PREFIX)
+    ? existing.source
+    : redactSecretsInText(input.source?.trim() || `${LEARN_SOURCE_PREFIX}${parsed.name}`);
   const sha256 = createHash("sha256").update(prepared.files[0]!.content).digest("hex");
-  const referencesSha256 = skillReferencesSha256(prepared.files);
-  if (input.action === "update" && sha256 === existing!.sha256 && referencesSha256 === existing!.referencesSha256) {
+  const referencesSha256 = stagedSkillReferencesSha256(prepared.files);
+  const filesSha256 = skillFolderSideSha256(prepared.files);
+  if (input.action === "update" && sha256 === existing!.sha256 && referencesSha256 === existing!.referencesSha256 && filesSha256 === existing!.filesSha256) {
     return { error: `skill "${parsed.name}" already matches the proposed SKILL.md` };
   }
   const entry: StagedSkillWrite = {
@@ -1085,11 +1048,16 @@ export function stageSkillWrite(
     files: prepared.files,
     sha256,
     ...(referencesSha256 ? { referencesSha256 } : {}),
+    ...(filesSha256 ? { filesSha256 } : {}),
     warnings: prepared.warnings,
     skippedFiles: prepared.skippedFiles,
     createdAt: new Date().toISOString(),
     ...(input.action === "update"
-      ? { baseSha256: existing!.sha256, baseAppliedStageId: existing!.appliedStageId! }
+      ? {
+          baseSha256: existing!.sha256,
+          ...(existing!.filesSha256 ? { baseFilesSha256: existing!.filesSha256 } : {}),
+          ...(existing!.appliedStageId ? { baseAppliedStageId: existing!.appliedStageId } : {}),
+        }
       : {}),
   };
   store.writes[entry.id] = entry;
@@ -1118,9 +1086,9 @@ export function rejectStagedSkillWrite(
   if (!staged && !alreadyApplied) return { error: "no such staged skill" };
   if (staged?.action === "update" && !alreadyApplied) {
     const revision = createHash("sha256").update(id).digest("hex");
-    removeReviewedRevision(botId, revision, staged.sha256, staged.referencesSha256);
+    removeReviewedRevision(botId, revision, staged.sha256, staged.referencesSha256, staged.files.filter((file) => file.path !== "SKILL.md").map((file) => file.path), staged.filesSha256);
     const prepared = join(skillStateDir(botId), "reviewed-revisions", revision);
-    if (learnedSkillDirectoryMatches(prepared, staged.sha256, staged.referencesSha256)) {
+    if (learnedSkillDirectoryMatches(prepared, staged.sha256, staged.referencesSha256, staged.files.filter((file) => file.path !== "SKILL.md").map((file) => file.path), staged.filesSha256, { strict: true })) {
       try {
         rmSync(prepared, { recursive: true, force: true });
       } catch {}
@@ -1139,11 +1107,14 @@ export function applyStagedSkillWrite(
     expectedSha256?: string;
     /** Null: the reviewer saw no references. Omitted: not checked. */
     expectedReferencesSha256?: string | null;
+    expectedFilesSha256?: string | null;
     onApplied?: (skill: SkillListing) => void;
   } = {},
 ): SkillListing | { error: string } {
   const referencesExpected = (actual: string | undefined) =>
     options.expectedReferencesSha256 === undefined || (options.expectedReferencesSha256 ?? undefined) === actual;
+  const filesExpected = (actual: string | undefined) =>
+    options.expectedFilesSha256 === undefined || (options.expectedFilesSha256 ?? undefined) === actual;
   const store = readStaged(botId);
   const staged = store.writes[id];
   if (!staged) {
@@ -1153,6 +1124,7 @@ export function applyStagedSkillWrite(
     if (
       (options.expectedSha256 && entry.sha256 !== options.expectedSha256) ||
       !referencesExpected(entry.referencesSha256) ||
+      !filesExpected(entry.filesSha256) ||
       !installedLearnedSkillMatches(botId, name, entry)
     ) {
       return { error: "the installed learned skill no longer matches the reviewed content" };
@@ -1165,12 +1137,15 @@ export function applyStagedSkillWrite(
   const prepared = preparedLearnedSkill(staged.files);
   if ("error" in prepared) return prepared;
   const sha256 = createHash("sha256").update(prepared.files[0]!.content).digest("hex");
-  const referencesSha256 = skillReferencesSha256(prepared.files);
+  const referencesSha256 = stagedSkillReferencesSha256(prepared.files);
+  const filesSha256 = skillFolderSideSha256(prepared.files);
   if (
     sha256 !== staged.sha256 ||
     (options.expectedSha256 && sha256 !== options.expectedSha256) ||
     referencesSha256 !== staged.referencesSha256 ||
-    !referencesExpected(referencesSha256)
+    (staged.filesSha256 !== undefined && filesSha256 !== staged.filesSha256) ||
+    !referencesExpected(referencesSha256) ||
+    !filesExpected(filesSha256)
   ) {
     return { error: "the staged skill changed after review — create a new proposal" };
   }
@@ -1182,7 +1157,8 @@ export function applyStagedSkillWrite(
     : updatePreparedSkill(botId, staged.source, prepared, {
         appliedStageId: id,
         baseSha256: staged.baseSha256!,
-        baseAppliedStageId: staged.baseAppliedStageId!,
+        ...(staged.baseFilesSha256 ? { baseFilesSha256: staged.baseFilesSha256 } : {}),
+        ...(staged.baseAppliedStageId ? { baseAppliedStageId: staged.baseAppliedStageId } : {}),
       });
   if ("error" in installed) return installed;
   options.onApplied?.(installed);
@@ -1193,7 +1169,7 @@ export function applyStagedSkillWrite(
 
 export function applySkillWriteWithReceipt(
   botId: string,
-  staged: Pick<StagedSkillWrite, "id" | "sha256" | "referencesSha256">,
+  staged: Pick<StagedSkillWrite, "id" | "sha256" | "referencesSha256" | "filesSha256">,
   recordApplied: (skill: SkillListing) => void,
 ): { result: SkillListing; settlementPending?: true; message?: string } | { error: string } {
   let installed: SkillListing | undefined;
@@ -1201,6 +1177,7 @@ export function applySkillWriteWithReceipt(
     const result = applyStagedSkillWrite(botId, staged.id, {
       expectedSha256: staged.sha256,
       expectedReferencesSha256: staged.referencesSha256 ?? null,
+      expectedFilesSha256: staged.filesSha256 ?? null,
       onApplied: (skill) => {
         installed = skill;
         recordApplied(skill);
@@ -1220,7 +1197,7 @@ export function undoSkillWrite(
     stagedId: string;
     name: string;
     action: StagedSkillAction;
-    previous?: { skillMd: string; source: string; references?: Array<{ path: string; content: string }> };
+    previous?: { skillMd: string; source: string; references?: StagedSkillFile[] };
   },
 ): { undone: true } | { stale: true } | { error: string } {
   const entry = readManifest(botId)[write.name];
@@ -1243,6 +1220,7 @@ export function undoSkillWrite(
   const applied = applyStagedSkillWrite(botId, staged.id, {
     expectedSha256: staged.sha256,
     expectedReferencesSha256: staged.referencesSha256 ?? null,
+    expectedFilesSha256: staged.filesSha256 ?? null,
   });
   if ("error" in applied) {
     rejectStagedSkillWrite(botId, staged.id);

@@ -1,6 +1,7 @@
 // The files beside a stored skill's SKILL.md, read for a template. Security: only the files its record lists, and only
 // while they still hash as they came in; never a walk of the folder, where a run may have left a cache, a lockfile or an
 // .env beside the skill.
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 
 import { readNoFollow, skillFolderDigest } from "./skill-folder.ts";
@@ -8,16 +9,19 @@ import { librarySkillDirectory, readSkillLibraryIndex, skillsLibraryRoot } from 
 import { readManifest, readSkillReferences, skillDirectory } from "./skills.ts";
 
 /** The files, or null when they no longer match what came in. */
-export type StoredSkillFiles = Array<{ path: string; content: string | Uint8Array }> | null;
+export type StoredSkillFiles = Array<{ path: string; content: string | Uint8Array; executable?: boolean }> | null;
 
 function listedFiles(dir: string | null, paths: readonly string[] | undefined, sha256: string | undefined): StoredSkillFiles {
   if (!paths?.length) return [];
   if (!dir || !sha256 || skillFolderDigest(dir, paths) !== sha256) return null;
-  const files: Array<{ path: string; content: Uint8Array }> = [];
+  const files: Array<{ path: string; content: Uint8Array; executable: boolean }> = [];
   for (const path of paths) {
-    const bytes = readNoFollow(join(dir, ...path.split("/")));
+    const full = join(dir, ...path.split("/"));
+    const bytes = readNoFollow(full);
     if (bytes === null) return null;
-    files.push({ path, content: new Uint8Array(bytes) });
+    const stat = lstatSync(full);
+    if (!stat.isFile()) return null;
+    files.push({ path, content: new Uint8Array(bytes), executable: (stat.mode & 0o100) !== 0 });
   }
   return files;
 }

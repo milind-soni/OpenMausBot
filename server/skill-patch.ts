@@ -53,6 +53,20 @@ export function skillWriteRequest<T extends Record<string, unknown>>(
   personRuleSkills: () => readonly string[] = () => [],
 ): T | { patchError: string } {
   const name = typeof body.skill_name === "string" ? body.skill_name.trim() : "";
+  const incoming = Array.isArray(body.files) ? body.files : Array.isArray(body.references) ? body.references : [];
+  const skillMdFile = incoming.find((file) =>
+    Boolean(file) && typeof file === "object" && (file as { path?: unknown }).path === "SKILL.md") as
+      { path?: unknown; content?: unknown; encoding?: unknown } | undefined;
+  if (skillMdFile?.encoding === "base64") return { patchError: "SKILL.md must be UTF-8 text, not base64." };
+  const skillMdFromFiles = typeof skillMdFile?.content === "string" ? skillMdFile.content : "";
+  if (skillMdFromFiles && typeof body.skill_md === "string" && body.skill_md !== skillMdFromFiles) {
+    return { patchError: "skill_md and the SKILL.md entry in files disagree; send the same bytes once." };
+  }
+  const sideFiles = incoming.filter((file) => !(Boolean(file) && typeof file === "object" && (file as { path?: unknown }).path === "SKILL.md"));
+  const normalized = skillMdFromFiles && typeof body.skill_md !== "string"
+    ? { ...body, skill_md: skillMdFromFiles, files: sideFiles }
+    : incoming.length ? { ...body, files: sideFiles } : body;
+  body = normalized;
   const duplicate = body.action === "create" && typeof body.skill_md === "string" ? personRuleSkillFor(body.skill_md, personRuleSkills()) : null;
   if (duplicate) return { patchError: `"${duplicate}" already holds the person's own rules for this kind of task: change it with action "patch" and skill_name "${duplicate}" instead of creating a second skill.` };
   let request: T = body;
@@ -66,6 +80,7 @@ export function skillWriteRequest<T extends Record<string, unknown>>(
     const source = typeof body.source === "string" && body.source.trim() ? body.source : "conversation";
     request = { ...body, action: "update", skill_md: patched.skillMd, source };
   }
+  if (request.action === "sync") request = { ...request, action: "update", replace_files: true };
   if ((request.action !== "create" && request.action !== "update") || typeof request.skill_md !== "string") return request;
   const keeps = request.action === "update" && name !== "" && holdsPersonRules(read(name));
   const marked = body.person_rules === true || body.action === "patch" || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
