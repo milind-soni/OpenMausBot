@@ -9,7 +9,7 @@ import { Worker } from "node:worker_threads";
 
 import { appRefusal } from "./routine-script-globals.ts";
 import { boundedOutput, readResult, SCRIPT_MEMORY_MB, SCRIPT_TIMEOUT_MS, type ScriptInput, type ScriptOutcome, type ScriptTools } from "./routine-script.ts";
-import type { WorkerCall, WorkerEnd, WorkerReply, WorkerStart } from "./routine-script.worker.ts";
+import type { WorkerCall, WorkerEnd, WorkerReply, WorkerStart, WorkerStarted } from "./routine-script.worker.ts";
 import { appFrame } from "./skill-burger/executors.ts";
 
 /** Tool calls one run may have going at once; later ones wait for one to end. */
@@ -27,6 +27,8 @@ const MEMORY_BYTES = SCRIPT_MEMORY_MB * 1024 * 1024;
 const MEMORY_CHECK_MS = 100;
 
 const outOfTime = (ms: number) => `The script ran out of time (${ms / 1000} s).`;
+const THREAD_START_MS = 30_000;
+const NOT_STARTED = `The script could not run: its thread did not start within ${THREAD_START_MS / 1000} s.`;
 const TOO_MUCH_MEMORY = `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.`;
 const TOO_MANY_CALLS = `A routine script makes at most ${SCRIPT_CALLS_PER_RUN} tool calls in one run.`;
 
@@ -273,31 +275,37 @@ function processGrowth(why: string): () => Promise<number> {
   return () => Promise.resolve(process.memoryUsage.rss() - start);
 }
 
-/** Ends the run when its thread holds more than the cap, typed arrays and other memory outside the heap included. Never
- * skipped: without worker.getHeapStatistics (it came in Node 24), or when it fails, the process's growth since the run
- * began is the measure, which counts every thread's, so a run beside another's large one may be the one stopped. A check
- * still going when the run ends or its thread exits fails ("Worker instance not running"): that says nothing about the
- * runtime, so it is let go. Exported for tests. */
+/** Attach before the worker's online event. Node 24 can reject getHeapStatistics() with ERR_WORKER_NOT_RUNNING
+ * during startup. If the method is missing or fails on a running worker, the fallback counts process growth
+ * from then on, including memory used by other threads. */
 export function watchMemory(worker: Worker, over: () => void): () => void {
-  let measure = typeof worker.getHeapStatistics === "function"
+  const hasStats = typeof worker.getHeapStatistics === "function";
+  let measure = hasStats
     ? () => worker.getHeapStatistics().then((heap) => heap.used_heap_size + heap.external_memory)
     : processGrowth("no worker.getHeapStatistics");
   let checking = false, ended = false;
   worker.once("exit", () => {
     ended = true;
   });
-  const timer = setInterval(() => {
-    if (checking) return;
+  let online = !hasStats, due = false;
+  const check = () => {
+    if (ended || checking) return;
+    if (!online) { due = true; return; }
     checking = true;
     measure().then((bytes) => {
-      if (bytes > MEMORY_BYTES) over();
+      if (!ended && bytes > MEMORY_BYTES) over();
     }, (error: unknown) => {
       if (ended) return;
       measure = processGrowth(`worker.getHeapStatistics failed: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => {
       checking = false;
     });
-  }, MEMORY_CHECK_MS);
+  };
+  if (hasStats) worker.once("online", () => {
+    online = true;
+    if (due) check();
+  });
+  const timer = setInterval(check, MEMORY_CHECK_MS);
   timer.unref?.();
   return () => {
     ended = true;
@@ -305,8 +313,9 @@ export function watchMemory(worker: Worker, over: () => void): () => void {
   };
 }
 
-/** Runs a program once, in a thread of its own. It never takes longer than its limit once its turn comes, whatever the
- * program does or a tool it called ignores the stop, and never holds the server's thread. */
+/** Runs a program once, in a thread of its own. It never takes longer than its limit once its thread is running,
+ * whatever the program does or a tool it called ignores the stop, and never holds the server's thread. The thread's own
+ * start is bounded apart, so a loaded host is not charged to the script. */
 export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
   const timeoutMs = input.timeoutMs ?? SCRIPT_TIMEOUT_MS;
   const release = await turn(input.owner ?? "");
@@ -316,12 +325,34 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
   let stopWatching = () => {};
   let drainQueue: () => void = () => {};
   try {
-    return await new Promise<ScriptOutcome>((resolve) => {
+    return await new Promise<ScriptOutcome>((settle) => {
+      // A thread can hand over several messages at once; none is handled once the run has its outcome.
+      let done = false;
+      const resolve = (outcome: ScriptOutcome) => {
+        done = true;
+        settle(outcome);
+      };
       let describe: () => string | undefined = () => undefined;
-      timer = setTimeout(() => {
+      let started = false;
+      // Timers run before the poll phase that delivers a worker's messages, so a start already queued when this fires
+      // is only seen on the next turn of the loop.
+      timer = setTimeout(() => setImmediate(() => {
+        if (!started) resolve({ ok: false, error: NOT_STARTED });
+      }), THREAD_START_MS);
+      const spawned = process.hrtime.bigint();
+      const expire = () => {
         const output = describe();
         resolve({ ok: false, error: outOfTime(timeoutMs), ...(output === undefined ? {} : { output }) });
-      }, timeoutMs);
+      };
+      const startClock = (at: bigint) => {
+        if (abort.signal.aborted) return;
+        started = true;
+        clearTimeout(timer);
+        if (at - spawned > BigInt(THREAD_START_MS) * 1_000_000n) return resolve({ ok: false, error: NOT_STARTED });
+        const left = timeoutMs - Number((process.hrtime.bigint() - at) / 1_000_000n);
+        if (left <= 0) return expire();
+        timer = setTimeout(expire, left);
+      };
       try {
         // Not the parent's flags (no test loader or inspector port); its heap is capped.
         worker = new Worker(workerFile(), { execArgv: [], resourceLimits: { maxOldGenerationSizeMb: SCRIPT_MEMORY_MB, maxYoungGenerationSizeMb: 16 } });
@@ -330,7 +361,12 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
         const queue = callQueue(input, running, abort.signal);
         describe = queue.diagnostics;
         drainQueue = queue.drain;
-        running.on("message", (message: WorkerCall | WorkerEnd) => ("end" in message ? resolve(outcomeOf(message, timeoutMs)) : queue.call(message)));
+        running.on("message", (message: WorkerCall | WorkerEnd | WorkerStarted) => {
+          if (done) return;
+          if ("started" in message) startClock(message.started);
+          else if ("end" in message) resolve(outcomeOf(message, timeoutMs));
+          else queue.call(message);
+        });
         running.on("error", (error: Error & { code?: string }) => resolve({ ok: false, error: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? TOO_MUCH_MEMORY : `The script could not run: ${error.message}` }));
         running.on("exit", () => resolve({ ok: false, error: "The script could not run: its thread stopped." }));
         running.postMessage({ code: input.code, ...(input.args === undefined ? {} : { args: input.args }), uses: [...input.uses], state: input.state, now: input.now, runs: input.runs, event: input.event, timeoutMs, resultBytes: RESULT_BYTES } satisfies WorkerStart);

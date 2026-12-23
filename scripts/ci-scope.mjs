@@ -661,6 +661,16 @@ export function moveLinuxIntoStatic(outputs) {
   };
 }
 
+/** What the macOS smokes' last step builds and tests: the Pointer helper's Swift package and the script that bundles it. */
+const POINTER_HELPER = /^native\/pointer\/|^electron\/build-pointer-helper\.mjs$/;
+
+/** Whether a pull request's macOS smokes leave the Pointer helper's Swift tests and universal build to main: about six
+ * of that job's ten minutes in December 2026, on the scarcest runners, and nothing else in the job uses what it builds.
+ * A change that selects every check (package.json, ci.yml) runs it. */
+export function skipsPointerHelper(files, { areas }) {
+  return !areas.includes("everything") && !files.some((file) => POINTER_HELPER.test(file));
+}
+
 const SHA = /^[a-f\d]{40}(?:[a-f\d]{24})?$/i;
 
 const git = (args) => execFileSync("git", args, { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
@@ -737,6 +747,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // for the full-ci label.
   let deferred = [];
   let fewerShards = lane === "pr";
+  let skipPointerHelper = false;
   if (lane === "pr") {
     try {
       const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -777,6 +788,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.log(why ? `CI scope: Windows runs for ${why}`
           : `CI scope: nothing here can break Windows first, so its jobs wait for main (label the PR "${WINDOWS_LABEL}" and re-run to run them)`);
       }
+      skipPointerHelper = skipsPointerHelper(files, scope);
       // A change that selects every check (FULL_SCOPE) runs every file too.
       if (graph && !scope.areas.includes("everything") && !state.draft) {
         // A file renamed or removed since the list was made is not left out of anything.
@@ -785,6 +797,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
     } catch (error) {
       fewerShards = false;
+      skipPointerHelper = false;
       deferred = [];
       console.warn(`CI scope: using all checks because the pull request diff is unavailable: ${error.message}`);
     }
@@ -820,6 +833,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // The gate fails a draft's run: its green would stay on the commit after the draft is marked ready, until that run's
   // gate reports, and the pull request could merge on the static checks alone.
   if (draft) outputs.draft = true;
+  // Written only to skip the step: without it, the step runs.
+  if (skipPointerHelper && outputs.jobs.includes("electron-smokes")) {
+    outputs.skip_pointer_helper = true;
+    console.log(`CI scope: the Pointer helper's Swift tests and build run on main, not here (label the PR "${FULL_CI_LABEL}" to run them)`);
+  }
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries(outputs).map(([key, value]) => `${key}=${typeof value === "boolean" ? value : JSON.stringify(value)}\n`).join(""),
