@@ -5765,5 +5765,6 @@
   "server.roomMeetings.refusal.gone": "{bot} ist nicht mehr in diesem Raum.",
   "server.roomMeetings.refusal.archived": "{bot} ist archiviert.",
   "server.roomMeetings.refusal.elsewhere": "{bot} ist jetzt an einem anderen Ort.",
-  "server.roomMeetings.refusal.held": "{bot} ist pausiert."
+  "server.roomMeetings.refusal.held": "{bot} ist pausiert.",
+  "voice.microphone.lost": "Das gewählte Mikrofon wurde getrennt, daher hört dich der Anruf nicht. Schließe es wieder an oder wähle in den Einstellungen ein anderes Mikrofon und starte den Anruf dann neu."
 }

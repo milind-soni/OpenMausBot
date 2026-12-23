@@ -14492,5 +14492,6 @@
   "point.chat.failed": "Tidak dapat mengirim. Coba lagi.",
   "point.chat.add": "Tambah",
   "point.chat.addHint": "Tahan ⌃⌥ dan tunjuk sesuatu untuk menambahkannya di sini.",
-  "native.menu.pointAt": "Tunjuk sesuatu"
+  "native.menu.pointAt": "Tunjuk sesuatu",
+  "voice.microphone.lost": "Mikrofon yang kamu pilih terputus, jadi panggilan tidak bisa mendengarmu. Sambungkan lagi, atau pilih mikrofon lain di Pengaturan, lalu mulai panggilan lagi."
 }
