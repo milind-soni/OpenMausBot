@@ -1377,8 +1377,8 @@
     ]
   },
   "skills+shared+voice+x+team+images": {
-    "bytes": 82987,
-    "sha256": "48a32a28130726b1829730ac406654d119067234e2f5e7c709ea28f8866c4813",
+    "bytes": 82739,
+    "sha256": "9501572f98379b9e6fd90a80fad4786b554290318be32266556ebc74ac2f6eba",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1851,8 +1851,8 @@
     ]
   },
   "default+images": {
-    "bytes": 70996,
-    "sha256": "a29e14ea2b3dacf979345e1e44dcf6b1f6866fc8c38468e254dc1d03ab1ddcc1",
+    "bytes": 70748,
+    "sha256": "333a6a185eb11d541f715f41001ba54a0c84aee4a0991521e8c0229067289d2d",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1921,8 +1921,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting": {
-    "bytes": 84911,
-    "sha256": "ba98a4617f8a68fa72c35e4efe87da665440ae4461919f9295d34cf0c154f3a2",
+    "bytes": 84663,
+    "sha256": "4de5cb515e707c4c783d46523dc28fb352974ed182c94c588c57c77aaf014019",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2073,8 +2073,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 87781,
-    "sha256": "c570f141c00e8d2d28d6aae1573181188681f8da883450ac15f78a51b17e1570",
+    "bytes": 87533,
+    "sha256": "dd9eda3fd7425eed878dc7503a7c1d19eb23adc365ad72b19087fa70f0efdcd9",
     "tools": [
       "tool_result_read",
       "list_shared_computers",

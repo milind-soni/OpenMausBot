@@ -1559,7 +1559,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an image from an instruction. Works on any connected reference-capable model; a transparent markup PNG requires GPT-Image-2.6 on OpenAI. The person sees the result in the chat once made.",
+      "description": "Edit an image with a reference-capable model. Markup needs OpenAI GPT-Image-2.6. Native edits keep the original shape. Results appear in chat.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1610,8 +1610,20 @@
           },
           "params": {
             "type": "object",
-            "additionalProperties": true,
-            "description": "Optional provider-specific parameters passed through as supported by the selected model."
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",
@@ -1638,12 +1650,12 @@
           "aspect": {
             "type": "string",
             "maxLength": 10,
-            "description": "Shape such as 1:1, 16:9, 3:4 or 21:9; the selected model takes its own list and refuses others with what it takes. Square when omitted."
+            "description": "Model-supported shape, e.g. 1:1, 16:9 or 3:4. Default square."
           },
           "resolution": {
             "type": "string",
             "maxLength": 10,
-            "description": "Size tier such as 1K, 2K or 4K, for a model that offers tiers; leave it out otherwise."
+            "description": "Size tier, e.g. 1K or 2K, when supported."
           },
           "output_format": {
             "type": "string",
@@ -1652,7 +1664,7 @@
               "jpeg",
               "webp"
             ],
-            "description": "File type, for a model that takes a choice; the model's default when omitted."
+            "description": "File type when supported."
           },
           "format": {
             "type": "string",
@@ -1695,8 +1707,20 @@
           },
           "params": {
             "type": "object",
-            "additionalProperties": true,
-            "description": "Optional provider-specific parameters passed through as supported by the selected model."
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",
