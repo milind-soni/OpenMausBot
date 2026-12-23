@@ -1,10 +1,10 @@
 // Right-click on a file a bot attached shows the original it was copied from in Finder or the file manager, never the
 // app's own copy: an original that moved or is gone says so. Only the desktop app on the computer that holds the file
 // offers it; a phone, the web or a window connected to another computer gets no menu. The menu also shows the full
-// path and copies it.
+// path, copies it and opens the file in its default app. A chat link to a file on this computer gets the same menu.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Copy, FolderOpen } from "lucide-react";
+import { Copy, ExternalLink, FolderOpen } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -38,6 +38,23 @@ export async function openLinkedFolder(folderPath: string, open: OpenFolder | un
 function openFolderBridge(): OpenFolder | undefined {
   const ogb = typeof window === "undefined" ? undefined : window.ogb;
   return ogb?.remoteClient?.active ? undefined : ogb?.openFolder;
+}
+
+type OpenInApp = NonNullable<NonNullable<Window["ogb"]>["openFileInApp"]>;
+
+function openInAppBridge(): OpenInApp | undefined {
+  const ogb = typeof window === "undefined" ? undefined : window.ogb;
+  return ogb?.remoteClient?.active ? undefined : ogb?.openFileInApp;
+}
+
+/** Empty when opened; otherwise what to tell the person. The desktop app decides which kinds of file may open. */
+export async function openFileInApp(filePath: string, open: OpenInApp): Promise<string> {
+  try {
+    const result = await open(filePath);
+    return result === "opened" ? "" : t(result === "blocked" ? "attach.openBlocked" : "attach.openFailed");
+  } catch {
+    return t("attach.openFailed");
+  }
 }
 
 export function canRevealOriginal(source: string | undefined, reveal: Reveal | undefined = revealBridge()): source is string {
@@ -96,12 +113,18 @@ export function useRevealOriginalMenu() {
     return () => { window.removeEventListener("mousedown", close); window.removeEventListener("scroll", close, true); };
   }, [at]);
   const reveal = revealBridge();
+  const openInApp = openInAppBridge();
   const label = revealOriginalLabel(typeof window === "undefined" ? undefined : window.ogb?.platform);
-  const show = async (source: string) => {
-    const problem = reveal ? await revealOriginal(source, reveal) : t("attach.revealFailed");
+  // An answer for an earlier opening of the menu changes nothing: not the menu, its focus or its message.
+  const finish = (opening: number, problem: string) => {
+    if (opening !== openings.current) return;
     if (!problem && menuRef.current?.contains(document.activeElement)) return closeAndRestoreFocus();
-    setAt((current) => current?.source !== source ? current : problem ? { ...current, problem } : null);
+    setAt((current) => current?.opening !== opening ? current : problem ? { ...current, problem } : null);
   };
+  const show = async (source: string, opening: number) =>
+    finish(opening, reveal ? await revealOriginal(source, reveal) : t("attach.revealFailed"));
+  const openIt = async (source: string, opening: number) =>
+    finish(opening, openInApp ? await openFileInApp(source, openInApp) : t("attach.openFailed"));
   return {
     /** Spread onto the element that holds one attachment. */
     targetProps: (source: string | undefined) => !canRevealOriginal(source, reveal) ? {} : {
@@ -110,7 +133,7 @@ export function useRevealOriginalMenu() {
         event.stopPropagation();
         const active = document.activeElement;
         returnFocus.current = active instanceof HTMLElement && active !== document.body ? active : event.currentTarget;
-        setAt({ left: Math.max(8, Math.min(event.clientX, window.innerWidth - 268)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - 110)), source, opening: ++openings.current });
+        setAt({ left: Math.max(8, Math.min(event.clientX, window.innerWidth - 268)), top: Math.max(8, Math.min(event.clientY, window.innerHeight - (openInApp ? 146 : 110))), source, opening: ++openings.current });
       },
     },
     menu: at && createPortal(
@@ -119,7 +142,12 @@ export function useRevealOriginalMenu() {
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeAndRestoreFocus(); } }}>
         <div className={cn(MENU_NOTE, "shrink-0")}><p dir="ltr" title={at.source} className={PATH_CLASS}>{at.source}</p></div>
         <div role="separator" className={MENU_SEPARATOR} />
-        <button type="button" onClick={() => void show(at.source)} title={at.source} className={ITEM_CLASS}>
+        {openInApp && (
+          <button type="button" onClick={() => void openIt(at.source, at.opening)} title={at.source} className={ITEM_CLASS}>
+            <ExternalLink size={16} />{t("attach.openInApp")}
+          </button>
+        )}
+        <button type="button" onClick={() => void show(at.source, at.opening)} title={at.source} className={ITEM_CLASS}>
           <FolderOpen size={16} />{label}
         </button>
         <CopyPathButton key={at.opening} path={at.source} />

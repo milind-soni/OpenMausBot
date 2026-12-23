@@ -11,7 +11,7 @@ import { duplexPair, type Duplex } from "node:stream";
 
 import type { LinkOpened, LinkStream } from "../device-links.ts";
 import { connectChecked, resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
-import { refusalFor, type EgressRules } from "../browser/egress/policy.ts";
+import { allowList, refusalFor, type EgressRules } from "../browser/egress/policy.ts";
 import { guardedHandler } from "./broker-headers.ts";
 import type { NetworkRoute } from "../network-route.ts";
 
@@ -19,6 +19,11 @@ export interface EgressGateOptions {
   socketPath: string;
   /** Why `target` is refused, or null; the default is the Cloud policy: public addresses only. */
   decide?(target: { host: string; port: number }, addresses: readonly ResolvedAddress[]): Promise<string | null>;
+  /** Self-hosted servers: the owner's `browserEngine.egress.allow` entries; the default decide uses them in place of
+   * the Cloud policy. A Cloud home passes none, so it keeps the public-internet-only policy whatever its config says. */
+  allow?: () => readonly string[] | undefined;
+  /** The server's own listening ports, which the allow list never opens (the default decide with an allow list). */
+  ownPorts?: Pick<ReadonlySet<number>, "has">;
   resolve?(host: string): Promise<ResolvedAddress[]>;
   onRefusal?(target: { host: string; port: number }, reason: string): void;
   /** How long a CONNECT waits for the destination to answer before a 502. */
@@ -46,6 +51,20 @@ export const BOX_EGRESS_RULES: EgressRules = {
 
 export const boxRefusal = (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => refusalFor(target, addresses, BOX_EGRESS_RULES);
 
+/** On a self-hosted server the owner's `browserEngine.egress.allow` (the same list the browser gate honours) opens
+ * private destinations to a boxed bot's shell too: every address a destination resolves to must be listed, and
+ * OpenMausBot's own ports, the metadata service and link-local addresses stay closed. */
+export function boxAllowDecide(allow: readonly string[], ownPorts: Pick<ReadonlySet<number>, "has">) {
+  const rules: EgressRules = {
+    host: "server",
+    ownPort: (port) => ownPorts.has(port),
+    botPort: async () => false,
+    localNetwork: false,
+    allowed: allowList(allow),
+  };
+  return (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => refusalFor(target, addresses, rules);
+}
+
 const HOP_BY_HOP = new Set(["proxy-connection", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade"]);
 
 /** Why a listed site was not reached through its connector, as the answer's status and one line. */
@@ -71,7 +90,11 @@ function parseConnectTarget(raw: string | undefined): { host: string; port: numb
 }
 
 export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgressGate> {
-  const decide = options.decide ?? boxRefusal;
+  const decide: NonNullable<EgressGateOptions["decide"]> = options.decide ?? (async (target, addresses) => {
+    const allow = options.allow?.();
+    if (!allow?.length || !options.ownPorts) return boxRefusal(target, addresses);
+    return boxAllowDecide(allow, options.ownPorts)(target, addresses);
+  });
   const resolve = options.resolve ?? resolveTarget;
   const sockets = new Set<Socket | Duplex | ClientRequest>();
   const track = <T extends Socket | Duplex | ClientRequest>(socket: T): T => {
@@ -92,9 +115,6 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     if (refusal !== null) { refuse(target, refusal); return { refused: refusal }; }
     return { addresses };
   };
-  const pinnedLookup = (addresses: ResolvedAddress[]) => (_host: string, lookupOptions: { all?: boolean }, callback: (...args: any[]) => void) =>
-    lookupOptions.all ? callback(null, addresses) : callback(null, addresses[0]!.address, addresses[0]!.family);
-
   const server: Server = createServer(guardedHandler("box network gate", async (req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
     try {
@@ -132,11 +152,29 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     if (req.socket.destroyed) return;
     if ("refused" in verdict) { res.writeHead(403, { "content-type": "text/plain" }).end(`Blocked by the box's network gate: ${verdict.refused}.\n`); return; }
     if ("unresolved" in verdict) { res.writeHead(502, { "content-type": "text/plain" }).end("The name could not be resolved.\n"); return; }
+    // Establish the checked socket before creating the HTTP request. Creating `http.request` first can let
+    // Node write request headers as soon as the socket connects, before a listener-ownership recheck runs.
+    let checkedSocket: Socket;
+    try {
+      checkedSocket = await connectChecked(target.port, verdict.addresses, track, req.socket, undefined, options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+    } catch {
+      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }).end("The connection failed.\n");
+      return;
+    }
+    if (req.socket.destroyed) { checkedSocket.destroy(); return; }
+    const refusal = options.ownPorts && !options.decide ? await decide(target, verdict.addresses).catch(() => "error" as const) : null;
+    if (refusal !== null) {
+      checkedSocket.destroy();
+      refuse(target, refusal);
+      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by the box's network gate: " + refusal + ".\n");
+      return;
+    }
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(req.headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) headers[name] = value;
+    headers.connection = "close";
     const upstream = track(httpRequest({
       host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers,
-      lookup: pinnedLookup(verdict.addresses) as never,
+      createConnection: () => checkedSocket,
     }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
       answer.on("error", () => res.destroy());
@@ -174,6 +212,16 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     } catch {
       if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
       return;
+    }
+    // A listener can change ownership during staggered connection attempts. Check again before forwarding any bytes.
+    if (options.ownPorts && !options.decide) {
+      const reason = await decide(target, verdict.addresses).catch(() => "error");
+      if (reason !== null) {
+        upstream.destroy();
+        refuse(target, reason);
+        if (!client.destroyed) client.end(`HTTP/1.1 403 Forbidden\r\nX-Omb-Blocked: ${reason}\r\nConnection: close\r\n\r\n`);
+        return;
+      }
     }
     if (client.destroyed) { upstream.destroy(); return; }
     client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
