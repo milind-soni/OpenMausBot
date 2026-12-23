@@ -37,9 +37,7 @@ final class Pointer {
     private var captures = 0
     private let icons = AppIcons()
     private lazy var recorder = Recorder(hits: hits)
-    /// The crosshair showing: where its box began once the button went down, the display it is kept on, and whether it
-    /// came from the app's menu rather than the keys.
-    private var area: (start: CGPoint?, display: CGRect, menu: Bool)?
+    private var area: AreaSelection?
     private var areaTap: AreaTap?
     /// A crosshair from the menu goes by itself after this long with nothing pressed.
     private static let menuAreaSeconds = 30.0
@@ -186,6 +184,7 @@ final class Pointer {
                 Pipe.send(.hold(point))
             case .moved(let point):
                 if let area {
+                    guard area.showsCrosshair else { continue }
                     overlay.area(at: point, from: area.start)
                     continue
                 }
@@ -252,10 +251,10 @@ final class Pointer {
             return
         }
         areaTap = tap
-        area = (start: nil, display: Screens.display(containing: point), menu: menu)
-        overlay.area(at: point, from: nil)
-        CATransaction.flush()
+        area = AreaSelection(start: nil, display: Screens.display(containing: point), menu: menu)
         if menu {
+            overlay.area(at: point, from: nil)
+            CATransaction.flush()
             menuAreaTimer = Timer.scheduledTimer(withTimeInterval: Self.menuAreaSeconds, repeats: false) { [weak self] _ in
                 guard let self, self.area?.menu == true, self.area?.start == nil else { return }
                 self.endArea()
@@ -267,7 +266,7 @@ final class Pointer {
         switch event {
         case .down(let point):
             guard let menu = area?.menu else { return }
-            area = (start: point, display: Screens.display(containing: point), menu: menu)
+            area = AreaSelection(start: point, display: Screens.display(containing: point), menu: menu)
             overlay.area(at: point, from: point)
         case .drag(let point):
             guard let area, area.start != nil else { return }

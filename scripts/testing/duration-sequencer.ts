@@ -6,8 +6,8 @@ import { E2E, hostE2eOnly, isPortableE2e } from "./host-e2e.ts";
 
 // Vitest's --shard cuts equal-count slices; this balances them by recorded
 // seconds instead (slowest first, each to the shard with the least time so
-// far), and `--shard=n/8` on the same OS with the same OMB_VITEST_E2E picks
-// the same files as that CI shard.
+// far), and `--shard=n/8` on the same OS with the same OMB_VITEST_E2E and
+// OMB_VITEST_WORKERS picks the same files as that CI shard.
 export const SHARD_WEIGHTS_FILE = "scripts/testing/vitest-shard-weights.json";
 
 // A file absent from the weights is light (the file lists every file over
@@ -49,15 +49,26 @@ function unlistedE2eSeconds(weights: ShardWeights): number {
 
 // Shard 1 of a platform's run also runs the node:test suites after vitest
 // (ci.yml's matrix.node_tests). These are measured on each platform's runners.
-export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 120, linux: 90, win32: 105 };
+export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 120, linux: 110, win32: 120 };
+
+/** Each file's recorded seconds, or what a file without any is charged. */
+function secondsOf(keys: readonly string[], weights: ShardWeights): number[] {
+  const e2eSeconds = unlistedE2eSeconds(weights);
+  return keys.map((key) => Object.hasOwn(weights, key) ? weights[key] : E2E.test(key) ? e2eSeconds : UNLISTED_SECONDS);
+}
+
+/** What the node:test step takes from the first shard, in the weights' unit: seconds of one test file at a time. Every
+ * worker sits idle while it runs, so a shard of four files at once gives up four times its seconds. */
+export function nodeTestsLoad(platform: NodeJS.Platform = process.platform, workers = Number(process.env.OMB_VITEST_WORKERS) || 1): number {
+  return (NODE_TESTS_SECONDS[platform] ?? 0) * workers;
+}
 
 // Longest-processing-time first: sort by seconds (ties by key, so the result
 // never depends on the order vitest found the files), then give each file to
 // the shard with the least time so far, the lowest index winning a tie. The
 // first shard starts at `firstShardSeconds`.
 export function planShards(keys: readonly string[], weights: ShardWeights, count: number, firstShardSeconds = 0) {
-  const e2eSeconds = unlistedE2eSeconds(weights);
-  const seconds = keys.map((key) => Object.hasOwn(weights, key) ? weights[key] : E2E.test(key) ? e2eSeconds : UNLISTED_SECONDS);
+  const seconds = secondsOf(keys, weights);
   const order = keys.map((_, i) => i)
     .sort((a, b) => seconds[b] - seconds[a] || (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0));
   const loads = Array.from({ length: count }, (_, shard) => shard === 0 ? firstShardSeconds : 0);
@@ -72,12 +83,25 @@ export function planShards(keys: readonly string[], weights: ShardWeights, count
 }
 
 export class DurationSequencer extends BaseSequencer {
+  // A CI runner has no record of earlier runs, so vitest starts the largest files first; a slow file of few lines then
+  // started last and ran alone (evals/evals.test.ts, 75 s in December 2026). A shard starts its slowest files first.
+  // Not on Windows: its slowest files are the ones that start servers and write databases, and four of those at once ran
+  // several times slower and past their timeouts, for no shorter a shard.
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const { root, shard } = this.ctx.config;
+    const sorted = await super.sort(files);
+    if (!shard || process.platform === "win32") return sorted;
+    const seconds = secondsOf(sorted.map((spec) => weightKey(root, spec.moduleId) ?? spec.moduleId), loadShardWeights(root));
+    // Files of the same recorded seconds keep vitest's order: the largest first.
+    return sorted.map((spec, i) => ({ spec, seconds: seconds[i] })).sort((a, b) => b.seconds - a.seconds).map(({ spec }) => spec);
+  }
+
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
     const weights = loadShardWeights(root);
     const keys = files.map((spec) => weightKey(root, spec.moduleId) ?? spec.moduleId);
-    const nodeTests = process.env.OMB_VITEST_SUBSET ? 0 : NODE_TESTS_SECONDS[process.platform] ?? 0;
+    const nodeTests = process.env.OMB_VITEST_SUBSET ? 0 : nodeTestsLoad();
     const { shardOf, loads } = planShards(keys, weights, shard.count, nodeTests);
     const mine = files.filter((_, i) => shardOf[i] === shard.index - 1);
     // One line per run, so a CI log shows the weights were applied. If most

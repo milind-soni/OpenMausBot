@@ -11,10 +11,12 @@ import { OnePasswordLogins, sdkOnePasswordClient } from "../onepassword.ts";
 import { fakeOnePasswordSdk } from "../testing/fake-onepassword.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createVaultReaders } from "../host/vault-readers.ts";
-import { TEAM_READER, VaultStore } from "../vault-store.ts";
+import { HELD_SECRET_MASK as M } from "../../shared/redact.ts";
+import { HeldSecrets, TEAM_READER, VaultStore } from "../vault-store.ts";
 import { createLoginRoutes } from "./logins.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createVaultRoutes, VAULT_ERRORS } from "./vault.ts";
+import { createVaultMaskedRoutes } from "./vault-masked.ts";
 
 vi.mock("../data-format.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../data-format.ts")>(),
@@ -32,7 +34,8 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** `team`: a Team Cloud, where each call says who makes it (`as`: "admin" or "member", and their person key). */
+/** `team`: a Team Cloud, where each call says who makes it (`as`: "admin" or "member", and their person key). `as`
+ * "desktop": the desktop app's own window; no `as`: a bare loopback caller, as a bot's shell is on a headless server. */
 async function serve(onePasswordToken: string | null = null, team = false) {
   const dir = mkdtempSync(join(tmpdir(), "omb-vault-routes-"));
   dirs.push(dir);
@@ -45,12 +48,13 @@ async function serve(onePasswordToken: string | null = null, team = false) {
   const botLogins = new BotLogins(store, onePassword);
   const logins = botLogins.routes((id) => ["pepper", "quill"].includes(id));
   const readers = createVaultReaders({ team, audienceOf: () => "team", personOf: (auth) => auth.session.id });
-  const routes = [createLoginRoutes(logins), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer })];
+  const routes = [createLoginRoutes(logins), createVaultMaskedRoutes({ logins, secrets: store, reader: readers.viewer, scrubbers: () => [] }), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer })];
   const answers: string[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const [role, person] = String(req.headers["x-test-as"] ?? "").split(":");
-    const auth = (role ? { kind: "session", session: { id: person }, via: "bearer", scopes: role === "admin" ? ["admin", "client"] : ["client"] }
+    const auth = (role === "desktop" ? { kind: "loopback", scopes: ["admin", "client"], desktopViewer: true }
+      : role ? { kind: "session", session: { id: person }, via: "bearer", scopes: role === "admin" ? ["admin", "client"] : ["client"] }
       : { kind: "loopback", scopes: ["admin"] }) as unknown as RequestAuth;
     if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, {});
   });
@@ -179,6 +183,61 @@ describe("the Vault routes", () => {
       expect(answer).not.toContain(NEW_VALUE);
       expect(answer).not.toContain(VALUE);
     }
+  });
+
+  it("PATCH masked:false stops masking a secret only at the owner's seat; masked:true, or a new value, leaves it as asked", async () => {
+    const { store, call } = await serve();
+    const held = new HeldSecrets(store);
+    const id = (await call("POST", "/api/vault/secrets", { name: "Fake plain", value: VALUE })).body.secret.id;
+    const path = `/api/vault/secrets/${id}`;
+    const shown = (value: string) => held.scrub(`x ${value} y`);
+    expect(shown(VALUE)).toBe(`x ${M} y`);
+
+    expect((await call("PATCH", path, { masked: false })).status, "a bot's shell").toBe(403);
+    expect((await call("PATCH", path, { masked: "false" }, "application/json", "admin:owner1")).status).toBe(400);
+    expect((await call("PATCH", path, { masked: null, name: "Fake renamed" }, "application/json", "admin:owner1")).status).toBe(400);
+    expect(store.secret(id)).toMatchObject({ name: "Fake plain" });
+    expect(shown(VALUE)).toBe(`x ${M} y`);
+
+    expect(await call("PATCH", path, { masked: false }, "application/json", "admin:owner1")).toMatchObject({ status: 200, body: { secret: { id, name: "Fake plain", masked: false } } });
+    expect(shown(VALUE)).toBe(`x ${VALUE} y`);
+    expect((await call("GET", "/api/vault")).body.secrets).toMatchObject([{ id, masked: false }]);
+    expect((await call("GET", "/api/vault/masked", undefined, "application/json", "admin:owner1")).body.entries).toEqual([]);
+
+    expect((await call("PATCH", path, { value: NEW_VALUE })).body.secret).not.toHaveProperty("masked");
+    expect(shown(NEW_VALUE)).toBe(`x ${M} y`);
+    const remasked = await call("PATCH", path, { masked: true });
+    expect(remasked.status).toBe(200);
+    expect(remasked.body.secret).not.toHaveProperty("masked");
+    expect(shown(NEW_VALUE)).toBe(`x ${M} y`);
+    expect((await call("PATCH", path, { masked: false, name: "Fake renamed" }, "application/json", "desktop:")).body.secret).toMatchObject({ name: "Fake renamed", masked: false });
+    expect(store.secret(id)).toMatchObject({ name: "Fake renamed", value: NEW_VALUE, masked: false });
+  });
+
+  it("persists the value and masking in a single write and masks replacements by default", async () => {
+    const { call, store } = await serve();
+    const fields = { name: "Test", value: VALUE, masked: false };
+    expect((await call("POST", "/api/vault/secrets", fields)).status).toBe(403);
+    const created = await call("POST", "/api/vault/secrets", fields, "application/json", "desktop:");
+    expect(created.body.secret.masked).toBe(false);
+    const before = store.version;
+    const id = created.body.secret.id;
+    const answer = await call("PATCH", `/api/vault/secrets/${id}`, { value: NEW_VALUE, masked: true }, "application/json", "desktop:");
+    expect(answer.status).toBe(200);
+    expect(store.version).toBe(before + 1);
+    expect(store.secretValuesFor()).toContain(NEW_VALUE);
+    store.setSecretMasked(id, false);
+    store.saveSecret({ name: "Test", value: VALUE, source: "settings", bots: "all" });
+    expect(store.secretValuesFor()).toContain(VALUE);
+  });
+
+  it("on a Team Cloud PATCH masked never reaches another member's secret", async () => {
+    const ADA = "p_ada0000000000000000000", BEN = "p_ben0000000000000000000", ARI = "p_ari0000000000000000000";
+    const { store, call } = await serve(null, true);
+    const own = store.saveSecret({ name: "Fake own key", value: NEW_VALUE, source: "card", bots: "all", person: ADA });
+    expect((await call("PATCH", `/api/vault/secrets/${own.id}`, { masked: false }, "application/json", `admin:${ARI}`)).status).toBe(404);
+    expect((await call("PATCH", `/api/vault/secrets/${own.id}`, { masked: false }, "application/json", `member:${BEN}`)).status).toBe(403);
+    expect(store.secret(own.id)).not.toHaveProperty("masked");
   });
 
   it("off a Team Cloud show a session without admin nothing, and a member's own never exist there", async () => {

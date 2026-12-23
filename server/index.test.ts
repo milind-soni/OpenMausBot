@@ -454,6 +454,29 @@ describe("harness HTTP API", () => {
     expect(unknownApi.body.error).toContain("/api/not-a-real-route");
   });
 
+  it("lists and adds masked words on the Vault's masked routes without a value", async () => {
+    const value = "mock-smoke-word-0123456789";
+    const listed = await api("GET", "/api/vault/masked");
+    expect(listed.status).toBe(200);
+    expect(listed.body).toEqual({ entries: expect.any(Array), scrubbers: expect.any(Array) });
+    expect(JSON.stringify(listed.body)).not.toContain(value);
+
+    const added = await api("POST", "/api/vault/masked/words", { value, bots: "all", label: "Mock smoke word" });
+    expect(added.status).toBe(201);
+    expect(JSON.stringify(added.body)).not.toContain(value);
+    const after = await api("GET", "/api/vault/masked");
+    expect(after.body.entries).toContainEqual(expect.objectContaining({ id: added.body.word.id, source: "custom", removable: true }));
+    expect(JSON.stringify(after.body)).not.toContain(value);
+    expect((await api("POST", "/api/vault/masked/words", { value, bots: "all" })).status).toBe(409);
+
+    // This caller is a bare loopback, as a bot's shell is, so it is not at the owner's seat: the guard refuses both.
+    const word = encodeURIComponent(added.body.word.id);
+    const reveal = await api("POST", `/api/vault/masked/${word}/reveal`);
+    expect(reveal.status).toBe(403);
+    expect(JSON.stringify(reveal.body)).not.toContain(value);
+    expect((await api("DELETE", `/api/vault/masked/words/${word}`)).status).toBe(403);
+  });
+
   it("rejects malformed and oversized JSON bodies without hanging", async () => {
     const malformed = await fetch(`${BASE}/api/config`, {
       method: "PUT",
