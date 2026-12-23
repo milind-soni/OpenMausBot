@@ -193,7 +193,7 @@ it("pairs the app on a signed request and tells it its first run is the engine s
   expect(JSON.stringify(instances)).not.toContain("cloud.example.test");
 });
 
-it("tells a phone the name its owner's desktop shows, never a computer name saved here or the machine's host name", async () => {
+it("tells a phone My Cloud, as the desktop does, never a computer name saved here or the machine's host name", async () => {
   expect((await api("PATCH", "/api/config", { body: { computerName: "Old laptop" } })).status).toBe(200);
   const names = async () => {
     const offer = async () => (await api("POST", "/api/auth/pairing", { body: { scopes: ["admin", "client"] } })).body;
@@ -205,11 +205,6 @@ it("tells a phone the name its owner's desktop shows, never a computer name save
     return [scanned.serverName, byScan.body.serverName, byCode.body.environment.label, known.body.label];
   };
   expect(await names()).toEqual(["My Cloud", "My Cloud", "My Cloud", "My Cloud"]);
-  // Renamed on the Admin: its signed word, while this server runs.
-  const body = JSON.stringify({ v: 1, name: "Studio" }), timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString("base64url");
-  expect((await api("POST", "/api/cloud/plan", { remote: true, headers: { "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,
-    "x-omb-cloud-signature": `v1=${cloudRequestSignature(secret, timestamp, nonce, "POST", "/api/cloud/plan", body)}` }, body: JSON.parse(body) })).status).toBe(200);
-  expect(await names()).toEqual(["Studio", "Studio", "Studio", "Studio"]);
   const stranger = await fetch(`${base}/.well-known/openmausbot/environment`, { headers: { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" } });
   expect(((await stranger.json()) as { label: string }).label, "someone not signed in is told no name").toBe("");
 });

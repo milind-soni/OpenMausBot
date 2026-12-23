@@ -2262,12 +2262,6 @@ is on now (either or both). `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
 without one of them, or with a malformed one. The tier is kept across restarts
 (`server/host/cloud-plan-tier.ts`) and counts at once; a home that was never told
 is not Starter. Bot API uses it. The Admin does not send any of this yet.
-The same message may carry `name`, what the account calls this personal Cloud
-(`{"v":1,"name":"Studio"}`), alone or with the others. The home keeps it
-(`server/host/cloud-name.ts`) and tells it to a phone that pairs from then on; no
-restart. A home never told one says "My Cloud", and a Team Cloud goes by its
-team's name. A home from before this ignores `name` beside `tier`, and answers
-`400 invalid_plan` to a `name` alone. The Admin does not send it yet.
 The same message may carry `limits`, alone or with the others: the limit on
 turns at once for this Cloud. Its shape, its answer and what an older home does
 with it are in [cloud-turn-cap.md](cloud-turn-cap.md).

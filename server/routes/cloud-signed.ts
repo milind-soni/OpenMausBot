@@ -30,7 +30,7 @@ export const CLOUD_BOX_PATH = "/api/cloud/box";
 export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
 
 /** The Admin's word on the plan, signed with the body like the sleep request: `{"v":1,"cancelled":true|false}`, `{"v":1,"tier":"starter"}`,
- * `{"v":1,"limits":{…}}` (docs/cloud-turn-cap.md), `{"v":1,"name":"Studio"}` (host/cloud-name.ts), or any of them together. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
+ * `{"v":1,"limits":{…}}` (docs/cloud-turn-cap.md), or any of them together. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
 /** The account removed a copy of MausBot (the device, sign out of all devices, a sign-out at the Admin's sign-in provider, or a two-step reset):
@@ -64,8 +64,6 @@ export function createCloudSignedRoutes(deps: {
   planTier?: ((tier: string) => void) | null;
   /** The limits the Admin sets for this Cloud (host/cloud-turn-cap.ts), and what is in force after them, sent back. */
   planLimits?: ((limits: unknown) => unknown) | null;
-  /** What the account calls this Cloud now; absent on a Team Cloud, which goes by its team's name. */
-  cloudName?: ((name: string) => void) | null;
   /** The home's clock watch (server/cloud-clock.ts); absent on a server that is not a Cloud home. */
   clock?: (CloudClockGate & { report(): CloudClockReport }) | null;
   /** The diagnose read (cloud-diagnose.ts); absent on a server that is not a Cloud home. */
@@ -180,15 +178,13 @@ export function createCloudSignedRoutes(deps: {
       if (!verdict.ok) { console.warn(`cloud plan request refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
       let parsed: unknown;
       try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
-      const { cancelled, tier, limits, name } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown; limits?: unknown; name?: unknown };
+      const { cancelled, tier, limits } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown; limits?: unknown };
       const saysCancelled = typeof cancelled === "boolean", saysTier = typeof tier === "string" && CLOUD_TIER.test(tier);
       // Limits that are not an object are passed over, never refused: the Admin does not ask again after a refusal.
       const saysLimits = Boolean(deps.planLimits) && typeof limits === "object" && limits !== null && !Array.isArray(limits);
-      const saysName = Boolean(deps.cloudName) && typeof name === "string";
-      if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier && !saysLimits && !saysName)) { json(res, 400, { error: "invalid_plan" }); return true; }
+      if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier && !saysLimits)) { json(res, 400, { error: "invalid_plan" }); return true; }
       if (saysCancelled) deps.plan?.(cancelled);
       if (saysTier) deps.planTier?.(tier);
-      if (saysName) deps.cloudName?.(name as string);
       // The plan above is already taken: limits that throw are left out of the answer, never a refusal of the whole message.
       let inForce: unknown;
       try { inForce = saysLimits ? deps.planLimits!(limits) : undefined; } catch (error) { console.warn(`cloud plan: limits not taken: ${error instanceof Error ? error.message : String(error)}`); }
