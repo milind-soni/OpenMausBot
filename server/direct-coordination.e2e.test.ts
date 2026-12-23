@@ -217,7 +217,10 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   const workThread = (botId: string) => f.nodes().find((node: any) => node.botId === botId).threadId;
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, workThread(f.lead.id)));
   expect(await f.messages(f.specialist.activeTaskId)).toEqual(withHandedLine(originalSpecialist, f.specialist.id, workThread(f.specialist.id)));
-  const receipt = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  const transcript = await f.messages(f.chief.activeTaskId);
+  const request = transcript.find((message: any) => message.role === "user" && message.text?.startsWith("Please have Engineering build"));
+  const receipt = transcript.find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  expect(receipt.requestMessageId).toBe(request.id);
   expect(receipt.threadRef).toMatchObject({ botId: f.lead.id, threadId: f.nodes().find((node: any) => node.botId === f.lead.id).threadId });
   expect(receipt.threadRef.threadId).not.toBe(f.lead.activeTaskId);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
