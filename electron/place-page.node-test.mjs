@@ -24,6 +24,8 @@ const OWN_PAGES = {
   "browser-pane-main.mjs": { "options": 2, "(popup ?? view)": 1 },
   // The rail of places: this app's /rail page in a view of its own over the window.
   "chrome-rail.mjs": { "view": 9 },
+  // One private location document per consent, separate from the place window.
+  "desktop-location.mjs": { "view": 1 },
   // The Local VM desktops: views of their own over the page.
   "desktop-workspace.cjs": { "entry.view": 5, "view": 1 },
   // The desktop viewer: a separate top-level window for a provider's desktop page (VNC token exchange), never a place.
@@ -551,17 +553,39 @@ test("whether the page is in a view of its own, as the smoke tests ask", () => {
 
 test("main makes the place window through place-page.mjs: the switch, the preferences, the view before the rail, the quit", () => {
   const main = readFileSync(join(here, "main.mjs"), "utf8").replace(/\r\n/g, "\n");
-  assert.match(main, /installPlacePage\(\{ window: \(\) => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted\(app\.commandLine\) \? \(options\) => new WebContentsView\(options\) : null, quitting: \(\) => desktopShutdownStarted, quit: \(\) => app\.quit\(\) \}\)/);
+  assert.match(main, /installPlacePage\(\{ window: \(\) => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted\(app\.commandLine\) \? \(options\) => new WebContentsView\(options\) : null, quitting: \(\) => desktopShutdownStarted, quit: \(\) => app\.quit\(\), placed: \(win, page\) => launchRecord\.watchPage\(win, page\) \}\)/);
   const start = main.indexOf("function createWindow("), body = main.slice(start, main.indexOf("\n}\n", start));
   assert.ok(start > 0);
-  assert.match(body, /const pagePreferences = \{\n {4}contextIsolation: true,\n {4}preload: path\.join\(__dirname, "preload\.cjs"\),/);
+  assert.match(body, /const pagePreferences = \{ contextIsolation: true, preload: path\.join\(__dirname, "preload\.cjs"\),\n {4}additionalArguments: \[/);
   assert.match(body, /webPreferences: placeWindowPreferences\(pagePreferences\),/);
   assert.doesNotMatch(body, /preload:[^\n]*\n[^]*new BrowserWindow\([^]*preload:/, "the preload is given once, through pagePreferences");
   const at = (text) => { const index = body.indexOf(text); assert.ok(index > 0, text); return index; };
   assert.ok(at("new BrowserWindow(") < at("const pageInView = placePageIn(win, pagePreferences);"));
   assert.ok(at("const pageInView = placePageIn(win, pagePreferences);") < at("chromeRail.attach(win)"), "the view is in before the rail hooks onto the page");
   assert.ok(at("chromeRail.attach(win)") < at("const page = pageOf(win);"));
-  assert.ok(at("if (pageInView) launchRecord.watchPage(win, pageInView);") < at("const page = pageOf(win);"));
+  // Launch timing is told of the view's page from inside placePageIn (the `placed` hook above), so before the rail too.
+  assert.ok(at("const pageInView = placePageIn(win, pagePreferences);") < at("const page = pageOf(win);"));
+  assert.doesNotMatch(body, /launchRecord\.watchPage/, "launch timing is told once, through the hook");
+});
+
+test("the placed hook is told of the view's page once, last thing as it is placed, and never with the switch off", () => {
+  const win = viewWindow(), told = [];
+  const { made, createView } = viewMaker();
+  const placed = (...args) => told.push({ args, children: [...win.children], bounds: made[0]?.bounds, closed: win.listenerCount("closed"), focus: win.listenerCount("focus") });
+  installPlacePage({ window: () => win, createView, placed });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  assert.equal(told.length, 1);
+  assert.deepEqual(told[0].args, [win, page], "the window and its view's page, as main's launch timing takes them");
+  assert.deepEqual(told[0].children, [made[0]], "the view is in the window by then");
+  assert.deepEqual(told[0].bounds, { x: 0, y: 0, width: 900, height: 700 });
+  assert.ok(told[0].closed === 1 && told[0].focus === 1, "after the module's own listeners are on");
+  const off = viewWindow();
+  installPlacePage({ window: () => off, placed });
+  assert.equal(placePageIn(off, PAGE_PREFERENCES), null);
+  assert.equal(told.length, 1, "switch off: nothing is told");
+  installPlacePage({ window: () => off, createView });
+  assert.notEqual(placePageIn(off, PAGE_PREFERENCES), null, "without a hook the page is placed all the same");
+  installPlacePage({ window: () => null });
 });
 
 test("main's title handler gives the window a view page's title where the window would have taken its own page's", () => {

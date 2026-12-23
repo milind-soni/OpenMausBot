@@ -4,8 +4,6 @@ import { FISH_TTS_MODELS, fishSynthesisSchema } from "../../shared/fish-voice.ts
 import { CALL_PAUSE_MS_MAX, CALL_PAUSE_MS_MIN } from "../../shared/live-call.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../../shared/voice-playback.ts";
 
-export { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice.ts";
-
 export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "xai", "gemini", "openai", "deepseek", "cartesia"] as const;
 export type VoiceProvider = (typeof voiceProviders)[number];
 const key = z.string().trim().optional();

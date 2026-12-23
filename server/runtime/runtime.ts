@@ -7,7 +7,7 @@ import { composeEnvelope } from "./envelope.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardInterruption, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -50,6 +50,7 @@ export interface BeginRequest {
   /** Default "resume"; external runtimes use "poll". */
   reply?: Reply;
   goalRunId?: string;
+  sourceMessageId?: string;
 }
 
 const BRIEF_MAX = 12_000;
@@ -130,14 +131,14 @@ export class Runtime {
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
-        const outward = handedOut ? [] : this.outwardOf(n);
+        const outward = handedOut ? undefined : this.outwardOf(n);
         if (handedOut) {
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
-        } else if (outward.length > 0) {
-          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: outward action done" });
-          this.settle(n, "failed", "interrupted", outwardDetail(outward));
+        } else if (outward) {
+          this.store.update(n, { kind: "restart_reconciled", at: now, detail: outward.detail });
+          this.settle(n, "failed", "interrupted", outward.message);
         } else if (n.restart === "rerun") {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: cut twice" });
           this.settle(n, "failed", "interrupted", CUT_TWICE);
@@ -171,7 +172,7 @@ export class Runtime {
       mode: "work", reply: req.reply ?? "resume", brief: clip(req.brief, BRIEF_MAX), status: "running",
       level: req.level, levelSource: "own", executions: 1, restarts: 0, createdAt: now, startedAt: now, lastActivityAt: now,
       result: "", rework: false, budgets: { since: now, requests: 0, executions: 1, wakes: 0, total: 1 }, version: 1,
-      ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
+      ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}), ...(req.sourceMessageId ? { sourceMessageId: req.sourceMessageId } : {}),
     };
     this.store.transaction(() => {
       this.store.insert(root, { kind: "enqueued", at: now, detail: "queued: root" });
@@ -185,6 +186,7 @@ export class Runtime {
   end(rootId: string, result: EndResult): void {
     const n = this.store.get(rootId);
     if (!n || n.parentId !== undefined || n.status !== "running") { this.log(`end(${rootId}): not a running root`); return; }
+    if (this.pendingSettlements.get(rootId)?.executions === n.executions) return this.retrySettlements(rootId);
     if (!result.ok && !result.needsInput && !result.continue && this.closing) return;
     const live = this.turns.get(rootId);
     // Dropping the handle without an abort makes turnEnded ignore the run() result that follows.
@@ -546,14 +548,12 @@ export class Runtime {
 
   /** Settles a node from the result it ended with: the pending record is dropped only once the transition commits,
    * or the node is gone. While one is pending the node is exempt from the tree's inactivity expiry (tickBody). */
-  private retrySettlements(): void {
-    if (this.pendingSettlements.size === 0) return;
+  private retrySettlements(onlyId?: string): void {
     for (const [id, pending] of this.pendingSettlements) {
+      if (onlyId !== undefined && id !== onlyId) continue;
       const n = this.store.get(id);
-      // Only a still-running node may take the stored result: a node that left
-      // running some other way (needs_input, cancelled tree) must not have a
-      // stale settlement replayed onto it.
-      // A node dispatched again since is running another turn: the stored result is not that turn's.
+      // Only the original execution can accept this result. A cancelled tree, a turn waiting
+      // for input or a later dispatch must never receive it.
       if (!n || isTerminal(n) || n.status !== "running" || n.executions !== pending.executions) {
         this.pendingSettlements.delete(id);
         continue;
@@ -562,7 +562,7 @@ export class Runtime {
         this.withBatch(() => this.finishTurn(n, pending.result, pending.live));
         this.pendingSettlements.delete(id);
       } catch (error) {
-        pending.attempts += 1;
+        if (onlyId === undefined) pending.attempts += 1;
         const giveUp = pending.attempts >= SETTLE_RETRIES;
         if (giveUp) this.pendingSettlements.delete(id);
         this.log(`settling ${id} failed again, ${giveUp ? `giving up after ${SETTLE_RETRIES} retries` : "still pending"}: ${String(error)}`);
@@ -958,11 +958,10 @@ export class Runtime {
     for (const child of ids.map(id => this.store.get(id))) if (child) this.notDecided(child);
   }
 
-  private outwardOf(n: Assignment): string[] {
+  private outwardOf(n: Assignment) {
     const port = this.runner.outward;
-    if (!port) return [];
-    const labels = this.safe("outward", () => port.call(this.runner, n));
-    return Array.isArray(labels) ? labels.filter(label => typeof label === "string" && label.trim() !== "") : [];
+    if (!port) return;
+    return outwardInterruption(this.safe("outward", () => port.call(this.runner, n)), n.parentId);
   }
 
   private names(n: Assignment, parent: Assignment | undefined): EnvelopeNames {

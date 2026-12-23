@@ -36,7 +36,7 @@ import {
 import { workspaceDir } from "./workspace.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
-export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
+export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;
@@ -180,11 +180,11 @@ function skillStateDir(botId: string): string {
   return join(DATA_DIR, "skill-state", botId);
 }
 
-function manifestPath(botId: string): string {
+export function manifestPath(botId: string): string {
   return join(skillStateDir(botId), "skills.json");
 }
 
-function manifestFromFile(path: string): SkillManifest | null {
+export function manifestFromFile(path: string): SkillManifest | null {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     const result = skillManifestSchema.safeParse(parsed);

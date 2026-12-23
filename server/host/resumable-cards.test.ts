@@ -39,6 +39,10 @@ describe("resumableCards", () => {
     expect(waitsOn(skill({ answered: "allow", options: [] }, true))).toEqual([]);
     expect(waitsOn(skill({ answered: "allow", autoApplied: true, options: [] }))).toEqual([]);
     expect(waitsOn(skill({ answered: "unavailable", dismissed: true }))).toEqual([]);
+    const review: OptionCardData = { ...skill(), skillRequest: { ...request, postTurnReview: true } };
+    expect(waitsOn(review)).toEqual([]);
+    expect(waitsOn({ ...review, answered: "allow" })).toEqual([]);
+    expect(waitsOn({ ...review, answered: "deny", dismissed: true })).toEqual([]);
   });
 
   it("waits on an MCP Sign in card the person set aside until the bot hears it, never on one a newer card replaced", () => {

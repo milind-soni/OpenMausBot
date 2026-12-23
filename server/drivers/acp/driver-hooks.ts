@@ -40,9 +40,9 @@ export interface AcpDriverHooks {
   /** Whether the driver answers this permission request with "allow" itself, with no card: for an agent that asks
    * about actions the turn's approval level already covers. Never consulted for a question or a never-list command. */
   allowsAlone?(instanceId: string, turn: { approvalMode?: string; approvalModeNow?: () => string; cwd?: string }, toolCall: { kind?: unknown; rawInput?: unknown; locations?: unknown }): boolean;
-  /** Called before each session/prompt. The check it returns gets that prompt's result and names the failure the agent
-   * reported as an ordinary reply, which then fails the turn. Neither may throw. */
-  promptOutcome?(instanceId: string, sessionId: string): Promise<(result: unknown) => Promise<Error | undefined>>;
+  /** Called before each session/prompt, with the model the session is set to run. The check it returns gets that
+   * prompt's result and names the failure the agent reported as an ordinary reply, which then fails the turn. Neither may throw. */
+  promptOutcome?(instanceId: string, sessionId: string, model?: string): Promise<(result: unknown) => Promise<Error | undefined>>;
   /** For an agent whose prompt result carries no usage: called before each session/prompt with the session's env. The
    * check it returns gets that prompt's result and returns the tokens the agent recorded for it elsewhere, or null. The
    * context count is used only when the agent sent no usage_update during the turn. Neither may throw. */

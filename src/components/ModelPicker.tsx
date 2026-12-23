@@ -7,7 +7,7 @@ import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
-import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds } from "@/lib/engine-rail";
+import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
 import { modelName, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
 export { modelSelectionForPick } from "@/lib/model-choices";
@@ -28,7 +28,7 @@ import { SimpleModelMenu, type SimplePage, type SimpleThinking } from "./SimpleM
 import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { MENU_LABEL, MENU_LINE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
-import { lockedWhileBusy, offersReasoning, useRefocusAfterPick, variantChoices, variantLabel } from "./model-picker-reasoning";
+import { lockedWhileBusy, offersReasoning, useRefocusAfterPick, variantChoices, variantLabel, variantPills } from "./model-picker-reasoning";
 import { BusyModelMenu } from "./ModelPickerBusyMenu";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -56,12 +56,14 @@ export function EffortRow({
   className,
   label,
   compact = false,
+  allowPersistent = true,
 }: {
   bot: Bot;
   threadId?: string;
   className?: string;
   label?: ReactNode;
   compact?: boolean;
+  allowPersistent?: boolean;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const selection = bot.modelSelection;
@@ -69,7 +71,7 @@ export function EffortRow({
   if (instance?.capabilities?.modelVariants) {
     return <ModelVariantRow bot={bot} threadId={threadId} className={className} label={label} compact={compact} quiet={compact} />;
   }
-  const levels = offeredEffortLevels(instance, selection.model);
+  const levels = offeredEffortLevels(instance, selection.model).filter(level => allowPersistent || level !== "persistent");
   if (!levels?.length) return null;
 
   if (compact) return (
@@ -212,7 +214,7 @@ export function ModelPicker({
   /** Bot settings: a pick is the bot's own model (rooms and new threads run on it), even when `threadId` names the conversation it also moves. */ setsBotModel?: boolean;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
-  const usedInstances = useStoreSelector(usedInstanceIds, sameIds);
+  const usedInstances = useStoreSelector(usedInstanceIds, sameIds), warnedInstances = useStoreSelector(warnedInstanceIds, sameIds);
   const [open, setOpen] = useState(false);
   const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
   const locked = lockedWhileBusy(state, bot, contained, threadId);
@@ -333,13 +335,15 @@ export function ModelPicker({
       });
   }, [refreshInstances]);
 
-  const refreshModels = (instanceId: string | undefined) => {
+  const refreshModels = (instanceId: string | undefined, discover = false) => {
     if (refreshingRef.current || !instanceId) return;
     refreshingRef.current = true;
     setRefreshingId(instanceId);
     void refreshInstances()
-      .then(() => refreshInstanceModels(instanceId))
-      .catch(() => {})
+      .then(() => discover ? refreshInstanceModels(instanceId, true) : refreshInstanceModels(instanceId))
+      .catch((error) => {
+        if (discover) storeDispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      })
       .finally(() => {
         refreshingRef.current = false;
         setRefreshingId(null);
@@ -533,13 +537,14 @@ export function ModelPicker({
     const { effort: _effort, ...model } = selection;
     dispatch({ type: "setModel", botId: bot.id, threadId, selection: effort ? { ...model, effort } : model });
   };
+  const pills = variantPills(state, selection, threadId ?? bot.threadId);
+  const writeVariant = (variant: string | undefined) => {
+    const { effort: _effort, variant: _variant, ...model } = shown.modelSelection;
+    // As ModelVariantRow writes it: the shown bot's selection, to the picker's thread.
+    storeDispatch({ type: "setModel", botId: shown.id, threadId, selection: { ...model, ...(variant !== undefined ? { variant } : {}) } });
+  };
   const thinking: SimpleThinking | null = contained ? null
-    : variantChoices(state, selection, threadId ?? bot.threadId) ? {
-      variants: (
-        <ModelVariantRow compact quiet bot={shown} threadId={threadId} className="px-2 py-1"
-          label={<span className="shrink-0 text-[12px] font-medium leading-4 text-ink-tertiary">{t("botSettings.simple.thinking")}</span>} />
-      ),
-    }
+    : pills ? { ...pills, onPick: writeVariant, onReset: () => writeVariant(undefined) }
     : levels.length > 0 && !shown.busy ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) }
     : null;
 
@@ -616,7 +621,7 @@ export function ModelPicker({
     <button
       {...triggerProps}
       className={cn(
-        cn("group flex items-center gap-1.5 rounded-full pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed", contained || quiet ? "py-1" : "h-9"),
+        cn("group flex min-w-0 max-w-full items-center gap-1.5 rounded-full ps-2 pe-2.5 text-[13px] text-ink disabled:cursor-not-allowed", contained ? "min-h-9 bg-ink/[0.06] py-1.5 touch:min-h-10" : quiet ? "h-8 touch:h-10" : "h-9"),
         contained || quiet
           ? "hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.08] disabled:opacity-50 disabled:hover:bg-transparent"
           : cn(ELEVATED_FLOAT, ELEVATED_HOVER, "disabled:text-ink-tertiary disabled:hover:bg-composer"),
@@ -630,7 +635,7 @@ export function ModelPicker({
         <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{engineDisplayName(active)}</span>
       )}
       <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
-        <span className="max-w-[160px] truncate">
+        <span className={contained ? "min-w-0 text-start [overflow-wrap:anywhere]" : "max-w-[160px] truncate"}>
           {active && showActiveAccount && (
             <span data-model-account className="text-ink-secondary">{engineDisplayName(active)} · </span>
           )}
@@ -642,12 +647,12 @@ export function ModelPicker({
         {selectedVariantLabel !== undefined ? (
           <span data-model-variant className="max-w-[120px] truncate text-ink-secondary">· {selectedVariantLabel}</span>
         ) : selection.effort && (
-          <span data-model-effort className="shrink-0 text-ink-secondary">
+          <span data-model-effort className="min-w-0 truncate text-ink-secondary">
             · {effortLabel(selection.effort)}
           </span>
         )}
       </span>
-      <UsageBars engine={selection.instanceId} compact={!contained} />
+      <UsageBars engine={selection.instanceId} model={selection.model} compact={!contained} />
       <ChevronDown
         size={12}
         className={cn(
@@ -684,7 +689,7 @@ export function ModelPicker({
         <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} onPick={pickBotModel} />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
-        {(pickerInstances.length > 0 || canSetUpGlm) && <ModelEngineRail instances={pickerInstances} selectedInstance={railInstance} claudeInstance={claudeRailInstance} openaiInstance={openaiRailInstance} onSelect={selectRail}
+        {(pickerInstances.length > 0 || canSetUpGlm) && <ModelEngineRail instances={pickerInstances} used={new Set([...warnedInstances, selection.instanceId])} selectedInstance={railInstance} claudeInstance={claudeRailInstance} openaiInstance={openaiRailInstance} onSelect={selectRail}
           onAddApiKeys={remote ? undefined : openApiKeys} glmSetup={glmSetup} onSetUpGlm={canSetUpGlm ? setUpGlm : undefined} />}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
@@ -698,7 +703,7 @@ export function ModelPicker({
                       type="button"
                       data-model-refresh
                       disabled={loadingInstances || refreshingId !== null}
-                      onClick={() => refreshModels(railInstance.instanceId)}
+                      onClick={() => refreshModels(railInstance.instanceId, Boolean(railInstance.claudeEndpoint))}
                       aria-label={
                         loadingInstances || refreshingId !== null
                           ? t("model.refreshing", { name: engineDisplayName(railInstance) })
@@ -809,16 +814,11 @@ export function ModelPicker({
                             {isGlmInstance(railInstance) && !official.length ? t("apiInstances.glmNoModels") : t("model.noMatch", { query: query.trim() })}
                           </div>
                         )}
-                        {!query && !showAll && official.length > compactOfficial.length && (
-                          <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                            <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: official.length })}</span>
-                            <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
-                          </button>
-                        )}
-                        {!query && showAll && official.length > COMPACT_MODEL_COUNT && (
-                          <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                            <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span>
-                            <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
+                        {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
+                        {!query && official.length > compactOfficial.length && (
+                          <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                            <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: official.length })}</span>
+                            {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
                           </button>
                         )}
                       </>
@@ -965,7 +965,7 @@ export function ModelPicker({
   return (
     <div ref={rootRef} className={cn(contained ? "w-full" : "relative", className)}>
       {contained ? (
-        <div className="flex items-center justify-between gap-4">
+        <div className={advanced ? "flex flex-col items-start gap-3" : "flex items-center justify-between gap-4"}>
           {label}
           {trigger}
         </div>

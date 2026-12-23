@@ -4,7 +4,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { createDecider, deciderAccount } from "./index.ts";
 import type { Decider } from "./index.ts";
 import {
-  autoEffortEligible, decideTurnEffort, effortAsVariant, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage,
+  autoEffortEligible, decideTurnEffort, effortAsVariant, previousAutoEffort, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, turnEffortRequest,
 } from "./turn-effort.ts";
 
 const levels = ["low", "medium", "high"] as const;
@@ -81,6 +81,42 @@ describe("automatic turn effort", () => {
     expect(priorTurnUsedTools(path, "two")).toBe(true);
     expect(priorTurnUsedTools(path)).toBe(false);
     expect(priorTurnUsedTools(path.slice(0, 2), "tool")).toBe(false);
+  });
+
+  const route = { instanceId: "main", model: "m" };
+  const previous = { messageId: "one", turnId: "turn", autoEffort: { ...route, effort: "high" as const } };
+  const ask = { id: "one", role: "user", kind: "text" } as const;
+  const reply = { id: "answer", role: "bot", kind: "text", turnTerminal: true, turnSucceeded: true, turnId: "turn", requestMessageId: "one" } as const;
+  const current = { id: "two", role: "user", kind: "text" } as const;
+
+  it("carries the last Auto level only from a finished reply to the request just before, on the same model", () => {
+    const read = (path: Parameters<typeof previousAutoEffort>[0], request: Parameters<typeof previousAutoEffort>[2] = previous) =>
+      previousAutoEffort(path, "two", request, route);
+    expect(read([ask, reply, current])).toBe("high");
+    expect(previousAutoEffort([ask, reply, current], "two", undefined, route)).toBeUndefined();
+    for (const request of [
+      { ...previous, stopped: true }, { ...previous, messageId: "other" }, { ...previous, turnId: "other" }, { ...previous, autoEffort: undefined },
+      { ...previous, autoEffort: { ...previous.autoEffort, model: "other" } }, { ...previous, autoEffort: { ...previous.autoEffort, instanceId: "other" } },
+    ]) expect(read([ask, reply, current], request)).toBeUndefined();
+    for (const change of [{ turnSucceeded: false }, { turnTerminal: false }, { requestMessageId: undefined }]) {
+      expect(read([ask, { ...reply, ...change }, current])).toBeUndefined();
+    }
+    const fresh = { id: "fresh", role: "bot", kind: "compaction", compaction: {
+      by: "person", summary: "", firstKeptId: "", foldedThroughId: "one", tokensBefore: 0, fresh: true,
+    } } as const;
+    expect(read([ask, reply, fresh, current])).toBeUndefined();
+    expect(read([ask, reply, { ...ask, id: "between" }, current])).toBeUndefined();
+    expect(read([ask, reply])).toBeUndefined();
+  });
+
+  it("adds the previous level to the request only when it is still offered, and leaves the choice to the model", async () => {
+    const input = { ...turnEffortMessage("Go ahead"), priorTurnUsedTools: false, previousEffort: "high" as const };
+    expect(turnEffortRequest(input, levels).state).toEqual({
+      message: "Go ahead", attachments: 0, priorTurnUsedTools: false, previousEffort: "high", effortLevels: levels,
+    });
+    expect(turnEffortRequest(input, ["low", "medium"])).toEqual(turnEffortRequest({ ...input, previousEffort: undefined }, ["low", "medium"]));
+    expect(await decideTurnEffort(mockDecider(answer("low")), input, levels)).toBe("low");
+    expect(await decideTurnEffort(mockDecider(answer("low", 0.79)), input, levels)).toBeUndefined();
   });
 
   it("offers only the model's own levels and stays off for a fixed effort or no own key", () => {

@@ -196,5 +196,3 @@ export function createTeamPresence(deps: TeamPresenceDeps) {
     },
   };
 }
-
-export type TeamPresence = ReturnType<typeof createTeamPresence>;

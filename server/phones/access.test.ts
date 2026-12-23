@@ -26,6 +26,15 @@ describe("phoneAccess", () => {
     expect(verdict).toMatchObject({ ok: false, rows: [{ rule: "scope:phone:calendar:write" }] });
     expect(phoneAccess(reader, onPhone, "PHONE_LIST_EVENTS").ok).toBe(true);
   });
+  it("alarms and shortcuts: a read grant lists but cannot create, delete or run", () => {
+    const apps = { alarms: "full", shortcuts: "chosen" };
+    const r: PhoneBot = { id: "r", name: "Reader", phoneApps: { alarms: "read", shortcuts: "read" } };
+    expect(phoneAccess(r, apps, "PHONE_LIST_ALARMS").ok).toBe(true);
+    expect(phoneAccess(r, apps, "PHONE_LIST_SHORTCUTS").ok).toBe(true);
+    for (const tool of ["PHONE_CREATE_ALARM", "PHONE_DELETE_ALARM", "PHONE_RUN_SHORTCUT"]) expect(phoneAccess(r, apps, tool).ok).toBe(false);
+    expect(phoneAccess(scout, apps, "PHONE_CREATE_ALARM").ok).toBe(true);
+    expect(phoneAccess(scout, onPhone, "PHONE_LIST_ALARMS")).toMatchObject({ ok: false, rows: [{ rule: "phone:alarms:not-allowed-on-phone" }] });
+  });
   it("the prompt names the phone and its apps, the same for the Chief and any other bot", () => {
     expect(phoneSystemPrompt(chief, iphone)).toContain("Omkar's iPhone is an iPhone; this bot may use: Calendar, Contacts.");
     expect(phoneSystemPrompt(scout, iphone)).toBe(phoneSystemPrompt(chief, iphone));

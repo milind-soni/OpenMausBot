@@ -112,6 +112,20 @@ describe("Qoder ACP driver", () => {
     expect(spawns.at(-1)?.box).toEqual({ allowEnv: ["QODER_PERSONAL_ACCESS_TOKEN"] });
   });
 
+  it("mounts the turn's shared skill folders read-only, and starts a new process when they change", async () => {
+    const { instance, recorder } = await create();
+    const roots = [join(scratch, "skills-library", "skills", "standup")];
+    spawns.length = 0;
+    const first = await instance.adapter.sendTurn({ threadId: "qoder-skills", text: "hello", model: "agent-default", skillReadRoots: roots });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId);
+    expect(spawns.at(-1)?.box).toMatchObject({ ro: expect.arrayContaining(roots) });
+    const started = spawns.length;
+    const second = await instance.adapter.sendTurn({ threadId: "qoder-skills", text: "again", model: "agent-default" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId);
+    expect(spawns.length).toBeGreaterThan(started);
+    expect((spawns.at(-1)?.box as { ro?: string[] } | undefined)?.ro ?? []).not.toContain(roots[0]);
+  });
+
   it("reads -32000 as a missing login only when Qoder says so", () => {
     expect(classifyQoderError({ code: -32000, message: "Authentication required: Authentication is required." })).toBe("invalid_credentials");
     expect(classifyQoderError({ code: -32000, message: "Authentication required: identity.job.exchange failed: HTTP 400" })).toBe("invalid_credentials");

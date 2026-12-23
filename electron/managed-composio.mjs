@@ -84,7 +84,7 @@ export async function ensureManagedComposioCredentials({
   if (TOKEN.test(credentials.composioBrokerToken ?? "")) {
     try {
       const check = await fetchImpl(`${url}/v1/me`, {
-        headers: { authorization: `Bearer ${credentials.composioBrokerToken}` },
+        headers: { authorization: `Bearer ${credentials.composioBrokerToken}`, connection: "close" },
         redirect: "error",
         signal: timeoutSignal(existingCredentialTimeoutMs),
       });
@@ -100,7 +100,7 @@ export async function ensureManagedComposioCredentials({
   try {
     const response = await fetchImpl(`${url}/v1/installations`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", connection: "close" },
       body: "{}",
       redirect: "error",
       signal: timeoutSignal(registrationTimeoutMs),

@@ -14,6 +14,7 @@ import { APP_SETTINGS_TOOL_DEFINITION } from "./agents-app-settings-tool.ts";
 import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
 import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
 import { ROOM_PLAN_TOOL_DEFINITION, ROOM_PLAN_TOOL_NAMES } from "./agents-room-plan-tool.ts";
+import { MEETING_WORK_TOOL_DEFINITION, MEETING_WORK_TOOL_NAMES } from "./agents-meeting-work-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
@@ -25,6 +26,7 @@ import { VIDEO_TOOL_DEFINITIONS, VIDEO_TOOL_NAMES } from "./agents-video-tools.t
 import { SPEECH_TOOL_DEFINITIONS, SPEECH_TOOL_NAMES } from "./agents-speech-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
+import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -44,8 +46,8 @@ const ROUTINE_SCHEDULE_SCHEMA = {
   properties: {
     type: {
       type: "string",
-      enum: ["once", "weekly", "daily", "interval", "cron"],
-      description: "interval = every N elapsed minutes; cron = a calendar rule.",
+      enum: ["once", "weekly", "daily", "interval", "cron", "event"],
+      description: "interval = elapsed minutes, cron = calendar rule, event = on delivery (script required).",
     },
     expression: {
       type: "string",
@@ -76,20 +78,20 @@ const TRIGGER_FIELDS_SCHEMA = {
     minLength: 1,
     maxLength: 20_000,
     description:
-      "Complete steps for each run, which does NOT see this conversation, in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Put judgement here, e.g. \"if it is not about an order, stop\". At most 20000 characters.",
+      "Self-contained steps and decisions in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Runs cannot see this chat. Max 20000 characters.",
   },
   schedule: { ...ROUTINE_SCHEDULE_SCHEMA, description: `when=schedule: ${ROUTINE_SCHEDULE_SCHEMA.description}` },
   webhook_event_types: {
     type: "array",
     maxItems: 20,
     items: { type: "string", maxLength: 200 },
-    description: "webhook: optional event names to accept, from the caller's event-type header.",
+    description: "Accept these webhook event-type headers.",
   },
   webhook_payload_filter: {
     type: "object",
     maxProperties: 10,
     additionalProperties: { type: "string", maxLength: 200 },
-    description: "webhook: fields the call's JSON must have, path to text, e.g. {\"action\":\"opened\"}. {} in an update removes it.",
+    description: "Required JSON paths to text, e.g. {\"action\":\"opened\"}. {} clears.",
   },
   filter: {
     type: "object",
@@ -102,21 +104,22 @@ const TRIGGER_FIELDS_SCHEMA = {
     },
     description: "app_event: plain words, all must match.",
   },
+  automation_id: { type: "string", description: "Route webhook or app_event to your approved event script." },
   event_config: { type: "object", description: "app_event: config_fields from trigger_info action=events." },
   run_on: {
     type: "string",
     // "box" is Boat's historical run_on destination id (agents wire contract).
     enum: ["maus", "box"],
-    description: "Omit normally: maus (default) = the bot's configured computer, INCLUDING a self-hosted VPS; box = its cloud computer.",
+    description: "maus (default) uses configured computer INCLUDING a self-hosted VPS, box uses cloud.",
   },
-  timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Schedules: optional limit on a run, 5 to 240." },
-  clear_timeout: { type: "boolean", description: "Update: true removes the limit." },
-  same_conversation: { type: "boolean", description: "app_event, webhook or schedule: each run continues the last run's conversation. Default: true for repeating schedules, else false." },
-  continuity: { type: "boolean", description: "Schedules: each run gets the last run's report." },
+  timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Run limit, 5 to 240." },
+  clear_timeout: { type: "boolean", description: "Remove the limit." },
+  same_conversation: { type: "boolean", description: "Continue the last chat. Defaults on for repeating schedules only." },
+  continuity: { type: "boolean", description: "Pass the previous report." },
   overlap: { type: "string", enum: ["skip", "queue"], description: "Schedules: while a run works, skip (default) or queue one." },
   run_on_startup: { type: "boolean", description: "Repeating schedules: also run when OpenMausBot starts." },
-  script: { type: "string", maxLength: 32_768, description: "Schedules: JavaScript run on each tick with no AI; it wakes the bot with the instructions only when it returns { send: { prompt } }. For checks that usually find nothing. trigger_info action=script gives its API first." },
-  script_args: { type: "object", description: "With script: JSON the script reads as args." },
+  script: { type: "string", maxLength: 32_768, description: "Timed or event JavaScript. Read trigger_info action=script first. Only { send: { prompt } } wakes AI." },
+  script_args: { type: "object", description: "JSON passed as args." },
   clear_script: { type: "boolean", description: "Update: true removes the script." },
 } as const;
 
@@ -253,18 +256,19 @@ const TOOL_DEFINITIONS = [
       "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. A bounded summary of recently settled assignments includes their completion state, finish time and short result preview, so missed wakes remain discoverable. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       page: { type: "integer", minimum: 1, description: "100 per page; default 1." },
+      group_id: { type: "string", description: "A room's id: list its threads." },
     } },
   },
   {
     name: "close_thread",
     description:
-      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends; a thread_id from list_threads(group_id) closes it now. If refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         thread_id: { type: "string", description: "The thread id from list_threads or start_thread." },
-        archive: { type: "boolean", description: "Also archive it, even if closed. Not rooms or pinned." },
+        archive: { type: "boolean", description: "Also archive it, even if closed. Not pinned." },
       },
     },
   },
@@ -297,13 +301,13 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: "burst",
-    description: "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+    name: "swarm",
+    description: "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        task: { type: "string", description: "What this burst is for, one short line." },
+        task: { type: "string", description: "What this swarm is for, one short line." },
         instructions: { type: "string", description: "Complete instructions every part gets; a part does not see this conversation." },
         items: { type: "array", items: { type: "string" }, minItems: 2, description: "One entry per part: its slice of the job." },
       },
@@ -358,6 +362,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         group_id: { type: "string", description: "The room's id, copied exactly from list_rooms." },
         message: { type: "string", description: "The complete message to post, written for the room to read as it stands." },
+        thread_id: { type: "string", description: "A thread id from post_to_room or list_threads(group_id)." },
         attach_voice_note: { type: "boolean", description: "True to attach this turn's send_voice_note recording; the message is its caption. Call send_voice_note first." },
         mention_ids: { type: "array", items: { type: "string" }, description: "Ids of the bots a shared @name in message means." },
       },
@@ -366,6 +371,7 @@ const TOOL_DEFINITIONS = [
   },
   REACTION_TOOL_DEFINITION,
   ROOM_PLAN_TOOL_DEFINITION,
+  MEETING_WORK_TOOL_DEFINITION,
   THREAD_POST_TOOL_DEFINITION,
   {
     name: "create_bot",
@@ -542,7 +548,7 @@ const TOOL_DEFINITIONS = [
       required: ["text"],
     },
   },
-  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
+  ...RESEARCH_TOOL_DEFINITIONS, ...HELPER_TOOL_DEFINITIONS, WHAT_CHANGED_TOOL_DEFINITION, ...IMAGE_TOOL_DEFINITIONS, ...VIDEO_TOOL_DEFINITIONS, ...SPEECH_TOOL_DEFINITIONS, ...MEETING_TOOL_DEFINITIONS, ...HINDSIGHT_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...HOSTING_TOOL_DEFINITIONS, ...SHARE_TOOL_DEFINITIONS,
   {
     name: "memory_update",
     description:
@@ -619,14 +625,14 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger_info",
     description:
-      "Read this bot's triggers (was list_triggers / list_trigger_events). list: its routines (schedules), app events and webhooks: ids, when they fire, on or paused, next run or last fire, problems, and the computer's authoritative current time and timezone; trigger_id gives one trigger with its last 10 fires, and with include_address a webhook's private address, to paste into the setup of the app that sends to it. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. events: before a when=app_event trigger, the connected apps you may use, with their accounts and events, and popular apps not connected yet. script: how to write a schedule's script.",
+      "List this bot's routines (schedules), app events and webhooks with ids, timing, status, problems and authoritative time and timezone. Give trigger_id for the last 10 fires. Use include_address only to configure the sending app. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. Use events before app_event for apps, accounts and events. Use script for the JavaScript API.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         action: { type: "string", enum: ["list", "events", "script"] },
         trigger_id: { type: "string", description: "Full instructions and fires; edit redactions in Automations." },
-        include_address: { type: "boolean", description: "list, with a webhook's trigger_id: also its private address. For the bot that owns it, or a Chief of Staff." },
+        include_address: { type: "boolean", description: "Private webhook address by trigger_id. Owner bot or Chief only." },
         for_bot_id: { type: "string", description: "list: ANOTHER bot's triggers in your section, from list_bots." },
         app: { type: "string", description: "events: optional app slug, e.g. gmail." },
         search: { type: "string", description: "events: optional words in event names." },
@@ -637,7 +643,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger",
     description:
-      "Set up or change an automation (a routine): when something happens, a bot does the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work; something to do once, now, is not one, and a later look at this chat is check_back. when=schedule runs on a time rule or cron (trigger_info first for the current time); app_event when a connected app's event happens (trigger_info action=events first; better than a schedule that keeps checking); webhook when another app calls its private address, which you may paste only into that app's setup; limit_reset when an AI's usage limit resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met, then read it back; delete_trigger only at the person's request. To the person these are automations: write name and instructions as they would say them.",
+      "Set up or change an automation (a routine) for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -648,10 +654,10 @@ const TOOL_DEFINITIONS = [
         ...TRIGGER_FIELDS_SCHEMA,
         app: { type: "string", description: "app_event: slug from trigger_info action=events." },
         event: { type: "string", description: "app_event: slug from trigger_info action=events." },
-        account: { type: "string", description: "app_event: only when the app has several accounts." },
+        account: { type: "string", description: "Only for multiple accounts." },
         engine: { type: "string", description: "limit_reset: e.g. claude or codex; omit for your own." },
         repeat: { type: "string", enum: ["once", "every_reset"] },
-        for_bot_id: { type: "string", description: "Only for ANOTHER bot's trigger in your section, from list_bots; it keeps that bot's permissions." },
+        for_bot_id: { type: "string", description: "Another bot in your section from list_bots, with its own permissions." },
       },
       required: ["action"],
     },
@@ -894,7 +900,7 @@ const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 
 const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
 /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
-const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "burst", "rename_thread", "set_main_thread", "chat_folders"]);
+const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "swarm", "set_main_thread", "chat_folders"]);
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "browser"],
   description: "auto = suitable configured computer, cloud = the bot's cloud computer, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
@@ -933,8 +939,9 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log" && tool.name !== "propose_team_memory")) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
-    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
+    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.roomMeeting === true || !MEETING_WORK_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
+    (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring

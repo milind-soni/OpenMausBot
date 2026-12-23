@@ -39,6 +39,10 @@ ipcRenderer.on("places-together:new-bot", () => {
 });
 ipcRenderer.on("places-together:new-bot-cancel", () => { pendingNewBotAt = null; });
 let pendingNotificationOpen = null;
+const notificationDenyListeners = new Set();
+ipcRenderer.on("desktop-notifications:deny", (_event, target) => {
+  for (const listener of notificationDenyListeners) listener(target);
+});
 const notificationOpenListeners = new Set();
 ipcRenderer.on("desktop-notifications:open", (_event, target) => {
   if (!notificationOpenListeners.size) {
@@ -122,20 +126,11 @@ const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.b
 const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
 const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
-function updaterOffered() {
-  try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
+function mainConfirms(channel) {
+  try { return ipcRenderer.sendSync(channel) === true; } catch { return false; }
 }
 /** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
 const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
-function ownHomeProbe() {
-  try { return ipcRenderer.sendSync("own-home:page") === true; } catch { return false; }
-}
-function homePage() {
-  try { return ipcRenderer.sendSync("home:page") === true; } catch { return false; }
-}
-function reloadedForUpdate() {
-  try { return ipcRenderer.sendSync("home:updating") === true; } catch { return false; }
-}
 function savedAnalyticsChoice() {
   try { const saved = ipcRenderer.sendSync("desktop-analytics:read"); return typeof saved === "boolean" ? saved : null; } catch { return null; }
 }
@@ -150,9 +145,15 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   languageChoice = language;
   for (const listener of languageListeners) listener(language);
 });
-const onHomePage = !isLocalPage && homePage();
-const onOwnHomePage = !isLocalPage && !onHomePage && ownHomeProbe();
-const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
+const onHomePage = !isLocalPage && mainConfirms("home:page");
+const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page");
+const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
+const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
+  ...REMOTE_SAFE,
+  ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
+  ...(mainConfirms("update:offered") ? ["updater"] : []),
+  ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),
+]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
 const COMPANY_BACKUP_CLIENT_KEYS = [
@@ -190,6 +191,16 @@ function invokeWithPlainError(channel, ...args) {
     const message = String(error?.message ?? error);
     throw new Error(message.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, ""));
   });
+}
+
+/** A page's listener on one of main's channels, and the function that stops it. The page hears the one value main sends,
+ * shaped by `take`, or nothing at all when `take` is null. */
+function hear(channel, take = (value) => value) {
+  return (cb) => {
+    const handler = take === null ? () => cb() : (_event, value) => cb(take(value));
+    ipcRenderer.on(channel, handler);
+    return () => ipcRenderer.removeListener(channel, handler);
+  };
 }
 
 const bridge = {
@@ -239,11 +250,7 @@ const bridge = {
     // Show bots together (This computer and My Cloud together), from a click in a circle's menu on the rail's own page (main refuses any other page).
     together: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:rail-set", on === true) : Promise.reject(new Error("Choose Show bots together.")),
-    onChanged: (cb) => {
-      const handler = () => cb();
-      ipcRenderer.on("workspaces:changed", handler);
-      return () => ipcRenderer.removeListener("workspaces:changed", handler);
-    },
+    onChanged: hear("workspaces:changed", null),
     // A workspace of this computer's own, from a click on the rail's page or this computer's own page (main refuses any
     // other): a new one by its name and colour, and a name, colour or removal for one the rail lists.
     local: {
@@ -256,11 +263,7 @@ const bridge = {
         ? ipcRenderer.invoke("workspaces:local-remove", String(id)) : Promise.reject(new Error("Choose Remove.")),
     },
     // The Server menu's New workspace on this computer, for this computer's own page to ask its name.
-    onNewLocal: (cb) => {
-      const handler = () => cb();
-      ipcRenderer.on("workspaces:new-local", handler);
-      return () => ipcRenderer.removeListener("workspaces:new-local", handler);
-    },
+    onNewLocal: hear("workspaces:new-local", null),
   },
   // The window's own rail (this app's page at /rail, beside every place's page): while a sheet of its own is open it
   // covers the window; the look of the page beside it comes from main, and whether that page draws the window's frame.
@@ -272,11 +275,7 @@ const bridge = {
     tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
     setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
-    onState: (cb) => {
-      const handler = (_event, state) => cb(railState(state));
-      ipcRenderer.on("rail:state", handler);
-      return () => ipcRenderer.removeListener("rail:state", handler);
-    },
+    onState: hear("rail:state", railState),
     // "Switch to This computer" on a Cloud's settings: only from the person's click, and only a settings page's name.
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
@@ -308,11 +307,7 @@ const bridge = {
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),
-      onFramed: (cb) => {
-        const handler = (_event, framed) => cb(framed === true);
-        ipcRenderer.on("rail:framed", handler);
-        return () => ipcRenderer.removeListener("rail:framed", handler);
-      },
+      onFramed: hear("rail:framed", (framed) => framed === true),
     } : {}),
   },
   // The window's own frame, this desktop's choice for every page of its window; a server's page changes it only from the
@@ -341,11 +336,7 @@ const bridge = {
       ? ipcRenderer.invoke("cloud-add:organization", String(name), color === null ? null : String(color)) : Promise.reject(new Error("Choose Create organization.")),
   },
   getCapabilities: () => ipcRenderer.invoke("desktop:capabilities"),
-  onCapabilitiesChanged: (cb) => {
-    const handler = (_event, capabilities) => cb(capabilities);
-    ipcRenderer.on("desktop:capabilities-changed", handler);
-    return () => ipcRenderer.removeListener("desktop:capabilities-changed", handler);
-  },
+  onCapabilitiesChanged: hear("desktop:capabilities-changed"),
   /** The bearer stays in the main process and is never returned over this bridge. */
   remoteClient: {
     active: desktopRemoteClient,
@@ -404,19 +395,13 @@ const bridge = {
     input: (serial, payload) =>
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
+  meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),
-  onSpeechTranscript: (cb) => {
-    const handler = (_event, line) => cb(line);
-    ipcRenderer.on("speech:transcript", handler);
-    return () => ipcRenderer.removeListener("speech:transcript", handler);
-  },
-  onSpeechEnd: (cb) => {
-    const handler = (_event, info) => cb(info);
-    ipcRenderer.on("speech:end", handler);
-    return () => ipcRenderer.removeListener("speech:end", handler);
-  },
+  ...(process.platform === "darwin" ? { speechTurn: (turn) => ipcRenderer.invoke("speech:turn", turn) } : {}),
+  onSpeechTranscript: hear("speech:transcript"),
+  onSpeechEnd: hear("speech:end"),
   talkShortcut: {
     state: () => ipcRenderer.invoke("talk-shortcut:state"),
     set: (change) => ipcRenderer.invoke("talk-shortcut:set", {
@@ -426,8 +411,9 @@ const bridge = {
   },
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
-    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
-    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+    set: (enabled) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }) : Promise.reject(new Error("Choose Show and tell.")),
+    ...(isLocalPage ? { voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }) } : {}),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
@@ -464,11 +450,7 @@ const bridge = {
     toggleMaximize: () => ipcRenderer.invoke("window:toggle-maximize"),
     close: () => ipcRenderer.invoke("window:close"),
     state: () => ipcRenderer.invoke("window:state"),
-    onMaximizedChanged: (cb) => {
-      const handler = (_event, maximized) => cb(maximized);
-      ipcRenderer.on("window:maximized-changed", handler);
-      return () => ipcRenderer.removeListener("window:maximized-changed", handler);
-    },
+    onMaximizedChanged: hear("window:maximized-changed"),
   },
   onPackageInstall: (cb) => {
     packageInstallListeners.add(cb);
@@ -493,22 +475,14 @@ const bridge = {
     open: (url, title, contextId) => ipcRenderer.invoke("desktop-viewer:open", url, title, contextId),
     close: (contextId) => ipcRenderer.invoke("desktop-viewer:close", contextId),
     currentState: () => ipcRenderer.invoke("desktop-viewer:state-now"),
-    onState: (cb) => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("desktop-viewer:state", handler);
-      return () => ipcRenderer.removeListener("desktop-viewer:state", handler);
-    },
+    onState: hear("desktop-viewer:state"),
   },
   desktopWorkspace: {
     open: (input) => ipcRenderer.invoke("desktop-workspace:open", input),
     layout: (items) => ipcRenderer.invoke("desktop-workspace:layout", items),
     setInteractive: (contextId) => ipcRenderer.invoke("desktop-workspace:set-interactive", contextId),
     close: (contextId) => ipcRenderer.invoke("desktop-workspace:close", contextId),
-    onState: (cb) => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("desktop-workspace:state", handler);
-      return () => ipcRenderer.removeListener("desktop-workspace:state", handler);
-    },
+    onState: hear("desktop-workspace:state"),
   },
   // This computer's page only: where a bot's Browser panel shows its native browser view.
   browserPane: {
@@ -527,6 +501,7 @@ const bridge = {
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
+  openFileInApp: (filePath) => ipcRenderer.invoke("desktop:open-file", filePath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),
   // This app's own logs folder (server.log, desktop-crashes.log, updater.log); the page names no path.
   openLogsFolder: () => ipcRenderer.invoke("desktop:open-logs"),
@@ -642,16 +617,8 @@ const bridge = {
     forget: (id, purge) => ipcRenderer.invoke("environments:forget", id, purge === true),
     status: () => ipcRenderer.invoke("environments:status"),
     retry: (id) => ipcRenderer.invoke("environments:retry", ...(typeof id === "string" ? [id] : [])),
-    onStatus: (cb) => {
-      const handler = () => cb();
-      ipcRenderer.on("environments:status-changed", handler);
-      return () => ipcRenderer.removeListener("environments:status-changed", handler);
-    },
-    onOpenSettings: (cb) => {
-      const handler = (_event, computerId) => cb(computerId);
-      ipcRenderer.on("workspaces:open-settings", handler);
-      return () => ipcRenderer.removeListener("workspaces:open-settings", handler);
-    },
+    onStatus: hear("environments:status-changed", null),
+    onOpenSettings: hear("workspaces:open-settings"),
   },
   cloudAccount: process.argv.includes("--omb-company-desktop=1") ? {
     state: () => ipcRenderer.invoke("cloud-account:state"),
@@ -682,11 +649,7 @@ const bridge = {
     // Cancel trial / Cancel plan and Keep my plan: the survey's words only; main names the Cloud from the verified session.
     cancelPlan: survey => ipcRenderer.invoke("cloud-account:cancelPlan", survey ?? null),
     keepPlan: () => ipcRenderer.invoke("cloud-account:keepPlan"),
-    onState: cb => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("cloud-account:state-changed", handler);
-      return () => ipcRenderer.removeListener("cloud-account:state-changed", handler);
-    },
+    onState: hear("cloud-account:state-changed"),
     files: {
       state: () => ipcRenderer.invoke("files:state"),
       pickFolder: () => ipcRenderer.invoke("files:pick"),
@@ -698,11 +661,7 @@ const bridge = {
       setOutputs: enabled => ipcRenderer.invoke("files:outputs", enabled),
       open: target => ipcRenderer.invoke("files:open", target),
       moreSpace: () => ipcRenderer.invoke("files:more-space"),
-      onState: cb => {
-        const handler = (_event, state) => cb(state);
-        ipcRenderer.on("files:state-changed", handler);
-        return () => ipcRenderer.removeListener("files:state-changed", handler);
-      },
+      onState: hear("files:state-changed"),
     },
   } : undefined,
   // Either page: the one-time move's line.
@@ -740,11 +699,7 @@ const bridge = {
     keepHere: () => ipcRenderer.invoke("one-home:keep"),
     setKeepHere: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("one-home:keep-set", on === true) : Promise.reject(new Error("Turn the switch to keep this computer's bots here.")),
-    onNotice: cb => {
-      const handler = (_event, notice) => cb(notice);
-      ipcRenderer.on("cloud-send:notice-changed", handler);
-      return () => ipcRenderer.removeListener("cloud-send:notice-changed", handler);
-    },
+    onNotice: hear("cloud-send:notice-changed"),
   } : undefined,
   // This computer's page only (main answers nothing anywhere else): one bot moved to a server of the person's own.
   placeMove: process.argv.includes("--omb-company-desktop=1") && isLocalPage ? {
@@ -755,11 +710,7 @@ const bridge = {
     retry: () => ipcRenderer.invoke("place-move:retry"),
     seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
     open: key => ipcRenderer.invoke("place-move:open", String(key)),
-    onChanged: cb => {
-      const handler = () => cb();
-      ipcRenderer.on("place-move:changed", handler);
-      return () => ipcRenderer.removeListener("place-move:changed", handler);
-    },
+    onChanged: hear("place-move:changed", null),
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.
   placesTogether: process.argv.includes("--omb-company-desktop=1") ? {
@@ -776,11 +727,7 @@ const bridge = {
     openInPlace: (botId, fresh, key) => (isLocalPage ? ipcRenderer.invoke("places-together:open-in-place", ...(typeof key === "string" && key !== "cloud" ? [key] : []), String(botId), fresh === true) : Promise.resolve({ ok: false })),
     // Where the person dragged bots in the one list: main keeps it beside the switch, and checks every entry.
     arrange: entries => ipcRenderer.invoke("places-together:arrange", Array.isArray(entries) ? entries.slice(0, 2000) : []),
-    onChanged: cb => {
-      const handler = () => cb();
-      ipcRenderer.on("places-together:changed", handler);
-      return () => ipcRenderer.removeListener("places-together:changed", handler);
-    },
+    onChanged: hear("places-together:changed", null),
     // The notice of the default was drawn on this page, and the person closed it (main answers this computer's page only).
     noticeShown: () => ipcRenderer.invoke("places-together:notice-shown"),
     noticeDone: () => ipcRenderer.invoke("places-together:notice-done"),
@@ -804,11 +751,7 @@ const bridge = {
     state: () => ipcRenderer.invoke("two-places:state"),
     accept: key => ipcRenderer.invoke("two-places:accept", String(key)),
     dismiss: key => ipcRenderer.invoke("two-places:dismiss", String(key)),
-    onChanged: cb => {
-      const handler = () => cb();
-      ipcRenderer.on("two-places:changed", handler);
-      return () => ipcRenderer.removeListener("two-places:changed", handler);
-    },
+    onChanged: hear("two-places:changed", null),
   },
   // Who is signed in on this device: this app's own pages only (main checks the sender). No token ever comes through here.
   accounts: process.argv.includes("--omb-company-desktop=1") ? {
@@ -822,16 +765,8 @@ const bridge = {
     addCancel: () => ipcRenderer.invoke("accounts:add-cancel"),
     sheetPending: () => ipcRenderer.invoke("accounts:sheet-pending"),
     sheetClosed: () => ipcRenderer.invoke("accounts:sheet-closed"),
-    onChanged: cb => {
-      const handler = () => cb();
-      ipcRenderer.on("accounts:changed", handler);
-      return () => ipcRenderer.removeListener("accounts:changed", handler);
-    },
-    onOpenSheet: cb => {
-      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
-      ipcRenderer.on("accounts:open-sheet", handler);
-      return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
-    },
+    onChanged: hear("accounts:changed", null),
+    onOpenSheet: hear("accounts:open-sheet", (request) => request && typeof request === "object" ? request : {}),
   } : undefined,
   // Any place's page: opens the accounts sheet on the rail's page, from the person's click. The page learns nothing of them.
   accountSheet: process.argv.includes("--omb-company-desktop=1") ? {
@@ -872,11 +807,7 @@ const bridge = {
     cancelEnrollment: () => ipcRenderer.invoke("organization:cancel"),
     refresh: () => ipcRenderer.invoke("organization:refresh"),
     disconnect: () => ipcRenderer.invoke("organization:disconnect"),
-    onState: cb => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("organization:state-changed", handler);
-      return () => ipcRenderer.removeListener("organization:state-changed", handler);
-    },
+    onState: hear("organization:state-changed"),
   } : undefined,
   companyBackups: process.argv.includes("--omb-company-desktop=1") ? {
     state: () => ipcRenderer.invoke("company-backups:state"),
@@ -887,11 +818,7 @@ const bridge = {
     restore: input => ipcRenderer.invoke("company-backups:restore", input),
     delete: input => ipcRenderer.invoke("company-backups:delete", input),
     cancel: () => ipcRenderer.invoke("company-backups:cancel"),
-    onState: cb => {
-      const handler = (_event, state) => cb(state);
-      ipcRenderer.on("company-backups:state-changed", handler);
-      return () => ipcRenderer.removeListener("company-backups:state-changed", handler);
-    },
+    onState: hear("company-backups:state-changed"),
   } : undefined,
   computerSharing: {
     state: id => ipcRenderer.invoke("sharing:state", id),
@@ -921,21 +848,17 @@ const bridge = {
    * on My Cloud's own page a new session when its own has ended. */
   home: {
     state: () => ipcRenderer.invoke("home:state"),
-    onState: cb => {
-      const handler = (_event, view) => cb(view);
-      ipcRenderer.on("home:state-changed", handler);
-      return () => ipcRenderer.removeListener("home:state-changed", handler);
-    },
+    onState: hear("home:state-changed"),
     // `pressed`: Try again's own press (only this computer's screen may ask), never its looks as it opens, comes online or
     // comes to the front.
-    retry: pressed => ipcRenderer.invoke("home:retry", pressed === true),
+    retry: pressed => ipcRenderer.invoke("home:retry", pressed === true || (pressed === "focus" ? "focus" : false)),
     remove: () => ipcRenderer.invoke("home:remove"), useHere: () => ipcRenderer.invoke("home:use-here"),
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
-    updating: onHomePage && reloadedForUpdate(),
+    updating: onHomePage && mainConfirms("home:updating"),
     // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
-    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
+    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, power: onHomePage ? (recent) => ipcRenderer.invoke("home:power", recent === true) : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),
@@ -960,6 +883,10 @@ const bridge = {
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
+    onDeny: (cb) => {
+      notificationDenyListeners.add(cb);
+      return () => notificationDenyListeners.delete(cb);
+    },
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {
@@ -994,7 +921,7 @@ const bridge = {
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
   },
   /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
-  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+  pointCaptures: (cb) => { if (!isLocalPage && !pointCloud) return () => {};
     const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture" || kind === "recording") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
     ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BaseSequencer, type TestSequencerConstructor, type TestSpecification, type Vitest } from "vitest/node";
 import viteConfig from "../../vite.config.ts";
-import { VITEST_SHARDS } from "../ci-scope.mjs";
-import { DurationSequencer, NODE_TESTS_SECONDS, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
+import { VITEST_SHARDS, VITEST_WORKERS } from "../ci-scope.mjs";
+import { DurationSequencer, NODE_TESTS_SECONDS, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, nodeTestsLoad, planShards, weightKey } from "./duration-sequencer.ts";
 import { isPortableE2e } from "./host-e2e.ts";
 import { buildWeights, mergePlatformWeights, parseVitestLog, RUNNER_PLATFORMS } from "./update-shard-weights.mjs";
 
@@ -28,7 +28,7 @@ function context(index: number, count: number, log: (line: string) => void = () 
 /** Each CI platform's files, weights and shard count, as ci-scope.mjs and ci.yml run them. */
 const CI_PLATFORMS = Object.entries(VITEST_SHARDS).map(([os, count]) => {
   const platform = RUNNER_PLATFORMS[os as keyof typeof RUNNER_PLATFORMS] as NodeJS.Platform;
-  return { os, platform, count, files: os === "ubuntu-latest" ? FILES : FILES.filter((file) => !isPortableE2e(file)) };
+  return { os, platform, count, workers: VITEST_WORKERS[os as keyof typeof VITEST_WORKERS], files: os === "ubuntu-latest" ? FILES : FILES.filter((file) => !isPortableE2e(file)) };
 });
 
 async function split(Sequencer: TestSequencerConstructor, files: readonly string[], count: number) {
@@ -48,8 +48,8 @@ describe("vitest shard balance", () => {
     expect(viteConfig.test?.sequence?.sequencer ?? BaseSequencer).toBe(DurationSequencer);
   });
 
-  it.each(CI_PLATFORMS)("gives no $os shard much more recorded time than the others", ({ platform, count, files }) => {
-    const nodeTests = NODE_TESTS_SECONDS[platform];
+  it.each(CI_PLATFORMS)("gives no $os shard much more recorded time than the others", ({ platform, count, workers, files }) => {
+    const nodeTests = nodeTestsLoad(platform, workers);
     expect(nodeTests, `node:test runs on ${platform} shard 1`).toBeGreaterThan(0);
     const { loads } = planShards(files, loadShardWeights(ROOT, platform), count, nodeTests);
     const mean = loads.reduce((sum, load) => sum + load, 0) / loads.length;
@@ -78,6 +78,33 @@ describe("vitest shard balance", () => {
     const weights = { "a.test.ts": 100, "b.test.ts": 100, "c.test.ts": 100 };
     expect(planShards(Object.keys(weights), weights, 2, 120)).toEqual({ shardOf: [1, 1, 0], loads: [220, 200] });
     expect(planShards(Object.keys(weights), weights, 2)).toEqual({ shardOf: [0, 1, 0], loads: [200, 100] });
+  });
+
+  it("charges the node tests to every worker they leave idle", () => {
+    expect(nodeTestsLoad("linux", 4)).toBe(NODE_TESTS_SECONDS.linux! * 4);
+    vi.stubEnv("OMB_VITEST_WORKERS", "2");
+    expect(nodeTestsLoad("win32")).toBe(NODE_TESTS_SECONDS.win32! * 2);
+    vi.stubEnv("OMB_VITEST_WORKERS", "");
+    expect(nodeTestsLoad("darwin")).toBe(NODE_TESTS_SECONDS.darwin);
+    expect(nodeTestsLoad("freebsd", 4)).toBe(0);
+  });
+
+  it("starts a shard's slowest files first, and leaves Windows and a run without --shard in vitest's order", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    const vitestOrder = vi.spyOn(BaseSequencer.prototype, "sort").mockImplementation(async (files) => [...files]);
+    try {
+      const slowest = Object.entries(loadShardWeights(ROOT, "linux")).sort(([, a], [, b]) => b - a).slice(0, 2).map(([file]) => file);
+      const files = ["server/unlisted-b.test.ts", slowest[1], "server/unlisted-a.test.ts", slowest[0]];
+      const sharded = await new DurationSequencer(context(1, 8)).sort(specs(files));
+      expect(sharded.map(keyOf)).toEqual([slowest[0], slowest[1], "server/unlisted-b.test.ts", "server/unlisted-a.test.ts"]);
+      const whole = { config: { root: ROOT }, logger: { log: () => {} } } as unknown as Vitest;
+      expect((await new DurationSequencer(whole).sort(specs(files))).map(keyOf)).toEqual(files);
+      platform.mockReturnValue("win32");
+      expect((await new DurationSequencer(context(1, 8)).sort(specs(files))).map(keyOf)).toEqual(files);
+    } finally {
+      platform.mockRestore();
+      vitestOrder.mockRestore();
+    }
   });
 
   it("plans the same split whatever order the files arrive in", () => {
