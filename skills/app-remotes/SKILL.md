@@ -79,7 +79,7 @@ while one runs, and says "Working…", the answer or the failure.
 - `data-with="w h"` sends those fields, by `name` or `id`. A form sends all its own fields, and a field its own value.
   Numbers arrive as numbers and checkboxes as true or false.
 - `data-args='{"preset":"evening"}'` sends values that never change: ten buttons can share one workflow.
-- `data-into="#note"` is where to say how it went; `data-working` and `data-done` are the words, and `{area}` is taken from
+- `data-into="#note"` is where to say how it went, a sentence or two when it fails, so give it room; `data-working` and `data-done` are the words, and `{area}` is taken from
   what the workflow returned.
 - The control and that place get `data-state`: `working`, `done`, `unchecked` or `failed`. Style them with it. `unchecked`
   means the program ended without a `check`, so nothing proves the app did it.

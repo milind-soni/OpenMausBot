@@ -239,7 +239,7 @@ export interface PageToolsProps {
   remote?: { botId: string; messageId: string };
 }
 
-function OpenRemoteButton({ remote }: { remote: NonNullable<PageToolsProps["remote"]> }) {
+export function OpenRemoteButton({ remote }: { remote: NonNullable<PageToolsProps["remote"]> }) {
   const dispatch = useStoreDispatch();
   return (
     <button type="button" data-page-remote onClick={(event) => openRemote(dispatch, remote, event.currentTarget, event.detail === 0)} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>

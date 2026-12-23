@@ -156,7 +156,7 @@ describe("page workflows", () => {
     const running = run();
     await expect.poll(() => app.calls.length).toBeGreaterThan(1);
     off = true;
-    expect(await running).toMatchObject({ ok: false, message: expect.stringContaining("Works on is Off.") });
+    expect(await running).toMatchObject({ ok: false, message: expect.stringContaining("Works on is Off (line") });
     app.state.stop = true;
   });
 

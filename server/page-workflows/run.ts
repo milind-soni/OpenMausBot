@@ -39,7 +39,7 @@ const names = (target: Target) => target.role !== undefined || target.name !== u
 const waitOf = (input: Record<string, unknown>) => (typeof input.timeoutMs === "number" ? Math.min(WAIT_MAX_MS, Math.max(0, input.timeoutMs)) : FIND_MS);
 
 /** The VM's own wrapping taken off a failure, its line kept for whoever fixes the program. */
-const plain = (message: string) => message.replace(/^(?:Error|StepFailed): /, "").replace(/\s+at <program>:(\d+):\d+[\s\S]*$/, " (line $1)");
+const plain = (message: string) => message.replace(/^(?:Error|StepFailed): /, "").replace(/^computer\.\w+: /, "").replace(/\.?\s+at <program>:(\d+):\d+[\s\S]*$/, " (line $1).");
 
 export async function runWorkflow(source: string, args: Record<string, unknown>, caller: ComputerCaller, signal: AbortSignal, runMs: number = APP_LIMITS.pageRunMs): Promise<WorkflowOutcome> {
   const screen = lentScreen(caller);

@@ -96,6 +96,7 @@ export const VITEST_SUBSETS = {
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
+      "scripts/testing/remote-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",
@@ -382,6 +383,7 @@ export const JOB_TESTS = {
     "scripts/testing/browser-fill.e2e.test.ts", "scripts/testing/browser-input.e2e.test.ts", "scripts/testing/rich-table-composer-ui.e2e.test.ts",
     "scripts/testing/computer-panel-focus-ui.e2e.test.ts", "scripts/testing/mobile-code-blocks-ui.e2e.test.ts",
     "scripts/testing/inline-page-height-ui.e2e.test.ts", "scripts/testing/room-pages-ui.e2e.test.ts", "scripts/testing/room-feed-ui.e2e.test.ts",
+    "scripts/testing/remote-ui.e2e.test.ts",
   ],
   "browser-identity": ["scripts/testing/browser-identity.e2e.test.ts", "scripts/testing/browser-passkey.e2e.test.ts"],
   "browser-driver": [

@@ -410,6 +410,7 @@ describe("CI outputs", () => {
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
+      "scripts/testing/remote-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",

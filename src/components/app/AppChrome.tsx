@@ -71,7 +71,7 @@ export function AppHeader({
   );
 }
 
-export function PageCardFooter({ title, detail, updated, infoId, infoOpen, onInfo, onReload, reloading = false, open }: {
+export function PageCardFooter({ title, detail, updated, infoId, infoOpen, onInfo, onReload, reloading = false, open, action }: {
   title: string;
   detail: string;
   updated: boolean;
@@ -81,6 +81,8 @@ export function PageCardFooter({ title, detail, updated, infoId, infoOpen, onInf
   onReload?: () => void;
   reloading?: boolean;
   open?: { pressed: boolean; onClick(): void };
+  /** The one thing this page is for, named beside its title. */
+  action?: ReactNode;
 }) {
   return (
     <div data-page-footer className="flex min-h-18 items-center gap-3 border-t border-ink/[0.08] px-5 py-4">
@@ -107,6 +109,7 @@ export function PageCardFooter({ title, detail, updated, infoId, infoOpen, onInf
           </button>
         )}
       </div>
+      {action}
       {open && (
         <button type="button" data-page-open aria-pressed={open.pressed} onClick={open.onClick}
           aria-label={t(open.pressed ? "chat.preview.closePage" : "chat.preview.openPage")}
