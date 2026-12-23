@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "widgets": [
+    {
+      "id": "hwTodoFixture1",
+      "botId": "bot-1",
+      "threadId": "thread-1",
+      "title": "To-dos",
+      "size": "medium",
+      "createdAt": 0,
+      "updatedAt": 0,
+      "root": {
+        "type": "Card", "id": "n1", "children": [
+          { "type": "Row", "id": "n2", "children": [
+            { "type": "Icon", "id": "n3", "name": "check-circle", "size": "lg", "color": "success" },
+            { "type": "Title", "id": "n4", "value": "Today", "size": "md" },
+            { "type": "Spacer", "id": "n5" },
+            { "type": "Badge", "id": "n6", "label": "2 of 5", "color": "info" }
+          ] },
+          { "type": "Progress", "id": "n7", "value": 0.4, "label": "Done" },
+          { "type": "ListView", "id": "n8", "gap": 6, "children": [
+            { "type": "ListViewItem", "id": "n9", "onClickAction": { "type": "open_thread", "payload": { "botId": "bot-1", "threadId": "thread-1" } }, "children": [
+              { "type": "Icon", "id": "n10", "name": "check-circle-filled", "color": "success" },
+              { "type": "Text", "id": "n11", "value": "Send the invoice to Priya", "color": "secondary", "truncate": true }
+            ] },
+            { "type": "ListViewItem", "id": "n12", "children": [
+              { "type": "Icon", "id": "n13", "name": "check-circle-filled", "color": "success" },
+              { "type": "Text", "id": "n14", "value": "Book the dentist", "color": "secondary", "truncate": true }
+            ] },
+            { "type": "ListViewItem", "id": "n15", "children": [
+              { "type": "Icon", "id": "n16", "name": "empty-circle" },
+              { "type": "Text", "id": "n17", "value": "Review the launch video cut", "truncate": true },
+              { "type": "Spacer", "id": "n18" },
+              { "type": "Badge", "id": "n19", "label": "Due 4pm", "color": "warning" }
+            ] },
+            { "type": "ListViewItem", "id": "n20", "children": [
+              { "type": "Icon", "id": "n21", "name": "empty-circle" },
+              { "type": "Text", "id": "n22", "value": "Reply to the grant committee", "truncate": true }
+            ] },
+            { "type": "ListViewItem", "id": "n23", "children": [
+              { "type": "Icon", "id": "n24", "name": "empty-circle" },
+              { "type": "Text", "id": "n25", "value": "Renew the domain", "truncate": true },
+              { "type": "Spacer", "id": "n26" },
+              { "type": "Badge", "id": "n27", "label": "Overdue", "color": "danger", "variant": "solid" }
+            ] }
+          ] },
+          { "type": "Divider", "id": "n28" },
+          { "type": "Row", "id": "n29", "children": [
+            { "type": "Caption", "id": "n30", "value": "Updated 9:41" },
+            { "type": "Spacer", "id": "n31" },
+            { "type": "Button", "id": "n32", "label": "Open list", "style": "primary", "onClickAction": { "type": "open_url", "payload": { "url": "https://example.com/todos" } } }
+          ] }
+        ]
+      }
+    }
+  ]
+}

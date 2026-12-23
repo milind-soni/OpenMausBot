@@ -33,7 +33,7 @@ const { setLocale } = await import("@/lib/i18n");
 const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
-const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { UsageAlert, UsageBars, UsageGauges, UsageRows } = await import("./EngineUsage");
 const { SimpleModelTrigger } = await import("./ModelPickerTrigger");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
@@ -232,6 +232,94 @@ describe("the bars", () => {
     expect(limits.limitLine(gemini, NOW)).toBe("Antigravity (Claude and GPT models): 100% used · resets Mon 9:00 AM");
     const rows = mount(createElement(UsageRows, { limit: gemini })).querySelectorAll("[data-usage-row]");
     expect([...rows].map((row) => row.querySelector("span")?.textContent)).toEqual(["Gemini Models 5-hour", "Gemini Models weekly", "Claude and GPT models 5-hour", "Claude and GPT models weekly"]);
+  });
+
+  const antigravityAccount = (): EngineLimit => ({
+    ...claude(100), engine: "antigravity", name: "Antigravity", driver: "antigravity", meter: "Gemini Models", window: "weekly",
+    usedPercent: 100, resetsAt: MONDAY, blocked: false, windows: [
+      { window: "weekly", usedPercent: 100, resetsAt: MONDAY, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 0, resetsAt: RESET, meter: "Gemini Models" },
+      { window: "weekly", usedPercent: 64.2, resetsAt: MONDAY + HOUR, meter: "Claude and GPT models" },
+      { window: "5-hour", usedPercent: 0, resetsAt: null, meter: "Claude and GPT models" },
+    ],
+  });
+
+  it("narrow Antigravity's bars, header outline and alert to the picked model's quota group", () => {
+    const antigravity = antigravityAccount();
+    const forClaude = limits.limitForModel(antigravity, "claude-sonnet-5");
+    const forGemini = limits.limitForModel(antigravity, "gemini-4-neon-high");
+    expect(forClaude).toMatchObject({ meter: "Claude and GPT models", window: "weekly", usedPercent: 64.2, resetsAt: MONDAY + HOUR });
+    expect(forClaude.windows).toHaveLength(2);
+    expect(limits.limitForModel(antigravity, "gpt-6")).toMatchObject({ meter: "Claude and GPT models", usedPercent: 64.2 });
+    expect(forGemini).toMatchObject({ meter: "Gemini Models", window: "weekly", usedPercent: 100, resetsAt: MONDAY });
+    expect(limits.limitForModel(antigravity, "gemini-4-argon")).toMatchObject({ meter: "Gemini Models", usedPercent: 100 });
+    expect(limits.limitForModel(antigravity, "default")).toBe(antigravity);
+    expect(limits.limitForModel(antigravity, "auto")).toBe(antigravity);
+    const blocked = { ...antigravity, blocked: true };
+    expect(limits.limitForModel(blocked, "claude-sonnet-5")).toBe(blocked);
+
+    const antigravityInstance = {
+      instanceId: "antigravity", driverKind: "antigravityAgent", displayName: "Antigravity",
+      models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5", label: "Claude Sonnet 5" }, { id: "gemini-4-neon", label: "Gemini 4 Neon" }] },
+      capabilities: {},
+    } as unknown as InstanceInfo;
+    const read = <Result,>(element: ReturnType<typeof createElement>, pick: (container: HTMLElement) => Result) => {
+      const container = mount(element);
+      const result = pick(container);
+      root!.unmount();
+      root = null;
+      return result;
+    };
+
+    serve([antigravity]);
+    expect(read(createElement(UsageBars, { engine: "antigravity", model: "claude-sonnet-5" }), (container) => [
+      container.querySelector("[data-usage-bars]")?.getAttribute("data-usage-bars"),
+      container.querySelector(".sr-only")?.textContent,
+    ])).toEqual(["fine", expect.stringContaining("Antigravity (Claude and GPT models): 64% used")]);
+
+    const triggerOutline = (model: string) => read(createElement(SimpleModelTrigger, {
+      active: antigravityInstance, selection: { instanceId: "antigravity", model }, attention: undefined, contained: false, size: "md", plain: true, summary: model,
+    }), (container) => container.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"));
+    expect(triggerOutline("claude-sonnet-5")).toBe("some");
+    expect(triggerOutline("gemini-4-neon")).toBe("out");
+
+    expect(read(createElement(UsageAlert, { engine: "antigravity", model: "claude-sonnet-5" }), (container) => container.innerHTML)).toBe("");
+    expect(read(createElement(UsageAlert, { engine: "antigravity", model: "gemini-4-neon" }), (container) => container.querySelector("[data-usage-alert]"))).not.toBeNull();
+
+    fixture.state.instances = [antigravityInstance];
+    expect(read(createElement(UsageBars, { engine: "antigravity", model: "default" }), (container) => container.querySelector("[data-usage-bars]")?.getAttribute("data-usage-bars"))).toBe("fine");
+  });
+
+  it("zero the 5-hour gauge and drop its reset when weekly is at its limit, leaving non-empty weekly windows alone", () => {
+    const readGauge = (limit: EngineLimit, model: string, kind: "short" | "week") => {
+      serve([limit]);
+      const container = mount(createElement(UsageGauges, { engine: "antigravity", model }));
+      const gauge = container.querySelector<HTMLElement>(`[data-usage-gauge="${kind}"]`);
+      const fill = gauge?.querySelector<HTMLElement>("[style]")?.style.width;
+      const info = { tone: gauge?.getAttribute("data-left-tone"), title: gauge?.getAttribute("title"), fill };
+      root!.unmount();
+      root = null;
+      return info;
+    };
+
+    const fullGemini = antigravityAccount();
+    expect(readGauge(fullGemini, "gemini-4-neon", "short")).toEqual({ tone: "out", title: "Gemini Models 5-hour limit · none left", fill: "0%" });
+    expect(readGauge(fullGemini, "gemini-4-neon", "week").tone).toBe("out");
+    expect(readGauge(fullGemini, "claude-sonnet-5", "short").tone).toBe("plenty");
+    expect(readGauge(fullGemini, "claude-sonnet-5", "week").tone).toBe("some");
+
+    const altMeters: EngineLimit = {
+      ...fullGemini,
+      windows: [
+        { window: "weekly", usedPercent: 99.6, resetsAt: MONDAY, meter: "Gemini" },
+        { window: "5-hour", usedPercent: 10, resetsAt: RESET, meter: "Gemini" },
+        { window: "weekly", usedPercent: 20, resetsAt: MONDAY, meter: "Other Models" },
+        { window: "5-hour", usedPercent: 5, resetsAt: RESET, meter: "Other Models" },
+      ],
+    };
+    expect(limits.limitForModel(altMeters, "gemini-4-neon")).toMatchObject({ meter: "Gemini", usedPercent: 99.6 });
+    expect(limits.limitForModel(altMeters, "claude-sonnet-5")).toMatchObject({ meter: "Other Models", usedPercent: 20 });
+    expect(readGauge(altMeters, "gemini-4-neon", "short").tone).toBe("plenty");
   });
 
   it("put a blocked engine's deciding window at its limit until the engine's own reset", () => {

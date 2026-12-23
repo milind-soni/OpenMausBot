@@ -1,7 +1,7 @@
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import type { InspectorEntry, NativeRecord } from "../../shared/inspector";
 import { usdText } from "@/lib/usage";
-export type { InspectorEntry, InspectorPage, NativeRecord } from "../../shared/inspector";
+export type { InspectorEntry, InspectorPage } from "../../shared/inspector";
 
 interface FoldPreview {
   text: string;

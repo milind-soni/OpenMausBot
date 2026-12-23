@@ -30,6 +30,7 @@ export interface AutoVmClaimSlot {
   lazy?: boolean;
   label?: string;
   localVm?: boolean;
+  localVmStartup?: { start: number; end: number };
   /** A Self-hosted VPS desktop: where vm_exec runs its commands once the claim holds it. */
   vps?: { sshAlias: string; container: string };
   pendingReason?: string;
@@ -132,4 +133,9 @@ export function withinBudget<T>(work: Promise<T>, ms: number, message: string): 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
   return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
+
+export function startupOverlap(askedAt: number, now: number, slot?: AutoVmClaimSlot): number {
+  const ready = slot?.claimed && slot.localVmStartup;
+  return ready ? Math.max(0, Math.min(now, ready.end) - Math.max(askedAt, ready.start)) : 0;
 }

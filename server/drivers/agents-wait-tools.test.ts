@@ -37,12 +37,12 @@ describe("wait tools", () => {
     expect(calls).toEqual([["/api/internal/waits", undefined], ["/api/internal/waits/cancel", { method: "POST", body: '{"id":"w1"}' }]]);
   });
 
-  it("defines the three tools in order, with follow_up and never then", () => {
-    expect(WAIT_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual(["wait_until", "list_waits", "cancel_wait"]);
-    expect([...WAIT_TOOL_NAMES]).toEqual(["wait_until", "list_waits", "cancel_wait"]);
+  it("defines the wait and event tools in order, with follow_up and never then", () => {
+    expect(WAIT_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual(["wait_until", "list_waits", "cancel_wait", "automation_event"]);
+    expect([...WAIT_TOOL_NAMES]).toEqual(["wait_until", "list_waits", "cancel_wait", "automation_event"]);
     const waitUntil = WAIT_TOOL_DEFINITIONS.find((tool) => tool.name === "wait_until")!;
     const properties = (waitUntil.inputSchema as unknown as { properties: Record<string, { enum?: string[] }> }).properties;
-    expect(Object.keys(properties)).toEqual(["label", "kind", "url", "text", "path", "process", "bot", "thread", "follow_up", "hours"]);
+    expect(Object.keys(properties)).toEqual(["label", "kind", "url", "text", "path", "process", "bot", "others", "match", "thread", "request", "outcome", "automation_id", "follow_up", "hours"]);
     expect(properties.kind!.enum).toEqual([...WAIT_KINDS]);
     expect(JSON.stringify(WAIT_TOOL_DEFINITIONS)).not.toMatch(/"then"|with then|give then/);
   });
@@ -60,7 +60,8 @@ describe("wait tools", () => {
     expect(list!.description).toMatch(/^Your waits in this chat that have not ended/);
     // The advertised bytes ride every turn that lists it: the catalog wire test budgets them, this keeps them small.
     const [advertised] = availableTools(catalogProfileFromEnv({ OMB_BOT_ID: "scout" })).filter((tool) => tool.name === "wait_until");
-    expect(JSON.stringify(advertised).length).toBeLessThan(1_250);
+    expect(Buffer.byteLength(JSON.stringify(advertised))).toBeLessThan(1_700);
+    expect(properties.kind!.description).toContain("thread_settled");
   });
 });
 
@@ -69,14 +70,14 @@ const waitNames = (env: Record<string, string>) =>
 
 describe("which wait tools a conversation is listed", () => {
   // The list is the same on every turn of a chat, so the provider's cached prompt carries over whether a wait is open or not.
-  it("lists a direct chat all three, with or without a wait in it", () => {
-    expect(waitNames({})).toEqual(["wait_until", "list_waits", "cancel_wait"]);
+  it("lists a direct chat all four, with or without a wait in it", () => {
+    expect(waitNames({})).toEqual(["wait_until", "list_waits", "cancel_wait", "automation_event"]);
   });
 
-  it("marks list_waits read-only, and nothing else of the three", () => {
+  it("marks list_waits read-only, and no other wait or event tool", () => {
     const tools = availableTools(catalogProfileFromEnv({ OMB_BOT_ID: "scout" })).filter((tool) => WAIT_TOOL_NAMES.has(tool.name));
     expect(tools.map((tool) => [tool.name, Boolean((tool as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint)]))
-      .toEqual([["wait_until", false], ["list_waits", true], ["cancel_wait", false]]);
+      .toEqual([["wait_until", false], ["list_waits", true], ["cancel_wait", false], ["automation_event", false]]);
   });
 
   it("lists a room none of them: a room holds no wait", () => {
@@ -114,7 +115,7 @@ describe("the wait tools in a chat with no wait", () => {
 
   it("lists them, and they answer plainly that there is nothing to list or cancel", async () => {
     const listed = (await send({}, "tools/list")).result!.tools!.map((tool) => tool.name);
-    expect(listed).toEqual(expect.arrayContaining(["wait_until", "list_waits", "cancel_wait"]));
+    expect(listed).toEqual(expect.arrayContaining(["wait_until", "list_waits", "cancel_wait", "automation_event"]));
     reached.length = 0;
     expect(await answer({}, "list_waits")).toEqual({ text: "You are not waiting for anything in this chat.", isError: false });
     expect(await answer({}, "cancel_wait", { id: "w1" })).toEqual({ text: "You are not waiting for anything in this chat, so there is nothing to cancel.", isError: true });
@@ -133,6 +134,7 @@ describe("the wait tools in a chat with no wait", () => {
 
   it("refuses the wait tools in a room as tools the room is not given", async () => {
     reached.length = 0;
+    expect(await answer({ OMB_ROOM: "1" }, "automation_event")).toEqual({ error: "Unknown tool: automation_event" });
     expect(await answer({ OMB_ROOM: "1" }, "cancel_wait", { id: "w1" })).toEqual({ error: "Unknown tool: cancel_wait" });
     expect(await answer({ OMB_ROOM: "1" }, "list_waits")).toEqual({ error: "Unknown tool: list_waits" });
     expect(reached).toEqual([]);

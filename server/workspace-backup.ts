@@ -1,7 +1,7 @@
 // Encrypted filesystem snapshot: quiesce writers before create/commit; restore runs before config/store load.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt } from "node:crypto";
 import {
-  chmodSync, closeSync, constants, cpSync, createReadStream, createWriteStream, existsSync,
+  chmodSync, closeSync, constants, createReadStream, createWriteStream, existsSync,
   fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
   readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync,
 } from "node:fs";
@@ -16,7 +16,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRegistryCopy, setAsideRequestFor, threadRowsFile, LINK_STATE_FILES, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRegistryCopy, setAsideRequestFor, threadRowsFile, LINK_STATE_FILES, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWalkPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -55,7 +55,7 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
   // folder, which no admin reads.
   "engine-homes",
-  WAITS_FILE,
+  WAITS_FILE, "waits-events.json",
   // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
   // one that wrote it, it would stop that server on every start; the destination keeps its own.
   "data-format.json",
@@ -90,7 +90,7 @@ interface RestoreJournal {
 export interface CreateWorkspaceBackupOptions {
   password: string;
   clientState?: WorkspaceBackupClientState;
-  appVersion?: string; inlineRegistry?: Partial<Record<RegistryPart, unknown>>;
+  appVersion?: string; inlineRegistry?: Partial<Record<RegistryPart, unknown>>; coreOnly?: boolean;
 }
 type CreatedWorkspaceBackup = { id: string; path: string; summary: WorkspaceBackupSummary };
 export interface WorkspaceRestoreResult {
@@ -110,13 +110,13 @@ function excluded(name: string): boolean {
 }
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
-    (path !== folded && ["config.json", "webhooks.json"].includes(folded)));
+  return !legacyMailboxCredentialPath(folded) && !legacyVmAppProfilePath(path) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+    (path !== folded && ["config.json", "webhooks.json", "webhooks-events.json"].includes(folded)));
 }
 function preserved(name: string): boolean {
   // An existing WAL/SHM belongs to the old database, and existing waits to the old chats: neither may accompany restored ones.
   const folded = name.toLowerCase();
-  return excluded(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE && !threadRowsFile(folded);
+  return excluded(folded) && !LIVE_DATABASE_SIDECARS.has(folded) && folded !== WAITS_FILE && folded !== "waits-events.json" && !threadRowsFile(folded);
 }
 function keptInPlace(name: string): boolean {
   return preserved(name) || name.toLowerCase() === "sessions.json.open";
@@ -174,7 +174,7 @@ function privateMetadata(manifest: Manifest): WorkspaceBackupPrivateMetadata {
   return { summary: manifest.summary, clientState: manifest.clientState };
 }
 const HOME_FIELDS = new Set(["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
-function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = []): void {
+function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly FollowedTopLevelLink[] = [], coreOnly = false): void {
   const configPath = join(dataDir, "config.json");
   const config = existsSync(configPath) ? privateJson(configPath) : {};
   const instances = record(config) && record(config.instances) ? config.instances : {};
@@ -186,7 +186,7 @@ function assertLocalAuthOutsideSnapshot(dataDir: string, followed: readonly Foll
     const resolved = resolve(expanded);
     const exists = entryExists(resolved);
     // A followed link into a provider's own login folder carries its sign-in; one into a home folder need not.
-    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path));
+    const carried = (found: string, path = found.replaceAll("\\", "/")) => !path || !(excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || backupScopeExcluded(path, coreOnly));
     if (dataRelativePaths(exists ? realpathSync(dataDir) : resolve(dataDir), followed, exists ? realpathSync(resolved) : resolved, !HOME_FIELDS.has(field)).some((found) => carried(found))) throw new Error(`Provider authentication storage (${field}) is inside backed-up workspace files. Move that login storage into the excluded providers folder or outside this workspace before backing up or restoring.`);
   };
   const environments = [process.env, ...Object.values(instances).filter(record).map((instance) => ({ ...process.env, ...(record(instance.environment) ? instance.environment : {}) }))];
@@ -317,7 +317,7 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
 export async function createWorkspaceBackupSnapshot(dataDir: string, options: CreateWorkspaceBackupOptions, jobId?: string): Promise<CreatedWorkspaceBackup> {
   if (Object.hasOwn(options, "credentials")) throw new Error("Workspace backups do not transfer credentials.");
   const linksOut = topLevelLinksOut(realpathSync(dataDir)), walked = linksOut.filter((link) => !excluded(link.name) && !LEGACY_SIDECARS.has(link.name));
-  assertLocalAuthOutsideSnapshot(dataDir, linksOut);
+  assertLocalAuthOutsideSnapshot(dataDir, linksOut, options.coreOnly);
   const salt = randomBytes(16);
   const key = await passwordKey(options.password, salt);
   const job = newJob(dataDir, jobId);
@@ -332,7 +332,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   let skippedDependencies = 0;
   let skippedWorkLinks = 0;
   let copiedLinks = 0;
-  const leftLinks: string[] = [], leftProfiles: string[] = [], moved: FollowedTopLevelLink[] = [];
+  const leftLinks: string[] = [], leftProfiles: string[] = [], leftSpecialFiles: string[] = [], moved: FollowedTopLevelLink[] = [];
   try {
     const root = realpathSync(dataDir);
     await snapshotDatabases(root, snapshot);
@@ -342,16 +342,15 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
       stripTeamPrivate({ messages: join(snapshot, SNAPSHOT_DATABASES["messages.db"]!), runtime: join(snapshot, SNAPSHOT_DATABASES["runtime.db"]!) }, privacy);
       warnings.push(TEAM_PRIVATE_NOTE);
     }
-    const walk = (directory: string, prefix = "", chain: string[] = [root]) => {
+    const walk = (directory: string, prefix = "", chain: string[] = [root], sourcePrefix = prefix) => {
       for (const name of readdirSync(directory).sort()) {
         if (!prefix && (excluded(name) || LEGACY_SIDECARS.has(name))) continue;
-        const path = prefix ? `${prefix}/${name}` : name;
-        if (excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path)) continue;
+        const path = prefix ? `${prefix}/${name}` : name, sourcePath = sourcePrefix ? `${sourcePrefix}/${name}` : name;
+        if (excludedWalkPath(path, options.coreOnly) || (sourcePath !== path && excludedWalkPath(sourcePath, options.coreOnly))) continue;
         if (privacy && omittedAsTeamPrivate(path, privacy)) continue;
         // Reject noncanonical spellings: a case-sensitive host must not export auth paths active on Windows/Mac.
-        if (forbiddenArchivePath(path)) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
-        if (!validRelative(path)) throw new Error(`Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`);
-        let source = join(directory, name);
+        if (forbiddenArchivePath(path) || (sourcePath !== path && forbiddenArchivePath(sourcePath))) throw new Error("A workspace filename conflicts with a protected authentication or runtime path.");
+        let source = join(directory, name), nextSourcePrefix = sourcePath;
         let stat = lstatSync(source);
         if (installedDependencyFolder(source, name, stat)) {
           skippedDependencies++;
@@ -359,6 +358,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         }
         if (bytecodeCache(name, stat)) continue;
         if (prefix && browserProfileFolder(source, stat)) { leftProfiles.push(path); continue; }
+        if (canOmitSpecialFile(path, stat)) { leftSpecialFiles.push(path); continue; }
+        if (!validRelative(path)) throw new Error(`Cannot back up a name that cannot be restored on every supported platform, such as one with ":" or "\\", a trailing dot or space, or a Windows device name like CON or AUX; rename it first: ${path}`);
         // A link a bot made in a conversation's folder, or in Team files (which a bot may be let to write), is never
         // followed or carried, and never stops the backup.
         if (stat.isSymbolicLink() && path.startsWith("team-files/")) {
@@ -373,23 +374,26 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           let target: string;
           // In a bot's folder, a link to nothing (a browser's SingletonLock) or to outside the data folder is left out and
           // named in the backup's note; anywhere else it still stops the backup.
-          const leave = path.startsWith("workspaces/");
+          const leave = canOmitRuntimeLink(path);
           try { target = realpathSync(source); } catch { if (leave) { leftLinks.push(path); continue; } throw new Error(`Cannot back up dangling symbolic link: ${path}`); }
           const rel = dataRelativePath(root, prefix ? walked : [], target);
           const followed = rel === undefined && !prefix;
           if (!followed) {
             if (rel === undefined) { if (leave) { leftLinks.push(path); continue; } throw new Error(`Cannot back up symbolic link outside the workspace: ${path}`); }
             const portableRel = rel.replaceAll("\\", "/");
+            if (excludedSymlinkTargetPath(portableRel, options.coreOnly) || forbiddenArchivePath(portableRel)) {
+              if (leave) { leftLinks.push(path); continue; }
+              throw new Error(`Cannot back up symbolic link to excluded or protected path: ${path}`);
+            }
             // Only the app's disposable native-discovery links may be omitted; any other link is user data.
             if (/^workspaces\/[^/]+\/\.(?:claude|agents|grok)\/skills\/[^/]+$/.test(path) &&
               portableRel.startsWith(`workspaces/${path.split("/")[1]}/skills/`)) {
               skippedLinks++;
               continue;
             }
-            const workspace = /^workspaces\/[^/]+\//.exec(path)?.[0];
-            if (!workspace || !portableRel.startsWith(workspace)) {
-              throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
-            }
+            const workspace = /^(?:workspaces|vm-homes)\/[^/]+\/|^vm-home\//.exec(path)?.[0];
+            if (!workspace || !portableRel.startsWith(workspace)) throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
+            nextSourcePrefix = portableRel;
           }
           if (chain.some((folder) => pathUnder(target, folder) !== undefined)) {
             throw userErrorThrown("serverError.backup.recursiveLink", { path });
@@ -397,6 +401,8 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           if (followed && carriedTwice(moved, target)) throw new Error(`Cannot back up user-created symbolic link; replace it with regular files first: ${path}`);
           source = target;
           stat = lstatSync(source);
+          if (canOmitSpecialFile(path, stat)) { leftSpecialFiles.push(path); continue; }
+          if (prefix && browserProfileFolder(source, stat)) { leftProfiles.push(path); continue; }
           if (followed) moved.push({ name, target }); else copiedLinks++;
         }
         if (entries.length >= MAX_WORKSPACE_BACKUP_FILES) throw new Error("The workspace exceeds the 100,000-entry backup limit.");
@@ -407,16 +413,16 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
         if (stat.isDirectory()) {
           folder(destination);
           entries.push({ path, type: "directory", size: 0, mode: 0o700 });
-          walk(source, path, [...chain, source]);
+          walk(source, path, [...chain, source], nextSourcePrefix);
         } else if (stat.isFile()) {
           // Said before a copy that could take minutes: Data tables are the files a workspace grows past the limit with.
           if (DATA_TABLES.test(path) && bytes + stat.size > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes + stat.size, dataBytes + stat.size);
           let copied: { size: number; mode: number; sha256: string };
           const part: RegistryPart | null = path === "bots.json" ? "bots" : path === "groups.json" ? "rooms" : null; const inline = part ? (options.inlineRegistry?.[part] ?? (privacy && part === "bots" ? readRegistryFolder(root, { read: privateText, at: { bots: source } }).records("bots") : materializedRegistryRecords(root, part, { read: privateText, at: { [part]: source } }))) : undefined;
-          if (inline !== undefined || path === "config.json" || path === "webhooks.json" || (privacy && path === "routines.json")) {
+          if (inline !== undefined || path === "config.json" || path === "webhooks.json" || path === "webhooks-events.json" || (privacy && (path === "routines.json" || path === "routines-events.json"))) {
             if (inline !== undefined) writeJson(destination, privacy && part === "bots" ? withoutTeamPrivate(inline, privacy) : inline);
             else if (path === "config.json") writeJson(destination, portableWorkspaceConfig(privateJson(source)));
-            else if (path === "routines.json") writeJson(destination, routinesWithoutTeamPrivate(privateJson(source), options.inlineRegistry?.bots ?? readRegistryFolder(root, { read: privateText }).records("bots"), privacy!));
+            else if (path === "routines.json" || path === "routines-events.json") writeJson(destination, routinesWithoutTeamPrivate(privateJson(source), options.inlineRegistry?.bots ?? readRegistryFolder(root, { read: privateText }).records("bots"), privacy!));
             else {
               const value = privateJson(source); if (!record(value)) throw new Error("Invalid webhook definitions in workspace backup.");
               if (Array.isArray(value.webhooks)) for (const webhook of value.webhooks) if (record(webhook)) { delete webhook.secretHash; delete webhook.sealedSecret; }
@@ -440,12 +446,15 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     if (leftProfiles.length) warnings.push(`${leftProfiles.length} browser profile folder(s) in bot folders were left out with their sign-ins, cookies and caches; sign in again after restoring: ${examplePaths(leftProfiles)}.`);
     if (leftLinks.length) warnings.push(`${leftLinks.length} symbolic link(s) in bot folders were left out because they point to nothing or outside this backup: ${examplePaths(leftLinks)}.`);
     if (skippedWorkLinks) warnings.push(`${skippedWorkLinks} symbolic link(s) in conversation work folders were omitted; what they point to is outside this backup.`);
+    if (leftSpecialFiles.length) warnings.push(`${leftSpecialFiles.length} live socket or FIFO file(s) in workspace or private desktop folders were omitted: ${examplePaths(leftSpecialFiles)}.`);
+    if (options.coreOnly) warnings.push("Core-only backup: conversation work folders and private desktop home folders were excluded and are kept in place on restore.");
     const summary: WorkspaceBackupSummary = {
       format: "openmaus.workspace-backup", version: 1, id: job.id, createdAt: new Date().toISOString(),
       appVersion: options.appVersion ?? "unknown", files: entries.filter((entry) => entry.type === "file").length,
       directories: entries.filter((entry) => entry.type === "directory").length, bytes,
       bots: countRoster(join(snapshot, "data"), "bots"), groups: countRoster(join(snapshot, "data"), "rooms"),
       ...databaseCounts(join(snapshot, "data", "messages.db")),
+      ...(options.coreOnly ? { scope: "core-only" as const } : {}),
       exclusions: EXCLUSION_NOTES, warnings,
     };
     const manifest: Manifest = {
@@ -480,7 +489,8 @@ function validateManifest(value: unknown): Manifest {
     value.sourceDataDir === posix.parse(value.sourceDataDir).root || value.sourceDataDir === win32.parse(value.sourceDataDir).root ||
     value.sourceDataDir.replaceAll("\\", "/").split("/").some((part) => part === "." || part === "..") ||
     Object.keys(value).some((key) => !["summary", "sourceDataDir", "clientState", "entries"].includes(key)) ||
-    Object.keys(value.summary).some((key) => !["format", "version", "id", "createdAt", "appVersion", "files", "directories", "bytes", "bots", "groups", "threads", "messages", "exclusions", "warnings"].includes(key)) || !record(value.clientState) ||
+    Object.keys(value.summary).some((key) => !["format", "version", "id", "createdAt", "appVersion", "files", "directories", "bytes", "bots", "groups", "threads", "messages", "scope", "exclusions", "warnings"].includes(key)) ||
+    (value.summary.scope !== undefined && value.summary.scope !== "core-only") || !record(value.clientState) ||
     !Object.values(value.clientState).every((item) => typeof item === "string") || !Array.isArray(value.entries) ||
     value.entries.length > MAX_WORKSPACE_BACKUP_FILES) throw new Error("Invalid or unsupported workspace backup metadata.");
   if (Object.keys(value.clientState).some((key) => !WORKSPACE_BACKUP_CLIENT_KEYS.includes(key as typeof WORKSPACE_BACKUP_CLIENT_KEYS[number])) ||
@@ -496,6 +506,7 @@ function validateManifest(value: unknown): Manifest {
   let files = 0;
   for (const raw of value.entries) {
     if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) || forbiddenArchivePath(raw.path) ||
+      (value.summary.scope === "core-only" && backupScopeExcluded(raw.path.toLowerCase(), true)) ||
       Object.keys(raw).some((key) => !["path", "type", "size", "mode", "sha256"].includes(key)) ||
       !["file", "directory"].includes(String(raw.type)) || !Number.isSafeInteger(raw.size) || (raw.size as number) < 0 ||
       ![0o600, 0o700].includes(raw.mode as number) || names.has(raw.path.toLowerCase())) throw new Error("Unsafe or duplicate workspace backup entry.");
@@ -610,8 +621,8 @@ function validateStaged(directory: string, expected?: Map<string, { type: string
     const config = privateJson(join(data, "config.json"));
     if (JSON.stringify(config) !== JSON.stringify(portableWorkspaceConfig(config))) throw new Error("Workspace backup contains non-portable connection settings.");
   }
-  if (existsSync(join(data, "webhooks.json"))) {
-    const value = privateJson(join(data, "webhooks.json"));
+  for (const name of ["webhooks.json", "webhooks-events.json"]) if (existsSync(join(data, name))) {
+    const value = privateJson(join(data, name));
     const carries = (webhook: unknown, fields: string[]) => record(webhook) && fields.some((field) => Object.hasOwn(webhook, field));
     if (!record(value) || Array.isArray(value.webhooks) && value.webhooks.some((webhook) => carries(webhook, ["secretHash", "sealedSecret"]))
       || Array.isArray(value.deleted) && value.deleted.some((entry) => record(entry) && carries(entry.webhook, ["sealedSecret"]))) throw new Error("Workspace backup contains webhook credentials.");
@@ -721,12 +732,12 @@ function rollback(dataDir: string, journal: RestoreJournal): void {
 }
 
 function prepareRestore(dataDir: string, id: string, manifest: Manifest): string {
-  assertLocalAuthOutsideSnapshot(dataDir);
+  assertLocalAuthOutsideSnapshot(dataDir, [], manifest.summary.scope === "core-only");
   const job = jobPath(dataDir, id);
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path));
+  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !legacyVmAppProfilePath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);
@@ -753,7 +764,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
     paths.definitions(value);
     if (Array.isArray(value)) for (const group of value) if (record(group) && typeof group.bulletin === "string") group.bulletin = paths.text(group.bulletin);
   }, roster("rooms"));
-  for (const name of ["config.json", "routines.json", "calendar-calls.json"]) changeJson(name, (value) => paths.definitions(value));
+  for (const name of ["config.json", "routines.json", "routines-events.json", "calendar-calls.json"]) changeJson(name, (value) => paths.definitions(value));
   for (const entry of installed) {
     if (entry.type !== "file" || entry.size > MAX_METADATA_BYTES || !INSTRUCTION_FILE.test(entry.path)) continue;
     const before = readFileSync(join(prepared, entry.path), "utf8");
@@ -766,22 +777,8 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   if (existsSync(oldConfig) || existsSync(newConfig)) {
     writeJson(newConfig, restoredWorkspaceConfig(existsSync(newConfig) ? privateJson(newConfig) : {}, existsSync(oldConfig) ? privateJson(oldConfig) : {}));
   }
-  const browserHomes = ["vm-home"];
-  const vmHomes = join(dataDir, "vm-homes");
-  if (entryExists(vmHomes)) {
-    if (!lstatSync(vmHomes).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
-    for (const name of readdirSync(vmHomes)) if (validRelative(name) && !excludedWorkspaceAuthPath(`vm-homes/${name}`)) browserHomes.push(`vm-homes/${name}`);
-  }
-  for (const home of browserHomes) {
-    const homePath = join(dataDir, home);
-    if (!entryExists(homePath)) continue;
-    if (!lstatSync(homePath).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
-    const source = join(dataDir, home, ".browser-profiles");
-    if (!entryExists(source)) continue;
-    folder(join(prepared, home));
-    cpSync(source, join(prepared, home, ".browser-profiles"), { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
-  }
-  changeJson("routines.json", (value) => {
+  if (manifest.summary.scope !== "core-only") preserveDestinationVmHomeDirs(dataDir, prepared, validRelative, folder);
+  for (const name of ["routines.json", "routines-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid routine definitions in workspace backup.");
     if (Array.isArray(value.routines)) for (const routine of value.routines) if (record(routine)) {
       routine.enabled = false;
@@ -798,9 +795,9 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
       }
     }
   });
-  changeJson("webhooks.json", (value) => {
+  for (const name of ["webhooks.json", "webhooks-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid webhook definitions in workspace backup.");
-    const destination = existsSync(join(dataDir, "webhooks.json")) ? privateJson(join(dataDir, "webhooks.json")) : {};
+    const destination = existsSync(join(dataDir, name)) ? privateJson(join(dataDir, name)) : {};
     const oldHooks = record(destination) && Array.isArray(destination.webhooks) ? destination.webhooks : [];
     if (Array.isArray(value.webhooks)) for (const webhook of value.webhooks) if (record(webhook)) {
       webhook.enabled = false;
@@ -816,7 +813,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
     if (!record(value)) throw new Error("Invalid calendar definitions in workspace backup.");
     if (Array.isArray(value.calls)) for (const call of value.calls) if (record(call)) call.nextRunAt = null;
   });
-  changeJson("app-triggers.json", (value) => {
+  for (const name of ["app-triggers.json", "app-triggers-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid app automations in workspace backup.");
     if (Array.isArray(value.triggers)) for (const trigger of value.triggers) if (record(trigger)) trigger.enabled = false;
   });
@@ -927,8 +924,8 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
     const previous = readJournal(journalFile);
     if (previous.phase === "applying") {
       rollback(dataDir, previous);
-      writeJson(journalFile, { ...previous, phase: "rolled-back" });
       rmSync(pendingFile, { force: true });
+      writeJson(journalFile, { ...previous, phase: "rolled-back" });
       return { restored: false, rolledBack: true, id: previous.id, safetyCopyPath: join(root, `safety-${previous.id}`) };
     }
     if (previous.phase === "committed" && existsSync(pendingFile)) {
@@ -954,28 +951,29 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
   const staged = join(jobPath(dataDir, pending.id), "staged");
   const manifest = checked ? validateManifest(privateJson(join(staged, "manifest.json"))) : validateStaged(staged); onChecked();
   const prepared = prepareRestore(dataDir, pending.id, manifest);
-  folder(join(safetyCopyPath, "data"));
+  const coreOnlyRestore = manifest.summary.scope === "core-only";
   const journal: RestoreJournal = {
     id: pending.id, phase: "applying",
-    existing: readdirSync(dataDir).filter((name) => !keptInPlace(name)).sort(),
+    existing: readdirSync(dataDir).filter((name) => !keptInPlace(name) && !(coreOnlyRestore && coreOnlyKeptDir(name))).sort(),
     incoming: readdirSync(prepared).sort(),
   };
   // Names are checked before any move is recorded; a restored root never traverses an archive-controlled directory.
   for (const name of [...journal.existing, ...journal.incoming]) {
-    if (!validRelative(name) || name.includes("/") || preserved(name)) throw new Error("Unsafe workspace restore target.");
+    if (!validRelative(name) || name.includes("/") || preserved(name) || (coreOnlyRestore && coreOnlyKeptDir(name))) throw new Error("Unsafe workspace restore target.");
   }
-  writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
-  if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));
   writeJson(journalFile, journal);
   try {
+    folder(join(safetyCopyPath, "data"));
+    writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
+    if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));
     for (const name of journal.existing) renameSync(join(dataDir, name), join(safetyCopyPath, "data", name));
     for (const name of journal.incoming) if (entryExists(join(prepared, name))) renameSync(join(prepared, name), join(dataDir, name));
     finishRestore(dataDir, pending.id, false);
     writeJson(journalFile, { ...journal, phase: "committed" });
   } catch (error) {
     rollback(dataDir, journal);
-    writeJson(journalFile, { ...journal, phase: "rolled-back" });
     rmSync(pendingFile, { force: true });
+    writeJson(journalFile, { ...journal, phase: "rolled-back" });
     throw new Error("The workspace restore failed and the previous workspace was recovered.", { cause: error });
   }
   return finishRestore(dataDir, pending.id);
@@ -996,5 +994,5 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
 }
 
 export function omittedFromWorkspaceBackup(path: string): boolean {
-  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
+  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
 }
