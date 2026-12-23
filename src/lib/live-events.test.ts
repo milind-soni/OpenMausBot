@@ -636,6 +636,55 @@ describe("live events supervisor", () => {
     stop();
   });
 
+  it.each(["dropped", "stale"])("receives notifications after a %s stream recovers on a hidden desktop", async (loss) => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const onFrame = vi.fn();
+    const stop = openLiveEvents(
+      { onFrame, onSnapshotRequired: async () => true, staleMs: 1_000, retryMinMs: 100 },
+      { ...test.platform, asleepElsewhere: async () => false },
+    );
+    try {
+      test.sources[0].open();
+      if (loss === "dropped") test.sources[0].error();
+      else test.setNow(1_000);
+      await vi.advanceTimersByTimeAsync(loss === "dropped" ? 100 : 500);
+      expect(test.sources).toHaveLength(2);
+      test.sources[1].open();
+      test.sources[1].message({ kind: "notify" });
+      expect(onFrame).toHaveBeenCalledWith({ kind: "notify" });
+    } finally {
+      stop();
+    }
+  });
+
+  it("waits for the network and checks Cloud sleep before a hidden desktop reconnects", async () => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const asleepElsewhere = vi.fn(async () => true);
+    const stop = openLiveEvents(
+      { onFrame: vi.fn(), onSnapshotRequired: async () => true },
+      { ...test.platform, asleepElsewhere },
+    );
+    try {
+      test.setOnline(false);
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(asleepElsewhere).not.toHaveBeenCalled();
+      expect(test.sources).toHaveLength(1);
+      test.setOnline(true);
+      test.windowTarget.emit("focus");
+      test.windowTarget.emit("omb:retry-live-events");
+      test.windowTarget.emit("online");
+      await Promise.resolve();
+      expect(asleepElsewhere).toHaveBeenCalledWith(false);
+      expect(livePhase()).toBe("asleep");
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
   it("does not churn a suspended hidden stream and recovers once visible", () => {
     const test = harness({ visible: false });
     const stop = openLiveEvents(

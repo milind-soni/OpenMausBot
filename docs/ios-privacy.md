@@ -69,11 +69,16 @@ account. A user may separately sign in on the desktop to enable the optional
   documents are stored in the attachments directory on the user's computer with
   generated names and owner-only file permissions. Individual images are
   limited to 10 MiB, documents to 25 MiB, and one message to four items and
-  50 MiB total. The computer refuses new uploads after 512 MiB of attachments
-  rather than silently deleting files referenced by older conversations.
+  50 MiB total. Attachment storage defaults to 4 GiB on a local or self-hosted
+  computer and 8 GiB on personal and team Cloud services. A server operator can
+  override either default by setting `OMB_ATTACHMENTS_MAX_BYTES` to a positive
+  whole number of bytes. The service refuses uploads that would exceed the
+  limit and keeps files referenced by older conversations. The storage total
+  shown in Settings includes retained originals. The upload check excludes
+  those originals, so uploads can still succeed when the total exceeds the limit.
   Voice notes an agent sends are mp3 files in that same attachments directory
   with generated names and the same owner-only permissions, and they count
-  against the same 512 MiB quota.
+  against the same storage limit.
   In-chat selections remain in memory until the message succeeds or the draft
   is discarded. Temporary Share-extension copies are removed after a completed
   send or cancellation. If iOS terminates the extension mid-transfer, the next

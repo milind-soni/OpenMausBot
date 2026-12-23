@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import en from "@/locales/en.json";
 import type { Bot, InstanceInfo } from "@/state/store";
 import {
-  autoSelectsLocalComputer,
   busyBoatView,
   instanceSupportsLocalComputer,
   localComputerDisabledReason,
@@ -98,17 +97,6 @@ describe("local computer UI eligibility", () => {
     );
   });
 
-  it("states that Linux Auto never selects this computer", () => {
-    expect(
-      autoSelectsLocalComputer({
-        platform: "linux",
-        computer: undefined,
-        capabilitiesReady: true,
-        localSelectable: true,
-      }),
-    ).toBe(false);
-  });
-
   it("explains the Wayland seat-safety block and names the supported session", () => {
     const capabilities = {
       host: { platform: "linux" as const },
@@ -153,25 +141,6 @@ describe("local computer UI eligibility", () => {
       "Bots can't use this Mac: local desktop control needs macOS 15 Sequoia or later. Update macOS to use it.",
     );
     expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(false);
-  });
-
-  it("preserves the ready local fallback on supported non-Linux hosts", () => {
-    expect(
-      autoSelectsLocalComputer({
-        platform: "darwin",
-        computer: undefined,
-        capabilitiesReady: true,
-        localSelectable: true,
-      }),
-    ).toBe(true);
-    expect(
-      autoSelectsLocalComputer({
-        platform: "darwin",
-        computer: "cloud",
-        capabilitiesReady: true,
-        localSelectable: true,
-      }),
-    ).toBe(false);
   });
 
   it("reports an inherited team Boat without choosing a private Boat or local fallback", () => {

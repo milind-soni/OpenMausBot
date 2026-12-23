@@ -62,6 +62,7 @@ export function WorkspaceBackupSummaryView({ summary }: { summary: WorkspaceBack
       <dt className="text-ink-secondary">{t("backup.files")}</dt><dd className="text-ink">{summary.files}</dd>
       <dt className="text-ink-secondary">{t("backup.bytes")}</dt><dd className="text-ink">{summary.bytes.toLocaleString(intlLocale())}</dd>
     </dl>
+    {summary.scope === "core-only" && <p data-backup-scope="core-only" className="mt-3 text-[12px] font-medium text-ink">{t("backup.coreOnlyPreviewNotice")}</p>}
     {summary.warnings.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-4 text-[12px] text-warning">{summary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
     {summary.exclusions.length > 0 && <div className="mt-3 text-[12px] text-ink-secondary"><p className="font-medium">{t("backup.exclusions")}</p><ul className="mt-1 list-disc space-y-1 pl-4">{summary.exclusions.map((exclusion, index) => <li key={index}>{exclusion}</li>)}</ul></div>}
   </div>;
@@ -99,6 +100,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [error, setError] = useState<string | null>(null);
   const [exportPassword, setExportPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [coreOnly, setCoreOnly] = useState(false);
   const [importPassword, setImportPassword] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [uploadedId, setUploadedId] = useState<string | null>(null);
@@ -126,6 +128,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [waitDialog, setWaitDialog] = useState(false);
   /** Held in memory only, while an export waits, and dropped when the wait ends. */
   const waitPassword = useRef<string | null>(null);
+  const waitCoreOnly = useRef(false);
   /** The export request the wait started, while it runs. */
   const waitRequest = useRef<string | null>(null);
   const startWaited = useRef<() => Promise<boolean>>(async () => false);
@@ -236,13 +239,17 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   };
 
   /** Asks for an export under a fresh id (a refused one stays under its own for an hour); its id once taken. */
-  const requestExport = async (password: string): Promise<string | null> => {
+  const requestExport = async (password: string, coreOnlyScope = false): Promise<string | null> => {
     const id = randomUuid();
     rememberExportRequest(id);
     try {
       await api(exportJobPath(id), {
         method: "POST", timeoutMs: 10_000,
-        body: JSON.stringify({ password, clientState: collectWorkspaceClientState() }),
+        body: JSON.stringify({
+          password,
+          clientState: collectWorkspaceClientState(),
+          ...(coreOnlyScope ? { coreOnly: true } : {}),
+        }),
       });
     } catch (cause) {
       if (!retryableExportRequest(cause)) {
@@ -262,19 +269,19 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const exportBackup = () => {
     if (!validPassword(exportPassword) || exportPassword !== confirmPassword) return;
     // Asked for up front; the export itself starts once the workspace is quiet, while this page stays open.
-    if (waitDialog) { waitPassword.current = exportPassword; closeExport(); setRefused(null); waiter.arm(); return; }
+    if (waitDialog) { waitPassword.current = exportPassword; waitCoreOnly.current = coreOnly; closeExport(); setRefused(null); waiter.arm(); return; }
     return perform("export", async () => {
       setRefused(null);
       // Exported by hand: a wait for the same export ends, so it never makes a second.
       waiter.cancel();
-      if (await requestExport(exportPassword)) closeExport();
+      if (await requestExport(exportPassword, coreOnly)) closeExport();
     });
   };
   startWaited.current = async () => {
     const password = waitPassword.current;
     if (!password || lock.current || exportPending || !status || status.busy || status.pendingRestore) return false;
     let began = false;
-    await perform("export", async () => { const id = await requestExport(password); if (id) { waitRequest.current = id; began = true; } });
+    await perform("export", async () => { const id = await requestExport(password, waitCoreOnly.current); if (id) { waitRequest.current = id; began = true; } });
     return began;
   };
 
@@ -322,7 +329,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
 
   const disabled = busy !== null || exportPending || !status || status.busy || Boolean(status.pendingRestore);
   // Each dialog starts without the other's (or its own last) failure.
-  const closeExport = () => { setExporting(false); setWaitDialog(false); setExportPassword(""); setConfirmPassword(""); setError(null); };
+  const closeExport = () => { setExporting(false); setWaitDialog(false); setExportPassword(""); setConfirmPassword(""); setCoreOnly(false); setError(null); };
   const closeImport = () => { transfer.current?.abort(); dropUpload(); setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); };
   // What the workspace waits for, looked at again while it waits for something or an export waits for it. A page out of
   // sight asks nothing unless an export waits (api's `background`).
@@ -392,6 +399,20 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           <SettingsField label={t("backup.confirmPassword")}>
             <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required disabled={disabled} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={SETTINGS_INPUT} />
           </SettingsField>
+          <label className="flex cursor-pointer items-start gap-2 text-[13px] leading-[18px] text-ink">
+            <input
+              type="checkbox"
+              data-backup-core-only=""
+              disabled={disabled}
+              checked={coreOnly}
+              onChange={(event) => setCoreOnly(event.target.checked)}
+              className="mt-0.5 shrink-0 accent-accent"
+            />
+            <span>
+              <span className="block font-medium">{t("backup.coreOnlyLabel")}</span>
+              <span className="block text-[12px] leading-4 text-ink-secondary">{t("backup.coreOnlyHint")}</span>
+            </span>
+          </label>
           {error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button type="button" className="ui-button" onClick={closeExport}>{t("common.cancel")}</button>

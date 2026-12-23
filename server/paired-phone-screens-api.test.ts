@@ -1,0 +1,122 @@
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { denyReason } from "../companion/src/routes.ts";
+import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
+
+const FOLDER = resolve(tmpdir());
+
+// The companion's mark alone makes a request a paired device's to the harness, so each phone call here is also
+// checked against the companion's own allowlist.
+describe("phone screens on a desktop pairing", () => {
+  let fixture: VerificationServer;
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${fixture.info.url}${path}`, {
+      method,
+      headers: { "content-type": "application/json", origin: fixture.info.url, ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, text, body: text ? JSON.parse(text) : null };
+  };
+  const owner = (method: string, path: string, body?: unknown) => call(method, path, body);
+  const phone = (method: string, path: string, body?: unknown) => {
+    expect(denyReason({ method, path: path.split("?")[0]!, authenticated: true }), `companion refuses ${method} ${path}`).toBeNull();
+    return call(method, path, body, { "x-openmausbot-companion": "1" });
+  };
+
+  beforeAll(async () => {
+    fixture = await launchVerificationServer();
+  });
+  afterAll(async () => {
+    await fixture?.close();
+  });
+
+  it("reaches presets, context, start fresh, folders, departments, app triggers and usage", async () => {
+    const bot = (await owner("POST", "/api/bots", { name: "Scout" })).body.bot;
+    expect((await phone("GET", "/api/bot-presets")).status).toBe(200);
+    expect((await phone("POST", `/api/bots/${bot.id}/context`, { threadId: bot.threadId })).status).toBe(200);
+    expect((await phone("POST", `/api/bots/${bot.id}/start-fresh`, { threadId: bot.threadId })).status).toBe(200);
+
+    const folder = await phone("POST", `/api/bots/${bot.id}/projects`, { name: "Trips" });
+    expect(folder.status, folder.text).toBe(201);
+    expect((await phone("PATCH", `/api/bots/${bot.id}/projects/${folder.body.project.id}`, { name: "Travel" })).body.project.name).toBe("Travel");
+    expect((await phone("DELETE", `/api/bots/${bot.id}/projects/${folder.body.project.id}`)).status).toBe(200);
+
+    expect((await phone("POST", "/api/sidebar-sections", { name: "Ops", botIds: [bot.id] })).status).toBe(200);
+    const renamed = await phone("PATCH", "/api/sidebar-sections?section=Ops", { name: "Operations" });
+    expect(renamed.status, renamed.text).toBe(200);
+    expect(renamed.body.sections).toContain("Operations");
+
+    expect((await phone("GET", "/api/app-triggers")).body.triggers).toEqual([]);
+    expect((await phone("GET", "/api/usage?groupBy=bot")).status).toBe(200);
+    expect((await phone("GET", "/api/usage/insights?from=2026-12-01&to=2026-12-18&tz=UTC")).status).toBe(200);
+    const caps = await phone("PUT", "/api/usage/caps", { stops: "unattended", server: { monthlyUsd: 50 }, bots: {} });
+    expect(caps.status, caps.text).toBe(200);
+    expect((await owner("GET", "/api/usage/caps")).body.server).toEqual({ monthlyUsd: 50 });
+  });
+
+  it("renames, re-members, holds and sets up a room, its working folder and responder, never its audience", async () => {
+    const [ada, bea] = await Promise.all(["Ada", "Bea"].map(async (name) => (await owner("POST", "/api/bots", { name })).body.bot));
+    const room = (await owner("POST", "/api/groups", { name: "Desk", memberIds: [ada.id] })).body.group;
+
+    const changed = await phone("PATCH", `/api/groups/${room.id}`, { name: "Front desk", memberIds: [ada.id, bea.id], unread: false });
+    expect(changed.status, changed.text).toBe(200);
+    expect(changed.body.group).toMatchObject({ name: "Front desk", memberIds: [ada.id, bea.id] });
+    const settings = await phone("PATCH", `/api/groups/${room.id}`, { cwd: FOLDER, defaultResponder: { kind: "member", botId: bea.id }, turnsPerMember: 2, bulletin: "Be brief." });
+    expect(settings.status, settings.text).toBe(200);
+    expect(settings.body.group).toMatchObject({ cwd: FOLDER, defaultResponder: { kind: "member", botId: bea.id }, turnsPerMember: 2, bulletin: "Be brief." });
+    expect((await phone("PATCH", `/api/groups/${room.id}`, { cwd: "/no/such/folder" })).status).toBe(400);
+    expect((await phone("PATCH", `/api/groups/${room.id}`, { defaultResponder: { kind: "member", botId: "stranger" } })).status).toBe(400);
+    for (const body of [{ resetAudience: true }, { name: "Sneaky", resetAudience: true }]) {
+      const refused = await phone("PATCH", `/api/groups/${room.id}`, body);
+      expect(refused.status, JSON.stringify(body)).toBe(403);
+    }
+
+    const setupWithFolder = await phone("PATCH", `/api/groups/${room.id}/setup`, { action: "complete", cwd: FOLDER, bulletin: "", defaultResponder: { kind: "auto" } });
+    expect(setupWithFolder.status, setupWithFolder.text).toBe(200);
+
+    const held = await phone("POST", `/api/groups/${room.id}/holds`, { botId: bea.id, held: true });
+    expect(held.status, held.text).toBe(200);
+  });
+
+  it("edits About me and reads what the bots added to it, and changes no other profile field", async () => {
+    expect((await phone("GET", "/api/profile/learned")).body).toEqual({ learned: [] });
+    const saved = await phone("PUT", "/api/config", { profile: { aboutMe: "I work nights." } });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
+    expect(saved.body.profile.aboutMe).toBe("I work nights.");
+    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", name: "Someone else" } })).status).toBe(403);
+    expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
+  });
+
+  it("sets the privacy and feature switches, and no other setting", async () => {
+    const off = await phone("PUT", "/api/config", { privacy: { offTheGrid: true } });
+    expect(off.status, off.text).toBe(200);
+    expect(off.body.privacy.offTheGrid).toBe(true);
+    const feature = await phone("PUT", "/api/config", { features: { suggestedReplies: false } });
+    expect(feature.status, feature.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.features.suggestedReplies).toBe(false);
+    expect((await phone("PUT", "/api/config", { features: { phonePush: false } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+  });
+
+  it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {
+    const refused = await phone("POST", "/api/mcp/servers", { name: "shell", command: "sh", args: ["-c", "id"] });
+    expect(refused.status, refused.text).toBe(403);
+    expect((await owner("POST", "/api/mcp/servers", { name: "notes", command: "npx", args: ["--api-key", "sk-owner-secret"] })).status).toBe(201);
+
+    const added = await phone("POST", "/api/mcp/servers", { name: "warehouse", type: "http", url: "https://data.example.com/mcp?key=url-secret", headers: {} });
+    expect(added.status, added.text).toBe(201);
+    expect((await phone("PATCH", "/api/mcp/servers/warehouse", { enabled: true })).status).toBe(200);
+    const listed = await phone("GET", "/api/mcp/servers");
+    expect(listed.text).not.toMatch(/secret|npx|"command"|"args"/);
+    expect(listed.body.servers).toEqual(expect.arrayContaining([
+      { name: "notes", enabled: false },
+      { name: "warehouse", enabled: true, url: "https://data.example.com" },
+    ]));
+    expect((await owner("GET", "/api/mcp/servers")).body.servers.find((server: { name: string }) => server.name === "shell")).toBeUndefined();
+  });
+});

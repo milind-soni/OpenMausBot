@@ -57,14 +57,36 @@ export class RegistryLoadError extends Error {
   }
 }
 
+/** A saved record the Store can start from: an object with a non-empty string id, for a room a memberIds list of
+ * strings, and a tasks list whose entries carry a threadId when one is saved, all of which the Store reads before
+ * anything else can repair them. Anything else is unreadable, not a roster. */
+export function rosterRecordOk(entry: unknown, room = false): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const record = entry as { id?: unknown; memberIds?: unknown; tasks?: unknown; dm?: unknown };
+  if (typeof record.id !== "string" || !record.id) return false;
+  if (room && !(Array.isArray(record.memberIds) && record.memberIds.every((id) => typeof id === "string"))) return false;
+  if (record.tasks === undefined || record.tasks === null || (room && record.dm)) return true;
+  return Array.isArray(record.tasks) && record.tasks.every((task) =>
+    Boolean(task) && typeof task === "object" && !Array.isArray(task)
+    && typeof (task as { threadId?: unknown }).threadId === "string" && Boolean((task as { threadId: string }).threadId));
+}
+
 /** A registry's list, or an empty one when it cannot be read: an unreadable file must never read as "every bot was
  * deleted", so the Store notes that nothing was loaded. A flipped folder's stop is never swallowed: it ends the start. */
-export function rosterOrEmpty<T>(load: () => T[]): { list: T[]; loaded: boolean } {
+export function rosterOrEmpty<T>(load: () => T[], room = false): { list: T[]; loaded: boolean; missing?: true } {
   try {
     const list = load();
-    return { list, loaded: Array.isArray(list) };
+    // Valid JSON of the wrong shape is unreadable, not a roster: handing the original value back as the list
+    // crashed the Store spreading it, on every restart until the file was fixed by hand. A record with no id
+    // crashed it the same way, on the path that names the bot's folder from that id.
+    if (!Array.isArray(list) || list.some((entry) => !rosterRecordOk(entry, room))) {
+      console.warn("store: the saved roster is not a list of records; starting with an empty roster and refusing to overwrite the file");
+      return { list: [], loaded: false };
+    }
+    return { list, loaded: true };
   } catch (error) {
     if (error instanceof RegistryLoadError) throw error;
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { list: [], loaded: false, missing: true };
     return { list: [], loaded: false };
   }
 }
