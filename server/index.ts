@@ -6655,9 +6655,9 @@ bus.subscribe((event: RuntimeEvent) => {
         const tokens = event.usage ?? lastReported;
         const routedModel = quickFallback.routedModel(event.threadId);
         const settledTask = store.taskByThread(bot.id, event.threadId);
-        const selection = settledTask?.modelSelection ?? bot.modelSelection;
+        const selection = (requestOwner?.generation === generation ? requestOwner?.dispatchedSelection : undefined) ?? settledTask?.modelSelection ?? bot.modelSelection;
         const turnSelection = directTurnBots.get(event.threadId)?.modelSelection ?? settledTask?.modelSelection ?? bot.modelSelection;
-        const contextModel = routedModel ?? settledTask?.modelSelection?.model ?? bot.modelSelection.model;
+        const contextModel = routedModel ?? selection.model;
         // A local model reports no cost: chat shows the estimate the ledger books for the turn, so its "local, not billed" caption has a number.
         const ranInstanceId = event.providerInstanceId ?? selection.instanceId;
         const localEstimate = registry.lastSnapshot(ranInstanceId)?.billing === "local" && tokens
@@ -6681,8 +6681,8 @@ bus.subscribe((event: RuntimeEvent) => {
           botId: bot.id,
           botName: bot.name,
           threadId: event.threadId,
-          instanceId: selection.instanceId,
-          driverKind: registry.get(selection.instanceId)?.driverKind ?? "unknown",
+          instanceId: ranInstanceId,
+          driverKind: registry.get(ranInstanceId)?.driverKind ?? "unknown",
           ...(promptBytes ? { promptBytes } : {}),
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }

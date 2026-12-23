@@ -76,11 +76,16 @@ it("routes an image turn to the image model, and text turns to the main model", 
 
   expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: `Describe this\n\n<attached-image path="${imagePath}" name="tiny.png" />` })).status).toBe(202);
   await waitForText(bot.threadId, "vision replied");
+  const ledger = join(home, ".openmausbot", "usage", new Date().toISOString().slice(0, 7) + ".jsonl");
+  const engines = () => !existsSync(ledger) ? [] : readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean)
+    .map(line => JSON.parse(line)).filter(row => row.threadId === bot.threadId).map(row => row.instanceId);
+  await expect.poll(engines, { timeout: 10_000 }).toEqual(["vision"]);
   expect(JSON.stringify(dump(imageDump)?.prompt)).toContain("image/png");
   expect(dump(mainDump)).toBeNull();
 
   expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Say hello" })).status).toBe(202);
   await waitForText(bot.threadId, "main replied");
+  await expect.poll(engines, { timeout: 10_000 }).toEqual(["vision", "main"]);
   expect(JSON.stringify(dump(mainDump)?.prompt)).toContain("Say hello");
 }, 90_000);
 
