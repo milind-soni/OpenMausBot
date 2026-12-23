@@ -71,7 +71,6 @@
   "server/meeting-host.ts",
   "server/message-search.worker.ts",
   "server/openmausbot.ts",
-  "server/own-server-lending-refusal.ts",
   "server/pair-cli.ts",
   "server/platform-backup.ts",
   "server/room-folder.ts",
