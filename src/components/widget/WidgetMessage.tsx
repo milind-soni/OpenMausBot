@@ -39,8 +39,7 @@ function isEmpty(field: WidgetField, values: WidgetValues, other: WidgetOther): 
   return field.type === "Checkbox" ? value !== true : typeof value !== "string" || !value.trim();
 }
 
-/** `viewOnly`: shown in a room, where a press would speak for everyone; links and thread jumps still open. */
-export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: string; threadId?: string; message: Message; viewOnly?: boolean }) {
+export function WidgetMessage({ botId, groupId, threadId, message, viewOnly }: { botId: string; groupId?: string; threadId?: string; message: Message; viewOnly?: boolean }) {
   const simple = !useAdvancedMode();
   const serverCard = (message as { serverCard?: true }).serverCard === true;
   const locale = activeLocale();
@@ -51,10 +50,10 @@ export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: s
       : null;
   }
   // Replacing a widget renumbers node ids, so a new revision remounts the card.
-  return <WidgetCard key={payload.rev ?? 0} botId={botId} threadId={threadId} messageId={message.id} payload={payload} viewOnly={viewOnly === true} />;
+  return <WidgetCard key={payload.rev ?? 0} botId={botId} groupId={groupId} threadId={threadId} messageId={message.id} payload={payload} viewOnly={viewOnly === true} />;
 }
 
-function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: string; threadId?: string; messageId: string; payload: WidgetPayload; viewOnly: boolean }) {
+function WidgetCard({ botId, groupId, threadId, messageId, payload, viewOnly }: { botId: string; groupId?: string; threadId?: string; messageId: string; payload: WidgetPayload; viewOnly: boolean }) {
   const root = payload.root;
   const store = useStoreRef();
   const { flushBotPatches } = useStoreActions();
@@ -161,7 +160,7 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
     // Pending bot settings save before the press starts a turn; if that save fails, nothing is posted.
     const saved: Promise<unknown> = Promise.resolve().then(() => flushBotPatches(botId));
     const unsaved = (): WidgetSendResult => ({ ok: false, refused: false });
-    void saved.then(() => sendWidgetAction({ botId, threadId, messageId, ref, rev: payload.rev ?? 0, values: sending, other: sendingOther, sendId }), unsaved).then((result) => {
+    void saved.then(() => sendWidgetAction({ botId, groupId, threadId, messageId, ref, rev: payload.rev ?? 0, values: sending, other: sendingOther, sendId }), unsaved).then((result) => {
       sendingNow.current = false;
       if (!mounted.current) return;
       if (!result.ok) {
