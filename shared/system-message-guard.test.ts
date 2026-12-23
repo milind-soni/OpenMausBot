@@ -56,4 +56,28 @@ Everything compiled successfully and all tests pass!`;
     expect(stripLeakedSystemHarnessMessages(unclosed)).toBe("");
     expect(isPureLeakedSystemHarnessMessage(unclosed)).toBe(true);
   });
+
+  it("strips echoed turn digest lines and keeps the reply", () => {
+    const echoed = `Done, the retry now waits.
+
+[What Scout did in an earlier turn: tools: Bash ×3 · files: changed retry.ts]
+[What Atlas did in an earlier turn: no tool activity observed in this turn · reply: Done.]
+Anything else?`;
+
+    expect(stripLeakedSystemHarnessMessages(echoed)).toBe("Done, the retry now waits.\n\nAnything else?");
+    expect(isPureLeakedSystemHarnessMessage(echoed)).toBe(false);
+  });
+
+  it("treats a reply of only echoed digest lines as leaked", () => {
+    const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
+[What Atlas did in an earlier turn: reply: Done.]`;
+
+    expect(stripLeakedSystemHarnessMessages(echoed)).toBe("");
+    expect(isPureLeakedSystemHarnessMessage(echoed)).toBe(true);
+  });
+
+  it("keeps a sentence that only mentions an earlier turn", () => {
+    const text = "In an earlier turn I said [What Scout did in an earlier turn: x] was a digest line.";
+    expect(stripLeakedSystemHarnessMessages(text)).toBe(text);
+  });
 });
