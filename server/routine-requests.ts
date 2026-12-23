@@ -1414,7 +1414,7 @@ export class RoutineRequestService {
           action: "run_now",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
-        }, restrictedRoleOf(effectiveRole) ? { overrideRole: effectiveRole } : undefined);
+        }, undefined, restrictedRoleOf(effectiveRole) ? { overrideRole: effectiveRole } : undefined);
         if (!run) throw new RoutineRequestError("That routine no longer exists", 404);
         return run.id;
       }

@@ -1,3 +1,4 @@
+import { channelTaskDeletion } from "./channel-task-deletion.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -123,8 +124,7 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
     sendId: string | undefined,
     channelMode: "chat" | "goal",
     queueId: undefined,
-    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string },
-    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; sessionRole?: string },
+    options: { widgetBotId?: string; widgetPress?: Message["widgetPress"]; via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick; meetingId?: string; sessionRole?: string },
   ): Message;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
@@ -160,27 +160,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
   } = deps; const owners = routeRunOwners(deps.runOwners, deps.runActor);
   const DESKTOP_MANAGED = deps.desktopManaged;
   const roomStops = new StopReceipts<StopAnswer>();
-  const deleteRefusal = (auth: RequestAuth, groupId: string, threadId: string): { status: 403 | 404 | 409; error: string } | null => {
-    if (phoneSecretSubmissions.hasThread(threadId)) {
-      return { status: 409, error: "this task is securely saving a credential — try again when it finishes" };
-    }
-    if (groupThreadIsWorking(groupId, threadId)) return { status: 409, error: "this task is running — stop it first" };
-    if (!store.groupTaskByThread(groupId, threadId)) return { status: 404, error: "no such channel task" };
-    const notYours = cloudThreadRefusal(auth, threadId);
-    return notYours ? { status: 403, error: notYours } : null;
-  };
-  const deleteGroupTasks = (groupId: string, threadIds: string[]) => {
-    const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
-    const result = store.deleteGroupTasks(groupId, threadIds);
-    for (const threadId of result?.deleted ?? []) {
-      lastReply.delete(threadId);
-      clearTurnDigestState(threadId);
-      skillReview.dropThread(threadId);
-      revokeInternalCapabilitiesForThread(threadId);
-      rejectDeletedThreadSkillStages(stagedSkillCleanups.get(threadId) ?? []);
-    }
-    return result;
-  };
+  const { deleteRefusal, deleteGroupTasks } = channelTaskDeletion(deps);
   const personCloser = (auth: RequestAuth, threadId: string): RoomThreadCloser => {
     const sender = messageSender(auth);
     return { kind: "person", id: sender?.id ?? "owner", name: sender?.name ?? personOf(deps.userName(threadId), {}) };

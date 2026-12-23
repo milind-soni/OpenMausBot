@@ -790,7 +790,8 @@ describe("room engine cleanup without a terminal event", () => {
   it.each(["current", "replacement", "setup"])("releases only the dispatched owner's engine (%s)", (state) => {
     const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
     const start = source.indexOf("const releaseRoomVmLease =");
-    const end = source.indexOf("let roomOutcome:", start);
+    const end = source.indexOf("const { roomRole, exit: exitRoomRole }", start);
+    expect(end).toBeGreaterThan(start);
     const instance = { instanceId: "gateway" };
     const runningTurnEngines = new Map([["room", instance]]);
     const resourceOwner = { generation: "original" };

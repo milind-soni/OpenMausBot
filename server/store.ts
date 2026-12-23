@@ -81,8 +81,7 @@ export function isProjectEmoji(value: unknown): value is string {
 
 export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   resumeCursors: Record<string, unknown>;
-  lastInstanceId?: string;
-  lastEngineRole?: string | null; // RBAC role of last engine session on this thread (null = admin, undefined = legacy).
+  lastInstanceId?: string; lastEngineRole?: string | null; // A null role denotes admin, an absent role a legacy engine session.
   handedMessages?: Record<string, HandedState>;
   appliedCompactionId?: string;
   contextFloor?: number;
