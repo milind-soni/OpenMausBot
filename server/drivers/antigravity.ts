@@ -369,7 +369,7 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied, child }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied, child, signal }) => {
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
@@ -392,21 +392,28 @@ const support: AcpSupport = {
       applied?.accepted("mode", wanted);
     }
     if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
-      profileMcpWaited.add(child);
+      if (signal?.aborted) return;
       const profileDir = antigravityProfileDirectory(instanceId);
       const logFile = await confineAntigravityLogFile(profileDir, extractLogFileArg(child.spawnargs));
-      if (logFile) {
-        const abort = new AbortController();
-        const detach = onChildProcessEnded(child, () => abort.abort());
-        try {
-          await waitForAntigravityProfileMcpServers({
-            profileDirectory: profileDir,
-            logFile,
-            signal: abort.signal,
-          });
-        } finally {
-          detach();
-        }
+      if (!logFile) {
+        if (!signal?.aborted) profileMcpWaited.add(child);
+        return;
+      }
+      const abort = new AbortController();
+      const onStop = () => abort.abort();
+      signal?.addEventListener("abort", onStop, { once: true });
+      const detach = onChildProcessEnded(child, onStop);
+      try {
+        if (signal?.aborted) return;
+        await waitForAntigravityProfileMcpServers({
+          profileDirectory: profileDir,
+          logFile,
+          signal: abort.signal,
+        });
+        if (!abort.signal.aborted && !signal?.aborted) profileMcpWaited.add(child);
+      } finally {
+        detach();
+        signal?.removeEventListener("abort", onStop);
       }
     }
   },

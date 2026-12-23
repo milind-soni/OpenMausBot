@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -753,5 +753,181 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(sawAbort).toBe(true);
     expect(existsSync(spawnMarker)).toBe(false);
     expect(instance.adapter.hasSession("t-stop")).toBe(false);
+  }, 30_000);
+
+  it("settles a detached turn and releases thread ownership when Stop arrives during re-establishment discovery", async () => {
+    if (process.platform === "win32") return;
+    ensureDirs();
+    const dir = tempDir();
+    const spawnCountFile = join(dir, "spawns.txt");
+    const script = join(dir, "fake-reestablish.mjs");
+    writeFileSync(
+      script,
+      `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(spawnCountFile)}, "spawn\\n");
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-reest" } });
+  if (msg.method === "session/resume") return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: 'Session "s-reest" not found' } });
+  if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-reest", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-reestablish");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    let call = 0;
+    let reestEntered!: () => void;
+    const enteredReest = new Promise<void>((resolve) => { reestEntered = resolve; });
+    let sawReestAbort = false;
+    const ephemeralSpy = vi.fn((signal?: AbortSignal) => {
+      call += 1;
+      if (call === 2) {
+        return new Promise<string[]>((resolve) => {
+          reestEntered();
+          signal?.addEventListener("abort", () => {
+            sawReestAbort = true;
+            resolve([]);
+          }, { once: true });
+        });
+      }
+      return Promise.resolve([]);
+    });
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      resumeMethod: "resume",
+      spawnArgs: () => [],
+      resolveCommand: async () => ({ command: exe, ephemeralArgs: ephemeralSpy }),
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+    });
+    const instance = await driver.create({
+      instanceId: "ephemeral-reest-stop-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    driverInstances.push(instance);
+    const recorder = recordEvents(instance.adapter);
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-reest", text: "first", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).toMatchObject({ ok: true });
+
+    // Force live-session re-establishment by changing toolScope so sessionKey mismatches while cursor matches liveSessionId.
+    const secondPromise = instance.adapter.sendTurn({
+      threadId: "t-reest",
+      text: "second",
+      cwd: dir,
+      resumeCursor: "s-reest",
+      startupRecovery: true,
+      integrations: { browser: { command: process.execPath, args: [], env: {} } },
+    });
+    await enteredReest;
+    await instance.adapter.interruptTurn("t-reest");
+    const second = await secondPromise;
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({
+      ok: true,
+      stopReason: "cancelled",
+    });
+    expect(sawReestAbort).toBe(true);
+    expect(readFileSync(spawnCountFile, "utf8").trim().split("\n")).toHaveLength(1);
+
+    // Ownership must be released so a subsequent turn runs cleanly.
+    const third = await instance.adapter.sendTurn({ threadId: "t-reest", text: "third", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === third.turnId)).toMatchObject({ ok: true });
+  }, 30_000);
+
+  it("aborts configureSession readiness wait immediately on Stop without waiting for the 5s interrupt kill timer", async () => {
+    if (process.platform === "win32") return;
+    ensureDirs();
+    const dir = tempDir();
+    const script = join(dir, "fake-config-stop.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-cfg-stop" } });
+  if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-cfg-stop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-config-stop");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    let enteredConfig!: () => void;
+    const inConfig = new Promise<void>((resolve) => { enteredConfig = resolve; });
+    let configSignalAborted = false;
+    let promptCount = 0;
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      configureSession: async ({ signal }) => {
+        promptCount += 1;
+        if (promptCount === 1) {
+          await new Promise<void>((resolve) => {
+            enteredConfig();
+            signal?.addEventListener("abort", () => {
+              configSignalAborted = true;
+              resolve();
+            }, { once: true });
+          });
+        }
+      },
+    });
+    const instance = await driver.create({
+      instanceId: "config-stop-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    driverInstances.push(instance);
+    const recorder = recordEvents(instance.adapter);
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-cfg-stop", text: "one", cwd: dir });
+    await inConfig;
+    const stoppedAt = Date.now();
+    await instance.adapter.interruptTurn("t-cfg-stop");
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId, 2_000)).toMatchObject({
+      ok: true,
+      stopReason: "cancelled",
+    });
+    expect(Date.now() - stoppedAt).toBeLessThan(2_000);
+    expect(configSignalAborted).toBe(true);
   }, 30_000);
 });

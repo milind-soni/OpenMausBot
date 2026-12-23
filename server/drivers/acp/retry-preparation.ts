@@ -60,6 +60,22 @@ export class AcpRetryPreparation implements AcpTurnOwner {
   }
 }
 
+export async function raceAbort<T>(work: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new Error("turn stopped");
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error("turn stopped"));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const pending = Promise.resolve().then(() => work(signal));
+  pending.catch(() => {});
+  try {
+    return await Promise.race([pending, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function runBeforeSpawn<T>(
   active: Map<string, AcpTurnOwner>,
   threadId: string,
@@ -81,9 +97,12 @@ export async function runBeforeSpawn<T>(
     active.set(threadId, owner);
   }
   try {
-    const value = await work(abort.signal);
+    const value = await raceAbort(work, abort.signal);
     if (stopped) onStopped();
     return value;
+  } catch (error) {
+    if (stopped) onStopped();
+    throw error;
   } finally {
     if (retry) retry.onStop(undefined);
     if (owner && active.get(threadId) === owner) active.delete(threadId);
