@@ -112,7 +112,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(dm ? [] : departmentChoices(members)), ...teammates.peers], [members, dm, teammates]);
   const shareWork = useShareWork(m.kind === "text" ? (user ? display : botText) : "", dm ? undefined : groupId);
-  const pin = roomPin({ id: groupId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
+  const pin = roomPin({ id: groupId, threadId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
   const forkAction = !phone && !dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: groupId, threadId, messageId: m.id }, dispatch, working)] : [];
   const botMenu = useBotMessageMenu({
@@ -127,6 +127,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     pin,
+    reply: user ? undefined : { author: m.from?.name || speakerBot?.name || "Assistant", at: m.at },
   });
   const replyGroup = useMemo(() => !user && !isLiveReply(m) && botText.trim() ? replyAttachmentGroup(botText, m.attachments) : null, [user, m, botText]);
   const blocks = useMemo(() => simple && !user && !viewRaw && botText.trim() ? splitReplyBlocks(botText, isLiveReply(m)) : null, [simple, user, viewRaw, botText, m.id]);
@@ -237,7 +238,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
           )}
         </div>
         {!tabled && botActions}
-        <span className="self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
+        <span className="select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
           {formatTime(m.at)}
         </span>
       </div>

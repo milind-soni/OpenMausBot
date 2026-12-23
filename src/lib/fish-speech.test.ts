@@ -5,6 +5,7 @@ vi.mock("@/state/api", async (importOriginal) => ({ ...(await importOriginal<typ
 
 import { ApiError } from "@/state/api";
 import { t } from "./i18n";
+import { chooseMicrophone } from "./microphone";
 import { createClip, createEndpointer, encodeWav, fishSpeech, rms } from "./fish-speech";
 
 const FRAME_MS = 64;
@@ -295,6 +296,18 @@ describe("Fish Audio listener", () => {
     getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }));
     await fishSpeech.speechStart({ endpointMs: 850 });
     expect(ends).toEqual([end]);
+  });
+
+  it("records exactly the chosen microphone and says when it is not connected", async () => {
+    chooseMicrophone("usb-mic");
+    try {
+      getUserMedia.mockRejectedValueOnce(Object.assign(new Error("deviceId"), { name: "OverconstrainedError" }));
+      await fishSpeech.speechStart({ endpointMs: 850 });
+      expect(getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, deviceId: { exact: "usb-mic" } } });
+      expect(ends).toEqual([{ code: 1, reason: "microphone-missing", message: t("voice.microphone.missing") }]);
+    } finally {
+      chooseMicrophone("");
+    }
   });
 
   it("reports the server's message when the upload fails", async () => {

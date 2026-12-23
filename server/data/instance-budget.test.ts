@@ -65,20 +65,20 @@ describe("instance slots", () => {
 
 describe("the budget", () => {
   const holder = (botId: string, idle: boolean, lastUsed: number, closes = true) => {
-    const one = { botId, idle, lastUsed, shuts: 0, shut: async () => { one.shuts++; if (closes) budget.release(botId); return { closed: closes }; } };
+    const one = { botId, idle, lastUsed, shuts: 0, shut: async () => { one.shuts++; if (closes) budget.release(one); return { closed: closes }; } };
     return one;
   };
   let budget: InstanceBudget;
 
   it("closes the least recently used idle instance, and skips one that will not close", async () => {
     const holders = new Map<string, BudgetHolder & { shuts: number }>();
-    budget = new InstanceBudget(2, (id) => holders.get(id), 1_000);
+    budget = new InstanceBudget(2, 1_000);
     holders.set("stuck", holder("stuck", true, 1, false));
     holders.set("older", holder("older", true, 2));
     holders.set("newer", holder("newer", true, 3));
-    await budget.admit("stuck");
-    await budget.admit("older");
-    await budget.admit("newer");
+    await budget.admit(holders.get("stuck")!);
+    await budget.admit(holders.get("older")!);
+    await budget.admit(holders.get("newer")!);
     expect(holders.get("stuck")!.shuts).toBe(1);
     expect(holders.get("older")!.shuts).toBe(1);
     expect(budget.open).toBe(2);
@@ -86,9 +86,9 @@ describe("the budget", () => {
 
   it("waits for a busy instance to go idle, then closes it", async () => {
     const busy = holder("busy", false, 1);
-    budget = new InstanceBudget(1, () => busy, 5_000);
-    await budget.admit("busy");
-    const waiting = budget.admit("next");
+    budget = new InstanceBudget(1, 5_000);
+    await budget.admit(busy);
+    const waiting = budget.admit(holder("next", false, 2));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(busy.shuts).toBe(0);
     busy.idle = true;
@@ -100,10 +100,10 @@ describe("the budget", () => {
 
   it("counts each opening's wait from when it asked, not from its turn in the queue", async () => {
     const busy = holder("busy", false, 1);
-    budget = new InstanceBudget(1, () => busy, 150);
-    await budget.admit("busy");
+    budget = new InstanceBudget(1, 150);
+    await budget.admit(busy);
     const started = Date.now();
-    const refused = await Promise.all(["one", "two", "three"].map((id) => failure(budget.admit(id))));
+    const refused = await Promise.all(["one", "two", "three"].map((id) => failure(budget.admit(holder(id, false, 2)))));
     expect(refused.map((one) => one.error.code)).toEqual(["engine_unavailable", "engine_unavailable", "engine_unavailable"]);
     expect(Date.now() - started).toBeLessThan(400);
   });

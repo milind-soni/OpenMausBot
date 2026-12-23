@@ -28,12 +28,3 @@ export function parseAppLink(value) {
   const match = /^([^/?#]+)\/?(\?window=1)?$/.exec(link.slice(APP_LINK_PREFIX.length));
   return match && validAppId(match[1]) ? { id: match[1], window: Boolean(match[2]) } : null;
 }
-
-/** The first saved app's link among a launch's arguments. */
-export function appLinkFromCommandLine(argv) {
-  for (const value of Array.isArray(argv) ? argv : []) {
-    const parsed = parseAppLink(value);
-    if (parsed) return parsed;
-  }
-  return null;
-}

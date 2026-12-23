@@ -37,6 +37,13 @@ describe("DeepSeek model ids", () => {
     expect(deepseekPickerId('["my-gateway","vendor/model-v2"]')).toBe("my-gateway/vendor/model-v2");
   });
 
+  it("recognizes provider-qualified choices without losing the provider or a nested model id", () => {
+    expect(deepseekPickerId("my-gateway::vendor/model-v2")).toBe("my-gateway/vendor/model-v2");
+    expect(deepseekPickerId("::model")).toBeNull();
+    expect(deepseekPickerId("provider::")).toBeNull();
+    expect(deepseekPickerId("provider/model::variant")).toBeNull();
+  });
+
   it("passes an id without a provider through unchanged and rejects a non-pair", () => {
     expect(deepseekWireValue("deepseek-v4-pro")).toBe("deepseek-v4-pro");
     expect(deepseekPickerId("deepseek-v4-pro")).toBeNull();
@@ -444,6 +451,22 @@ process.stdin.on("data", (chunk) => {
     expect(calls[4]!.params).toEqual({ sessionId: "s1" });
   });
 
+  it("probes variants using the provider-qualified values advertised by a steering profile", async () => {
+    const current = "deepseek-official::deepseek-flash";
+    const pro = "deepseek-official::deepseek-v4-pro";
+    const session = { sessionId: "s1", configOptions: [
+      { id: "model", currentValue: current, options: [{ value: current }, { value: pro }] },
+    ] };
+    const { cli, env } = fakeCli({
+      FAKE_DSH_SESSION: JSON.stringify(session),
+      FAKE_DSH_VARIANTS: JSON.stringify({ [pro]: [{ value: "high", name: "High" }] }),
+    });
+    const catalog = await fetchDeepSeekCatalog(cli, env, tmpdir());
+    expect(catalog.default).toBe("deepseek-official/deepseek-flash");
+    expect(catalog.options[1]).toMatchObject({ id: "deepseek-official/deepseek-v4-pro", variants: [{ id: "high", label: "High" }] });
+    expect(deepseekSupport.fallbackModel?.(session, catalog.options[1].id)).toBe(pro);
+  });
+
   it("discovers different choices per model and leaves models without reasoning unmarked", async () => {
     const { cli, env } = fakeCli({ FAKE_DSH_VARIANTS: JSON.stringify({
       '["deepseek-official","deepseek-v4-pro"]': [{ value: "max", name: "Max" }],
@@ -531,6 +554,19 @@ describe("DeepSeek Harness after a provider was added in dsh since its process s
     const { done, events } = await f.run("deepseek-official/deepseek-v4-flash");
     expect(done).toMatchObject({ ok: true });
     expect(events.find((event) => event.type === "session.started")).toMatchObject({ model: base });
+  });
+
+  it("keeps the requested model on fresh and reused sessions offering provider-qualified values", async () => {
+    const f = await open();
+    const pro = "deepseek-official::deepseek-v4-pro";
+    writeFileSync(f.modelsFile, `deepseek-official::deepseek-flash\n${pro}\n`);
+    for (const [picker, wire] of [[addedPicker, pro], ["deepseek-official/deepseek-flash", "deepseek-official::deepseek-flash"]] as const) {
+      const { done, events } = await f.run(picker);
+      expect(done).toMatchObject({ ok: true });
+      expect(events.some((event) => event.type === "runtime.notice")).toBe(false);
+      expect(events.find((event) => event.type === "session.started")).toMatchObject({ model: wire });
+    }
+    expect(f.countRequests("initialize")).toBe(1);
   });
 
   it("never swaps a catalog model for another one: fails the stale process and retries on a fresh one", async () => {

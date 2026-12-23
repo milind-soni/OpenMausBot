@@ -78,9 +78,16 @@ export function brokerRemoteMcp(
   }
   const key = conversation(turn);
   if (!brokered.length) { revokeRemembered(key); return custom; }
-  const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(grants).sort(([a], [b]) => (a < b ? -1 : 1)))).digest("hex");
+  const structure = Object.entries(grants).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, grant]) => [name, {
+    upstream: grant.upstream,
+    ...(grant.mcpServer ? { mcpServer: grant.mcpServer } : {}),
+    ...(grant.mcpApp ? { mcpApp: grant.mcpApp } : {}),
+    ...(grant.mcpSse ? { mcpSse: true as const } : {}),
+  }]);
+  const fingerprint = createHash("sha256").update(JSON.stringify(structure)).digest("hex");
   const known = remembered.get(key);
   let token = known && known.fingerprint === fingerprint && broker.lookup(known.token, known.grant).ok ? known.token : null;
+  if (token) broker.updateThreadGrants({ botId: turn.botId, threadId: turn.threadId, grants });
   if (!token) {
     revokeRemembered(key);
     token = broker.mintForThread({ botId: turn.botId, threadId: turn.threadId, grants }).token;
