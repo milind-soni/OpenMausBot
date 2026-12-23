@@ -16,6 +16,7 @@ const sends: Record<OwnSendFrom, PhoneSends> = { window: createPhoneSends(), com
 
 const proof = (from: OwnSendFrom, threadId: string, sendId: string, text: string): string =>
   createHash("sha256").update(JSON.stringify([from === "window" ? "own-window" : "companion", threadId, sendId, text])).digest("base64");
+const settingsSends = createPhoneSends();
 
 const inFlight = new Map<string, number>();
 
@@ -23,8 +24,7 @@ const inFlight = new Map<string, number>();
  * A send from the window, known from before it is accepted: the turn it starts may set up (and read its line) before
  * the send answers. The answer settles it: kept for a send that was accepted, gone for one that was refused.
  */
-export function ownWindowSendStarting(threadId: string, sendId: string, text: string, from: OwnSendFrom = "window"): (accepted: boolean) => void {
-  const key = proof(from, threadId, sendId, text);
+function starting(sends: ReturnType<typeof createPhoneSends>, key: string): (accepted: boolean) => void {
   inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
   let settled = false;
   return (accepted) => {
@@ -35,6 +35,22 @@ export function ownWindowSendStarting(threadId: string, sendId: string, text: st
     else inFlight.delete(key);
     if (accepted) sends[from].note(key);
   };
+}
+
+export function ownWindowSendStarting(threadId: string, sendId: string, text: string) {
+  return starting(windowSends, proof(threadId, sendId, text));
+}
+
+const settingsProof = (threadId: string, sendId: string, text: string, person: string) =>
+  "settings:" + proof(threadId, sendId, JSON.stringify([person, text]));
+
+export function settingsSendStarting(threadId: string, sendId: string, text: string, person: string) {
+  return starting(settingsSends, settingsProof(threadId, sendId, text, person));
+}
+
+export function settingsSessionLine(threadId: string, sendId: string, text: string, person: string): boolean {
+  const key = settingsProof(threadId, sendId, text, person);
+  return settingsSends.has(key) || inFlight.has(key);
 }
 
 type Line = { role?: string; text?: string; sendId?: string; sender?: unknown; peerAsk?: unknown; relayed?: boolean; via?: string; aside?: unknown };
