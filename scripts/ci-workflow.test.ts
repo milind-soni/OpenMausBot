@@ -126,6 +126,15 @@ describe("CI concurrency", () => {
     expect(smokes).toContain("pnpm test:packaged-server");
   });
 
+  it("skips only the Pointer helper's steps, last in the macOS smokes, and only when the scope says so", () => {
+    const steps = workflow.jobs["electron-smokes"].steps as { name?: string; if?: string }[];
+    const conditional = steps.filter((step) => step.if !== undefined);
+    expect(conditional).toEqual(steps.slice(-2));
+    // Not `== 'false'`: a missing output runs them.
+    expect(conditional.map((step) => step.if)).toEqual(Array(2).fill("needs.static.outputs.skip_pointer_helper != 'true'"));
+    expect(steps.at(-1)?.name).toBe("Point and ask helper (Swift tests and the universal build)");
+  });
+
   it("checks delegated approval modes on the receipt's work thread, not the selected sibling", () => {
     const smoke = readFileSync(new URL("./smoke-approval-modes.cjs", import.meta.url), "utf8");
     const delegated = smoke.slice(smoke.indexOf("const peerTarget ="), smoke.indexOf("const customCalls ="));
@@ -277,6 +286,7 @@ describe("CI concurrency", () => {
       vitest_matrix: "${{ steps.scope.outputs.vitest_matrix }}",
       packaged_server_os: "${{ steps.scope.outputs.packaged_server_os }}",
       draft: "${{ steps.scope.outputs.draft }}",
+      skip_pointer_helper: "${{ steps.scope.outputs.skip_pointer_helper }}",
     });
     // The build job runs where the scope selects it, and static holds only what is quick and always runs.
     expect(workflow.jobs.build.if).toBe(`contains(needs.static.outputs.jobs, '"build"')`);

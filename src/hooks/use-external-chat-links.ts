@@ -32,6 +32,9 @@ export function useDesktopNotificationOpens(source: ExternalLinkSource, dispatch
   const showThreads = useShowThreads();
   const hydrated = source.hydrated === true;
   useEffect(() => window.ogb?.desktopNotifications?.onOpen(setTarget), []);
+  useEffect(() => window.ogb?.desktopNotifications?.onDeny?.(({ threadId, requestId, messageId }) => {
+    dispatch({ type: "decideRequest", threadId, requestId, notificationMessageId: messageId, behavior: "deny", message: "Denied by the user." });
+  }), [dispatch]);
   useEffect(() => {
     if (!target || !hydrated) return;
     const state = readState(source);
