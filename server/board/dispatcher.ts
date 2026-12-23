@@ -231,5 +231,3 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     },
   };
 }
-
-export type BoardDispatcher = ReturnType<typeof createBoardDispatcher>;

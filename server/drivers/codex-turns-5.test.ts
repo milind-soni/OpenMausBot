@@ -289,6 +289,33 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(processIsAlive(pid)).toBe(false);
     });
 
+    it("delivers the entire UTF-8 skills index and replaces every chunk when it shrinks", async () => {
+      vi.stubEnv("FAKE_CODEX_USER_AGENT", "codex_cli_rs/0.177.4");
+      await fx.create({ mode: "resume" });
+      const room = { threadId: "large-skills", ephemeral: true, systemVolatile: "" };
+      const index = "あ".repeat(14_000) + "\n- Middle skill\n" + "𠮷".repeat(11_000) + "\n- Last skill";
+      await runTurn({ ...room, text: "first", systemStable: index, systemStableLayout: [["skills", index.length, "Skills index"]] });
+      const entries = methods("turn/start")[0]!.params.additionalContext;
+      const parts = Object.keys(entries).sort().map((key) => String(entries[key].value));
+      expect(parts.every((part) => Buffer.byteLength(part) <= 40_000)).toBe(true);
+      expect(parts.join("")).toContain(index);
+      await runTurn({ ...room, text: "second", resumeCursor: "codex-thread-1", recoveryText: "full room", systemStable: "short", systemStableLayout: [["skills", 5, "Skills index"]] });
+      expect(methods("thread/start")).toHaveLength(1);
+      const replacement = methods("turn/start")[1]!.params.additionalContext;
+      expect(Object.keys(replacement)).toEqual(["skills"]);
+      expect(replacement.skills.value).toContain("short");
+    });
+
+    it("rebuilds an older Codex room with the new skills and full history before submission", async () => {
+      await fx.create({ mode: "resume" });
+      const room = { threadId: "legacy-skills", ephemeral: true, systemVolatile: "" };
+      await runTurn({ ...room, text: "first", systemStable: "alpha", systemStableLayout: [["skills", 5, "Skills index"]] });
+      await runTurn({ ...room, text: "second", resumeCursor: "codex-thread-1", recoveryText: "full room", systemStable: "beta", systemStableLayout: [["skills", 4, "Skills index"]] });
+      expect(methods("thread/start").at(-1)!.params.developerInstructions).toContain("beta");
+      expect(methods("turn/start").at(-1)!.params.input).toEqual([{ type: "text", text: "full room" }]);
+      expect(methods("thread/resume")).toHaveLength(0);
+    });
+
     it("reuses a warm ephemeral thread instead of resuming it from disk", async () => {
       await fx.create({ mode: "resume" });
       await runTurn({ threadId: "t-warm-room", text: "first", ephemeral: true });

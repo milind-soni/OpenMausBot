@@ -98,7 +98,8 @@ function ensureLinuxRuntime({ recheck = false } = {}) {
 async function loadLinuxRuntime() {
   const hyprlandPlugin = await probeCuaHyprlandPlugin({ env: process.env });
   const support = linuxLocalControlSupport(process.platform, process.env, { hyprlandPlugin });
-  linuxRuntimeAwaitsPlugin = support.reasonCode === "linux-hyprland-plugin-required";
+  linuxRuntimeAwaitsPlugin =
+    support.reasonCode === "linux-hyprland-plugin-required" || support.reasonCode === "linux-hyprland-plugin-abi";
   if (!support.available) {
     linuxRuntime = createUnavailableLinuxRuntime({
       connectionStore,

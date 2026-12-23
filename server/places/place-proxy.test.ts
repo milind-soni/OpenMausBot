@@ -719,6 +719,7 @@ describe("the model of a conversation opened in place", () => {
         models: { default: "opus", options: [
           { id: "opus", label: "Claude Opus", effortLevels: ["low", "high", "bogus"], local: { size: 1 }, pricing: { input: 1 } },
           { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast", secret: "x" }] },
+          { id: "sonnet-old", label: "Claude Sonnet Old", older: true },
           { id: "blocked", label: "Blocked", orgBlocked: true },
         ] },
         capabilities: { effortLevels: ["low", "medium", "high"], computerMcp: true, images: true },
@@ -743,6 +744,7 @@ describe("the model of a conversation opened in place", () => {
       models: { default: "opus", options: [
         { id: "opus", label: "Claude Opus", effortLevels: ["low", "high"] },
         { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast" }] },
+        { id: "sonnet-old", label: "Claude Sonnet Old", older: true },
       ] },
       capabilities: { effortLevels: ["low", "medium", "high"] },
     }] });
@@ -840,6 +842,15 @@ describe("what the panel of a bot open in place reads of its place", () => {
     expect(await codeOf(await ask("/api/places/cloud/routines/r1", { method: "PATCH", body: JSON.stringify({ botId: "cloud:ledger" }) }))).toBe("place_unsupported");
     expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
       `POST /api/routines ${JSON.stringify({ botId: "scout", title: "Trains", groupId: null })}`, `PATCH /api/routines/r1 ${JSON.stringify({ enabled: false })}`, "POST /api/routines/r1/run {}", "DELETE /api/routines/r1 ",
+    ]);
+  });
+
+  it("hands a Run now's own args to the place as the page wrote them, and an empty body for one that has none", async () => {
+    const args = { env: "staging", threadId: "cloud:someone-elses" };
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST", body: JSON.stringify({ args }) })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST" })).status).toBe(200);
+    expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
+      `POST /api/routines/r1/run ${JSON.stringify({ args })}`, "POST /api/routines/r1/run {}",
     ]);
   });
 

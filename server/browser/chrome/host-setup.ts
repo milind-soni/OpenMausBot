@@ -1,8 +1,7 @@
 // Ported from T3 Code's apps/server/src/preview/PreviewBrowserHost.ts,
 // Copyright 2026 T3 Tools Inc., used under the MIT License
 // (third_party/t3-code/LICENSE). Modified: plain TypeScript instead of Effect,
-// OMB's command and environment names, and an AppArmor profile pinned to one
-// exact executable instead of a wildcard path.
+// and OMB's command and environment names.
 //
 // OMB never turns Chrome's sandbox off by itself on a host. A host that cannot
 // give it one gets the manual setup steps instead (a container, that switch), and
@@ -12,8 +11,7 @@
 // the isolation boundary.
 
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
 
 /** Installs the Linux libraries Chrome needs (as root, once), run by the user that runs serve: sudo keeps that user's
  * PATH, so an `openmausbot` installed only for them (npm --prefix ~/.local) is found. */
@@ -33,60 +31,6 @@ const CONTAINER_MARKERS = ["/.dockerenv", "/run/.containerenv"];
 export function sandboxDisabled(env: Readonly<Record<string, string | undefined>>): boolean {
   return env.OMB_BROWSER_SANDBOX === "0";
 }
-
-/** Set on Ubuntu 23.10+: unprivileged user namespaces need an AppArmor profile. */
-export const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-export const APPARMOR_PROFILE_NAME = "openmausbot-chrome";
-export const APPARMOR_PROFILE_PATH = `/etc/apparmor.d/${APPARMOR_PROFILE_NAME}`;
-
-/**
- * Lets exactly one root-owned Chrome create the user namespace its sandbox runs
- * in, modelled on the profile Ubuntu ships for Google Chrome. A path a user can
- * write, or a pattern, would let any program claim the exemption.
- */
-export function appArmorProfile(executable: string): string {
-  if (!isAbsolute(executable) || /[\s*?[\]{}"'\\^]/.test(executable) || !executable.startsWith("/opt/")) {
-    throw new Error(`The browser's AppArmor exemption is only for a root-owned path under /opt, not ${executable}.`);
-  }
-  return `# Written for OpenMausBot: lets its Chrome use its sandbox.
-abi <abi/4.0>,
-include <tunables/global>
-
-profile ${APPARMOR_PROFILE_NAME} ${executable} flags=(unconfined) {
-  userns,
-
-  include if exists <local/${APPARMOR_PROFILE_NAME}>
-}
-`;
-}
-
-/**
- * Chrome's Debian dependencies that minimal images leave out, plus fonts so
- * pages do not render as boxes. Ubuntu 24.04 and Debian 13 renamed some with a
- * `t64` suffix; setup installs whichever name the host's apt offers.
- */
-export const DEBIAN_PACKAGES: ReadonlyArray<ReadonlyArray<string>> = [
-  ["libnss3"],
-  ["libglib2.0-0t64", "libglib2.0-0"],
-  ["libatk1.0-0t64", "libatk1.0-0"],
-  ["libatk-bridge2.0-0t64", "libatk-bridge2.0-0"],
-  ["libatspi2.0-0t64", "libatspi2.0-0"],
-  ["libdbus-1-3"],
-  ["libx11-6"],
-  ["libxcb1"],
-  ["libxcomposite1"],
-  ["libxdamage1"],
-  ["libxext6"],
-  ["libxfixes3"],
-  ["libxrandr2"],
-  ["libxkbcommon0"],
-  ["libgbm1"],
-  ["libasound2t64", "libasound2"],
-  ["libexpat1"],
-  ["fonts-liberation"],
-  ["fonts-noto-color-emoji"],
-  ["fonts-noto-cjk"],
-];
 
 export type BrowserHostNeed = "sandbox" | "container" | "libraries";
 
@@ -162,16 +106,4 @@ export async function diagnoseLaunchFailure(input: {
   if ((input.platform ?? process.platform) !== "linux") return null;
   const libraries = await missingLibraries(input.executable, input.env);
   return libraries.length ? new BrowserHostError("libraries", libraries) : null;
-}
-
-/** Whether the sandbox will be blocked here: user namespaces are restricted and the profile is not installed. Readable without root. */
-export function sandboxBlocked({ platform = process.platform, read = (path: string) => readFileSync(path, "utf8"), exists = existsSync }: {
-  platform?: NodeJS.Platform;
-  read?: (path: string) => string;
-  exists?: (path: string) => boolean;
-} = {}): boolean {
-  if (platform !== "linux") return false;
-  let restricted = false;
-  try { restricted = read(USERNS_RESTRICTION).trim() === "1"; } catch {}
-  return restricted && !exists(APPARMOR_PROFILE_PATH);
 }

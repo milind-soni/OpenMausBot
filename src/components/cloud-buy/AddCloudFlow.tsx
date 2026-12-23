@@ -22,7 +22,8 @@ const STOP_LINE: Record<Exclude<AddCloudStop, "one">, Parameters<typeof t>[0]> =
   signups_closed: "cloudBuy.extra.signupsClosed", checkout_open: "cloudBuy.extra.checkoutOpen", rate: "cloudAdd.rateLimited",
 };
 
-// The Admin gives an added Cloud a free trial only on a team plan (a first team's), so no other plan's trial is said here.
+// The Admin gives an added Cloud a free trial only on a team plan (a first team's), so no other plan's trial is said here. A
+// team plan's is the Admin's word on what adding one starts (cloud-rail.mjs `addPlans`); without it, neither a trial nor today.
 function NameScreen({ plan, name, color, busy, suggested, onName, onColor, onBack, onContinue }: {
   plan: CloudOfferPlan; name: string; color: CloudSwatch; busy: boolean; suggested: string;
   onName: (value: string) => void; onColor: (value: CloudSwatch) => void; onBack: () => void; onContinue: () => void;
@@ -46,7 +47,7 @@ function NameScreen({ plan, name, color, busy, suggested, onName, onColor, onBac
         <span className="block text-[13px] text-ink-secondary">{t("cloudBuy.pay.planPaid", { plan: offerPlanLabel(plan), price: usd(plan.amount / 100) })}</span>
       </span>
     </div>
-    <p className="text-[13px] leading-relaxed text-ink-secondary">{plan.trialDays && isTeamTier(plan.tier) ? trialTerms(plan.trialDays, usd(plan.amount / 100)) : t("cloudBuy.card.paid", { price: usd(plan.amount / 100) })}</p>
+    {!plan.trialUnknown && <p className="text-[13px] leading-relaxed text-ink-secondary">{plan.trialDays && isTeamTier(plan.tier) ? trialTerms(plan.trialDays, usd(plan.amount / 100)) : t("cloudBuy.card.paid", { price: usd(plan.amount / 100) })}</p>}
     <button type="submit" className={PRIMARY_WIDE} disabled={busy}>
       {busy && <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}{t("cloudBuy.extra.continue")}
     </button>
@@ -78,6 +79,7 @@ export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack 
   onClose: () => void; onFirstCloud: () => void; onWide?: (wide: boolean) => void; onBack?: (() => void) | null; now?: () => number; source?: CloudSource;
 }) {
   const bridge = window.ogb?.cloudAdd;
+  const from = source ? { source } : {};
   const [view, setView] = useState<AddCloudView | null | undefined>(undefined);
   const [tier, setTier] = useState<string | null>(teamSource(source) ? "team" : null);
   const [name, setName] = useState("");
@@ -114,7 +116,7 @@ export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack 
   useEffect(() => { onWide(screen.kind === "choose"); }, [screen.kind]);
   useEffect(() => {
     if (screen.kind === "first") onFirstCloud();
-    if (screen.kind === "ready") track("cloud_add_another", { step: "ready" });
+    if (screen.kind === "ready") track("cloud_add_another", { step: "ready", ...from });
   }, [screen.kind]);
   useEffect(() => {
     if (root.current?.contains(document.activeElement)) return;
@@ -131,7 +133,7 @@ export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack 
     if (screen.kind !== "name" || !bridge) return;
     const cloudName = name.trim().replace(/\s+/g, " ") || suggested;
     const result = await (source ? bridge.start(screen.plan.tier, cloudName, color, source) : bridge.start(screen.plan.tier, cloudName, color));
-    if (result.outcome === "opened") { track("cloud_add_another", { step: "checkout_opened", plan: screen.plan.tier }); setTier(null); await read(); return; }
+    if (result.outcome === "opened") { track("cloud_add_another", { step: "checkout_opened", plan: screen.plan.tier, ...from }); setTier(null); await read(); return; }
     // Another Cloud's checkout still open: main keeps its page, and the sheet follows that one (Reopen, Copy link).
     if (result.outcome === "blocked") { setStop(addCloudStop(result.blocked)); if (result.blocked === "checkout_open") await read(); }
     else if (result.outcome === "unsupported") setStop("one");
@@ -156,7 +158,7 @@ export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack 
       case "choose": return <div>
         {onBack && <div className="px-7 pt-5"><BackLink label={t("rail.back")} onClick={onBack} /></div>}
         <ChooseScreen offer={screen.offer} now={now()} busy={busy} signedOut={false} notice={null} onSignIn={() => {}}
-          onStart={(chosen) => { track("cloud_add_another", { step: "plan", plan: chosen }); setTier(chosen); }} />
+          onStart={(chosen) => { track("cloud_add_another", { step: "plan", plan: chosen, ...from }); setTier(chosen); }} />
       </div>;
       case "name": return <NameScreen plan={screen.plan} name={name} color={color} busy={busy} suggested={suggested} onName={setName} onColor={setColor}
         onBack={() => setTier(null)} onContinue={start} />;
