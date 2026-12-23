@@ -1,3 +1,4 @@
+import { CliUpdatesProvider } from "./components/CliUpdateState";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider } from "@/state/store";
@@ -665,7 +666,9 @@ function Application() {
         <AppLoadSignal />
         <ServerPrivacy />
         <ThreadRefsProvider>
-          <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
+          <CliUpdatesProvider>
+            <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
+          </CliUpdatesProvider>
         </ThreadRefsProvider>
         <LazyWelcomeGate viewer={viewer} />
         <LazyMausBotWelcome viewer={viewer} />

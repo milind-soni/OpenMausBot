@@ -25,7 +25,7 @@ vi.mock("@/state/store-select", async (actual) => ({
   useStoreSelector: (select: (state: { instances: typeof instances }) => unknown) => select({ instances }),
 }));
 
-const { CLI_UPDATE_REREAD_MS, CliUpdateCorner } = await import("./CliUpdates");
+const { CLI_UPDATE_REREAD_MS, CliUpdateCorner, CliUpdatesProvider, useCliUpdate } = await import("./CliUpdates");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
@@ -104,4 +104,22 @@ it("stays away for an app only an organization's read-only AI runs", async () =>
   instances = [{ instanceId: "codex", readOnly: true }];
   await mount();
   expect(card()).toBeNull();
+});
+
+it("shares a single read and the in-flight update with Settings", async () => {
+  function Settings() {
+    const update = useCliUpdate({ instanceId: "claude" });
+    return createElement("output", null, update?.row.state);
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(createElement(CliUpdatesProvider, { children: [
+      createElement(CliUpdateCorner, { key: "corner" }),
+      createElement(CliUpdatesProvider, { key: "settings", children: createElement(Settings) }),
+    ] }));
+  });
+  expect(calls.filter(call => call.method === "GET")).toHaveLength(1);
+  expect(host.querySelector("output")?.textContent).toBe("available");
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Update Claude Code to 2.1.300"]')!.click(); });
+  expect(host.querySelector("output")?.textContent).toBe("updating");
 });
