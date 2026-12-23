@@ -14,7 +14,7 @@ export const OLLAMA_PULL_COMMAND = "ollama pull llama3.2";
 
 /** A pulled model, as /api/tags and /api/show describe it. */
 export type OllamaModel = LocalModel;
-export type { OllamaState, OllamaStatus };
+export type { OllamaStatus };
 
 /** The server's own address: the base URL without the /v1 the OpenAI-compatible routes sit under. */
 export function ollamaOrigin(baseUrl: string): string {

@@ -128,8 +128,6 @@ export const newBotDefaultsSchema = z.object({
 
 export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
 export type BotDefaultsProfile = NewBotDefaults["profile"];
-export type BotRoutineTemplate = NewBotDefaults["routines"][number];
-export type BotSkillTemplate = NewBotDefaults["skills"][number];
 
 export function withTemplateModel(saved: unknown, selection: z.infer<typeof botDefaultModelSchema>) {
   const defaults = newBotDefaultsSchema.parse(saved);
