@@ -1,3 +1,4 @@
+import type { RouteContext } from "./pass.ts";
 import { speechCaller } from "./speech-caller.ts";
 import { createHash } from "node:crypto";
 import type { RequestAuth } from "../request-auth.ts";
@@ -33,4 +34,22 @@ export function roomSpeechAudience(deps: ChannelRouteDeps, auth: RequestAuth, gr
     .update(JSON.stringify([caller.binding, destination, readers?.map(person => person.key)]))
     .digest("hex");
   return { ...destination, audience, ...(caller.paired ? { paired: true } : {}) };
+}
+
+export function sendRoomAudience(deps: ChannelRouteDeps, id: string, { auth, res, json }: Pick<RouteContext, "auth" | "res" | "json">) {
+  const group = deps.store.group(id);
+  const audience = group && roomSpeechAudience(deps, auth, group);
+  if (!audience) return json(res, 409, { error: "room audience unavailable", code: "speech_changed" });
+  res.setHeader("Cache-Control", "no-store");
+  return json(res, 200, audience);
+}
+
+export function validSpeechBody(body: Record<string, unknown>) {
+  return typeof body.threadId === "string" && typeof body.audience === "string" &&
+    Object.keys(body).every(key => ["text", "threadId", "audience", "mentions"].includes(key));
+}
+
+export function sameRoomAudience(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord, threadId: string, audience: unknown) {
+  const live = roomSpeechAudience(deps, auth, group);
+  return live?.threadId === threadId && live.audience === audience;
 }

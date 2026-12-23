@@ -1,5 +1,5 @@
 import { speechCaller } from "./speech-caller.ts";
-import { roomSpeechAudience } from "./room-speech.ts";
+import { sendRoomAudience, validSpeechBody, sameRoomAudience } from "./room-speech.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -59,7 +59,7 @@ import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts"
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
 export interface ChannelRouteDeps {
-  /** False once a signed-in session is revoked; room speech rechecks it after reading the request. */
+  pairedDesktop?: boolean;
   sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
@@ -90,7 +90,6 @@ export interface ChannelRouteDeps {
   /** Resolves a thread owner pick against the team's people list when on Team Cloud. */
   resolveThreadOwner?(input: { id: string; name?: string; email?: string }): RoomThreadOwner | null;
   /** A Team Cloud: the people who can see a room thread, the only ones who may own it. */
-  pairedDesktop?: boolean;
   threadOwnerChoices?(threadId: string): Array<{ key: string; email: string; name: string }>;
   /** A Team Cloud: a thread's owner or closed state changed; tells whoever it concerns (team-messages.ts threadChanged). */
   threadChanged?(actor: ResolvedSender | undefined, threadId: string, before: { owner?: RoomThreadOwner; closedAt?: number }, after: { owner?: RoomThreadOwner; closedAt?: number }): void;
@@ -495,13 +494,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     const speech = m?.[2] === "speech";
     if (m && speech && (method === "GET" || method === "POST")) {
       if (!speechCaller(auth)) return json(res, 403, { error: "paired device or session required" });
-      if (method === "GET") {
-        const group = store.group(m[1]);
-        const audience = group && roomSpeechAudience(deps, auth, group);
-        if (!audience) return json(res, 409, { error: "room audience unavailable", code: "speech_changed" });
-        res.setHeader("Cache-Control", "no-store");
-        return json(res, 200, audience);
-      }
+      if (method === "GET") return sendRoomAudience(deps, m[1], { auth, res, json });
     }
     if (m && method === "POST") {
       const body = await readBody(req);
@@ -515,10 +508,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (answering && auth.kind === "loopback" && !auth.desktopViewer && !auth.companionDevice) {
         return json(res, 403, { error: "answer this card from the app" });
       }
-      if (speech && (typeof body.threadId !== "string" || typeof body.audience !== "string" ||
-          Object.keys(body).some(key => !["text", "threadId", "audience", "mentions"].includes(key)))) {
-        return json(res, 400, { error: "invalid room speech" });
-      }
+      if (speech && !validSpeechBody(body)) return json(res, 400, { error: "invalid room speech" });
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such group" });
       if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "goal") {
@@ -612,11 +602,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          if (speech) {
-            const live = req.aborted || res.destroyed ? null : roomSpeechAudience(deps, auth, current);
-            if (!live || live.threadId !== threadId || live.audience !== body.audience) {
-              return { code: "speech_changed", error: "room audience changed" };
-            }
+          if (speech && (req.aborted || res.destroyed || !sameRoomAudience(deps, auth, current, threadId, body.audience))) {
+            return { code: "speech_changed", error: "room audience changed" };
+          }
           }
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {
