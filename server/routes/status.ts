@@ -11,6 +11,7 @@ import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
 import { reportableServerVersion } from "../environment.ts";
 import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
+import { livePlanAccounts } from "../plan-usage-cache.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { LimitTakeover } from "../host/limit-takeover.ts";
 import { loadPlanUsage, planAccountsFromInstances, type PlanUsageCli, type PlanUsageDeps, type PlanUsageReport } from "../plan-usage.ts";
@@ -159,14 +160,17 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
     // Subscription windows (5-hour and weekly). Unlisted, so it stays admin.
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
+      const grokOnly = url.searchParams.get("grok") === "1";
+      const accounts = livePlanAccounts(() => planAccountsFromInstances(instanceConfigs(cfg)));
       const report = await loadPlanUsage({
-        accounts: planAccountsFromInstances(instanceConfigs(cfg)),
+        waitForGrok: grokOnly,
+        accounts: grokOnly ? accounts.filter(account => account.driver === "grok") : accounts,
         refresh: url.searchParams.get("refresh") === "1",
         cli: deps.planUsageCli,
         signIn: url.searchParams.get("manual") === "1" ? deps.claudeRefresh : undefined,
       });
-      deps.planUsageRead?.(report);
-      return json(res, 200, report);
+      if (!grokOnly) deps.planUsageRead?.(report);
+      return json(res, 200, { ...report, providers: report.providers.filter(row => row.driver !== "grok" || row.ok) });
     }
 
     // One read-only request from this server; the verdict never carries the key.
