@@ -271,7 +271,7 @@ export class BrowserLive {
   private send(viewer: Viewer, message: ObjectValue): void {
     if (!this.current(viewer)) { this.close(viewer, true, true); return; }
     if (!viewer.res.headersSent) return;
-    if (viewer.waiting && message.type !== "waiting" && message.type !== "error") return;
+    if (viewer.waiting && message.type !== "waiting" && message.type !== "heartbeat" && message.type !== "error") return;
     if (viewer.res.writableLength > MAX_BUFFER) { this.close(viewer, true, true); return; }
     if (viewer.blocked) return;
     const { type, ...data } = message;
@@ -593,6 +593,11 @@ export class BrowserLive {
       }
       viewer.waiting = true;
       this.startEvents(viewer);
+      if (!viewer.stopHeartbeat) {
+        const beat = () => this.send(viewer, { type: "heartbeat" });
+        viewer.stopHeartbeat = subscribeHeartbeat(HEARTBEAT_MS, beat);
+        beat();
+      }
       this.send(viewer, starting ? BROWSER_STARTING : BROWSER_WAITING);
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); viewer.abort.signal.removeEventListener("abort", done); resolve(); };
@@ -798,6 +803,7 @@ export class BrowserLive {
         socket.addEventListener("open", () => { clearTimeout(timer); socket.removeEventListener("error", failed); socket.removeEventListener("close", failed); resolve(); }, { once: true });
       });
       if (!this.current(viewer)) { this.close(viewer); return; }
+      viewer.stopHeartbeat?.();
       viewer.stopHeartbeat = subscribeHeartbeat(HEARTBEAT_MS, () => {
         const oldest = viewer.unacked.values().next().value;
         if (!this.current(viewer) || (oldest !== undefined && Date.now() - oldest > 2 * HEARTBEAT_MS)) { this.close(viewer, true, true); return; }
