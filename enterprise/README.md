@@ -68,7 +68,7 @@ without anyone installing a file. Only on a server that reads `license.key`
 Cloud home or a hosted workspace, never for a licence without `refresh`,
 and never with this folder deleted. A licence set in `OMB_LICENSE_KEY`
 that carries `refresh` is renewed too: the renewed licence is written to
-`license.key` and wins as the later issue; the variable itself is not
+`license.last-good` and wins as the later issue. The variable itself is not
 changed.
 
 What is sent: the licence in force, as the body of one HTTPS `POST` to the
@@ -98,9 +98,10 @@ does one on an IPv6-only network that reaches IPv4 hosts through NAT64
 address: install each renewed licence by hand. A licence that comes back is checked as a file
 is: the same signature check, the same subscription as the licence in
 force, and issued after it (a company name corrected on it is fine). Then
-it is written to `license.key` and read like a pasted file, without a
-restart; a file someone put there during the request is read first and
-kept if it is then the licence in force. Nothing here removes the licence
+the server compares the renewal with the installed keys and saves the
+winning licence in `license.last-good`. Renewal never writes to
+`license.key`, so a concurrent manual installation remains intact.
+Nothing here removes the licence
 in force or makes it expire sooner, and no failure of the request can stop
 the server. Each change of outcome is logged once.
 

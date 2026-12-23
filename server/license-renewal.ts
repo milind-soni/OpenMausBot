@@ -3,15 +3,15 @@
 // and owns the grace rule below. Started only by server/enterprise.ts, only where licence files are read (never a desktop, a
 // Cloud home or a hosted workspace) and only when the layer exists and has it: with the enterprise folder deleted nothing of
 // this runs. OMB_LICENSE_REFRESH=off turns it off; licences are then installed by hand, as before.
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { LICENSE_FILE, readLicenseFile, RENEWAL_FILE, writeLicenseFile } from "./license-source.ts";
+import { readLicenseFile, RENEWAL_FILE, writeLicenseFile } from "./license-source.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** A clock this far ahead of the issuer's makes "after the expiry" unreliable: the long grace is kept. */
 export const RENEWAL_CLOCK_AHEAD_MS = DAY_MS;
 /** An answer time this far in this server's future (a clock set back since) is not relied on. */
-const FUTURE_SLACK_MS = 5 * 60_000;
 
 /** What the layer's startLicenseRenewal takes and gives (enterprise/server/renewal.ts). */
 export type StartRenewal = (options: {
@@ -30,10 +30,12 @@ export const renewalStatusSchema = z.object({
   failingSince: z.number().nullable(),
   detail: z.string().max(300).nullable(),
   /** How far this server's clock was ahead of the issuer's at the last answer (ms); absent or null when unknown. */
+  answeredFor: z.string().nullable().optional(),
   clockAheadMs: z.number().nullable().optional(),
 });
 type RenewalStatus = z.infer<typeof renewalStatusSchema>;
 
+let activeKey: (() => string | null) | null = null;
 let running: ReturnType<StartRenewal> | null = null;
 let off = false;
 
@@ -42,7 +44,7 @@ export function renewalTurnedOff(env: NodeJS.ProcessEnv): boolean {
   return ["off", "0", "false"].includes((env.OMB_LICENSE_REFRESH ?? "").trim().toLowerCase());
 }
 
-export function startRenewal(options: { start: StartRenewal; dataDir: string; env: NodeJS.ProcessEnv; licence(): string | null; refresh(): Promise<unknown>; held(): string | null;
+export function startRenewal(options: { start: StartRenewal; dataDir: string; env: NodeJS.ProcessEnv; licence(): string | null; refresh(renewal?: { key: string; presented: string }): Promise<unknown>; held(): string | null;
   log?(line: string): void }): void {
   stopRenewal();
   if (renewalTurnedOff(options.env)) {
@@ -50,18 +52,14 @@ export function startRenewal(options: { start: StartRenewal; dataDir: string; en
     return;
   }
   const { dataDir } = options;
+  activeKey = options.licence;
   running = options.start({
     licence: options.licence,
     // As a pasted file: license.key, replaced in one step, then the same re-read and the same "issued later wins" rule. A file
     // someone put there meanwhile (by hand, or the connector) is read first, and kept if it is what is in force after that.
     accept: async (key, presented) => {
-      const onDisk = await readLicenseFile(dataDir, LICENSE_FILE);
-      if (onDisk.state === "present" && onDisk.key !== presented && onDisk.key !== key) {
-        await options.refresh();
-        if (options.held() !== presented) return false;
-      }
-      await writeLicenseFile(dataDir, key, LICENSE_FILE);
-      await options.refresh();
+      if (activeKey !== options.licence || options.held() !== presented) return false;
+      await options.refresh({ key, presented });
       return options.held() === key;
     },
     loadState: async () => { const read = await readLicenseFile(dataDir, RENEWAL_FILE); return read.state === "present" ? read.key : null; },
@@ -72,6 +70,7 @@ export function startRenewal(options: { start: StartRenewal; dataDir: string; en
 
 export function stopRenewal(): void {
   try { running?.stop(); } catch { /* the layer's to log */ }
+  activeKey = null;
   running = null;
   off = false;
 }
@@ -96,8 +95,9 @@ export function graceDaysAllowed(expiresAt: number | null, now: number = Date.no
   const known = status();
   if (!known || expiresAt === null || known.lastAnsweredAt === null) return false;
   // An answer time in the future (this clock was set back since) or a clock well ahead of the issuer's: keep the long grace.
-  if (known.lastAnsweredAt > now + FUTURE_SLACK_MS) return false;
-  if (known.clockAheadMs != null && known.clockAheadMs > RENEWAL_CLOCK_AHEAD_MS) return false;
+  const key = activeKey?.();
+  if (!key || known.answeredFor !== createHash("sha256").update("renewal:").update(key).digest("hex")) return false;
+  if (known.lastAnsweredAt > now || known.clockAheadMs == null || known.clockAheadMs > RENEWAL_CLOCK_AHEAD_MS) return false;
   return known.lastAnsweredAt >= expiresAt;
 }
 

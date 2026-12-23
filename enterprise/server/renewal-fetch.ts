@@ -93,10 +93,11 @@ async function post(raw: string, licence: string, options: RenewalFetchOptions):
     addresses = found;
   }
   let reply: RenewalReply & { connectFailed?: boolean } = late();
-  for (const address of addresses.slice(0, RENEWAL_MAX_ADDRESSES)) {
+  const targets = addresses.slice(0, RENEWAL_MAX_ADDRESSES);
+  for (const [index, address] of targets.entries()) {
     const left = deadlineAt - Date.now();
     if (left <= 0) return late();
-    reply = await attempt(url, hostname, address, licence, left, timeoutMs, options);
+    reply = await attempt(url, hostname, address, licence, Math.ceil(left / (targets.length - index)), timeoutMs, options);
     if (!reply.connectFailed) break;
   }
   const { connectFailed: _connectFailed, ...result } = reply;
@@ -126,7 +127,7 @@ function attempt(url: URL, hostname: string, address: LookupAddress, licence: st
       try { req?.destroy(); } catch { /* already gone */ }
       resolve(reply);
     };
-    const deadline = setTimeout(() => finish({ kind: "unreachable", why: `no answer within ${Math.round(timeoutMs / 1000)} seconds` }), leftMs);
+    const deadline = setTimeout(() => finish({ kind: "unreachable", why: `no answer within ${Math.round(timeoutMs / 1000)} seconds`, ...(!connected ? { connectFailed: true } : {}) }), leftMs);
     deadline.unref?.();
     try {
       req = request({

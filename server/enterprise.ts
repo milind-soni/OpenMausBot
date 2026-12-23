@@ -208,7 +208,7 @@ export async function loadEnterpriseLayer(
  * licence in force carries a `refresh` address. */
 function startRenewalHere() {
   if (!loaded?.dataDir || !loaded.renewal) return;
-  startRenewal({ start: loaded.renewal, dataDir: loaded.dataDir, env: loaded.env, licence: () => held && current.edition === "enterprise" ? held.key : null, refresh: () => refreshLicense(),
+  startRenewal({ start: loaded.renewal, dataDir: loaded.dataDir, env: loaded.env, licence: () => held && current.edition === "enterprise" ? held.key : null, refresh: (renewal) => refreshLicense(undefined, renewal),
     held: () => held?.key ?? null });
 }
 
@@ -273,7 +273,7 @@ export function licenseServerRefusal(licensed: string | undefined, own: string |
 /** Every licence on offer (license.key, OMB_LICENSE_KEY, the kept copy), each verified by the layer; the one issued last
  * wins, and on a tie the file, then the environment. On a re-read (`keep`) a licence in force is never replaced by one
  * issued before it, nor dropped for a broken or missing file: it stays until its grace ends. */
-async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }, keep: boolean, log: (line: string) => void): Promise<EditionStatus> {
+async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }, keep: boolean, log: (line: string) => void, renewal?: { key: string; presented: string }): Promise<EditionStatus> {
   const { dataDir, envKey, register } = loaded!;
   const now = Date.now();
   const active = keep && current.edition === "enterprise" && !expired(now) && held !== null;
@@ -284,6 +284,7 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
     if (read.state === "present") offered.push({ key: read.key, source });
     else if (read.state === "unreadable") problems.push(read.error);
   }
+  if (renewal && held?.key === renewal.presented) offered.push({ key: renewal.key, source: "last-good" });
   const accepted: { key: string; source: LicenseSource; layer: Layer }[] = [];
   for (const candidate of offered) {
     try {
@@ -344,7 +345,7 @@ const CHANGE_LOG_GAP_MS = 10 * 60_000;
 /** Reads the licence again (license-source.ts calls this hourly and when the file changes) and switches licensed
  * features on or off without a restart. Never throws; one re-read runs at a time, and a hung one stops blocking the
  * next after REREAD_DEADLINE_MS. */
-export function refreshLicense(log: (line: string) => void = (line) => console.warn(line)): Promise<EditionStatus> {
+export function refreshLicense(log: (line: string) => void = (line) => console.warn(line), renewal?: { key: string; presented: string }): Promise<EditionStatus> {
   const run = async (): Promise<EditionStatus> => {
     if (!loaded?.entry) return current;
     const reads = await readSources(loaded.dataDir);
@@ -360,7 +361,7 @@ export function refreshLicense(log: (line: string) => void = (line) => console.w
     }
     // Which licence is in force, not where it was read from: the same licence kept or read again is no change.
     const before = JSON.stringify([current, held?.layer]);
-    const status = await grant(reads, true, log);
+    const status = await grant(reads, true, log, renewal);
     const now = Date.now();
     if (JSON.stringify([current, held?.layer]) !== before && status.edition === "enterprise" && now - lastChangeLog >= CHANGE_LOG_GAP_MS) {
       lastChangeLog = now;

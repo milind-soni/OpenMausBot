@@ -1,5 +1,6 @@
 // Core's side of automatic licence renewal (license-renewal.ts) with a stand-in layer: where it starts, what it writes, and
 // the grace rule, in every combination. The real layer's asking is enterprise/server/renewal.test.ts.
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +43,7 @@ function fakeLayer(withRenewal = true): string {
 
 const licence = (extra: Record<string, unknown> = {}) =>
   `lic:${JSON.stringify({ customer: "Example Ltd", features: ["whitelabel"], expiresAt: EXPIRES, issued: "2027-01-01", plan: "sdk-company", sub: "sub_1", iat: 1, graceDays: 0, refresh: REFRESH, ...extra })}`;
-const answered = (when: number, failingSince: number | null = null) => ({ lastAttemptAt: failingSince ?? when, lastResult: failingSince ? "unreachable" : "current", lastAnsweredAt: when, failingSince, detail: null });
+const answered = (when: number, failingSince: number | null = null) => ({ answeredFor: createHash("sha256").update("renewal:").update(fake().options!.licence() ?? "").digest("hex"), clockAheadMs: 0, lastAttemptAt: failingSince ?? when, lastResult: failingSince ? "unreachable" : "current", lastAnsweredAt: when, failingSince, detail: null });
 
 let data: string;
 beforeEach(() => {
@@ -91,13 +92,13 @@ describe("where automatic renewal runs", () => {
 });
 
 describe("what renewal hands core", () => {
-  it("writes the renewed licence to license.key as a file would be, and it is in force at once; an earlier one is not", async () => {
+  it("persists the renewed licence without overwriting license.key, and it is in force at once; an earlier one is not", async () => {
     writeFileSync(join(data, "license.key"), licence());
     await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
     const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
     expect(await fake().options!.accept(renewed, licence())).toBe(true);
-    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(renewed);
-    expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "file" });
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(licence());
+    expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "last-good" });
     expect(fake().options!.licence()).toBe(renewed);
     // An earlier licence written the same way is never taken in place of the one in force.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -132,7 +133,7 @@ describe("a file put in license.key during a request", () => {
     writeFileSync(join(data, "license.key"), licence({ issued: "2026-12-01", iat: 0 }));
     const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
     expect(await fake().options!.accept(renewed, licence())).toBe(true);
-    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(renewed);
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(licence({ issued: "2026-12-01", iat: 0 }));
     expect(readFileSync(join(data, "license.last-good"), "utf8").trim()).toBe(renewed);
     warn.mockRestore();
   });
@@ -205,6 +206,10 @@ describe("the grace rule", () => {
     fake().status = answered(E + 60_000);
     expect(graceDaysInForce()).toBe(0);
     // Answered "in the future": a clock set back since. Not relied on.
+    for (const answer of [{ ...answered(E), answeredFor: "other" }, { ...answered(E), clockAheadMs: null }, answered(Date.now() + 1)]) {
+      fake().status = answer;
+      expect(graceDaysInForce()).toBe(14);
+    }
     fake().status = answered(E + 5 * DAY);
     expect(graceDaysInForce()).toBe(14);
     expect(entitled("whitelabel")).toBe(true);

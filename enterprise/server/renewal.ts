@@ -13,6 +13,7 @@
 // removes the licence in force or makes it expire sooner; only an answer after its expiry (nothing newer, or `blocked`) lets
 // core apply the licence's own shorter grace (server/license-renewal.ts). Each change of outcome is logged once, and nothing
 // here can throw into the server: a failure of any kind is a failed request, retried later.
+import { createHash } from "node:crypto";
 import { verifyLicenseKey, type LicenseClaims } from "./license.ts";
 import { postLicence, renewalUrl, type RenewalFetchOptions, type RenewalReply } from "./renewal-fetch.ts";
 
@@ -39,6 +40,7 @@ export interface RenewalStatus {
   lastAnsweredAt: number | null;
   /** How far this server's clock was ahead of the issuer's (its Date header) at that answer, in ms; null when unknown. */
   clockAheadMs: number | null;
+  answeredFor: string | null;
   /** When the current run of `unreachable` began; null after any answer. */
   failingSince: number | null;
   /** The refusal's reason, or why it was unreachable, for the operator. */
@@ -65,7 +67,7 @@ export interface RenewalOptions {
   post?: (url: string, licence: string) => Promise<RenewalReply>;
 }
 
-const EMPTY: RenewalStatus = { lastAttemptAt: null, lastResult: null, lastAnsweredAt: null, clockAheadMs: null, failingSince: null, detail: null, recent: [], nextAt: null };
+const EMPTY: RenewalStatus = { lastAttemptAt: null, lastResult: null, lastAnsweredAt: null, clockAheadMs: null, answeredFor: null, failingSince: null, detail: null, recent: [], nextAt: null };
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
 
 /** The status kept on disk, read tolerantly: anything unreadable starts afresh. */
@@ -75,6 +77,7 @@ export function readRenewalState(text: string | null): RenewalStatus {
     const raw = JSON.parse(text) as Record<string, unknown>;
     const result = raw.lastResult;
     return {
+      answeredFor: typeof raw.answeredFor === "string" && /^[a-f0-9]{64}$/.test(raw.answeredFor) ? raw.answeredFor : null,
       lastAttemptAt: num(raw.lastAttemptAt), lastAnsweredAt: num(raw.lastAnsweredAt), clockAheadMs: num(raw.clockAheadMs), failingSince: num(raw.failingSince), nextAt: num(raw.nextAt),
       lastResult: result === "renewed" || result === "current" || result === "refused" || result === "unreachable" ? result : null,
       detail: typeof raw.detail === "string" ? raw.detail.slice(0, 300) : null,
@@ -121,6 +124,7 @@ export function nextRenewalAt(input: { now: number; expiresAt: number | null; fa
   // Never into the near stage late: the first near request comes when it starts.
   if (!near && expiresAt !== null) next = Math.min(next, Math.max(now + RENEWAL_FIRST_RETRY_MS, expiresAt - RENEWAL_NEAR_DAYS * DAY_MS));
   // The daily cap: with RENEWAL_MAX_PER_DAY requests in the last 24 hours, wait until the oldest is a day old.
+  if (near) next = Math.min(next, now + interval);
   const window = input.recent.filter((at) => at > now - DAY_MS).sort((a, b) => a - b);
   if (window.length >= RENEWAL_MAX_PER_DAY) next = Math.max(next, window[window.length - RENEWAL_MAX_PER_DAY]! + DAY_MS);
   return next;
@@ -197,6 +201,7 @@ export function startLicenseRenewal(options: RenewalOptions): LicenseRenewal {
     } else {
       failures = 0;
       state.failingSince = null;
+      state.answeredFor = createHash("sha256").update("renewal:").update(current.key).digest("hex");
       state.lastAnsweredAt = at;
       state.clockAheadMs = reply.kind === "answered" && reply.serverDate !== undefined ? at - reply.serverDate : null;
     }

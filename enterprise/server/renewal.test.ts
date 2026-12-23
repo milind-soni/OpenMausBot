@@ -43,6 +43,7 @@ describe("when a request is due", () => {
     const before = expires - 3 * DAY - 12 * HOUR;
     expect(nextRenewalAt({ now: before, expiresAt: expires, failures: 0, recent: [], random: 0.5 })).toBe(expires - 3 * DAY);
     for (const now of [expires - 3 * DAY, expires - HOUR, expires + 5 * DAY, expires + 14 * DAY - HOUR]) {
+      expect(nextRenewalAt({ now, expiresAt: expires, failures: 0, recent: [], random: 1 })).toBe(now + RENEWAL_NEAR_MS);
       expect(nextRenewalAt({ now, expiresAt: expires, failures: 0, recent: [], random: 0.5 })).toBe(now + RENEWAL_NEAR_MS);
     }
     expect(nextRenewalAt({ now: expires + 14 * DAY, expiresAt: expires, failures: 0, recent: [], random: 0.5 })).toBeNull();
