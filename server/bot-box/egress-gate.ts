@@ -115,9 +115,6 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     if (refusal !== null) { refuse(target, refusal); return { refused: refusal }; }
     return { addresses };
   };
-  const pinnedLookup = (addresses: ResolvedAddress[]) => (_host: string, lookupOptions: { all?: boolean }, callback: (...args: any[]) => void) =>
-    lookupOptions.all ? callback(null, addresses) : callback(null, addresses[0]!.address, addresses[0]!.family);
-
   const server: Server = createServer(guardedHandler("box network gate", async (req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
     try {
@@ -155,12 +152,28 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
     if (req.socket.destroyed) return;
     if ("refused" in verdict) { res.writeHead(403, { "content-type": "text/plain" }).end(`Blocked by the box's network gate: ${verdict.refused}.\n`); return; }
     if ("unresolved" in verdict) { res.writeHead(502, { "content-type": "text/plain" }).end("The name could not be resolved.\n"); return; }
+    // Establish the checked socket before creating the HTTP request. Creating `http.request` first can let
+    // Node write request headers as soon as the socket connects, before a listener-ownership recheck runs.
+    let checkedSocket: Socket;
+    try {
+      checkedSocket = await connectChecked(target.port, verdict.addresses, track, req.socket, undefined, options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+    } catch {
+      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }).end("The connection failed.\n");
+      return;
+    }
+    if (req.socket.destroyed) { checkedSocket.destroy(); return; }
+    if (options.ownPorts?.has(target.port)) {
+      checkedSocket.destroy();
+      refuse(target, "omb");
+      res.writeHead(403, { "content-type": "text/plain" }).end("Blocked by the box's network gate: omb.\n");
+      return;
+    }
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(req.headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) headers[name] = value;
+    headers.connection = "close";
     const upstream = track(httpRequest({
       host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers,
-      agent: false, // Always dial the addresses authorized for this request.
-      lookup: pinnedLookup(verdict.addresses) as never,
+      createConnection: () => checkedSocket,
     }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
       answer.on("error", () => res.destroy());
