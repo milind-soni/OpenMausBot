@@ -8515,7 +8515,6 @@
   "widget.days.none": "لم يتم اختيار أي أيام",
   "teamMemory.loadedSummary": "يتم تحميل {loaded} من أصل {total} ملاحظة مقبولة تلقائيًا. تبقى الملاحظات الأخرى قابلة للبحث من قِبل البوتات. ثبّت القواعد الأساسية لتحميلها أولًا.",
   "teamMemory.title": "ذاكرة قسم {name}",
-  "teamMemory.description": "الأشخاص والأماكن والقرارات والمصطلحات التي تتشاركها كل البوتات في هذا القسم. ينتظر كل مقترح من البوتات مراجعة مسؤول قبل مشاركته. تتم مشاركة إضافاتك فورًا. عدّل أي شيء أو احذفه.",
   "teamMemory.close": "إغلاق ذاكرة القسم",
   "teamMemory.loading": "جارٍ تحميل ذاكرة القسم",
   "teamMemory.waiting": "بانتظارك",
@@ -10180,8 +10179,6 @@
   "call.turns.saySomething": "قل شيئًا…",
   "call.turns.tryMicrophone": "إعادة تجربة الميكروفون",
   "call.turns.keysHint": "اضغط مطولًا على {keys} للتحدث · Space للمقاطعة · Esc لإنهاء المكالمة",
-  "call.group.sayNameOf": "قل اسم أحد الأعضاء — {names} — أو قل الجميع.",
-  "call.group.sayName": "قل اسم أحد الأعضاء — أو قل الجميع.",
   "call.group.bringingIn": "جارٍ ضم المجموعة",
   "call.group.speaking": "{name} يتحدث",
   "call.group.member": "عضو في المجموعة",
@@ -14586,5 +14583,14 @@
   "native.cloud.copy.unavailable": "لا يمكن نسخ بوتات هذا الكمبيوتر إلى سحابتي حاليًا. تأكد من أن سحابتي جاهزة، ثم حاول مرة أخرى.",
   "native.cloud.copy.failed": "توقف النسخ إلى سحابتي. حاول مرة أخرى.",
   "native.cloud.copy.cutShort": "أُغلق التطبيق قبل اكتمال النسخ. انسخ مرة أخرى لإرسال الباقي.",
-  "native.cloud.copy.otherCloud": "سجّل حساب آخر الدخول، لذا توقف النسخ."
+  "native.cloud.copy.otherCloud": "سجّل حساب آخر الدخول، لذا توقف النسخ.",
+  "settings.vault.masked.title": "الكلمات المحجوبة",
+  "settings.externalMemory.group": "الذاكرة الخارجية",
+  "settings.externalMemory.hindsight.line": "ذاكرة طويلة الأمد لكل روبوت. تبحث فيها الروبوتات قبل الرد وتضيف إليها كل محادثة.",
+  "settings.externalMemory.hindsight.switch": "استخدام ذاكرة Hindsight",
+  "settings.externalMemory.hindsight.replace": "استخدامها بدلاً من ذاكرة كل روبوت الخاصة",
+  "settings.externalMemory.hindsight.replaceHint": "عند التعطيل، تكمل Hindsight ذاكرة كل روبوت في MausBot. عند التفعيل، تتوقف الروبوتات عن كتابة ملاحظات الذاكرة الخاصة بها واستخدامها وتعتمد على Hindsight وحدها. تبقى الملاحظات المحفوظة في مكانها.",
+  "settings.externalMemory.hindsight.shared": "بنك ذاكرة واحد مشترك بين جميع الروبوتات",
+  "settings.externalMemory.hindsight.sharedHint": "عند التعطيل، يكون لكل روبوت بنك ذاكرة خاص في Hindsight.",
+  "settings.externalMemory.hindsight.sharedOn": "عند التفعيل، تقرأ جميع الروبوتات من البنك نفسه وتكتب فيه. تبقى الذكريات في البنك الخاص بكل روبوت في حسابك على Hindsight دون استخدام حتى تعطل هذا الخيار."
 }
