@@ -7149,7 +7149,7 @@ async function acceptDirectSend(
 const personReplies = createPersonReplies({
   store, sendSequencer, messageSender, usageTriggerFor, groupThreadIsWorking, startGroupTurn,
   startOrQueueDirectMessage: (botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, sessionRole) =>
-    startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, undefined, undefined, undefined, undefined, sessionRole),
+    startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, undefined, undefined, undefined, undefined, undefined, sessionRole),
   assertWithinBudget: () => assertWithinBudget(cfg, DATA_DIR),
 });
 const deliverLateQuestionAnswer: typeof personReplies.deliverLateQuestionAnswer = async (auth, threadId, requestId, answer, cardMessage, owner, via, callId) =>
