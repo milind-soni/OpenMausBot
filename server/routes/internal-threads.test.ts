@@ -26,6 +26,7 @@ async function listThreads(from: BotRecord) {
     store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => tasks[id] ?? [] } as never,
     coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
       threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(["t-ops-new"]), queued: new Map([["t-ops-new", new Map([[ops.id, handoff]])]]) }) },
+    roomFeedsBot: () => true,
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
     queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`,
@@ -62,10 +63,11 @@ describe("a conversation made ahead of a blank chat's first message", () => {
   const filed = { ...task("t-filed", "Filed"), projectId: "p-1" } as TaskRecord;
   const call = async (method: string, path: string, body: unknown = {}) => {
     const route = createInternalThreadRoutes({
-      store: { bot: (id: string) => (id === lead.id ? { ...lead, projects: [{ id: "p-1", name: "Work" }] } : undefined), bots: [lead], tasks: (id: string) => (id === lead.id ? [ahead, filed] : []),
+      store: { groupByThread: () => undefined, bot: (id: string) => (id === lead.id ? { ...lead, projects: [{ id: "p-1", name: "Work" }] } : undefined), bots: [lead], tasks: (id: string) => (id === lead.id ? [ahead, filed] : []),
         taskByThread: (_bot: string, threadId: string) => [ahead, filed].find((one) => one.threadId === threadId), patchBot: () => null } as never,
       coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, shownIn: () => () => true, prepared: (threadId) => threadId === "t-ahead",
       mainThreadTasks: () => [ahead, filed], threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
     });
@@ -95,6 +97,7 @@ describe("list_threads past the first 100", () => {
       store: { bot: () => undefined, bots: [lead], tasks: (id: string) => id === lead.id ? many : [] } as never,
       coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: (_botId, threadId) => busy(threadId), queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
     });
@@ -175,6 +178,7 @@ describe("list_threads with the real runtime store", () => {
       const before = runtime.all();
       const route = createInternalThreadRoutes({
         store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: () => [task("t-own", "Own")] } as never,
+    roomFeedsBot: () => true,
         coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: (threadId) => threadId !== "t-private", mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
       });
@@ -210,6 +214,7 @@ describe("list_threads with the real runtime store", () => {
       for (const row of [root, late]) runtime.insert(row, { kind: "enqueued", at: row.createdAt });
       const route = createInternalThreadRoutes({
         store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: () => [task("t-own", "Own")] } as never,
+    roomFeedsBot: () => true,
         coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
       });
@@ -252,6 +257,7 @@ describe("list_threads with the real runtime store", () => {
       insert("source", "t-97", { status: "running", executions: 1, createdAt: 1 });
       const route = createInternalThreadRoutes({
         store: { bot: () => undefined, bots: [lead, ops], tasks: (id: string) => id === lead.id ? many : [peer] } as never,
+    roomFeedsBot: () => true,
         coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
         threadBusy: (_botId, threadId) => threadId === "t-99" || threadId === "t-98",
         queuedThreadPosition: () => null, queuedReason: (node, showTitle) => `${node.id}:${node.kind}:${showTitle ? "own" : "peer"}`, readBody: async () => ({}),
@@ -304,6 +310,7 @@ describe("rename_thread on the conversation the turn speaks in", () => {
         patchGroupTask: (groupId: string, threadId: string, patch: { title: string }) => { renamed.push([groupId, threadId, patch.title]); return Object.assign(roomThread, { title: patch.title }); },
       } as never,
       coordinator: {} as never,
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: (botId: string) => opts.room ? opts.room.memberIds.includes(botId) : opts.owns ?? true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
@@ -371,6 +378,7 @@ describe("set_main_thread on the sender's own threads", () => {
         patchBot: (botId: string, patch: Partial<BotRecord>) => { patched.push([botId, patch]); return lead; },
       } as never,
       coordinator: {} as never,
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: () => true,
       mainThreadTasks: (botId: string) => botId === lead.id ? leadTasks : [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
@@ -430,6 +438,7 @@ describe("chat_folders on the sender's own folders and threads", () => {
     async function call(method: string, path: string, body: unknown = {}) {
       const route = createInternalThreadRoutes({
         store: store as never, coordinator: {} as never,
+    roomFeedsBot: () => true,
         from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: (id) => id !== "t-hidden", mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
         readBody: async () => body,
@@ -512,9 +521,10 @@ describe("close_thread on a thread where a question waits", () => {
       const owned: Record<string, TaskRecord[]> = { [lead.id]: [task("t-lead-job", "Release")], [ops.id]: [task("t-ops-asked", "Tag the release", { botId: lead.id, name: lead.name, at: 5 })] };
       const closed: string[] = [];
       const route = createInternalThreadRoutes({
-        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
+        store: { groupByThread: () => undefined, bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
           taskByThread: (botId: string, threadId: string) => owned[botId]?.find((one) => one.threadId === threadId) ?? null,
           appendMessage: () => {}, patchTask: () => {}, setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
+    roomFeedsBot: () => true,
         coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
       });
@@ -553,6 +563,7 @@ describe("list_threads on a bot with many threads (server/routes/internal-thread
     const route = createInternalThreadRoutes({
       store: { bot: () => lead, bots: [lead], tasks: () => many } as never,
       coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, mainThreadTasks: () => [], ...deps,
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
     });
@@ -580,7 +591,7 @@ describe("close_thread with archive (server/routes/internal-threads.ts)", () => 
     const patches: Array<{ threadId: string; patch: Partial<TaskRecord> }> = [];
     const closed: string[] = [];
     const route = createInternalThreadRoutes({
-      store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
+      store: { groupByThread: () => undefined, bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
         taskByThread: (botId: string, threadId: string) => owned[botId]?.find((one) => one.threadId === threadId) ?? null,
         appendMessage: () => {}, patchTask: (botId: string, threadId: string, patch: Partial<TaskRecord>) => {
           patches.push({ threadId, patch });
@@ -589,6 +600,7 @@ describe("close_thread with archive (server/routes/internal-threads.ts)", () => 
         },
         setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
       coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {} } as never,
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
     });
@@ -643,5 +655,128 @@ describe("close_thread with archive (server/routes/internal-threads.ts)", () => 
     expect((await close("t-done")).status).toBe(400);
     expect(closed).toEqual([]);
     expect(archivedIds()).toEqual([]);
+  });
+});
+
+describe("a room's threads for a bot (server/routes/internal-threads.ts)", () => {
+  const room = { id: "room-1", name: "Ops room", dm: false, memberIds: [lead.id, ops.id] };
+  const roomTask = (threadId: string, title: string, extra: Record<string, unknown> = {}) => ({ threadId, title, createdAt: 1, ...extra });
+
+  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]> } = {}) {
+    const byId = new Map(threads.map((one) => [String(one.threadId), one]));
+    const patches: Array<[string, Record<string, unknown>]> = [];
+    const unreadCleared: string[] = [];
+    const appended: string[] = [];
+    const members = opts.memberIds ?? room.memberIds;
+    const group = { ...room, dm: opts.dm ?? room.dm, memberIds: members };
+    const route = createInternalThreadRoutes({
+      store: {
+        bot: (id: string) => [lead, ops].find((one) => one.id === id),
+        bots: [lead, ops],
+        tasks: () => [],
+        group: (id: string) => (id === room.id ? group : undefined),
+        groupTasks: () => threads,
+        groupByThread: (threadId: string) => (byId.has(threadId) ? group : undefined),
+        groupTaskByThread: (_groupId: string, threadId: string) => byId.get(threadId),
+        patchGroupTask: (_groupId: string, threadId: string, patch: Record<string, unknown>) => { patches.push([threadId, patch]); return Object.assign(byId.get(threadId)!, patch); },
+        markGroupThreadUnread: (_groupId: string, threadId: string) => { unreadCleared.push(threadId); return null; },
+        messagesFor: (threadId: string) => opts.messages?.[threadId] ?? [],
+        appendMessage: (threadId: string) => { appended.push(threadId); return {}; },
+      } as never,
+      coordinator: {} as never,
+      roomFeedsBot: () => opts.feeds ?? true,
+      from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+      threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
+      readBody: async () => body,
+    });
+    const call = async (path: string, method: string, url = `http://x${path}`) => {
+      let reply: { status: number; body: Record<string, unknown> } | undefined;
+      await route({ res: {}, url: new URL(url), path, method, json: (_res: unknown, status: number, value: never) => { reply = { status, body: value }; } } as never);
+      return reply!;
+    };
+    return {
+      list: (groupId?: string) => call("/api/internal/threads", "GET", `http://x/api/internal/threads${groupId ? `?groupId=${groupId}` : ""}`),
+      close: (threadId: string) => call(`/api/internal/threads/${threadId}/close`, "POST"),
+      patches, unreadCleared, appended,
+    };
+  }
+
+  it("lists a room's threads most recently active first, with who opened each and how it stands", async () => {
+    const { list } = setup([
+      roomTask("t-old", "Older", { openedByBotId: lead.id, lastThreadOrderAt: 5 }),
+      roomTask("t-new", "Newest", { openedByBotId: ops.id, lastThreadOrderAt: 9, working: true, unread: true }),
+      roomTask("t-person", "The person's", { lastThreadOrderAt: 7, pinned: true }),
+      roomTask("t-gone", "Archived", { openedByBotId: lead.id, archivedAt: 3, lastThreadOrderAt: 11 }),
+    ]);
+    const { status, body } = await list("room-1");
+    expect(status).toBe(200);
+    expect(body.total).toBe(4);
+    expect((body.threads as Record<string, unknown>[]).map((one) => one.threadId)).toEqual(["t-gone", "t-new", "t-person", "t-old"]);
+    expect(body.threads).toMatchObject([
+      { threadId: "t-gone", room: true, own: true, state: "idle", archived: true },
+      { threadId: "t-new", room: true, own: false, openedBy: "Ops", state: "running", unread: true },
+      { threadId: "t-person", room: true, own: false, state: "idle", pinned: true },
+      { threadId: "t-old", room: true, own: true, state: "idle" },
+    ]);
+  });
+
+  it("refuses a room it is not a member of, a one-to-one channel and one that does not feed it", async () => {
+    for (const opts of [{ memberIds: [ops.id] }, { dm: true }, { feeds: false }]) {
+      const { list } = setup([roomTask("t-a", "A")], {}, opts);
+      expect((await list("room-1")).status).toBe(404);
+    }
+    expect((await setup([]).list("room-9")).status).toBe(404);
+  });
+
+  it("closes and archives a room thread it opened", async () => {
+    const { close, patches, unreadCleared, appended } = setup([roomTask("t-mine", "Deploy notice", { openedByBotId: lead.id, unread: true })], { archive: true });
+    const { status, body } = await close("t-mine");
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ closed: true, room: true, closedNow: true, threadId: "t-mine", archived: true, archivedNow: true });
+    expect(appended).toEqual(["t-mine"]);
+    expect(unreadCleared).toEqual(["t-mine"]);
+    expect(patches.map(([, patch]) => patch)).toEqual([
+      { closed: { at: expect.any(Number), by: { kind: "bot", id: lead.id, name: lead.name } } },
+      { archivedAt: expect.any(Number) },
+    ]);
+  });
+
+  it("refuses a room thread another bot opened and one the person opened", async () => {
+    const other = setup([roomTask("t-theirs", "Ops notice", { openedByBotId: ops.id })], { archive: true });
+    expect((await other.close("t-theirs")).status).toBe(403);
+    const person = setup([roomTask("t-person", "The person's", { }), { archive: true }]);
+    expect((await person.close("t-person")).status).toBe(403);
+  });
+
+  it("never lets a first bot post make a thread with no recorded opener the bot's to close", async () => {
+    // A thread the person opened over loopback records no starter, and its whole history may be one bot post.
+    const empty = setup([roomTask("t-empty", "The person's empty thread")], { archive: true }, {
+      messages: { "t-empty": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
+    });
+    expect((await empty.close("t-empty")).status).toBe(403);
+    const spoken = setup([roomTask("t-spoken", "The person's")], { archive: true }, {
+      messages: { "t-spoken": [{ role: "user" }, { role: "bot", peerPost: {}, from: { botId: lead.id } }] },
+    });
+    expect((await spoken.close("t-spoken")).status).toBe(403);
+    const legacy = setup([roomTask("t-legacy", "Made before openedByBotId existed")], { archive: true }, {
+      messages: { "t-legacy": [{ role: "bot", peerPost: {}, from: { botId: lead.id } }] },
+    });
+    expect((await legacy.close("t-legacy")).status).toBe(403);
+  });
+
+  it("refuses a room thread that still works, keeps a pinned one out of the archive, and never archives the one it speaks in", async () => {
+    for (const extra of [{ working: true }, { busyBotId: ops.id }, { activity: "waiting-on-you" }]) {
+      const busy = setup([roomTask("t-busy", "Working", { openedByBotId: lead.id, ...extra })], { archive: true });
+      expect((await busy.close("t-busy")).status).toBe(409);
+    }
+    const pinned = setup([roomTask("t-pinned", "Pinned", { openedByBotId: lead.id, pinned: true })], { archive: true });
+    expect(await pinned.close("t-pinned")).toMatchObject({ status: 200, body: { archived: false, pinned: true } });
+    const speaking = setup([roomTask("t-own", "Speaking in", { openedByBotId: lead.id })], { archive: true });
+    expect((await speaking.close("t-own")).status).toBe(400);
+  });
+
+  it("refuses a room thread it cannot see", async () => {
+    const hidden = setup([roomTask("t-hidden", "Hidden", { openedByBotId: lead.id })], { archive: true }, { feeds: false });
+    expect((await hidden.close("t-hidden")).status).toBe(404);
   });
 });

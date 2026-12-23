@@ -47,9 +47,9 @@ export function failoverLine(from: string, to: string, resetsAt: number | undefi
   return `${from} hit its limit${resetsAt ? ` (resets ${resetClock(resetsAt)})` : ""}, so ${to} took over.`;
 }
 
-export function backLine(engine: string, why?: LimitFailover["why"]): string {
-  return why === "signed-out" ? `${engine} is signed in again, so this conversation is back on ${engine}.`
-    : `${engine}'s limit has reset, so this conversation is back on ${engine}.`;
+export function backLine(engine: string, why?: LimitFailover["why"], target = engine): string {
+  return why === "signed-out" ? `${engine} is signed in again, so this conversation is back on ${target}.`
+    : `${engine}'s limit has reset, so this conversation is back on ${target}.`;
 }
 
 /** "Claude is signed out, so Codex took over." */
@@ -62,12 +62,14 @@ export interface LimitFailover {
   threadId: string;
   from: ModelSelection;
   to: ModelSelection;
-  /** When `from`'s limit resets; unknown means its usage decides, after UNKNOWN_RESET_WAIT_MS. */
+  /** A turn-specific selection that hit the limit when it differs from the thread's restore target. */
+  held?: ModelSelection;
+  /** When the limit resets; unknown means its usage decides, after UNKNOWN_RESET_WAIT_MS. */
   resetsAt: number | null;
   at: number;
-  /** `from` was signed out, not limited: the conversation goes back once it is signed in again. */
+  /** The held engine was signed out, not limited: the conversation goes back once it is signed in again. */
   why?: "signed-out";
-  /** Only the usage meter held `from`, not a refusal: the conversation goes back once the meter no longer holds it. */
+  /** Only the usage meter held the engine, not a refusal: the conversation goes back once the meter no longer holds it. */
   meter?: true;
 }
 
@@ -107,6 +109,7 @@ function load(file: string): LimitFailover[] {
     const rows = JSON.parse(readFileSync(file, "utf8")) as unknown;
     return Array.isArray(rows) ? rows.filter((row): row is LimitFailover => typeof row?.botId === "string" && typeof row?.threadId === "string" &&
       typeof row?.from?.instanceId === "string" && typeof row?.to?.instanceId === "string" && (row.resetsAt === null || Number.isFinite(row.resetsAt)) &&
+      (row.held === undefined || (typeof row.held?.instanceId === "string" && typeof row.held?.model === "string")) &&
       Number.isFinite(row.at) && (row.why === undefined || row.why === "signed-out") && (row.meter === undefined || row.meter === true)) : [];
   } catch {
     return [];
@@ -133,7 +136,7 @@ export class LimitFailovers {
     const resetsAt = chained ? earlier.resetsAt
       : failover.resetsAt !== null && failover.resetsAt > failover.at ? failover.resetsAt : null;
     const kept = chained
-      ? { why: earlier.why, meter: earlier.meter, at: earlier.at } : {};
+      ? { why: earlier.why, meter: earlier.meter, at: earlier.at, held: earlier.held } : {};
     this.rows = [...this.rows.filter((row) => row.threadId !== failover.threadId), { ...failover, from, resetsAt, ...kept }].slice(-500);
     this.save();
   }
@@ -147,17 +150,21 @@ export class LimitFailovers {
     const now = this.deps.now?.() ?? Date.now();
     const current = this.deps.threadModel(botId, threadId);
     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
-    const blocked = this.deps.blockedUntil(row.from.instanceId, row.from.model) !== null;
-    const waiting = waitUntil(row) > now && !(row.why !== "signed-out" && this.deps.roomSince?.(row.from.instanceId, row.from.model, row.at));
+    const held = row.held ?? row.from;
+    const blocked = this.deps.blockedUntil(held.instanceId, held.model) !== null;
+    const waiting = waitUntil(row) > now && !(row.why !== "signed-out" && this.deps.roomSince?.(held.instanceId, held.model, row.at));
     if (waiting || blocked) {
       if (row.why !== "signed-out") this.deps.recheck?.();
       return false;
     }
-    if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
-    if (row.why !== "signed-out" && this.deps.modelHeld?.(row.from.instanceId, row.from.model)) return false;
+    if (row.why === "signed-out" && this.deps.signedOut?.(held.instanceId)) return false;
+    if (row.why !== "signed-out" && this.deps.modelHeld?.(held.instanceId, held.model)) return false;
     if (!this.deps.switchBack(row)) return false;
     this.forget(threadId);
-    this.deps.note(threadId, backLine(this.deps.engineName(row.from.instanceId), row.why), row.why === "signed-out" ? { key: "chat.notice.failoverSignedInAgain", params: { engine: this.deps.engineName(row.from.instanceId) } } : undefined);
+    const engine = this.deps.engineName(held.instanceId);
+    const target = this.deps.engineName(row.from.instanceId);
+    this.deps.note(threadId, backLine(engine, row.why, target), row.why === "signed-out" && held.instanceId === row.from.instanceId
+      ? { key: "chat.notice.failoverSignedInAgain", params: { engine } } : undefined);
     return true;
   }
 
@@ -170,8 +177,9 @@ export class LimitFailovers {
     const now = this.deps.now?.() ?? Date.now();
     let changed = 0;
     this.rows = this.rows.map((row) => {
-      if (row.from.instanceId !== engine || row.why === "signed-out" || row.meter) return row;
-      const sameHold = model !== undefined ? row.from.model === model : Math.abs(waitUntil(row) - heldUntil) <= HOLD_MATCH_MS;
+      const held = row.held ?? row.from;
+      if (held.instanceId !== engine || row.why === "signed-out" || row.meter) return row;
+      const sameHold = model !== undefined ? held.model === model : Math.abs(waitUntil(row) - heldUntil) <= HOLD_MATCH_MS;
       if (!sameHold || waitUntil(row) <= now) return row;
       changed++;
       return { ...row, resetsAt: now };
