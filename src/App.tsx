@@ -248,9 +248,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     wide: (Boolean(bot) && (computerOpen || inspectorOpen || activityOpen)) || Boolean(forkPanel) || previewBeside,
   };
   const panelOpen = anySidePanel(sidePanels);
-  const botPanelOverlay = ((inspectorOpen || computerOpen || sidePanels.notifications) && !twoSidePanelsFit)
-    || botPanelFloats({ ...sidePanels, bot: true }, sidebarAndBotPanelFit);
-  const botPanelAtEdge = botPanelOverlay || !anySidePanel({ ...sidePanels, bot: false });
   // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
@@ -580,7 +577,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         overlay={(notificationFeed && notificationsOpen && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />}{settingsOpen && bot && !isPlaceId(bot.id) && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={computerOpen && !twoSidePanelsFit} />
-          : <BotSettingsDialog key="settings" bot={bot} overlay={botPanelOverlay} />
+          : <BotSettingsDialog key="settings" bot={bot} overlay={((inspectorOpen || computerOpen || (notificationFeed && notificationsOpen)) && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />
       )}
       {computerOpen && bot && !isPlaceId(bot.id) && (
         remoteClient ? (
@@ -629,7 +626,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       />}
       </div>
       {/* After the headers, which drag the window: an edge over one has to take the cursor (no-drag, resolved in DOM order). */}
-      {!advanced && !phoneLayout && <EdgePull top={false} botPanelAtEdge={botPanelAtEdge} botPanel={sidePanels.bot && !remoteClient}
+      {!advanced && !phoneLayout && <EdgePull top={false} botPanel={settingsOpen && Boolean(bot) && !remoteClient}
         canOpenBotPanel={activeView === "chat" && Boolean(bot) && !remoteClient && !isPlaceId(bot?.id ?? "")} captionRoom={captionChrome.windowsCaption ? 140 : 0} />}
       {/* Last child on purpose: Blink resolves -webkit-app-region in DOM order, so no-drag buttons must follow every drag region. */}
       <WindowCaptionButtons

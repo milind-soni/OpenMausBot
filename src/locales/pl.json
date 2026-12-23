@@ -2554,6 +2554,9 @@
   "attach.downloading": "Pobieranie…",
   "attach.downloaded": "Pobrano",
   "attach.showInFolder": "Pokaż w folderze",
+  "attach.openInApp": "Otwórz w domyślnej aplikacji",
+  "attach.openBlocked": "Tego rodzaju pliku nie można otworzyć stąd. Użyj Pokaż w folderze.",
+  "attach.openFailed": "Nie udało się otworzyć pliku. Mógł zostać przeniesiony lub usunięty.",
   "attach.folderEmpty": "W tym folderze nie ma plików do otwarcia",
   "attach.folderFilesAria": "Pliki w: {name}",
   "attach.folderTruncated": "Wyświetlane są tylko pierwsze pliki",
@@ -7383,6 +7386,13 @@
   "settings.profile.awayEmails": "Napisz do mnie, gdy mnie nie ma",
   "settings.savedSteps.title": "Powtarzaj zadania komputera bez AI",
   "settings.section.vault": "Sejf",
+  "settings.vault.masked.title": "Zamaskowane słowa",
+  "settings.vault.masked.name.customWord": "Własne słowo",
+  "settings.vault.masked.name.githubToken": "Token logowania GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Token konta usługi 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Sekret klienta API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Hasło główne Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Token dostępu Bitwarden Secrets Manager",
   "settings.simple.advanced": "Zaawansowane",
   "settings.simple.billing.plan": "Plan",
   "settings.simple.group.typing": "Język i pisanie",
@@ -8378,5 +8388,6 @@
   "native.menu.pointAt": "Wskaż coś",
   "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
   "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
-  "hindsightOffer.setUp": "Skonfiguruj"
+  "hindsightOffer.setUp": "Skonfiguruj",
+  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno."
 }

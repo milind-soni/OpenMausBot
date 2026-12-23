@@ -84,6 +84,22 @@ it("asks the person's own decision model for effort and passes its choice to the
   expect(bot.modelSelection).toEqual({ instanceId: "claude", model });
 }, 30_000);
 
+it("offers the last Auto choice as context and still uses the helper's answer", async () => {
+  await api("PUT", "/api/config", { decider: { jobs: { turnEffort: true } } });
+  try {
+    choice = "high";
+    await send("Plan a migration with a rollback path.");
+    choice = "low";
+    const count = requests.length;
+    await send("Thanks!");
+    expect(requests).toHaveLength(count + 1);
+    expect(requests.at(-1)).toMatchObject({ state: { message: "Thanks!", previousEffort: "high" } });
+    expect(effortArg()).toBe("low");
+  } finally {
+    choice = "high";
+  }
+}, 60_000);
+
 it("keeps today's behaviour when the choice is uncertain or the helper fails", async () => {
   try {
     probability = 0.5;

@@ -1,3 +1,4 @@
+import { RoomBrowsers } from "./RoomBrowsers";
 import { groupDisplayName } from "@/lib/group-name";
 import type { ReactNode, RefObject } from "react";
 import { ChevronRight, Pause, Plus, Search } from "lucide-react";
@@ -176,6 +177,9 @@ export function RoomHeader({
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
   const { groups, bots } = useStoreSelector((state) => ({ groups: state.groups, bots: state.bots }), sameFields);
   const dispatch = useStoreDispatch();
+  const team = useStoreSelector(state => Boolean(state.config?.team));
+  const browsers = team && !remoteClient && !group.dm && roomSpeakerIds(group).length > 0
+    ? <span style={headerNoDragStyle}><RoomBrowsers key={group.id} groupId={group.id} members={members} /></span> : null;
   const faces = memberMauses(group, members, busyPlaceOf(groups, bots));
   const pinned = (
     <PinnedMessagesMenu
@@ -211,7 +215,7 @@ export function RoomHeader({
           </div>
           <div data-roomhead-controls className="flex shrink-0 items-center gap-1.5">
             {!feed && <ThreadPresenceFaces threadId={group.threadId} />}
-            {!feed && pinned}
+            {browsers}{!feed && pinned}
             <button
               ref={membersTriggerRef}
               type="button"
@@ -260,7 +264,7 @@ export function RoomHeader({
           className="flex items-center gap-1.5 @max-3xl/roomhead:ml-auto @max-3xl/roomhead:flex-wrap @max-3xl/roomhead:justify-end"
         >
           {!feed && <ThreadPresenceFaces threadId={group.threadId} />}
-          {!feed && pinned}
+          {browsers}{!feed && pinned}
           {!feed && <button
             type="button"
             onClick={onToggleFind}

@@ -2586,6 +2586,9 @@
   "attach.downloading": "Загрузка…",
   "attach.downloaded": "Загружено",
   "attach.showInFolder": "Показать в папке",
+  "attach.openInApp": "Открыть в приложении по умолчанию",
+  "attach.openBlocked": "Такой файл нельзя открыть отсюда. Используйте «Показать в папке».",
+  "attach.openFailed": "Не удалось открыть файл. Возможно, он перемещён или удалён.",
   "attach.folderEmpty": "В этой папке нет файлов, которые можно открыть здесь",
   "attach.folderFilesAria": "Файлы в папке {name}",
   "attach.folderTruncated": "Показаны только первые файлы",
@@ -7435,6 +7438,13 @@
   "settings.profile.awayEmails": "Писать мне, когда меня нет",
   "settings.savedSteps.title": "Повторять задачи на компьютере без ИИ",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Скрытые слова",
+  "settings.vault.masked.name.customWord": "Своё слово",
+  "settings.vault.masked.name.githubToken": "Токен входа GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Токен сервисного аккаунта 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Секрет клиента API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Мастер-пароль Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Токен доступа Bitwarden Secrets Manager",
   "settings.simple.advanced": "Расширенные",
   "settings.simple.billing.plan": "План",
   "settings.simple.group.typing": "Язык и ввод",
@@ -8429,5 +8439,6 @@
   "native.menu.pointAt": "Указать на что-то",
   "hindsightOffer.title": "Дайте ботам долговременную память",
   "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из каждого чата, чтобы боты продолжали с того места, где вы остановились.",
-  "hindsightOffer.setUp": "Настроить"
+  "hindsightOffer.setUp": "Настроить",
+  "routines.event.botsOwnRuns": "Каждый из этих ботов ({count}) выполняет её отдельно."
 }
