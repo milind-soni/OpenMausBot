@@ -122,7 +122,7 @@ import { splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer as createAskServer } from "node:net";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hookMatches, type FakeHookEvent } from "./claude-hook-matcher.ts";
@@ -989,7 +989,7 @@ const volatileNoteIn = (prompt: JsonValue): string | null => {
 };
 
 const claudeFolder = () => process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || homedir(), ".claude");
-const transcriptFile = (id = sessionId) => join(claudeFolder(), "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
+const transcriptFile = (id = sessionId) => join(claudeFolder(), "projects", realpathSync.native(process.cwd()).normalize("NFC").replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
 /** The access token this turn signs in with, refreshed first when expired; null when signed out. */
 const homeSignIn = (): string | null => {
   const file = join(claudeFolder(), ".credentials.json");

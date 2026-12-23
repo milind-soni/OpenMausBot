@@ -99,9 +99,7 @@ it("imports a terminal session and continues it there", async () => {
     const forkedId = afterFork?.resumeCursors?.claude as string | undefined;
     expect(forkedId).toBeTruthy();
     expect(forkedId).not.toBe(SESSION);
-    const forkedFile = existsSync(transcriptPath(claude, project, forkedId!))
-      ? transcriptPath(claude, project, forkedId!)
-      : transcriptPath(claude, realpathSync(project), forkedId!);
+    const forkedFile = transcriptPath(claude, project, forkedId!);
     const forkedLines = readFileSync(forkedFile, "utf8").split("\n").filter(Boolean);
     expect(() => forkedLines.forEach((line) => JSON.parse(line))).not.toThrow();
 
