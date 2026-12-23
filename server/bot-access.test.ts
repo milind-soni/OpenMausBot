@@ -78,6 +78,11 @@ describe("what a request needs", () => {
     expect(levelNeeded("POST", "/api/bots/b1/bot-api")).toBe("edit");
     expect(levelNeeded("POST", "/api/bots/b1/bot-api/new-key")).toBe("edit");
     expect(levelNeeded("GET", "/api/bots/b1/bot-api")).toBe("view");
+    expect(levelNeeded("POST", "/api/bots/b1/bot-inbox")).toBe("edit");
+    expect(levelNeeded("PATCH", "/api/bots/b1/bot-inbox")).toBe("edit");
+    expect(levelNeeded("POST", "/api/bots/b1/bot-inbox/new-key")).toBe("edit");
+    expect(levelNeeded("POST", "/api/bots/b1/bot-inbox/entries/e1/reply")).toBe("edit");
+    expect(levelNeeded("GET", "/api/bots/b1/bot-inbox")).toBe("view");
     expect(levelNeeded("POST", "/api/groups/g1/read")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/data/page")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/data/run")).toBe("chat");

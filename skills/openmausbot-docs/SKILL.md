@@ -63,6 +63,7 @@ a hand edit races the next save.
 | Timing, cron, time zones, paused and done routines | `routine-schedules.md` |
 | The daily brief, and the checks that run before it | `proactive-routines.md` |
 | Letting an app or a script message one bot, or a bot on another server | `bot-api.md` |
+| Messages other agents leave for a bot while no chat is open | `bot-inbox.md` |
 | Letting a script drive the whole server | `headless-cli.md` |
 | Which model picks between bots, and whose key decides | `decision-model.md` |
 | A thread's own model, and how to switch all of a bot's threads to one model | `thread-models.md` |

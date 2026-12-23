@@ -25,6 +25,7 @@ import { Layer } from "../Layer";
 import { offersReasoning } from "../model-picker-reasoning";
 import { SoulField } from "../SoulField";
 import { BotApiCard } from "../bot-settings/BotApiCard";
+import { BotInboxCard } from "../bot-settings/BotInboxCard";
 import { CheckWorkSetting } from "../bot-settings/CheckWorkSetting";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { REPLY_STYLE_LABELS } from "../bot-settings/ReplyStyleField";
@@ -270,6 +271,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
               </Card>
             )}
             <BotApiCard bot={bot} webhooksLink={!placed} />
+            <BotInboxCard bot={bot} />
           </>,
         };
       default:
