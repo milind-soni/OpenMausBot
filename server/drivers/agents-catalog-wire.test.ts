@@ -108,7 +108,7 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 const BUDGET_BASELINE: Record<string, number> = {
   "default": 67380,
   "voice": 68484,
-  "shared": 68306,
+  "shared": 68622,
   "shared+voice": 70749,
   "skills": 71915,
   "skills+voice": 73143,

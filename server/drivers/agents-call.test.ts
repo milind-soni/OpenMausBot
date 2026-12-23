@@ -174,6 +174,14 @@ describe("team creation with every optional field filled in", () => {
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
   });
 
+  it("propose_model rejects a non-string for_thread_id instead of changing the bot default", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("propose_model", { model_selection: { instanceId: "codex", model: "gpt-5" }, reason: "Faster.", for_thread_id: [] },
+      recording(calls, { state: "applied" }));
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
   it("start_thread drops a blank effort from the model choice", async () => {
     const calls: Array<{ path: string; body: any }> = [];
     const result = await callTool("start_thread", { title: "Review", message: "Review it.", model_selection: { instanceId: "codex", model: "gpt-5", effort: " " } },

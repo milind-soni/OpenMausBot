@@ -108,7 +108,7 @@ export function approvalCardOutcome(card: OptionCardData): string | undefined {
   if (card.skillRequest?.teammates) return t("approval.status.teammateSkills");
   if (skillAction) return t(SKILL_SETTLED_LABEL[skillAction]);
   if (card.profileRequest) return t("approval.status.profileUpdated");
-  if (card.modelRequest) return t("approval.status.modelChanged");
+  if (card.modelRequest) return t(card.modelRequest.targetThreadId ? "approval.status.threadModelChanged" : "approval.status.modelChanged");
   if (card.routineRequest) return t("approval.status.routineConfirmed");
   if (card.skillRequest) return t("approval.status.skillConfirmed");
   return t("approval.status.allowed");
@@ -212,9 +212,16 @@ export function appliedChange(card: OptionCardData, name: string): { line: strin
   const model = card.modelRequest;
   if (model) {
     const title = model.selection.model;
-    const line = model.targetBotId === model.botId
-      ? t("approval.applied.modelOwn", { name, title })
-      : t("approval.applied.modelOther", { name, target: `@${model.targetName}`, title });
+    const threadLine = model.targetThreadName
+      ? { thread: model.targetThreadName }
+      : null;
+    const line = threadLine
+      ? model.targetBotId === model.botId
+        ? t("approval.applied.modelThreadOwn", { name, title, ...threadLine })
+        : t("approval.applied.modelThreadOther", { name, target: `@${model.targetName}`, title, ...threadLine })
+      : model.targetBotId === model.botId
+        ? t("approval.applied.modelOwn", { name, title })
+        : t("approval.applied.modelOther", { name, target: `@${model.targetName}`, title });
     return { line, canUndo: true };
   }
   const setup = card.teamSetupRequest;

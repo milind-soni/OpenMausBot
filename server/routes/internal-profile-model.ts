@@ -13,6 +13,8 @@ export interface InternalProfileModelDeps {
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   validateProfileTarget(proposerBotId: string, targetBotId: string): string | null;
   profileRequests: Pick<ProfileRequestService, "submit">;
+  ownerOnlyTarget: boolean;
+  threadVisible(threadId: string): boolean;
   modelRequests: Pick<ModelRequestService, "submit">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
 }
@@ -32,6 +34,7 @@ const profileProposalSchema = z.object({
 
 const modelProposalSchema = z.object({
   ...baseProposalFields,
+  forThreadId: z.string().max(128).optional(),
   modelSelection: z.unknown(),
 }).strict();
 
@@ -128,10 +131,14 @@ export function createInternalProfileModelRoutes(deps: InternalProfileModelDeps)
       const sender = resolveSender(res, json, body.fromBotId, body.fromThreadId);
       if (!sender) return;
       const { from, owner } = sender;
+      const targetThreadId = body.forThreadId?.trim();
+      if (targetThreadId && !deps.threadVisible(targetThreadId)) return json(res, 404, { error: "That thread no longer exists on that bot" });
       const proposed = modelRequests.submit({
         botId: from.id,
         threadId: body.fromThreadId,
         targetBotId: body.forBotId?.trim() || from.id,
+        targetThreadId: targetThreadId || undefined,
+        ...(targetThreadId && deps.ownerOnlyTarget ? { ownerOnlyTarget: true } : {}),
         selection: body.modelSelection,
         reason: body.reason,
         from: owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined,

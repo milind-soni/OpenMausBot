@@ -737,7 +737,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const selection: Json = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
     if (typeof fields.effort === "string" && fields.effort.trim()) selection.effort = fields.effort.trim();
     if (typeof fields.variant === "string" && fields.variant.trim()) selection.variant = fields.variant.trim();
+    if ((args.for_bot_id !== undefined && args.for_bot_id !== null && typeof args.for_bot_id !== "string")
+      || (args.for_thread_id !== undefined && args.for_thread_id !== null && typeof args.for_thread_id !== "string")) {
+      return { text: "propose_model for_bot_id and for_thread_id must be strings when supplied.", isError: true };
+    }
     const forBotId = String(args.for_bot_id ?? "").trim();
+    const forThreadId = String(args.for_thread_id ?? "").trim();
     const r = await api("/api/internal/model-requests", {
       method: "POST",
       body: JSON.stringify({
@@ -746,9 +751,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         modelSelection: selection,
         reason: args.reason,
         forBotId: forBotId || undefined,
+        forThreadId: forThreadId || undefined,
       }),
     });
-    return confirmationResult(r, "the default model change", "model");
+    return confirmationResult(r, forThreadId ? "the thread model change" : "the default model change", "model");
   }
   if (member === "memory_update") {
     const passageOnly = args.action === "remove" || args.action === "forget";

@@ -1827,6 +1827,9 @@
           },
           "for_bot_id": {
             "type": "string"
+          },
+          "for_thread_id": {
+            "type": "string"
           }
         },
         "required": [
