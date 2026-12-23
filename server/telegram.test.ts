@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
-import { telegramApi, telegramChunks } from "./telegram-api.ts";
+import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
 import { telegramMessage } from "./telegram-messages.ts";
 import { voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
@@ -28,6 +28,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   if (saved) disk.save(saved);
   const sent: string[] = [];
   const send = vi.fn((text: string) => { sent.push(text); return ok(true); });
+  const rich = vi.fn((_markdown: string) => error(400));
   const offsets: number[] = [];
   const request: typeof fetch = async (url, init) => {
     const data = JSON.parse(String(init!.body));
@@ -35,6 +36,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
       case "getMe": return ok({ id: 4567, is_bot: true, username: "TestMausBot" });
       case "getWebhookInfo": return ok({ url: "" });
       case "sendMessage": return send(data.text);
+      case "sendRichMessage": return rich(data.rich_message.markdown);
       case "getUpdates":
         offsets.push(data.offset);
         return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
@@ -48,7 +50,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   };
   const telegram = createTelegram(chat, disk, request);
   cleanup.push(() => { telegram.stop(); rmSync(dir, { recursive: true, force: true }); });
-  return { telegram, send, sent, offsets, dir, disk, chat };
+  return { telegram, send, rich, sent, offsets, dir, disk, chat };
 }
 
 it("rejects invalid tokens, rate limits, conflicts and existing webhooks without exposing the token", async () => {
@@ -75,6 +77,7 @@ it("keeps pairing ephemeral, redacts secrets and expires the challenge after fiv
   await telegram.connect(token);
   const link = telegram.status().startUrl!;
   expect(telegram.scrub(token + " " + link)).toBe("[redacted] https://t.me/TestMausBot?start=[redacted]");
+  expect(telegram.heldCount()).toBe(2);
   expect(disk.load()).toBeUndefined();
   for (let n = 0; n < 5; n++) await expect(telegram.pair("000000")).rejects.toMatchObject({ issue: n === 4 ? "expired" : "code" });
   expect(telegram.status()).toEqual({ state: "off", issue: "expired" });
@@ -122,6 +125,57 @@ it("honours retry_after without sending successful chunks again or splitting emo
   expect(sent).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(2);
   expect(sent).toEqual(chunks);
+  expect(disk.load()?.members[0]!.pending).toEqual([]);
+});
+
+it("sends a reply once as a rich message and as plain text only when Telegram refuses it", async () => {
+  const reply = "## Plan\n\n| Step | Owner |\n|---|---|\n| Ship | **Maus** |\n" + "- item\n".repeat(900);
+  const first = fixture(() => ({ state: "ended", text: reply }), account());
+  first.rich.mockImplementation(() => ok({ message_id: 1 }));
+  first.telegram.start();
+  await expect.poll(() => first.disk.load()?.members[0]!.pending).toEqual([]);
+  expect(first.rich.mock.calls).toEqual([[reply.trim()]]);
+  expect(first.sent).toEqual([]);
+
+  const refused = fixture(() => ({ state: "ended", text: reply }), account());
+  refused.telegram.start();
+  await expect.poll(() => refused.disk.load()?.members[0]!.pending).toEqual([]);
+  expect(refused.rich).toHaveBeenCalledTimes(1);
+  expect(refused.sent).toEqual(telegramChunks(reply.trim()));
+});
+
+it("sends HTML tags outside code as text, so Telegram neither applies nor drops them", async () => {
+  const reply = "Set <your-token>, keep `<code>` and a < b.\n\n<div>\nblock\n</div>\n\n| A |\n|---|\n| <b>x</b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.";
+  expect(telegramMarkdown(reply)).toBe("Set &lt;your-token>, keep `<code>` and a < b.\n\n&lt;div>\nblock\n&lt;/div>\n\n| A |\n|---|\n| &lt;b>x&lt;/b> |\n\n```html\n<p>kept</p>\n```\n\nSee <https://t.me>.");
+  expect(telegramMarkdown("**plain** reply")).toBe("**plain** reply");
+  expect(telegramMarkdown("<div>\nUse `<name>` here\n</div>")).toBe("&lt;div>\nUse `<name>` here\n&lt;/div>");
+  expect(telegramMarkdown("  <div>\n```\n<fenced>\n```\n</div>")).toBe("  &lt;div>\n```\n<fenced>\n```\n&lt;/div>");
+  const fenced = "```html\n<name>\n```";
+  expect(telegramMarkdown("<div>\n".repeat(8) + fenced)).toBe("&lt;div>\n".repeat(8) + fenced);
+  expect(telegramMarkdown("<div>\n".repeat(9) + fenced)).toBeUndefined();
+  const { telegram, rich, disk } = fixture(() => ({ state: "ended", text: "Use <name> here" }), account());
+  rich.mockImplementation(() => ok({ message_id: 1 }));
+  telegram.start();
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
+  expect(rich.mock.calls).toEqual([["Use &lt;name> here"]]);
+
+  const nested = fixture(() => ({ state: "ended", text: "<div>\n".repeat(9) + fenced }), account());
+  nested.telegram.start();
+  await expect.poll(() => nested.disk.load()?.members[0]!.pending).toEqual([]);
+  expect(nested.rich).not.toHaveBeenCalled();
+  expect(nested.sent).toEqual(["<div>\n".repeat(9) + fenced]);
+});
+
+it("retries a rate-limited rich message without sending the reply as plain text", async () => {
+  vi.useFakeTimers();
+  const { telegram, rich, sent, disk } = fixture(() => ({ state: "ended", text: "**done**" }), account());
+  rich.mockImplementationOnce(() => error(429)).mockImplementation(() => ok({ message_id: 1 }));
+  telegram.start();
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(rich).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(rich).toHaveBeenCalledTimes(2);
+  expect(sent).toEqual([]);
   expect(disk.load()?.members[0]!.pending).toEqual([]);
 });
 
