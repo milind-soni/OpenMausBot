@@ -25,7 +25,7 @@ import type { EngineInstall } from "./engine-install"; import { holdRestoredUnre
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
-import { hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
+import { advancesSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
 import type { TurnDigest } from "../../shared/digest";
@@ -192,10 +192,8 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
   hasMore?: boolean;
 }
 
-export interface GroupTask {
+export interface GroupTask extends Pick<import("../../shared/wire").GroupTask, "unread" | "manualUnread" | "lastReadMessageId"> {
   threadId: string;
-  unread?: boolean;
-  lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
   title: string; titleMode?: "automatic" | "manual";
   createdAt: number;
@@ -417,7 +415,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   aiTest?: import("../../shared/ai-ranking").AiTestState;
   /** Why it didn't answer: in plain words when it said (signed out, a used-up limit…), and as a word from a fixed list. */
   aiTestError?: string; aiTestReason?: import("../../shared/ai-ranking").AiTestReason;
-  models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; older?: true; local?: import("../../shared/local-model").LocalModelFacts }> };
+  models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; older?: true; imageInput?: false; local?: import("../../shared/local-model").LocalModelFacts }> };
   capabilities?: {
     computerMcp?: boolean;
     agentsMcp?: boolean;
@@ -662,7 +660,7 @@ export type Action =
   | ({
       type: "decideRequest";
       threadId: string;
-      requestId: string;
+      requestId: string; notificationMessageId?: string;
       behavior: "allow" | "deny" | "answer";
       message?: string;
       reviewedSha256?: string;
@@ -2143,7 +2141,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     const wrapped: React.Dispatch<Action> = (action) => {
-      store.flushFrames(); if (["select", "newTask", "switchTask", "newGroupTask", "switchGroupTask", "showChat", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeamBots", "showDirect", "showAnnouncements", "showSkills"].includes(action.type)) selectionRevision.current++;
+      store.flushFrames();
+      if (advancesSelection(action, store.getState())) selectionRevision.current++;
       // Pin before any await or optimistic state change.
       action = pinBotThreadAction(action, stateRef.current.bots); action = launchTagged(action); holdMarkedUnread(action, stateRef.current); const fed = feedThreadAction(action, stateRef.current); if (!fed) return; action = fed;
       if (runNewChat(action)) return;
@@ -2352,7 +2351,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             api(`/api/threads/${action.threadId}/respond`, {
               method: "POST",
               body: JSON.stringify({
-                requestId: action.requestId,
+                requestId: action.requestId, notificationMessageId: action.notificationMessageId,
                 behavior: action.behavior,
                 message: action.message,
                 reviewedSha256: action.reviewedSha256,

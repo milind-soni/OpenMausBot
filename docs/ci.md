@@ -170,13 +170,17 @@ times are `scripts/testing/vitest-shard-weights.json`: for each platform
 runners, for every file over five seconds and every e2e file. A file not in it
 counts one second, or the median e2e time if it is an e2e file. In a full run,
 shard 1 also runs the `node --test` suites after vitest. The sequencer reserves
-their measured time (`NODE_TESTS_SECONDS`), about 90 seconds on Linux and two
-minutes on macOS and Windows, and gives that shard less vitest work.
+their measured time (`NODE_TESTS_SECONDS`, just under two minutes on Linux and
+two minutes on macOS and Windows) once for each file the shard runs at a time,
+since all of them wait while it runs, and gives that shard less vitest work.
+Within a shard the slowest files start first, so none is left running alone at
+the end.
 Every file still runs exactly once, and each shard job logs a
 `duration-sequencer:` line with its share.
 
-Refresh the times from a few recent nightly or manual runs (they have all
-three platforms) when shards drift apart:
+Refresh the times when shards drift apart, from about three recent runs of the
+same kind: pushes to main (Linux and Windows), or nightly or manual runs (all
+three platforms). A PR leaves some files out:
 
 ```sh
 node scripts/testing/update-shard-weights.mjs --run <run id> --run <run id> --run <run id>
@@ -233,7 +237,12 @@ half hours. Now:
   full lane adds five macOS shards, which run the host e2e files only. Only a
   couple of test blocks are macOS-only.
 - Every PR's, push's and merge group's macOS checks are one job: the
-  packaged-server smoke and the Electron smokes.
+  packaged-server smoke and the Electron smokes. The job ends with the Pointer
+  helper's Swift tests and universal build, about six of its ten minutes in
+  December 2026 even on a cache hit. A PR runs them only when it changes
+  `native/pointer/` or `electron/build-pointer-helper.mjs`, selects every
+  check, or carries the `full-ci` label (`skipsPointerHelper` in
+  `scripts/ci-scope.mjs`); main, merge groups and the full lane always do.
 - `ci-stop-closed.yml` cancels a PR's CI run when the PR is merged or closed. PR runs share a group named by the PR number (`ci-pr-<n>`), never by `github.ref`: a merged PR's closed event reports the base branch as `github.ref`, which made every merge cancel main's CI (fixed Oct 3 2026).
 
 ## Windows
