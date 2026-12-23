@@ -185,3 +185,57 @@ it("reveals the linked file from its gallery chip", async () => {
   expect(revealInFolder).toHaveBeenCalledWith("/home/me/Reports/quarter 1.pdf");
   act(() => root.unmount());
 });
+
+it("opens a Windows file link in its default app from the right-click menu, and keeps the menu open with the reason when it can't", async () => {
+  const openFileInApp = vi.fn(async () => "opened");
+  const revealInFolder = vi.fn(async () => "shown");
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder, openFileInApp };
+  const root = await mount(createElement(ChatMarkdown, {
+    text: "[report](file:///C:/My%20Files/report.pdf)",
+    message: { threadId: "t1", messageId: "m1" },
+  }));
+  const link = [...document.querySelectorAll("button")].find(button => button.textContent === "report")!;
+  await openMenu(link);
+  expect([...document.querySelectorAll("[role=group] button")].map(button => button.textContent)).toEqual(["Open in default app", "Show in folder", "Copy full path"]);
+  await act(async () => { menuButton()!.click(); });
+  expect(openFileInApp).toHaveBeenCalledWith("C:/My Files/report.pdf");
+  expect(revealInFolder).not.toHaveBeenCalled();
+  expect(document.querySelector("[role=group]")).toBeNull();
+  openFileInApp.mockResolvedValueOnce("blocked");
+  await openMenu(link);
+  await act(async () => { menuButton()!.click(); });
+  expect(document.querySelector("[role=group]")?.textContent).toContain("can't be opened from here");
+  act(() => root.unmount());
+});
+
+it("ignores an answer that arrives after the menu was opened again", async () => {
+  const answers: ((result: string) => void)[] = [];
+  const openFileInApp = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder: vi.fn(async () => "shown"), openFileInApp };
+  const root = await mount(createElement(Attachment));
+  const attachment = document.getElementById("attachment")!;
+  await openMenu(attachment);
+  await act(async () => { menuButton()!.click(); });
+  await openMenu(attachment);
+  await act(async () => { answers[0]!("blocked"); });
+  expect(document.querySelector("[role=group] [role=alert]")).toBeNull();
+  await act(async () => { menuButton()!.click(); });
+  await act(async () => { answers[1]!("opened"); });
+  expect(document.querySelector("[role=group]")).toBeNull();
+  act(() => root.unmount());
+});
+
+it("offers no Open in default app in a window connected to another computer", async () => {
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder: vi.fn(async () => "shown"), openFileInApp: vi.fn(async () => "opened") };
+  const root = await mount(createElement(Attachment));
+  await openMenu(document.getElementById("attachment")!);
+  expect(menuButton()?.textContent).toBe("Open in default app");
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder: vi.fn(async () => "shown"), openFileInApp: vi.fn(async () => "opened"), remoteClient: { active: true } };
+  const remote = await mount(createElement(Attachment));
+  expect(document.querySelector("[role=group]")).toBeNull();
+  await openMenu(document.getElementById("attachment")!);
+  expect([...document.querySelectorAll("[role=group] button")].some(button => button.textContent === "Open in default app")).toBe(false);
+  act(() => remote.unmount());
+});

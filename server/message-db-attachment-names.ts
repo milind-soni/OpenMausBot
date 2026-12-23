@@ -31,7 +31,6 @@ const ROWS_SQL = "SELECT rowid, thread_id, id, json FROM messages WHERE rowid > 
 const ROWS_PER_PASS = 128;
 
 export interface AttachmentNameRow { rowid: number; thread_id: string; id: string; json: string }
-export type AttachmentNameRows = (after: number, limit: number) => readonly AttachmentNameRow[];
 
 export interface AttachmentNameIndex {
   /** Records the names `json` holds now, replacing what this row held before. Nothing until the first build. */

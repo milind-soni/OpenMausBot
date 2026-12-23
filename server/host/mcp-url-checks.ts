@@ -194,5 +194,3 @@ export function createMcpUrlChecks(deps: McpUrlChecksDeps) {
     },
   };
 }
-
-export type McpUrlChecks = ReturnType<typeof createMcpUrlChecks>;

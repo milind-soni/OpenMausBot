@@ -64,7 +64,7 @@ const ACTION_COPY = {
 } as const satisfies Record<RoutineRequestOperation["action"], { title: string; detail: string }>;
 const ROUTINE_REQUEST_FINGERPRINT_VERSION = 1 as const;
 
-export type { RoutineProposalInput, RoutineToolChangesInput, RoutineToolDefinitionInput, RoutineToolScheduleInput } from "./routine-request-schemas.ts";
+export type { RoutineProposalInput, RoutineToolDefinitionInput } from "./routine-request-schemas.ts";
 
 export interface RoutineRequestOptionCard {
   title: string;

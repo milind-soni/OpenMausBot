@@ -3487,6 +3487,9 @@
   "attach.downloading": "正在下载…",
   "attach.downloaded": "已下载",
   "attach.showInFolder": "在文件夹中显示",
+  "attach.openInApp": "用默认应用打开",
+  "attach.openBlocked": "无法从这里打开此类文件。请改用“在文件夹中显示”。",
+  "attach.openFailed": "无法打开该文件。它可能已被移动或删除。",
   "attach.showInFinder": "在访达中显示",
   "attach.originalMissing": "原文件已被移动或删除",
   "attach.folderEmpty": "这个文件夹里没有可在此打开的文件",
@@ -13216,5 +13219,6 @@
   "native.menu.pointAt": "指向某处",
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
-  "hindsightOffer.setUp": "设置"
+  "hindsightOffer.setUp": "设置",
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
 }

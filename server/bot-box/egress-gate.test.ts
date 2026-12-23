@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createLinkMux, type LinkMux } from "../../electron/device-link-protocol.mjs";
-import { BOX_EGRESS_RULES, boxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
+import { BOX_EGRESS_RULES, boxAllowDecide, boxRefusal, openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
 
 const PUBLIC = { address: "203.0.113.7", family: 4 };
 
@@ -253,5 +253,71 @@ linuxBox("the box's egress gate", () => {
       req.end();
     });
     expect(answer).toBe(400);
+  });
+
+  it("a self-hosted server's allow list opens a private destination and a listed loopback port, but not unlisted ports, its own ports or the metadata service", async () => {
+    const upstream = createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())));
+    const port = (upstream.address() as { port: number }).port;
+    let allow = [`127.0.0.1:${port}`, "10.0.0.0/8:3000"];
+    const opened = await gate({ allow: () => allow, ownPorts: new Set([8799]), connectTimeoutMs: 300, resolve: async (host) => [{ address: host === "gate.example" ? "10.0.0.5" : host, family: 4 }] });
+    expect((await connectVia(opened.socketPath, `127.0.0.1:${port}`)).status).toBe("200");
+    expect(await connectVia(opened.socketPath, "127.0.0.1:5999")).toEqual({ status: "403", blocked: "this-computer" });
+    expect(await boxAllowDecide(allow, new Set())({ host: "gate.example", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();
+    expect(await connectVia(opened.socketPath, "gate.example:8443")).toEqual({ status: "403", blocked: "local-network" });
+    expect(await connectVia(opened.socketPath, "127.0.0.1:8799")).toEqual({ status: "403", blocked: "omb" });
+    expect(await connectVia(opened.socketPath, "169.254.169.254:80")).toEqual({ status: "403", blocked: "metadata" });
+    expect(opened.refused).toBe(4);
+    allow = [];
+    expect((await connectVia(opened.socketPath, `127.0.0.1:${port}`)).status).toBe("403");
+  });
+
+  it("opens a fresh upstream socket for each authorized HTTP request", async () => {
+    const peers = new Set<Socket>();
+    const site = createServer((req, res) => { peers.add(req.socket); res.end("ok"); });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let allow = [`127.0.0.1:${port}`];
+    const opened = await gate({ allow: () => allow, ownPorts: new Set(), resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    const url = `http://service.example:${port}/`;
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect((await getVia(opened.socketPath, url)).status).toBe(200);
+    expect(peers.size).toBe(2);
+    allow = [];
+    expect((await getVia(opened.socketPath, url)).status).toBe(403);
+  });
+
+  it("rechecks listener ownership before sending a direct HTTP request", async () => {
+    let requests = 0;
+    const site = createServer((_req, res) => { requests++; res.end("unexpected"); });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let checks = 0;
+    const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    expect(await getVia(opened.socketPath, `http://service.example:${port}/`)).toEqual({ status: 403, body: "Blocked by the box's network gate: omb.\n" });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(requests).toBe(0);
+  });
+
+  it("rechecks listener ownership before handing over a connected tunnel", async () => {
+    const site = createServer();
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()); }));
+    const { port } = site.address() as { port: number };
+    let checks = 0;
+    const opened = await gate({ allow: () => ["127.0.0.1"], ownPorts: { has: () => ++checks > 1 }, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+    expect(await connectVia(opened.socketPath, `127.0.0.1:${port}`)).toEqual({ status: "403", blocked: "omb" });
+    expect(opened.refused).toBe(1);
+  });
+
+  it("the allow list opens a destination only when every address it resolves to is listed", async () => {
+    const decide = boxAllowDecide(["10.0.0.5:3000"], new Set());
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBeNull();
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }, { address: "10.0.0.6", family: 4 }])).toBe("local-network");
+    expect(await decide({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.6", family: 4 }])).toBe("local-network");
+    expect(await boxAllowDecide(["10.0.0.0/8"], new Set([3000]))({ host: "gitea.internal", port: 3000 }, [{ address: "10.0.0.5", family: 4 }])).toBe("omb");
   });
 });
