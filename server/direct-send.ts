@@ -46,6 +46,8 @@ export interface DirectSendInput {
   mentions?: string[];
   /** Slugs of the connected apps the person @-tagged: this message uses them first. */
   apps?: string[];
+  /** The person let the teammates this message tags answer in this one-to-one chat themselves. */
+  tagAnswers?: true;
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
 }
@@ -140,7 +142,7 @@ export class DirectSendRefused extends Error {
   }
 }
 
-type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps"> & {
+type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers"> & {
   replyTo?: ReplyTarget;
   trigger?: UsageTrigger;
 };
@@ -153,14 +155,14 @@ interface DirectHost {
 }
 
 export async function deliverDirect(host: DirectHost, line: DirectLine, immediate = false) {
-  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps } = line;
+  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers } = line;
   const decision = admit("direct", {}, host.state);
   if (decision.action === "queue") {
     if (immediate) refuseSpeech();
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
       sendId,
-      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions,
+      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers,
       reason: decision.reason,
       prompt: host.prompt(),
       sender,
@@ -171,6 +173,6 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
   }
-  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, allowRoomTurnElsewhere: true });
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, allowRoomTurnElsewhere: true });
   return { ok: true as const, threadId, message };
 }
