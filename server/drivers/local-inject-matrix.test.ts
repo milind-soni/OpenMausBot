@@ -15,13 +15,11 @@ import { ensurePiInjectModel, PiDriver } from "./pi.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
   applyClaudeInject,
-  applyOpenAIInject,
   anthropicBaseUrl,
   codexLocalProviderArgs,
   decodeInjectId,
   encodeInjectId,
   hostApiKey,
-  injectedApiModel,
   LOCAL_HOSTS,
   localHost,
   mergeLocalInject,
@@ -87,7 +85,6 @@ describe("inject id dialect", () => {
 
   it.each([...OFFICIAL_SLUGS])("does not treat official slug %s as an inject", (slug) => {
     expect(decodeInjectId(slug)).toBeNull();
-    expect(injectedApiModel(slug)).toBeNull();
     expect(hermesAcpModelId(slug)).toBeNull();
   });
 
@@ -166,21 +163,6 @@ describe("host credentials", () => {
 });
 
 describe("OpenAI / Anthropic env dialects", () => {
-  it.each(UNIQUE_HOSTS)("applyOpenAIInject routes $id without touching official slugs", (host) => {
-    const env: Record<string, string | undefined> = { UNSLOTH_STUDIO_AUTH_TOKEN: "unsloth-secret" };
-    const applied = applyOpenAIInject(env, encodeInjectId(host.id, "gemma-4-31b-it-bf16"));
-    expect(applied).toEqual({ model: "gemma-4-31b-it-bf16", injected: true });
-    expect(env.OPENAI_BASE_URL).toBe(host.baseUrl);
-    expect(env.OPENAI_API_KEY).toBe(hostApiKey(host, env));
-  });
-
-  it("applyOpenAIInject leaves cloud slugs alone so Hermes cannot auto-openrouter from a leftover key", () => {
-    const env: Record<string, string | undefined> = { OPENAI_API_KEY: "sk-or-user" };
-    expect(applyOpenAIInject(env, "claude-sonnet-5")).toEqual({ model: "claude-sonnet-5", injected: false });
-    expect(env.OPENAI_BASE_URL).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBe("sk-or-user");
-  });
-
   it.each(UNIQUE_HOSTS)("applyClaudeInject strips /v1 for $id (Anthropic-compatible)", (host) => {
     const env: Record<string, string | undefined> = { UNSLOTH_STUDIO_AUTH_TOKEN: "unsloth-secret" };
     const applied = applyClaudeInject(env, encodeInjectId(host.id, "MiniMax-M3-4bit"));
