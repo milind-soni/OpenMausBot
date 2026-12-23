@@ -6,15 +6,11 @@ export {
   acquireDataDirLeaseForProcess,
   clearRecordsFromEarlierRunOfThisContainer,
   clearRecordsFromOtherMachines,
-  DataDirLeaseError,
   describeDataDirLease,
 } from "../electron/data-dir-lease.mjs";
 
 export type {
-  DataDirLease,
   DataDirLeaseHolder,
-  DelegatedDataDirLease,
-  OwnedDataDirLease,
 } from "../electron/data-dir-lease.mjs";
 
 /** The server's release for every exit path (process exit, graceful close, crash guard): the first call releases, later
