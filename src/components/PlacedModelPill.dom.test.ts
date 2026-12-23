@@ -209,6 +209,60 @@ describe("a My Cloud bot's model button", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: { instanceId: "claude", model: "cloud-opus", effort: "high" } }));
   });
 
+  it("sets a thinking variant on My Cloud's OpenCode model", async () => {
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek",
+      variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek" } }));
+    await settle();
+    await open();
+    flushSync(() => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-variant-pill]")]
+      .find((button) => button.dataset.variantPill === "high")!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "high" },
+    }));
+  });
+
+  it("keeps the reset for a saved variant the place no longer offers", async () => {
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek",
+      variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "gone" } }));
+    await settle();
+    await open();
+    flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-effort-auto]")!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek" },
+    }));
+  });
+
+  it("shows a saved variant the place no longer offers in the Advanced selector, with the session choice clearable", async () => {
+    fixture.advanced = true;
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek" }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "gone" } }));
+    await settle();
+    await open();
+    const select = menu()!.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("gone");
+    expect([...select.options].some((option) => option.value === "gone" && option.disabled)).toBe(true);
+    select.value = "";
+    flushSync(() => select.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek" },
+    }));
+  });
+
   it("offers only the same kind of engine under Custom approvals, where another kind needs My Cloud's own confirmation", async () => {
     render(scout({ approvalMode: "custom" } as Partial<Bot>));
     await settle();

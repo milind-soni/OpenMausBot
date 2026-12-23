@@ -2,6 +2,7 @@
 // base URL for dev and tests.
 import { elevenLabsProviderApi } from "../included-services.ts";
 import { userErrorThrown } from "../user-errors.ts";
+import { readAudioBody } from "./audio-body.ts";
 
 const MODEL = "eleven_flash_v2_5";
 // Flash v2.5 has no Thai, Bengali, Hebrew, Georgian, Armenian, Gujarati, Punjabi, Telugu, Kannada or Malayalam; Eleven v3
@@ -186,17 +187,15 @@ export function synthesize(text: string, voiceId: string, key: string, api: stri
       });
       if (!res.ok) throw new Error(message(res.status, "speaking", await safeJson(res)));
       if (!res.body) throw new Error("speaking failed: no audio came back");
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value?.length) continue;
-        chunks.push(value);
-        if (chunks.length === 1) firstAudio.resolve({ bytes: value, mime: "audio/mpeg" });
-      }
-      if (!chunks.length) throw new Error("speaking failed: the audio came back empty");
-      audio.resolve({ bytes: Buffer.concat(chunks), mime: "audio/mpeg" });
+      let first = true;
+      const bytes = await readAudioBody(res, "speech", (chunk) => {
+        if (first && chunk.byteLength) {
+          first = false;
+          firstAudio.resolve({ bytes: chunk, mime: "audio/mpeg" });
+        }
+      });
+      if (!bytes.byteLength) throw new Error("speaking failed: the audio came back empty");
+      audio.resolve({ bytes, mime: "audio/mpeg" });
     } catch (error) {
       firstAudio.reject(error);
       audio.reject(error);

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -58,6 +58,30 @@ describe("Antigravity skill staging", () => {
     writeFileSync(target, "Unreviewed");
     expect(() => stageAntigravitySkills(turn, cwd, true)).toThrow("staged skill files changed");
     expect(readFileSync(file, "utf8")).toBe("Read references/guide.md.");
+  });
+
+  it.each([true, false])("reports only safe staging details (native: %s)", (native) => {
+    const { cwd, file } = fixture("private-name-" + String(native));
+    const turn = { threadId: "private-thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    const target = stageAntigravitySkills(turn, cwd, native).skillFiles![0]!;
+    const extra = join(dirname(target), "private-extra.md");
+    const check = (reason: string) => {
+      const expected = new RegExp("^Antigravity staged skill files changed[.] [(]" + reason + ", " + (native ? "native" : "ACP") + ", reused, version (unknown|[0-9.]+)[)]$");
+      expect(() => stageAntigravitySkills(turn, cwd, native)).toThrow(expected);
+    };
+    writeFileSync(extra, "private data");
+    check("extra entry");
+    rmSync(extra);
+    writeFileSync(target, "private data");
+    check("content");
+    expect(readFileSync(target, "utf8")).toBe("private data");
+    if (process.platform !== "win32") {
+      chmodSync(target, 0o700);
+      check("owner execute bit");
+    }
+    rmSync(target);
+    check("missing entry");
+    expect(existsSync(target)).toBe(false);
   });
 
   it("rejects source links", () => {
