@@ -315,6 +315,11 @@ describe("resumable chunked V2 workspace backups", () => {
     // If paused, test in-process resume (no password needed), then simulate server restart!
     if (paused.state === "paused") {
       expect(paused.pauseReason).toBe("user");
+      // Automatic recovery resume must never override an explicit user pause.
+      const autoDenied = await postJson(srv1.url, `${jobPath}/resume`, { automatic: true });
+      expect(autoDenied.status).toBe(409);
+      expect(await autoDenied.json()).toMatchObject({ code: "user-paused", pauseReason: "user" });
+      expect((await (await fetch(`${srv1.url}${jobPath}`)).json() as WorkspaceBackupExportStatus).state).toBe("paused");
       expect((await postJson(srv1.url, `${jobPath}/resume`, {})).status).toBe(202);
       // Shut down server mid-job to simulate crash/restart!
       await srv1.close();
@@ -336,8 +341,8 @@ describe("resumable chunked V2 workspace backups", () => {
         expect(wrong.status).toBe(400);
         expect((await wrong.json() as { error: string }).error).toMatch(/does not match/i);
 
-        // Correct password resumes and completes!
-        expect((await postJson(srv2.url, `${jobPath}/resume`, { password: PASSWORD })).status).toBe(202);
+        // Interruption pause accepts automatic resume with the verified password.
+        expect((await postJson(srv2.url, `${jobPath}/resume`, { password: PASSWORD, automatic: true })).status).toBe(202);
       }
       const finished = await waitForTerminal(srv2.url, jobPath);
       if (finished.state !== "ready") throw new Error(JSON.stringify(finished));

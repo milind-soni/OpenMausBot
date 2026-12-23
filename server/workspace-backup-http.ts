@@ -45,7 +45,7 @@ export const EXPORT_MAX_MS = 6 * 60 * 60_000;
 const SESSION_CHECK_MS = 30_000;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
 const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}), strictQuiesce: z.boolean().optional() });
-const resumeSchema = z.object({ password: passwordSchema.optional() }).default({});
+const resumeSchema = z.object({ password: passwordSchema.optional(), automatic: z.boolean().optional() }).default({});
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
 /** `uploading`: a backup file arriving in parts (`received` of `total` bytes so far); it is an `upload` once whole. */
 /** `writing`: a part is being written into its file; `opening`: the check is reading its file. While either goes on the
@@ -422,6 +422,7 @@ export function createWorkspaceBackupRoutes(options: {
           owner: owner(auth),
           requestId: id,
           password: body.password,
+          automatic: body.automatic === true,
           exclusive: (work) => options.exclusive(async () => { check(req, auth); return work(); }),
           stillAuthorized,
           sees: seesFor(auth),
@@ -681,7 +682,8 @@ export function createWorkspaceBackupRoutes(options: {
       json(res, 404, { error: "Unknown backup operation." });
     } catch (error) {
       if (res.headersSent) { res.destroy(); return true; }
-      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, backupError(error, seesFor(auth)));
+      const userPaused = (error as { code?: unknown }).code === "user-paused" ? { code: "user-paused" as const, pauseReason: "user" as const } : {};
+      json(res, error instanceof z.ZodError ? 400 : (error as { status?: number }).status ?? 400, { ...backupError(error, seesFor(auth)), ...userPaused });
     }
     return true;
   };

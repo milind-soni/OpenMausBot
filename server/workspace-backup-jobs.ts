@@ -653,6 +653,7 @@ export class WorkspaceBackupJobManager {
     owner: string;
     requestId: string;
     password?: string;
+    automatic?: boolean;
     exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
     stillAuthorized?: () => boolean;
     sees?: JobSees;
@@ -690,8 +691,8 @@ export class WorkspaceBackupJobManager {
       let keyCheck: string;
       let strictQuiesce: boolean;
       try {
-        const row = db.prepare("SELECT status, expires_at, salt_hex, key_check, strict_quiesce FROM job WHERE id = ?").get(jobId) as {
-          status: string; expires_at: number; salt_hex: string; key_check: string; strict_quiesce: number;
+        const row = db.prepare("SELECT status, pause_reason, expires_at, salt_hex, key_check, strict_quiesce FROM job WHERE id = ?").get(jobId) as {
+          status: string; pause_reason: string | null; expires_at: number; salt_hex: string; key_check: string; strict_quiesce: number;
         } | undefined;
         if (!row || row.expires_at <= Date.now()) {
           throw Object.assign(new Error("This backup export is no longer available. Start another export."), { status: 404 });
@@ -703,6 +704,9 @@ export class WorkspaceBackupJobManager {
         }
         if (row.status !== "paused" && row.status !== "paused_needs_key") {
           throw Object.assign(new Error("This backup export cannot be resumed."), { status: 409 });
+        }
+        if (params.automatic && row.pause_reason === "user") {
+          throw Object.assign(new Error("This backup export was paused by the user."), { status: 409, code: "user-paused" });
         }
         saltHex = row.salt_hex;
         keyCheck = row.key_check;
@@ -721,8 +725,16 @@ export class WorkspaceBackupJobManager {
       const markRunning = () => {
         const dbWrite = openJobDb(jobDir);
         try {
-          dbWrite.prepare("UPDATE job SET status = 'running', pause_reason = NULL, expires_at = ?, updated_at = ? WHERE id = ?")
-            .run(Date.now() + this.pausedTtlMs, Date.now(), jobId);
+          const sql = params.automatic
+            ? "UPDATE job SET status = 'running', pause_reason = NULL, expires_at = ?, updated_at = ? WHERE id = ? AND status IN ('paused', 'paused_needs_key') AND COALESCE(pause_reason, '') != 'user'"
+            : "UPDATE job SET status = 'running', pause_reason = NULL, expires_at = ?, updated_at = ? WHERE id = ? AND status IN ('paused', 'paused_needs_key')";
+          const updated = dbWrite.prepare(sql).run(Date.now() + this.pausedTtlMs, Date.now(), jobId);
+          if (updated.changes === 0) {
+            throw Object.assign(
+              new Error(params.automatic ? "This backup export was paused by the user." : "This backup export cannot be resumed."),
+              { status: 409, ...(params.automatic ? { code: "user-paused" } : {}) },
+            );
+          }
         } finally { dbWrite.close(); }
       };
 
@@ -791,8 +803,9 @@ export class WorkspaceBackupJobManager {
           releaseResume();
           await workerDone;
         }).catch((error: unknown) => {
-          const busyRefusal = (error as { code?: unknown } | null)?.code === WORKSPACE_BUSY_CODE;
-          if (!pendingResume.cancelled && (startedStrictWorker || !busyRefusal)) {
+          const code = (error as { code?: unknown } | null)?.code;
+          const keepPaused = code === WORKSPACE_BUSY_CODE || code === "user-paused";
+          if (!pendingResume.cancelled && (startedStrictWorker || !keepPaused)) {
             this.recordFatalFailure(jobId, jobDir, error);
           }
         }).finally(() => {
