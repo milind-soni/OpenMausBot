@@ -21,7 +21,7 @@ export function suggestedName(prompt: string, bot?: Bot) {
 
 const FIELD = "w-full rounded-xl border border-hairline/60 bg-panel px-3.5 py-2.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent/70";
 
-export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredential }: { webhook?: WebhookTrigger; bots: Bot[]; initialBotId?: string; onClose: () => void; onCredential: (credential: WebhookCredential, webhookId: string) => void }) {
+export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredential }: { webhook?: WebhookTrigger; bots: Bot[]; initialBotId?: string; onClose: () => void; onCredential: (credential: WebhookCredential, webhookId: string) => void | Promise<void> }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields);
   const dispatch = useStoreDispatch();
   const [botId, setBotId] = useState(webhook?.botId ?? (initialBotId && bots.some((bot) => bot.id === initialBotId) ? initialBotId : bots[0]?.id) ?? "");
@@ -49,8 +49,8 @@ export function WebhookEditor({ webhook, bots, initialBotId, onClose, onCredenti
     try {
       const response = await api(webhook ? `/api/webhooks/${webhook.id}` : "/api/webhooks", { method: webhook ? "PATCH" : "POST", body: JSON.stringify(input) });
       dispatch({ type: "webhookPatched", webhook: response.webhook });
+      if (response.credential) await Promise.resolve(onCredential(response.credential, response.webhook.id)).catch(() => undefined);
       onClose();
-      if (response.credential) onCredential(response.credential, response.webhook.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

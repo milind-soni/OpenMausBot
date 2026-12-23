@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
 
 import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, scriptRunText, scriptUsesText, statusWord, webhookCalls, type Automation } from "@/lib/automations";
+import { type WebhookCredential } from "@/lib/webhooks";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -39,7 +40,6 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
   const actions = listActions ?? ownActions;
   const status = automationStatus(automation);
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
-  const credential = webhook ? loadWebhookCredentials(webhookCredentialStore())[webhook.id] : undefined;
   const receiving = state.webhookIngress?.available !== false;
   const word = statusWord(status);
   const name = automation.name.trim();
@@ -52,6 +52,20 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
   // Shown only on Show: More is opened for Recent calls, often on a shared screen.
   const [secretShown, setSecretShown] = useState(false);
   const [secretCopied, setSecretCopied] = useState(false);
+  const [loaded, setLoaded] = useState<{ id: string; version: number; value?: WebhookCredential }>();
+  const [credentialVersion, setCredentialVersion] = useState(0);
+  const webhookId = webhook?.id;
+  const credential = loaded && loaded.id === webhookId && loaded.version === credentialVersion ? loaded.value : undefined;
+  useEffect(() => {
+    setSecretShown(false);
+    setSecretCopied(false);
+    if (!webhookId) return;
+    let active = true;
+    void loadWebhookCredentials(webhookCredentialStore()).then((creds) => {
+      if (active) setLoaded({ id: webhookId, version: credentialVersion, value: creds[webhookId] });
+    });
+    return () => { active = false; };
+  }, [webhookId, credentialVersion]);
   const copySecret = async (secret: string) => {
     if (await copyText(secret) !== "copied") { actions.setError(t("automations.address.copyFailed")); return; }
     setSecretCopied(true);
@@ -80,7 +94,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">
             <h3 className="text-[13px] font-medium text-ink">{t("automations.address.title")}</h3>
-            <button type="button" disabled={Boolean(actions.busy) || !receiving} title={!receiving ? t("automations.address.unavailable") : actions.busy ? t("common.busy") : undefined} onClick={() => void actions.copyAddress(webhook.id)} className={cn(BUTTON, "mt-2.5 bg-accent text-accent-ink hover:brightness-110")}>
+            <button type="button" disabled={Boolean(actions.busy) || !receiving} title={!receiving ? t("automations.address.unavailable") : actions.busy ? t("common.busy") : undefined} onClick={() => { actions.copyAddress(webhook.id).then(() => setCredentialVersion((v) => v + 1)); }} className={cn(BUTTON, "mt-2.5 bg-accent text-accent-ink hover:brightness-110")}>
               {actions.copied === webhook.id ? <Check size={14} /> : <Copy size={14} />}
               {actions.copied === webhook.id ? t("automations.address.copied") : t("automations.address.copy")}
             </button>
@@ -120,7 +134,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
                 ) : <p className="break-all font-mono text-[11px]">{t("automations.address.secretUnknown")}</p>}
                 <p>{t("automations.address.header")}</p>
                 {webhook.eventTypes?.length ? <p>{t("automations.address.events", { events: webhook.eventTypes.join(", ") })}</p> : null}
-                <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => { if (window.confirm(t("automations.address.replaceConfirm"))) void actions.copyAddress(webhook.id, true); }} className="flex items-center gap-1.5 rounded-lg border border-hairline/50 px-2.5 py-1.5 text-ink hover:bg-raised"><RotateCw size={12} />{t("automations.address.replace")}</button>
+                <button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => { if (window.confirm(t("automations.address.replaceConfirm"))) actions.copyAddress(webhook.id, true).then(() => setCredentialVersion((v) => v + 1)); }} className="flex items-center gap-1.5 rounded-lg border border-hairline/50 px-2.5 py-1.5 text-ink hover:bg-raised"><RotateCw size={12} />{t("automations.address.replace")}</button>
               </div>
             </details>
           </section>
