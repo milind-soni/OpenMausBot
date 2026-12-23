@@ -129,7 +129,6 @@ export interface CloudHomeTarget { origin: string; grant: CloudHomeGrant | null 
 export interface CloudPlanDisk { maxBytes: number; volumeBytes?: number; startBytes?: number; largest?: true }
 export interface RememberedCloudHome { accountId: string; origin: string }
 export declare const CLOUD_HOME_NAME: string;
-export declare const CLOUD_MACHINE_STATUSES: readonly CloudMachineStatus[];
 export declare const CLOUD_MACHINE_CONNECTABLE: readonly CloudMachineStatus[];
 export declare const CLOUD_SETUP_STEPS: readonly CloudSetupStep[];
 export declare const CLOUD_UNREACHABLE_CAUSES: readonly CloudUnreachableCause[];

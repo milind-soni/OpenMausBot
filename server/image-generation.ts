@@ -333,10 +333,6 @@ export function imageSlots(cfg: ImageCredentials): { primary: ImageSlot; fallbac
  * Automatic and the media router picks each image's model. */
 export const imageChosenInSettings = (cfg: ImageCredentials): boolean => Boolean(cfg.imageGen?.primary || cfg.imageGen?.provider);
 
-export function primaryImageSlot(cfg: ImageCredentials): ImageSlot {
-  return imageSlots(cfg).primary;
-}
-
 export function imageSlotConfigured(cfg: ImageCredentials, slot: ImageSlot): boolean {
   if (slot.provider === "custom") return Boolean(customImageUrl(cfg) && slot.model);
   if (slot.provider === "higgsfield") return higgsfieldReady() && Boolean(slot.model);

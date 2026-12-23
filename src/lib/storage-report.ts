@@ -2,7 +2,6 @@
 // storage report beside the volume as it is now. Display only; nothing here deletes or clears anything.
 import { activeLocale } from "@/lib/i18n";
 
-export type StorageClass = "precious" | "work" | "rebuildable";
 interface Tally { bytes: number; files: number }
 interface Volume { totalBytes: number; freeBytes: number; usedBytes: number }
 
