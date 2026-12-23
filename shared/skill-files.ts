@@ -7,7 +7,7 @@
 // one refuses that file instead.
 import { z } from "zod";
 
-import { holdsCredential, scrubHeldSecrets } from "./redact.ts";
+import { holdsCredential, holdsHeldCredential } from "./redact.ts";
 
 /** Per skill: how many files beside SKILL.md, the bytes of each and of all together, and how deep a path may go. */
 export const SKILL_FILE_LIMITS = { files: 30, fileBytes: 128 * 1024, bytes: 512 * 1024, depth: 6, segmentBytes: 120 } as const;
@@ -66,7 +66,7 @@ export function skillFileProblem(path: string, content: string | Uint8Array): Sk
   const text = skillFileText(content);
   if (text === null) return "binary";
   if (bytesOf(text) > SKILL_FILE_LIMITS.fileBytes) return "large";
-  return holdsCredential(text) || scrubHeldSecrets(text) !== text ? "secret" : null;
+  return holdsCredential(text) || holdsHeldCredential(text) ? "secret" : null;
 }
 
 const WORDS: Record<SkillFileRefusal, string> = {
