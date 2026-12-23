@@ -49,8 +49,9 @@ it("an owner adds a connector with the Cloud's public address in its command, a 
   program.stdout!.on("data", (chunk) => { output += chunk; });
   program.stderr!.on("data", (chunk) => { output += chunk; });
   const listed = async () => (await team.as(owner, "GET", "/api/network-connectors")).body.connectors[0];
-  await expect.poll(async () => (await listed())?.online, { timeout: 30_000, interval: 200 }).toBe(true).catch((cause) => { throw new Error(`program said: ${output}`, { cause }); });
-  expect(await listed()).toMatchObject({ name: "Head office", sites: ["snipeit.corp:443"], enrolled: true, reaches: ["snipeit.corp:443"], version: "1" });
+  await expect.poll(listed, { timeout: 30_000, interval: 200 }).toMatchObject({
+    online: true, name: "Head office", sites: ["snipeit.corp:443"], enrolled: true, reaches: ["snipeit.corp:443"], version: "1",
+  }).catch((cause) => { throw new Error(`program said: ${output}`, { cause }); });
 
   // A bot is told which sites it reaches, and the link never counts as someone using the Cloud.
   const power = await team.signed("GET", "/api/cloud/power");
