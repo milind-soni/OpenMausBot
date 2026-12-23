@@ -75,6 +75,7 @@ it("keeps pairing ephemeral, redacts secrets and expires the challenge after fiv
   await telegram.connect(token);
   const link = telegram.status().startUrl!;
   expect(telegram.scrub(token + " " + link)).toBe("[redacted] https://t.me/TestMausBot?start=[redacted]");
+  expect(telegram.heldCount()).toBe(2);
   expect(disk.load()).toBeUndefined();
   for (let n = 0; n < 5; n++) await expect(telegram.pair("000000")).rejects.toMatchObject({ issue: n === 4 ? "expired" : "code" });
   expect(telegram.status()).toEqual({ state: "off", issue: "expired" });
