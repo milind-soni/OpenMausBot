@@ -15,7 +15,7 @@ import { effortLabel } from "./ModelPicker";
 
 export type SimpleThinking =
   | { levels: readonly EffortLevel[]; current?: EffortLevel; onPick: (level: EffortLevel) => void; onReset: () => void }
-  | { variants: ReactNode };
+  | { variants: readonly { id: string; label: string }[]; current?: string; hint?: string; onPick: (id: string) => void; onReset: () => void };
 
 export interface SimpleMenuActions {
   onQuery: (query: string) => void;
@@ -172,19 +172,55 @@ function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelListP
 
 /** Thinking shows its steps at once, under a plain label: a row that folded them away read as a dropdown nobody opened. */
 function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: string }) {
-  if ("variants" in thinking) return <div data-simple-thinking>{thinking.variants}</div>;
-  const levels = thinking;
-  const auto = levels.current === undefined;
   const pill = (pressed: boolean) => cn(
     "h-8 min-w-0 truncate rounded-full px-1.5 text-[13px] leading-4 transition-colors",
     pressed ? "bg-ink/[0.1] font-medium text-ink" : "text-ink-secondary hover:text-ink",
   );
+  const heading = (
+    <div className={cn(MENU_LINE, "text-ink")}>
+      <Gutter><Lightbulb size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+      <span id={labelId} className="min-w-0 flex-1 truncate">{t("botSettings.simple.thinking")}</span>
+    </div>
+  );
+  if ("variants" in thinking) {
+    const unset = thinking.current === undefined || !thinking.variants.some((option) => option.id === thinking.current);
+    return (
+      <div data-simple-thinking className="flex flex-col">
+        {heading}
+        <div>
+          <div data-simple-effort role="group" aria-labelledby={labelId} className="m-1 flex flex-wrap gap-1 rounded-[18px] bg-ink/[0.05] p-[3px]">
+            <button type="button" data-effort-pill data-effort-auto aria-pressed={thinking.current === undefined} tabIndex={unset ? 0 : -1}
+              title={t("model.variant.clearHint")} onClick={thinking.onReset} className={pill(thinking.current === undefined)}>
+              {t("model.variant.session")}
+            </button>
+            {thinking.variants.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                data-effort-pill
+                data-variant-pill={option.id}
+                aria-pressed={thinking.current === option.id}
+                tabIndex={thinking.current === option.id ? 0 : -1}
+                title={t("model.variant.use", { variant: option.label })}
+                onClick={() => thinking.onPick(option.id)}
+                className={pill(thinking.current === option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {thinking.hint && (
+            <p className="px-2 pb-1 text-[12px] leading-4 text-ink-tertiary">{thinking.hint}</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const levels = thinking;
+  const auto = levels.current === undefined;
   return (
     <div data-simple-thinking className="flex flex-col">
-      <div className={cn(MENU_LINE, "text-ink")}>
-        <Gutter><Lightbulb size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
-        <span id={labelId} className="min-w-0 flex-1 truncate">{t("botSettings.simple.thinking")}</span>
-      </div>
+      {heading}
       <div>
         <div data-simple-effort role="group" aria-labelledby={labelId} className="m-1 grid rounded-full bg-ink/[0.05] p-[3px]"
           style={{ gridTemplateColumns: `repeat(${levels.levels.length + 1}, auto)` }}>

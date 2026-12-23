@@ -217,7 +217,10 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   const workThread = (botId: string) => f.nodes().find((node: any) => node.botId === botId).threadId;
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, workThread(f.lead.id)));
   expect(await f.messages(f.specialist.activeTaskId)).toEqual(withHandedLine(originalSpecialist, f.specialist.id, workThread(f.specialist.id)));
-  const receipt = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  const transcript = await f.messages(f.chief.activeTaskId);
+  const request = transcript.find((message: any) => message.role === "user" && message.text?.startsWith("Please have Engineering build"));
+  const receipt = transcript.find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  expect(receipt.requestMessageId).toBe(request.id);
   expect(receipt.threadRef).toMatchObject({ botId: f.lead.id, threadId: f.nodes().find((node: any) => node.botId === f.lead.id).threadId });
   expect(receipt.threadRef.threadId).not.toBe(f.lead.activeTaskId);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
@@ -1015,7 +1018,7 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   f.plan[f.chief.id] = { turns: [
     { steps: structuredClone(f.plan[f.chief.id].steps), reply: "Assigned to Engineering" },
-    { reply: "Noted; Engineering is still working on it" },
+    { reply: "Rome" },
     { reply: "The requested CSV export is implemented and verified" },
   ] };
   await f.start();
@@ -1023,9 +1026,9 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   const assignment = f.nodes().find((node: any) => node.parentId);
 
   await assigningTurnEnded(f);
-  const receipt = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Also make sure the export is UTF-8.", threadId: f.chief.activeTaskId });
+  const receipt = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Separate question: what is the capital of Italy?", threadId: f.chief.activeTaskId });
   expect(receipt.queued).toBeUndefined();
-  expect(receipt.message.text).toBe("Also make sure the export is UTF-8.");
+  expect(receipt.message.text).toBe("Separate question: what is the capital of Italy?");
   await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.chief.id).length, { timeout: 20_000 }).toBe(2);
 
   const steered = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1];
@@ -1038,7 +1041,15 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   expect((await f.wait()).status).toBe("settled");
   expect(f.nodes().every((node: any) => node.status === "completed")).toBe(true);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied")).toBe(true);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
+  const lines = await f.messages(f.chief.activeTaskId);
+  const original = lines.find((message: any) => message.role === "user" && message.text.startsWith("Please have Engineering"));
+  const resumed = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[2];
+  expect(original?.id).toBeTruthy();
+  expect(lines.find((message: any) => message.text === "Rome")?.requestMessageId).toBe(receipt.message.id);
+  expect(lines.filter((message: any) => message.text === "The requested CSV export is implemented and verified")).toEqual([
+    expect.objectContaining({ requestMessageId: original.id }),
+  ]);
+  expect(told(resumed)).toContain("Finish reporting this original request");
 }), 60_000);
 
 it("parks a message behind outstanding teammate work when the bot opts in, then runs it after", () => fixture(async f => {

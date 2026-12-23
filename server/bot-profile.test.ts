@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { WINKFOLD_BODY_WORDS } from "../shared/winkfold-bodies.ts";
 import { parseBotProfilePatch } from "./bot-profile.ts";
 
 describe("parseBotProfilePatch (strict — the paired boundary)", () => {
@@ -111,7 +112,7 @@ describe("mascotBody", () => {
     });
   });
 
-  it.each(["pumpkin", "laddu", "obj-mug"])("accepts the festival or object body %s", (mascotBody) => {
+  it.each(["pumpkin", "laddu", "obj-mug", "wf-bauhaus-dizzy"])("accepts the festival, object or Winkfold body %s", (mascotBody) => {
     expect(parseBotProfilePatch({ mascotBody } as never, true)).toEqual({
       ok: true,
       patch: { mascotBody },
@@ -127,7 +128,7 @@ describe("mascotBody", () => {
         "rocket, anaar, chakri, sparkler, bomb, laddu, chakli, jalebi, katli, karanji, " +
         "obj-controller, obj-barbell, obj-mug, obj-lightbulb, obj-chat, obj-sprout, obj-watering-can, obj-book, " +
         "obj-brain, obj-bull, obj-bunny, obj-camera, obj-cat, obj-cloud, obj-egg, obj-ghost, obj-magnifier, " +
-        "obj-paint-brush, obj-palette, obj-rocket, or obj-witch-hat",
+        `obj-paint-brush, obj-palette, obj-rocket, obj-witch-hat, or a Winkfold body ${WINKFOLD_BODY_WORDS}`,
     });
   });
 });
