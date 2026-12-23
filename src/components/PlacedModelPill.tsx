@@ -14,14 +14,14 @@ import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { cn } from "@/lib/cn";
 import { filterCustomModels } from "@/lib/custom-models";
-import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily } from "@/lib/engine-rail";
+import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, withoutArchivedThreads } from "@/lib/engine-rail";
 import { favoritesFirst, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Typeahead } from "@/lib/menu-keys";
 import { choiceIsSelected, modelChoices, modelSelectionForPick } from "@/lib/model-choices";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
-import { ownSelection, placedSelection, placeOfBot, readPlaceModels, usePlaceModels } from "@/lib/place-models";
+import { ownSelection, placedEngineId, placedSelection, placeOfBot, readPlaceModels, usePlaceModels } from "@/lib/place-models";
 import { ownServerName } from "@/lib/places-together";
 import { modelName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
@@ -202,6 +202,8 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const rail = engines.find((engine) => engine.instanceId === (railId ?? selection.instanceId)) ?? engines[0]!;
   const ofFamily = (family: "claude" | "openai") => engines.filter((engine) => signInFamily(engine) === family);
   const opensOn = (family: "claude" | "openai") => (signInFamily(rail) === family ? rail : ofFamily(family).find((engine) => engine === active) ?? ofFamily(family)[0]);
+  // This page knows the engines of the bot it has open there, never those of the place's other bots.
+  const used = new Set([...usedInstanceIds({ bots: [withoutArchivedThreads(profile)] })].map((id) => placedEngineId(where.key, id)).concat(selection.instanceId));
   const accounts = signInFamily(rail) ? ofFamily(signInFamily(rail)!) : [];
   const selectRail = (engine: InstanceInfo) => { setRailId(engine.instanceId); setQuery(""); setShowAll(false); };
   const options = modelChoices(rail, rail.models.options);
@@ -214,7 +216,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
       {follows !== undefined && <FollowBotModelRow name={profile.name} follows={follows} onPick={() => { if (!busy && follows === false) write(botSelection); close(true); }}
         model={`${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}`} />}
       <div className="flex min-h-0 min-w-0 flex-1">
-        <ModelEngineRail instances={[...engines]} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
+        <ModelEngineRail instances={[...engines]} used={used} selectedInstance={rail} claudeInstance={opensOn("claude")} openaiInstance={opensOn("openai")} onSelect={selectRail} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="shrink-0 px-3.5 pb-2 pt-3">
             <div className="flex items-center justify-between gap-3">

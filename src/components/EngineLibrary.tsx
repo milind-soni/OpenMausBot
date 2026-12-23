@@ -7,7 +7,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { sponsorRowRaised } from "@/lib/modelgo-offer";
 import { InstanceProviderMark } from "./ProviderIcons";
-import { useStoreActions } from "@/state/store-select";
+import { useStoreActions, useStoreSelector } from "@/state/store-select";
+import { warnedInstanceIds } from "@/lib/engine-rail";
 import { cliUpdateStatus, useCliUpdate } from "./CliUpdates";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
 import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
@@ -50,6 +51,12 @@ function useFocusedCard(ids: readonly string[]) {
   return (node: HTMLElement | null) => { ref.current = node; };
 }
 
+/** The dot of an AI, or of a card's AIs, that can't run now: a warning only where something is set to run on one of them. */
+export function NotReadyDot({ ids }: { ids: readonly string[] }) {
+  const used = useStoreSelector((state) => { const warned = warnedInstanceIds(state); return ids.some((id) => warned.has(id)); });
+  return <span className={cn("size-1.5 rounded-full", used ? "bg-warning" : "bg-ink-tertiary")} aria-hidden="true" />;
+}
+
 /** Children stay mounted so closing a card does not abandon an in-progress sign-in or a CLI path draft. `accounts`: every
  * AI the card stands for, when it stands for several. */
 export function EngineCard({ instance, children, summary, bare = false, accounts }: { instance: InstanceInfo; children: ReactNode; summary?: EngineCardSummary; bare?: boolean; accounts?: readonly string[] }) {
@@ -82,7 +89,7 @@ export function EngineCard({ instance, children, summary, bare = false, accounts
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium", ready ? "bg-success/10 text-success" : "bg-control text-ink-secondary")}>
-            {ready ? <Check size={12} aria-hidden="true" /> : <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />}
+            {ready ? <Check size={12} aria-hidden="true" /> : <NotReadyDot ids={accounts ?? [instance.instanceId]} />}
             {summary?.status ?? (ready ? t("onboarding.engines.ready") : instance.snapshot.state === "available" && instance.snapshot.authenticated === false
               ? t("model.signInRequired") : t("onboarding.engines.needsSetup"))}
           </span>
