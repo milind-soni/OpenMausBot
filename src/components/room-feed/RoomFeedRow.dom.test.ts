@@ -22,7 +22,7 @@ const render = (data: FeedRowData, onOpen = vi.fn(), open = false, actions?: Fee
   act(() => root!.render(createElement(RoomFeedRow, { row: data, groupId: "room", bots: BOTS, you: "Sam", yourPicture, now: NOW, open, onOpen, actions })));
   return onOpen;
 };
-const roomActions = (deletable = true): FeedRowActions => ({ onRename: vi.fn(), onDelete: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onSetClosed: vi.fn(), deletable });
+const roomActions = (deletable = true): FeedRowActions => ({ onMarkUnread: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onSetClosed: vi.fn(), deletable });
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-thread-overlay] button")].find((button) => button.textContent?.includes(label));
 const item = () => document.querySelector<HTMLElement>("[data-feed-thread]")!;
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
@@ -182,6 +182,10 @@ describe("a room feed row", () => {
     act(() => more.click());
     expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(["Rename thread", "Pin", "Archive", "Delete"].every((label) => menuItem(label))).toBe(true);
+    expect(menuItem("Mark as Unread")).toBeDefined();
+    act(() => menuItem("Mark as Unread")!.click());
+    expect(actions.onMarkUnread).toHaveBeenCalledWith("t1");
+    act(() => more.click());
     act(() => menuItem("Pin")!.click());
     expect(actions.onPin).toHaveBeenCalledWith(expect.objectContaining({ threadId: "t1", title: "Launch plan" }), true);
     act(() => more.click());
