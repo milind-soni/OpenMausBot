@@ -181,8 +181,8 @@ describe("importing a terminal agent session", () => {
     expect(await search("no such session")).toBe(true);
     await expect.poll(snapshot, { timeout: 15_000 }).toContain("No session matches that search.");
     await search("KINGFISHER");
-    await expect.poll(snapshot, { timeout: 30_000 }).toContain("KINGFISHER");
-    expect(await snapshot()).toContain("Remember the word HERON.");
+    await expect.poll(snapshot, { timeout: 30_000 }).toContain("Remember the word HERON.");
+    expect(await snapshot()).toContain("KINGFISHER");
     await expect.poll(() => evaluate(`[...document.querySelectorAll('[role="dialog"] mark')].some((node) => (node.textContent || '').includes('KINGFISHER'))`), { timeout: 30_000 }).toBe(true);
 
     await evaluate(`(() => {
