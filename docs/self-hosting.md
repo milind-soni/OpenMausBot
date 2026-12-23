@@ -1497,6 +1497,13 @@ Leave disk space for the message database and other files on the same volume.
 Settings includes retained originals in storage usage, but they do not count
 toward the upload limit. Lowering the limit does not free disk space.
 
+The owner or an admin can also choose a limit, from 1 GB to 64 GB, under
+Settings → Data → Storage → Attachment storage limit. It applies to the next
+upload without a restart and is saved in `config.json` as
+`attachmentsMaxBytes` (a whole number from 268435456 to 1099511627776 bytes, or 256 MiB to 1 TiB). When
+`OMB_ATTACHMENTS_MAX_BYTES` is set it wins, and the picker shows that value
+without letting it change.
+
 One file can be up to 100 MB, whether a person sends it or a bot attaches it;
 that setting does not change it. It matches Cloudflare's upload ceiling, so a
 tunnel carries it too. A video or audio file over 25 MB does not play inside
@@ -2280,7 +2287,7 @@ macOS).
 | Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
 | Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). On Windows run `openmausbot doctor --data` explicitly to inspect read grants. With `--fix`, the owner, current account, SYSTEM and local administrators retain access and deny rules are preserved. Startup skips Windows ACL checks. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
 | Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
 

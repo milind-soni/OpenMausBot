@@ -35,6 +35,7 @@ function fixture() {
     store: { get bots() { return bots; }, messagesFor: (threadId) => messages.get(threadId) ?? [] },
     openedBy: () => ["bob-private"],
     privateTo: (threadId) => threadId === "bob-private" ? bob : null,
+    prepareFolderRemoval: () => {},
     revokeSessions: () => 1,
     busy: () => false,
     stop: async () => {},
@@ -68,6 +69,18 @@ function fixture() {
 }
 
 describe("createTeamMemberLeft", () => {
+  it("records private folder cleanup before an interrupted revocation", async () => {
+    const fx = fixture();
+    const recorded: string[] = [];
+    const leave = createTeamMemberLeft({
+      ...fx.deps,
+      prepareFolderRemoval: person => recorded.push(person),
+      revokeSessions() { throw new Error("interrupted"); },
+    });
+    await expect(leave(BOB)).rejects.toThrow("interrupted");
+    expect(recorded).toEqual([bob]);
+  });
+
   it("deletes the routines in their private chats with the files only those used, and hands the shared ones they wrote over", async () => {
     const fx = fixture();
     const own = fx.file(1), shared = fx.file(2);
