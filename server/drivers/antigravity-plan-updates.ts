@@ -51,14 +51,35 @@ export function antigravityUpdateSteps(rawInput: unknown): AntigravityPlanEntry[
   );
 }
 
+const MAX_TRACKED_CALLS = 256;
+
+interface TrackedChecklistCall {
+  mode: "plan" | "raw";
+  header: Record<string, any>;
+}
+
+function mergeCallUpdate(base: Record<string, any>, update: Record<string, any>): Record<string, any> {
+  const merged: Record<string, any> = { ...base };
+  for (const [field, value] of Object.entries(update)) {
+    if (value !== undefined && value !== null) merged[field] = value;
+  }
+  return merged;
+}
+
+function rememberCall(calls: Map<string, TrackedChecklistCall>, key: string, entry: TrackedChecklistCall): void {
+  calls.delete(key);
+  calls.set(key, entry);
+  if (calls.size > MAX_TRACKED_CALLS) calls.delete(calls.keys().next().value!);
+}
+
 /** `agy` reports its `update_steps` checklist only as tool calls, never as ACP `plan` updates.
  * Each matching root call carrying `rawInput.steps` becomes a `plan` update; its id-only follow-up
- * frames are dropped. When plan lines are off, raw `Run update_steps` tool calls pass through so
- * checklist progress is never silently hidden. */
+ * frames are dropped. Failed calls and calls active when plan lines are disabled keep a complete
+ * raw tool lifecycle so failures and checklist progress are never silently hidden. */
 export function createAntigravityUpdateStepsFilter(
   plansEnabled: () => boolean = () => acpPlanLinesEnabled(),
 ): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null {
-  const calls = new Set<string>();
+  const calls = new Map<string, TrackedChecklistCall>();
   return (update, sessionId) => {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
       return update;
@@ -68,16 +89,40 @@ export function createAntigravityUpdateStepsFilter(
     }
     const callId = typeof update.toolCallId === "string" && update.toolCallId ? update.toolCallId : null;
     const key = callId ? `${sessionId ?? ""}\u0000${callId}` : null;
-    const tracked = key !== null && calls.has(key);
-    if (!tracked && !plansEnabled()) return update;
+    const prior = key !== null ? calls.get(key) : undefined;
+    const terminal = update.status === "completed" || update.status === "failed";
+
+    if (prior?.mode === "raw") {
+      if (terminal && key !== null) calls.delete(key);
+      return update;
+    }
+
+    if (prior) {
+      const merged = mergeCallUpdate(prior.header, update);
+      if (update.status === "failed") {
+        calls.delete(key!);
+        return { ...merged, sessionUpdate: "tool_call" };
+      }
+      if (!plansEnabled()) {
+        if (terminal) calls.delete(key!);
+        else rememberCall(calls, key!, { mode: "raw", header: merged });
+        return { ...merged, sessionUpdate: "tool_call" };
+      }
+      if (terminal) calls.delete(key!);
+      else rememberCall(calls, key!, { mode: "plan", header: merged });
+      const entries = antigravityUpdateSteps(update.rawInput);
+      return entries === undefined ? null : { sessionUpdate: "plan", entries };
+    }
 
     const matchesHeader = update.title === "Run update_steps"
       && (update.kind === undefined || update.kind === null || update.kind === "other");
-    if (matchesHeader && key !== null) calls.add(key);
+    if (!matchesHeader) return update;
 
-    const active = (key !== null && calls.has(key)) || matchesHeader;
-    if (!active) return update;
-    if (key !== null && (update.status === "completed" || update.status === "failed")) calls.delete(key);
+    if (!plansEnabled() || update.status === "failed") {
+      if (!terminal && key !== null) rememberCall(calls, key, { mode: "raw", header: { ...update } });
+      return update;
+    }
+    if (!terminal && key !== null) rememberCall(calls, key, { mode: "plan", header: { ...update } });
 
     const entries = antigravityUpdateSteps(update.rawInput);
     return entries === undefined ? null : { sessionUpdate: "plan", entries };

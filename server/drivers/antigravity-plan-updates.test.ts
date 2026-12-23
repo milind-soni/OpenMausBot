@@ -1,5 +1,13 @@
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ensureDirs } from "../config.ts";
+import type { ProviderInstance } from "../contracts.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import { recordEvents } from "../testing/events.ts";
+import { createAcpDriver } from "./acp/core.ts";
 import {
   antigravityChildToolSessionId,
   antigravityUpdateSteps,
@@ -7,8 +15,13 @@ import {
 } from "./antigravity-plan-updates.ts";
 import { antigravityUpdateFilter } from "./antigravity.ts";
 
-afterEach(() => {
+const scratchDirs: string[] = [];
+const instances: ProviderInstance[] = [];
+
+afterEach(async () => {
   vi.unstubAllEnvs();
+  while (instances.length) await instances.pop()!.dispose();
+  while (scratchDirs.length) await removeTempDir(scratchDirs.pop()!);
 });
 
 describe("antigravityChildToolSessionId", () => {
@@ -151,6 +164,277 @@ describe("createAntigravityUpdateStepsFilter", () => {
     expect(filter(call, root)).toEqual(call);
     expect(filter(done, root)).toEqual(done);
   });
+
+  it("restores a complete raw tool_call lifecycle when plan lines are disabled mid-call", () => {
+    let enabled = true;
+    const filter = createAntigravityUpdateStepsFilter(() => enabled);
+
+    expect(filter({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_1",
+      title: "Run update_steps",
+      kind: "other",
+      status: "pending",
+    }, root)).toBeNull();
+
+    enabled = false;
+
+    const steps = [{ title: "Step A", status: "in_progress" }];
+    expect(filter({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "steps_1",
+      title: null,
+      status: "in_progress",
+      rawInput: { steps },
+    }, root)).toEqual({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_1",
+      title: "Run update_steps",
+      kind: "other",
+      status: "in_progress",
+      rawInput: { steps },
+    });
+
+    const completed = { sessionUpdate: "tool_call_update", toolCallId: "steps_1", status: "completed" };
+    expect(filter(completed, root)).toEqual(completed);
+
+    enabled = true;
+    expect(filter({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_2",
+      title: "Run update_steps",
+      kind: "other",
+      status: "pending",
+    }, root)).toBeNull();
+
+    const stepB = [{ title: "Step B", status: "in_progress" }];
+    expect(filter({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "steps_2",
+      status: "in_progress",
+      rawInput: { steps: stepB },
+    }, root)).toEqual({
+      sessionUpdate: "plan",
+      entries: [{ content: "Step B", priority: "medium", status: "in_progress" }],
+    });
+
+    enabled = false;
+    expect(filter({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "steps_2",
+      status: "failed",
+      rawOutput: { error: "aborted" },
+    }, root)).toEqual({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_2",
+      title: "Run update_steps",
+      kind: "other",
+      status: "failed",
+      rawInput: { steps: stepB },
+      rawOutput: { error: "aborted" },
+    });
+
+    enabled = true;
+    const afterRestore = { sessionUpdate: "tool_call_update", toolCallId: "steps_2", status: "completed" };
+    expect(filter(afterRestore, root)).toEqual(afterRestore);
+  });
+
+  it("preserves failed Run update_steps calls and keeps raw-started calls raw if plan lines turn on mid-call", () => {
+    let enabled = true;
+    const filter = createAntigravityUpdateStepsFilter(() => enabled);
+
+    const failedStart = {
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_fail_start",
+      title: "Run update_steps",
+      kind: "other",
+      status: "failed",
+      rawInput: { steps: [{ title: "Step A", status: "in_progress" }] },
+      rawOutput: { error: "invalid checklist" },
+    };
+    expect(filter(failedStart, root)).toEqual(failedStart);
+
+    expect(filter({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_fail_followup",
+      title: "Run update_steps",
+      kind: "other",
+      status: "in_progress",
+      rawInput: { steps: [{ title: "Step B", status: "in_progress" }] },
+    }, root)).toEqual({
+      sessionUpdate: "plan",
+      entries: [{ content: "Step B", priority: "medium", status: "in_progress" }],
+    });
+
+    expect(filter({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "steps_fail_followup",
+      status: "failed",
+      rawOutput: { error: "checklist failed" },
+    }, root)).toEqual({
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_fail_followup",
+      title: "Run update_steps",
+      kind: "other",
+      status: "failed",
+      rawInput: { steps: [{ title: "Step B", status: "in_progress" }] },
+      rawOutput: { error: "checklist failed" },
+    });
+
+    enabled = false;
+    const rawStart = {
+      sessionUpdate: "tool_call",
+      toolCallId: "steps_raw_then_on",
+      title: "Run update_steps",
+      kind: "other",
+      status: "pending",
+    };
+    expect(filter(rawStart, root)).toEqual(rawStart);
+
+    enabled = true;
+    const rawEnd = {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "steps_raw_then_on",
+      title: "Run update_steps",
+      status: "completed",
+    };
+    expect(filter(rawEnd, root)).toEqual(rawEnd);
+  });
+});
+
+describe("ACP core running-tool and failure accounting with antigravityUpdateFilter", () => {
+  it("keeps runningTools active across prompt idle timeout for plan-projected update_steps and emits ok:false on failure", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("OMB_ACP_PLAN_LINES", "1");
+    vi.stubEnv("OPENMAUS_ACP_PROMPT_IDLE_TIMEOUT_MS", "250");
+    ensureDirs();
+
+    const dir = mkdtempSync(join(tmpdir(), "omb-agy-plan-acp-"));
+    scratchDirs.push(dir);
+    const script = join(dir, "fake-plan-acp.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  }
+  if (msg.method === "session/new") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-plan" } });
+  }
+  if (msg.method === "session/prompt") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-plan",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "steps_slow",
+          title: "Run update_steps",
+          kind: "other",
+          status: "in_progress",
+          rawInput: { steps: [{ title: "Wait cleanly", status: "in_progress" }] },
+        },
+      },
+    });
+    setTimeout(() => {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-plan",
+          update: { sessionUpdate: "tool_call_update", toolCallId: "steps_slow", status: "completed" },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-plan",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "steps_fail",
+            title: "Run update_steps",
+            kind: "other",
+            status: "pending",
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-plan",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "steps_fail",
+            status: "failed",
+            rawOutput: { error: "checklist rejected" },
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s-plan", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Finished." } } },
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    }, 450);
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-plan-acp");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      updateFilter: antigravityUpdateFilter,
+    });
+    const instance = await driver.create({
+      instanceId: "plan-accounting-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    instances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-plan", text: "go", cwd: dir });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok: true });
+    expect(recorder.events).toContainEqual(
+      expect.objectContaining({
+        type: "item.started",
+        itemType: "tool",
+        title: expect.stringContaining("Plan: 0 of 1 done"),
+      }),
+    );
+    expect(recorder.events).toContainEqual(
+      expect.objectContaining({
+        type: "item.completed",
+        itemType: "tool",
+        itemId: "steps_fail",
+        ok: false,
+      }),
+    );
+  }, 30_000);
 });
 
 describe("antigravityUpdateFilter", () => {

@@ -691,7 +691,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
-          const u = filterUpdate ? filterUpdate(p.update ?? {}, typeof p.sessionId === "string" ? p.sessionId : undefined) : p.update ?? {};
+          const raw = p.update ?? {}; if (raw.sessionUpdate === "tool_call" || raw.sessionUpdate === "tool_call_update") trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined);
+          const u = filterUpdate ? filterUpdate(raw, typeof p.sessionId === "string" ? p.sessionId : undefined) : raw;
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
@@ -738,7 +739,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             case "tool_call": {
               current.flushAssistantText();
-              trackRunningTool(current, u, "pending"); current.toolDetails.record(u, true);
+              current.toolDetails.record(u, true);
               // ACP can send a tool_call already marked completed or failed (e.g. on a denied permission) with no
               // tool_call_update after it.
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
@@ -748,7 +749,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               break;
             }
             case "tool_call_update": {
-              trackRunningTool(current, u); current.toolDetails.record(u);
+              current.toolDetails.record(u);
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : undefined;
               if (itemId && isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId);
               const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds) : null;
