@@ -37,6 +37,13 @@ OMB_REMOTE_DRIVER=/Applications/CuaDriver.app/Contents/MacOS/cua-driver \
   pnpm exec vitest run scripts/testing/remote-ui.e2e.test.ts
 ```
 
+What it looks like when it passes: the area, worked out by the real Calculator, after a real click in the Remote tab; and the
+tab row in Advanced, with a second remote to pick.
+
+![20 m² in the Remote tab, from the real Calculator](evidence/app-remotes/done.png)
+
+![The Remote tab in Advanced](evidence/app-remotes/advanced.png)
+
 ## Whose computer
 
 Always the viewer's own: their signed-in session, or the desktop app's own window on a server only they use. A bot's shell
