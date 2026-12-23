@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { loginPlace } from "../shared/logins.ts";
+import { skillFileProblem } from "../shared/skill-files.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "../shared/redact.ts";
+import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import { HeldSecrets, LOGINS_FILE, LOGINS_KEY_FILE, MEMBER_SECRETS_FILE, TEAM_READER, VaultStore, secretForms } from "./vault-store.ts";
 import { redactBotAuthored } from "./message-redaction.ts";
@@ -86,8 +88,11 @@ describe("the saved logins store", () => {
     expect(readFileSync(join(dir, LOGINS_FILE))).toEqual(sealed);
     // A use is only bookkeeping, so it never throws while the file can't be opened.
     expect(() => store.markUsed("anything")).not.toThrow();
+    const held = new HeldSecrets(store);
+    expect(held.scrub(PASSWORD)).toBe(PASSWORD);
     // Once the right key is back, the same store reads the file again and saves on top of what it holds.
     writeFileSync(join(dir, LOGINS_KEY_FILE), rightKey);
+    expect(held.scrub(PASSWORD)).toBe(HELD_SECRET_MASK);
     store.create({ ...at("other.com"), username: "b", password: PASSWORD, source: "card", bots: ["b1"] });
     expect(store.list().map((login) => login.username).sort()).toEqual(["a", "b"]);
     warn.mockRestore();
@@ -439,6 +444,109 @@ describe("the held-secret scrubber", () => {
     expect(new HeldSecrets(store).scrub(url)).toBe("https://example.com/login?user=alice&password=••••••");
   });
 
+  const heldWith = (...secrets: [string, string][]) => {
+    const store = new VaultStore({ dataDir: dir });
+    for (const [label, value] of secrets) store.addMaskedWord({ label, value, bots: "all" });
+    return new HeldSecrets(store);
+  };
+  const M = HELD_SECRET_MASK;
+
+  it("covers the complete word where it overlaps a credential", () => {
+    const held = heldWith(["word", "abcdefgh"]);
+    held.remember("abcd", "password");
+    expect(held.scrub("one abcdefgh two")).toBe("one " + M + " two");
+    expect(held.scrub("xabcdefgh")).toBe("x" + M + "efgh");
+  });
+
+  it("always masks credentials even when a short custom word also matches", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const held = new HeldSecrets(store);
+    store.addMaskedWord({ value: "abcd1234", bots: "all" });
+    store.saveSecret({ name: "Fake", value: "abcd1234", source: "settings", bots: "all" });
+    expect(held.scrub("xabcd1234y")).toBe("x" + M + "y");
+    held.remember("fakedemo", "password");
+    expect(held.scrub("xfakedemoy")).toBe("x" + M + "y");
+  });
+
+  it("uses the original word edges for encoded values and handles deep escapes", () => {
+    const held = heldWith(["A", "abc#"], ["B", "a#####z"], ["C", "demo"]);
+    expect(held.scrub("xabc%23y")).toBe("x" + M + "y");
+    const word = encodeURIComponent("a#####z");
+    expect(held.scrub("x" + word + "y")).toBe("x" + word + "y");
+    expect(held.scrub("%25demo")).toBe("%25" + M);
+    expect(held.scrub("%2525demo")).toBe("%2525" + M);
+    const lead = "%" + "25".repeat(25000) + "2F";
+    expect(held.scrub(lead + "demo")).toBe(lead + M);
+  });
+
+  it("masks a short custom word only as a whole word, not inside longer words or URLs", () => {
+    const held = heldWith(["Fake user", "abcd1234"]);
+    expect(held.scrub("xabcd1234y")).toBe("xabcd1234y");
+    expect(held.scrub("abcd12345")).toBe("abcd12345");
+    expect(held.scrub("abcd1234")).toBe(M);
+    expect(held.scrub("see abcd1234 now")).toBe(`see ${M} now`);
+    expect(held.scrub("/abcd1234/")).toBe(`/${M}/`);
+    expect(held.scrub("name=abcd1234&x")).toBe(`name=${M}&x`);
+    expect(held.scrub("end abcd1234")).toBe(`end ${M}`);
+  });
+
+  it("still masks a password with a symbol at an edge inside a longer word", () => {
+    const mockPassword = ["p@ss", "word#"].join("!");
+    const held = heldWith(["Fake password", mockPassword]);
+    expect(held.scrub(`a ${mockPassword} b`)).toBe(`a ${M} b`);
+    expect(held.scrub(`xx${mockPassword}yy`)).toBe(`xx${M}yy`);
+  });
+
+  it("masks the encoded forms of an alphanumeric-edged secret with symbols inside, without throwing", () => {
+    const secret = "ab-c.d+1$z";
+    const held = heldWith(["Fake symbols", secret]);
+    for (const form of secretForms(secret)) {
+      expect(held.scrub(`q=${form}&r`), form).toBe(`q=${M}&r`);
+      expect(held.scrub(`x${form}y`), form).toBe(`x${form}y`);
+    }
+  });
+
+  it("masks a secret right after an escape sequence that ends in a word character", () => {
+    const held = heldWith(["Fake user", "abcd1234"]);
+    expect(held.scrub("line\\nabcd1234")).toBe(`line\\n${M}`);
+    expect(held.scrub("x%3Dabcd1234")).toBe(`x%3D${M}`);
+    expect(held.scrub("https%3A%2F%2Fh%2Fabcd1234")).toBe(`https%3A%2F%2Fh%2F${M}`);
+    expect(held.scrub("\u001b[32mabcd1234")).toBe(`\u001b[32m${M}`);
+  });
+
+  it("masks a short secret after a literal-escaped ANSI colour, nested percent-encoding or quoted-printable", () => {
+    const held = heldWith(["Fake user", "abcd1234"]);
+    for (const lead of ["\\u001b[32m", "\\x1b[1m", "\\033[0m", "\\e[0m", "%252F", "%25252F", "=3D"]) {
+      expect(held.scrub(`${lead}abcd1234`), lead).toBe(`${lead}${M}`);
+    }
+  });
+
+  it("masks a long word-edged token wherever it sits, even glued inside a word or after an escape", () => {
+    const token = `ghp_${"a1B2c3D4e5".repeat(3)}fakeEnd`;
+    const held = heldWith(["Fake token", token]);
+    expect(held.scrub(`xx${token}yy`)).toBe(`xx${M}yy`);
+    expect(held.scrub(`\\u001b[32m${token}`)).toBe(`\\u001b[32m${M}`);
+    expect(held.scrub(`%252F${token}`)).toBe(`%252F${M}`);
+    expect(held.scrub(`=3D${token}`)).toBe(`=3D${M}`);
+  });
+
+  it("switches from whole-word to anywhere matching at 16 characters, for an identifier-like custom word", () => {
+    const fifteen = "Abcd1234Efgh567";
+    const sixteen = `${fifteen}8`;
+    const held = heldWith(["Fifteen", fifteen], ["Sixteen", sixteen]);
+    expect(fifteen).toHaveLength(15);
+    expect(sixteen).toHaveLength(16);
+    expect(held.scrub(`id=${fifteen}&x`)).toBe(`id=${M}&x`);
+    expect(held.scrub(`x${fifteen}y`)).toBe(`x${fifteen}y`);
+    expect(held.scrub(`x${sixteen}y`)).toBe(`x${M}y`);
+  });
+
+  it("masks a short secret that directly follows a longer, symbol-edged one", () => {
+    const mockPassword = ["p@ss", "word#"].join("!");
+    const held = heldWith(["Fake password", mockPassword], ["Fake user", "abcd1234"]);
+    expect(held.scrub(`${mockPassword}abcd1234`)).toBe(`${M}${M}`);
+  });
+
   it("masks a one-time code only as a whole number, and only for a few minutes", () => {
     let now = 0;
     const held = new HeldSecrets(new VaultStore({ dataDir: dir }), () => now);
@@ -567,5 +675,299 @@ describe("a pasted GitHub token", () => {
     expect(again.githubToken("owner")?.token).toBe(token);
     again.setGithubToken("owner", null);
     expect(new VaultStore({ dataDir: dir }).githubToken("owner")).toBeNull();
+  });
+});
+
+describe("masked words", () => {
+  const M = HELD_SECRET_MASK;
+  const MEMBER = `p_${"m".repeat(22)}`;
+  const diskFile = () => JSON.parse(decryptBrowserState(readFileSync(join(dir, LOGINS_FILE)), readFileSync(join(dir, LOGINS_KEY_FILE), "utf8").trim()));
+
+  it("lets a saved secret opt out of masking and back in, still readable all the while", () => {
+    const value = "fake-plain-account-id";
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake account id", value, source: "settings", bots: "all" });
+    const held = new HeldSecrets(store);
+    expect(held.scrub(`id=${value}`)).toBe(`id=${M}`);
+    expect(store.setSecretMasked(saved.id, false)).toMatchObject({ id: saved.id, masked: false });
+    expect(held.scrub(`id=${value}`)).toBe(`id=${value}`);
+    expect(store.secret(saved.id)?.value).toBe(value);
+    expect(store.usableSecret("Fake account id", "bot-a", "file", TEAM_READER)?.value).toBe(value);
+    store.setSecretMasked(saved.id, true);
+    expect(held.scrub(`id=${value}`)).toBe(`id=${M}`);
+    expect(store.setSecretMasked("missing", false)).toBeNull();
+  });
+
+  it("masks a secret with no flag, and writes the flag only while it is false", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake flagless", value: "fake-flagless-value", source: "settings", bots: "all" });
+    expect(store.secretValuesFor("bot-a")).toContain("fake-flagless-value");
+    expect("masked" in diskFile().secrets[0]).toBe(false);
+    store.setSecretMasked(saved.id, false);
+    expect(diskFile().secrets[0].masked).toBe(false);
+    store.setSecretMasked(saved.id, true);
+    expect("masked" in diskFile().secrets[0]).toBe(false);
+    expect(new VaultStore({ dataDir: dir }).secretValuesFor("bot-a")).toContain("fake-flagless-value");
+  });
+
+  it("opens a file written without the new fields unchanged", () => {
+    const secret = { id: "old-secret", name: "Fake old secret", value: "fake-old-secret-value", source: "settings", bots: "all", createdAt: 3, updatedAt: 4 };
+    writeFileSync(join(dir, LOGINS_KEY_FILE), `${KEY}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, LOGINS_FILE), encryptBrowserState(JSON.stringify({ version: 1, logins: [
+      { id: "old-1", host: "example.com", username: "alice", password: "fake-old-login-pass", source: "card", bots: "all", createdAt: 5, updatedAt: 5 },
+    ], secrets: [secret] }), KEY), { mode: 0o600 });
+    const store = new VaultStore({ dataDir: dir });
+    const { value: _value, ...summary } = secret;
+    expect(store.listSecrets(TEAM_READER)).toEqual([summary]);
+    expect(store.secretValues()).toEqual(["fake-old-login-pass", "fake-old-secret-value"]);
+    expect(store.listMaskedWords()).toEqual([]);
+    store.markUsed("old-1");
+    expect("maskedWords" in diskFile()).toBe(false);
+    expect("masked" in diskFile().secrets[0]).toBe(false);
+  });
+
+  it("keeps a file with an unmasked secret and a custom word at version 1, readable by the previous release", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: PASSWORD, source: "settings", bots: "all" });
+    const saved = store.saveSecret({ name: "Fake plain", value: "fake-plain-value", source: "settings", bots: "all" });
+    store.setSecretMasked(saved.id, false);
+    store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    const written = diskFile();
+    expect(written.version).toBe(1);
+    expect(written.secrets[0].masked).toBe(false);
+    expect(written.maskedWords).toHaveLength(1);
+    expect(previousRelease.parse(written).logins.map((login) => login.username)).toEqual(["alice"]);
+  });
+
+  it("masks a custom word for the bots it is kept to, until it is removed, and never shows its value in a summary", () => {
+    let now = 7;
+    const store = new VaultStore({ dataDir: dir, now: () => now++ });
+    const held = new HeldSecrets(store);
+    const everyone = store.addMaskedWord({ value: "mock-word-everyone", bots: "all" });
+    const kept = store.addMaskedWord({ value: "mock-word-kept", bots: ["bot-a"], label: "Fake codename" });
+    expect(kept).toEqual({ id: kept.id, bots: ["bot-a"], createdAt: 8, length: "mock-word-kept".length, label: "Fake codename" });
+    expect(held.scrub("x mock-word-everyone y", "bot-b")).toBe(`x ${M} y`);
+    expect(held.scrub("x mock-word-kept y", "bot-a")).toBe(`x ${M} y`);
+    expect(held.scrub("x mock-word-kept y", "bot-b")).toBe("x mock-word-kept y");
+    expect(held.scrub("x mock-word-kept y")).toBe(`x ${M} y`);
+    expect(store.listMaskedWords()).toEqual([everyone, kept]);
+    expect(JSON.stringify([everyone, kept, store.listMaskedWords()])).not.toContain("mock-word");
+    expect(new VaultStore({ dataDir: dir }).maskedWordValue(kept.id)).toBe("mock-word-kept");
+
+    expect(store.removeMaskedWord(kept.id)).toBe(true);
+    expect(held.scrub("x mock-word-kept y", "bot-a")).toBe("x mock-word-kept y");
+    expect(store.removeMaskedWord(kept.id)).toBe(false);
+    expect(store.removeMaskedWord(everyone.id)).toBe(true);
+    expect("maskedWords" in diskFile()).toBe(false);
+    expect(store.maskedWordValue(everyone.id)).toBeNull();
+  });
+
+  it("refuses a custom word too short for the scrubber, empty or too large, and saves nothing", () => {
+    const store = new VaultStore({ dataDir: dir });
+    for (const value of ["", "abc", `${"🔑".repeat(VAULT_VALUE_MAX_BYTES / 4)}x`]) {
+      expect(() => store.addMaskedWord({ value, bots: "all" }), `${value.length}`).toThrow(RangeError);
+    }
+    expect(store.listMaskedWords()).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(store.addMaskedWord({ value: "fake", bots: "all" }).length).toBe(4);
+  });
+
+  it("unmasking an older secret of the same name does not make it the one a bot gets", () => {
+    let now = 1;
+    const store = new VaultStore({ dataDir: dir, now: () => now });
+    const older = store.saveSecret({ name: "Fake shared name", value: "fake-older-value", source: "settings", bots: ["bot-a"] });
+    now = 2;
+    const newer = store.saveSecret({ name: "Fake shared name", value: "fake-newer-value", source: "settings", bots: ["bot-a", "bot-b"] });
+    now = 3;
+    store.setSecretMasked(older.id, false);
+    expect(store.secret(older.id)?.updatedAt).toBe(1);
+    expect(store.usableSecret("Fake shared name", "bot-a", "ref", TEAM_READER)?.id).toBe(newer.id);
+  });
+
+  it("lists everything the scrubber masks without a value, scoped to the bot and the reader", () => {
+    const githubOwner = ["github", "pat", "fake", "o".repeat(30)].join("_");
+    const githubMember = ["github", "pat", "fake", "m".repeat(30)].join("_");
+    const values = ["fake-entry-login-pass", TOTP.secret, "fake-team-entry-secret", "fake-bot-b-entry-secret", "fake-unmasked-entry-secret",
+      "fake-member-entry-secret", githubOwner, githubMember, "ops_fake-entry-token", "fake-bw-client-secret", "fake-bw-master-pass",
+      "fake-bws-access-token", "mock-entry-word", "mock-unlabelled-word", "mock-default-lookalike"];
+    const store = new VaultStore({ dataDir: dir });
+    const login = store.create({ ...at("example.com"), username: "alice", password: "fake-entry-login-pass", totp: TOTP, source: "settings", bots: "all" });
+    const team = store.saveSecret({ name: "Fake team secret", value: "fake-team-entry-secret", source: "settings", bots: "all" });
+    const botB = store.saveSecret({ name: "Fake bot b secret", value: "fake-bot-b-entry-secret", source: "settings", bots: ["bot-b"] });
+    const unmasked = store.saveSecret({ name: "Fake unmasked secret", value: "fake-unmasked-entry-secret", source: "settings", bots: "all" });
+    store.setSecretMasked(unmasked.id, false);
+    const own = store.saveSecret({ name: "Fake member secret", value: "fake-member-entry-secret", source: "card", bots: "all", person: MEMBER });
+    store.setGithubToken("owner", { token: githubOwner, login: "octo-fake" });
+    store.setGithubToken(MEMBER, { token: githubMember, login: "member-fake" });
+    store.setOnePasswordToken("ops_fake-entry-token");
+    store.setBitwardenCredentials({ serverUrl: "https://vault.example.test", clientId: "user.fake-id", clientSecret: "fake-bw-client-secret", password: "fake-bw-master-pass" });
+    store.setBitwardenSecretsCredentials({ serverUrl: "https://vault.example.test", accessToken: "fake-bws-access-token" });
+    const word = store.addMaskedWord({ value: "mock-entry-word", bots: "all", label: "Fake label" });
+    store.addMaskedWord({ value: "mock-unlabelled-word", bots: ["bot-a"] });
+    store.addMaskedWord({ value: "mock-default-lookalike", bots: "all", label: "Custom word" });
+
+    const teamRows = store.maskedEntries("bot-a", TEAM_READER);
+    const everyRow = store.maskedEntries(undefined, TEAM_READER);
+    const memberRows = store.maskedEntries(undefined, { person: MEMBER, team: false });
+    const shown = JSON.stringify([teamRows, everyRow, memberRows]);
+    for (const value of values) expect(shown, value).not.toContain(value);
+
+    const brief = (rows: typeof teamRows) => rows.map(({ source, name, removable }) => `${source}|${name}|${removable}`).sort();
+    expect(brief(teamRows)).toEqual([
+      "bitwarden|Bitwarden API client secret|false",
+      "bitwarden|Bitwarden Secrets Manager access token|false",
+      "bitwarden|Bitwarden master password|false",
+      "custom|Custom word|true",
+      "custom|Custom word|true",
+      "custom|Fake label|true",
+      "github-token|GitHub sign-in token|false",
+      "login-password|example.com (alice)|false",
+      "onepassword|1Password service account token|false",
+      "totp|example.com (alice)|false",
+      "vault-secret|Fake team secret|true",
+    ]);
+    // Only a name the server generated carries a key; a typed label that equals a default stays unkeyed, so no client translates it.
+    expect(teamRows.filter((row) => row.nameKey).map((row) => `${row.name}|${row.nameKey}`).sort()).toEqual([
+      "1Password service account token|onepasswordToken",
+      "Bitwarden API client secret|bitwardenClientSecret",
+      "Bitwarden Secrets Manager access token|bitwardenSecretsToken",
+      "Bitwarden master password|bitwardenPassword",
+      "Custom word|customWord",
+      "GitHub sign-in token|githubToken",
+    ]);
+    expect(teamRows.filter((row) => row.name === "Custom word" && !row.nameKey)).toHaveLength(1);
+    expect(new Set(teamRows.map((row) => row.id)).size).toBe(teamRows.length);
+    expect(teamRows.find((row) => row.id === team.id)).toEqual({ id: team.id, source: "vault-secret", name: "Fake team secret", bots: "all", length: "fake-team-entry-secret".length, removable: true });
+    expect(teamRows.find((row) => row.id === word.id)?.length).toBe("mock-entry-word".length);
+    expect(teamRows.find((row) => row.id === login.id)?.length).toBe("fake-entry-login-pass".length);
+    expect(teamRows.some((row) => row.id === unmasked.id)).toBe(false);
+    expect(teamRows.some((row) => row.id === botB.id)).toBe(false);
+    expect(everyRow.some((row) => row.id === botB.id)).toBe(true);
+    expect(everyRow.some((row) => row.id === own.id)).toBe(false);
+
+    expect(memberRows).toEqual([
+      { id: `github-token:${MEMBER}`, source: "github-token", name: "GitHub sign-in token", nameKey: "githubToken", bots: "all", length: githubMember.length, removable: false },
+      { id: own.id, source: "vault-secret", name: "Fake member secret", bots: "all", length: "fake-member-entry-secret".length, removable: true },
+    ]);
+    expect(everyRow.length + memberRows.length).toBe(store.secretValuesFor().length);
+  });
+});
+
+describe("a save that spans the team file and a member's file", () => {
+  const MEMBER = "p_mem0000000000000000000";
+  /** Which file each write reached, in order; a write can be made to fail, or to crash the process for good. */
+  const recordingDisk = () => {
+    const state = { failOn: null as null | "member" | "team", crashed: false, written: [] as string[] };
+    const writeFile: typeof writeFileAtomic = (path, data, options) => {
+      const which = String(path).endsWith(MEMBER_SECRETS_FILE) ? "member" : "team";
+      if (state.crashed || state.failOn === which) throw new Error("disk gone");
+      state.written.push(which);
+      writeFileAtomic(path, data, options);
+    };
+    return { state, writeFile };
+  };
+  /** A team secret and a member's, both kept to the same two bots, so forgetting one bot changes both files. */
+  const shared = (store: VaultStore) => {
+    const team = store.saveSecret({ name: "Fake team key", value: "fake-team-value", source: "settings", bots: ["bot-x", "bot-y"] });
+    store.saveSecret({ name: "Fake member key", value: "fake-member-entry-secret", source: "card", bots: ["bot-x", "bot-y"], person: MEMBER });
+    return team;
+  };
+
+  it("writes only the team file for a team-only change, so the members' file is never touched", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    shared(store);
+    state.written.length = 0;
+    store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    expect(state.written).toEqual(["team"]);
+    state.failOn = "member";
+    expect(store.addMaskedWord({ value: "mock-second-word", bots: "all" }).length).toBe("mock-second-word".length);
+  });
+
+  it("writes the members' file first and the team file last when both change", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    shared(store);
+    state.written.length = 0;
+    store.forgetBot("bot-x");
+    expect(state.written).toEqual(["member", "team"]);
+  });
+
+  it("keeps the old policy, live and after a restart, when the team write fails, and puts the members' file back", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    const team = shared(store);
+    state.failOn = "team";
+    expect(() => store.forgetBot("bot-x")).toThrow("disk gone");
+    state.failOn = null;
+    const restarted = new VaultStore({ dataDir: dir });
+    for (const view of [store, restarted]) {
+      expect(view.secret(team.id)?.bots).toEqual(["bot-x", "bot-y"]);
+      expect(view.listSecrets({ person: MEMBER, team: false }).map((one) => one.bots)).toEqual([["bot-x", "bot-y"]]);
+    }
+  });
+
+  it("leaves the old team policy on disk when the process dies after the members' file and before the team file", () => {
+    const { state, writeFile } = recordingDisk();
+    const store = new VaultStore({ dataDir: dir, writeFile });
+    const team = shared(store);
+    // The team file is the second write of this save: the process is gone before it, and cannot undo anything.
+    const realWrite = writeFile;
+    let writes = 0;
+    const dying = new VaultStore({ dataDir: dir, writeFile: (path, data, options) => {
+      if (++writes === 2) { state.crashed = true; throw new Error("process died"); }
+      realWrite(path, data, options);
+    } });
+    expect(() => dying.forgetBot("bot-x")).toThrow("process died");
+    expect(new VaultStore({ dataDir: dir }).secret(team.id)?.bots).toEqual(["bot-x", "bot-y"]);
+  });
+
+  it("reads the disk again when the members' file cannot be put back", () => {
+    const { state, writeFile } = recordingDisk();
+    let memberWrites = 0;
+    const store = new VaultStore({
+      dataDir: dir,
+      writeFile: (path, data, options) => {
+        if (state.failOn === "team" && String(path).endsWith(MEMBER_SECRETS_FILE) && ++memberWrites > 1) throw new Error("disk gone");
+        writeFile(path, data, options);
+      },
+    });
+    const team = shared(store);
+    state.failOn = "team";
+    expect(() => store.forgetBot("bot-x")).toThrow("disk gone");
+    state.failOn = null;
+    expect(store.secret(team.id)?.bots).toEqual(new VaultStore({ dataDir: dir }).secret(team.id)?.bots);
+  });
+});
+
+describe("the skill file gate and what the vault holds", () => {
+  const detach: Array<() => void> = [];
+  afterEach(() => { for (const off of detach.splice(0)) off(); });
+  const gate = (store: VaultStore) => detach.push(new HeldSecrets(store).attach());
+
+  it("does not refuse a file for holding a custom word", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.addMaskedWord({ value: "mock-codename", bots: "all" });
+    gate(store);
+    expect(skillFileProblem("scripts/run.sh", "echo mock-codename\n")).toBeNull();
+  });
+
+  it("refuses a file that holds a saved credential, even one kept out of chat masking", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake key", value: "fake-unmasked-credential", source: "settings", bots: ["bot-x"] });
+    store.setSecretMasked(saved.id, false);
+    gate(store);
+    expect(redactSecretsInText("fake-unmasked-credential", "bot-x")).toBe("fake-unmasked-credential");
+    expect(skillFileProblem("scripts/run.sh", "KEY=fake-unmasked-credential\n")).toBe("secret");
+    expect(skillFileProblem("scripts/run.sh", "echo hello\n")).toBeNull();
+  });
+
+  it("stops refusing a credential once the vault no longer holds it", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const saved = store.saveSecret({ name: "Fake key", value: "fake-removed-credential", source: "settings", bots: "all" });
+    gate(store);
+    expect(skillFileProblem("run.sh", "fake-removed-credential")).toBe("secret");
+    store.removeSecret(saved.id);
+    expect(skillFileProblem("run.sh", "fake-removed-credential")).toBeNull();
   });
 });
