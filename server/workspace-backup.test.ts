@@ -40,7 +40,7 @@ delete (RUNTIME_LIVE_ROW as { finishedAt?: unknown }).finishedAt;
 delete (RUNTIME_LIVE_ROW as { question?: unknown }).question;
 const scratch: string[] = [];
 function directory(): string {
-  const path = mkdtempSync(join(tmpdir(), "omb-workspace-backup-"));
+  const path = mkdtempSync(join(tmpdir(), "omb-bk-"));
   scratch.push(path);
   return path;
 }
@@ -1213,7 +1213,10 @@ describe("encrypted full workspace backups", () => {
       writeFileSync(join(vmHome, ".app-profiles", "messenger", "psk.key."), "trailing-dot-linux-file");
     }
     const socketServer = process.platform === "win32" ? null : createNetServer();
-    if (socketServer) await new Promise<void>((resolve) => socketServer.listen(join(vmHome, "SingletonSocket"), resolve));
+    if (socketServer) await new Promise<void>((resolve, reject) => {
+      socketServer.once("error", reject);
+      socketServer.listen(join(vmHome, "SingletonSocket"), resolve);
+    });
 
     let exported: Awaited<ReturnType<typeof createWorkspaceBackup>>;
     try {
