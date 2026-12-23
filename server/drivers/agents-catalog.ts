@@ -207,7 +207,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "assignment_status",
-    description: "Read assignment status, outcome and result by id from coordinate_bots or list_threads. Without id, list pending work and recent results here. Use to recover missed completions or answer progress questions. Results normally resume you automatically. Only an external runtime should long-poll with wait_ms. No side effects.",
+    description: "Read-only. Check how a hand-off is going. Give an id from coordinate_bots or list_threads for status and results. Omit it for pending and recent work here. Results resume the bot automatically. A bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation." },
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
