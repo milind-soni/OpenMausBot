@@ -173,8 +173,10 @@ shard 1 also runs the `node --test` suites after vitest. The sequencer reserves
 their measured time (`NODE_TESTS_SECONDS`, just under two minutes on Linux and
 two minutes on macOS and Windows) once for each file the shard runs at a time,
 since all of them wait while it runs, and gives that shard less vitest work.
-Within a shard the slowest files start first, so none is left running alone at
-the end.
+Within a Linux or macOS shard the slowest files start first, so none is left
+running alone at the end. A Windows shard keeps Vitest's own order: its slowest
+files start servers and write databases, and several at once ran past their
+timeouts.
 Every file still runs exactly once, and each shard job logs a
 `duration-sequencer:` line with its share.
 

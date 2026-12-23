@@ -316,7 +316,9 @@ describe("VPS companion viewer relay", () => {
     const viewer = await upstream;
     await once(stream, "data");
     stream.pause();
-    viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
+    // Windows takes one write of any size whole, so it is the second that stays unsent there.
+    viewer.resume().write(Buffer.alloc(32 * 1024 * 1024));
+    viewer.end(Buffer.alloc(32 * 1024 * 1024));
     await vi.waitFor(() => expect(viewer.writableLength).toBeGreaterThan(0));
     stream.destroy();
     await vi.waitFor(() => expect(viewer.destroyed).toBe(true));
