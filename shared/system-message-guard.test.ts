@@ -76,6 +76,13 @@ Anything else?`;
     expect(isPureLeakedSystemHarnessMessage(echoed)).toBe(true);
   });
 
+  it("leaves digest examples in code fences intact", () => {
+    const example = "~~~text\n[What Scout did in an earlier turn: nothing]\n~~~";
+    expect(stripLeakedSystemHarnessMessages(example)).toBe(example);
+    const incomplete = "[What Scout" + " did in an earlier turn: ".repeat(2000) + "incomplete";
+    expect(stripLeakedSystemHarnessMessages(incomplete)).toBe(incomplete);
+  });
+
   it("keeps a sentence that only mentions an earlier turn", () => {
     const text = "In an earlier turn I said [What Scout did in an earlier turn: x] was a digest line.";
     expect(stripLeakedSystemHarnessMessages(text)).toBe(text);
