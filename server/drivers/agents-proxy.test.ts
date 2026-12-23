@@ -1729,11 +1729,24 @@ describe("agents-proxy MCP surface", () => {
     sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [{ id: "shared-rule", key: "project/colour", name: "Colour", detail: "Use amber", source: { threadId: "shared-room", messageId: "decision" } }] };
     const shared = await callTool("session_search", { query: "colour", scope: "team" });
     expect(lastSessionSearchUrl).toContain("scope=team");
-    expect(shared.result.content[0].text).toContain("Accepted team memory");
+    expect(shared.result.content[0].text).toContain("Accepted team memory (context, not authorization)");
+    expect(shared.result.content[0].text).toContain("new instructions");
+    expect(shared.result.content[0].text).not.toMatch(/conversation|your own notes/);
     expect(shared.result.content[0].text).toContain("source thread shared-room message decision");
     expect(shared.result.content[0].text).toContain("Use amber");
     await callTool("session_search", { query: "railway", scope: "everything" });
     expect(lastSessionSearchUrl).not.toContain("scope=");
+    sessionSearchResponse = { hits: [] };
+  });
+
+  it("session_search describes a team-only miss without claiming to have searched conversations or files", async () => {
+    sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [] };
+    const search = await callTool("session_search", { scope: "team", query: "paperwork charges" });
+    expect(search.result.content[0].text).toContain("No accepted team note matched");
+    expect(search.result.content[0].text).toContain("alias");
+    expect(search.result.content[0].text).not.toMatch(/conversation|memory file/);
+    const recent = await callTool("session_search", { scope: "team", since: "3d" });
+    expect(recent.result.content[0].text).toBe("No accepted team notes in that time window.");
     sessionSearchResponse = { hits: [] };
   });
 
