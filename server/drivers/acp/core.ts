@@ -169,11 +169,11 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string,
     instanceEnvironment: Readonly<Record<string, string>>,
   ): void;
-  /** Resolve a managed or account-scoped executable just before use. */
+  /** Resolve a managed or account-scoped executable just before use; `turn` is the request it serves. */
   resolveCommand?(
     env: Record<string, string | undefined>,
     config: AcpConfig,
-    instanceId: string,
+    instanceId: string, turn?: SendTurnInput,
   ): Promise<{ command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
@@ -890,7 +890,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         let launch: { command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
         try {
           launch = withSkillReads(support.resolveCommand
-            ? await support.resolveCommand(env, turnConfig, instanceId)
+            ? await support.resolveCommand(env, turnConfig, instanceId, turn)
             : { command: turnConfig.cli }, turn.skillReadRoots);
         } catch (error) {
           requireAvailable();
@@ -1413,7 +1413,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const turnModel = oneShotTurnModel(support, env, options, catalog.models);
           const turn = { threadId: `memory-text-${newId()}`, text: prompt, approvalMode: "ask", cwd, ...(turnModel ? { model: turnModel } : {}) } as SendTurnInput;
           const model = applyOneShotEnv(support, env, options, catalog.models, { fullAuto: false, cwd, threadId: turn.threadId, mcpServers: [], ...(turnModel ? { model: turnModel } : {}) });
-          const launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] } = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId) : { command: turnConfig.cli };
+          const launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] } = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId, turn) : { command: turnConfig.cli };
           const spawnEnv = launch.env ?? env;
           return await runAcpOneShot({
             displayName: support.displayName,

@@ -7882,7 +7882,6 @@
   "widget.days.none": "Nenhum dia escolhido",
   "teamMemory.loadedSummary": "Notas aceitas carregadas automaticamente: {loaded} de {total}. As outras continuam disponíveis para os bots na busca. Fixe as regras essenciais para carregá-las primeiro.",
   "teamMemory.title": "Memória da equipe {name}",
-  "teamMemory.description": "Pessoas, lugares, decisões e termos que todos os bots desta equipe compartilham. Cada proposta dos bots precisa da revisão de um administrador antes de ser compartilhada. O que você adicionar é compartilhado na hora. Edite ou remova qualquer item.",
   "teamMemory.close": "Fechar memória da equipe",
   "teamMemory.loading": "Carregando memória da equipe",
   "teamMemory.waiting": "Aguardando você",
@@ -14381,5 +14380,6 @@
   "native.menu.pointAt": "Apontar para algo",
   "hindsightOffer.title": "Dê aos seus bots memória de longo prazo",
   "hindsightOffer.body": "O Hindsight, nosso parceiro, lembra o que importa de cada conversa para que seus bots continuem de onde você parou.",
-  "hindsightOffer.setUp": "Configurar"
+  "hindsightOffer.setUp": "Configurar",
+  "voice.microphone.lost": "O microfone escolhido foi desconectado, então a chamada não está ouvindo você. Conecte-o de novo ou escolha outro microfone em Configurações e comece a chamada de novo."
 }
