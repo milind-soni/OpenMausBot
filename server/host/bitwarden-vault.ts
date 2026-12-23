@@ -15,6 +15,8 @@ import { bitwardenItemMatches, bitwardenLoginDisposition, bitwardenLoginPlaces, 
 
 const ID_PREFIX = "bitwarden:";
 const STALE_MS = 10 * 60_000;
+/** Fills close together share one vault sync and listing. */
+const FILL_FRESH_MS = 5_000;
 /** `bw sync` asks Bitwarden's server for the whole vault, so it runs at most this often. */
 const SYNC_EVERY_MS = 60_000;
 const MAX_ITEMS = 1_000;
@@ -112,6 +114,14 @@ export function bitwardenServerUrl(raw: unknown): string | null {
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hostOf = (serverUrl: string) => { try { return new URL(serverUrl).host; } catch { return serverUrl; } };
 const credentialKey = (credentials: BitwardenCredentials) => `${credentials.serverUrl}\0${credentials.clientId}`;
+const sameCredentials = (a: BitwardenCredentials | null, b: BitwardenCredentials) =>
+  a !== null && a.serverUrl === b.serverUrl && a.clientId === b.clientId && a.clientSecret === b.clientSecret && a.password === b.password;
+
+function problemOf(error: unknown): BitwardenProblem {
+  return error instanceof BitwardenProblem ? error
+    : error instanceof BitwardenCliUnavailable ? new BitwardenProblem(MISSING_TOOL, "unavailable")
+    : new BitwardenProblem(UNREADABLE, "unavailable");
+}
 
 function entryOf(item: BwItem): ItemEntry {
   const usable = (item.fields ?? []).filter((field) => field.name?.trim() && field.value && (field.type ?? 0) <= 2);
@@ -172,9 +182,15 @@ export class BitwardenLogins implements VaultProvider {
   /** Logins that filled no site — an empty or non-http(s) URI list — so they list as secrets, not nowhere. */
   private unplaced = new Set<string>();
   private refreshedAt: number | null = null;
+  private fillCheckedAt: number | null = null;
   private syncedAt: number | null = null;
+  private syncChain: Promise<void> = Promise.resolve();
+  private syncing: { credentials: string; generation: number; run: Promise<void> } | null = null;
+  private fillSyncFailed: { at: number; error: BitwardenProblem; credentials: string; generation: number } | null = null;
   private error: BitwardenProblem | undefined;
   private refreshing: Promise<BitwardenStatus> | null = null;
+  /** Bumped on disconnect, clear, or a new connection so in-flight reads from an earlier connection are ignored. */
+  private generation = 0;
   private readonly lastUsed = new Map<string, number>();
 
   constructor(options: { credentials: () => BitwardenCredentials | null; run: BwRun; now?: () => number; forgetAppData?: () => void }) {
@@ -210,8 +226,24 @@ export class BitwardenLogins implements VaultProvider {
     if (this.refreshedAt === null || this.now() - this.refreshedAt > STALE_MS) await this.refresh();
   }
 
+  async freshForFill(): Promise<void> {
+    const credentials = this.credentials();
+    if (!credentials) return;
+    const generation = this.generation;
+    if (this.refreshing) {
+      await this.refreshing;
+      if (this.error && generation === this.generation && sameCredentials(this.credentials(), credentials)) this.fillCheckedAt = this.now();
+      return;
+    }
+    if (this.refreshedAt !== null && this.now() - this.refreshedAt < FILL_FRESH_MS) return;
+    if (this.fillCheckedAt !== null && this.now() - this.fillCheckedAt < FILL_FRESH_MS) return;
+    await this.refresh();
+    if (generation === this.generation && sameCredentials(this.credentials(), credentials)) this.fillCheckedAt = this.now();
+  }
+
   /** Signs the tool out and forgets its settings folder: the account's cached vault goes with it. */
   async disconnect(): Promise<void> {
+    this.generation++;
     if (this.signedInAs !== null || this.session) await this.run(["logout"]).catch(() => null);
     this.clear();
     this.signedInAs = null;
@@ -219,13 +251,19 @@ export class BitwardenLogins implements VaultProvider {
   }
 
   clear(): void {
+    this.generation++;
+    this.refreshing = null;
+    this.unlocking = null;
     this.session = null;
     this.account = undefined;
     this.logins = [];
     this.entries = new Map();
     this.unplaced = new Set();
     this.refreshedAt = null;
+    this.fillCheckedAt = null;
     this.syncedAt = null;
+    this.syncing = null;
+    this.fillSyncFailed = null;
     this.error = undefined;
     this.lastUsed.clear();
   }
@@ -233,9 +271,28 @@ export class BitwardenLogins implements VaultProvider {
   private async load(candidate?: BitwardenCredentials): Promise<BitwardenStatus> {
     const credentials = candidate ?? this.credentials();
     if (!credentials) { this.clear(); return this.status(); }
+    const generation = candidate ? ++this.generation : this.generation;
+    if (candidate) {
+      this.refreshing = null;
+      this.unlocking = null;
+      this.session = null;
+      this.syncing = null;
+      this.syncedAt = null;
+      this.fillCheckedAt = null;
+      this.fillSyncFailed = null;
+    }
+    const active = () => generation === this.generation && (Boolean(candidate) || sameCredentials(this.credentials(), credentials));
     try {
-      if (candidate) { this.session = null; await this.unlock(candidate, true); }
-      await this.sync(credentials, true);
+      if (candidate) await this.unlock(candidate, true);
+      if (!active()) {
+        if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
+        return this.status();
+      }
+      await this.sync(credentials, { force: true });
+      if (!active()) {
+        if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
+        return this.status();
+      }
       // Every value in this answer is dropped here and read again when a bot uses it.
       const listed = JSON.parse(await this.call(credentials, ["list", "items"])) as unknown;
       const items = (Array.isArray(listed) ? listed as BwItem[] : []).filter((item) => typeof item?.id === "string" && (item.type === LOGIN || item.type === SECURE_NOTE)).slice(0, MAX_ITEMS);
@@ -262,6 +319,10 @@ export class BitwardenLogins implements VaultProvider {
           logins.push({ id: `${ID_PREFIX}${item.id}:${place.site}`, itemId: item.id, ...place, username, hasTotp, uris: rules, listed: true });
         }
       }
+      if (!active()) {
+        if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
+        return this.status();
+      }
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
       this.unplaced = unplaced;
@@ -273,11 +334,12 @@ export class BitwardenLogins implements VaultProvider {
       // Its own message may carry the tool's output, and that output can name the client's
       // secret, so it never becomes the message the person reads. The one exception is the
       // tool failing to install, whose own message names the download and never the account.
-      const problem = error instanceof BitwardenProblem ? error
-        : error instanceof BitwardenCliUnavailable ? new BitwardenProblem(MISSING_TOOL, "unavailable")
-        : new BitwardenProblem(UNREADABLE, "unavailable");
+      const problem = problemOf(error);
       if (candidate) throw problem;
-      this.error = problem;
+      if (active()) {
+        this.error = problem;
+        this.fillSyncFailed = { at: this.now(), error: problem, credentials: credentialKey(credentials), generation };
+      }
       return this.status();
     }
   }
@@ -292,6 +354,7 @@ export class BitwardenLogins implements VaultProvider {
   }
 
   private async unlockNow(credentials: BitwardenCredentials, again: boolean): Promise<string> {
+    const generation = this.generation;
     const host = hostOf(credentials.serverUrl);
     const check = (result: BwResult) => { if (result.code !== 0 || result.timedOut) throw bitwardenProblem(result, host); return result.stdout; };
     const before = this.statusOf(check(await this.run(["status"])));
@@ -300,20 +363,27 @@ export class BitwardenLogins implements VaultProvider {
     const elsewhere = server !== bitwardenServerUrl(credentials.serverUrl) || (this.signedInAs !== null && this.signedInAs !== credentials.clientId);
     if (!signedOut && (again || elsewhere)) {
       await this.run(["logout"]);
-      this.signedInAs = null;
+      if (generation === this.generation) {
+        this.signedInAs = null;
+        this.syncedAt = null;
+        this.fillCheckedAt = null;
+        this.fillSyncFailed = null;
+      }
       signedOut = true;
     }
     if (signedOut) {
       check(await this.run(["config", "server", credentials.serverUrl]));
       check(await this.run(["login", "--apikey"], { BW_CLIENTID: credentials.clientId, BW_CLIENTSECRET: credentials.clientSecret }));
-      this.signedInAs = credentials.clientId;
+      if (generation === this.generation) this.signedInAs = credentials.clientId;
     }
     const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
     if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
-    this.session = { key, credentials: credentialKey(credentials) };
-    this.signedInAs = credentials.clientId;
+    if (generation === this.generation) {
+      this.session = { key, credentials: credentialKey(credentials) };
+      this.signedInAs = credentials.clientId;
+    }
     const after = await this.run(["status"], { BW_SESSION: key });
-    if (after.code === 0) this.account = this.statusOf(after.stdout).userEmail ?? undefined;
+    if (after.code === 0 && generation === this.generation) this.account = this.statusOf(after.stdout).userEmail ?? undefined;
     return key;
   }
 
@@ -334,21 +404,64 @@ export class BitwardenLogins implements VaultProvider {
     }
   }
 
-  private async sync(credentials: BitwardenCredentials, force = false): Promise<void> {
-    if (!force && this.syncedAt !== null && this.now() - this.syncedAt < SYNC_EVERY_MS) return;
-    await this.call(credentials, ["sync"]);
-    this.syncedAt = this.now();
+  private sync(credentials: BitwardenCredentials, options: { force?: boolean; maxAgeMs?: number } = {}): Promise<void> {
+    const maxAgeMs = options.maxAgeMs ?? SYNC_EVERY_MS;
+    const key = credentialKey(credentials);
+    const generation = this.generation;
+    if (!options.force && this.syncedAt !== null && this.now() - this.syncedAt < maxAgeMs) return Promise.resolve();
+    if (!options.force && this.fillSyncFailed !== null
+      && this.fillSyncFailed.credentials === key
+      && this.fillSyncFailed.generation === generation
+      && this.now() - this.fillSyncFailed.at < Math.min(maxAgeMs, FILL_FRESH_MS)) {
+      return Promise.reject(this.fillSyncFailed.error);
+    }
+    if (!options.force && this.syncing?.credentials === key && this.syncing.generation === generation) return this.syncing.run;
+    const prior = this.syncChain;
+    const run = prior
+      .then(() => { if (generation === this.generation) return this.call(credentials, ["sync"]); })
+      .then(() => {
+        if (generation === this.generation) {
+          this.syncedAt = this.now();
+          this.fillSyncFailed = null;
+        }
+      }, (error) => {
+        const problem = problemOf(error);
+        if (generation === this.generation && sameCredentials(this.credentials(), credentials)) {
+          this.fillSyncFailed = { at: this.now(), error: problem, credentials: key, generation };
+        }
+        throw problem;
+      })
+      .finally(() => { if (this.syncing?.run === run) this.syncing = null; });
+    this.syncChain = run.catch(() => {});
+    this.syncing = { credentials: key, generation, run };
+    return run;
   }
 
-  private async item(itemId: string): Promise<BwItem | null> {
+  private async item(itemId: string, maxSyncAgeMs: number = SYNC_EVERY_MS): Promise<BwItem | null> {
     const credentials = this.credentials();
     if (!credentials) return null;
-    await this.sync(credentials);
-    try { return JSON.parse(await this.call(credentials, ["get", "item", itemId])) as BwItem; }
-    catch (error) {
-      if (error instanceof BitwardenProblem && !error.gone) throw error;
-      return null;
+    const generation = this.generation;
+    let found: BwItem;
+    try {
+      await this.sync(credentials, { maxAgeMs: maxSyncAgeMs });
+      if (generation !== this.generation || !sameCredentials(this.credentials(), credentials)) return null;
+      found = JSON.parse(await this.call(credentials, ["get", "item", itemId])) as BwItem;
+    } catch (error) {
+      if ((error instanceof BitwardenProblem && error.gone) || error instanceof SyntaxError) return null;
+      throw problemOf(error);
     }
+    // Security: an item read before the account was disconnected or replaced is dropped.
+    return generation === this.generation && sameCredentials(this.credentials(), credentials) ? found : null;
+  }
+
+  private async readLogin(itemId: string, pageUrl: string) {
+    const item = await this.item(itemId, FILL_FRESH_MS);
+    if (!item || item.type !== LOGIN || !item.login?.password) {
+      throw new Error(`This login is no longer in ${this.label}, or has no password there.`);
+    }
+    const rules = bitwardenUriRules(item.login.uris);
+    const place = bitwardenLoginDisposition(rules) === "login" ? bitwardenPlaceForPage(rules, pageUrl) : null;
+    return { place, rules, username: item.login.username ?? "", secrets: { password: item.login.password, totp: parseTotpKey(item.login.totp) } };
   }
 
   private secretOf(entry: ItemEntry): LinkedSecret {
@@ -383,14 +496,31 @@ export class BitwardenLogins implements VaultProvider {
       if (!place) continue;
       seen.add(entry.itemId);
       const uris = entry.uris;
+      const readSecrets = async () => {
+        const live = await this.readLogin(entry.itemId, pageUrl);
+        if (!live.place) throw new Error(`This login in ${this.label} does not match this page.`);
+        return live.secrets;
+      };
       found.push({
         id: entry.id, site: place.site, hosts: [...place.hosts], exactHost: place.exactHost, username: entry.username, source: "bitwarden", bots: "all",
         acceptsPage: (url) => bitwardenItemMatches(uris, url),
-        secrets: async () => {
-          const { password, totp } = await this.read(entry.id);
-          if (!password) throw new Error(`This login is no longer in ${this.label}, or has no password there.`);
-          return { password, totp: totp ?? null };
+        prepare: async (url) => {
+          const credentials = this.credentials();
+          const generation = this.generation;
+          if (!credentials) throw new Error(`This login is no longer in ${this.label}, or has no password there.`);
+          const live = await this.readLogin(entry.itemId, url);
+          if (!live.place) return null;
+          const login: FillCandidate = {
+            id: entry.id, site: live.place.site, hosts: [...live.place.hosts], exactHost: live.place.exactHost, username: live.username, source: "bitwarden", bots: "all",
+            acceptsPage: (next) => bitwardenItemMatches(live.rules, next),
+            revalidate: () => generation === this.generation && sameCredentials(this.credentials(), credentials)
+              ? null
+              : `This login is no longer in ${this.label}, or has no password there.`,
+            secrets: readSecrets,
+          };
+          return { login, secrets: live.secrets };
         },
+        secrets: readSecrets,
       });
     }
     return found;
@@ -435,7 +565,7 @@ export class BitwardenLogins implements VaultProvider {
   }
 
   markUsed(id: string): void {
-    const itemId = this.logins.find((entry) => entry.id === id)?.itemId ?? (id.startsWith(ID_PREFIX) ? id.slice(ID_PREFIX.length) : "");
+    const itemId = this.logins.find((entry) => entry.id === id)?.itemId ?? (id.startsWith(ID_PREFIX) ? id.slice(ID_PREFIX.length).split(":", 1)[0]! : "");
     if (this.entries.has(itemId)) this.lastUsed.set(itemId, this.now());
   }
 }

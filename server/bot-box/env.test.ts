@@ -14,6 +14,7 @@ const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
   "OMB_MAX_WORKSPACE_BOTS",
   // The origin the embedded platform's admin route may arrive on, read by the server only (server/bot-api-host.ts).
   "OMB_PLATFORM_ADMIN_ORIGIN",
+  "OMB_HEAR_NO_VERBATIM",
   // The Slack worker's relay token, read once by the server at start and removed from its environment (server/index.ts).
   "OMB_SLACK_RELAY_TOKEN",
   // The Windows workers a stopped Codex turn left, handed only to the server's own PowerShell check (server/windows-cli-tree.ts).
