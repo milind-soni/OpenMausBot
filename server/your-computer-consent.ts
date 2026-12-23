@@ -6,6 +6,7 @@ import { newId } from "./contracts.ts";
 import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
 import type { BotRecord, Store } from "./store.ts";
+import type { TurnOwner } from "./turn-resources.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
 import {
   cleanAppName,
@@ -73,7 +74,7 @@ function settle(entry: Pending, answer: "allow" | "deny", source: "user" | "syst
 export function askToUseYourComputer(
   bus: YourComputerBus,
   bot: Pick<BotRecord, "id" | "name" | "color" | "avatarUrl" | "notifications"> | undefined,
-  owner: { threadId: string; generation: string },
+  owner: TurnOwner,
   call?: YourComputerCall,
 ): Promise<void> {
   const { store } = bus;
@@ -106,10 +107,16 @@ export function askToUseYourComputer(
       const task = store.projectBotForTask(bot.id, owner.threadId);
       if (task?.busy) store.setTaskActivity(bot.id, owner.threadId, "waiting-on-you");
       bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
+        ...(!owner.routine ? { denial: { threadId: owner.threadId, requestId, messageId: message.id } } : {}),
         avatarUrl: bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
       }));
     }
   });
+}
+
+export function yourComputerAskMessage(threadId: string, requestId: string): string | undefined {
+  const entry = pending.get(requestId);
+  return entry?.threadId === threadId ? entry.messageId : undefined;
 }
 
 /** True when it settled one of these asks; call before handing an answer to the engine. */

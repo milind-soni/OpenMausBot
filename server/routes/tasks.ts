@@ -1,3 +1,4 @@
+import { refusalFor } from "../host/bot-access-gate.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
 import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
@@ -32,6 +33,7 @@ import { readThreadNotifications, type NotificationListed } from "./notification
 type HostedModels = NonNullable<ReturnType<typeof hostedModelPolicy>>;
 
 export interface TaskRouteDeps {
+  mayEditFolders(auth: RequestAuth, botId: string): boolean;
   store: Pick<Store,
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "taskTitleChanges" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
@@ -149,14 +151,17 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/projects(?:\/([\w-]+))?$/);
     if (m && ((method === "POST" && !m[2]) || (method === "PATCH" && m[2]) || (method === "DELETE" && m[2]))) {
+      const body = method === "DELETE" ? undefined : await readBody(req);
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!deps.mayEditFolders(auth, bot.id)) {
+        return json(res, 403, refusalFor(bot.name, "edit"));
+      }
       if (m[2] && !store.project(bot.id, m[2])) return json(res, 404, { error: "no such folder" });
       if (method === "DELETE") {
         const updated = store.deleteProject(bot.id, m[2]!);
         return json(res, 200, { bot: publicBot(updated!) });
       }
-      const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       if (Object.keys(body).some((key) => key !== "name" && key !== "emoji")) {
         return json(res, 400, { error: "unsupported folder setting" });

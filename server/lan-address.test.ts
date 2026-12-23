@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { NetworkInterfaceInfo } from "node:os";
 import { describe, expect, it } from "vitest";
 
-import { lanUrl, listenHost, privateConnection, reachableAddresses } from "./lan-address.ts";
+import { lanUrl, listenHost, listenLine, privateConnection, reachableAddresses } from "./lan-address.ts";
 
 const v4 = (address: string, internal = false) => ({ address, family: "IPv4", internal, netmask: "255.255.255.0", mac: "00:00:00:00:00:00", cidr: null }) as NetworkInterfaceInfo;
 const v6 = (address: string) => ({ address, family: "IPv6", internal: false, netmask: "ffff::", mac: "00:00:00:00:00:00", cidr: null, scopeid: 0 }) as NetworkInterfaceInfo;
@@ -65,5 +65,11 @@ describe("the LAN listener", () => {
     expect(lanUrl(8799, { OMB_LAN: "1" }, addresses)).toBe("http://192.168.1.20:8799");
     expect(lanUrl(8799, {}, addresses)).toBeNull();
     expect(lanUrl(8799, { OMB_LAN: "1" }, () => ({ lan: [], tailscale: [] }))).toBeNull();
+  });
+
+  it("names the address the server actually bound, not loopback on every start", () => {
+    expect(listenLine("127.0.0.1", 8799)).toBe("openmausbot server on http://127.0.0.1:8799");
+    expect(listenLine("0.0.0.0", 8799)).toBe("openmausbot server on every interface on port 8799 (this network only, not encrypted)");
+    expect(listenLine("::1", 8799)).toBe("openmausbot server on http://[::1]:8799");
   });
 });
