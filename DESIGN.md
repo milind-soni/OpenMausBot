@@ -278,7 +278,8 @@ element's job and never a pixel value:
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).
 - **Icons are bare.** Don't put them in tinted squares or circles. A bot's
-  avatar is the only mark that gets a plate.
+  avatar is bare too: an uploaded picture gets its shape and no plate, so a
+  transparent one sits on the page as the mascots do.
 - **Decorative icons get `aria-hidden="true"`.** An icon-only button needs an
   `aria-label`, and a `title` when its meaning isn't obvious.
 - **One icon, one meaning.** If an icon already means something in the app,
