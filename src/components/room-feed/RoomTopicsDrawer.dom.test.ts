@@ -3,7 +3,8 @@ import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkStatus } from "@/lib/room-work";
-import type { Group, GroupTask } from "@/state/store";
+import { sameFeedBots } from "./feed-rows";
+import type { Bot, Group, GroupTask } from "@/state/store";
 import type { FeedThread } from "./use-room-threads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,6 +19,12 @@ const thread = (threadId: string, extra: Partial<GroupTask> = {}, minutes = 0): 
   task: { threadId, title: threadId, createdAt: at + minutes * 60_000, ...extra },
   summary: { threadId, first: { speaker: { person: { name: "Ana" } }, text: `Start ${threadId}`, at: at + minutes * 60_000 }, replies: 0, lastReplyAt: null, repliers: [] },
 } as FeedThread);
+
+it("updates the feed and drawer after an approval clears", () => {
+  const waiting = { id: "a", activity: "waiting-on-you" } as Bot;
+  expect(sameFeedBots([waiting], [{ ...waiting }])).toBe(true);
+  expect(sameFeedBots([waiting], [{ ...waiting, activity: "idle" } as Bot])).toBe(false);
+});
 
 let root: Root | null = null;
 const trigger = createRef<HTMLButtonElement>();
