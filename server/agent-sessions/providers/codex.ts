@@ -117,6 +117,9 @@ function normalizeItemType(raw: string): string {
 
 function filesUnder(root: string, archived: boolean): Array<{ file: string; archived: boolean; mtime: number; size: number }> {
   const found: Array<{ file: string; archived: boolean; mtime: number; size: number }> = [];
+  let rootStats;
+  try { rootStats = lstatSync(root); } catch { return found; }
+  if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) return found;
   const visit = (dir: string, depth: number) => {
     if (depth > 8) return;
     let names: string[];
@@ -589,13 +592,13 @@ const outputText = (value: unknown): string => {
 function summaryText(value: unknown): string | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const fields = value as JsonRow;
-  if (typeof fields.command === "string") return fields.command.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (typeof fields.command === "string") return fields.command.replace(/\s+/g, " ").trim();
   if (Array.isArray(fields.command)) {
     const joined = fields.command.filter((part): part is string => typeof part === "string").join(" ").trim();
-    if (joined) return joined.slice(0, 200);
+    if (joined) return joined;
   }
-  if (typeof fields.cmd === "string") return fields.cmd.replace(/\s+/g, " ").trim().slice(0, 200);
-  if (typeof fields.query === "string") return fields.query.slice(0, 200);
+  if (typeof fields.cmd === "string") return fields.cmd.replace(/\s+/g, " ").trim();
+  if (typeof fields.query === "string") return fields.query;
   return undefined;
 }
 
@@ -665,7 +668,7 @@ function toolActivity(item: JsonRow, call: { name: string; input: unknown } | un
   const tool: AgentSessionTool = {
     name,
     ...(inputPreview === undefined ? {} : { input: inputPreview }),
-    ...(summary ? { summary: summary.slice(0, 200) } : {}),
+    ...(summary ? { summary: redactSecretsInText(summary).slice(0, 200) } : {}),
     ...(result !== undefined ? { output: toolDetailPreview(result) } : {}),
     ...(ok === undefined ? {} : { ok }),
   };
@@ -865,7 +868,7 @@ export function copyCodexSession(home: string, sessionId: string, targetHome: st
     const isCompressed = file.toLowerCase().endsWith(".zst");
     if (sameHome && !isCompressed) { present += 1; continue; }
     let sourceStat;
-    try { sourceStat = statSync(file); } catch { continue; }
+    try { sourceStat = statSync(file); } catch (error) { return { ok: false, copied, error: `The Codex session could not be read from ${file}: ${error instanceof Error ? error.message : String(error)}` }; }
     const name = codexRolloutAliasName(basename(file));
     const start = START.exec(name);
     const date = start ? [start[1]!, start[2]!, start[3]!] : [];

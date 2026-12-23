@@ -1,4 +1,5 @@
-import { basename } from "node:path";
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { cjkSearchText, ensureSearchIndex, ftsPhrase } from "../cjk-search.ts";
@@ -871,8 +872,20 @@ export class AgentSessionSearch {
     if (this.database) return this.database;
     let database: DatabaseSync | null = null;
     try {
+      if (this.file !== ":memory:") {
+        const dir = dirname(this.file);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        try { chmodSync(dir, 0o700); } catch {}
+        closeSync(openSync(this.file, "a", 0o600));
+        try { chmodSync(this.file, 0o600); } catch {}
+      }
       database = new DatabaseSync(this.file);
       database.exec("PRAGMA journal_mode = WAL");
+      if (this.file !== ":memory:") {
+        for (const suffix of ["", "-wal", "-shm"]) {
+          try { chmodSync(`${this.file}${suffix}`, 0o600); } catch {}
+        }
+      }
       database.exec("PRAGMA synchronous = NORMAL");
       database.exec("PRAGMA temp_store = MEMORY");
       database.exec("PRAGMA cache_size = -16000");

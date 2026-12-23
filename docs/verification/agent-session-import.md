@@ -288,5 +288,5 @@ calls, so it is not the launch to read for this.
   and output, thinking blocks, subagent transcripts and anything beyond that
   are not searchable. A Codex rollout group over 8 MB on disk is not indexed.
   A transcript over 64 MB is skipped. The index is derived data; deleting
-  `agent-session-search.db` rebuilds it from the transcripts.
+  `cache/agent-session-search/index.db` rebuilds it from the transcripts.
 - Windows path rules and a non-English locale.

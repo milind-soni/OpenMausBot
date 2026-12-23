@@ -79,6 +79,14 @@ describe("starting a new conversation's engine from the bot's last launch", () =
     expect(started[0]!.integrations!.agents!.env.OMB_COMMS_TOKEN).toBe("n".repeat(48));
   });
 
+  it("strips forkSession from the saved launch template so later prestarts do not fork other threads", () => {
+    const { prestart, started } = host();
+    prestart.note("claude", firstTurn({ forkSession: true }), true);
+    prestart.threadMade("bot", NEXT);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.forkSession).toBeUndefined();
+  });
+
   it.each([
     ["the host does not start engines ahead (a small box, a Cloud home)", { allowed: false }],
     ["the conversation already has a message", { blank: false }],

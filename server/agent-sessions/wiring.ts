@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { instanceConfigs, type AppConfig } from "../config.ts";
@@ -89,7 +90,10 @@ export function createAgentSessionRoutesFor(options: {
     return takenIds;
   };
 
-  const search = new AgentSessionSearch(join(dataDir, "agent-session-search.db"), registry);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    try { rmSync(join(dataDir, `agent-session-search.db${suffix}`), { force: true }); } catch {}
+  }
+  const search = new AgentSessionSearch(join(dataDir, "cache", "agent-session-search", "index.db"), registry);
   let closed = false;
 
   const backgroundTargets = (): AgentSessionIndexTarget[] => {

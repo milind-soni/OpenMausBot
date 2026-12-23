@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -518,6 +518,60 @@ describe("readCodexSession", () => {
     } finally {
       rmSync(instancePersonHome, { recursive: true, force: true });
       rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("redacts secrets in imported MCP and webSearch tool summaries and skips symlinked session roots", async () => {
+    const secret = "sk-proj-secret1234567890abcdefghij";
+    const redactedSession = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    writeSession(redactedSession, [
+      meta(redactedSession),
+      turn(),
+      userEvent("u1", "Run tools", 1),
+      {
+        timestamp: at(2),
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-secret",
+            server: "api",
+            tool: "fetch",
+            arguments: { command: ["curl", "-H", `Authorization: Bearer ${secret}`, "https://example.com"] },
+            result: { content: [{ type: "text", text: "ok" }] },
+            status: "completed",
+          },
+        },
+      },
+      {
+        timestamp: at(3),
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: { type: "webSearch", id: "ws-secret", query: `token ${secret}` },
+        },
+      },
+      agentEvent("a1", "Done", 4),
+    ]);
+
+    const read = await readCodexTranscript(home, redactedSession);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const activities = read.session.messages.filter((m) => m.kind === "activity");
+    expect(activities).toHaveLength(2);
+    for (const activity of activities) {
+      expect(activity.tool?.summary).toBeTruthy();
+      expect(activity.tool?.summary).not.toContain(secret);
+    }
+
+    const linkedHome = mkdtempSync(join(tmpdir(), "omb-codex-linked-home-"));
+    try {
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      symlinkSync(join(home, "sessions"), join(linkedHome, "sessions"), linkType);
+      expect((await listCodexSessions(linkedHome)).sessions).toEqual([]);
+    } finally {
+      rmSync(linkedHome, { recursive: true, force: true });
     }
   });
 });

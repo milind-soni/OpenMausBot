@@ -515,4 +515,19 @@ describe("listClaudeSessions", () => {
     const read = readClaudeSession(configDir, SESSION);
     expect(read.ok && read.session.cwd).toBe("/repo/app");
   });
+
+  it("skips a symlinked projects root directory", async () => {
+    writeSession(SESSION, [
+      user("u1", null, "Inside real projects"),
+      assistant("a1", "u1", [text("Reply")]),
+      { type: "last-prompt", leafUuid: "a1" },
+    ]);
+    const linkedConfig = mkdtempSync(join(tmpdir(), "omb-claude-linked-"));
+    try {
+      symlinkSync(join(configDir, "projects"), join(linkedConfig, "projects"), process.platform === "win32" ? "junction" : "dir");
+      expect((await listClaudeSessions(linkedConfig)).sessions).toEqual([]);
+    } finally {
+      rmSync(linkedConfig, { recursive: true, force: true });
+    }
+  });
 });

@@ -348,6 +348,8 @@ function projectFolders(configDir: string): string[] {
   const root = join(resolve(configDir), "projects");
   let names: string[];
   try {
+    const rootStats = lstatSync(root);
+    if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) return [];
     names = readdirSync(root);
   } catch {
     return [];

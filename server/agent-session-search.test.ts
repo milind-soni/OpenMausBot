@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -543,5 +543,20 @@ describe("AgentSessionSearch", () => {
     flakySearch.warm("flaky", root);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(discoverCount).toBe(beforeClosedWarm);
+  });
+
+  it("enforces private 0700 directory and 0600 file permissions for the search database", async () => {
+    const privateDir = join(root, "private-cache", "agent-session-search");
+    const privateDb = join(privateDir, "index.db");
+    const scoped = new AgentSessionSearch(privateDb);
+    try {
+      await scoped.sync("claude", claudeHome);
+      if (process.platform !== "win32") {
+        expect(statSync(privateDir).mode & 0o777).toBe(0o700);
+        expect(statSync(privateDb).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      scoped.close();
+    }
   });
 });
