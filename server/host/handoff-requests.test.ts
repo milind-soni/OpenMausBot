@@ -9,7 +9,7 @@ import { createSignInSettle, type SignInSettleDeps } from "./sign-in-settle.ts";
 const BOT = { id: "dachs", name: "Dachs", color: "teal", browser: true } as unknown as BotRecord;
 
 /** One conversation's rows behind both halves: the request that makes the card and the settle that ends it. */
-function world(options: { place?: "browser" | "vm" | null; page?: string | null; rows?: Message[]; start?: number } = {}) {
+const world = (options: { place?: "browser" | "vm" | null; page?: string | null; rows?: Message[]; start?: number; savedLogins?: boolean; fillTried?: boolean } = {}) => {
   let rows: Message[] = options.rows ?? [];
   let ids = rows.length;
   let clock = options.start ?? 1_000_000;
@@ -44,6 +44,8 @@ function world(options: { place?: "browser" | "vm" | null; page?: string | null;
     expire: (botId, threadId, messageId) => { settle.expire(botId, threadId, messageId); },
     threadsWithCards: () => ["work"],
     botOf: () => BOT.id,
+    savedLoginFor: options.savedLogins === undefined ? undefined : (async () => options.savedLogins === true),
+    fillLoginTried: options.fillTried === undefined ? undefined : (() => options.fillTried === true),
     now: () => clock,
     setTimer: (run, ms) => { const timer = { at: clock + ms, run, cancelled: false }; timers.push(timer); return { cancel: () => { timer.cancelled = true; } }; },
   };
@@ -169,5 +171,40 @@ describe("a bot hands one step to the person", () => {
     rows.push({ id: "step", at: 2_000_000, role: "bot", kind: "activity", tool: { name: "agent_browser_open", ok: true, input: "https://github.com/" } } as Message);
     w.settle.verified("dachs", "work");
     expect(signInOutcome(w.rows()[0]!.signIn!)).toBeNull();
+  });
+});
+
+describe("a site sign-in with a saved login is bounced to fill_login first", () => {
+  it("refuses the ask with a pointer to fill_login, and makes no card", async () => {
+    const w = world({ savedLogins: true });
+    const refused = await w.requests.request(BOT, "work", ask);
+    expect(refused).toMatchObject({ status: 409 });
+    expect((refused as { error: string }).error).toContain("fill_login");
+    expect(w.rows()).toEqual([]);
+    expect(w.helped).toEqual([]);
+  });
+
+  it("still makes the card when the fill was already tried, when a reason is given, or when no login matches", async () => {
+    const tried = world({ savedLogins: true, fillTried: true });
+    await expect(tried.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+    const reasoned = world({ savedLogins: true });
+    await expect(reasoned.requests.request(BOT, "work", { ...ask, reason: "the saved password was rejected" })).resolves.toMatchObject({ messageId: "m1" });
+    const none = world({ savedLogins: false });
+    await expect(none.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+  });
+
+  it("releases the guard for 30 minutes after noteFillLogin for that bot and conversation", async () => {
+    const w = world({ savedLogins: true });
+    w.requests.noteFillLogin(BOT.id, "elsewhere");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ status: 409 });
+    w.requests.noteFillLogin(BOT.id, "work");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+    w.advance(30 * 60_000 + 1);
+    await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Sign in again." })).resolves.toMatchObject({ status: 409 });
+  });
+
+  it("leaves other needs alone: a CAPTCHA ask is never bounced", async () => {
+    const w = world({ savedLogins: true });
+    await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Solve the CAPTCHA.", kind: "captcha" })).resolves.toMatchObject({ messageId: "m1" });
   });
 });

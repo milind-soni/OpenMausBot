@@ -16,6 +16,8 @@ import {
   clientBotPatchViolation,
   clientGroupPatchViolation,
   ipcPeer,
+  pairedDeviceBotPatchViolation,
+  pairedDeviceGroupPatchViolation,
   isAllowedOrigin,
   isLoopbackHost,
   isProxied,
@@ -97,6 +99,15 @@ describe("request source for the lockout", () => {
 });
 
 describe("scopes", () => {
+  it("only opens room preview reads to signed-in clients", () => {
+    const list = "/api/groups/launch/browser-previews";
+    for (const path of [list, list + "/topic/bot"]) {
+      expect(requiredScope("GET", path)).toBe("client");
+      expect(requiredScope("POST", path)).toBe("admin");
+    }
+    expect(requiredScope("GET", list + "/topic/bot/action")).toBe("admin");
+  });
+
   it("lets signed-in clients fork bot and room conversations without opening other task actions", () => {
     for (const path of ["/api/bots/bot-1/tasks/thread-1/forks", "/api/groups/room-1/tasks/thread-1/forks"]) {
       expect(requiredScope("POST", path), path).toBe("client");
@@ -314,6 +325,28 @@ describe("scopes", () => {
     expect(clientGroupPatchViolation({ memberIds: [] })).toBe("memberIds");
   });
 
+  it("lets the owner's paired phone set a room's members, responder, turns and folder, never widen its audience", () => {
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", unread: false, memberIds: ["ada"] })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ name: "Ops", cwd: "/", defaultResponder: { kind: "everyone" }, turnsPerMember: 2 })).toBeNull();
+    expect(pairedDeviceGroupPatchViolation({ resetAudience: true })).toBe("resetAudience");
+    expect(pairedDeviceGroupPatchViolation({ audienceFloor: "everyone" })).toBe("audienceFloor");
+    expect(pairedDeviceGroupPatchViolation([])).toBe("body");
+  });
+
+  it("lets the owner's paired phone change a bot's access and settings, never This computer, its tools or chain of command", () => {
+    expect(pairedDeviceBotPatchViolation({
+      cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
+      computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
+    })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
+    expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");
+    expect(pairedDeviceBotPatchViolation({ browser: true, toolsOff: ["browser"] })).toBe("toolsOff");
+    expect(pairedDeviceBotPatchViolation({ vpsAlias: "gamma" })).toBe("vpsAlias");
+    expect(pairedDeviceBotPatchViolation({ reportsTo: "bot_other" })).toBe("reportsTo");
+    expect(pairedDeviceBotPatchViolation([])).toBe("body");
+  });
+
   it("refuses a session without the admin scope a bot's move into or out of a department", () => {
     expect(clientBotPatchViolation({ section: "Work" }, false, true)).toBe("section");
     expect(clientBotPatchViolation({ section: "" }, false, true)).toBe("section");
@@ -521,7 +554,7 @@ describe("resolveRequestAuth", () => {
     );
     expect(connectorRefresh.auth).toBeNull();
     expect(connectorRefresh.status).toBe(403);
-    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/setup-import/grok",
+    for (const path of ["/api/desktop-viewer/vps/bot-1", "/api/desktop-viewer/local/shared/websockify", "/api/webhooks/hook-1/address", "/api/telegram", "/api/setup-import/grok",
       "/api/local-computer", "/api/bots/bot-1/local-computer", "/api/usb-phones/PHONE1/stream", "/api/usb-phones/emulator-5554/stream", "/api/usb-phones/SM.G991B/stream",
       "/api/bots/bot-1/browser/stream", "/api/bots/bot-1/browser/desktop", "/api/mcp/servers"]) {
       expect(resolveRequestAuth(request({ host: "127.0.0.1:8799" }, "GET"), options(path)).status, path).toBe(403);
@@ -759,6 +792,7 @@ describe("resolveRequestAuth", () => {
     expect(as("/api/auth/extension-login/renew", "POST").auth, "its own renewal").not.toBeNull();
     expect(as("/api/browser/extension-link/ticket", "POST").auth, "its browser link, whose handler decides").not.toBeNull();
     for (const [path, method] of [["/api/auth/pairing", "POST"], ["/api/config", "PUT"], ["/api/auth/sessions", "GET"], ["/api/team/phone-pairing", "POST"], ["/api/shared-computers/connect", "POST"], ["/api/phones/self", "PUT"],
+      ["/api/bots/b1/projects", "POST"], ["/api/bots/b1/projects/p", "PATCH"], ["/api/bots/b1/projects/p", "DELETE"],
       ["/api/bots/b1/bot-api", "POST"], ["/api/bots/b1/bot-api", "GET"], ["/api/bots/b1/bot-api/new-key", "POST"], ["/api/team-move-in", "POST"]] as const) {
       expect(as(path, method), `${method} ${path}`).toMatchObject({ auth: null, status: 403 });
     }
@@ -1205,6 +1239,8 @@ describe("a browser on this machine is not the owner", () => {
     if (!paired.ok) throw new Error(paired.error);
 
     expect(signedIn(remote)).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer omp_installation" })).toBe(false);
+    expect(signedIn({ host: "localhost", authorization: "Bearer oms_session" })).toBe(false);
     expect(signedIn({ ...remote, authorization: `Bearer ${paired.token}` })).toBe(true);
     expect(signedIn({ ...remote, authorization: "Bearer omb_sess_not-a-session" })).toBe(false);
     expect(signedIn({ host: "maus.example.test", cookie: `${cookieName}=${paired.token}` })).toBe(true);

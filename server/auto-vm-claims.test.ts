@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
+import { startupOverlap, keepTransient, lazyClaimFailedText, lazyClaimRetryText, MAX_CLAIM_ATTEMPTS, startAutoVmClaim, transientClaimFailure, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
 
 const slot = (claim: () => Promise<void>, generation = "gen-1"): AutoVmClaimSlot => ({
   owner: { threadId: "t1", generation },
@@ -232,4 +232,13 @@ describe("lazyClaimFailedText", () => {
     expect(lazyClaimFailedText({ label: "the Local VM", failure: "the Local VM is not ready" })).toBe(
       "This turn could not claim the Local VM (the Local VM is not ready). This call was not performed. Do not retry computer work in this turn; tell the person what you could not do.");
   });
+});
+
+it("measures only the overlap with successful startup", () => {
+  const started = { ...slot(async () => {}), claimed: true, localVmStartup: { start: 1_000, end: 9_000 } };
+  expect(startupOverlap(0, 10_000, started)).toBe(8_000);
+  expect(startupOverlap(2_000, 10_000, started)).toBe(7_000);
+  expect(startupOverlap(10_000, 16_000, started)).toBe(0);
+  expect(startupOverlap(0, 10_000)).toBe(0);
+  expect(startupOverlap(0, 10_000, { ...started, claimed: false })).toBe(0);
 });

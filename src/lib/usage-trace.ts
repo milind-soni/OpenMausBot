@@ -5,7 +5,7 @@ import { en, type LocaleKey } from "@/locales";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { formatUsd, hasFiniteCost, usdText } from "@/lib/usage";
 import type {
-  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceTokens, TraceTool, TraceTurn,
+  TraceDetail, TraceGroup, TraceList, TraceNode, TraceRootSummary, TraceTool, TraceTurn,
 } from "../../shared/usage-trace.ts";
 
 export type UsagePeriod = "today" | "week" | "month" | "lastMonth" | "days30" | "days90";
@@ -113,12 +113,6 @@ export function costOf(node: TraceNode): number | null {
     if (inner !== null) total = (total ?? 0) + inner;
   }
   return total;
-}
-
-export function tokensOf(node: TraceNode): TraceTokens | null {
-  if (node.kind === "turn") return node.tokens;
-  if (node.kind === "step") return node.tokens ?? null;
-  return null;
 }
 
 const ACTION_PREFIX = /^(?:mcp__.+?__|[a-z][a-z0-9_-]{0,31}__)?(?:agent_browser_|browser_|computer_)?/i;

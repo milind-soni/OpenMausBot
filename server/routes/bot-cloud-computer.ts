@@ -38,7 +38,7 @@ export interface BotCloudComputerRouteDeps {
   levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
   placeForTurn(bot: BotRecord, threadId?: string): string | undefined;
   hidesTarget(auth: RequestAuth, threadId: string): boolean;
-  sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "shown" | "botSnapshot" | "release" | "check" | "holdKey" | "takeRefusal" | "armed">;
+  sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "shown" | "botSnapshot" | "release" | "check" | "holdKey" | "takeRefusal" | "armed" | "computerKind">;
   computerControl: Pick<ComputerControl, "snapshot" | "release" | "take" | "acquireLease" | "releaseLease" | "beat">;
   desktopViewerCloseForOwner(sessionId: string, botId: string): number;
   cloudComputerPower: {
@@ -140,9 +140,9 @@ export function createBotCloudComputerRoutes(deps: BotCloudComputerRouteDeps): R
         const refusal = sharedVm.takeRefusal(controlKey);
         if (refusal) return json(res, 409, { error: refusal });
         const phoneVm = sharedVm.armed(auth, bot, threadId, controlKey, body.target);
-        if (!controlLeaseId) return phoneVm ? json(res, 400, { error: "A phone's take of a Local VM needs a controlLeaseId, so its hold can lapse when the phone goes away" }) : json(res, 200, shown(computerControl.take(controlKey)));
-        const result = computerControl.acquireLease(controlKey, controlLeaseId, { armed: phoneVm });
-        return json(res, 200, { ...shown(result.snapshot), owned: result.owned, acquired: result.acquired });
+        if (!controlLeaseId) return phoneVm ? json(res, 400, { error: "A phone's take of a Local VM needs a controlLeaseId, so its hold can lapse when the phone goes away" }) : json(res, 200, shown(computerControl.take(controlKey, sharedVm.computerKind(bot, threadId, controlKey, body.target))));
+        const result = computerControl.acquireLease(controlKey, controlLeaseId, { armed: phoneVm, computer: sharedVm.computerKind(bot, threadId, controlKey, body.target) });
+        return json(res, 200, { ...shown(result.snapshot), owned: result.owned, acquired: result.acquired, observed: result.observed });
       }
       return json(res, 405, { error: "method not allowed" });
     }

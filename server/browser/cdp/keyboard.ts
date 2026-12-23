@@ -367,6 +367,11 @@ export function editingCommands(key: string, modifiers: number, mac: boolean): s
   return [];
 }
 
+export function viewerEditingCommands(key: string, modifiers: number, macHost: boolean): string[] {
+  const commandSelectOrCopy = modifiers === MODIFIER_BITS.Meta && /^[ac]$/i.test(key);
+  return editingCommands(key, modifiers, macHost || commandSelectOrCopy);
+}
+
 interface KeyDescription {
   keyCode: number;
   key: string;
