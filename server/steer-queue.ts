@@ -2,6 +2,7 @@
 
 import { newId } from "./contracts.ts";
 import { chatFollowups, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
+import { reorderChatFollowups } from "./followup-reorder.ts";
 import { drainCoalesceHead } from "./admission.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
@@ -47,12 +48,12 @@ interface QueueEntry {
     rowId?: string;
     /** Bot ids picked from the @ list. */
     mentions?: string[];
-    /** RBAC role of the session that enqueued this message. */
     sessionRole?: string;
+    tagAnswers?: true;
   }>;
 }
 
-export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "sessionRole">;
+export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers" | "sessionRole">;
 
 const queues = new Map<string, QueueEntry>();
 
@@ -135,7 +136,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; aheadOfOthers?: string; sessionRole?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; sessionRole?: string; tagAnswers?: true; aheadOfOthers?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -162,6 +163,7 @@ export function queueSteeredMessage(
     ...(options.relay ? { relay: options.relay } : {}),
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
+    ...(options.tagAnswers ? { tagAnswers: true as const } : {}),
     ...(options.sessionRole ? { sessionRole: options.sessionRole } : {}),
   };
   const placed: PlacedPayload = {
@@ -274,7 +276,8 @@ export function drainSteeredMessages(
         appended.map((message) => message.id),
         // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
         group.some((item) => item.unattended === true),
-        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}), ...(group[0].sessionRole ? { sessionRole: group[0].sessionRole } : {}) },
+        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
+          ...(group[0].sessionRole ? { sessionRole: group[0].sessionRole } : {}), ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
       );
     } catch (error) { console.warn("steer-queue: queued dispatch threw", error); running = Promise.reject(error); }
     void Promise.resolve(running).then(
@@ -291,7 +294,7 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}${roleSuffix}`;
   if (item.unattended === true) return `unattended${roleSuffix}`;
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
-  return `${item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person}${roleSuffix}`;
+  return `${item.tagAnswers ? "tags:" : ""}${item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person}${roleSuffix}`;
 }
 
 export function queuedSteeredMessage(
@@ -310,6 +313,37 @@ export function queuedSteerSender(botId: string, threadId: string, queueId: stri
   const item = queues.get(threadId)?.botId === botId ? queues.get(threadId)!.items.find((candidate) => candidate.messageId === queueId) : undefined;
   if (!item) return null;
   return item.sender ? { sender: item.sender } : {};
+}
+
+export function queuedSteerSenders(botId: string, threadId: string): Array<{ queueId: string; sender?: ResolvedSender }> | null {
+  const entry = queues.get(threadId);
+  if (!entry || entry.botId !== botId) return null;
+  const visible = entry.items.filter((item) => !item.rowId);
+  if (!visible.length) return null;
+  return visible.map((item) => (item.sender ? { queueId: item.messageId, sender: item.sender } : { queueId: item.messageId }));
+}
+
+export function reorderSteeredMessages(botId: string, threadId: string, orderedIds: readonly string[]): boolean {
+  const entry = queues.get(threadId);
+  if (!entry || entry.botId !== botId || !orderedIds.length) return false;
+  const hidden = entry.items.filter((item) => Boolean(item.rowId));
+  const visible = entry.items.filter((item) => !item.rowId);
+  const byId = new Map(visible.map((item) => [item.messageId, item]));
+  const seen = new Set<string>();
+  const front: QueueEntry["items"] = [];
+  for (const id of orderedIds) {
+    if (seen.has(id)) return false;
+    const item = byId.get(id);
+    if (!item) return false;
+    seen.add(id);
+    front.push(item);
+  }
+  const rest = visible.filter((item) => !seen.has(item.messageId));
+  const items = [...hidden, ...front, ...rest];
+  reorderChatFollowups("bot", botId, threadId, items.map((item) => item.messageId));
+  queues.set(threadId, { botId: entry.botId, items });
+  changed();
+  return true;
 }
 
 export function cancelSteeredMessage(botId: string, messageId: string, expectedThreadId?: string): boolean {

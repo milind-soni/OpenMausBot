@@ -380,5 +380,3 @@ export function createCheckWork(deps: CheckWorkDeps) {
     },
   };
 }
-
-export type CheckWorkHost = ReturnType<typeof createCheckWork>;

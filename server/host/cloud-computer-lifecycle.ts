@@ -182,5 +182,3 @@ export function createCloudComputerLifecycle(deps: CloudComputerLifecycleDeps) {
     forget(boxId: string): void { if (records.delete(boxId)) save(); },
   };
 }
-
-export type CloudComputerLifecycle = ReturnType<typeof createCloudComputerLifecycle>;

@@ -234,9 +234,6 @@ export function namesTeammate(target: Pick<RosterMember, "id" | "name">, raw: st
   return target.id === wanted || startsId(target.id, wanted) || foldedName(target.name) === foldedName(wanted) || looseName(target.name) === looseName(wanted);
 }
 
-/** Their audiences alone would let `from` reach `target`, whatever its own list of peers says. */
-export const reachesInAudience = (from: RosterMember, target: RosterMember): boolean => sameAudience(audienceOf(from), audienceOf(target));
-
 /** The teammate `raw` names when `from` may not reach it. A person's own MausBot is never named to anyone else, nor a bot
  * `hides` keeps from `from`. */
 export function unreachableTeammate<T extends RosterMember>(bots: readonly T[], from: RosterMember, raw: string, hides?: (bot: T) => boolean): T | null {

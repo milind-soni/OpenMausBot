@@ -21,6 +21,8 @@ export interface ChannelQueueItem {
   reaction?: string;
   /** Bot ids picked from the @ list; the turn that drains this line reads its @names with them. */
   mentions?: string[];
+  widgetBotId?: string;
+  widgetPress?: Message["widgetPress"];
   /** What the person pointed at in a member's page; only that page's bot reads it. */
   pointed?: RoomPick;
   /** RBAC role of the session that queued this room message. */
@@ -105,6 +107,8 @@ export function queueChannelMessage(
     trigger?: UsageTrigger;
     reaction?: string;
     mentions?: string[];
+    widgetBotId?: string;
+    widgetPress?: Message["widgetPress"];
     pointed?: RoomPick;
     sessionRole?: string;
   } = {},
@@ -123,6 +127,8 @@ export function queueChannelMessage(
     trigger: options.trigger,
     ...(options.reaction ? { reaction: options.reaction } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
+    ...(options.widgetBotId ? { widgetBotId: options.widgetBotId } : {}),
+    ...(options.widgetPress ? { widgetPress: options.widgetPress } : {}),
     ...(options.pointed ? { pointed: options.pointed } : {}),
     ...(sessionRole ? { sessionRole } : {}),
     queuedAt: Date.now(),
@@ -382,6 +388,7 @@ function coalesceIdentity(item: ChannelQueueItem): string {
   const role = item.sessionRole ?? "";
   if (item.via === "api") return `api:${role}:${item.id}`;
   if (item.mode !== "chat") return `mode:${item.mode}:${role}:${item.id}`;
+  if (item.widgetBotId) return `widget:${role}:${item.id}`;
   if (item.pointed) return `pointed:${role}:${item.id}`;
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
   return `${person}|role:${role}`;

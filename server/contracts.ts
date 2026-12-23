@@ -14,8 +14,8 @@ import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
-  DriverKind, InstanceId, ModelVariantOption, ModelVariantState, RuntimeEvent,
-  RuntimeEventBase, RuntimeEventListener, ThreadId, TurnId,
+  DriverKind, InstanceId, ModelVariantOption, RuntimeEvent,
+  RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
 
 
@@ -28,16 +28,6 @@ export type ProviderErrorCode =
   | "quota_or_region_restriction"
   | "upstream_outage"
   | "model_catalog_outage";
-
-export class ProviderError extends Error {
-  readonly code: ProviderErrorCode;
-
-  constructor(code: ProviderErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProviderError";
-    this.code = code;
-  }
-}
 
 /** The attempt never reached a prompt or client-side action and its process stopped, so the harness may recover it. */
 export class TurnNotStartedError extends Error {
@@ -237,6 +227,8 @@ export interface SendTurnInput {
   userSkillsDir?: string;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
+  /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
+  skillReadRoots?: readonly string[];
   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
    * turn in any other folder takes their hooks, plugins, permission rules and env. */
   botSettingsFile?: string;
@@ -588,6 +580,7 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    imageInput?: false;
     local?: LocalModelFacts;
   }>;
 }
