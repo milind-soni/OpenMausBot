@@ -75,6 +75,36 @@ async function gmailTrigger(triggers: AppTriggerManager, filter = { from: "acme.
 }
 
 describe("AppTriggerManager", () => {
+  it("keeps a guided recipe off until its test event arrives, and lets that test run while paused", async () => {
+    const triggers = manager();
+    const saved = await triggers.create({
+      botId: "bot-1", name: "Watch channel", prompt: "Answer mentions.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE",
+      enabled: false, verificationPending: true,
+    });
+    await expect(triggers.update(saved.id, { enabled: true })).rejects.toThrow("Run Test in Automations");
+    await triggers.runNow(saved.id);
+    await drain(triggers);
+    expect(triggers.get(saved.id)?.verificationPending).toBeUndefined();
+    expect(runsOf(saved.id)).toHaveLength(1);
+    await expect(triggers.update(saved.id, { enabled: true })).resolves.toMatchObject({ enabled: true });
+  });
+
+  it("polls for a paused recipe's service test event with no one draining the queue", async () => {
+    const triggers = manager();
+    const saved = await triggers.create({
+      botId: "bot-1", name: "Watch channel", prompt: "Answer mentions.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE",
+      enabled: false, verificationPending: true,
+    });
+    await triggers.reconcile();
+    triggers.start();
+    try {
+      await expect(triggers.runNow(saved.id)).resolves.toMatchObject({ via: "service" });
+      await expect.poll(() => triggers.get(saved.id)?.verificationPending, { timeout: 15_000 }).toBeUndefined();
+    } finally {
+      await triggers.stop();
+    }
+  });
+
   it("runs an app event in isolation and sends its report to the chosen available conversation", async () => {
     const options = { canChooseEventThread: (botId: string, id: string) => botId === "bot-1" && id === "orders" };
     const triggers = manager(options);

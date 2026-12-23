@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { callKey, currentCall, deferCallCleanup, endCall } from "@/lib/call";
+import { callKey, callThread, currentCall, deferCallCleanup, endCall } from "@/lib/call";
 import { t } from "@/lib/i18n";
 import { desktopShowsOtherServer } from "@/lib/other-server";
 import { speaker } from "@/lib/tts";
@@ -55,9 +55,10 @@ export function TurnsCallGuard({ name, id, threadId, room, messages, children }:
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
+    const ownedThread = callThread();
     return () => {
       mounted.current = false;
-      deferCallCleanup(id, () => mounted.current);
+      deferCallCleanup(id, () => mounted.current || callThread() !== ownedThread);
     };
   }, [id]);
 

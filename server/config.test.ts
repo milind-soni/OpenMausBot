@@ -867,6 +867,19 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("removes a post-turn hook when a patch sends null", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ postTurnHook: { url: "https://hooks.example.test/usage" } }, null, 2));
+    try {
+      expect(parseConfigPatch({ postTurnHook: null })).toEqual({ postTurnHook: null });
+      saveConfig(parseConfigPatch({ postTurnHook: null }));
+      expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("postTurnHook");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("keeps the browser's allow-list when the owner flips its local-sites switch", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -1018,6 +1031,7 @@ describe("saving the newer sections", () => {
       signIn: { admins: ["admin@example.com"] },
       defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
       automaticRecovery: { enabled: false },
+      postTurnHook: { url: "https://hooks.example.test/usage" },
       cacheKeepWarm: { enabled: true, windowMinutes: 30 },
       newBotDefaults: { profile: { name: "Fixture Bot" } },
       newBots: { effort: "high" },

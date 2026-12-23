@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "tool_result_read",
-      "description": "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour, on app restart, or under cache pressure. This never reruns the original action.",
+      "description": "Read up to 16,000 more characters of this bot’s result in this conversation using the saved id and next offset. Only page when the preview is insufficient. Expires after one hour, restart or cache eviction. Never reruns the action.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
