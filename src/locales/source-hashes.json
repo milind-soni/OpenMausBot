@@ -5639,7 +5639,12 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "server.approvals.turnAllowGrant": "9e7263975d55a8bb774630a50db8f67cc40458a3795d82f4d0776437a7266a17",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -13330,7 +13335,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -18444,7 +18454,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -23415,7 +23430,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -37098,7 +37118,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51450,7 +51475,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64653,7 +64683,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -79122,7 +79157,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -84506,7 +84546,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -91870,7 +91915,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -105937,7 +105987,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -114314,7 +114369,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -122742,7 +122802,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -136603,7 +136668,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -145498,7 +145568,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -158715,7 +158790,12 @@
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "chat.emailDraft.openInGmail": "9a2245449f7df9046cf44021c8e760240759206596d40db7b407ef6f88aefe2b",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -161572,7 +161652,12 @@
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
       "chat.emailDraft.openInGmail": "9a2245449f7df9046cf44021c8e760240759206596d40db7b407ef6f88aefe2b",
       "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
-      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe"
+      "serverError.secret.conversationOwnerOnly": "089f622003f7f5322b0c3cf1440c34184ccac2a883475ee83093dadff9f6b5fe",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -176050,7 +176135,12 @@
       "voice.microphone.fishUnsupported": "a5172930959972027985d7473104049724b51d01620efc57c842e7b14b8e7a58",
       "voice.microphone.helperUnsupported": "eef49f8a9241d93414cb0aca822fdc0ee92cbe0b1d65bc390623a5c742365647",
       "approval.fileOnce": "2ce4561c8ee3cfa83f6f8c36635a05ff1f26b46c65bc5aec4c9ecc8cb35a0f74",
-      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7"
+      "serverError.emailDraft.sendTooLarge": "2026d8e88e771a5492c8099972deb82a459f7f21184c47ee438a6b7006d849d7",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -190643,7 +190733,12 @@
       "native.cloud.copy.unavailable": "d8271b070f6bc7a27298127b0d47359098fdbe8337402f3a57dfc5b03fc810c3",
       "native.cloud.copy.failed": "47a92b7e5e89e87a0e57c6cc668286cbe977bf9f05e9991b73195680214d7f32",
       "native.cloud.copy.cutShort": "4c715a5893a30ebe46df61803e18b11ab25ba1347af3ac44702c7be97bb9aefa",
-      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab"
+      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab",
+      "settings.externalMemory.hindsight.replace": "2f99ba97b4dfda6346c1a86062fe3cc2d7bcbe8d8fd70e6d7edb21f3dcff4add",
+      "settings.externalMemory.hindsight.replaceHint": "99cdbe98e0183d416f191d4d89ee3b7c3f4458e364a89d43bb683d3116e7b321",
+      "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
+      "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
+      "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d"
     }
   }
 }

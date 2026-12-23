@@ -44,6 +44,20 @@ describe("readStdioLines", () => {
     expect(closed()).toBe(1);
   });
 
+  it("reads a frame of many chunks whole, and goes on after a handler threw on a later chunk", () => {
+    const input = new PassThrough();
+    const lines: string[] = [];
+    readStdioLines(input, (line) => {
+      lines.push(line);
+      if (line === "bad") throw new Error("handler failed");
+    });
+    const frame = "x".repeat(32 * 1024 * 1024);
+    for (let i = 0; i < frame.length; i += 65536) input.emit("data", frame.slice(i, i + 65536));
+    expect(() => input.emit("data", "\nbad\nafter\nlast")).toThrow("handler failed");
+    input.emit("data", "\n");
+    expect(lines.map((line) => line.length)).toEqual([frame.length, 3, 5, 4]);
+  });
+
   it("never delivers a line twice when a handler throws", () => {
     const input = new PassThrough();
     const lines: string[] = [];
