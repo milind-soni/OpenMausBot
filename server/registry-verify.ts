@@ -21,6 +21,9 @@ type Owner = { id: string; tasks?: ({ threadId?: unknown } | null | undefined)[]
 export interface VerifySources {
   /** Memory as it is now: the live lists. */
   memory(file: RowFile): readonly Owner[];
+  /** An owner missing from memory was deleted. False while a roster file is unreadable and memory holds its empty
+   * fallback: the whole pass is skipped then, or it reads as every owner deleted and their rows are repaired away. */
+  authoritative(file: RowFile): boolean;
   persistence(file: RowFile): OwnerPersistence<Owner, unknown>;
   /** A save named this owner (any of it), or this thread, since the file was last written. */
   pending(file: RowFile, ownerId: string, threadId?: string): boolean;
@@ -138,7 +141,7 @@ export class RowVerifier {
   /** One slice: rows read and compared until the slice's time is spent. False when the pass ended. */
   private slice(): boolean {
     const pass = this.pass!, db = this.rows.database;
-    if (!db) { this.endEarly(); return false; }
+    if (!db || !this.sources.authoritative("bots") || !this.sources.authoritative("groups")) { this.endEarly(); return false; }
     // A statement prepared on a connection the rows have since closed and opened again is prepared afresh.
     if (this.statementDb !== db) { this.statement = null; this.statementDb = db; }
     const at = performance.now(), deadline = at + this.sliceMs;

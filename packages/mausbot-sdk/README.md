@@ -1,0 +1,65 @@
+# @mausbot/sdk
+
+Typed ESM client using standard Fetch. [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/packages/mausbot-sdk/src/index.ts)
+
+Create a backend with `createPlatformClient({ endpoint, tenant, token: key })`. Use `createSessionClient({ endpoint, tenant, token })` with a scoped token. Both accept an optional `fetch` implementation. Pass `{ signal }` in the last options argument to abort a request. Aborting does not cancel the run.
+
+## Private operator client
+
+Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the server's HTTPS origin. Installation calls (`install`, `provision`, `rotate`, `recover`, `disable`) answer only on the server's own machine or on the origin named by the server's `OMB_PLATFORM_ADMIN_ORIGIN`, and 403 `admin_origin_required` elsewhere. The other calls use the ordinary app API, reachable wherever the main server is and guarded only by the admin token. Keep the token out of tenant traffic. From the release after 0.2.0-rc.3, when the server has no room for a new tenant, installation calls throw `TenantLimitError` with `code`, `limit` and `used`; `provision` then removes the bot it made, or names it in `leftBehind`. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md).
+
+| Namespace | Operations |
+| --- | --- |
+| `bots` | `create`, `list`, `update`, `install`, `provision`, `rotate`, `recover`, `disable`, `remove`. Disabling deletes platform history. |
+| `connections` | `apps`, `authorize`, `disconnect`, `mcp`, `addMcp`, `setMcpEnabled`, `startMcpLogin`, `checkMcpLogin`, `finishMcpLogin`, `signOutMcp`, `setAccess` |
+| `tasks` and `teams` | `start`, `job`, `wait`, `messages`, `interrupt` and native `createRoom`, `send` |
+| `computers` and `routines` | `attach`, `status`, `provisionBoat`, `sleep`, `boatAction` and `schedule`, `setEnabled`, `remove` |
+| `workspaces` | Enterprise fleet `list`, `create`, `membership`, `suspend`, `resume`, `retire` |
+
+Use `browserAction` with a worker-owned Playwright browser for an approved web step. Each execution creates and closes a new context. The worker supplies authorisation, network isolation and destination reconciliation. Native computer and connector permissions do not extend to platform chat.
+
+## Monitoring
+
+Use `createMonitorClient({ endpoint, tenant, token: monitorKey }).health()` for aggregate metrics. Treat a non-200 response as a failed check. On 200, inspect `status` and `alerts`. See the [operations guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operations.md) for thresholds, backup and recovery.
+
+## Workers and tenant routing
+
+Resolve authenticated tenant IDs with `createTenantRouter(async tenant => directory.get(tenant))`. Each private entry holds `{ installation, endpoint, token }`. The returned function verifies both tenant and installation before returning a backend client.
+
+Use `createWorkflowWorker({ tenant, installation, client, handlers })` in a separate process with a platform client using `workerKey`. Map each allowed name to `{ authorize, execute, lookup? }` or `mcpAction({ client, tool, authorize, arguments, receipt, lookup? })`. Supply a connected MCP client scoped to the tenant. Pass the step key through to the tool. The SDK never chooses a server or tool from model input. See the [working example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/embedded-platform.mjs).
+
+`tick()` attempts one step per open workflow. `run(signal, report)` waits for changes between passes and stops on abort or queue errors. Supervise it with backoff. Step timeout defaults to 30 seconds. `execute` and read-only `lookup` return `{ outcome, receipt }`. Return `undefined` from lookup when uncertain. The step stays executing until reconciled.
+
+## HTTP v1
+
+Paths below are relative to the returned endpoint. Use `Authorization: Bearer <token>` and JSON bodies. Supply the exact bound tenant in `X-OMB-Tenant`. Legacy installations without a tenant omit the header and use their backend key for manual execution. A star means the last options argument must include `idempotencyKey` (HTTP `Idempotency-Key`). Times are Unix milliseconds unless indicated.
+
+| SDK method | HTTP | Access and input |
+| --- | --- | --- |
+| `health()` | GET /health | Monitor or backend key. Aggregate state counts, queue ages, worker activity and backup age. |
+| `installation()` | GET /installation | Backend. Returns `id` and `tenant`. |
+| `senders()` / `setSenders(ids)` | GET /senders or POST /senders | Receiver backend. Replace the list with up to 32 sender installation IDs in the same tenant, workspace and audience. Empty revokes all. |
+| `delegate(body, opts)` * | POST /delegations | Sender backend supplies `target` installation ID, completed message `sourceRunId` and `instruction` (up to 2,000 characters). Sends the reply in a new thread with the same subject and resource. No chaining. |
+| `createSession(body)` | POST /sessions | Backend supplies `subject`, `resource`, `permissions` and optional `ttlSeconds` (300 by default, max 900). Include `read` and optionally `chat`, `decide`, `cancel`. Returns an ID, token, scope and expiry. |
+| `revokeSession(id)` | POST /sessions/:id/revoke | Backend, empty object |
+| `send(body, opts)` * | POST /runs | `chat`, message up to 20,000 characters and optional `parentId`. Backend must add subject and resource. Returns the run immediately. |
+| `get(id)` | GET /runs/:id | Read a run including any available text reply |
+| `list()` | GET /runs | Latest 25 runs without replies |
+| `events(after, { wait })` | GET /events?after=0&wait=0 | Up to 100 changes after a cursor. Wait up to 20 seconds. `watch(after, { signal })` iterates changes until stopped. |
+| `cancel(id)` | POST /runs/:id/cancel | `cancel`, empty object. Allowed before execution or during an active chat turn. |
+| `propose(body, opts)` * | POST /proposals | Backend supplies subject, resource, `action: { name, version, input }`, `expiresAt` within 30 days and optional `wait: { event }` or `wait: { until }`. Input is a flat map of scalar values. Optional `nextSteps` adds up to seven ordered actions under the same approval. |
+| `publish(body, opts)` * | POST /events | Backend supplies `runId` and matching `event` |
+| `decide(id, decision, version)` | POST /runs/:id/decision | Reviewer session with `decide`, `decision` of `approve` or `reject` and the displayed `version` |
+| `work({ after, wait })` | GET /work | Worker. All approved or executing actions and a cursor. Optional wait up to 20 seconds. |
+| `claim(id, version, opts)` * | POST /runs/:id/claim | Worker supplies zero-based `step` (default 0) and current `version`. Only the first claim returns `acquired: true` alongside `run`. |
+| `finish(id, outcome, receipt, opts)` * | POST /runs/:id/finish | Worker uses the same step and claim key with `outcome` of `completed` or `failed` and a `receipt` ID |
+
+Each successful finish appends a receipt to `receipts` and advances to the next step or completes the run. The SDK worker uses `<runId>:<step>` as its claim and downstream key. Approval and cancellation never undo prior writes.
+
+## Delivery and limits
+
+- Per minute, a monitor can make 60 requests and a session can make 120. Backend and worker budgets are each 6,000 per installation. On 429 respect `Retry-After`.
+- Persist each submission key with its original body. The same subject, resource and key return the existing run. A different body conflicts. Event and claim keys apply per run. The SDK never retries a mutation automatically.
+- Resume from the last processed `cursor`. A change contains `runId`, `status` and `at`. Fetch the current run before acting. A message can require an OMB operator (`operator_required`). An action goes from optional `waiting` to `review`, `approved`, `executing` and `completed` or `failed`. It can also end as `rejected`, `expired` or `cancelled`.
+- IDs and request keys use `[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}`. Requests are limited to 96 KiB and the whole action plan to 16 KiB. Chat shares the bot's 10 starts per minute. Each installation holds 250 open runs and 20,000 total. New submissions prune terminal runs older than 30 days, including their replay keys and changes.
+- HTTP errors carry `{ error }`. Catch `MausBotError` for `status` and `code`. Check input on 400, renew credentials on 401, check access on 403, treat 404 as unavailable in this scope, reread state on 409 and back off on 429 or 503.

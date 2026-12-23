@@ -40,7 +40,7 @@ export const UPGRADE_SOURCES = Object.freeze(["app_usage", "app_settings", "app_
 const UPGRADE_TIERS = Object.freeze(["starter", "personal", "pro", "max"]);
 const UPGRADE_REFUSALS = Object.freeze(["payment_failed", "not_subscribed", "already_on_plan", "plan_change_unavailable", "confirmation_required", "price_changed", "rate_limited"]);
 const CONFIRMATION = /^[A-Za-z0-9_-]{43}$/;
-export { cancelSurvey, CLOUD_CANCEL_ANSWERS } from "./cloud-cancel-survey.mjs";
+export { cancelSurvey } from "./cloud-cancel-survey.mjs";
 import { cancelSurvey } from "./cloud-cancel-survey.mjs";
 const SURVEY_WAIT_MS = 8_000;
 /** Why the Admin won't open another Cloud's checkout now (POST clouds, 409 `addBlocked`; contract v1). */
