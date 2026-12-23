@@ -1,19 +1,22 @@
-// Hindsight as outside memory (Cloud requires a key; self-hosted servers may not): memories
-// recalled before a 1:1 turn, the exchange kept after it, and Hindsight's own tools on the bot's bank. One bank per bot,
-// which Hindsight makes on its first retain. Never in the way of a turn: every failure is a skipped call and a log line.
-import { serverLine } from "../server-lines.ts";
+// Hindsight Cloud (hindsight.ai) as every bot's outside memory, on once the person turns it on and saves a key: memories
+// recalled before a 1:1 or room turn and the exchange kept after it, and the bot's own recall, reflect and retain tools on its bank. One bank
+// per bot (or one for all bots), which Hindsight makes on its first retain. Hindsight's HTTP API only: no MCP server is mounted for it.
+// Never in the way of a turn: every failure is a skipped call and a log line.
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { AppConfig } from "../config.ts";
-import type { McpServerSpec } from "../contracts.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import type { CaptureTurn } from "../memory-capture.ts";
 
 export const HINDSIGHT_API = "https://api.hindsight.ai";
-/** Not `hindsight`: the Apps card's sign-in entry has that name. */
-export const HINDSIGHT_MCP_SERVER = "hindsight-memory";
 
 const RECALL_MS = 2_500;
 const RETAIN_MS = 15_000;
+const TOOL_RECALL_MS = 20_000;
+const TOOL_REFLECT_MS = 90_000;
+const TOOL_RECALL_TOKENS = 4_096;
+const TOOL_REFLECT_TOKENS = 2_048;
+/** What one tool call may carry: the query, and one note kept to Hindsight's bill-by-token retain. */
+export const TOOL_QUERY_MAX_CHARS = 2_000;
 const CHECK_MS = 10_000;
 const RECALL_TOKENS = 1_024;
 const RECALL_MAX_CHARS = 3_000;
@@ -30,91 +33,78 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 type Settings = AppConfig["hindsight"];
 type Fetch = typeof fetch;
 
-/** Beside the key's own saved status: whether it is on, and whether Hindsight refused the saved key. */
-export interface HindsightStatus { enabled: boolean; configured: boolean; url?: string; rejected?: true }
+/** Beside the key's own saved status: whether it is on, whether it replaces the built-in memory, the bank mode (each only when not the default), and whether Hindsight refused the saved key. */
+export interface HindsightStatus { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true }
+export type HindsightBankMode = "perBot" | "shared";
+/** What a turn needs to call Hindsight: the key, which bank, and whether Hindsight stands in for the bot's own memory. */
+export interface HindsightUse { key: string; bank: HindsightBankMode; replacesMemory: boolean }
 export type HindsightKeyCheck = { ok: true } | { ok: false; reason: "rejected" | "unreachable" | "unexpected"; message: string };
 
-function endpoint(candidate: string, legacyOverride = false): string | null {
-  try {
-    const url = new URL(candidate.trim());
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) return null;
-    if (legacyOverride) return url.origin;
-    if (url.username || url.password || url.search || url.hash) return null;
-    return url.origin + url.pathname.replace(/\/+$/, "");
-  } catch {
-    return null;
-  }
-}
-
-/** Never fall back to Cloud with a key meant for an invalid saved server. */
-export function hindsightApi(env: NodeJS.ProcessEnv = process.env, selfHosted?: string): string | null {
-  if (selfHosted?.trim()) return endpoint(selfHosted);
+/** Hindsight Cloud, or the stand-in a test server was started with (https, or http on this computer). */
+export function hindsightApi(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.OMB_HINDSIGHT_API_URL?.trim();
-  return override ? endpoint(override, true) : HINDSIGHT_API;
-}
-
-const cloudHosts = new Set([new URL(HINDSIGHT_API).hostname, "ui.hindsight.ai"]);
-const isCloud = (api: string) => cloudHosts.has(new URL(api).hostname.replace(/\.+$/, ""));
-function usable(api: string | null, key: string | null): api is string {
-  return api !== null && key !== null && (!!key.trim() || !isCloud(api));
+  if (!override) return HINDSIGHT_API;
+  try {
+    const url = new URL(override);
+    return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)) ? url.origin : HINDSIGHT_API;
+  } catch {
+    return HINDSIGHT_API;
+  }
 }
 
 /** Hindsight allows letters, digits, `_` and `-` in a bank id. */
 export const bankFor = (botId: string) => `mausbot-${botId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+/** Per-bot banks all start `mausbot-`, so no bot id can name this one. */
+export const HINDSIGHT_SHARED_BANK = "mausbot_shared";
+const bankOf = (use: HindsightUse, botId: string) => (use.bank === "shared" ? HINDSIGHT_SHARED_BANK : bankFor(botId));
 
-/** The key to call Hindsight with: the saved key while it is on and accepted; empty on a self-hosted server without a
- * key (it may not need one); null while it is off or unkeyed on Hindsight Cloud. */
+/** The key to call Hindsight with: none while it is off, has no key, or Hindsight refused the key. */
 export function activeHindsightKey(settings: Settings): string | null {
-  if (settings?.enabled !== true) return null;
-  const api = hindsightApi(process.env, settings.url);
-  const key = settings.key?.trim() ?? "";
-  if (!usable(api, key) || (key && keyRejected(api, key))) return null;
-  return key;
+  const key = settings?.key?.trim();
+  return settings?.enabled === true && key && !keyRejected(hindsightApi(), key) ? key : null;
+}
+
+/** How to call Hindsight now, or null while it is off, has no key, or the key was refused. Replacing the built-in memory only counts while Hindsight itself is usable. */
+export function hindsightUse(settings: Settings): HindsightUse | null {
+  const key = activeHindsightKey(settings);
+  return key ? { key, bank: settings?.bank === "shared" ? "shared" : "perBot", replacesMemory: settings?.replaceMemory === true } : null;
 }
 
 export function hindsightStatus(settings: Settings): HindsightStatus {
-  const key = settings?.key?.trim() ?? "";
-  const api = hindsightApi(process.env, settings?.url);
-  const enabled = settings?.enabled === true;
-  const url = settings?.url?.trim() && api;
+  const key = settings?.key?.trim();
   return {
-    enabled,
-    // A transport override alone is not saved configuration, but can serve enabled keyless memory.
-    configured: (enabled || !!key || !!url) && usable(api, key),
-    ...(url ? { url } : {}),
-    ...(api && key && keyRejected(api, key) ? { rejected: true as const } : {}),
+    enabled: settings?.enabled === true,
+    ...(settings?.replaceMemory === true ? { replacesMemory: true as const } : {}),
+    ...(settings?.bank === "shared" ? { bank: "shared" as const } : {}),
+    ...(key && keyRejected(hindsightApi(), key) ? { rejected: true as const } : {}),
   };
 }
 
-async function call(key: string | null, path: string, init: { method: "GET" | "POST"; body?: unknown }, ms: number, fetchImpl: Fetch, api: string): Promise<Response> {
-  const response = await fetchImpl(`${api}${path}`, {
+async function call(key: string, path: string, init: { method: "GET" | "POST"; body?: unknown }, ms: number, fetchImpl: Fetch): Promise<Response> {
+  const response = await fetchImpl(`${hindsightApi()}${path}`, {
     method: init.method,
-    headers: { accept: "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+    headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     redirect: "manual",
     signal: AbortSignal.timeout(ms),
   });
-  if (key && response.status === 401) noteKeyRejected(api, key);
+  if (response.status === 401 || response.status === 403) noteKeyRejected(hindsightApi(), key);
   return response;
 }
 
 const skipped = (what: string, detail: string) => console.warn(`hindsight: ${what} skipped (${redactSecretsInText(detail)})`);
 
 /** Before a key is saved: one free read of the key's banks. Out of credits is still a working key. */
-export async function checkHindsightKey(key: string, fetchImpl: Fetch = fetch, url?: string, language?: string): Promise<HindsightKeyCheck> {
-  const api = hindsightApi(process.env, url);
-  if (!api || !key.trim()) return { ok: false, reason: "unexpected", message: "Check the Hindsight address and key." };
+export async function checkHindsightKey(key: string, fetchImpl: Fetch = fetch): Promise<HindsightKeyCheck> {
   let response: Response;
   try {
-    response = await call(key.trim(), "/v1/default/banks", { method: "GET" }, CHECK_MS, fetchImpl, api);
+    response = await call(key.trim(), "/v1/default/banks", { method: "GET" }, CHECK_MS, fetchImpl);
   } catch {
     return { ok: false, reason: "unreachable", message: "Couldn't reach Hindsight. Check this computer's connection and try again." };
   }
-  if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", message: isCloud(api)
-    ? serverLine(language, "server.hindsight.cloudRejected")
-    : serverLine(language, "server.hindsight.serverRejected") };
+  if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", message: "Hindsight didn't accept this key. Copy it again from ui.hindsight.ai/connect." };
   if (response.ok || response.status === 402) {
-    noteKeyAccepted(api, key.trim());
+    noteKeyAccepted(hindsightApi(), key.trim());
     return { ok: true };
   }
   return { ok: false, reason: "unexpected", message: `Hindsight answered HTTP ${response.status}. Try again shortly.` };
@@ -140,14 +130,13 @@ export function renderHindsightMemories(results: unknown): string {
 
 /** The bot's memories for this message; "" while Hindsight is off or the bot's memory is, when there are none, the bank is new,
  * or Hindsight is slow or failing. */
-export async function recallHindsight(key: string | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch, settings?: Settings): Promise<string> {
-  const api = hindsightApi(process.env, settings?.url);
+export async function recallHindsight(use: HindsightUse | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch): Promise<string> {
   const query = message.trim().slice(0, QUERY_MAX_CHARS);
-  if (!usable(api, key) || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
+  if (!use || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
   const botId = bot.id;
   try {
-    const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(botId))}/memories/recall`,
-      { method: "POST", body: { query, budget: "low", max_tokens: RECALL_TOKENS } }, RECALL_MS, fetchImpl, api);
+    const response = await call(use.key, `/v1/default/banks/${encodeURIComponent(bankOf(use, botId))}/memories/recall`,
+      { method: "POST", body: { query, budget: "low", max_tokens: RECALL_TOKENS } }, RECALL_MS, fetchImpl);
     if (response.status === 404) return "";
     if (!response.ok) {
       skipped(`recall for ${botId}`, `HTTP ${response.status}`);
@@ -168,21 +157,95 @@ export function exchangeContent(turn: Pick<CaptureTurn, "person" | "bot" | "room
 }
 
 /** Keeps the exchange in the bot's bank, queued on Hindsight's side; nothing while Hindsight is off or the bot's memory is. Never throws. */
-export async function retainHindsight(key: string | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch, settings?: Settings): Promise<void> {
-  const api = hindsightApi(process.env, settings?.url);
-  if (!usable(api, key) || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
+export async function retainHindsight(use: HindsightUse | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
+  if (!use || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
   const item = { content: exchangeContent(turn, bot.name), context: `MausBot conversation with ${bot.name}`, timestamp: at.toISOString() };
   try {
-    const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl, api);
+    const response = await call(use.key, `/v1/default/banks/${encodeURIComponent(bankOf(use, bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl);
     if (!response.ok) skipped(`retain for ${bot.id}`, `HTTP ${response.status}`);
   } catch (error) {
     skipped(`retain for ${bot.id}`, error instanceof Error ? error.message : String(error));
   }
 }
 
-/** Hindsight's MCP tools on the bot's own bank, for a bot whose memory is on. Built per turn, never saved to config. */
-export function hindsightMcpServers(key: string | null, bot: { id: string; memoryEnabled?: boolean }, settings?: Settings): Record<string, McpServerSpec> {
-  const api = hindsightApi(process.env, settings?.url);
-  if (!usable(api, key) || bot.memoryEnabled === false) return {};
-  return { [HINDSIGHT_MCP_SERVER]: { type: "http", url: `${api}/mcp/${encodeURIComponent(bankFor(bot.id))}/`, headers: key ? { Authorization: `Bearer ${key}` } : {} } };
+/** What a bot's Hindsight tool answers: text for the bot to read, or why nothing happened, in words it can act on. */
+export type HindsightToolResult = { ok: true; text: string } | { ok: false; error: string };
+type ToolBot = { id: string; name?: string; memoryEnabled?: boolean };
+
+const NOT_ON = "Hindsight isn't available for this bot here: it is off, has no working key, or this conversation can't use it.";
+
+function toolReady(use: HindsightUse | null, bot: ToolBot): HindsightToolResult | null {
+  return !use || bot.memoryEnabled === false ? { ok: false, error: NOT_ON } : null;
+}
+
+function toolFailure(what: string, status: number): HindsightToolResult {
+  if (status === 401 || status === 403) return { ok: false, error: "Hindsight didn't accept the saved key. Ask the person to add a new one in Settings → Features → External memory." };
+  if (status === 402) return { ok: false, error: "Hindsight is out of credits for this account." };
+  return { ok: false, error: `Hindsight couldn't ${what} (HTTP ${status}). Try again shortly.` };
+}
+
+const queryOf = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, TOOL_QUERY_MAX_CHARS) : "");
+
+/** The bot's memories that fit `query`, one per line with their date, or a line saying there are none. */
+export async function recallHindsightTool(use: HindsightUse | null, bot: ToolBot, args: { query?: unknown }, fetchImpl: Fetch = fetch): Promise<HindsightToolResult> {
+  const refused = toolReady(use, bot);
+  if (refused) return refused;
+  const query = queryOf(args.query);
+  if (!query) return { ok: false, error: "hindsight_recall needs query: what to look for, in a sentence or a few words." };
+  try {
+    const response = await call(use!.key, `/v1/default/banks/${encodeURIComponent(bankOf(use!, bot.id))}/memories/recall`,
+      { method: "POST", body: { query, budget: "low", max_tokens: TOOL_RECALL_TOKENS } }, TOOL_RECALL_MS, fetchImpl);
+    if (response.status === 404) return { ok: true, text: "No memories yet: this bot's bank is new." };
+    if (!response.ok) return toolFailure("recall", response.status);
+    const body = await response.json() as { results?: unknown };
+    const lines: string[] = [];
+    for (const result of Array.isArray(body?.results) ? body.results : []) {
+      const text = typeof result?.text === "string" ? result.text.replace(/\s*\n+\s*/g, " … ").trim() : "";
+      if (!text) continue;
+      const day = typeof result.mentioned_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(result.mentioned_at) ? ` (${result.mentioned_at.slice(0, 10)})` : "";
+      lines.push(`- ${text}${day}`);
+    }
+    return { ok: true, text: lines.length ? lines.join("\n") : "No memories matched that." };
+  } catch (error) {
+    skipped(`recall tool for ${bot.id}`, error instanceof Error ? error.message : String(error));
+    return { ok: false, error: "Couldn't reach Hindsight. Try again shortly." };
+  }
+}
+
+/** Hindsight's own reasoned answer to `query` over the bot's bank. */
+export async function reflectHindsight(use: HindsightUse | null, bot: ToolBot, args: { query?: unknown }, fetchImpl: Fetch = fetch): Promise<HindsightToolResult> {
+  const refused = toolReady(use, bot);
+  if (refused) return refused;
+  const query = queryOf(args.query);
+  if (!query) return { ok: false, error: "hindsight_reflect needs query: the question to think through using your memories." };
+  try {
+    const response = await call(use!.key, `/v1/default/banks/${encodeURIComponent(bankOf(use!, bot.id))}/reflect`,
+      { method: "POST", body: { query, budget: "low", max_tokens: TOOL_REFLECT_TOKENS } }, TOOL_REFLECT_MS, fetchImpl);
+    if (response.status === 404) return { ok: true, text: "No memories yet: this bot's bank is new." };
+    if (!response.ok) return toolFailure("reflect", response.status);
+    const body = await response.json() as { text?: unknown };
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
+    return { ok: true, text: text || "Hindsight had nothing to say about that." };
+  } catch (error) {
+    skipped(`reflect tool for ${bot.id}`, error instanceof Error ? error.message : String(error));
+    return { ok: false, error: "Couldn't reach Hindsight. Try again shortly." };
+  }
+}
+
+/** Keeps one note the bot chose in its bank, from whatever conversation it is in. Hindsight queues it. */
+export async function retainHindsightTool(use: HindsightUse | null, bot: ToolBot, args: { content?: unknown; context?: unknown }, at: Date, fetchImpl: Fetch = fetch): Promise<HindsightToolResult> {
+  const refused = toolReady(use, bot);
+  if (refused) return refused;
+  const content = typeof args.content === "string" ? args.content.trim() : "";
+  if (!content) return { ok: false, error: "hindsight_retain needs content: the fact or note to keep, in full sentences." };
+  const context = typeof args.context === "string" && args.context.trim() ? args.context.trim().slice(0, 500) : `Saved by ${bot.name ?? "the bot"} with hindsight_retain`;
+  try {
+    const response = await call(use!.key, `/v1/default/banks/${encodeURIComponent(bankOf(use!, bot.id))}/memories`,
+      { method: "POST", body: { items: [{ content: content.slice(0, RETAIN_MAX_CHARS), context, timestamp: at.toISOString() }], async: true } }, RETAIN_MS, fetchImpl);
+    if (!response.ok) return toolFailure("save that", response.status);
+    return { ok: true, text: content.length > RETAIN_MAX_CHARS ? `Saved to Hindsight (cut to its first ${RETAIN_MAX_CHARS} characters). It is processed in the background.` : "Saved to Hindsight. It is processed in the background, so it may take a moment to show in recall." };
+  } catch (error) {
+    skipped(`retain tool for ${bot.id}`, error instanceof Error ? error.message : String(error));
+    return { ok: false, error: "Couldn't reach Hindsight. Try again shortly." };
+  }
 }

@@ -94,3 +94,9 @@ describe.runIf(process.platform === "win32")("Windows' own voices in Windows Pow
     expect((await synthesizeSystem("A voice that is gone reads in the default one.", "No Such Voice", loud)).bytes.length).toBeGreaterThan(44);
   }, 120_000);
 });
+
+it("keeps a long Mac voice name separated by one space and removes repeated IDs", async () => {
+  const voice = "Aman (English (India)) en_IN    # Hi.";
+  const list = await listSystemVoices(async () => ({ stdout: [voice, voice].join("\n") }), "darwin");
+  expect(list.map(v => v.id)).toEqual(["Aman (English (India))"]);
+});

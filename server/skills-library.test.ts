@@ -259,6 +259,31 @@ describe("assignment resolution", () => {
     expect(withLibrary).toContain(JSON.stringify(join(library.skillsLibraryRoot(), "skills", "library-skill", "SKILL.md")));
     expect(withLibrary).toContain("own-skill");
   });
+
+  it("does not persist a hidden opt-out when unassigning a direct-only assigned library skill, while keeping opt-outs for wider grants", () => {
+    const name = `direct-unassign-${Math.random().toString(36).slice(2, 10)}`;
+    const installed = library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" });
+    expect("error" in installed).toBe(false);
+
+    try {
+      // Unassigning a direct-only assignment removes it from assignedSkills without writing an opt-out.
+      const directBot = { id: bot, section: "" };
+      const removed = library.unassignLibrarySkill(directBot, name, [name]);
+      expect(removed).toEqual({ unassigned: true, assignedSkills: [] });
+
+      // Later turning everyBot on still grants the skill to this bot because no stale opt-out was recorded.
+      expect(library.setLibrarySkillEveryBot(name, true)).toMatchObject({ everyBot: true });
+      const listing = library.listLibrarySkills().find((entry) => entry.name === name)!;
+      expect(library.libraryGrantFor(directBot, [])(listing)).toBe("everyBot");
+
+      // Unassigning while everyBot applies DOES record a per-bot opt-out so this bot stays opted out.
+      expect(library.unassignLibrarySkill(directBot, name, [])).toEqual({ unassigned: true });
+      expect(library.libraryGrantFor(directBot, [])(listing)).toBeNull();
+    } finally {
+      library.setLibrarySkillOptOut(bot, name, false);
+      library.setLibrarySkillEveryBot(name, false);
+    }
+  });
 });
 
 describe("renaming a shared skill's audience", () => {

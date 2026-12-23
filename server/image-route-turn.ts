@@ -20,7 +20,7 @@ export function chooseImageRoute(
   const choice = imageRouteChoice({
     bot, task, images, engine: host.engine,
     supportsApproval: (selection) => supportsApprovalMode(host.engine(selection.instanceId)?.driverKind, approvalMode),
-    compatible: (route, primary) => !recoveryCapabilityError(route, primary),
+    compatible: (route, primary) => !recoveryCapabilityError(primary, route),
   });
   if (choice.kind === "refuse") throw Object.assign(new Error(choice.reason), { status: 409, code: "image_route" });
   const selection = choice.kind === "route" ? choice.selection : bot.modelSelection;

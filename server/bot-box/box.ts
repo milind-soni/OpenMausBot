@@ -290,6 +290,10 @@ export interface StartOptions {
   codeRoots?: readonly string[];
   engineRoots?: readonly string[];
   log?: (line: string) => void;
+  /** Self-hosted servers: the owner's `browserEngine.egress.allow`, which the egress gate honours in place of the
+   * Cloud policy, and the server's own listening ports the list never opens. A Cloud home passes neither. */
+  egressAllow?: () => readonly string[] | undefined;
+  ownPorts?: Pick<ReadonlySet<number>, "has">;
   /** Overrides for tests. */
   detect?: (env: Record<string, string | undefined>) => BoxDetection;
 }
@@ -395,7 +399,7 @@ export class BotBox {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const egressSocket = join(dir, "egress.sock"), harnessSocket = join(dir, "harness.sock"), brokerSocket = join(dir, "broker.sock");
     for (const socket of [egressSocket, harnessSocket, brokerSocket]) rmSync(socket, { force: true });
-    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute });
+    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute, allow: options.egressAllow, ownPorts: options.ownPorts });
     this.harness = await openHarnessGate({ socketPath: harnessSocket, port: options.port });
     this.credentials = await openCredentialBroker({ socketPath: brokerSocket });
     this.seccompFile = writeSeccompFile(dir);
