@@ -4354,6 +4354,13 @@
   "settings.section.organization": "Організація",
   "settings.section.skills": "Навички",
   "settings.section.vault": "Сейф",
+  "settings.vault.masked.title": "Приховані слова",
+  "settings.vault.masked.name.customWord": "Власне слово",
+  "settings.vault.masked.name.githubToken": "Токен входу GitHub",
+  "settings.vault.masked.name.onepasswordToken": "Токен сервісного облікового запису 1Password",
+  "settings.vault.masked.name.bitwardenClientSecret": "Секрет клієнта API Bitwarden",
+  "settings.vault.masked.name.bitwardenPassword": "Головний пароль Bitwarden",
+  "settings.vault.masked.name.bitwardenSecretsToken": "Токен доступу Bitwarden Secrets Manager",
   "settings.section.workspaces": "Встановлення",
   "settings.simple.advanced": "Розширене",
   "settings.simple.billing.plan": "План",
@@ -4655,6 +4662,11 @@
   "settings.externalMemory.hindsight.needsKey": "Додайте нижче ключ Hindsight, щоб увімкнути її.",
   "settings.externalMemory.hindsight.on": "Увімкнено для всіх ботів.",
   "settings.externalMemory.hindsight.rejected": "Hindsight не прийняв цей ключ. Додайте нижче новий.",
+  "settings.externalMemory.hindsight.replace": "Використовувати замість власної пам'яті кожного бота",
+  "settings.externalMemory.hindsight.replaceHint": "Вимк.: Hindsight доповнює пам'ять, яку кожен бот веде в MausBot. Увімк.: боти припиняють використовувати й записувати власні нотатки пам'яті, а Hindsight стає їхньою єдиною пам'яттю. Уже збережені нотатки залишаються на цьому комп'ютері.",
+  "settings.externalMemory.hindsight.shared": "Одне спільне сховище для всіх ботів",
+  "settings.externalMemory.hindsight.sharedHint": "Вимк.: у кожного бота своє сховище Hindsight.",
+  "settings.externalMemory.hindsight.sharedOn": "Увімк.: усі боти читають і записують в те саме сховище. Спогади в окремому сховищі кожного бота залишаються у вашому акаунті Hindsight, але не використовуються, доки ви не вимкнете цей параметр.",
   "chat.botExchange.open": "Відкрити обмін між {asker} і {helper}",
   "chat.botExchange.teammate": "Колега",
   "chat.botExchange.asking": "запитує…",
@@ -5380,5 +5392,6 @@
   "hindsightOffer.title": "Дайте ботам довготривалу пам'ять",
   "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з кожного чату, щоб боти продовжували з того місця, де ви зупинилися.",
   "hindsightOffer.setUp": "Налаштувати",
-  "hostedMcp.partner": "Партнер"
+  "hostedMcp.partner": "Партнер",
+  "routines.event.botsOwnRuns": "Кожен із цих ботів ({count}) виконує її окремо."
 }
