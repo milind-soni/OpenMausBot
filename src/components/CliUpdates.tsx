@@ -1,18 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Download, Loader2 } from "lucide-react";
 
 import type { CliUpdateRow, CliUpdatesAnswer } from "../../shared/cli-update";
 import { unlessRefused } from "@/lib/admin-scope";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api, type InstanceInfo } from "@/state/store";
-import { useStoreActions } from "@/state/store-select";
+import { dismissNotice, noticeSeen } from "@/lib/notices";
+import { useStoreActions, useStoreSelector } from "@/state/store-select";
 import { CommandRow, EngineUpdateNotice } from "./EngineSetup";
+import { NoticeCard } from "./NoticeCard";
 
 /** How often an update under way is read again. */
 export const CLI_UPDATE_POLL_MS = 2_000;
 /** How long "Updated to" stays before the row goes away. */
 export const CLI_UPDATED_SHOWN_MS = 8_000;
+/** How often the list is read again in the background; the server asks npm at most every six hours. */
+export const CLI_UPDATE_REREAD_MS = 60 * 60_000;
 
 interface CliUpdates {
   rows: CliUpdateRow[];
@@ -38,7 +42,11 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
       .then((answer) => setRows(Array.isArray(answer?.clis) ? answer.clis : []), () => {});
   }, []);
 
-  useEffect(() => { read(true); }, [read]);
+  useEffect(() => {
+    read(true);
+    const timer = window.setInterval(() => read(false), CLI_UPDATE_REREAD_MS);
+    return () => window.clearInterval(timer);
+  }, [read]);
 
   const updating = rows.some((row) => row.state === "waiting" || row.state === "updating");
   useEffect(() => {
@@ -133,4 +141,29 @@ export function EngineUpdate({ instance, className }: { instance: InstanceInfo; 
   const update = useCliUpdate(instance);
   if (update) return <CliUpdateLine row={update.row} start={update.start} className={className} />;
   return instance.snapshot.update ? <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className={className} quiet /> : null;
+}
+
+/** The top corner card offering each new Claude Code release; Not now hides it until the next release. */
+function ClaudeUpdateNotice() {
+  const updates = useContext(CliUpdatesContext);
+  const instances = useStoreSelector((s) => s.instances);
+  const [, setDismissed] = useState<string | null>(null);
+  const row = updates?.rows.find((one) => one.driverKind === "claudeAgent"
+    && one.instanceIds.some((id) => instances.some((instance) => instance.instanceId === id && !instance.readOnly)));
+  if (!updates || !row) return null;
+  const notice = `claude-update:${row.latest}`;
+  if (noticeSeen(undefined, notice)) return null;
+  const dismiss = () => {
+    dismissNotice(undefined, notice);
+    setDismissed(notice);
+  };
+  return <NoticeCard titleId="claude-update-title" notice="claude-update" corner="top-end" icon={Download}
+    title={t("claudeUpdateNotice.title")} onDismiss={dismiss} dismissLabel={t("notice.notNow")}>
+    <p className="mb-3 mt-1 text-[13px] text-ink-secondary">{t("claudeUpdateNotice.body")}</p>
+    <CliUpdateLine row={row} start={() => updates.start(row.key)} />
+  </NoticeCard>;
+}
+
+export function ClaudeUpdateCorner() {
+  return <CliUpdatesProvider><ClaudeUpdateNotice /></CliUpdatesProvider>;
 }
