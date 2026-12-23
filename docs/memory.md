@@ -539,6 +539,13 @@ old name never restores the retired notes. Existing version-1 team-memory files
 migrate atomically to version 2. Retired records remain on disk for recovery;
 team deletion is not a secure erase.
 
+A bot's `propose_team_memory` note, and its request to forget one, applies at
+once with Undo. Set **Bot notes** to **Ask me first** in the department's memory
+to hold both on a "Remember this for the team?" card until a person answers. A
+held note also shows under **Waiting for you**; a held forget waits on its chat
+card only, and Stop dismisses it. The setting belongs to the department and survives
+a rename; your own additions are always shared at once.
+
 The team panel reports how many accepted notes load within the 6,000-byte prompt
 budget. Pin essential rules to load them first. Omitted notes remain available
 with `session_search {"scope":"team","query":"..."}`; ordinary search also

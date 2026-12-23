@@ -8357,7 +8357,6 @@
   "widget.days.none": "Belum ada hari yang dipilih",
   "teamMemory.loadedSummary": "{loaded} dari {total} catatan yang diterima dimuat otomatis. Catatan lainnya tetap dapat dicari oleh bot. Sematkan aturan penting agar dimuat lebih dulu.",
   "teamMemory.title": "Memori departemen {name}",
-  "teamMemory.description": "Orang, tempat, keputusan, dan istilah yang dibagikan ke semua bot di departemen ini. Setiap usulan bot menunggu tinjauan admin sebelum dibagikan. Tambahan Anda sendiri langsung dibagikan. Edit atau hapus apa pun.",
   "teamMemory.close": "Tutup memori departemen",
   "teamMemory.loading": "Memuat memori departemen",
   "teamMemory.waiting": "Menunggu Anda",

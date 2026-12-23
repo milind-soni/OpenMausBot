@@ -6000,7 +6000,6 @@
   "widget.days.none": "Nie wybrano dni",
   "teamMemory.loadedSummary": "Zaakceptowane notatki wczytywane automatycznie: {loaded} z {total}. Boty nadal mogą wyszukiwać pozostałe notatki. Przypnij najważniejsze reguły, aby wczytywały się jako pierwsze.",
   "teamMemory.title": "Pamięć działu {name}",
-  "teamMemory.description": "Osoby, miejsca, decyzje i terminy, które współdzieli każdy bot w tym dziale. Każda propozycja bota czeka na przegląd administratora, zanim zostanie udostępniona. Twoje własne dodatki są udostępniane od razu. Edytuj lub usuwaj dowolne pozycje.",
   "teamMemory.close": "Zamknij pamięć działu",
   "teamMemory.loading": "Wczytywanie pamięci działu",
   "teamMemory.waiting": "Czeka na ciebie",
