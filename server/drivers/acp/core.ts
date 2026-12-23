@@ -1154,7 +1154,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (cursor && liveSessionId === cursor) {
                 session.current = null;
                 closeSession(threadId, "reestablish");
-                let reArgs: string[]; try { if (state.settled || state.stopped) throw new Error("turn stopped"); reArgs = launch.ephemeralArgs ? await raceAbort(launch.ephemeralArgs, stopAbort.signal) : []; if (state.settled || state.stopped) throw new Error("turn stopped"); } catch (error) { session.current = current; throw error; } session = launchSession(reArgs);
+                try { if (state.settled || state.stopped) throw new Error("turn stopped"); const reArgs = launch.ephemeralArgs ? await raceAbort(launch.ephemeralArgs, stopAbort.signal) : []; if (state.settled || state.stopped) throw new Error("turn stopped"); session = launchSession(reArgs); } catch (error) { session.current = current; throw error; }
                 sessions.set(threadId, session);
                 session.current = current;
                 runtimeAcceptsImages = await handshake();

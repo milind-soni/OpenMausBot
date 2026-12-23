@@ -6,7 +6,6 @@ import { dirname } from "node:path";
 import { botBox } from "../bot-box/box.ts";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import {
-  confineAntigravityLogFile,
   extractLogFileArg,
   onChildProcessEnded,
   prepareAntigravityMcpLogArgs,
@@ -393,12 +392,12 @@ const support: AcpSupport = {
     }
     if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
       if (signal?.aborted) return;
-      const profileDir = antigravityProfileDirectory(instanceId);
-      const logFile = await confineAntigravityLogFile(profileDir, extractLogFileArg(child.spawnargs));
+      const logFile = extractLogFileArg(child.spawnargs);
       if (!logFile) {
-        if (!signal?.aborted) profileMcpWaited.add(child);
+        profileMcpWaited.add(child);
         return;
       }
+      const profileDir = antigravityProfileDirectory(instanceId);
       const abort = new AbortController();
       const onStop = () => abort.abort();
       signal?.addEventListener("abort", onStop, { once: true });

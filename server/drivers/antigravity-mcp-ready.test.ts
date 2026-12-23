@@ -854,6 +854,84 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === third.turnId)).toMatchObject({ ok: true });
   }, 30_000);
 
+  it("settles the detached turn and releases thread ownership when replacement launchSession throws synchronously", async () => {
+    if (process.platform === "win32") return;
+    ensureDirs();
+    const dir = tempDir();
+    const script = join(dir, "fake-reestablish-throw.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-reest-throw" } });
+  if (msg.method === "session/resume") return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: 'Session "s-reest-throw" not found' } });
+  if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-reest-throw", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-reestablish-throw");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    let call = 0;
+    const ephemeralSpy = vi.fn(() => {
+      call += 1;
+      // NUL byte in argv triggers a synchronous spawnCli throw inside launchSession(reArgs).
+      return Promise.resolve(call === 2 ? ["bad\0arg"] : []);
+    });
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      resumeMethod: "resume",
+      spawnArgs: () => [],
+      resolveCommand: async () => ({ command: exe, ephemeralArgs: ephemeralSpy }),
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+    });
+    const instance = await driver.create({
+      instanceId: "ephemeral-reest-throw-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    driverInstances.push(instance);
+    const recorder = recordEvents(instance.adapter);
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-reest-throw", text: "first", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).toMatchObject({ ok: true });
+
+    const second = await instance.adapter.sendTurn({
+      threadId: "t-reest-throw",
+      text: "second",
+      cwd: dir,
+      resumeCursor: "s-reest-throw",
+      integrations: { browser: { command: process.execPath, args: [], env: {} } },
+    });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId, 5_000)).toMatchObject({
+      ok: false,
+      stopReason: "rpc_error",
+    });
+
+    // Thread ownership must be released so a subsequent turn runs cleanly.
+    const third = await instance.adapter.sendTurn({ threadId: "t-reest-throw", text: "third", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === third.turnId)).toMatchObject({ ok: true });
+  }, 30_000);
+
   it("aborts configureSession readiness wait immediately on Stop without waiting for the 5s interrupt kill timer", async () => {
     if (process.platform === "win32") return;
     ensureDirs();

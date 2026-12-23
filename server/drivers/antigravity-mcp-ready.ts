@@ -488,10 +488,23 @@ async function discoverLogPort(
   signal?: AbortSignal,
 ): Promise<number | null> {
   for (let attempt = 0; attempt <= ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS.length; attempt += 1) {
-    if (signal?.aborted) return null;
-    const confined = await confineAntigravityLogFile(profileDirectory, logFile);
+    const remainingBeforeConfine = deadline - Date.now();
+    if (signal?.aborted || remainingBeforeConfine <= 0) return null;
+    const confined = await raceWithDeadline(
+      confineAntigravityLogFile(profileDirectory, logFile),
+      remainingBeforeConfine,
+      signal,
+      null,
+    );
     if (!confined) return null;
-    const read = await readBoundedLogPrefix(confined);
+    const remainingBeforeRead = deadline - Date.now();
+    if (signal?.aborted || remainingBeforeRead <= 0) return null;
+    const read = await raceWithDeadline(
+      readBoundedLogPrefix(confined),
+      remainingBeforeRead,
+      signal,
+      { status: "invalid" as const },
+    );
     if (read.status === "invalid") return null;
     if (read.status === "ok") {
       const port = extractAntigravityLogPort(read.text);
