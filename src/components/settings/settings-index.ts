@@ -246,6 +246,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "desktop-kinds", page: "desktops", anchor: "desktops", labelKey: "settings.desktops.title", topFor: ["private desktop", "sandbox", "docker", "podman", "container", "vps", "own server"], synonyms: ["cloud desktops", "desktop", "vm"] },
   { id: "saved-steps", page: "desktops", anchor: "automation", labelKey: "settings.savedSteps.title", advanced: true, when: (ctx) => ctx.savedSteps === true, synonyms: ["repeat", "saved steps", "without ai"] },
   { id: "vault", page: "vault", labelKey: "settings.section.vault", topFor: ["password", "passwords", "login", "logins"], synonyms: ["secrets", "1password", "2fa", "totp"] },
+  { id: "masked-words", page: "vault", anchor: "masked-words", labelKey: "settings.vault.masked.title", when: adminPage,
+    synonyms: ["masked", "mask", "masked words", "hidden words", "••••••", "redact", "scrub", "unmask", "reveal"] },
   { id: "spending", page: "usage", labelKey: "settings.page.spending", topFor: ["spending", "cost", "costs", "tokens", "money"], synonyms: ["usage"] },
   { id: "mausbot-mcp", page: "transfer", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group",
     note: "The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there.",
