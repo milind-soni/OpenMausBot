@@ -9405,7 +9405,7 @@ async function runClaimedGroupMemberTurn(
   }
   heldInterrupts.delete(`${threadId}:${bot.id}`); if (botLink.rooms.forwards(bot)) { noteGroupTurn(spoken, botId); if (!orchestration) return botLink.rooms.memberTurn(group, threadId, bot, hop, operation?.farSide); orchestration.result.outcome = "unavailable"; orchestration.result.stopReason = botMoveRefusal(bot)!; return true; }
   if (bot.approvalGrant) {
-    onDispatchError?.(`${bot.name}'s approval level is still being confirmed — skipped this round`);
+    if (hop === 0 || !operation?.routineRunId) onDispatchError?.(`${bot.name}'s approval level is still being confirmed — skipped this round`);
     return true;
   }
   revokeEarlierTurnCapabilities(threadId);
@@ -9418,7 +9418,7 @@ async function runClaimedGroupMemberTurn(
   const turnSelection: ModelSelection = roomTakeover?.to ?? preparedSelection, instance = registry.get(turnSelection.instanceId);
   const userName = userNameFor(threadId);
   if (providerInstancesChanging.has(bot.modelSelection.instanceId) || providerInstancesChanging.has(turnSelection.instanceId)) {
-    onDispatchError?.(`${bot.name}'s provider account is being updated — try again shortly`);
+    if (hop === 0 || !operation?.routineRunId) onDispatchError?.(`${bot.name}'s provider account is being updated — try again shortly`);
     return true;
   }
   const roomPolicyRefusal = instance ? policyModelRefusal(instance) : undefined;
@@ -9449,7 +9449,7 @@ async function runClaimedGroupMemberTurn(
       from: { botId: bot.id, name: bot.name, color: bot.color },
       tool: { name: serverLine(threadLanguage(threadId), "server.rooms.busyElsewhere", { bot: bot.name }), ok: false },
     });
-    onDispatchError?.(message);
+    if (hop === 0 || !operation?.routineRunId) onDispatchError?.(message);
     return true;
   }
   const internalGeneration = beginInternalCapabilityGeneration(threadId, operation?.farSide !== undefined && !orchestration?.coordination ? linkLimits.farRoot(operation.farSide) : undefined);
@@ -10016,6 +10016,20 @@ async function runClaimedGroupMemberTurn(
       unregisterStall();
       resolve(value);
     };
+    // The sendTurn arguments are built synchronously: a throw while building them never reaches the adapter, so the chained rejection cannot run — the dispatch takes the same failure path inline.
+    const dispatchFailed = (err: unknown) => {
+      onProviderHandshakeSettled?.(); clearCancelledProviderHandshake(threadId, retirementOwner);
+      if (abandoned) return;
+      const message = err instanceof Error ? err.message : "turn failed";
+      try {
+        try { store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: bot.id, name: bot.name, color: bot.color }, tool: failedTurnTool(message) }); }
+        finally { reportDispatchError(message); }
+      } catch { console.warn("[rooms] Could not record or report the dispatch failure");
+      } finally {
+        watchdog.settle(threadId);
+        finish("dispatch_failed");
+      }
+    };
     unsub = bus.subscribe((e: RuntimeEvent) => {
       if (shouldIgnoreProviderEvent(e)) return;
       if (e.threadId !== threadId) return;
@@ -10046,37 +10060,38 @@ async function runClaimedGroupMemberTurn(
     });
     onProviderHandshakeStarted?.();
     providerDispatched = true;
-    clearHeldReplay(group.id, bot.id, heldReplay.messageIds);
-    turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
-    turnMountedMcp.record(threadId, Object.keys(integrations.custom ?? {}));
-    runningTurnEngines.set(threadId, instance); cloudSignIn.ran(threadId, instance.instanceId);
-    const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
-    // A private chat reaches a room only through the explicit, disclosed session_search, never automatically; Hindsight is the owner's own choice to share its bank with rooms.
-    const roomRecalled = cardContinuation ? "" : [autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName }), hindsightRoomRecall].filter(Boolean).join("\n\n");
-    const turnApprovalMode = roomTurnApprovalMode(readyBot, threadId, orchestration);
-    if (!done) releaseTurnLevel = roomTurnLevels.dispatched(threadId, readyBot.id, turnApprovalMode);
-    const { reset: roomReset, displaced } = roomMemberContexts.dispatch(threadId, readyBot.id, instance.instanceId, cfg.context, Boolean(integrations.agents) && !group.dm);
-    for (const tool of roomTakeover ? limitTakeover.carryOnRows(readyBot, preparedSelection, roomTakeover.to, roomTakeover) : []) store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, tool });
-    if (roomReset) {
-      store.appendMessage(threadId, {
-        role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color },
-        tool: { name: roomResetNote(readyBot.name, roomReset, threadLanguage(threadId)), ok: true },
+    try {
+      clearHeldReplay(group.id, bot.id, heldReplay.messageIds);
+      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
+      turnMountedMcp.record(threadId, Object.keys(integrations.custom ?? {}));
+      runningTurnEngines.set(threadId, instance); cloudSignIn.ran(threadId, instance.instanceId);
+      const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
+      // A private chat reaches a room only through the explicit, disclosed session_search, never automatically; Hindsight is the owner's own choice to share its bank with rooms.
+      const roomRecalled = cardContinuation ? "" : [autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName }), hindsightRoomRecall].filter(Boolean).join("\n\n");
+      const turnApprovalMode = roomTurnApprovalMode(readyBot, threadId, orchestration);
+      if (!done) releaseTurnLevel = roomTurnLevels.dispatched(threadId, readyBot.id, turnApprovalMode);
+      const { reset: roomReset, displaced } = roomMemberContexts.dispatch(threadId, readyBot.id, instance.instanceId, cfg.context, Boolean(integrations.agents) && !group.dm);
+      for (const tool of roomTakeover ? limitTakeover.carryOnRows(readyBot, preparedSelection, roomTakeover.to, roomTakeover) : []) store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color }, tool });
+      if (roomReset) {
+        store.appendMessage(threadId, {
+          role: "bot", kind: "activity", from: { botId: readyBot.id, name: readyBot.name, color: readyBot.color },
+          tool: { name: roomResetNote(readyBot.name, roomReset, threadLanguage(threadId)), ok: true },
+        });
+      }
+      if (roomReset || displaced) broadcast({ kind: "group", group: publicGroupState(store.group(groupId) ?? group) });
+      const roomShareNote = skillsHost.shareNote(bot, threadId, Boolean(workspace));
+      const clock = turnClockLine(Date.now(), hostTimeZone()), roomPick = cardContinuation ? "" : takeRoomPick(operation, readyBot.id) + roomReactionNotes.take(group.id, readyBot.id, userName); oneTimeInputTaken = Boolean(roomPick) || heldReplay.messageIds.length > 0;
+      const roomToolScope = toolScopeForTurn(readyBot.id), roomUserMcp = claudeUserMcpEnabled(cfg) && !managedPolicy.restrictsMcp();
+      const roomPromptKey = instance.driverKind === "codex"
+        ? [roomActor, roomProfile, codexRoomLaunchSections(roomSystem.sections)]
+        : roomSystem.stable;
+      const roomSession = roomSessions.dispatch({
+        threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
+        context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, roomSelection.model) }),
+        config: [roomPromptKey, cwd, roomSelection, turnApprovalMode, roomToolScope, roomUserMcp, integrations],
+        window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
       });
-    }
-    if (roomReset || displaced) broadcast({ kind: "group", group: publicGroupState(store.group(groupId) ?? group) });
-    const roomShareNote = skillsHost.shareNote(bot, threadId, Boolean(workspace));
-    const clock = turnClockLine(Date.now(), hostTimeZone()), roomPick = cardContinuation ? "" : takeRoomPick(operation, readyBot.id) + roomReactionNotes.take(group.id, readyBot.id, userName); oneTimeInputTaken = Boolean(roomPick) || heldReplay.messageIds.length > 0;
-    const roomToolScope = toolScopeForTurn(readyBot.id), roomUserMcp = claudeUserMcpEnabled(cfg) && !managedPolicy.restrictsMcp();
-    const roomPromptKey = instance.driverKind === "codex"
-      ? [roomActor, roomProfile, codexRoomLaunchSections(roomSystem.sections)]
-      : roomSystem.stable;
-    const roomSession = roomSessions.dispatch({
-      threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
-      context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, roomSelection.model) }),
-      config: [roomPromptKey, cwd, roomSelection, turnApprovalMode, roomToolScope, roomUserMcp, integrations],
-      window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
-    });
-    guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
+      guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
         ...roomSession.send,
         threadId,
         botId: readyBot.id,
@@ -10101,38 +10116,23 @@ async function runClaimedGroupMemberTurn(
         // Stop may have landed before the adapter had a process to interrupt: interrupt again now.
         await instance.adapter.interruptTurn(threadId).catch(() => {});
       })
-      .then((dispatch) => {
-        providerTurnId = dispatch.value.turnId;
-        roomSessions.bindTurn(threadId, internalGeneration, dispatch.value.turnId);
-        bindInternalCapabilityToProviderTurn(threadId, internalGeneration, dispatch.value.turnId);
-        orchestration?.onTurnStarted?.(dispatch.value.turnId);
-        if (abandoned) {
-          retireProviderTurn(dispatch.value.turnId);
-          clearCancelledProviderHandshake(threadId, retirementOwner);
-        }
-        if (dispatch.cancelled) {
-          retireProviderTurn(dispatch.value.turnId);
+        .then((dispatch) => {
+          providerTurnId = dispatch.value.turnId;
+          roomSessions.bindTurn(threadId, internalGeneration, dispatch.value.turnId);
+          bindInternalCapabilityToProviderTurn(threadId, internalGeneration, dispatch.value.turnId);
+          orchestration?.onTurnStarted?.(dispatch.value.turnId);
           onProviderHandshakeSettled?.();
-          finish("cancelled");
-          return;
-        }
-        onProviderHandshakeSettled?.();
-      })
-      .catch((err) => {
-        onProviderHandshakeSettled?.();
-        clearCancelledProviderHandshake(threadId, retirementOwner);
-        if (abandoned) return;
-        const message = err instanceof Error ? err.message : "turn failed";
-        store.appendMessage(threadId, {
-          role: "bot",
-          kind: "activity",
-          from: { botId: bot.id, name: bot.name, color: bot.color },
-          tool: failedTurnTool(message),
-        });
-        reportDispatchError(message);
-        watchdog.settle(threadId);
-        finish("dispatch_failed");
-      });
+          if (abandoned || dispatch.cancelled) {
+            retireProviderTurn(dispatch.value.turnId);
+            if (abandoned) clearCancelledProviderHandshake(threadId, retirementOwner);
+            if (dispatch.cancelled) finish("cancelled");
+            return;
+          }
+        })
+        .catch(dispatchFailed);
+    } catch (err) {
+      dispatchFailed(err);
+    }
   });
   // Revoke before any chained teammate work, so a retained proxy cannot act during the next member's generation.
   revokeInternalCapabilityGeneration(threadId, internalGeneration);
@@ -10300,7 +10300,7 @@ async function runClaimedGroupMemberTurn(
         hop + 1,
         spoken,
         undefined,
-        undefined,
+        onDispatchError,
         isCancelled,
         onProviderHandshakeStarted,
         onProviderHandshakeSettled,
