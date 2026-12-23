@@ -208,8 +208,8 @@ export function readManifest(botId: string): SkillManifest {
   if (!legacyRoot) return Object.create(null);
   const legacyPath = join(legacyRoot, "skills.json");
   if (!existsSync(legacyPath)) return Object.create(null);
-  const legacy = manifestFromFile(legacyPath) ?? Object.create(null);
-  const migrated: SkillManifest = {};
+  const legacy: SkillManifest = manifestFromFile(legacyPath) ?? Object.create(null);
+  const migrated: SkillManifest = Object.create(null);
   for (const [name, entry] of Object.entries(legacy)) {
     // No workspace-authored bit may carry enablement into secure state.
     const {
