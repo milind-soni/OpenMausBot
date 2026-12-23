@@ -53,6 +53,7 @@ const callSchema = z.object({
   /** Seconds to wait for the reply, for a caller that knows nothing in its path drops a quiet connection. */
   wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional(),
 });
+export type BotApiCall = z.output<typeof callSchema>;
 const switchSchema = z.object({ enabled: z.boolean() });
 
 type TurnOutcome = { ok: boolean; text: string; cards?: unknown };
@@ -103,6 +104,17 @@ export interface BotApiHostDeps {
   stopPlatformTurn?(botId: string, threadId: string): Promise<void>;
   waitMs?: number;
 }
+
+export type BotApiRunCall = (
+  botId: string,
+  call: BotApiCall,
+  turnStarted: () => void,
+  keyAsOwner: boolean,
+  bind?: (thread: string, messageId: string) => void,
+  sendId?: string,
+) => Promise<{ status: number; body: BotApiReply }>;
+
+export type BotApiThreadState = (botId: string, threadId: string) => BotApiReply;
 
 /** `detail` is kept with the call for the person; the caller only ever gets `message`, so no engine error, path or
  * internal wording leaves through the door. */
@@ -217,7 +229,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return finishedReply(after, threadId);
   }
 
-  async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: () => void, keyAsOwner: boolean, bind?: (thread: string, messageId: string) => void): Promise<{ status: number; body: BotApiReply }> {
+  async function runCall(botId: string, call: BotApiCall, turnStarted: () => void, keyAsOwner: boolean, bind?: (thread: string, messageId: string) => void, sendId?: string): Promise<{ status: number; body: BotApiReply }> {
     const store = deps.store;
     let threadId = call.thread;
     // A thread keeps what it was opened as: a fenced one stays fenced whatever the key does now.
@@ -259,7 +271,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         opened = true;
         store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true, ...(bind ? { botApiPlatform: true } : {}) });
       }
-      userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(imagePath && call.image ? { attachments: [{ kind: "image" as const, path: imagePath, mime: call.image.mime }] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
+      userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(sendId ? { sendId } : {}), ...(imagePath && call.image ? { attachments: [{ kind: "image" as const, path: imagePath, mime: call.image.mime }] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
       recordedImagePath = imagePath;
       imagePath = undefined;
     } finally {
@@ -596,5 +608,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry, close: platform.close };
+  return { manager, door, routes, retry, close: platform.close, runCall, threadState, latestApiReply, canConfine: deps.canConfine, included, claimRequest: deps.claimRequest };
 }
