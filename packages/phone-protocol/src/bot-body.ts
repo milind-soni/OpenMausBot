@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { DEFAULT_MASCOT_BODY, MASCOT_BODY_IDS } from "./mascot-bodies.ts";
-import { CARVED_BODY_IDS, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS, type CarvedBodyId } from "./carved-bodies.ts";
+import { CARVED_BODY_IDS, CHRISTMAS_BODY_IDS, DIWALI_BODY_IDS, HALLOWEEN_BODY_IDS, type CarvedBodyId } from "./carved-bodies.ts";
 import { OBJECT_BODY_IDS, type ObjectBodyId } from "./object-bodies.ts";
 import { WINKFOLD_BODY_IDS } from "./winkfold-bodies.ts";
 import type { MausColor } from "./wire.ts";
@@ -61,6 +61,18 @@ export const FESTIVALS = {
     coral: "jalebi",
     pink: "sparkler",
   }),
+  christmas: festival(CHRISTMAS_BODY_IDS, {
+    orange: "reindeer",
+    purple: "bauble",
+    teal: "elf",
+    red: "santa",
+    blue: "stocking",
+    cyan: "snowman",
+    green: "tree",
+    yellow: "bell",
+    coral: "gingerbread",
+    pink: "present",
+  }),
 };
 
 export type FestivalId = keyof typeof FESTIVALS;
@@ -69,4 +81,13 @@ export const FESTIVAL_IDS = Object.keys(FESTIVALS) as FestivalId[];
 
 export function isFestival(value: unknown): value is FestivalId {
   return typeof value === "string" && Object.hasOwn(FESTIVALS, value);
+}
+
+/** Skins that dress the bots for a festival other than their own id: Christmas Day is Christmas's light skin. */
+const FESTIVAL_SKINS: Record<string, FestivalId> = { "christmas-day": "christmas" };
+
+/** The festival a skin dresses the bots for, or null for an everyday skin. */
+export function festivalOf(skin: unknown): FestivalId | null {
+  if (isFestival(skin)) return skin;
+  return typeof skin === "string" && Object.hasOwn(FESTIVAL_SKINS, skin) ? FESTIVAL_SKINS[skin]! : null;
 }
