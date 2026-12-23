@@ -5,7 +5,7 @@
 // T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified:
 //   - apps/server/src/provider/acp/AntigravityProtocol.ts:850-945
 //     (step mapping, forwarded child toolCallId detection, and update_steps -> plan translation).
-import { acpPlanLinesEnabled } from "./acp/session-reports.ts";
+import { acpPlanLinesEnabled, planLine } from "./acp/session-reports.ts";
 
 export interface AntigravityPlanEntry {
   content: string;
@@ -55,6 +55,7 @@ const MAX_TRACKED_CALLS = 256;
 
 interface TrackedChecklistCall {
   mode: "plan" | "raw";
+  projected: boolean;
   header: Record<string, any>;
 }
 
@@ -105,13 +106,23 @@ export function createAntigravityUpdateStepsFilter(
       }
       if (!plansEnabled()) {
         if (terminal) calls.delete(key!);
-        else rememberCall(calls, key!, { mode: "raw", header: merged });
+        else rememberCall(calls, key!, { mode: "raw", projected: false, header: merged });
+        return { ...merged, sessionUpdate: "tool_call" };
+      }
+      const rawEntries = antigravityUpdateSteps(update.rawInput);
+      const entries = rawEntries && planLine(rawEntries) !== null ? rawEntries : undefined;
+      if (entries !== undefined) {
+        if (terminal) calls.delete(key!);
+        else rememberCall(calls, key!, { mode: "plan", projected: true, header: merged });
+        return { sessionUpdate: "plan", entries };
+      }
+      if (!prior.projected && terminal) {
+        calls.delete(key!);
         return { ...merged, sessionUpdate: "tool_call" };
       }
       if (terminal) calls.delete(key!);
-      else rememberCall(calls, key!, { mode: "plan", header: merged });
-      const entries = antigravityUpdateSteps(update.rawInput);
-      return entries === undefined ? null : { sessionUpdate: "plan", entries };
+      else rememberCall(calls, key!, { mode: "plan", projected: prior.projected, header: merged });
+      return null;
     }
 
     const matchesHeader = update.title === "Run update_steps"
@@ -119,12 +130,14 @@ export function createAntigravityUpdateStepsFilter(
     if (!matchesHeader) return update;
 
     if (!plansEnabled() || update.status === "failed") {
-      if (!terminal && key !== null) rememberCall(calls, key, { mode: "raw", header: { ...update } });
+      if (!terminal && key !== null) rememberCall(calls, key, { mode: "raw", projected: false, header: { ...update } });
       return update;
     }
-    if (!terminal && key !== null) rememberCall(calls, key, { mode: "plan", header: { ...update } });
 
-    const entries = antigravityUpdateSteps(update.rawInput);
+    const rawEntries = antigravityUpdateSteps(update.rawInput);
+    const entries = rawEntries && planLine(rawEntries) !== null ? rawEntries : undefined;
+    if (entries === undefined && (terminal || key === null)) return update;
+    if (!terminal && key !== null) rememberCall(calls, key, { mode: "plan", projected: entries !== undefined, header: { ...update } });
     return entries === undefined ? null : { sessionUpdate: "plan", entries };
   };
 }

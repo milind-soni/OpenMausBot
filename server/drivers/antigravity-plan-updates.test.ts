@@ -603,6 +603,102 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(done).toMatchObject({ ok: false });
     expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", stalled: true }));
   }, 30_000);
+
+  it("flushes pre-tool text on deduplicated update_steps start and falls back to raw tool calls for malformed update_steps", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("OMB_ACP_PLAN_LINES", "1");
+    ensureDirs();
+
+    const dir = mkdtempSync(join(tmpdir(), "omb-agy-plan-edge-"));
+    scratchDirs.push(dir);
+    const script = join(dir, "fake-plan-edge.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-edge" } });
+  if (msg.method === "session/prompt") {
+    const text = msg.params?.prompt?.[0]?.text ?? "";
+    if (text === "seed") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "s1", title: "Run update_steps", kind: "other", status: "completed", rawInput: { steps: [{ title: "Same step", status: "in_progress" }] } } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Seeded." } } } });
+    } else if (text === "dedup-thought") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working through the folder." } } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "s2", title: "Run update_steps", kind: "other", status: "in_progress", rawInput: { steps: [{ title: "Same step", status: "in_progress" }] } } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call_update", toolCallId: "s2", status: "completed" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking after tool with no final reply" } } } });
+    } else if (text === "malformed-single") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "m1", title: "Run update_steps", kind: "other", status: "completed", rawInput: { steps: "bad" } } } });
+    } else if (text === "malformed-stream") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call", toolCallId: "m2", title: "Run update_steps", kind: "other", status: "pending" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-edge", update: { sessionUpdate: "tool_call_update", toolCallId: "m2", status: "completed", rawInput: {} } } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-plan-edge");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      updateFilter: antigravityUpdateFilter,
+      trackFilteredTools: true,
+    });
+    const instance = await driver.create({
+      instanceId: "plan-edge-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    instances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const seed = await instance.adapter.sendTurn({ threadId: "t-edge", text: "seed", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === seed.turnId))
+      .toMatchObject({ ok: true });
+
+    const dedup = await instance.adapter.sendTurn({ threadId: "t-edge", text: "dedup-thought", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === dedup.turnId))
+      .toMatchObject({ ok: false, stopReason: "ended_after_tools" });
+
+    const malformedSingle = await instance.adapter.sendTurn({ threadId: "t-edge", text: "malformed-single", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === malformedSingle.turnId))
+      .toMatchObject({ ok: true });
+    expect(recorder.events).toContainEqual(expect.objectContaining({
+      turnId: malformedSingle.turnId,
+      type: "item.completed",
+      itemType: "tool",
+      itemId: "m1",
+    }));
+
+    const malformedStream = await instance.adapter.sendTurn({ threadId: "t-edge", text: "malformed-stream", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === malformedStream.turnId))
+      .toMatchObject({ ok: true });
+    expect(recorder.events).toContainEqual(expect.objectContaining({
+      turnId: malformedStream.turnId,
+      type: "item.completed",
+      itemType: "tool",
+      itemId: "m2",
+    }));
+  }, 30_000);
 });
 
 describe("antigravityUpdateFilter", () => {
