@@ -1,12 +1,24 @@
 import { z } from "zod";
 
 import type { MeetingBlockerAction, WireGroup, WireMessage } from "../../shared/wire.ts";
+import type { MeetingCutOff } from "../../shared/meeting-cut-off.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { meetingMinutes } from "../meeting-record.ts";
 import { parseSendId } from "../send-idempotency.ts";
 import type { MeetingItem, MeetingRecord, MeetingRefusal, RoomMeetings } from "../room-meetings.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+
+export interface MeetingLineHandlers {
+  /** A spoken line for a room meeting: taken only from whoever started it, in its thread, while it is open. */
+  meetingLine?(auth: RequestAuth, groupId: string, threadId: string, meetingId: string): { status: number; code: string; error: string } | null;
+  /** The meeting took a new spoken line (a retry of the same send is not one). */
+  meetingLineTaken?(meetingId: string): void;
+  /** The person spoke again in this meeting: what its director was still silently deciding goes with the new line. */
+  meetingHearing?(meetingId: string, cutOff?: MeetingCutOff | null): void;
+  /** A meeting is going on in this thread: none of its lines is steered into a running turn. */
+  meetingOpen?(threadId: string): boolean;
+}
 
 export interface RoomMeetingRouteDeps {
   meetings: RoomMeetings;
