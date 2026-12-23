@@ -2,6 +2,7 @@ import {
   createChannelDrain, drainChannelMessages, QUEUED_CHANNEL_START_FAILURE, queuedChannelInput,
   type ChannelQueueDrainResult, type ChannelQueueItem,
 } from "../channel-queue.ts";
+import { pressedTarget } from "../replies.ts";
 import { settleChatFollowups } from "../message-db.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
@@ -17,7 +18,7 @@ export interface RoomQueueDrainDeps {
   working(groupId: string, threadId: string): boolean;
   replyTarget(threadId: string, replyToId: string | undefined): Message | undefined;
   start(groupId: string, text: string, replyTo: Message | undefined, sendId: string | undefined, mode: "chat" | "goal", queueId: string, options: {
-    threadId: string; sender?: ResolvedSender; trigger?: UsageTrigger; queuedGroup: ChannelQueueItem[]; mentions: string[]; pointed?: RoomPick; meetingId?: string;
+    threadId: string; sender?: ResolvedSender; trigger?: UsageTrigger; queuedGroup: ChannelQueueItem[]; mentions: string[]; pointed?: RoomPick; meetingId?: string; widgetBotId?: string;
   }): void;
   /** Undefined when the meeting's record is lost. */
   meetingState(meetingId: string): MeetingState | undefined;
@@ -45,14 +46,14 @@ export function createRoomQueueDrain(deps: RoomQueueDrainDeps): (watchThreadId?:
       try {
         // Without its meeting the line would run as ordinary room work, above the level meetings keep to.
         if (head.meetingId && !deps.meetingState(head.meetingId)) throw new Error("its meeting could not be found");
-        deps.start(groupId, text, deps.replyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
+        deps.start(groupId, text, pressedTarget(deps.replyTarget(threadId, last.replyToId), last.widgetPress), last.sendId, last.mode, last.id, {
           threadId, sender: head.sender, trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
-          queuedGroup: items, mentions, pointed, ...(head.meetingId ? { meetingId: head.meetingId } : {}),
+          queuedGroup: items, widgetBotId: head.widgetBotId, mentions, pointed, ...(head.meetingId ? { meetingId: head.meetingId } : {}),
         });
       } catch (error) {
         for (const item of items) {
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
-            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
+            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender, ...(item.widgetPress ? { widgetPress: item.widgetPress } : {}) });
           }
         }
         store.appendMessage(threadId, {
