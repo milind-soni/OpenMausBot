@@ -238,6 +238,10 @@
             "type": "string",
             "description": "The complete message to post, written for the room to read as it stands."
           },
+          "thread_id": {
+            "type": "string",
+            "description": "A thread id from post_to_room or list_threads(group_id)."
+          },
           "attach_voice_note": {
             "type": "boolean",
             "description": "True to attach this turn's send_voice_note recording; the message is its caption. Call send_voice_note first."
