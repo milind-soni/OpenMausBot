@@ -1,10 +1,25 @@
 import { expect, it } from "vitest";
-import { compactBudget, compactionReading, contextWindowFor, shouldCompact, DEFAULT_CONTEXT_WINDOW } from "./context-budget.ts";
+import { compactBudget, compactionReading, contextWindowFor, knownContextWindow, shouldCompact, DEFAULT_CONTEXT_WINDOW } from "./context-budget.ts";
 
 it("keeps compaction reachable below small model windows", () => {
   expect(compactBudget(8_000)).toBe(6_400);
   expect(compactBudget(2_000, 20_000)).toBe(1_800);
   expect(compactBudget(100_000, 0.7, 50_000)).toBe(45_000);
+});
+
+it("takes a model's window from its engine's catalog before its name, and knows none for a model neither names", () => {
+  const catalog = { default: "claude-opus-5-6", options: [
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6", contextWindow: 1_000_000 },
+    { id: "claude-opus-5-5", label: "claude-opus-5-5", custom: true, contextWindow: 500_000 },
+    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+  ] };
+  expect(knownContextWindow("claude-opus-5-6", catalog)).toBe(1_000_000);
+  expect(knownContextWindow("claude-opus-5-5", catalog)).toBe(500_000);
+  expect(knownContextWindow("claude-sonnet-4-6", catalog)).toBe(200_000);
+  expect(knownContextWindow("MiniMax-M3", catalog)).toBeUndefined();
+  expect(contextWindowFor("claude-opus-5-5", catalog)).toBe(500_000);
+  expect(contextWindowFor("claude-opus-5-5", catalog, 200_000)).toBe(200_000);
+  expect(contextWindowFor("MiniMax-M3", catalog)).toBe(DEFAULT_CONTEXT_WINDOW);
 });
 
 it("rejects invalid window values and ignores invalid provider readings", () => {
