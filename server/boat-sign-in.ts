@@ -184,11 +184,15 @@ export class BoatSignIn {
     // The tokens are held here for the life of the process: none may reach a log or a transcript.
     addHeldSecretScrubber((text) => {
       let out = text;
-      for (const secret of [this.document?.access, this.document?.refresh]) {
-        if (secret && secret.length >= 12 && out.includes(secret)) out = out.split(secret).join(HELD_SECRET_MASK);
+      for (const secret of this.maskedTokens()) {
+        if (out.includes(secret)) out = out.split(secret).join(HELD_SECRET_MASK);
       }
       return out;
-    });
+    }, { source: "boat", count: () => this.maskedTokens().length });
+  }
+
+  private maskedTokens(): string[] {
+    return [this.document?.access, this.document?.refresh].filter((secret): secret is string => Boolean(secret && secret.length >= 12));
   }
 
   get enabled(): boolean {
