@@ -201,7 +201,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { base, store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 describe("reordering the bot queue", () => {
@@ -573,6 +573,28 @@ describe("Retry on a line a caller sent through the Bot API", () => {
     const answer = await edit(sent.id, { threadId, text: "Sum up the report", sendId: SEND });
     expect(answer).toMatchObject({ status: 202, body: { ok: true, message: { text: "Sum up the report", via: "api", sendId: SEND } } });
     expect(calls).toEqual([[bot.id, threadId, expect.objectContaining({ id: sent.id }), SEND]]);
+    expect(state.started).toEqual([]);
+  });
+
+  it("keeps the active branch pinned while an owner API call awaits teammates", async () => {
+    let working = true;
+    const { base, store, bot, threadId } = await fixture({ botApiWorking: () => working });
+    const earlier = store.appendMessage(threadId, { role: "user", kind: "text", text: "earlier" });
+    const sent = store.branchMessage(threadId, earlier.id, "delegate", undefined, undefined, undefined, { via: "api" })!;
+    const select = () => fetch(`${base}/api/bots/${bot.id}/active-branch`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, messageId: earlier.id }),
+    });
+    expect((await select()).status).toBe(409);
+    expect(store.activeLeaf(threadId)).toBe(sent.id);
+    working = false;
+    expect((await select()).status).toBe(200);
+    expect(store.activeLeaf(threadId)).toBe(earlier.id);
+  });
+
+  it("refuses a changed API message while the owner request awaits teammates", async () => {
+    const { store, threadId, state, edit } = await fixture({ botApiWorking: () => true });
+    const sent = store.appendMessage(threadId, { role: "user", kind: "text", text: "original", via: "api" });
+    expect((await edit(sent.id, { threadId, text: "replacement" })).status).toBe(409);
     expect(state.started).toEqual([]);
   });
 

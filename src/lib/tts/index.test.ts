@@ -11,6 +11,9 @@ class FakeAudio {
   src: string;
   playbackRate = 1;
   preservesPitch = false;
+  duration = NaN;
+  currentTime = 0;
+  ontimeupdate: (() => void) | null = null;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
   pause = vi.fn();
@@ -36,6 +39,32 @@ describe("Speaker lifecycle", () => {
     vi.stubGlobal("Audio", FakeAudio);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice-test");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+
+  it("follows a long audio clip in phrases and ignores timing events from an interrupted clip", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ followCaptions: true });
+    const first = "Which automation should I prototype first?";
+    const second = "Would a web or desktop prototype be better?";
+    stream.push(first + " " + second);
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    const clip = FakeAudio.latest!;
+    const update = clip.ontimeupdate!;
+    expect(speaker.state.caption).toBe(first);
+    update();
+    expect(speaker.state.caption).toBe(first);
+    clip.duration = 8;
+    clip.currentTime = 6;
+    update();
+    expect(speaker.state.caption).toBe(second);
+    speaker.stop();
+    await finished;
+    expect(clip.ontimeupdate).toBeNull();
+    clip.currentTime = 0;
+    update();
+    expect(speaker.state).toEqual({ status: "idle" });
   });
 
   it("resumes the same clip and plays the following block only after it ends", async () => {
@@ -103,6 +132,25 @@ describe("Speaker lifecycle", () => {
     expect(FakeAudio.latest!.play).not.toHaveBeenCalled();
     expect(speaker.state.status).toBe("paused");
     speaker.resume();
+    expect(FakeAudio.latest!.play).toHaveBeenCalledOnce();
+    FakeAudio.latest!.onended?.();
+    await finished;
+  });
+
+  it("holds a reply whose first sound is still being made", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ messageId: "reply" });
+    speaker.pause();
+    speaker.resume();
+    expect(speaker.state.status).toBe("preparing");
+    speaker.pause();
+    stream.push("First.");
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    expect(FakeAudio.latest!.play).not.toHaveBeenCalled();
+    speaker.resume();
+    expect(speaker.state).toMatchObject({ status: "speaking", caption: "First." });
     expect(FakeAudio.latest!.play).toHaveBeenCalledOnce();
     FakeAudio.latest!.onended?.();
     await finished;
@@ -746,6 +794,7 @@ describe("local system voice stream", () => {
     voice: SpeechSynthesisVoice | null = null;
     rate = 1;
     onstart: (() => void) | null = null;
+    onboundary: ((event: { charIndex: number }) => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((event: { error: string }) => void) | null = null;
 
@@ -776,6 +825,23 @@ describe("local system voice stream", () => {
     await finished;
     if (error === "audio-busy") expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(String));
     else expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("uses local word boundaries to advance meeting captions without splitting synthesis", async () => {
+    const speaker = new Speaker();
+    const first = "Which repo should I look into first?";
+    const second = "The fastest growing one or the most popular one?";
+    const finished = speaker.speak(first + " " + second, { followCaptions: true });
+    await vi.waitFor(() => expect(spoken).toHaveLength(1));
+    const clip = spoken[0]!;
+    clip.onstart?.();
+    expect(speaker.state.caption).toBe(first);
+    clip.onboundary?.({ charIndex: first.length + 1 });
+    expect(speaker.state.caption).toBe(second);
+    expect(clip.text).toBe(first + " " + second);
+    clip.onend?.();
+    await finished;
+    expect(clip.onboundary).toBeNull();
   });
 
   it("pauses and resumes the local voice without replacing the utterance", async () => {

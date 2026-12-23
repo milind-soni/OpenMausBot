@@ -134,6 +134,7 @@
     "jmespath": "0.16.0",
     "jose": "6.2.10",
     "katex": "^0.16.47",
+    "livekit-client": "2.23.0",
     "lucide-react": "^0.539.0",
     "mailparser": "3.14.1",
     "mammoth": "^1.11.0",

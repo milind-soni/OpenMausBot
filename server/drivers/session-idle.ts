@@ -19,8 +19,6 @@ import { stoppedForBotMemory } from "../bot-memory-cap.ts";
 import { ENGINE_MAX_BYTES, engineMemory, memoryFloor, type EngineMemory } from "../engine-memory.ts";
 import { onThreadSeen, seenWithin } from "../thread-presence.ts";
 
-export type IdleScope = "per-chat" | "per-bot" | "shared";
-
 /** What the room allows of an idle time: the time scaled by `factor` (1 with room to spare, down to 0.1), never below
  * `minimumMs`. */
 export const idleAfter = (baseMs: number, minimumMs: number, factor: number): number => Math.max(minimumMs, Math.round(baseMs * Math.min(1, Math.max(0.1, factor))));
