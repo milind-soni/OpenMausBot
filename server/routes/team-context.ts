@@ -62,8 +62,11 @@ export function createTeamContextRoutes(deps: TeamContextRouteDeps): RouteHandle
       const section = sectionContextKey(url.searchParams.get("section") ?? "");
       const body = method === "DELETE" ? { expectedRevision: url.searchParams.get("revision") } : await readBody(req);
       if (!body || typeof body.expectedRevision !== "string" || !body.expectedRevision) return json(res, 428, { error: "Reload this memory and send its expectedRevision." });
-      const before = teamMemory.list(section).find((entry) => entry.id === m![1]);
+      const before = teamMemory.list(section, true).find((entry) => entry.id === m![1]);
       try {
+        if (before?.source.threadId && (before.status === "accepted" || before.status === "deleted")) {
+          deps.settleNote(before, before.status === "accepted" ? "allow" : "deny");
+        }
         if (method === "DELETE") {
           if (!teamMemory.remove(section, m[1], body.expectedRevision)) return json(res, 404, { error: "no such entry" });
         } else if (body.accept === true) {

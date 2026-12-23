@@ -134,6 +134,8 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   const [review, setReview] = useState<boolean>();
   const [reviewError, setReviewError] = useState<string | null>(null);
   const reviewSaves = useRef(0);
+  const savingReview = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [edit, setEdit] = useState<Edit | null>(null);
   const dirtyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -221,9 +223,22 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
   const accept = (entry: Entry) =>
     run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ accept: true, expectedRevision: entry.revision }) }));
-  const chooseReview = (next: boolean) => void api(`/api/team-memory/review?${query}`, { method: "PUT", body: JSON.stringify({ review: next }) })
-    .then((saved: { review: boolean }) => { reviewSaves.current += 1; setReview(saved.review); setReviewError(null); })
-    .catch((cause: unknown) => setReviewError(cause instanceof Error ? cause.message : String(cause)));
+  const chooseReview = async (next: boolean) => {
+    if (savingReview.current || next === review) return;
+    savingReview.current = true;
+    setReviewBusy(true);
+    try {
+      const saved: { review: boolean } = await api(`/api/team-memory/review?${query}`, { method: "PUT", body: JSON.stringify({ review: next }) });
+      reviewSaves.current++;
+      setReview(saved.review);
+      setReviewError(null);
+    } catch (cause) {
+      setReviewError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      savingReview.current = false;
+      setReviewBusy(false);
+    }
+  };
   const remove = (entry: Entry) => run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}&revision=${entry.revision}`, { method: "DELETE" }));
   const restore = (entry: Entry, { name, detail }: { name: string; detail: string }) => {
     if (name === entry.name && detail === entry.detail) return;
@@ -306,8 +321,10 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             {review !== undefined && (
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
                 <span>{t("teamMemory.botNotes")}</span>
-                <Segmented label={t("teamMemory.botNotes")} value={review ? "ask" : "share"} onChange={(next) => chooseReview(next === "ask")}
+                <fieldset disabled={reviewBusy}>
+                  <Segmented label={t("teamMemory.botNotes")} value={review ? "ask" : "share"} onChange={(next) => chooseReview(next === "ask")}
                   options={[{ value: "share", label: t("teamMemory.shareAtOnce") }, { value: "ask", label: t("teamMemory.askFirst") }]} />
+                </fieldset>
                 {reviewError && <span role="alert" className="text-[12px] text-danger">{reviewError}</span>}
               </div>
             )}

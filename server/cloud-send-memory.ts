@@ -12,7 +12,7 @@ import { MEMORY_INDEX, memoryOverview, parseMemoryPath, readMemoryDoc } from "./
 import { adoptLearned, learnedState, type LearnedFact } from "./profile-learned.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
-import { readNoteReview, writeNoteReview, readSectionContext, readSections, sectionContextKey, writeSectionContext } from "./section-context.ts";
+import { ensureSections, readNoteReview, writeNoteReview, readSectionContext, readSections, sectionContextKey, writeSectionContext } from "./section-context.ts";
 import type { BotRecord } from "./store.ts";
 import type { TeamMemory, TeamMemoryEntry } from "./team-memory.ts";
 import { readMemoryFile } from "./workspace.ts";
@@ -129,6 +129,7 @@ async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
   }
   for (const team of body.teams ?? []) {
     const section = sectionContextKey(team.section);
+    if (team.review || team.context?.trim() || team.memory.length) ensureSections([section]);
     if (team.context?.trim()) {
       const current = readSectionContext(section)?.text ?? "";
       const next = mergeMemoryText(current, team.context);
