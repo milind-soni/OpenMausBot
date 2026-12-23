@@ -35,6 +35,7 @@ globalThis.fetch = async (input, init) => {
     case "sendRichMessage":
       appendFileSync(join(dir, "telegram-outbox.jsonl"), JSON.stringify({ ...body, text: body.rich_message.markdown }) + "\n");
       return ok(true);
+    case "sendMessageDraft": return ok(true);
     case "sendVoice":
     case "sendChatAction":
     case "sendMessage":
