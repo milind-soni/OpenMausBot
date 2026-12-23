@@ -10,7 +10,7 @@
 //     (plugin manifest precedence).
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants, type Dirent } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ANTIGRAVITY_APP_DATA_DIR } from "./antigravity-profile-paths.ts";
 
@@ -33,6 +33,8 @@ const TERMINAL_PROFILE_MCP_STATUSES = new Set([
 export const ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS: readonly number[] = [25, 50, 75, 100, 125, 125];
 export const ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS = 250;
 export const ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS = 10_000;
+export const ANTIGRAVITY_MCP_DISCOVERY_TIMEOUT_MS = 2_000;
+export const ANTIGRAVITY_CONFIG_MAX_BYTES = 1024 * 1024;
 export const ANTIGRAVITY_LOG_MAX_BYTES = 256 * 1024;
 
 const ANTIGRAVITY_LOGS_SEGMENTS = [ANTIGRAVITY_APP_DATA_DIR, "logs"] as const;
@@ -56,14 +58,80 @@ function parseJsonRecord(raw: string): Record<string, unknown> | null {
   }
 }
 
-async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readFile(filePath, "utf8");
-  } catch {
-    return null;
+function raceWithDeadline<T>(
+  work: Promise<T>,
+  timeoutMs: number | undefined,
+  signal: AbortSignal | undefined,
+  fallback: T,
+): Promise<T> {
+  if (signal?.aborted || (timeoutMs !== undefined && timeoutMs <= 0)) {
+    void work.catch(() => {});
+    return Promise.resolve(fallback);
   }
-  return parseJsonRecord(raw);
+  if (timeoutMs === undefined && !signal) return work;
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => finish(fallback);
+    if (timeoutMs !== undefined) timer = setTimeout(() => finish(fallback), timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    work.then(finish, () => finish(fallback));
+  });
+}
+
+type BoundedFileRead =
+  | { status: "missing" }
+  | { status: "invalid" }
+  | { status: "ok"; text: string };
+
+// Security: O_NONBLOCK + fstat.isFile() rejects FIFOs and special files without blocking even inside
+// symlinked plugin directories, and caps memory per config or manifest read.
+async function readBoundedRegularFile(
+  filePath: string,
+  maxBytes = ANTIGRAVITY_CONFIG_MAX_BYTES,
+): Promise<BoundedFileRead> {
+  let flags = fsConstants.O_RDONLY;
+  if (process.platform !== "win32" && typeof fsConstants.O_NONBLOCK === "number") flags |= fsConstants.O_NONBLOCK;
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(filePath, flags);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? { status: "missing" } : { status: "invalid" };
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxBytes) return { status: "invalid" };
+    const limit = maxBytes + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const chunkSize = Math.min(Math.max(info.size || 4096, 4096), 64 * 1024);
+    while (total < limit) {
+      const buf = Buffer.allocUnsafe(Math.min(chunkSize, limit - total));
+      const { bytesRead } = await handle.read(buf, 0, buf.length, total);
+      if (bytesRead === 0) break;
+      chunks.push(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+      total += bytesRead;
+    }
+    if (total > maxBytes) return { status: "invalid" };
+    return { status: "ok", text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch {
+    return { status: "invalid" };
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function readJsonRecord(filePath: string): Promise<Record<string, unknown> | null> {
+  const read = await readBoundedRegularFile(filePath);
+  return read.status === "ok" ? parseJsonRecord(read.text) : null;
 }
 
 function isDirectoryCandidate(entry: Dirent): boolean {
@@ -110,13 +178,10 @@ async function isAntigravityPluginLoaded(
 ): Promise<boolean> {
   if (enabled === false) return false;
   for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
-    let raw: string;
-    try {
-      raw = await readFile(join(pluginDirectory, ...segments), "utf8");
-    } catch {
-      continue;
-    }
-    const manifest = parseJsonRecord(raw.replace(/^\uFEFF/, ""));
+    const read = await readBoundedRegularFile(join(pluginDirectory, ...segments));
+    if (read.status === "missing") continue;
+    if (read.status === "invalid") return false;
+    const manifest = parseJsonRecord(read.text.replace(/^\uFEFF/, ""));
     if (!manifest) return false;
     if (manifest.disabled !== undefined && typeof manifest.disabled !== "boolean") return false;
     return manifest.disabled !== true || enabled === true;
@@ -124,9 +189,22 @@ async function isAntigravityPluginLoaded(
   return false;
 }
 
-export async function readAntigravityProfileMcpNames(profileDirectory: string): Promise<string[]> {
+export interface ReadAntigravityProfileMcpNamesOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function readAntigravityProfileMcpNamesInner(
+  profileDirectory: string,
+  deadline: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<string[]> {
+  const cancelled = () => Boolean(signal?.aborted) || (deadline !== undefined && Date.now() >= deadline);
+  if (cancelled()) return [];
+
   const configDirectory = join(profileDirectory, "config");
   const names = await readEnabledMcpNames(join(configDirectory, "mcp_config.json"));
+  if (cancelled()) return [];
 
   const pluginsDirectory = join(configDirectory, "plugins");
   let entries: Dirent[];
@@ -135,6 +213,7 @@ export async function readAntigravityProfileMcpNames(profileDirectory: string): 
   } catch {
     return names;
   }
+  if (cancelled()) return [];
   const plugins = entries
     .filter(isDirectoryCandidate)
     .map((entry) => entry.name)
@@ -143,15 +222,46 @@ export async function readAntigravityProfileMcpNames(profileDirectory: string): 
 
   const pluginPreferences = await readPluginPreferences(join(configDirectory, "config.json"));
   for (const plugin of plugins) {
+    if (cancelled()) return [];
     const pluginDirectory = join(pluginsDirectory, plugin);
     if (!(await isAntigravityPluginLoaded(pluginDirectory, pluginPreferences?.[plugin]?.enabled))) {
       continue;
     }
+    if (cancelled()) return [];
     // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
     const pluginNames = await readEnabledMcpNames(join(pluginDirectory, "mcp_config.json"));
     names.push(...pluginNames.map((name) => `${plugin}_${name}`));
   }
-  return names;
+  return cancelled() ? [] : names;
+}
+
+export function readAntigravityProfileMcpNames(
+  profileDirectory: string,
+  options?: ReadAntigravityProfileMcpNamesOptions,
+): Promise<string[]> {
+  const timeoutMs = options?.timeoutMs;
+  const signal = options?.signal;
+  const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+  return raceWithDeadline(
+    readAntigravityProfileMcpNamesInner(profileDirectory, deadline, signal),
+    timeoutMs,
+    signal,
+    [],
+  );
+}
+
+export async function prepareAntigravityMcpLogArgs(
+  profileDirectory: string,
+  options?: ReadAntigravityProfileMcpNamesOptions,
+): Promise<string[]> {
+  const timeoutMs = options?.timeoutMs ?? ANTIGRAVITY_MCP_DISCOVERY_TIMEOUT_MS;
+  const signal = options?.signal;
+  const deadline = Date.now() + timeoutMs;
+  const names = await readAntigravityProfileMcpNames(profileDirectory, { timeoutMs, signal });
+  if (names.length === 0) return [];
+  const remaining = deadline - Date.now();
+  const logFile = await raceWithDeadline(prepareAntigravityLogFile(profileDirectory), remaining, signal, null);
+  return logFile ? ["--log-file", logFile] : [];
 }
 
 export function extractAntigravityLogPort(logText: string): number | null {
@@ -430,10 +540,13 @@ export async function waitForAntigravityProfileMcpServers({
   fetchImpl = fetch,
 }: WaitForAntigravityProfileMcpServersInput): Promise<void> {
   if (signal?.aborted || timeoutMs <= 0) return;
-  const names = await readAntigravityProfileMcpNames(profileDirectory);
-  if (names.length === 0) return;
-
   const deadline = Date.now() + timeoutMs;
+  const names = await readAntigravityProfileMcpNames(profileDirectory, {
+    timeoutMs: deadline - Date.now(),
+    signal,
+  });
+  if (names.length === 0 || signal?.aborted || deadline - Date.now() <= 0) return;
+
   const port = await discoverLogPort(profileDirectory, logFile, deadline, signal);
   if (port === null) return;
 

@@ -9,8 +9,7 @@ import {
   confineAntigravityLogFile,
   extractLogFileArg,
   onChildProcessEnded,
-  prepareAntigravityLogFile,
-  readAntigravityProfileMcpNames,
+  prepareAntigravityMcpLogArgs,
   removeConfinedAntigravityLogFile,
   waitForAntigravityProfileMcpServers,
 } from "./antigravity-mcp-ready.ts";
@@ -264,13 +263,11 @@ const support: AcpSupport = {
     launched.set(instanceId, { version: runtime.version, nativeCli });
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
-    let ephemeralArgs: string[] | undefined;
     // Security: under botBox (--unshare-net), the child's loopback is unreachable from the host and
     // polling 127.0.0.1 on the host could hit an unrelated local service.
-    if (nativeCli && !botBox.enabled() && (await readAntigravityProfileMcpNames(profile.directory)).length > 0) {
-      const logFile = await prepareAntigravityLogFile(profile.directory);
-      if (logFile) ephemeralArgs = ["--log-file", logFile];
-    }
+    const ephemeralArgs = nativeCli && !botBox.enabled()
+      ? () => prepareAntigravityMcpLogArgs(profile.directory)
+      : undefined;
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),

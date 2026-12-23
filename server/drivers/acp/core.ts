@@ -174,7 +174,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     env: Record<string, string | undefined>,
     config: AcpConfig,
     instanceId: string,
-  ): Promise<{ command: string; args?: string[]; ephemeralArgs?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
+  ): Promise<{ command: string; args?: string[]; ephemeralArgs?: () => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
     env: Record<string, string | undefined>,
@@ -887,7 +887,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           resolvedModel !== undefined && resolvedModel !== turn.model
             ? { ...turn, model: resolvedModel }
             : turn;
-        let launch: { command: string; args?: string[]; ephemeralArgs?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
+        let launch: { command: string; args?: string[]; ephemeralArgs?: () => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
         try {
           launch = withSkillReads(support.resolveCommand
             ? await support.resolveCommand(env, turnConfig, instanceId)
@@ -920,8 +920,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         let launchedThisTurn = false;
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
         const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
-        const launchSession = () => {
-          const opened = openSession(threadId, launch, [...(launch.args ?? []), ...(launch.ephemeralArgs ?? []), ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
+        const launchSession = (extra: string[] = []) => {
+          const opened = openSession(threadId, launch, [...(launch.args ?? []), ...extra, ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel; opened.effort = cliTurn.effort;
           launchedThisTurn = true; if (opened.host.opened === 1) clock.spawned(Date.now());
           return opened;
@@ -947,10 +947,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const joining = sharedHost(hostKey, threadId, cwd);
           const admittingAt = Date.now();
           await turn.engineAdmission?.(joining ? "session" : "process", joining?.child.pid);
-          clock.waited("room", Date.now() - admittingAt);
+          clock.waited("room", Date.now() - admittingAt); const extra = joining ? [] : await launch.ephemeralArgs?.() ?? [];
           requireAvailable();
           if (active.has(threadId) && active.get(threadId) !== retry) throw new Error("a turn is already running on this thread");
-          session = launchSession();
+          session = launchSession(extra);
           sessions.set(threadId, session);
         }
       // `session` rebinds when the establishment retry respawns the child: never capture its connection.
@@ -1154,7 +1154,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (cursor && liveSessionId === cursor) {
                 session.current = null;
                 closeSession(threadId, "reestablish");
-                session = launchSession();
+                session = launchSession(await launch.ephemeralArgs?.() ?? []);
                 sessions.set(threadId, session);
                 session.current = current;
                 runtimeAcceptsImages = await handshake();

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -6,8 +7,13 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ensureDirs } from "../config.ts";
+import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { recordEvents } from "../testing/events.ts";
+import { createAcpDriver } from "./acp/core.ts";
 import {
+  ANTIGRAVITY_CONFIG_MAX_BYTES,
   ANTIGRAVITY_LOG_MAX_BYTES,
   ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS,
   ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS,
@@ -18,6 +24,7 @@ import {
   extractLogFileArg,
   onChildProcessEnded,
   prepareAntigravityLogFile,
+  prepareAntigravityMcpLogArgs,
   readAntigravityProfileMcpNames,
   removeConfinedAntigravityLogFile,
   waitForAntigravityProfileMcpServers,
@@ -25,6 +32,7 @@ import {
 
 const scratch: string[] = [];
 const servers: Server[] = [];
+const driverInstances: ProviderInstance[] = [];
 
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "omb-ag-mcp-ready-"));
@@ -73,6 +81,7 @@ async function createConfinedLogPath(profile: string): Promise<string> {
 }
 
 afterEach(async () => {
+  while (driverInstances.length) await driverInstances.pop()!.dispose();
   while (servers.length) {
     const server = servers.pop()!;
     await new Promise<void>((resolve) => {
@@ -582,4 +591,115 @@ describe("onChildProcessEnded", () => {
     detachedChild.emit("exit", 0, null);
     expect(detachedCb).not.toHaveBeenCalled();
   });
+});
+
+describe("bounded regular-file discovery and lazy spawn ephemeralArgs", () => {
+  it("skips FIFO and oversize config or plugin manifests without blocking", async () => {
+    const profile = tempDir();
+    const configDir = join(profile, "config");
+    const oversizePlugin = join(configDir, "plugins", "huge");
+    mkdirSync(oversizePlugin, { recursive: true });
+    writeFileSync(join(oversizePlugin, "plugin.json"), JSON.stringify({ name: "huge", pad: "x".repeat(ANTIGRAVITY_CONFIG_MAX_BYTES + 1024) }));
+    writeFileSync(join(oversizePlugin, "mcp_config.json"), JSON.stringify({ mcpServers: { never: { command: "node" } } }));
+
+    const hugeConfig = join(configDir, "mcp_config.json");
+    writeFileSync(hugeConfig, JSON.stringify({ mcpServers: { pad: { command: "x".repeat(ANTIGRAVITY_CONFIG_MAX_BYTES + 1024) } } }));
+    await expect(readAntigravityProfileMcpNames(profile, { timeoutMs: 2_000 })).resolves.toEqual([]);
+
+    if (process.platform !== "win32") {
+      const fifoProfile = tempDir();
+      const fifoConfigDir = join(fifoProfile, "config");
+      const fifoPluginDir = join(fifoConfigDir, "plugins", "pipe-plugin", ".antigravity-plugin");
+      mkdirSync(fifoPluginDir, { recursive: true });
+      execFileSync("mkfifo", [join(fifoConfigDir, "mcp_config.json")]);
+      execFileSync("mkfifo", [join(fifoPluginDir, "plugin.json")]);
+      // A higher-precedence FIFO manifest must stop loading instead of falling through to plugin.json.
+      writeFileSync(join(fifoConfigDir, "plugins", "pipe-plugin", "plugin.json"), JSON.stringify({ name: "pipe-plugin" }));
+      writeFileSync(join(fifoConfigDir, "plugins", "pipe-plugin", "mcp_config.json"), JSON.stringify({ mcpServers: { skip: { command: "node" } } }));
+
+      const started = Date.now();
+      await expect(readAntigravityProfileMcpNames(fifoProfile, { timeoutMs: 1_000 })).resolves.toEqual([]);
+      expect(Date.now() - started).toBeLessThan(800);
+    }
+  });
+
+  it("fails open immediately when discovery is aborted or its budget is exhausted", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { alpha: { command: "node" } } }));
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(readAntigravityProfileMcpNames(profile, { signal: aborted.signal })).resolves.toEqual([]);
+    await expect(readAntigravityProfileMcpNames(profile, { timeoutMs: 0 })).resolves.toEqual([]);
+    await expect(prepareAntigravityMcpLogArgs(profile, { signal: aborted.signal })).resolves.toEqual([]);
+    await expect(prepareAntigravityMcpLogArgs(profile, { timeoutMs: 0 })).resolves.toEqual([]);
+
+    const args = await prepareAntigravityMcpLogArgs(profile, { timeoutMs: 2_000 });
+    expect(args).toHaveLength(2);
+    expect(args[0]).toBe("--log-file");
+    expect(await confineAntigravityLogFile(profile, args[1]!)).toBe(args[1]);
+  });
+
+  it("invokes ephemeralArgs only on fresh interactive spawns, not pooled reuse or memoryText", async () => {
+    if (process.platform === "win32") return;
+    ensureDirs();
+    const dir = tempDir();
+    const script = join(dir, "fake-ephemeral-acp.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-ephem" } });
+  if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-ephem", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-ephemeral-acp");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const ephemeralSpy = vi.fn(async () => ["--log-file", join(dir, "unused.log")]);
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      resolveCommand: async () => ({ command: exe, ephemeralArgs: ephemeralSpy }),
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+    });
+    const instance = await driver.create({
+      instanceId: "ephemeral-lazy-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    driverInstances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const first = await instance.adapter.sendTurn({ threadId: "t-ephem", text: "one", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId)).toMatchObject({ ok: true });
+    expect(ephemeralSpy).toHaveBeenCalledTimes(1);
+
+    const second = await instance.adapter.sendTurn({ threadId: "t-ephem", text: "two", cwd: dir });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId)).toMatchObject({ ok: true });
+    expect(ephemeralSpy).toHaveBeenCalledTimes(1);
+
+    await expect(instance.generateMemoryText!("summarize", { timeoutMs: 10_000 })).resolves.toBe("ok");
+    expect(ephemeralSpy).toHaveBeenCalledTimes(1);
+  }, 30_000);
 });
