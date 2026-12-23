@@ -1,10 +1,10 @@
 ---
 title: Hindsight
-description: Give every bot long-term memory with Hindsight, a MausBot partner. Switch it on in Settings and paste your Hindsight Cloud key.
+description: Give your bots long-term memory with Hindsight, a MausBot partner. Switch it on in Settings and paste your Hindsight Cloud key.
 icon: Brain
 ---
 
-[Hindsight](https://hindsight.ai) is long-term memory for AI agents, and a MausBot partner. Turn it on once and every bot remembers what matters from earlier chats, so it picks up where you left off instead of starting cold.
+[Hindsight](https://hindsight.ai) is long-term memory for AI agents, and a MausBot partner. Bots with memory enabled can use it to pick up where you left off in earlier chats.
 
 By default it works beside each bot's own memory in MausBot, and nothing is replaced. If you would rather have Hindsight as the only memory, see [Use Hindsight instead of each bot's own memory](#use-hindsight-instead-of-each-bots-own-memory).
 
@@ -25,7 +25,7 @@ MausBot may also offer this once in a small card, **Give your bots long-term mem
 By default each bot gets its own memory bank in Hindsight, named `mausbot-` followed by the bot's id. Hindsight makes the bank the first time the bot saves something. You can [share one bank between all bots](#one-bank-for-all-bots) instead.
 
 - **Before a reply**, MausBot asks Hindsight for the bot's memories that fit your message and puts them in front of it. If Hindsight is slow or can't be reached, the bot replies without them.
-- **After a reply**, MausBot adds the exchange (your message and the bot's answer) to the bot's bank. In one-to-one chats, only the bot's main conversation is saved. See [Where memories are saved](#where-memories-are-saved).
+- **After a reply**, MausBot can save an exchange from the bot's main conversation. Group messages have separate controls. See [Where memories are saved](#where-memories-are-saved).
 - **During a task**, the bot can also search, reflect on and add to its memories with three built-in Hindsight tools. See [Only the API, with three tools in chat](#only-the-api-with-three-tools-in-chat).
 
 This happens in your one-to-one chats with a bot and in group rooms. Routines, webhooks, the Bot API and other bots' requests never pull memories in. A bot whose memory is off in its settings doesn't use Hindsight at all.
@@ -34,7 +34,7 @@ This happens in your one-to-one chats with a bot and in group rooms. Routines, w
 
 In a group room, each bot recalls from the same bank as in a one-to-one chat (its own, or the shared bank) with the same key. That bank holds what the bot learned in your private chats, so **anything the bot recalls from it can show up in the room's reply, and everyone in the room can read it**. Only switch Hindsight on if you are happy for the bots' rooms to draw on their private chats.
 
-What a room adds to the bank is unchanged: see [Where memories are saved](#where-memories-are-saved). By default a room saves nothing automatically, so a bot adds to the bank from a room only when it calls `hindsight_retain` itself.
+Automatic saving from rooms is off by default. A bot with permission to use `hindsight_retain` can still save information from a room.
 
 Hindsight isn't offered on a Team Cloud, where one bank per bot would mix what different people said.
 
@@ -44,7 +44,7 @@ Memories are looked up in every one-to-one chat you have with a bot and in group
 
 So something you say in a side conversation isn't saved automatically, and won't be in the bank for the bot's other chats. To have it remembered, say it in the main conversation, or ask the bot to save it with `hindsight_retain`, which works from any conversation where the bot has the [built-in tools](#only-the-api-with-three-tools-in-chat).
 
-Group rooms are separate. They are never treated as side conversations, and a bot's turns in a room are saved whether or not it is the main conversation, only when all of these hold: **Learn from group chats** is on (one switch for every bot, off by default, in the **Memory upkeep** card at **Bot Settings → Memory**), that bot's own **Memory** and **Memory upkeep** switches are on (the Learn from group chats switch only shows while they are), the bot is a member of the room, and the room isn't visible to fewer people than the bot is (a room more private than the bot never feeds its memory). Direct-message rooms and Cloud workspaces are never saved. Rooms recall from the bank whether or not they save to it: see [Rooms read the same bank](#rooms-read-the-same-bank).
+Group rooms are separate. They are never treated as side conversations, and a bot's turns in a room are saved whether or not it is the main conversation, only when all of these hold: **Learn from group chats** is on (one switch for every bot, off by default, in the **Memory upkeep** card at **Bot Settings → Memory**), that bot's own **Memory** and **Memory upkeep** switches are on (the Learn from group chats switch only shows while they are), the bot is a member of the room, and the room isn't visible to fewer people than the bot is (a room more private than the bot never feeds its memory). Direct-message rooms and Cloud workspaces are never saved. When eligible, a bot can send its reply and up to 12 messages since it last spoke, including other bots’ messages and speaker names. At least one message must come from a person. Rooms recall from the bank whether or not they save to it. For details, see [Rooms read the same bank](#rooms-read-the-same-bank).
 
 ## Use Hindsight instead of each bot's own memory
 

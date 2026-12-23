@@ -85,10 +85,12 @@ export function planShards(keys: readonly string[], weights: ShardWeights, count
 export class DurationSequencer extends BaseSequencer {
   // A CI runner has no record of earlier runs, so vitest starts the largest files first; a slow file of few lines then
   // started last and ran alone (evals/evals.test.ts, 75 s in December 2026). A shard starts its slowest files first.
+  // Not on Windows: its slowest files are the ones that start servers and write databases, and four of those at once ran
+  // several times slower and past their timeouts, for no shorter a shard.
   override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     const sorted = await super.sort(files);
-    if (!shard) return sorted;
+    if (!shard || process.platform === "win32") return sorted;
     const seconds = secondsOf(sorted.map((spec) => weightKey(root, spec.moduleId) ?? spec.moduleId), loadShardWeights(root));
     // Files of the same recorded seconds keep vitest's order: the largest first.
     return sorted.map((spec, i) => ({ spec, seconds: seconds[i] })).sort((a, b) => b.seconds - a.seconds).map(({ spec }) => spec);
