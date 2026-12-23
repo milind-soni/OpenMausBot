@@ -12424,8 +12424,6 @@
   "call.turns.saySomething": "말씀하세요…",
   "call.turns.tryMicrophone": "마이크 다시 시도",
   "call.turns.keysHint": "{keys}을(를) 누른 채 말하기 · Space로 끼어들기 · Esc로 끊기",
-  "call.group.sayNameOf": "멤버 이름({names})을 말하거나 ‘모두’라고 말하세요.",
-  "call.group.sayName": "멤버 이름을 말하거나 ‘모두’라고 말하세요.",
   "call.group.bringingIn": "그룹을 불러오는 중",
   "call.group.speaking": "{name}이(가) 말하는 중",
   "call.group.member": "그룹 멤버",
