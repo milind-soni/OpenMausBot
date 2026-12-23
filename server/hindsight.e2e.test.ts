@@ -12,6 +12,34 @@ const PHONE = { "x-openmausbot-companion": "1" };
 const MEMORY = "The launch venue is the Blue Room on Pier 7.";
 const OWN_MEMORY_RULES = "Your private long-term memory file is";
 
+it("recalls from a local bank without sending a credential", async () => {
+  const received: Array<{ path: string; auth?: string }> = [];
+  const stub = createServer((req, res) => {
+    received.push({ path: req.url ?? "", auth: req.headers.authorization });
+    req.resume();
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ results: [], success: true }));
+  });
+  await new Promise<void>(resolve => stub.listen(0, "127.0.0.1", resolve));
+  try {
+    const fixture = await launchVerificationServer({ ...process.env, OMB_HINDSIGHT_LOCAL_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}` });
+    try {
+      const api = async (path: string, method: string, payload: unknown) => {
+        const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+        expect(response.ok).toBe(true);
+        return response.json() as Promise<any>;
+      };
+      await api("/api/config", "PATCH", { hindsight: { enabled: true } });
+      const { bot } = await api("/api/bots", "POST", { name: "Memo" });
+      const control = (...args: string[]) => runControlOmb([...args, "--bot", bot.id, "--task", bot.threadId, "--url", fixture.info.url]);
+      await control("send", "--text", "Where is the launch?");
+      expect(await control("wait", "--timeout", "30")).toMatchObject({ status: "settled" });
+      expect(received.some(row => row.path.endsWith("/memories/recall"))).toBe(true);
+      expect(received.every(row => !row.auth)).toBe(true);
+    } finally { await fixture.close(); }
+  } finally { await new Promise<void>(resolve => stub.close(() => resolve())); }
+}, 90_000);
+
 async function body(req: IncomingMessage): Promise<any> {
   let raw = "";
   for await (const chunk of req) raw += chunk;
