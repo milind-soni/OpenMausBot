@@ -83,8 +83,7 @@ export function syncAntigravityAgentsHome(input: { profile: string; botId: strin
       } catch {}
     }
   } catch {}
-  // Only links ever leave: ours to a skill now off or gone, and any a boxed turn placed itself. Real folders are the
-  // bot's own and keep their names.
+  // A link a boxed turn planted itself is removed here too, so it cannot ride into the child.
   for (const name of readdirSync(skills)) {
     const link = join(skills, name);
     const current = linkTarget(link);
