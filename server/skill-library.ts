@@ -464,9 +464,13 @@ export function unassignLibrarySkill(
   if (!isSkillName(name)) return { absent: true };
   const listing = listLibrarySkills().find((skill) => skill.name === name);
   if (!listing || libraryGrantFor(bot, assigned ?? [])(listing) === null) return { absent: true };
-  setLibrarySkillOptOut(bot.id, name, true);
+  const remaining = assigned?.filter((skill) => skill !== name) ?? [];
+  // Only persist a per-bot opt-out when a wider grant (everyBot, department, or chief choice) would otherwise still apply.
+  if (libraryGrantFor(bot, remaining)(listing) !== null) {
+    setLibrarySkillOptOut(bot.id, name, true);
+  }
   return assigned?.includes(name)
-    ? { unassigned: true, assignedSkills: assigned.filter((skill) => skill !== name) }
+    ? { unassigned: true, assignedSkills: remaining }
     : { unassigned: true };
 }
 
