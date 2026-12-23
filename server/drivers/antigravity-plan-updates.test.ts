@@ -8,6 +8,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { createAcpDriver } from "./acp/core.ts";
+import { kiroUpdateFilter } from "./acp/kiro.ts";
 import {
   antigravityChildToolSessionId,
   antigravityUpdateSteps,
@@ -405,6 +406,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       authFailure: "continue",
       isAuthenticated: () => true,
       updateFilter: antigravityUpdateFilter,
+      trackFilteredTools: true,
     });
     const instance = await driver.create({
       instanceId: "plan-accounting-test",
@@ -434,6 +436,172 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ok: false,
       }),
     );
+  }, 30_000);
+
+  it("settles projected update_steps-only turns cleanly while keeping plain native ACP plan-only turns empty_turn", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("OMB_ACP_PLAN_LINES", "1");
+    ensureDirs();
+
+    const dir = mkdtempSync(join(tmpdir(), "omb-agy-plan-settle-"));
+    scratchDirs.push(dir);
+    const script = join(dir, "fake-plan-settle.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-settle" } });
+  if (msg.method === "session/prompt") {
+    const text = msg.params?.prompt?.[0]?.text ?? "";
+    if (text === "projected") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-settle",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "steps_only",
+            title: "Run update_steps",
+            kind: "other",
+            status: "in_progress",
+            rawInput: { steps: [{ title: "Track work", status: "in_progress" }] },
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-settle",
+          update: { sessionUpdate: "tool_call_update", toolCallId: "steps_only", status: "completed" },
+        },
+      });
+    } else {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-settle",
+          update: { sessionUpdate: "plan", entries: [{ content: "Native plan only", priority: "medium", status: "in_progress" }] },
+        },
+      });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-plan-settle");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      updateFilter: antigravityUpdateFilter,
+      trackFilteredTools: true,
+    });
+    const instance = await driver.create({
+      instanceId: "plan-settle-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    instances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const projected = await instance.adapter.sendTurn({ threadId: "t-projected", text: "projected", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === projected.turnId))
+      .toMatchObject({ ok: true });
+
+    const nativePlan = await instance.adapter.sendTurn({ threadId: "t-native-plan", text: "native", cwd: dir });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === nativePlan.turnId))
+      .toMatchObject({ ok: false, stopReason: "empty_turn" });
+  }, 30_000);
+
+  it("keeps hidden Kiro fetch_cloud_config calls out of runningTools so prompt idle stall recovery still fires", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("OPENMAUS_ACP_PROMPT_IDLE_TIMEOUT_MS", "200");
+    ensureDirs();
+
+    const dir = mkdtempSync(join(tmpdir(), "omb-kiro-idle-"));
+    scratchDirs.push(dir);
+    const script = join(dir, "fake-kiro-hang.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-kiro" } });
+  if (msg.method === "session/prompt") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-kiro",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "cloud-1",
+          title: "Fetching your cloud config",
+          status: "in_progress",
+          _meta: { kiro: { toolId: "fetch_cloud_config" } },
+        },
+      },
+    });
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-kiro-hang");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const driver = createAcpDriver({
+      driverKind: "kiroAgent",
+      displayName: "Fake Kiro",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      updateFilter: kiroUpdateFilter,
+    });
+    const instance = await driver.create({
+      instanceId: "kiro-idle-test",
+      displayName: "Fake Kiro",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    instances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-kiro-hang", text: "hi", cwd: dir });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000);
+    expect(done).toMatchObject({ ok: false });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", stalled: true }));
   }, 30_000);
 });
 

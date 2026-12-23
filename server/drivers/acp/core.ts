@@ -208,7 +208,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Sent as `clientCapabilities._meta` on initialize, where agents read vendor capabilities. */
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null; `calls` is this session's tool-call record, shared with permissionRequest. */
-  updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
+  updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null; trackFilteredTools?: boolean; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
   /** OpenMausBot's own MCP servers as this server's endpoints, no process each: always, or in each session whose agent's `initialize` says it reaches MCP servers by URL. */
   ownMcpOverHttp?: boolean | "advertised"; /** Under `ownMcpOverHttp: "advertised"`, whether an agent whose `initialize` advertises no MCP transport reaches MCP servers by URL anyway. */ takesUnadvertisedHttpMcp?(init: unknown): boolean; /** The agent's budget in bytes for all of a session's MCP tool definitions, by its `initialize` answer: OpenMausBot's own servers share it out. */ sessionToolBudget?(init: unknown): number | undefined;
   /** How many tools the agent lists of its own beside the MCP servers', counted against a provider's tool limit. */
@@ -691,8 +691,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
-          const raw = p.update ?? {}; if (raw.sessionUpdate === "tool_call" || raw.sessionUpdate === "tool_call_update") trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined);
-          const u = filterUpdate ? filterUpdate(raw, typeof p.sessionId === "string" ? p.sessionId : undefined) : raw;
+          const raw = p.update ?? {}; const u = filterUpdate ? filterUpdate(raw, typeof p.sessionId === "string" ? p.sessionId : undefined) : raw;
+          if (support.trackFilteredTools && (raw.sessionUpdate === "tool_call" || raw.sessionUpdate === "tool_call_update") && u?.sessionUpdate !== "tool_call" && u?.sessionUpdate !== "tool_call_update") { trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined); if (raw.status === "completed" && (typeof raw.toolCallId !== "string" || !raw.toolCallId || !current.endedToolIds.has(raw.toolCallId))) { if (typeof raw.toolCallId === "string" && raw.toolCallId) current.endedToolIds.add(raw.toolCallId); trackToolEndShown(current.state); } }
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
@@ -739,7 +739,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             case "tool_call": {
               current.flushAssistantText();
-              current.toolDetails.record(u, true);
+              trackRunningTool(current, u, "pending"); current.toolDetails.record(u, true);
               // ACP can send a tool_call already marked completed or failed (e.g. on a denied permission) with no
               // tool_call_update after it.
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
@@ -749,7 +749,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               break;
             }
             case "tool_call_update": {
-              current.toolDetails.record(u);
+              trackRunningTool(current, u); current.toolDetails.record(u);
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : undefined;
               if (itemId && isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId);
               const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds) : null;

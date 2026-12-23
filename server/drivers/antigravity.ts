@@ -247,6 +247,7 @@ const support: AcpSupport = {
   },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  trackFilteredTools: true,
   steer: ANTIGRAVITY_STEER,
   // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
   // connection is not always a model request.
