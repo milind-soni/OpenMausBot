@@ -9,7 +9,8 @@ export function useCallLevel(bridge: ReturnType<typeof speechBridge>, heard: str
   const [level, setLevel] = useState(0);
   const measured = recordsClips(bridge);
   useEffect(() => {
-    if (!measured || !active) return;
+    if (!measured) return;
+    if (!active) { setLevel(0); return; }
     return onSpeechLevel((rms) => setLevel(Math.min(1, rms * 20)));
   }, [measured, active]);
   useEffect(() => {
@@ -18,5 +19,5 @@ export function useCallLevel(bridge: ReturnType<typeof speechBridge>, heard: str
     const settle = setTimeout(() => setLevel(0.2), 350);
     return () => clearTimeout(settle);
   }, [measured, active, heard]);
-  return active ? level : 0;
+  return active && (measured || heard) ? level : 0;
 }
