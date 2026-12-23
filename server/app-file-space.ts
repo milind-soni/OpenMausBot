@@ -121,5 +121,3 @@ export function createAppFileSpace(deps: AppFileSpaceDeps) {
     },
   };
 }
-
-export type AppFileSpace = ReturnType<typeof createAppFileSpace>;

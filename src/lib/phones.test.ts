@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { effectivePhoneApps, nextPhoneApps, phoneAppChips, phoneAppRows, phoneNames, phonePlatformLabel, phoneRemovePath, type PublicPhone } from "./phones";
+import { effectivePhoneApps, nextPhoneApps, phoneAppChips, phoneAppRows, phoneNames, phoneRemovePath, type PublicPhone } from "./phones";
 
 function phone(name: string, capabilities: PublicPhone["registration"]["capabilities"]): PublicPhone {
   return {
@@ -55,11 +55,6 @@ describe("phone list helpers", () => {
   it("lists allowed apps in capability order", () => {
     expect(phoneAppChips(phone("P", { messages: "x", calendar: "y", home: "z" }))).toEqual(["calendar", "home", "messages"]);
     expect(phoneAppChips(phone("P", {}))).toEqual([]);
-  });
-
-  it("labels platforms", () => {
-    expect(phonePlatformLabel("ios")).toBe("iPhone");
-    expect(phonePlatformLabel("android")).toBe("Android");
   });
 
   it("encodes the key in the remove path", () => {
