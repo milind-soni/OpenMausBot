@@ -3,8 +3,9 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSyn
 import { dirname, join } from "node:path";
 
 import type { SendTurnInput } from "../contracts.ts";
+import { reportableServerVersion } from "../environment.ts";
 import { readFileNoFollow } from "../imported-skills.ts";
-import { SKILL_FOLDER_LIMITS, skillFilePathProblem, skillFolderDigest, writeSkillFolder } from "../skill-folder.ts";
+import { SKILL_FOLDER_LIMITS, skillFolderDigest, storedSkillFilePathProblem, writeSkillFolder } from "../skill-folder.ts";
 import { directoryEntryState } from "../skill-storage.ts";
 import { ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 
@@ -22,20 +23,47 @@ function rememberStagedSource(staged: string, source: string): void {
   if (stagedSources.size > STAGED_SOURCES_MAX) stagedSources.delete(stagedSources.keys().next().value!);
 }
 
-function stagedSkillMatches(target: string, paths: string[], hash: string): boolean {
-  const expected = new Set(paths);
+type StagingMismatch = "missing entry" | "extra entry" | "content" | "owner execute bit" | "other or unreadable";
+
+function stagedMismatch(target: string, files: readonly { path: string; executable: boolean }[], hash: string): StagingMismatch | null {
+  const paths = files.map(file => file.path);
+  const expected = new Map(files.map(file => [file.path, file.executable]));
   const folders = new Set(paths.flatMap((path) => path.split("/").slice(0, -1).map((_, index) => path.split("/").slice(0, index + 1).join("/"))));
-  const visit = (folder: string, prefix = ""): boolean => {
-    if (directoryEntryState(folder) !== "directory") return false;
-    return readdirSync(folder).every((name) => {
+  let modeChanged = false;
+  const visit = (folder: string, prefix = ""): StagingMismatch | null => {
+    if (directoryEntryState(folder) !== "directory") return "other or unreadable";
+    for (const name of readdirSync(folder)) {
       const path = prefix + name;
       const full = join(folder, name);
       const info = lstatSync(full);
-      if (skillFilePathProblem(path, info.isDirectory())) return true;
-      return info.isDirectory() ? folders.has(path) && visit(full, path + "/") : info.isFile() && expected.has(path);
-    });
+      if (name.startsWith(".")) continue;
+      const problem = storedSkillFilePathProblem(path, info.isDirectory());
+      if (problem === "hidden" || problem === "generated") continue;
+      if (problem) return "extra entry";
+      if (info.isDirectory()) {
+        if (!folders.has(path)) return "extra entry";
+        const mismatch = visit(full, path + "/");
+        if (mismatch) return mismatch;
+      } else {
+        if (!info.isFile()) return "other or unreadable";
+        if (!expected.has(path)) return "extra entry";
+        if (expected.get(path) !== Boolean(info.mode & 0o100)) modeChanged = true;
+        expected.delete(path);
+      }
+    }
+    return null;
   };
-  return visit(target) && skillFolderDigest(target, paths, { remember: false }) === hash;
+  try {
+    const mismatch = visit(target);
+    if (mismatch) return mismatch;
+    if (expected.size) return "missing entry";
+    const actual = skillFolderDigest(target, paths, { remember: false });
+    if (actual === null) return "other or unreadable";
+    if (actual === hash) return null;
+    return modeChanged ? "owner execute bit" : "content";
+  } catch {
+    return "other or unreadable";
+  }
 }
 
 /** Antigravity c57db0a9 permits GEMINI_HOME. Stage in its server-owned profile, never in a replaceable task directory,
@@ -55,7 +83,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nat
         const path = prefix + name;
         const full = join(folder, name);
         const info = lstatSync(full);
-        if (skillFilePathProblem(path, info.isDirectory())) continue;
+        if (storedSkillFilePathProblem(path, info.isDirectory())) continue;
         if (info.isDirectory()) { visit(full, path + "/"); continue; }
         if (!info.isFile() || info.size > SKILL_FOLDER_LIMITS.fileBytes) throw new Error("Antigravity skill contains an unsafe file.");
         const content = readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes);
@@ -78,22 +106,28 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nat
     // The native form, as resolveAcpClientPath reads it: on Windows the JS form keeps 8.3 names (C:\Users\RUNNER~1).
     const root = ensureAntigravitySkillsDirectory(realpathSync.native(profile), nativeCli);
     const target = join(root, hash);
-    if (directoryEntryState(target) === "missing") {
+    const fresh = directoryEntryState(target) === "missing";
+    const verify = () => {
+      const mismatch = stagedMismatch(target, files, hash);
+      if (!mismatch) return;
+      const version = reportableServerVersion()?.split(/[-+]/)[0] ?? "unknown";
+      throw new Error(`Antigravity staged skill files changed. (${mismatch}, ${nativeCli ? "native" : "ACP"}, ${fresh ? "initial" : "reused"}, version ${version})`);
+    };
+    if (fresh) {
       const temporary = mkdtempSync(join(root, ".stage-"));
       try {
         const prepared = join(temporary, "skill");
         writeSkillFolder(prepared, skillMd.content, files.filter((entry) => entry !== skillMd));
         try { renameSync(prepared, target); }
-        catch (error) {
-          if (!stagedSkillMatches(target, files.map((entry) => entry.path), hash)) throw error;
+        catch {
+          if (directoryEntryState(target) !== "directory") throw new Error("Antigravity skill could not be staged.");
+          verify();
         }
       } finally {
         rmSync(temporary, { recursive: true, force: true });
       }
     }
-    if (!stagedSkillMatches(target, files.map((entry) => entry.path), hash)) {
-      throw new Error("Antigravity staged skill files changed.");
-    }
+    verify();
     stagedFiles.push(join(target, "SKILL.md"));
     rememberStagedSource(join(target, "SKILL.md"), file);
     for (const field of PROMPT_FIELDS) {

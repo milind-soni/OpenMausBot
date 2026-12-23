@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => {
     index: 0,
     own: 0,
     instances: [] as InstanceInfo[],
+    bots: [] as Bot[],
     dispatch: (() => {}) as (...args: unknown[]) => void,
     refreshInstances: (() => Promise.resolve()) as () => Promise<void>,
     refreshModels: ((_id: string) => Promise.resolve()) as (instanceId: string) => Promise<void>,
@@ -35,7 +36,7 @@ vi.mock("./MenuMotion", () => ({ useMenuMotion: (open: boolean) => ({ shown: ope
 vi.mock("@/state/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/state/store")>()),
   useStore: () => ({
-    state: { instances: fixture.instances, bots: [], modelVariantSessions: {} },
+    state: { instances: fixture.instances, bots: fixture.bots, modelVariantSessions: {} },
     dispatch: fixture.dispatch,
     refreshInstances: fixture.refreshInstances,
     refreshModels: fixture.refreshModels,
@@ -118,6 +119,7 @@ beforeEach(() => {
   fixture.values = [];
   fixture.index = 0;
   fixture.own = 0;
+  fixture.bots = [];
   fixture.dispatch = vi.fn();
   fixture.refreshInstances = vi.fn(() => Promise.resolve());
   fixture.refreshModels = vi.fn(() => Promise.resolve());
@@ -155,6 +157,28 @@ describe("ModelPicker with a signed-out or missing Claude", () => {
     expect(browsing).not.toContain(">Sonnet 5<");
     expect(browsing).not.toContain("No model providers are available.");
     expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("dots a signed-out AI on the rail only where something is set to run on it, also while it is looked at", () => {
+    const dot = /rounded-full bg-warning ring-2 ring-menu/g;
+    fixture.instances = [codex, signedOut()];
+    const onCodex = bot("codex", "gpt-5.6"), opened = open(onCodex);
+    expect(opened.html).toContain('aria-label="Claude"');
+    expect(opened.html).not.toMatch(dot);
+    rail(opened)!.props.onSelect(fixture.instances[1]);
+    const looking = menu(render(onCodex).html);
+    expect(looking).toContain("Sign in to Claude");
+    expect(looking).not.toMatch(dot);
+
+    fixture.bots = [{ ...bot("claude", "claude-opus-5-5"), id: "other" }];
+    fixture.values = [];
+    expect(open(onCodex).html.match(dot), "another bot runs on it").toHaveLength(1);
+    fixture.bots = [{ ...onCodex, tasks: [{ threadId: "put-away", title: "Put away", createdAt: 1, archivedAt: 2, modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } }] }];
+    fixture.values = [];
+    expect(open(onCodex).html, "only an archived thread is on it").not.toMatch(dot);
+    fixture.bots = [];
+    fixture.values = [];
+    expect(open(bot("claude", "claude-opus-5-5")).html.match(dot), "this bot runs on it").toHaveLength(1);
   });
 
   it("opens on the sign-in card when the bot's own Claude is signed out", () => {

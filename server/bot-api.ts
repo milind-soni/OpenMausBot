@@ -26,6 +26,16 @@ const REFUSED_BURST_MS = 15 * 60_000;
 const recordSchema = z.object({
   botId: z.string().min(1),
   keyHash: z.string().regex(/^[a-f0-9]{64}$/),
+  platform: z.object({
+    id: z.string().uuid(),
+    tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional(),
+    workerHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    monitorHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    keyHash: z.string().regex(/^[a-f0-9]{64}$/),
+    mintedBy: z.string().optional(),
+    /** Credentials revoked without an explicit disable: the journal is kept and only `recover` reopens it. */
+    held: z.literal(true).optional(),
+  }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
   createdAt: z.number().finite().nonnegative(),
@@ -81,6 +91,18 @@ function newKey(): string {
   return `${KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
 
+/** Revokes an installation's credentials in place and marks it held; returns its ID, or nothing without one. */
+function holdPlatform(record: StoredBotApi): string | undefined {
+  const platform = record.platform;
+  if (!platform) return undefined;
+  const revoked = () => hashBotApiKey(newKey());
+  const kept = { ...platform };
+  delete kept.mintedBy;
+  record.platform = { ...kept, keyHash: revoked(), ...(platform.workerHash ? { workerHash: revoked() } : {}),
+    ...(platform.monitorHash ? { monitorHash: revoked() } : {}), held: true };
+  return platform.id;
+}
+
 export class BotApiManager {
   private readonly file: string;
   private readonly now: () => number;
@@ -119,34 +141,63 @@ export class BotApiManager {
     const key = newKey();
     const now = this.now();
     const record = this.bots.find((candidate) => candidate.botId === botId);
+    let held: string | undefined;
     if (record) {
       record.keyHash = hashBotApiKey(key);
       record.keyCreatedAt = now;
       // A new key is a new token: whoever is given it acts as the owner only once the owner says so again.
       delete record.actsAsOwner;
+      held = holdPlatform(record);
       if (mintedBy) record.mintedBy = mintedBy; else delete record.mintedBy;
     } else {
       this.bots.unshift({ botId, keyHash: hashBotApiKey(key), ...(mintedBy ? { mintedBy } : {}), createdAt: now, keyCreatedAt: now, callCount: 0 });
     }
     this.rate.delete(botId);
     this.save();
+    if (held) this.onPlatformHeld?.(botId, held);
     return { key, status: this.status(botId) };
   }
 
+  /** Switched off: the keys go. An installation on the bot keeps its journal, on hold until an admin's `recover`. */
   disable(botId: string): boolean {
     const at = this.bots.findIndex((candidate) => candidate.botId === botId);
     if (at === -1) return false;
     this.assertWritable();
-    this.bots.splice(at, 1);
-    this.rate.delete(botId);
-    this.save();
+    this.removeRecord(botId, false);
     return true;
   }
 
-  /** A teammate who left takes the keys they made: whoever still holds one was given it by them. */
+  /** A teammate who left takes the keys they made: whoever still holds one was given it by them. A platform installation
+   * on the bot keeps its history: its credentials go and it waits on hold for an admin's `recover`. */
   revokeMintedBy(person: string): string[] {
     const gone = this.bots.filter((record) => record.mintedBy === person).map((record) => record.botId);
-    for (const botId of gone) this.disable(botId);
+    const held: StoredBotApi[] = [];
+    const previous = this.bots;
+    for (const record of previous) {
+      const keyTheirs = record.mintedBy === person;
+      if (!keyTheirs && record.platform?.mintedBy !== person) continue;
+      this.assertWritable();
+      if (keyTheirs) this.rate.delete(record.botId);
+      if (!record.platform) continue;
+      if (keyTheirs) {
+        record.keyHash = hashBotApiKey(newKey());
+        delete record.actsAsOwner;
+        delete record.mintedBy;
+      }
+      holdPlatform(record);
+      held.push(record);
+    }
+    if (!gone.length && !held.length) return gone;
+    this.bots = previous.filter(record => record.mintedBy !== person);
+    try {
+      this.save();
+    } catch (error) {
+      // Keep platform access revoked even when persistence fails, but retain the minter for a retry.
+      this.bots = previous;
+      for (const record of held) record.platform!.mintedBy = person;
+      throw error;
+    }
+    for (const record of held) this.onPlatformHeld?.(record.botId, record.platform!.id);
     return gone;
   }
 
@@ -154,10 +205,27 @@ export class BotApiManager {
   removeForBot(botId: string): void {
     if (!this.bots.some((candidate) => candidate.botId === botId) && !this.attempts.some((attempt) => attempt.botId === botId)) return;
     this.assertWritable();
-    this.bots = this.bots.filter((candidate) => candidate.botId !== botId);
-    this.attempts = this.attempts.filter((attempt) => attempt.botId !== botId);
+    this.removeRecord(botId, true);
+  }
+
+  private removeRecord(botId: string, botDeleted: boolean) {
+    const bots = this.bots, attempts = this.attempts;
+    const removed = bots.find(record => record.botId === botId)?.platform;
+    this.bots = bots.filter(record => record.botId !== botId);
+    if (botDeleted) this.attempts = attempts.filter(attempt => attempt.botId !== botId);
+    let saved = false;
+    try {
+      this.save();
+      saved = true;
+      if (removed && botDeleted) this.onPlatformRemoved?.(botId, removed.id);
+      else if (removed) this.onPlatformHeld?.(botId, removed.id);
+    } catch (error) {
+      this.bots = bots;
+      this.attempts = attempts;
+      if (saved) this.save();
+      throw error;
+    }
     this.rate.delete(botId);
-    this.save();
   }
 
   enabled(botId: string): boolean {
@@ -174,9 +242,62 @@ export class BotApiManager {
     const record = this.bots.find((candidate) => candidate.botId === botId);
     if (!record) return false;
     this.assertWritable();
+    // A key acting as the owner can't also serve an installation: its credentials go, and it waits on hold.
+    const held = on ? holdPlatform(record) : undefined;
     if (on) record.actsAsOwner = true; else delete record.actsAsOwner;
     this.save();
+    if (held) this.onPlatformHeld?.(botId, held);
     return true;
+  }
+
+  /** The installation and its journal are gone for good: explicit disable, or the bot deleted. */
+  onPlatformRemoved?: (botId: string, id: string) => void;
+  /** The installation's credentials were revoked, or the Bot API switched off, and it is on hold; its journal stays for
+   * `recover`. */
+  onPlatformHeld?: (botId: string, id: string) => void;
+
+  /** The tenant of every installation in bot-api.json, held ones included, null for one without (counted, platform/tenants.ts). */
+  platformTenants(): (string | null)[] {
+    return this.bots.flatMap(record => record.platform ? [record.platform.tenant ?? null] : []);
+  }
+
+  platform(botId: string) {
+    const record = this.bots.find(candidate => candidate.botId === botId);
+    return record?.actsAsOwner ? undefined : record?.platform;
+  }
+
+  /** `adopt`: the ID of an installation only the journal still holds, which `rotate` gives new credentials. */
+  configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string,
+    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string) {
+    this.assertWritable();
+    const record = this.bots.find(candidate => candidate.botId === botId);
+    if (!record || record.actsAsOwner || (action === "rotate" && !record.platform && !adopt)) {
+      throw Object.assign(new Error("Enable a confined Bot API first."), { status: 409 });
+    }
+    const previous = record.platform;
+    if (previous && previous.tenant !== tenant) throw Object.assign(new Error("Tenant mismatch"), { status: 409 });
+    if (action === "enable" && previous) return { id: previous.id, tenant };
+    const key = action === "disable" ? undefined : "omp_" + randomBytes(32).toString("base64url");
+    const workerKey = key && tenant ? "omw_" + randomBytes(32).toString("base64url") : undefined;
+    const monitorKey = key ? "ommon_" + randomBytes(32).toString("base64url") : undefined;
+    const parentHash = record.keyHash;
+    // A pre-existing Bot API key must never regain access when the tenant installation ends.
+    if (tenant && key) record.keyHash = hashBotApiKey(newKey());
+    record.platform = key ? { id: previous?.id ?? adopt ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
+      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
+    let saved = false;
+    try {
+      this.save();
+      saved = true;
+      if (record.platform) activate?.(record.platform);
+      else if (previous) this.onPlatformRemoved?.(botId, previous.id);
+    } catch (error) {
+      record.platform = previous;
+      record.keyHash = parentHash;
+      if (saved) this.save();
+      throw error;
+    }
+    return { id: record.platform?.id, key, workerKey, monitorKey, tenant };
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */

@@ -136,6 +136,15 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   run's start (a pass ended after the run came due), the row says that
   instead ("…because the scheduler was held up starting another run") and the
   occurrences passed over are not counted as missed in the health report.
+  **Missed while offline** (the routine's editor, under *Stop a run after*):
+  *Run once when back online* is the default and is what is described above.
+  *Skip missed runs* runs none of them: every occurrence that came due while
+  nothing could start it closes on one Missed row that is shown as already
+  seen, and the routine waits for its next scheduled time. With *Run once
+  when back online* you can also choose how late the newest one may still be
+  (30 minutes to 7 days; 12 hours when left unset). A routine with checks
+  always runs its one check however late it is found, and a "when my limit
+  resets" routine ignores this setting.
   Queued/running/waiting work for the same cron routine does not accumulate
   overlapping copies (a run is waiting while teammates still owe it results on
   the job runtime, docs/runtime-contract.md §9).
