@@ -487,7 +487,7 @@ export function createWorkspaceBackupRoutes(options: {
         }
         if (!input) throw failure("This backup export is no longer available. Start another export.", 404);
         const { busy, pendingRestore } = options.status();
-        if (operating || busy || pendingRestore) {
+        if (operating || busy || pendingRestore || jobs?.hasActiveWork()) {
           throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
         }
         const running = { state: "running" } as const;

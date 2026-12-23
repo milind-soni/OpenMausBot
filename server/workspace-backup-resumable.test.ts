@@ -121,6 +121,20 @@ afterEach(async () => {
 });
 
 describe("resumable chunked V2 workspace backups", () => {
+  it("keeps a core-only job on the scoped writer when resumable exports are enabled", async () => {
+    const source = makeTempDir("omb-core-only-");
+    seedCore(source);
+    const srv = await startServer(source, { chunkMaxEntries: 400 });
+    const path = '/api/workspace-backup/export-jobs/' + randomUUID();
+    expect((await postJson(srv.url, path, { password: PASSWORD, coreOnly: true })).status).toBe(202);
+    const result = await waitForTerminal(srv.url, path);
+    if (result.state !== "ready") throw new Error(JSON.stringify(result));
+    expect(result.archiveFormat).not.toBe(2);
+    const response = await fetch(srv.url + '/api/workspace-backup/download/' + result.id);
+    expect(response.status).toBe(200);
+    expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  }, TIMEOUT_MS);
+
   it("exports, downloads via virtual Range stream, and restores multi-chunk backups with PAX Unicode paths and cache exclusions", async () => {
     const sourceDir = makeTempDir("omb-v2-chunked-src-");
     const targetDir = makeTempDir("omb-v2-chunked-dst-");

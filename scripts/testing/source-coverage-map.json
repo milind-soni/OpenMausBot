@@ -102,6 +102,7 @@
   "server/stall-watch.worker.ts",
   "server/text-changes.worker.ts",
   "server/vps-container-mcp.ts",
+  "server/workspace-backup-job.worker.ts",
   "server/workspace-backup.worker.ts",
   "shared/activity.ts",
   "shared/bot-pending.ts",
