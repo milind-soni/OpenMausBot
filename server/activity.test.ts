@@ -65,7 +65,7 @@ describe("describeTool", () => {
     const en: Record<string, string> = englishCatalog;
     const goldens = ["full", "bridged"].flatMap((name) => [...readFileSync(new URL(`./drivers/agents-catalog-goldens/${name}.tools-list.json`, import.meta.url), "utf8").matchAll(/"name":\s*"([a-z_]+)"/g)].map((match) => match[1]!));
     const named = [
-      "Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Skill", "Task", "Agent", "AskUserQuestion", "TodoWrite",
+      "Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Skill", "Task", "Agent", "AskUserQuestion", "TodoWrite", "update_plan",
       ...goldens.map((tool) => `mcp__agents__${tool}`), "mcp__agents__ask_bot", "mcp__agents__delegate_bot", "mcp__agents__send",
       ...["screenshot", "get_screen_size", "click", "move", "drag", "type_text", "key_press", "scroll", "open_url", "exec", "computer_exec", "wait_for"].map((tool) => `mcp__computer__${tool}`),
     ];
@@ -258,6 +258,37 @@ describe("readBotActivity", () => {
     expect(read({ limit: 2 }).map((row) => row.at)).toEqual([
       "2026-09-07T09:04:00.000Z",
       "2026-09-07T09:03:00.000Z",
+    ]);
+  });
+
+  it("merges item.updated step details into the started run while preserving known tool identity and decision folding", () => {
+    event("t1", "2026-09-07T09:00:00.000Z", { type: "item.started", itemType: "tool", itemId: "b1", title: "Bash" });
+    event("t1", "2026-09-07T09:00:01.000Z", { type: "item.updated", itemType: "tool", itemId: "b1", title: "grep -n foo notes.md", step: { activity: "command", target: "grep foo", detail: "grep -n foo notes.md" } });
+    event("t1", "2026-09-07T09:00:02.000Z", { type: "item.completed", itemType: "tool", itemId: "b1", ok: true });
+
+    decision({ at: "2026-09-07T09:01:00.000Z", requestId: "r-shell", tool: "shell", summary: "ls -la" });
+    event("t1", "2026-09-07T09:01:00.200Z", { type: "item.started", itemType: "tool", itemId: "s1", title: "shell" });
+    event("t1", "2026-09-07T09:01:01.000Z", { type: "item.updated", itemType: "tool", itemId: "s1", title: "ls -la", step: { activity: "command", target: "ls -la", detail: "ls -la" } });
+    event("t1", "2026-09-07T09:01:02.000Z", { type: "item.completed", itemType: "tool", itemId: "s1", ok: true });
+
+    event("t1", "2026-09-07T09:02:00.000Z", { type: "item.started", itemType: "tool", itemId: "g1", title: "tool" });
+    event("t1", "2026-09-07T09:02:01.000Z", { type: "item.updated", itemType: "tool", itemId: "g1", title: "Read", step: { activity: "read", target: "notes.md" } });
+    event("t1", "2026-09-07T09:02:02.000Z", { type: "item.completed", itemType: "tool", itemId: "g1", ok: true });
+
+    expect(read()).toEqual([
+      expect.objectContaining({ tool: "Read", label: "Read a file", labelKey: "activity.tool.readFile", summary: "notes.md", outcome: "ran" }),
+      expect.objectContaining({ tool: "shell", summary: "ls -la", requestId: "r-shell", outcome: "ran" }),
+      expect.objectContaining({ tool: "Bash", label: "Ran a command", labelKey: "activity.tool.ranCommand", summary: "grep -n foo notes.md", outcome: "ran" }),
+    ]);
+  });
+
+  it("refreshes input-dependent labels on item.updated without overriding known tool identity", () => {
+    event("t1", "2026-09-07T09:00:00.000Z", { type: "item.started", itemType: "tool", itemId: "x1", title: "mcp__agents__research_call" });
+    event("t1", "2026-09-07T09:00:01.000Z", { type: "item.updated", itemType: "tool", itemId: "x1", input: "{\"id\":\"anyapi.x.search.posts\"}" });
+    event("t1", "2026-09-07T09:00:02.000Z", { type: "item.completed", itemType: "tool", itemId: "x1", ok: true });
+
+    expect(read()).toEqual([
+      expect.objectContaining({ tool: "mcp__agents__research_call", app: "X", label: "Searched X", outcome: "ran" }),
     ]);
   });
 

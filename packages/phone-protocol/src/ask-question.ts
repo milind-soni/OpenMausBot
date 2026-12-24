@@ -31,6 +31,8 @@ export interface AskQuestion {
   /** false when the provider can only take an option back (an ACP
    * permission-style question answers with an option id): no free text. */
   custom?: false;
+  /** The card may be submitted without this answer (an MCP schema's optional field). */
+  optional?: boolean;
 }
 
 export interface QuestionRequestCardData {
@@ -39,6 +41,8 @@ export interface QuestionRequestCardData {
   /** "tool" (or absent): a real tool call; "output": a block parsed from
    * model-authored output. Only drives the agent-composed badge. */
   origin?: "tool" | "output";
+  /** The person may decline: the asker hears the refusal instead of waiting out its timeout. */
+  declinable?: true;
 }
 
 /** Excludes the other durable proposal card kinds that share requestId. */
@@ -48,13 +52,14 @@ export function isPersistentQuestionCard(card?: {
   tool?: string;
   routineRequest?: unknown;
   skillRequest?: unknown;
+  skillBatch?: unknown;
   profileRequest?: unknown;
   modelRequest?: unknown;
   teamSetupRequest?: unknown;
 } | null): boolean {
   return Boolean(card && (
     card.requestType === "question" || card.questionRequest ||
-    (!card.requestType && !card.tool && !card.routineRequest && !card.skillRequest && !card.profileRequest &&
+    (!card.requestType && !card.tool && !card.routineRequest && !card.skillRequest && !card.skillBatch && !card.profileRequest &&
       !card.modelRequest && !card.teamSetupRequest)
   ));
 }

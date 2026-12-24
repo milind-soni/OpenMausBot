@@ -3,9 +3,9 @@
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 
-import { addressClass, embeddedIPv4, listed, ownAddresses, type AddressClass } from "../../../electron/egress-addresses.mjs";
+import { addressClass, embeddedIPv4, listed, ownAddresses } from "../../../electron/egress-addresses.mjs";
 
-export { addressClass, ownAddresses, type AddressClass };
+export { addressClass, ownAddresses };
 
 /** `desktop`: the app on someone's computer. `server`: self-hosted (Docker, npm). `cloud`: a MausBot Cloud home. */
 export type EgressHost = "desktop" | "server" | "cloud";
@@ -140,7 +140,13 @@ export async function refusalFor(
     if (kind === "public") continue;
     if (kind === "metadata" || kind === "link-local" || kind === "reserved") return kind;
     if (kind === "private") {
-      if (rules.host === "desktop" ? rules.localNetwork : rules.host === "server" && rules.allowed(address, port)) continue;
+      // An entry in the owner's allow list opens a private range, never OpenMausBot's own ports inside it: the switch
+      // below refuses those, and an entry must not be a wider door than the switch.
+      if (rules.host === "server" && rules.allowed(address, port)) {
+        if (rules.ownPort(port)) return "omb";
+        continue;
+      }
+      if (rules.host === "desktop" && rules.localNetwork) continue;
       // The owner's switch opens the local network, but never OpenMausBot's own ports through it (a Docker host's gateway).
       if (rules.host === "server" && rules.localNetwork) {
         if (rules.ownPort(port)) return "omb";

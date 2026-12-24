@@ -23,7 +23,7 @@ class FakeApiError extends Error {
 }
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
-vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/app-preview", () => ({ openAppPreview: (preview: unknown) => { fixture.previews.push(preview); }, closeAppPreview: () => {}, useAppPreview: () => null }));
 
 const { chatFor, PublishedAppsPage } = await import("./PublishedAppsPage");
@@ -153,7 +153,7 @@ describe("the Published apps page", () => {
     act(() => button(card(SITE.id), "Preview").click());
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "switchTask", botId: "mira", threadId: "ada-chat" },
-      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false },
+      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false }, { type: "toggleNotifications", open: false },
     ]);
     expect(fixture.previews).toEqual([{ url: SITE.url, title: "Bakery order page" }]);
     act(() => button(card(TEAM_ONLY.id), "Preview Staff rota").click());

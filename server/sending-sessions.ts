@@ -4,6 +4,7 @@
 // purpose: after a restart a line only loses the hint, and the bot asks as before.
 const LIMIT = 2_000;
 const sessions = new Map<string, string>();
+const turnSessions = new Map<string, string>();
 const key = (threadId: string, sendId: string): string => `${threadId}\n${sendId}`;
 
 /** The first send of a line names its session: a later send reusing that sendId is a conflict the route refuses, and
@@ -24,4 +25,18 @@ export function forgetSendingSession(threadId: string, sendId: string): void {
 /** The session that sent this line, when the send route noted one. */
 export function sendingSession(threadId: string, sendId: string | undefined): string | undefined {
   return sendId === undefined ? undefined : sessions.get(key(threadId, sendId));
+}
+
+/** Notes the active typing session for a dispatched turn so multi-computer routing (egress, lent Chrome) prefers the computer the person is typing on. */
+export function noteTurnTypingSession(threadId: string, generation: string, session: string | undefined): void {
+  if (!session) return;
+  const at = key(threadId, generation);
+  turnSessions.delete(at);
+  turnSessions.set(at, session);
+  if (turnSessions.size > LIMIT) turnSessions.delete(turnSessions.keys().next().value!);
+}
+
+/** The typing session noted for a turn owner, when any. */
+export function turnTypingSession(turn: { threadId: string; generation: string } | undefined): string | undefined {
+  return turn ? turnSessions.get(key(turn.threadId, turn.generation)) : undefined;
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { performance } from "node:perf_hooks";
 import {
@@ -305,6 +306,80 @@ describe("size and rate limits", () => {
   });
 });
 
+/** Sends binary from `client` as fast as its buffer drains, until the socket closes. */
+function stream(client: Client): void {
+  const pump = () => {
+    if (client.ws.readyState !== client.ws.OPEN) return;
+    if (client.ws.bufferedAmount < 512 * 1024) client.sendBinary(randomBytes(32_000));
+    setImmediate(pump);
+  };
+  pump();
+}
+
+describe("a close code reaches a socket that is still sending", () => {
+  // A relay that drops the socket with the peer's bytes still unread makes the kernel send a reset, and the peer loses
+  // the close frame (1006). Each case repeats, since one round can pass by luck.
+  test("4429 for a control socket over its message rate", async () => {
+    for (let round = 0; round < 5; round++) {
+      const host = await fakeHost(relay.url, key, []);
+      for (let i = 0; i < 40; i++) host.control.send({ t: "admit", set: [] });
+      assert.equal(await host.control.closeCode(), 4429, `round ${round}`);
+    }
+  });
+
+  test("1009 for an oversized frame after a stream of normal ones, and 4404 to both ends when the phone is dropped", async () => {
+    for (let round = 0; round < 5; round++) {
+      const { phone, data, host } = await splicedPair(relay.url, key);
+      data.ws.on("message", () => {});
+      stream(phone);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      phone.sendBinary(Buffer.alloc(70_001));
+      assert.equal(await phone.closeCode(), 1009, `round ${round}`);
+      host.control.ws.close();
+    }
+    for (let round = 0; round < 5; round++) {
+      const { phone, data, host } = await splicedPair(relay.url, key);
+      phone.ws.on("message", () => {});
+      data.ws.on("message", () => {});
+      stream(phone);
+      stream(data);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      host.admit([]);
+      assert.deepEqual([await phone.closeCode(), await data.closeCode()], [4404, 4404], `round ${round}`);
+      host.control.ws.close();
+    }
+  });
+
+  test("messages sent just before a close reach the other end before the close code", async () => {
+    for (let round = 0; round < 20; round++) {
+      const { phone, data, host } = await splicedPair(relay.url, key);
+      const last = randomBytes(64);
+      for (let i = 0; i < 5; i++) data.sendBinary(randomBytes(20_000));
+      data.sendBinary(last);
+      data.ws.close(4001);
+      assert.equal(await phone.closeCode(), 4001, `round ${round}`);
+      // Everything that arrived before the close is queued in the client by now.
+      const got: Buffer[] = [];
+      for (;;) {
+        const message = await phone.next(50).catch(() => undefined);
+        if (!message) break;
+        got.push(message.data);
+      }
+      assert.equal(got.length, 6, `round ${round}: ${got.length} of 6 messages before the close`);
+      assert.ok(got[5]!.equals(last), `round ${round}`);
+      host.control.ws.close();
+    }
+  });
+
+  test("a close without a code is answered without one (1005), and the other end gets 1001", async () => {
+    const { phone, data, host } = await splicedPair(relay.url, key);
+    phone.ws.close();
+    assert.equal(await phone.closeCode(), 1005);
+    assert.equal(await data.closeCode(), 1001);
+    host.control.ws.close();
+  });
+});
+
 describe("HTTP", () => {
   test("upgrades: a wrong path is 404, an Origin header 403, a missing subprotocol 400", async () => {
     assert.equal(await Client.refusal(relay.url, "/v1/nope"), 404);
@@ -324,10 +399,30 @@ describe("HTTP", () => {
     const metrics = await fetch(`${relay.httpUrl}/metrics`, { headers: { authorization: `Bearer ${METRICS_TOKEN}` } });
     assert.equal(metrics.status, 200);
     const text = await metrics.text();
-    for (const name of ["relay_hosts_connected", "relay_sessions_total", "relay_closes_total{code=\"4404\"}", "relay_event_loop_lag_p99_seconds", "process_resident_memory_bytes"]) {
+    // Every series the stats collector reads (sockets_max, the peaks, the start time it keys restarts on).
+    for (const name of [
+      "relay_hosts_connected", "relay_sessions_total", "relay_closes_total{code=\"4404\"}", "relay_event_loop_lag_p99_seconds",
+      "process_resident_memory_bytes", "relay_sockets_max 30000", "relay_draining 0", "relay_ip_entries", "relay_sockets_open_peak",
+      "process_start_time_seconds", "process_cpu_seconds_total",
+    ]) {
       assert.ok(text.includes(name), name);
     }
+    assert.equal(health.headers.get("cache-control"), "no-store");
     assert.equal((await fetch(`${relay.httpUrl}/`)).status, 404);
+  });
+
+  test("a request head that trickles in is cut within the headers timeout", async () => {
+    const socket = connect(Number(new URL(relay.httpUrl).port), "127.0.0.1");
+    socket.on("error", () => {});
+    const closed = new Promise<number>((resolve) => socket.once("close", () => resolve(performance.now())));
+    const started = performance.now();
+    const head = `GET /healthz HTTP/1.1\r\nHost: x\r\nX-Pad: ${"a".repeat(100)}`;
+    for (let i = 0; i < head.length && socket.writable && performance.now() - started < 15_000; i++) {
+      socket.write(head[i]!);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    socket.destroy();
+    assert.ok((await closed) - started < 10_000, "the trickling head was still open after 10 s");
   });
 });
 

@@ -1,10 +1,10 @@
 // Google Antigravity through its official ACP server: managed runtime, isolated Google profile,
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname, join } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityAccount } from "./antigravity-account.ts";
+import { antigravityAgentsSkillsFingerprint, antigravitySpawnSkillsHome } from "./antigravity-agents-home.ts";
+import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -14,21 +14,20 @@ import type {
   SendTurnInput,
 } from "../contracts.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./acp/core.ts";
+import type { AcpPromptSteer } from "./acp/steer.ts";
 import { reportedConfigValue } from "./acp/applied-config.ts";
 import { ANTIGRAVITY_HARNESS_FAILURE_LOG } from "./acp/harness-failure.ts";
 import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
-  antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
-  antigravityClientInfo,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   antigravitySessionSetup,
+  antigravitySteersWithPrompt,
   antigravityTakesSystemPrompt,
-  antigravityCliTokenPath,
   antigravityTokenPath,
   authorizationUrlFromLine,
   noteAntigravitySignedIn,
@@ -49,15 +48,20 @@ import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-mod
 import {
   antigravityInstallRunning,
   antigravityManagedInstallAvailable,
-  isAntigravityNativeAlias,
-  isAntigravityPinnedAlias,
   antigravityPathRunsNativeCli,
   installAntigravityRuntime,
+  refuseAntigravityTooOld,
   resolveAntigravityRuntime,
+  AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { ANTIGRAVITY_NATIVE_CLI } from "./antigravity-cli-install.ts";
-import { acpFileEditWithin } from "./permission-command.ts";
+import {
+  antigravityAllowsAlone,
+  antigravityModeControl,
+  antigravityPermissionMode,
+  antigravityReportedModeIsAuto,
+  antigravitySessionMode,
+} from "./antigravity-approval.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
@@ -70,6 +74,9 @@ export const STATIC_ANTIGRAVITY_MODELS: ModelCatalog = bundledEngineCatalog("ant
 /** A live runtime that never answers session/new or session/resume gives up after this, as T3 Code's ACP startup does
  * (pingdotgg/t3code@2f19cec0793); initialize keeps the core's longer limit, which the Windows runtime's unpack needs. */
 export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
+/** Sent with every Antigravity prompt: waiting inside a turn holds it open until the silence guard stops it. */
+export const ANTIGRAVITY_WAIT_NOTE =
+  "Never keep this turn open to wait for something: no timers, sleeps or schedules inside the turn. Stop every background command you started before you reply. To look again later, use wait_until, check_back or an automation where your instructions allow it, then end your turn.";
 
 /** Bots saved before the thinking-level option hold ids like `gemini-3.8-flash-medium` or `gemini-4-neon-high`;
  * the official runtime offers only the base model with that option, so run the base at the saved level. A runtime
@@ -80,11 +87,11 @@ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: rea
   return split ? { ...turn, ...split } : turn;
 }
 
-/** Antigravity's session modes: `yolo` for Full, `auto_edit` for auto-accept edits, `default` otherwise (it has no reviewer for Auto). */
-export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: ApprovalMode): "yolo" | "auto_edit" | "default" {
-  if (fullAuto || approvalMode === "full") return "yolo";
-  return approvalMode === "edits" ? "auto_edit" : "default";
-}
+export { antigravityPermissionMode } from "./antigravity-approval.ts";
+
+/** A message sent during a turn is a second `session/prompt`, which the CLI (1.5.0 on) takes into the running turn; the
+ * running prompt then ends and the steer's own prompt ends the run. */
+export const ANTIGRAVITY_STEER: AcpPromptSteer = { kind: "prompt", supported: antigravitySteersWithPrompt };
 
 /** agy_acp_server opens a text run after a tool call with `&_a_m_p_;_` tokens — `&` escaped
  * entity-style — which Markdown then parses as emphasis; they are never real reply text. */
@@ -135,6 +142,12 @@ const runtimeProcesses = new AntigravityProcesses();
 const offeredModels = new Set<string>();
 /** The runtime each instance's turns were last started on, known before it answers initialize. */
 const launched = new Map<string, { version: string | null; nativeCli: boolean }>();
+const nativeAutoActive = new Set<string>();
+const nativeAutoKey = (instanceId: string, threadId: string) => `${instanceId}\0${threadId}`;
+const clearNativeAutoActive = (instanceId: string) => {
+  const prefix = `${instanceId}\0`;
+  for (const key of nativeAutoActive) if (key.startsWith(prefix)) nativeAutoActive.delete(key);
+};
 
 const nativeSignIn = new NativeSignInCache();
 const loginProcesses = new Map<string, LoginProcesses>();
@@ -153,6 +166,13 @@ function trackNative(instanceId: string, child: ChildProcess): void {
   if (nativeSigningOut.has(instanceId)) void killCliTree(child).catch(() => false);
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
+
+/** A native CLI process started outside a turn (the quota read) waits out a sign-out and is tracked like a turn's, so the
+ * next sign-out stops it first. Call right before starting it, with nothing awaited between. */
+export async function antigravityCliProcessGate(instanceId: string): Promise<(child: ChildProcess) => void> {
+  await nativeSignOutDone(instanceId);
+  return tracked(instanceId);
+}
 
 const nativeRuntimeKey = (runtime: AntigravityRuntime) => `${runtime.executablePath}\0${runtime.version}`;
 
@@ -185,7 +205,7 @@ const support: AcpSupport = {
     docsUrl: "https://github.com/agentclientprotocol/registry/tree/main/antigravity-acp",
     ...(antigravityManagedInstallAvailable()
       // A client from before the native CLI shows this size whatever else is sent: the pinned archive's, or none.
-      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, ...(ANTIGRAVITY_NATIVE_CLI ? { sizeUnknown: true as const } : {}) } }
+      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, sizeUnknown: true as const } }
       : {}),
   },
   images: true,
@@ -199,6 +219,11 @@ const support: AcpSupport = {
   sessionModelEnv: "AGY_ACP_DEFAULT_MODEL",
   sessionScopedApproval: true,
   resumeMethod: "resume",
+  // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
+  // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
+  restartOnMcpChange: true,
+  // A new process resuming a session opened under an older bearer still gets 401s from it: rebuild that session instead.
+  freshSessionOnBearerChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.
@@ -216,23 +241,37 @@ const support: AcpSupport = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
-  clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
+  clientReadRoots: (turn, { instanceId, sessionId }) => {
+    const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
+    return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
+  },
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  steer: ANTIGRAVITY_STEER,
+  // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
+  // connection is not always a model request.
+  promptNote: ANTIGRAVITY_WAIT_NOTE,
+  quietConnection: "unknown",
 
-  resolveCommand: async (env, config, instanceId) => {
+  resolveCommand: async (env, config, instanceId, turn) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
     launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
-    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, ...(turn?.botId ? { botId: turn.botId } : {}) });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
+    const box = antigravityProfileBox(profile.directory);
+    // The bot's own home and the folder its `~/.gemini/config` links to are inside the profile the box hides.
+    if (profile.agentsHome) box.rw.push(profile.agentsHome, join(profile.directory, "config"));
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
       env: profile.environment,
-      ro: [join(profile.directory, "omb-skills")],
+      ...box,
     };
   },
+
+  // The deny set lives outside the env: a pooled process that scanned `~/.agents/skills` must end when it changes.
+  spawnFingerprint: (env) => antigravityAgentsSkillsFingerprint(antigravitySpawnSkillsHome(env)),
 
   resolveModels: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
@@ -270,16 +309,22 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: antigravitySessionSetup,
+  sessionSetupParams: (initialized, system) => {
+    refuseAntigravityTooOld(initialized);
+    return antigravitySessionSetup(initialized, system);
+  },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  clientInfo: (instanceId) => antigravityClientInfo(launched.get(instanceId)?.version),
-  // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
-  // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
-  allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
-    && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
-  promptOutcome: (instanceId, sessionId) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId),
+  // In `default` the native CLI asks before every edit; Auto-accept edits answers in-workspace edits,
+  // and native Auto answers safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
+  allowsAlone: (instanceId, turn, toolCall, sessionConfig) => launched.get(instanceId)?.nativeCli === true
+    && antigravityAllowsAlone(turn, toolCall, {
+      nativeAutoActive: turn.threadId !== undefined
+        && nativeAutoActive.has(nativeAutoKey(instanceId, turn.threadId))
+        && antigravityReportedModeIsAuto(sessionConfig),
+    }),
+  promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
   // question, and its refusal ends the turn as a sign-in request.
@@ -301,41 +346,53 @@ const support: AcpSupport = {
       if (runtime.harnessPath === null) {
         // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
         const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
-        const account = authenticated ? await antigravityAccount(antigravityCliTokenPath(instanceId)) : undefined;
-        return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }), ...(account ? { account } : {}) };
+        return { state: "available", version: runtime.version, nativeCli: true, ...(runtime.source === "path" ? { ownCli: true } : {}), ...(authenticated === undefined ? {} : { authenticated }) };
       }
       return {
         state: "available",
         version: runtime.version,
         authenticated: await antigravityProfileAuthenticated(profile),
-        account: await antigravityAccount(profile.tokenPath),
       };
     } catch (error) {
-      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error), ...(error instanceof AntigravitySetupError && error.missing ? { missing: true, ...(error.old ? { oldCli: error.old } : {}) } : {}) };
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, sessionModes, expectMode, applied }) => {
+    const autoKey = nativeAutoKey(instanceId, turn.threadId);
+    nativeAutoActive.delete(autoKey);
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
-    if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
+    const modeControl = antigravityModeControl(configOptions, sessionModes);
+    if (!modeControl) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
       if (nativeCli) throw new Error("Antigravity did not report its permission mode.");
       return;
     }
     const level = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
-    const wanted = nativeCli ? antigravityCliSessionMode(level) : level;
+    const wanted = antigravitySessionMode(level, { nativeCli, autoAvailable: modeControl.autoAvailable });
+    if (modeControl.kind === "sessionModes") {
+      expectMode?.(wanted);
+      if (!applied?.holds("sessionMode", wanted, sessionModes?.currentModeId)) {
+        await request("session/set_mode", { sessionId, modeId: wanted });
+        applied?.accepted("sessionMode", wanted);
+      }
+      if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
+      return;
+    }
     // A mode this live session confirmed, and still reports, is not sent again.
-    if (applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) return;
+    if (applied?.holds(modeControl.configId, wanted, reportedConfigValue(configOptions, modeControl.configId))) {
+      if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
+      return;
+    }
     const result = await request("session/set_config_option", {
       sessionId,
-      configId: "mode",
+      configId: modeControl.configId,
       value: wanted,
     });
-    const mode = Array.isArray(result?.configOptions)
-      ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
-      : undefined;
+    const mode = reportedConfigValue(result?.configOptions, modeControl.configId);
     if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
-    applied?.accepted("mode", wanted);
+    applied?.accepted(modeControl.configId, wanted);
+    if (nativeCli && wanted === "auto") nativeAutoActive.add(autoKey);
   },
 };
 
@@ -347,6 +404,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
     // A rebuilt instance may run another CLI, or the same one after a sign-in made outside MausBot.
     nativeSignIn.forget(input.instanceId);
+    clearNativeAutoActive(input.instanceId);
     const base = await AcpAntigravityDriver.create(input);
     scheduleAntigravityTempSweep(input.instanceId);
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
@@ -422,7 +480,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          // The runtime this turn's process starts with. One that cannot be found fails the turn's launch instead.
+          const runtime = await resolveAntigravityRuntime(input.config.cli, environmentNow()).catch(() => null);
+          const nativeCli = runtime === null || runtime.harnessPath === null;
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), nativeCli));
+        },
       },
       get models() {
         return base.models;
@@ -439,7 +502,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         // The engine updater (or another account's card) is installing a runtime here now.
         if (snapshot.state === "unavailable" && antigravityInstallRunning()) return { ...snapshot, installing: true };
         return snapshot.state === "unavailable" && installFailure
-          ? { ...snapshot, reason: installFailure }
+          ? { ...snapshot, reason: installFailure, reasonCode: undefined, missing: undefined, oldCli: undefined }
           : snapshot;
       },
       ...(antigravityManagedInstallAvailable()
@@ -447,11 +510,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
             installRuntime: async () => {
               installFailure = undefined;
               try {
-                await installAntigravityRuntime({
-                  validate: validateAntigravityRuntime,
-                  native: isAntigravityNativeAlias(input.config.cli),
-                  ...(isAntigravityPinnedAlias(input.config.cli) ? { nativeByDefault: false } : {}),
-                });
+                await installAntigravityRuntime({ validate: validateAntigravityRuntime });
               } catch (error) {
                 installFailure = error instanceof Error ? error.message : String(error);
                 throw error;
@@ -496,6 +555,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
           .catch((error) => console.warn(`antigravity: could not finish the sign-out: ${error instanceof Error ? error.message : String(error)}`));
       }),
       dispose: async () => {
+        clearNativeAutoActive(input.instanceId);
         auth.cancel();
         await login.cancel();
         await base.dispose();

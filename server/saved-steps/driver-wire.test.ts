@@ -69,6 +69,38 @@ describe("slimResponse", () => {
     expect(whole(rows(MAX_ELEMENTS + 1))).toBeUndefined();
   });
 
+  // As Cua Driver 0.41.3 and 0.37.0 on Linux answer get_window_state by default: markdown only, no `elements`.
+  const MARKDOWN = [
+    "- frame = \"Burger Proof\"",
+    "      - [0] menu \"File\" [actions=[click]] (closed menu, 2 items; click it to open)",
+    "      - [1] push button \"Save\" [actions=[click]]",
+    "      - [3] password text \"Password\" [actions=[activate]]",
+    "      - label = \"Password\"",
+    "      - [4] text \"Say \\\"hi\\\"\" [actions=[activate]]",
+    "      - [5] push button [actions=[click]]",
+    "    - panel = \"Pixel pad\"",
+  ].join("\n");
+  const markdownState = (extra: Record<string, unknown> = {}) => ({ id: 1, result: { content: [], structuredContent: {
+    snapshot_id: "s00000007", tree_format: "markdown", tree_markdown: MARKDOWN, elements_complete: true, element_count: 5, returned_element_count: 5, total_element_count: 5, ...extra } } });
+
+  it("reads a markdown-only tree's rows as elements addressed by their snapshot tokens", () => {
+    const slim = slimResponse(markdownState()).structured;
+    expect(slim?.elements).toEqual([
+      { element_index: 0, element_token: "s00000007:0", role: "menu", label: "File", depth: 0 },
+      { element_index: 1, element_token: "s00000007:1", role: "push button", label: "Save", depth: 0 },
+      { element_index: 3, element_token: "s00000007:3", role: "password text", label: "Password", depth: 0 },
+      { element_index: 4, element_token: "s00000007:4", role: "text", label: "Say \"hi\"", depth: 0 },
+      { element_index: 5, element_token: "s00000007:5", role: "push button", depth: 0 },
+    ]);
+    expect(slim?.elements_complete).toBe(true);
+  });
+
+  it("reads no elements from a delta read or a row it can't parse, and calls a short markdown tree partial", () => {
+    expect(slimResponse(markdownState({ since_status: "delta" })).structured?.elements).toBeUndefined();
+    expect(slimResponse(markdownState({ tree_markdown: "      - [0] push button \"Sa\\q\" [actions=[click]]" })).structured?.elements).toBeUndefined();
+    expect(slimResponse(markdownState({ element_count: 9 })).structured?.elements_complete).toBeUndefined();
+  });
+
   it("caps elements at MAX_ELEMENTS", () => {
     const elements = Array.from({ length: 1600 }, (_, index) => ({ element_index: index, role: "AXButton", depth: 1 }));
     const slim = slimResponse({ id: 1, result: { content: [], structuredContent: { elements } } });
@@ -98,6 +130,14 @@ describe("elementPath", () => {
       { element_index: 4, role: "AXButton", label: "Go", parent_index: 3, depth: 4 },
     ];
     expect(elementPath(deep, deep[4])).toEqual(["AXGroup:Outer", "AXGroup:Inner"]);
+  });
+
+  it("gives every element of a flat tree, where no element has a parent, the empty path", () => {
+    const flat: WireElement[] = [
+      { element_index: 0, element_token: "s1:0", role: "push button", label: "Save", depth: 3 },
+      { element_index: 1, element_token: "s1:1", role: "text", label: "Name", depth: 3 },
+    ];
+    expect(elementPath(flat, flat[1]!)).toEqual([]);
   });
 
   it("returns null on a missing parent or a cycle", () => {

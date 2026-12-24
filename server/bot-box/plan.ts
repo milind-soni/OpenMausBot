@@ -7,7 +7,8 @@
 //   - its HOME read-write (the engine's own login and settings live there), with the server's data folder replaced by an
 //     empty private folder, so messages.db, config.json, logins, other bots' folders and the server's sockets are not there;
 //     on a Team Cloud that HOME is the audience's engine home instead (server/engine-homes), with only the team's engine
-//     sign-ins bound into it, so no other audience's transcripts are there; in the server's HOME every engine sign-in but
+//     sign-ins bound into it (and an engine's own sign-in folder at its place in the server's HOME, which the home links
+//     to), so no other audience's transcripts are there; in the server's HOME every engine sign-in but
 //     the one of the engine account the process runs is masked, as are the folders only the server reads (sign-in-masks.ts);
 //   - put back inside that empty folder: this turn's working folder, the bot's own folder (workspaces/<bot>) and what the
 //     caller names (the turn's permission socket, a read-only file the command line points at); and, read-only, the
@@ -22,7 +23,7 @@
 //     routes of this server). Nothing else on the server's loopback is reachable. A box that waits for a sign-in callback
 //     also dials out to one more socket, through which the server reaches the box's own loopback, never the other way.
 import { statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isLayerId } from "../audience.ts";
 
@@ -78,10 +79,14 @@ export interface BoxRequest {
   /** One process serves every conversation of the bot (a shared OpenCode process): all of the bot's conversation folders
    * are read-write and all of their uploads read-only, in place of only the starting conversation's. */
   botThreads?: boolean;
-  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has. */
+  /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has
+   * but the team's sign-in folders (`signInFolders`). */
   home?: string;
   /** Files bound read-write over their names in `home`: the team's engine sign-ins. */
   shared?: ReadonlyArray<{ source: string; target: string }>;
+  /** The team's sign-in folders that `home` links to (engine-homes/sign-ins.ts), each bound read-write at its own path so
+   * the link reaches it and an engine can rename a refresh into it. */
+  signInFolders?: ReadonlyArray<{ source: string; target: string }>;
   /** The command, its arguments and its environment are a server someone configured (an MCP server a bot may have
    * added), not ones OpenMausBot built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
@@ -153,10 +158,10 @@ export const RELAY_SOCKET_NAME = "relay";
 export const BOX_HOSTNAME = "omb-box";
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** `child` is `parent` or below it. */
+/** `child` is `parent` or below it. A name like `..custom` is an ordinary segment, not a traversal out. */
 export function under(child: string, parent: string): boolean {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (!(rel === ".." || rel.startsWith(`..${sep}`)) && !isAbsolute(rel));
 }
 
 /** The bot and conversation of a task workspace (`<data>/task-workspaces/<bot>/<thread>`), or null. */
@@ -166,16 +171,20 @@ export function taskWorkspaceIds(cwd: string, dataDir: string): { botId: string;
   return { botId: rel[0]!, threadId: rel[1]! };
 }
 
-/** The conversation whose uploads a box in `cwd` sees: a conversation folder's own, or for a turn working in its bot's own
- * folder (workspaces/<bot>: a room, a bot whose folder is its own), that turn's conversation. Null for any other folder. */
+export function isTurnProjectFolder(cwd: string, dataDir: string, botId: string): boolean {
+  const workspaces = join(dataDir, "workspaces");
+  return !under(cwd, join(dataDir, "task-workspaces")) && cwd !== workspaces &&
+    (dirname(cwd) !== workspaces || cwd === join(workspaces, botId));
+}
+
+/** A task workspace identifies its own conversation. Project and bot folders need the server's turn identity. */
 export function uploadsConversation(cwd: string, dataDir: string, turn?: { botId: string; threadId: string } | null): { botId: string; threadId: string } | null {
   const ids = taskWorkspaceIds(cwd, dataDir);
   if (ids || !turn || !ID.test(turn.botId) || !ID.test(turn.threadId)) return ids;
-  return cwd === join(dataDir, "workspaces", turn.botId) ? { botId: turn.botId, threadId: turn.threadId } : null;
+  return isTurnProjectFolder(cwd, dataDir, turn.botId) ? { botId: turn.botId, threadId: turn.threadId } : null;
 }
 
-/** The conversation whose uploads a box for `request` sees: its conversation folder's, or for a turn in its bot's own
- * folder, that turn's (`request.conversationFolder`, of the same bot). Null for any other box. */
+/** Outside a task workspace, only a conversation folder belonging to the requested bot can supply uploads. */
 export function boxUploadsConversation(request: BoxRequest, dataDir: string): { botId: string; threadId: string } | null {
   const cwd = request.cwd ? resolve(request.cwd) : null;
   if (!cwd) return null;
@@ -216,6 +225,10 @@ export const BROWSER_ROOTS = ["/opt/openmausbot-browser", "/opt/google/chrome"] 
 
 /** Folders the box always has its own copy of, so no setting may put the host's back. */
 const PRIVATE_INSIDE = ["/tmp", "/var/tmp", "/run", "/dev", "/proc"];
+
+export function privateBoxPath(path: string): boolean {
+  return PRIVATE_INSIDE.some((base) => under(path, base));
+}
 
 function assertReadOnlySource(source: string): void {
   try {
@@ -309,7 +322,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   for (const name of PATH_ENV_NAMES) {
     const value = request.env[name];
     // A temp folder stays the box's own private one; anything else the engine writes is put back.
-    if (!value || !isAbsolute(value) || covered(resolve(value)) || PRIVATE_INSIDE.some((base) => under(resolve(value), base))) continue;
+    if (!value || !isAbsolute(value) || covered(resolve(value)) || privateBoxPath(resolve(value))) continue;
     if (request.configured && (under(resolve(value), dataDir) || under(dataDir, resolve(value))) && !ownFolders.some((folder) => under(resolve(value), folder))) continue;
     rw(resolve(value));
   }
@@ -318,6 +331,9 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     for (const file of request.shared ?? []) {
       if (under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
     }
+    for (const folder of request.signInFolders ?? []) {
+      if (under(resolve(folder.target), ownHome)) mounts.push({ kind: "bind", source: resolve(folder.source), target: resolve(folder.source), optional: true });
+    }
   }
   // After every read-write line, so none of them can make an engine another conversation also runs writable.
   for (const root of setup.engineRoots) {
@@ -325,8 +341,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     mounts.push({ kind: mutate.has("engines-rw") ? "bind" : "ro", source: engines, target: engines, optional: true });
   }
   // The person's uploads for this conversation, after every read-write line: readable, but never writable or swappable.
-  // A turn in its bot's own folder sees only its own conversation's: a process there is never shared with another
-  // conversation (procs.ts sharedBoxScope), so this holds for one started for several of them too.
+  // Outside task workspaces a process serves only one conversation, even when the engine supports sharing.
   const uploadsOf = boxUploadsConversation(request, dataDir);
   if (uploadsOf) {
     const shown = scoped ? [...scoped.rw, ...scoped.ro].filter((id) => ID.test(id)).map((id) => boxUploadsDir(dataDir, threads!, id))

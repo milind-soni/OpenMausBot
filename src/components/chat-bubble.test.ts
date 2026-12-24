@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_STACKED, SIMPLE_USER_BUBBLE } from "./chat-bubble";
+import type { TranscriptItem } from "@/lib/activity-runs";
+import type { Message } from "@/state/store";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+
+describe("simple row layout around routine messages", () => {
+  it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
+    const base = new Date(2026, 9, 21, 9, 0).getTime();
+    const automation = { routineId: "inbox", runId: "run-1", name: "Inbox brief", trigger: "schedule" as const, executionThreadId: "run-thread", scheduledFor: base };
+    const botReply: Message = { id: "b1", parentId: null, role: "bot", kind: "text", text: "Previous reply.", at: base + 1_000 };
+    const botCard: Message = { id: "c1", parentId: "b1", role: "bot", kind: "options", at: base + 2_000, card: { title: "Question", subtitle: "Pick one", options: ["A"], requestId: "q1", requestType: "question", answered: "A" } };
+    const routineAfterReply: Message = { id: "a1", parentId: "b1", role: "bot", kind: "text", text: "Routine reply.", at: base + 3_000, automation };
+    const routineAfterCard: Message = { id: "a2", parentId: "c1", role: "bot", kind: "text", text: "Routine after card.", at: base + 4_000, automation };
+    const items = (rows: Message[]): TranscriptItem[] => rows.map((message) => ({ kind: "message", id: message.id, message }));
+
+    const afterReply = simpleRowLayout(items([botReply, routineAfterReply]), { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(afterReply.tucks).toEqual([false, false]);
+    expect(afterReply.joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+
+    const afterCard = simpleRowLayout(items([botReply, botCard, routineAfterCard]), { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(afterCard.tucks).toEqual([false, true, false]);
+  });
+});
 
 describe("a run of one sender's bubbles", () => {
   it("gives each bubble in the run a 6px tail at its bottom corner on its own side, and keeps the top corners round", () => {
@@ -15,7 +36,7 @@ describe("a run of one sender's bubbles", () => {
   });
 
   it("pulls a bubble in the same run up from the 16px between senders to 4px", () => {
-    expect(SIMPLE_STACKED).toBe("-mt-3");
+    expect(SIMPLE_STACKED).toBe("-mt-2");
   });
 });
 
@@ -26,5 +47,35 @@ describe("a bot's bubble finish", () => {
     expect(plainBotBubble(true).split(" ")).toContain(BOT_BUBBLE_FINISH);
     expect(plainBotBubble(false).split(" ")).toEqual(expect.arrayContaining(["bg-card", BOT_BUBBLE_FINISH]));
     expect(SIMPLE_USER_BUBBLE.split(" ")).not.toContain(BOT_BUBBLE_FINISH);
+  });
+
+  it("caps Simple bubbles through the --chat-bubble-inset token so phone widths can tighten the end gutter", () => {
+    expect(SIMPLE_BUBBLE_MAX).toBe("max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-var(--chat-bubble-inset,82px)))]");
+  });
+});
+
+describe("the time under a run's last bubble", () => {
+  const base = new Date(2026, 11, 13, 9, 0).getTime();
+  const text = (id: string, second: number, extra: Partial<Message> = {}): Message => ({ id, role: "bot", kind: "text", text: `Line ${id}`, at: base + second * 1_000, ...extra });
+  const one = (message: Message): TranscriptItem => ({ kind: "message", message });
+
+  it("ends the run above the unread line when the first unread row is a hidden tool step", () => {
+    const step: Message = { id: "s1", role: "bot", kind: "activity", text: "Read a file", at: base + 2_000, tool: { name: "read_file" } } as Message;
+    const items: TranscriptItem[] = [one(text("b1", 1)), { kind: "run", id: "r1", messages: [step] }, one(text("b2", 3))];
+    const layout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: new Set(["s1", "b2"]) });
+    expect(layout.timeBelow[0]).toBe(true);
+    expect(layout.joins[0]).toEqual({ above: false, below: false });
+    expect(layout.joins[2]).toEqual({ above: false, below: false });
+  });
+
+  it("ends the run above a generated picture's card, without a time on the card's own row", () => {
+    const media = text("m1", 2, { text: "", media: { status: "done" } as Message["media"] });
+    const layout = simpleRowLayout([one(text("b1", 1)), one(media), one(text("b2", 3))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([true, false, true]);
+  });
+
+  it("keeps one time for a run of plain bubbles", () => {
+    const layout = simpleRowLayout([one(text("b1", 1)), one(text("b2", 2))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([false, true]);
   });
 });

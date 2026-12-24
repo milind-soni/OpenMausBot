@@ -68,6 +68,42 @@ describe("what a server remembers about computers lent to it", () => {
     expect(awayNotice([record, other], new Set([other.id]))).toEqual({ offline: [{ name: "ASH-PC", device: "PC", lastOnline: "2026-10-07 14:02 UTC", lent: true }] });
     for (const sentence of [awayNotice([record], new Set()).say!, awayNotice([{ ...record, stoppedAt: at }], new Set()).say!]) expect(sentence).not.toMatch(/this Mac|OMB Cloud|OpenMausBot Cloud/u);
   });
+
+  it("stops only the records the ended session lent, and forgets a removed computer, across a restart", () => {
+    let now = Date.UTC(2026, 11, 14, 8, 45);
+    const path = file();
+    const lent = new LentComputers(path, () => now);
+    const [laptop, desk, older] = [randomUUID(), randomUUID(), randomUUID()];
+    lent.connected("p_ada", { id: laptop, name: "ADA-LAPTOP", platform: "linux", folders: 1, terminal: false, screen: true, session: "s-laptop" });
+    lent.connected("p_ada", { id: desk, name: "ADA-DESK", platform: "win32", folders: 0, terminal: true, screen: false, session: "s-desk" });
+    // Written by a server from before sessions were recorded: no session ending can stop it.
+    lent.connected("p_ada", { id: older, name: "ADA-OLD", platform: "darwin", folders: 0, terminal: false, screen: true });
+    now += 60_000;
+    expect(lent.stopEnded((session) => session === "s-laptop")).toBe(true);
+    expect(lent.stopEnded((session) => session === "s-laptop")).toBe(false);
+    expect(lent.stopEnded((session) => session === "s-unknown")).toBe(false);
+    const reread = new LentComputers(path, () => now);
+    expect(Object.fromEntries(reread.list("p_ada").map((record) => [record.name, record.stoppedAt]))).toEqual({ "ADA-LAPTOP": now, "ADA-DESK": null, "ADA-OLD": null });
+    // The same desktop lending again with a new session lends again.
+    reread.connected("p_ada", { id: laptop, name: "ADA-LAPTOP", platform: "linux", folders: 1, terminal: false, screen: true, session: "s-again" });
+    expect(reread.list("p_ada").find((record) => record.id === laptop)).toMatchObject({ stoppedAt: null, session: "s-again" });
+    // Another live session still serving it keeps it lent, under that session.
+    expect(reread.stopEnded((session) => session === "s-again", (person, id) => (person === "p_ada" && id === laptop ? "s-window" : undefined))).toBe(true);
+    expect(reread.list("p_ada").find((record) => record.id === laptop)).toMatchObject({ stoppedAt: null, session: "s-window" });
+    expect(reread.forget("p_bob", desk)).toBe("unknown");
+    expect(reread.forget("p_ada", desk)).toBe("forgotten");
+    expect(reread.forget("p_ada", desk)).toBe("unknown");
+    expect(new LentComputers(path).list("p_ada").map((record) => record.name).sort()).toEqual(["ADA-LAPTOP", "ADA-OLD"]);
+  });
+
+  it("keeps a removed computer when its removal can't be saved, so the person can try again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-unsaved-")); dirs.push(dir);
+    const lent = new LentComputers(join(dir, "missing", "lent-computers.json"));
+    const id = randomUUID();
+    lent.connected("p_ada", { id, name: "ADA-LAPTOP", folders: 0, terminal: false, screen: true, session: "s1" });
+    expect(lent.forget("p_ada", id)).toBe("failed");
+    expect(lent.list("p_ada").map((record) => record.id)).toEqual([id]);
+  });
 });
 
 describe("a Cloud that just woke waits for the computers lent to it", () => {
@@ -249,5 +285,35 @@ describe("the shared-computer registry with that memory", () => {
     broker.disconnect(pc.id, "s1", secret);
     expect(broker.known("cloud-home")).toEqual([expect.objectContaining({ lent: false })]);
     broker.close();
+  });
+});
+
+describe("environment-aware identity across multiple computers", () => {
+  it("keeps two distinct computers with the same name separate when their environment IDs differ, and preserves history when a computer is renamed", () => {
+    let now = Date.UTC(2026, 9, 7, 14, 2);
+    const path = file();
+    const lent = new LentComputers(path, () => now);
+    const envA = randomUUID();
+    const envB = randomUUID();
+    const idA = randomUUID();
+    const idB = randomUUID();
+    lent.connected("cloud-home", { id: idA, name: "MacBook Pro", platform: "darwin", folders: 1, terminal: true, screen: true, environments: [envA] });
+    now += 10_000;
+    lent.used("cloud-home", idA);
+    now += 10_000;
+    lent.connected("cloud-home", { id: idB, name: "MacBook Pro", platform: "darwin", folders: 0, terminal: false, screen: false, environments: [envB] });
+    expect(lent.list("cloud-home").map((c) => [c.id, c.name, c.environments])).toEqual([
+      [idB, "MacBook Pro", [envB]],
+      [idA, "MacBook Pro", [envA]],
+    ]);
+    // Renaming machine A with a new grant ID still matches via envA and keeps lastUsedAt.
+    const idA2 = randomUUID();
+    now += 10_000;
+    lent.connected("cloud-home", { id: idA2, name: "Work MacBook", platform: "darwin", folders: 2, terminal: true, screen: true, environments: [envA] });
+    const list = lent.list("cloud-home");
+    expect(list).toHaveLength(2);
+    const renamed = list.find((c) => c.id === idA2);
+    expect(renamed?.name).toBe("Work MacBook");
+    expect(renamed?.lastUsedAt).toBe(Date.UTC(2026, 9, 7, 14, 2) + 10_000);
   });
 });

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
 import type { FeatureFlagConfig } from "@/lib/feature-flags";
 import type { Bot, InstanceInfo } from "@/state/store";
 
@@ -35,7 +36,10 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 
 import { SettingsModal } from "./SettingsModal";
+import { preloadSettingsPage } from "./settings/pages/SettingsPageBody";
 import { ComputerPanel } from "./ComputerPanel";
+
+beforeAll(() => preloadSettingsPage("desktops"));
 import { AccessSection } from "./bot-settings/AccessSection";
 import { useBotSettingsDerived } from "./bot-settings/useBotSettingsDerived";
 
@@ -51,7 +55,10 @@ const switchTag = (markup: string, label: string) => {
 };
 const settings = () => renderToStaticMarkup(createElement(SettingsModal));
 const access = () => renderToStaticMarkup(createElement(BotAccess, { bot }));
-const panel = (browser: boolean) => renderToStaticMarkup(createElement(ComputerPanel, { bot: { ...bot, browser } }));
+const panel = (browser: boolean) => {
+  rememberComputerPanelOpen({ botId: bot.id, opener: null, tabs: false, browser: true });
+  return renderToStaticMarkup(createElement(ComputerPanel, { bot: { ...bot, browser } }));
+};
 
 beforeEach(() => {
   fixture.config = { features: { browser: false }, browserEngine: { kind: "unavailable", installable: true } };

@@ -1,5 +1,6 @@
 // Structured chat-completions calls. Assistant content becomes a tool call only for a local model, in chat-text-tool-calls.ts.
 import { randomUUID } from "node:crypto";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 
 export interface ChatToolCall {
   id: string;
@@ -13,6 +14,8 @@ export interface ChatToolCall {
 /** Calls one model reply may carry (its index bound). */
 const MAX_REPLY_TOOL_CALLS = 32;
 const MAX_ARGUMENT_CHARS = 256_000;
+// Gemini-compatible gateways embed thought signatures in IDs; preserve them within a bounded budget.
+const MAX_TOOL_CALL_ID_CHARS = 8_192;
 /** One completion's reasoning blocks, as JSON. Streamed blocks repeat their type/format/index on every delta, so this
  * counts many times the reasoning text itself; a long tool chain on a reasoning model can pass 256 KB. */
 export const MAX_REASONING_DETAIL_CHARS = 4_000_000;
@@ -25,18 +28,18 @@ const MAX_LENGTH_CONTINUATIONS = 8;
 
 /** Null when the completion is not a cut reply that can be continued; `exhausted` when the turn's budget is spent. A
  * local model writes tool calls as text, so a cut reply there may be half a call and stays a failure. */
-function cutReplyOutcome(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): "continue" | "exhausted" | null {
-  if (completion.finishReason !== "length" || !completion.text.trim() || localTools) return null;
+function cutReplyOutcome(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): "continue" | "exhausted" | null {
+  if (completion.finishReason !== "length" || !(completion.text.trim() || completion.reasoning.trim()) || localTools) return null;
   return state.count < MAX_LENGTH_CONTINUATIONS ? "continue" : "exhausted";
 }
 
 /** True when a cut reply has a continuation left in this turn's budget. */
-export function cutReplyWillContinue(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+export function cutReplyWillContinue(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): boolean {
   return cutReplyOutcome(state, completion, localTools) === "continue";
 }
 
 /** True when a cut reply should be continued and consumes one continuation; throws once the turn's budget is spent. */
-export function cutReplyContinues(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+export function cutReplyContinues(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): boolean {
   const outcome = cutReplyOutcome(state, completion, localTools);
   if (outcome === "exhausted") {
     throw new ChatProtocolError(`The reply was still cut at the output limit after ${MAX_LENGTH_CONTINUATIONS} continuations; the turn was stopped.`);
@@ -84,21 +87,34 @@ function replayArguments(text: string): string {
   try { toolArguments(trimmed); return trimmed; } catch { return "{}"; }
 }
 
-/** Opaque provider reasoning blocks must keep their original order/signatures.
- * OpenRouter streams the sequence as arrays of blocks, not tool-call deltas. */
+/** OpenRouter streams text/summary fragments; encrypted entries remain opaque, ordered blocks.
+ * https://github.com/OpenRouterTeam/ai-sdk-provider/issues/519 */
 export class ChatReasoningDetails {
   readonly blocks: Record<string, unknown>[] = [];
   private chars = 0;
 
-  add(value: unknown): void {
+  add(value: unknown, streaming = false): void {
     if (value === undefined || value === null) return;
     if (!Array.isArray(value) || value.some((block) => !object(block))) {
       throw new ChatProtocolError("provider returned invalid reasoning details");
     }
     this.chars += JSON.stringify(value).length;
     if (this.chars > MAX_REASONING_DETAIL_CHARS) throw new ChatProtocolError("provider reasoning details exceeded the size limit");
-    // One push per block: spreading a huge array into push() can pass the engine's argument limit.
-    for (const block of value) this.blocks.push(block);
+    for (const block of value) {
+      const previous = this.blocks.at(-1);
+      const field = block.type === "reasoning.text" ? "text" : block.type === "reasoning.summary" ? "summary" : undefined;
+      if (streaming && field && previous && previous.type === block.type && !previous.signature
+        && [previous[field], block[field]].every((part) => part == null || typeof part === "string")
+        && ["index", "id", "format"].every((key) => previous[key] == null || block[key] == null || previous[key] === block[key])) {
+        const merged = { ...previous, ...block, [field]: `${previous[field] ?? ""}${block[field] ?? ""}` };
+        for (const key of ["index", "id", "format", "signature"]) {
+          if (block[key] == null && previous[key] != null) merged[key] = previous[key];
+        }
+        this.blocks[this.blocks.length - 1] = merged;
+      } else {
+        this.blocks.push(block);
+      }
+    }
   }
 }
 
@@ -147,7 +163,7 @@ export class ChatToolCalls {
       const call = this.calls.get(Number(index)) ?? { id: "", type: "function", function: { name: "", arguments: "" } };
       if (!omitted(delta.type) && delta.type !== "function") throw new ChatProtocolError("unsupported tool-call type");
       if (!omitted(delta.id)) {
-        if (typeof delta.id !== "string" || !delta.id || delta.id.length > 256 || (call.id && call.id !== delta.id)) {
+        if (typeof delta.id !== "string" || !delta.id || delta.id.length > MAX_TOOL_CALL_ID_CHARS || (call.id && call.id !== delta.id)) {
           throw new ChatProtocolError("provider changed or omitted a tool-call ID");
         }
         call.id = delta.id;
@@ -212,4 +228,18 @@ export class ChatToolCalls {
     }
     return calls;
   }
+}
+
+/** Scrubs display strings in parsed ask_user questions before emission while preserving card structure. */
+export function redactAskQuestions(questions: AskQuestion[], redact: (text: string) => string): AskQuestion[] {
+  return questions.map((entry) => ({
+    ...entry,
+    question: redact(entry.question),
+    ...(entry.header !== undefined ? { header: redact(entry.header) } : {}),
+    options: entry.options.map((option) => ({
+      ...option,
+      label: redact(option.label),
+      ...(option.description !== undefined ? { description: redact(option.description) } : {}),
+    })),
+  }));
 }

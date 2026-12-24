@@ -5,6 +5,7 @@
 import { AGENTS_PROXY_ENV } from "./agents-bridge-switch.ts";
 import { roleToolEnv } from "./chief-level.ts";
 import { TOOLS_OFF_ENV } from "../shared/tool-groups.ts";
+import type { TeammateSkillsMode } from "./config-switches.ts";
 
 /** The facts of a conversation that decide its agents tools. A settings change may change them; a turn never does. */
 export interface AgentsConversation {
@@ -12,13 +13,16 @@ export interface AgentsConversation {
   bot: NonNullable<Parameters<typeof roleToolEnv>[0]> & { id: string; computer?: string; memoryEnabled?: boolean; xResearch?: boolean; toolsOff?: readonly string[] };
   /** A room's thread: rooms refuse widgets, pages and a computer pick. */
   room: boolean;
+  /** A room thread a meeting was held in: it lists the meeting's work tool, from its first turn to its last. */
+  meeting?: boolean;
   /** The bot works on its team's cloud computer, so it has no computer of its own to pick. */
   teamComputer: boolean;
   /** Only bots or automation drive it (`botDrivenConversation`): no turn in it is a person's own message to pick a computer for. */
   botDriven?: boolean;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
-   * the plan's included app hosting reaches this server. */
-  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; x: boolean; research: boolean; imageGeneration: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean };
+   * the plan's included app hosting reaches this server; `teammateSkills`: the server's setting, "off" leaving the
+   * Chief's teammates action out. */
+  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; videoGeneration?: boolean; hindsight?: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode };
 }
 
 /** What one turn may do. Its bearer carries this to the harness, which checks it on every call. */
@@ -45,12 +49,17 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     OMB_SKILL_BURGER: flag(host.skillBurger !== false),
     OMB_MEMORY_ENABLED: flag(bot.memoryEnabled !== false),
     OMB_SHARED_COMPUTERS_ENABLED: flag(host.sharedComputers),
-    OMB_CLOUD_HOME: flag(host.cloudHome), OMB_TEAM_PEOPLE: flag(host.team), OMB_TEAM_BOARD: flag(host.board === true), OMB_ROOM: flag(conversation.room),
+    OMB_CLOUD_HOME: flag(host.cloudHome), OMB_TEAM_PEOPLE: flag(host.team), OMB_TEAM_BOARD: flag(host.board === true), OMB_ROOM: flag(conversation.room), OMB_ROOM_MEETING: flag(conversation.meeting === true && conversation.room),
     OMB_VOICE_NOTES: flag(host.voiceNotes),
+    OMB_SPEECH: flag(host.speech === true),
     OMB_X_RESEARCH: flag(host.x && bot.xResearch !== false),
     OMB_RESEARCH: flag(host.x && host.research && bot.xResearch !== false),
     ...roleToolEnv(bot),
+    OMB_TEAMMATE_SKILLS: flag(host.teammateSkills !== "off"),
     OMB_IMAGE_GENERATION: flag(host.imageGeneration),
+    OMB_VIDEO_GENERATION: flag(host.videoGeneration === true),
+    // The host decides from the bot's own memory switch: `bot.memoryEnabled` here may be false only because Hindsight replaces the built-in memory.
+    OMB_HINDSIGHT: flag(host.hindsight === true),
     OMB_MEETINGS: flag(host.meetings === true && !conversation.room),
     OMB_APP_HOSTING: flag(host.appHosting === true),
     OMB_COMPUTER_SELECTION: flag(!conversation.room && bot.computer !== "off" && !conversation.teamComputer && !conversation.botDriven),

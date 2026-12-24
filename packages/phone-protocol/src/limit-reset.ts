@@ -31,6 +31,9 @@ export interface LimitWindowUsage {
   usedPercent: number;
   /** Epoch ms when it resets; null when not known. */
   resetsAt: number | null;
+  /** Whose allowance this window measures when it is not the whole engine's, like EngineLimit.meter: on Antigravity, the
+   * model group the window came from, which may differ between its 5-hour and weekly windows. */
+  meter?: string;
 }
 
 /** One engine's usage limit as OpenMausBot knows it now. */
@@ -39,7 +42,7 @@ export interface EngineLimit {
   engine: string;
   /** The engine's display name ("Claude", "Codex", or the instance's own name). */
   name: string;
-  driver: "claude" | "codex" | "grok" | "opencode" | "antigravity";
+  driver: "claude" | "codex" | "grokBuild" | "grok" | "opencode" | "antigravity";
   /** The window that decides the reset: the fullest, or the one refusing work. */
   window: LimitWindowName | null;
   /** 0–100, or null when the engine reported no window. */
@@ -50,8 +53,8 @@ export interface EngineLimit {
   blocked: boolean;
   /** Blocked only by a refusal's hold, which "Try again now" can end; absent when a window at its limit blocks it. */
   held?: boolean;
-  /** Whose allowance the windows measure when it is not the whole engine's: "Gemini" on Antigravity, whose other models
-   * draw on allowances of their own. Such a limit is shown only: it is never `blocked`, its `resetsAt` is that window's
+  /** Whose allowance the deciding window measures when it is not the whole engine's: on Antigravity, the model group
+   * ("Gemini Models", "Other Models") that window came from, as each group draws on an allowance of its own. Such a limit is shown only: it is never `blocked`, its `resetsAt` is that window's
    * reset and not the engine's, and no limit-reset automation waits for it. Absent when the windows are the engine's; a
    * hold on the whole engine is reported without it. */
   meter?: string;

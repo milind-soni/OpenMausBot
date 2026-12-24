@@ -3,6 +3,7 @@ import { Check, Copy, Download, Share } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { t } from "@/lib/i18n";
 import {
   copyTranscriptToClipboard,
@@ -30,6 +31,7 @@ export function ExportTranscriptMenu({
 }: ExportTranscriptMenuProps) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((prev) => !prev));
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -98,7 +100,7 @@ export function ExportTranscriptMenu({
     <div className="relative" ref={menuRef}>
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        {...press.triggerProps}
         aria-label={t("chat.export.label")}
         aria-haspopup="menu"
         aria-expanded={open}

@@ -9,11 +9,15 @@ import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { lineDiff } from "../../shared/line-diff.ts";
 import { mask, redactSecretsInText } from "../../shared/redact.ts";
+import { offeredEffortLevels } from "../../shared/wire.ts";
 import { describeMs, EXIT, flag, HeadlessError, parseDuration, usageError } from "./args.ts";
 import { explain, type HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { applyEngine, ENGINE_KINDS, readSecret } from "./engine.ts";
 import { everyTool, loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
+import { exportRoutines, reconcileRoutines, routinePatch } from "./team-routines.ts";
+
+export { routinePatch };
 
 type Rec = Record<string, any>;
 const enc = encodeURIComponent;
@@ -178,15 +182,21 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
   const teamOf = (bot: DesiredBot) => bot.team ? sectionNamed(bot.team) ?? bot.team : undefined;
 
   const instances: Rec[] = (await client.json<Rec>("/api/instances")).instances ?? [];
+  // Check every bot before any bot is written, so one run lists every bad model or effort instead of stopping partway.
+  const refused: string[] = [];
   for (const desired of file.bots.filter((bot) => bot.model)) {
     const { instanceId, model } = desired.model!;
     const instance = instances.find((candidate) => candidate.instanceId === instanceId);
-    if (!instance) throw new HeadlessError(`bot "${desired.name}": no engine "${instanceId}" here`, EXIT.failed, "openmausbot models lists the engines and their models");
+    if (!instance) { refused.push(`bot "${desired.name}": no engine "${instanceId}" here`); continue; }
+    if (instance.snapshot?.state !== "available") continue;
     const offered = [instance.models?.default, ...(instance.models?.options ?? []).map((option: Rec) => option.id)];
-    if (instance.snapshot?.state === "available" && !offered.includes(model)) {
-      throw new HeadlessError(`bot "${desired.name}": ${instanceId} offers no model "${model}"`, EXIT.failed, "openmausbot models lists them");
+    if (!offered.includes(model)) { refused.push(`bot "${desired.name}": ${instanceId} offers no model "${model}"`); continue; }
+    const efforts: readonly string[] = offeredEffortLevels(instance, model);
+    if (desired.effort !== undefined && !efforts.includes(desired.effort)) {
+      refused.push(`bot "${desired.name}": ${instanceId}/${model} offers no effort "${desired.effort}" (${efforts.length ? `try ${efforts.join(", ")}` : "leave effort out"})`);
     }
   }
+  if (refused.length) throw new HeadlessError(refused.join("\n"), EXIT.failed, "openmausbot models lists the engines and their models");
   let current = await fleet();
   const existingFor = (desired: DesiredBot): Rec | undefined =>
     (desired.was ? findBot(current.bots ?? [], desired.was, teamOf(desired)) : undefined) ?? findBot(current.bots ?? [], desired.name, teamOf(desired));
@@ -313,12 +323,14 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (options.apply) await tool("update_channel", { channel_id: existing.id, ...change });
   }
 
+  const deletedBotIds = new Set<string>();
   for (const team of file.teams) {
     const section = sectionNamed(team.name);
     if (!section) continue;
     const listed = new Set(file.bots.flatMap((bot) => [key(bot.name), ...(bot.was ? [key(bot.was)] : [])]));
     for (const bot of (current.bots ?? []).filter((candidate: Rec) => !candidate.hidden && key(candidate.section) === key(section) && !listed.has(key(candidate.name)))) {
       if (!options.prune || !team.prune) { note(`bot "${bot.name}": not in file (kept${team.prune ? "; --prune deletes it" : ""})`, "kept"); continue; }
+      deletedBotIds.add(bot.id);
       note(`bot "${bot.name}": delete (not in file)`, "deleted");
       if (options.apply) await write(`/api/bots/${enc(bot.id)}`, { method: "DELETE" });
     }
@@ -329,6 +341,28 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
       if (options.apply) await write(`/api/groups/${enc(group.id)}`, { method: "DELETE" });
     }
   }
+
+  const effectiveBots = options.apply ? (current.bots ?? []) : (current.bots ?? []).map((bot: Rec) => {
+    const desired = file.bots.find((candidate) => existingFor(candidate)?.id === bot.id);
+    if (!desired) return bot;
+    const section = teamOf(desired);
+    return { ...bot, name: desired.name, ...(section !== undefined ? { section } : {}) };
+  });
+
+  await reconcileRoutines({
+    client,
+    routines: file.routines,
+    teams: file.teams,
+    currentBots: effectiveBots,
+    createdBots: created,
+    botId,
+    sectionNamed,
+    deletedBotIds,
+    apply: options.apply,
+    prune: options.prune,
+    note,
+    write,
+  });
   return tally;
 }
 
@@ -467,6 +501,8 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
         : responder.kind === "member" && byId.has(responder.botId) ? { responder: byId.get(responder.botId) } : {}),
     };
   });
+  const allRoutines: Rec[] = (await client.json<Rec>("/api/routines")).routines ?? [];
+  const routineEntries = exportRoutines(allRoutines, bots, clean, skipped);
   const config = await client.json<Rec>("/api/config");
   const engines: Rec = {};
   for (const [kind, spec] of Object.entries(ENGINE_KINDS)) {
@@ -476,16 +512,16 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
       ...(kind === "claude" && config.anthropic?.everyClaudeBot === false ? { everyClaudeBot: false } : {}) };
   }
   const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
-    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}) };
+    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
   writeFileSync(resolve(out), serialized);
   return {
-    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
+    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
-    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills.`,
+    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills${routineEntries.length ? `, ${routineEntries.length} routines` : ""}.`,
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],

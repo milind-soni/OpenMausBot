@@ -1,9 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
 import { EngineCard, EngineSections, engineReady } from "./EngineLibrary";
 import { CursorMark, HermesMark, InstanceProviderMark } from "./ProviderIcons";
+
+vi.mock("@/state/store", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/store")>(),
+  useStore: () => ({ state: { bots: [], instances: [], config: null } }),
+}));
 
 const instance = (overrides: Partial<InstanceInfo> = {}): InstanceInfo => ({
   instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude",
@@ -19,12 +24,6 @@ describe("engine library", () => {
       expect(html).toContain("ink");
     }
   });
-  it("draws Cursor's cube mark for the Cursor engine, not a pointer arrow", () => {
-    const html = renderToStaticMarkup(createElement(InstanceProviderMark, { instance: instance({ driverKind: "cursorAgent" }) }));
-    expect(html).toContain('viewBox="0 0 466.73 532.09"');
-    expect(html).toContain("fill-[var(--color-ink)]");
-    expect(html).not.toContain("M4 2.2");
-  });
   it("uses an instance icon without changing the driver's default mark", () => {
     const preset = renderToStaticMarkup(createElement(InstanceProviderMark, { instance: instance({ icon: { kind: "preset", preset: "azure" } }) }));
     const custom = renderToStaticMarkup(createElement(InstanceProviderMark, { instance: instance({ icon: { kind: "custom", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } }) }));
@@ -39,6 +38,9 @@ describe("engine library", () => {
     expect(engineReady(instance({ snapshot: { state: "available", authenticated: false } }))).toBe(false);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "available", authenticated: false } }))).toBe(true);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "unavailable", authenticated: true } }))).toBe(false);
+    const minimax = instance({ instanceId: "minimax", driverKind: "minimax", access: "custom", install: { settings: "connections" }, snapshot: { state: "available", authenticated: false } });
+    expect(engineReady(minimax)).toBe(false);
+    expect(engineReady({ ...minimax, snapshot: { state: "available", authenticated: true } })).toBe(true);
   });
 
   it("keeps an installed Cline engine in setup until its provider is configured", () => {

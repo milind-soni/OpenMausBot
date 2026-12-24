@@ -291,6 +291,26 @@ describe("groupTranscript", () => {
     expect(byTerminalId.get(final.id)).toMatchObject({ messages: [first] });
   });
 
+  it("keeps a room member's text that a question card asks about: it is the answer, not a working note", () => {
+    const note = assistant("I'm researching handles.", "turn-q", false, 1_000);
+    const summary = assistant("Here is the long research summary with three handle options.", "turn-q", false, 2_000);
+    const asking = step("ask_user", "turn-q", 2_500);
+    const card: Message = { id: `c${++seq}`, at: 3_000, role: "bot", kind: "options",
+      card: { title: "Your bot has a question", subtitle: "Which handle?", options: ["A", "B"], requestId: "r1", requestType: "question", answered: "A" } } as Message;
+    const final = assistant("Going with A.", "turn-q", true, 4_000);
+    const { hiddenIds } = roomTurnFolds([note, summary, asking, card, final]);
+    expect(hiddenIds.has(summary.id)).toBe(false);
+    expect(hiddenIds.has(note.id)).toBe(true);
+  });
+
+  it("still folds the text before an approval card: an approval is about a step, not what was written", () => {
+    const note = assistant("I'll run the build.", "turn-p", false, 1_000);
+    const card: Message = { id: `c${++seq}`, at: 2_000, role: "bot", kind: "options",
+      card: { title: "Approval needed", options: ["Allow"], requestId: "r2", requestType: "permission", answered: "Allow" } } as Message;
+    const final = assistant("Built.", "turn-p", true, 3_000);
+    expect(roomTurnFolds([note, card, final]).hiddenIds.has(note.id)).toBe(true);
+  });
+
   it("keeps every message visible until the turn settles", () => {
     const first = assistant("Checking.", "turn-live");
     const second = assistant("Still checking.", "turn-live");
@@ -311,5 +331,39 @@ describe("groupTranscript", () => {
       [progress.id],
       "message",
     ]);
+  });
+});
+
+describe("files a bot attached one by one", () => {
+  const file = (name: string, turnId?: string): Message =>
+    ({ id: `f${++seq}`, at: seq, role: "bot", kind: "text", text: "", turnId, attachments: [{ kind: "file", path: `/store/${name}`, mime: "text/markdown", name }] });
+  const shape = (messages: Message[]) => groupTranscript(messages).map((item) => item.kind === "message" ? item.message.id : `${item.kind}:${item.messages.length}`);
+
+  it("draws three in a row as one group", () => {
+    expect(shape([file("notes.md", "a"), file("chart.png", "a"), file("decisions.md", "a")])).toEqual(["files:3"]);
+    expect(shape([file("notes.md"), file("decisions.md")])).toEqual(["files:2"]);
+  });
+
+  it("splits where the bot said something between them", () => {
+    const said = text("And the chart:");
+    expect(shape([file("a.md", "a"), file("b.md", "a"), said, file("c.md", "a")])).toEqual(["files:2", said.id, expect.stringMatching(/^f/)]);
+  });
+
+  it("leaves a single file as its own message", () => {
+    const one = file("notes.md", "a");
+    expect(shape([text("Here:"), one])).toEqual([expect.any(String), one.id]);
+  });
+
+  it("never merges files of different turns", () => {
+    const first = file("a.md", "a"), second = file("b.md", "b");
+    expect(shape([first, second])).toEqual([first.id, second.id]);
+  });
+
+  it("groups across the finished tool steps that sit between them, and not in a room", () => {
+    const step = (): Message => ({ ...tool("attach_file"), turnId: "a" });
+    const answer: Message = { ...text("Done."), turnId: "a", turnTerminal: true };
+    const turn = [step(), file("a.md", "a"), step(), file("b.md", "a"), answer];
+    expect(shape(turn)).toEqual(["turn:2", "files:2", answer.id]);
+    expect(groupActivityRuns(turn).some((item) => (item.kind as string) === "files")).toBe(false);
   });
 });

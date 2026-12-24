@@ -1,7 +1,14 @@
 /** Words another app shows in the person's own language, for each language this app ships its interface in. A word
  * names a whole word or phrase; `word*` also matches longer words that start with it; `=word` matches only a label that
- * is exactly that. Languages written without spaces match anywhere in the label. */
-export interface LanguageWords { words: readonly string[]; unspaced?: true }
+ * is exactly that. Languages written without spaces match anywhere in the label. `prefixes` and `suffixes` are the
+ * particles a language writes joined to a word (Arabic و "and", ال "the", لل "for the"; ه "it", ها "them"): a word of
+ * three or more letters also matches with one of each around it, so "وأرسل" reads as "أرسل" and "حذفها" as "حذف". */
+export interface LanguageWords {
+  words: readonly string[];
+  unspaced?: true;
+  prefixes?: readonly string[];
+  suffixes?: readonly string[];
+}
 
 /** Security invariant: steps that press one of these (send, delete, buy, pay, post, submit, order, transfer, publish and
  * their like) are never saved, so that request always goes to the AI. */
@@ -11,7 +18,7 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
     "post", "publish", "tweet", "share", "reply", "comment", "submit", "confirm", "transfer", "withdraw", "upload", "approve", "uninstall", "reset", "shut down", "restart"] },
   de: { words: ["senden", "absenden", "abschicken", "versenden", "löschen", "entfernen", "verwerfen", "papierkorb entleeren", "in den papierkorb", "nicht sichern",
     "nicht speichern", "kaufen", "kauf", "erwerben", "bestellen", "bestellung aufgeben", "zur kasse", "abonnieren", "abbestellen", "bezahlen", "zahlen", "buchen",
-    "reservieren", "spenden", "posten", "veröffentlichen", "teilen", "antworten", "kommentieren", "einreichen", "übermitteln", "bestätigen", "überweisen",
+    "reservieren", "spenden", "=posten", "beitrag posten", "kommentar posten", "nachricht posten", "veröffentlichen", "teilen", "antworten", "kommentieren", "einreichen", "übermitteln", "bestätigen", "überweisen",
     "überweisung", "abheben", "hochladen", "genehmigen", "deinstallieren", "zurücksetzen", "ausschalten", "neu starten"] },
   es: { words: ["enviar", "envía", "envia", "reenviar", "eliminar", "elimina", "borrar", "borra", "suprimir", "quitar", "descartar", "vaciar papelera",
     "vaciar la papelera", "trasladar a la papelera", "mover a la papelera", "no guardar", "comprar", "compra", "finalizar compra", "realizar pedido", "hacer pedido",
@@ -51,6 +58,18 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
   hi: { words: ["भेज*", "हटा*", "मिटा*", "डिलीट*", "खरीद*", "भुगतान*", "प्रकाशित*", "सबमिट*", "पुष्टि*", "अपलोड*", "रीसेट*", "ऑर्डर*", "अनइंस्टॉल*", "ट्रांसफ़र*",
     "ट्रांसफर*", "स्थानांतरित*", "रीस्टार्ट*", "स्वीकृत*", "अनुमोदित*", "साझा करें", "शेयर करें", "जवाब दें", "उत्तर दें", "टिप्पणी करें", "जमा करें", "पोस्ट करें",
     "सदस्यता लें", "सदस्यता रद्द", "निकालें", "शट डाउन", "पुनः आरंभ", "बुक करें", "दान करें", "सहेजें नहीं", "न सहेजें", "खाली करें"] },
+  // Indonesian buttons add -kan/-i/-lah to the verb (Kirimkan, Bayarkan, Konfirmasikan), so the verbs that take them are stems.
+  id: { words: ["kirim*", "mengirim*", "kirim ulang", "kirim pesan", "hapus*", "menghapus*", "hapus permanen", "buang", "membuang",
+    "kosongkan tempat sampah", "kosongkan tong sampah", "kosongkan sampah", "pindahkan ke tempat sampah", "pindah ke tempat sampah",
+    "pindahkan ke sampah", "pindah ke sampah", "jangan simpan",
+    "jangan menyimpan", "beli", "belilah", "belikan", "membeli", "membelikan", "beli sekarang", "checkout", "bayar*", "membayar*", "pembayaran*",
+    "buat pesanan", "membuat pesanan", "=pesan", "pesan sekarang", "pesan tiket", "pesan kamar", "pesan hotel", "lakukan pemesanan", "selesaikan pemesanan",
+    "selesaikan pembelian", "selesaikan pesanan", "berlangganan", "berhenti berlangganan", "batalkan langganan",
+    "posting", "unggah*", "mengunggah*", "publikasikan", "menerbitkan", "terbitkan", "bagikan", "membagikan", "balas", "membalas", "komentar",
+    "mengomentari", "ajukan", "mengajukan", "setuju*", "menyetujui", "konfirmasi*", "mengonfirmasi*", "transfer*", "mentransfer*", "tarik dana",
+    "tarik uang", "tarik saldo", "tarik tunai", "penarikan", "menarik dana", "menarik uang", "menarik saldo", "copot pemasangan", "hapus pemasangan", "atur ulang", "reset",
+    "matikan komputer", "matikan perangkat", "matikan sistem", "mematikan komputer", "mematikan perangkat", "mematikan sistem",
+    "mulai ulang", "restart", "donasi", "berdonasi"] },
   ko: { unspaced: true, words: ["보내기", "전송", "송신", "삭제", "제거", "지우기", "버리기", "폐기", "휴지통", "저장 안 함", "저장하지 않음", "구매", "구입", "결제",
     "지불", "주문", "구독", "예약", "기부", "후원", "게시", "등록", "올리기", "발행", "공개", "공유", "답장", "답글", "댓글", "제출", "확정", "송금", "이체", "출금",
     "업로드", "승인", "재설정", "초기화", "시스템 종료", "다시 시작", "재시동", "탈퇴", "전달"] },
@@ -63,6 +82,30 @@ export const FINAL_ACTIONS: Readonly<Record<string, LanguageWords>> = {
   "zh-tw": { unspaced: true, words: ["傳送", "發送", "送出", "刪除", "清除", "移除", "丟棄", "放棄", "清空垃圾桶", "丟到垃圾桶", "移到垃圾桶", "不要儲存", "不儲存",
     "購買", "結帳", "下單", "付款", "支付", "預訂", "預約", "捐款", "捐贈", "訂閱", "發佈", "發布", "發表", "張貼", "分享", "共享", "回覆", "留言", "評論", "提交",
     "確認", "轉帳", "匯款", "提款", "上傳", "核准", "批准", "解除安裝", "重置", "重設", "關機", "重新開機", "重新啟動", "轉寄"] },
+  th: { unspaced: true, words: ["ส่ง", "ลบ", "นำออก", "ล้าง", "ทิ้ง", "ถังขยะ", "ไม่บันทึก", "ซื้อ", "ชำระเงิน", "จ่ายเงิน", "สั่งซื้อ", "ชำระ", "จอง",
+    "บริจาค", "สมัครสมาชิก", "ยกเลิกการสมัคร", "โพสต์", "เผยแพร่", "แชร์", "ตอบกลับ", "แสดงความคิดเห็น", "ความคิดเห็น", "ยืนยัน", "โอนเงิน", "ถอนเงิน", "อัปโหลด",
+    "อนุมัติ", "ถอนการติดตั้ง", "รีเซ็ต", "ปิดเครื่อง", "รีสตาร์ท", "เริ่มระบบใหม่", "ส่งต่อ"] },
+  fa: { words: ["ارسال", "بفرست", "فرستادن", "باز ارسال", "فوروارد", "حذف", "پاک کردن", "پاک کن", "دور انداختن", "دور بینداز", "سطل زباله", "ذخیره نکن",
+    "ذخیره نشود", "ذخیره نکردن", "خرید", "بخر", "پرداخت", "تسویه حساب", "ثبت سفارش", "سفارش دهید", "سفارش بده", "رزرو", "اهدا", "کمک مالی", "اشتراک*",
+    "انتشار", "منتشر کن", "منتشر شود", "=پست", "پست کن", "پست کردن", "پاسخ", "ثبت نظر", "ارسال نظر", "ثبت", "تأیید", "تایید", "انتقال", "واریز",
+    "برداشت", "بارگذاری", "آپلود", "تصویب", "موافقت", "بازنشانی", "ریست", "خاموش کردن", "خاموش کن", "راه اندازی مجدد", "ری استارت"] },
+  nl: { words: ["verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "verwijderen", "verwijder", "definitief verwijderen", "nu wissen", "alles wissen", "definitief wissen", "gegevens wissen",
+    "weggooien", "prullenmand legen", "leeg prullenmand", "naar prullenmand", "verplaats naar prullenmand", "=niet bewaren", "=niet opslaan", "wijzigingen niet opslaan", "wijzigingen niet bewaren", "wissen en opnieuw inloggen", "kopen", "=koop",
+    "nu kopen", "afrekenen", "bestellen", "bestel", "nu bestellen", "bestelling plaatsen", "plaats bestelling", "betalen", "betaal", "nu betalen", "=boeken",
+    "nu boeken", "reserveren", "reserveer", "doneren", "abonneren", "abonneer", "opzeggen", "publiceren", "publiceer", "=posten", "plaats bericht",
+    "bericht plaatsen", "delen", "beantwoorden", "=antwoorden", "plaats reactie", "reactie plaatsen", "indienen", "dien in", "bevestigen", "bevestig", "overmaken", "maak over",
+    "overboeken", "geld opnemen", "uploaden", "goedkeuren", "keur goed", "deïnstalleren", "de-installeren", "resetten", "opnieuw instellen", "computer uitschakelen",
+    "computer afsluiten", "systeem afsluiten", "opnieuw opstarten", "herstarten", "herstart",
+    "start opnieuw", "opnieuw starten", "stel opnieuw in", "stuur", "sturen", "=deel", "deel met", "verwerpen", "verwerp", "wijzigingen verwerpen", "intrekken",
+    "opmerking plaatsen", "=antwoord", "koop nu", "koop een"] },
+  ar: { prefixes: ["و", "ف"], suffixes: ["ه", "ها", "هم", "ك", "كم", "ي", "نا", "ا"], words: ["=الدفع", "إلغاء التثبيت", "=موافقة", "إرسال", "ارسال", "أرسل", "ارسل", "إعادة إرسال",
+    "إعادة الإرسال", "إرسال الطلب", "حذف", "احذف", "حذف نهائي", "إزالة", "ازالة", "إزالت*", "ازالت*", "أزل", "تجاهل التغييرات", "إفراغ سلة المهملات",
+    "نقل إلى سلة المهملات", "نقل إلى المهملات", "عدم الحفظ", "لا تحفظ", "شراء", "اشتر", "اشتري", "اشتر الآن", "إتمام الشراء", "ادفع", "ادفع الآن",
+    "إتمام الدفع", "تقديم الطلب", "تقديم طلب", "قدم الطلب", "=تقديم", "إتمام الطلب", "اطلب الآن", "حجز", "احجز", "احجز الآن", "تبرع", "اشترك",
+    "اشترك الآن", "إلغاء الاشتراك", "نشر", "انشر", "مشاركة", "شارك", "رد", "تعليق", "علق", "تأكيد", "أكد", "تحويل الأموال", "تحويل مبلغ",
+    "تحويل بنكي", "حول الأموال", "سحب الأموال", "سحب الرصيد", "اسحب الأموال", "اسحب الرصيد", "رفع", "ارفع", "وافق", "اعتمد", "إلغاء تثبيت",
+    "إزالة التثبيت", "إعادة تعيين", "إعادة الضبط", "إعادة ضبط", "أعد ضبط", "أعد تعيين", "إيقاف التشغيل", "إعادة التشغيل", "إعادة تشغيل",
+    "أعد التشغيل", "أعد تشغيل", "إعادة بدء"] },
 };
 
 /** Security invariant: a field labelled with one of these holds a secret, and a step on it is never saved. */
@@ -81,17 +124,31 @@ export const SECRET_FIELDS: Readonly<Record<string, LanguageWords>> = {
   tr: { words: ["şifre", "parola", "güvenlik kodu", "doğrulama kodu", "kart numarası", "kredi kartı"] },
   vi: { words: ["mật khẩu", "mã pin", "mã bảo mật", "mã xác minh", "mã xác thực", "số thẻ", "thẻ tín dụng"] },
   hi: { words: ["पासवर्ड", "पिन", "सुरक्षा कोड", "सत्यापन कोड", "कार्ड नंबर", "कार्ड संख्या"] },
+  id: { words: ["kata sandi", "sandi*", "password", "passcode", "frasa sandi", "pin", "kode pin", "kode keamanan", "kode verifikasi",
+    "kode sekali pakai", "otp", "cvv", "cvc", "nomor kartu", "kartu kredit", "kunci api", "api key", "rahasia", "kunci privat",
+    "kunci pemulihan", "frasa pemulihan", "frasa benih"] },
   ko: { unspaced: true, words: ["비밀번호", "암호", "비밀", "핀 번호", "보안 코드", "인증 코드", "인증번호", "확인 코드", "카드 번호", "카드번호", "신용카드"] },
   ja: { unspaced: true, words: ["パスワード", "パスコード", "暗証番号", "pinコード", "セキュリティコード", "認証コード", "確認コード", "カード番号", "クレジットカード"] },
   zh: { unspaced: true, words: ["密码", "口令", "安全码", "验证码", "卡号", "信用卡"] },
   "zh-tw": { unspaced: true, words: ["密碼", "安全碼", "驗證碼", "卡號", "信用卡"] },
+  th: { unspaced: true, words: ["รหัสผ่าน", "รหัส PIN", "รหัสพิน", "รหัสลับ", "รหัสความปลอดภัย", "รหัสยืนยัน", "รหัส OTP", "หมายเลขบัตร", "เลขบัตร", "บัตรเครดิต"] },
+  fa: { words: ["رمز*", "گذرواژه", "کلمه عبور", "پین", "کد امنیتی", "کد تأیید", "کد تایید", "کد یکبار مصرف", "کد یک بار مصرف", "شماره کارت", "کارت اعتباری",
+    "cvv2"] },
+  nl: { words: ["koppelcode", "wachtwoord*", "hoofdwachtwoord", "back-upwachtwoord", "appwachtwoord", "app-wachtwoord", "toegangscode", "pincode", "beveiligingscode", "verificatiecode", "eenmalige code", "kaartnummer", "creditcard",
+    "creditcardnummer", "api-sleutel", "geheime sleutel", "privésleutel", "herstelsleutel", "herstelzin", "burgerservicenummer", "bsn", "inlogcode", "clientgeheim", "geheim", "toegangstoken"] },
+  ar: { prefixes: ["و", "ب", "ال", "وال", "بال", "لل"], suffixes: ["ك", "كم", "ي", "ه"], words: ["كلمة المرور", "كلمة مرور", "كلمات المرور", "كلمات مرور",
+    "كلمة السر", "كلمة سر", "رمز المرور", "الرقم السري", "رقم سري", "الرمز السري", "رمز PIN", "رمز الأمان", "رمز التحقق", "رمز التأكيد",
+    "رمز لمرة واحدة", "رمز الدخول", "رمز تسجيل الدخول", "رقم البطاقة", "بطاقة الائتمان", "بطاقة ائتمان", "المفتاح السري", "مفتاح API", "مفتاح",
+    "سر العميل", "سر", "السر", "سري"] },
 };
 
 const QUOTES = /[‘’ʼ`´]/g;
 
-/** Case, Unicode forms, Turkish dots, curly apostrophes, dashes and spacing evened out, the same way for words and labels. */
+/** Case, Unicode forms, Turkish dots, curly apostrophes, dashes and spacing evened out, the same way for words and labels.
+ * Persian is also typed with the Arabic yeh and kaf, and joins a word's parts with a zero-width non-joiner or a space. */
 function fold(text: string): string {
-  return text.normalize("NFKC").toLowerCase().replace(/̇/g, "").replace(/ı/g, "i").replace(QUOTES, "'").replace(/\p{Pd}/gu, "-").replace(/\s+/g, " ").trim();
+  return text.normalize("NFKC").toLowerCase().replace(/̇/g, "").replace(/ı/g, "i").replace(QUOTES, "'").replace(/\p{Pd}/gu, "-")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/\u200c/g, " ").replace(/\s+/g, " ").trim();
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -102,12 +159,21 @@ function matcher(table: Readonly<Record<string, LanguageWords>>): (text: string 
   const whole: string[] = [];
   const starts: string[] = [];
   const inside: string[] = [];
-  for (const { words, unspaced } of Object.values(table)) {
+  for (const { words, unspaced, prefixes, suffixes } of Object.values(table)) {
+    const any = (parts?: readonly string[]) => parts?.length ? `(?:${parts.map((part) => escaped(fold(part))).join("|")})?` : "";
+    const before = any(prefixes);
+    const after = any(suffixes);
+    const long = (folded: string) => [...folded.replace(/\s/g, "")].length >= 3;
     for (const word of words) {
       if (word.startsWith("=")) exact.add(fold(word.slice(1)));
       else if (unspaced) inside.push(escaped(fold(word)));
-      else if (word.endsWith("*")) starts.push(escaped(fold(word.slice(0, -1))));
-      else whole.push(escaped(fold(word)));
+      else if (word.endsWith("*")) {
+        const folded = fold(word.slice(0, -1));
+        starts.push((long(folded) ? before : "") + escaped(folded));
+      } else {
+        const folded = fold(word);
+        whole.push(long(folded) ? before + escaped(folded) + after : escaped(folded));
+      }
     }
   }
   const pattern = new RegExp([
@@ -118,7 +184,7 @@ function matcher(table: Readonly<Record<string, LanguageWords>>): (text: string 
   return (text) => {
     if (!text) return false;
     const folded = fold(text);
-    return exact.has(folded) || pattern.test(folded);
+    return exact.has(folded.replace(/[.!?…؟。]+$/u, "").trimEnd()) || pattern.test(folded);
   };
 }
 

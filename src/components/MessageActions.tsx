@@ -1,9 +1,11 @@
 import { Children, createContext, use, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy, Ellipsis, Reply, X } from "lucide-react";
+import { Ellipsis, Reply } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 import { popoverClosesOnKey, usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
-import { useCopyFeedback } from "@/lib/copy-text";
+import { COPY_FEEDBACK_MS, useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
 import { StreamingReplyContext } from "@/state/live-reply";
 
@@ -16,13 +18,16 @@ export type MessageMenuItem = {
   key: string;
   icon: ReactNode;
   label: string;
-  onSelect: () => void;
+  /** A copy returns copyText's promise: the row confirms one that worked, since the menu that held the item has closed. */
+  onSelect: () => unknown;
   title?: string;
   disabled?: boolean;
   /** Offered only while the chat's turn is not running. */
   idleOnly?: boolean;
   /** Greyed out while the chat's turn is running. */
   disabledWhileBusy?: boolean;
+  /** A developer's row: offered in Advanced only. */
+  developer?: boolean;
 };
 
 /** Whether the chat's turn is running, apart from the row values every message reads: a turn starting or ending
@@ -34,6 +39,19 @@ export const MESSAGE_ROW = "data-message-row";
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role=button], [contenteditable=true]";
 const OWN_MENU_MEDIA = "img, video, audio";
 const LONG_PRESS_MS = 450;
+const MENU_VIEW_MARGIN = 8;
+
+/** Pixel floor a downward menu must stay above: the closest composer dock, else the window. */
+export function menuViewFloor(from: Element | null, viewportHeight?: number): number {
+  const view = viewportHeight ?? (typeof window !== "undefined" ? window.innerHeight : 0);
+  const box = from?.closest("[data-glass-frame]")?.querySelector(".chat-column-dock")?.getBoundingClientRect();
+  const floor = box && box.height > 0 ? Math.min(box.top, view) : view;
+  return floor - MENU_VIEW_MARGIN;
+}
+
+export function menuOpensAbove(downFrom: number, upFrom: number, height: number, floor: number, ceiling = MENU_VIEW_MARGIN): boolean {
+  return downFrom + height > floor && upFrom - height > ceiling;
+}
 
 function focusVisible(target: EventTarget | null): boolean {
   try {
@@ -43,11 +61,21 @@ function focusVisible(target: EventTarget | null): boolean {
   }
 }
 
+/** The left and right edges the menu can be seen between: the window, cut to the nearest ancestor that clips sideways. */
+export function menuRoom(from: Element | null): { left: number; right: number } {
+  for (let node = from?.parentElement; node; node = node.parentElement) {
+    if (!["hidden", "clip", "auto", "scroll"].includes(getComputedStyle(node).overflowX)) continue;
+    const box = node.getBoundingClientRect();
+    return { left: Math.max(0, box.left), right: Math.min(window.innerWidth, box.right) };
+  }
+  return { left: 0, right: window.innerWidth };
+}
+
 export function MessageActions({
   side,
   forceOpen = false,
   className,
-  menu: items = [],
+  menu: everyItem = [],
   contextItems = [],
   children,
 }: {
@@ -59,6 +87,8 @@ export function MessageActions({
   contextItems?: MessageMenuItem[];
   children?: ReactNode;
 }) {
+  const advanced = useAdvancedMode();
+  const items = advanced ? everyItem : everyItem.filter((item) => !item.developer);
   const rootRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLElement | null>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -77,7 +107,13 @@ export function MessageActions({
   const [menuFlipped, setMenuFlipped] = useState(false);
   const mirrored = side === "user";
   const streaming = use(StreamingReplyContext);
-  const shown = !streaming && (forceOpen || menuOpen || hovered || keyboardFocus || tapped);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const shown = !streaming && (forceOpen || menuOpen || hovered || keyboardFocus || tapped || copied);
   // The buttons mount on the row's first hover, focus, tap or right-click; until then the "more" button is the way in.
   const [armed, setArmed] = useState(false);
   if (!armed && (shown || forceOpen)) setArmed(true);
@@ -183,19 +219,22 @@ export function MessageActions({
   useLayoutEffect(() => {
     if (!menuOpen) return;
     const menuBox = menuRef.current?.getBoundingClientRect();
+    const floor = menuViewFloor(rootRef.current, window.innerHeight);
     if (pointAt && menuBox) {
-      setMenuAbove(pointAt.clientY + menuBox.height > window.innerHeight - 8 && pointAt.clientY - menuBox.height > 8);
-      setMenuFlipped(pointAt.clientX + menuBox.width > window.innerWidth - 8 && pointAt.clientX - menuBox.width >= 8);
+      setMenuAbove(menuOpensAbove(pointAt.clientY, pointAt.clientY, menuBox.height, floor));
+      const room = menuRoom(rootRef.current);
+      setMenuFlipped(pointAt.clientX + menuBox.width > room.right - 8 && pointAt.clientX - menuBox.width >= room.left + 8);
       menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
       return;
     }
     const more = moreRef.current?.getBoundingClientRect();
-    if (menuBox && more) setMenuAbove(more.bottom + 4 + menuBox.height > window.innerHeight - 8 && more.top - 4 - menuBox.height > 8);
+    if (menuBox && more) setMenuAbove(menuOpensAbove(more.bottom + 4, more.top - 4, menuBox.height, floor));
     const rowBox = rootRef.current?.getBoundingClientRect();
     if (menuBox && rowBox) {
       const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
-      const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
-      const fitsLeft = rowBox.right - menuBox.width >= 8;
+      const room = menuRoom(rootRef.current);
+      const fitsRight = rowBox.left + menuBox.width <= room.right - 8;
+      const fitsLeft = rowBox.right - menuBox.width >= room.left + 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
       setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
@@ -219,14 +258,15 @@ export function MessageActions({
     <div
       ref={rootRef}
       className={cn(
-        "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150",
-        mirrored && "flex-row-reverse",
-        shown ? "opacity-100" : "pointer-events-none opacity-0",
+        "relative flex items-center gap-0.5 self-end pb-1.5 transition-opacity duration-150 motion-reduce:transition-none empty:hidden max-md:absolute max-md:bottom-0.5 max-md:rounded-full max-md:bg-composer max-md:p-0.5 max-md:ring-[0.5px] max-md:ring-ink/10 max-md:shadow-(--shadow-float) touch:absolute touch:bottom-0.5 touch:rounded-full touch:bg-composer touch:p-0.5 touch:ring-[0.5px] touch:ring-ink/10 touch:shadow-(--shadow-float)",
+        mirrored ? "flex-row-reverse max-md:start-0 touch:start-0" : "max-md:end-0 touch:end-0",
+        shown ? "z-20 opacity-100" : "pointer-events-none opacity-0",
         className,
       )}
-      data-testid="message-actions"
+      data-testid="message-actions" data-message-actions=""
       inert={streaming || undefined}
       data-shown={shown ? "true" : undefined}
+      data-force-open={!streaming && forceOpen ? "true" : undefined}
       onKeyDown={(event) => {
         if (menuOpen || forceOpen || !popoverClosesOnKey(event.nativeEvent) || !keyboardFocus) return;
         event.preventDefault();
@@ -249,9 +289,10 @@ export function MessageActions({
           aria-controls={menuOpen ? menuId : undefined}
           className={cn(messageActionClass, menuOpen && "bg-ink/10 text-ink")}
         >
-          {drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
+          {copied ? <CopyFeedbackIcon state="copied" {...ACTION_ICON} /> : drawn && <Ellipsis {...ACTION_ICON} aria-hidden="true" />}
         </button>
       )}
+      {copied && <span role="status" className="sr-only">{t("chat.copyMessageDone")}</span>}
       {menuOpen && (
         <div
           ref={menuRef}
@@ -274,7 +315,8 @@ export function MessageActions({
               disabled={item.disabled}
               title={item.title}
               onClick={() => {
-                item.onSelect();
+                const done = item.onSelect();
+                if (done instanceof Promise) void done.then((result) => setCopied(result === "copied"));
                 setMenuOpen(false);
                 moreRef.current?.focus();
               }}
@@ -312,7 +354,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {state === "copied" ? <Check {...ACTION_ICON} className="text-success" /> : state === "failed" ? <X {...ACTION_ICON} className="text-danger" /> : <Copy {...ACTION_ICON} />}
+      <CopyFeedbackIcon state={state} {...ACTION_ICON} />
     </button>
   );
 }

@@ -44,7 +44,7 @@ text and extra work can increase token usage.
 | Key under `features` | Default | Effect | Work or cost to consider |
 | --- | --- | --- | --- |
 | `skillAuthoring` | On | Lets bots draft skills for review. | Drafting uses the bot's engine; this is separate from automatic skill review. |
-| `skillReview` | Off | Reviews long conversations and updates learned skills; also requires `skillAuthoring`. | Background model calls. `skillReviewSteps` controls the interval. |
+| `skillReview` | Off | Reviews a conversation after `skillReviewSteps` tool steps and updates learned skills; words in a message (such as "no", "stop" or "remember") never start one; also requires `skillAuthoring`. The review can list, search and read skills before it writes, and patches an existing skill instead of adding a duplicate. It has no shell, files or network. A routine's run can start a review too, at most once a day per routine and only when a tool in the run failed twice and then worked; no one watches a routine, so that review only proposes its changes for the owner to confirm. While on, a person can also ask for a review of one conversation now: **Review this now** in the chat's ⋯ menu, or `/refine [what to look at]` as a message, which goes to the review instead of the bot. The chat shows that it started and then its result: each change with Undo, or one line saying there was nothing to change. It runs once the bot finishes its turn, joins one already running, and goes through the same checks. | Background model calls, up to five per review when it looks skills up. `skillReviewSteps` sets the interval. |
 | `showToolCalls` | Off | Shows individual tool runs in the transcript. | Display option; it does not start tool runs. |
 | `browser` | On | Makes the built-in browser available, subject to engine and bot settings. | Browser work and the model turns using it still have their usual costs. |
 | `sharedComputers` | Single-owner lending only | Controls ordinary server lending; the bots' home has separate rules below. | Ordinary lending asks for consent; making a server home uses the home workflow. |
@@ -52,13 +52,25 @@ text and extra work can increase token usage.
 | `claudeUserSkills` | Off | Claude bots also load the personal skills in `~/.claude/skills`. | Adds skill instructions/files to the engine's available context; does not control Codex native skills. |
 | `smartSetupChoices` | On | Offers model-written setup choices for a new bot when enough information is available. | Background model calls, subject to the bot's engine capabilities and the budget. If that engine has no one-off text call, an eligible configured [helper](memory.md#the-helper-model) may write the choices using its own provider and model. |
 | `autoRecall` | On | Recalls matching memory passages into turns. | Recalled text uses context. Disabling this does not disable memory storage or upkeep; see [Memory](memory.md). |
-| `skillsLibrary` | Off | Enables the shared skills store and its Skills settings. | Enables the library, not automatic conversation review. Skill use follows assignments and permissions. |
+| `skillsLibrary` | Off | Enables the shared skills store and its Skills settings. | Enables the library, not automatic conversation review. Skill use follows assignments and permissions. Its HTTP surface is documented in [Skills API](skills-api.md). |
 | `roomMemoryCapture` | Off | Lets memory upkeep also read a member bot's room turns. | Extends the material processed by memory upkeep. |
 | `parallelRoomJobs` | On | Runs jobs assigned to several room members side by side, each in its own thread. Set to `false` to run them one at a time in the room's thread. | Allows concurrent engine work rather than sequential jobs. |
 | `acpPlanLines` | Off | Shows an ACP agent's plan as activity lines. | Each emitted line counts as a tool call wherever tool calls are counted; environment override below. |
 | `agentsToolBridge` | Off, except eligible local-model turns | Lists a smaller tool catalog with `find_tool` and `use_tool`. | Tool lookup can add model calls; smaller initial context is not a guaranteed saving. See [Agents tool bridge](agents-tool-bridge.md) for eligibility and measurements. |
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
+
+With `skillsLibrary` on, every time a bot loads a library skill (a `Skill` call
+naming it, a read of its `SKILL.md` by its full path, or a saved workflow it
+starts with `run_workflow`, in a chat, a routine or a hand-off) its use count,
+time and bot are written to `<data>/skills-library/usage.json`, once per bot per
+turn; Settings shows them on each skill. Renaming a skill keeps its count.
+
+With `skillsLibrary` on, every time a bot loads a library skill (a `Skill` call
+naming it, a read of its `SKILL.md` by its full path, or a saved workflow it
+starts with `run_workflow`, in a chat, a routine or a hand-off) its use count,
+time and bot are written to `<data>/skills-library/usage.json`, once per bot per
+turn; Settings shows them on each skill. Renaming a skill keeps its count.
 
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but

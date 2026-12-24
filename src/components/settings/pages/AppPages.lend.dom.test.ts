@@ -24,6 +24,8 @@ const { AppPage } = await import("./AppPages");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
+const setUrl = (url: string) => (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
+
 const mount = async (children?: ReactNode) => {
   root = createRoot(host);
   await act(async () => { root!.render(children ?? createElement(AppPage)); });
@@ -60,4 +62,22 @@ it("on a server's own page, once lent, Choose what it can use opens This compute
   expect(choose, "the server page's switch offers Choose once on").toBeTruthy();
   await act(async () => { (choose as HTMLButtonElement).click(); });
   expect(lendComputer.choose).toHaveBeenCalledWith(null);
+});
+
+it("a server's own row names its address, never that MausBot manages it", async () => {
+  Object.assign(window, { ogb: { workspaces: { add: vi.fn() } } });
+  setUrl("https://hetzner-1.example:8799/");
+  await mount();
+  expect(host.textContent).toContain("hetzner-1.example:8799");
+  expect(host.textContent).not.toContain("Managed by");
+});
+
+it("a server reached through a local tunnel shows no tunnel address, and still never says MausBot manages it", async () => {
+  Object.assign(window, { ogb: { workspaces: { add: vi.fn() } } });
+  for (const url of ["http://127.0.0.1:5300/", "http://localhost:5300/", "http://[::1]:5300/"]) {
+    setUrl(url);
+    await mount();
+    expect(host.textContent, url).not.toMatch(/127\.0\.0\.1|localhost|::1/);
+    expect(host.textContent, url).not.toContain("Managed by");
+  }
 });

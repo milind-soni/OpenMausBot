@@ -48,6 +48,7 @@ async function boot() {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       PATH: process.env.PATH,
       ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
@@ -176,7 +177,7 @@ afterAll(async () => {
 });
 
 type Instance = { instanceId: string; readOnly?: boolean; trialCredit?: string; snapshot: { state: string; authenticated?: boolean; reason?: string }; models: { default: string; options: Array<{ id: string }> } };
-type Message = { role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean } };
+type Message = { role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean; nameCode?: string; nameParams?: Record<string, string> } };
 type Bot = { id: string; name: string; busy?: boolean; modelSelection: { instanceId: string; model: string }; messages: Message[] };
 const SONNET = { instanceId: CLOUD_CREDIT_INSTANCE, model: "claude-sonnet-5" };
 const instances = async () => (await api("GET", "/api/instances?fresh=1")).body.instances as Instance[];
@@ -203,7 +204,7 @@ describe("the free trial's Claude credit on a Cloud home", { timeout: 90_000 }, 
   let claudeModel = "";
 
   it("is a read-only engine on the relay's models, Sonnet first, and the first bot runs on Sonnet while the person has no AI of their own", async () => {
-    expect(await credit()).toMatchObject({ readOnly: true, trialCredit: "active", snapshot: { state: "available", authenticated: true }, models: { default: "claude-sonnet-5" } });
+    expect(await credit()).toMatchObject({ icon: { kind: "preset", preset: "anthropic" }, readOnly: true, trialCredit: "active", snapshot: { state: "available", authenticated: true }, models: { default: "claude-sonnet-5" } });
     const claude = (await instances()).find((instance) => instance.instanceId === "claude")!;
     expect(claude.snapshot.authenticated).toBe(false);
     claudeModel = claude.models.options.map((option) => option.id).find((id) => id !== claude.models.default) ?? claude.models.default;
@@ -308,6 +309,13 @@ describe("the free trial's Claude credit on a Cloud home", { timeout: 90_000 }, 
     const sent = completions().length;
     const failed = await turn("still there?", copied);
     expect(answered(failed)).toBe(false);
+    // The Cloud says the AI was never signed in here, holds the message to send again, and tells why the bots can't run.
+    const since = failed.messages.slice(failed.messages.findLastIndex((message) => message.role === "user"));
+    expect(since.filter((message) => message.tool?.name.startsWith("error:")).map((message) => message.tool)).toEqual([{
+      name: "error: Claude isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.", ok: false, setup: true,
+      nameCode: "chat.notice.cloudNotSignedInResends", nameParams: { name: "Claude" },
+    }]);
+    expect(since.find((message) => message.tool?.name.startsWith("notice:"))?.tool?.name).toMatch(/^notice: Claude isn't signed in on My Cloud yet\. Sign in in Settings → AI to use it\./);
     expect(failed.modelSelection.instanceId).toBe("claude");
     expect(completions()).toHaveLength(sent);
     expect(moved()).toEqual({});

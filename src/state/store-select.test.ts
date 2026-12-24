@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "./app-store";
 import { initialState, reducer, type Action, type AppState, type Bot } from "./store";
 import { StoreContext, StoreSourceContext, type StoreSource, type StoreValue } from "./store-context";
-import { sameFields, sameItems, useStoreActions, useStoreSelector } from "./store-select";
+import { sameFields, sameItems, useStoreActions, useStoreDispatch, useStoreSelector } from "./store-select";
 
 const bot = (id: string, name = id): Bot => ({
   id, threadId: `${id}-thread`, name, title: "", description: "", notifications: true, unread: false, color: "green",
@@ -127,5 +127,21 @@ describe("useStoreActions", () => {
     mount(source, createElement(Actions));
     act(() => store.dispatch({ type: "connected", value: !store.getState().connected }));
     expect(renders).toBe(1);
+  });
+
+  it("useStoreDispatch returns a stable dispatch without re-rendering on state updates", () => {
+    const { store, source } = storeWith({ connected: false });
+    let renders = 0;
+    let captured: ((action: Action) => void) | null = null;
+    function Sender() {
+      captured = useStoreDispatch();
+      renders++;
+      return null;
+    }
+    mount(source, createElement(Sender));
+    act(() => captured?.({ type: "connected", value: true }));
+    act(() => store.dispatch({ type: "connected", value: false }));
+    expect(renders).toBe(1);
+    expect(store.getState().connected).toBe(false);
   });
 });

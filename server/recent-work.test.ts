@@ -64,9 +64,10 @@ describe("recentWorkLines + recentWorkPrompt", () => {
     expect(lines[0]).toMatchObject({ where: "1:1 with Milind", title: "Invoice reconciliation", private: true });
     const text = recentWorkPrompt(lines, now);
     expect(text).toContain("Your recent work");
-    expect(text).toContain('- today 09:05 · 1:1 with Milind · "Invoice reconciliation" · you said: "Sent the three flagged invoices to finance; two are still missing a PO."');
-    expect(text).toContain('- yesterday 17:40 · room "Ops" · you said: "I\'ll take the deploy tomorrow morning."');
+    expect(text).toContain('- today 09:05 · 1:1 with Milind · "Invoice reconciliation" · you said: "Sent the three flagged invoices to finance; two are still missing a PO." [thread: t-inv, msg: m2]');
+    expect(text).toContain('- yesterday 17:40 · room "Ops" · you said: "I\'ll take the deploy tomorrow morning." [thread: room-ops, msg: m1]');
     expect(text).toContain("session_search with since");
+    expect(text).toContain("thread_id and message_id");
     expect(recentWorkPrompt([], now)).toBe("");
   });
 
@@ -80,6 +81,9 @@ describe("recentWorkLines + recentWorkPrompt", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]!.said.length).toBeLessThanOrEqual(160);
     expect(lines[0]!.said.endsWith("…")).toBe(true);
+    const emoji = recentWorkLines(threads, [{ threadId: "t-inv", messageId: "me", at: now, head: `${"a".repeat(156)}👨‍👩‍👧‍👦🇹🇼` }])[0]!;
+    expect(emoji.said).toBe(`${"a".repeat(156)}…`);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emoji.said)).toBe(false);
     const many = recentWorkLines(
       Array.from({ length: 30 }, (_, index) => ({ threadId: `t${index}`, where: "1:1 with Milind", title: `Task ${index}`, private: true })),
       Array.from({ length: 30 }, (_, index) => ({ threadId: `t${index}`, messageId: `m${index}`, at: now - index, head: "x".repeat(150) })),

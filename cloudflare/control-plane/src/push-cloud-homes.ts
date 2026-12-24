@@ -37,6 +37,8 @@ export const CLOUD_HOME_SEND_LIMIT = 200;
 
 const FLEET_SENDS: PushLimit = { owner: FLEET_ID, action: "push_send", limit: CLOUD_HOME_FLEET_SEND_LIMIT };
 const FLEET_REGISTERS: PushLimit = { owner: FLEET_ID, action: "push_register", limit: CLOUD_HOME_FLEET_REGISTER_LIMIT };
+const UTF8 = new TextEncoder();
+const secretDigestCache = new Map<string, Uint8Array>();
 
 export function cloudHomePushSecrets(env: Env): string[] {
   const vars = env as unknown as Partial<Record<string, unknown>>;
@@ -47,7 +49,17 @@ export function cloudHomePushSecrets(env: Env): string[] {
 }
 
 async function digest(value: string): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", UTF8.encode(value)));
+}
+
+async function cachedSecretDigest(secret: string): Promise<Uint8Array> {
+  let cached = secretDigestCache.get(secret);
+  if (!cached) {
+    cached = await digest(secret);
+    if (secretDigestCache.size >= 8) secretDigestCache.clear();
+    secretDigestCache.set(secret, cached);
+  }
+  return cached;
 }
 
 /** The Admin's bearer, compared in constant time with each configured secret (every one is compared). No secret set:
@@ -58,7 +70,7 @@ export async function requireCloudHomeRelay(request: Request, env: Env): Promise
   const bearer = request.headers.get("authorization")?.match(/^Bearer\s+([^\s]+)$/i)?.[1] ?? "";
   const given = await digest(bearer);
   let matched = false;
-  for (const secret of secrets) matched = timingSafeEqual(given, await digest(secret)) || matched;
+  for (const secret of secrets) matched = timingSafeEqual(given, await cachedSecretDigest(secret)) || matched;
   if (!bearer || !matched) throw new HTTPError(401, "unauthorized");
 }
 

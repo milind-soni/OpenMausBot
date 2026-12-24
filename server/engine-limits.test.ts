@@ -43,45 +43,86 @@ describe("usage limits a bot reads", () => {
     });
   });
 
-  it("names Antigravity's leading windows as Gemini's, and says its limits could not be checked when it has no row", () => {
+  it("reads an Antigravity account's limits from its CLI report", () => {
     const antigravity = instance("antigravity", "antigravityAgent", "Antigravity");
-    const [account] = read({
-      instances: [antigravity],
-      report: report(row("antigravity", { driver: "antigravity", plan: null,
-        models: [{ name: "Claude & GPT (shared)", windows: [{ label: "5-hour", usedPercent: 56, remainingPercent: 44, resetsAt: AT }] }] })),
-    });
-    expect(account).toMatchObject({ status: "ok", windows: [
-      { name: "Gemini 5-hour", usedPercent: 40.3 }, { name: "Gemini weekly", usedPercent: 70 }, { name: "Claude & GPT (shared) 5-hour", usedPercent: 56 },
-    ] });
-    expect(read({ instances: [antigravity] })).toEqual([
-      { account: "Antigravity", engine: "antigravityAgent", status: "unknown", checkedAt: AT, windows: [], why: "Usage could not be checked just now. Try again later." },
-    ]);
-    expect(read({ instances: [antigravity], status: () => ({ ...ready, authenticated: false }) })).toEqual([]);
-    expect(read({
-      instances: [antigravity],
-      configs: { antigravity: { driver: "antigravityAgent", config: { usageMeter: false } } },
-    })).toEqual([
-      { account: "Antigravity", engine: "antigravityAgent", status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." },
-    ]);
-    expect(read({ instances: [instance("claude")], report: report(row("claude")) })[0]!.windows[0]!.name).toBe("5-hour");
+    const base = { account: "Antigravity", engine: "antigravityAgent" };
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { name: "Antigravity", driver: "antigravity", plan: null })) })).toEqual([{
+      ...base, status: "ok", checkedAt: AT,
+      windows: [{ name: "5-hour", usedPercent: 40.3, resetsAt: "2026-11-02T12:00:00.000Z" }, { name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances: [antigravity] })).toEqual([{ ...base, status: "unsupported", checkedAt: null, windows: [], why: "This AI does not report usage limits to this app." }]);
+    expect(read({ instances: [antigravity], report: report(row("antigravity", { driver: "antigravity", ok: false, error: "Sign in again in Antigravity", fiveHour: closed, weekly: closed })) }))
+      .toEqual([{ ...base, status: "unknown", checkedAt: AT, windows: [], why: "Sign in again in Antigravity" }]);
   });
 
   it("tells unknown from unsupported", () => {
     const accounts = read({
-      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("cursor", "cursorAgent", "Cursor"), instance("key", "claudeAgent", "Key")],
-      status: (id) => id === "key" ? { ...ready, billing: "metered" } : ready,
+      instances: [instance("signed-out", "claudeAgent", "Signed out"), instance("quiet", "codex", "Quiet"), instance("kimi", "kimiAgent", "Kimi"), instance("key", "claudeAgent", "Key"), instance("local", "codex", "Local")],
+      status: (id) => id === "key" ? { ...ready, billing: "metered" } : id === "local" ? { ...ready, billing: "local" } : ready,
       report: report(
         row("signed-out", { ok: false, error: "Sign in again in Claude", fiveHour: closed, weekly: closed }),
         row("quiet", { fiveHour: closed, weekly: closed, plan: null }),
         row("key"),
+        row("local"),
       ),
     });
     expect(accounts.map(({ account, status, checkedAt, windows, why }) => ({ account, status, checkedAt, windows: windows.length, why }))).toEqual([
       { account: "Signed out", status: "unknown", checkedAt: AT, windows: 0, why: "Sign in again in Claude" },
       { account: "Quiet", status: "unknown", checkedAt: AT, windows: 0, why: "The account answered but reported no usage windows." },
-      { account: "Cursor", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Kimi", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
       { account: "Key", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
+      { account: "Local", status: "unsupported", checkedAt: null, windows: 0, why: "This AI does not report usage limits to this app." },
     ]);
+  });
+
+  it("explains a direct ChatGPT plan's unavailable quota without borrowing another account's row", () => {
+    const accounts = read({
+      instances: [instance("codex", "codex", "Codex"), instance("student", "codex", "student")],
+      configs: { student: { driver: "codex", config: { authMode: "chatgpt-plan" } } },
+      status: (id) => id === "student" ? { ...ready, chatgptPlan: true } : ready,
+      report: report(row("codex", { driver: "codex" })),
+    });
+    expect(accounts[0]).toMatchObject({ account: "Codex", status: "ok" });
+    expect(accounts[1]).toEqual({
+      account: "student", engine: "codex", status: "unsupported", checkedAt: null, windows: [],
+      why: "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage",
+    });
+  });
+
+  it("shows a Grok subscription's reported weekly limit and no guessed window when absent", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, report: report(row("personal", { driver: "grok", plan: null, fiveHour: closed })) })).toEqual([{
+      account: "Grok", engine: "grokAgent", status: "ok", checkedAt: AT,
+      windows: [{ name: "weekly", usedPercent: 70, resetsAt: "2026-11-02T12:00:00.000Z" }],
+    }]);
+    expect(read({ instances })[0]).toMatchObject({ status: "unsupported", windows: [] });
+  });
+
+  it("does not borrow a cached provider timestamp for pending Grok reads", () => {
+    const instances = [instance("personal", "grokAgent"), instance("claude")];
+    const pending = row("personal", { driver: "grok", ok: false });
+    const result = read({ instances, report: { ...report(pending, row("claude")), grokPending: true } });
+    expect(result.map(item => item.checkedAt)).toEqual([null, AT]);
+  });
+
+  it("reports failed billing as unknown with retry guidance", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    const failed = row("personal", { driver: "grok", ok: false, error: "Try again later.", fetchedAt: AT });
+    expect(read({ instances, report: report(failed) })).toMatchObject([{ status: "unknown", why: "Try again later.", windows: [] }]);
+  });
+
+  it("omits a signed-out Grok subscription even with a cached report", () => {
+    const instances = [instance("personal", "grokAgent", "Grok")];
+    expect(read({ instances, status: () => ({ ...ready, authenticated: false }),
+      report: report(row("personal", { driver: "grok" })) })).toEqual([]);
+  });
+
+  it("calls a Grok Build account unsupported and points to Cursor's dashboard, reading nothing", () => {
+    const [account] = read({ instances: [instance("grokBuild", "grokBuild", "Grok Build")], report: report() });
+    expect(account).toEqual({
+      account: "Grok Build", engine: "grokBuild", status: "unsupported", checkedAt: null, windows: [],
+      why: "Grok Build does not report usage limits to this app. Cursor shows the account's usage on its own dashboard: https://cursor.com/dashboard",
+    });
   });
 
   it("lists an OpenCode Go account's allowance like the other plans", () => {
@@ -94,13 +135,13 @@ describe("usage limits a bot reads", () => {
   });
 
   it("says unknown, not unsupported, when the read itself failed", () => {
-    expect(read({ instances: [instance("claude"), instance("cursor", "cursorAgent", "Cursor")], report: null }).map((account) => account.status)).toEqual(["unknown", "unsupported"]);
+    expect(read({ instances: [instance("claude"), instance("kimi", "kimiAgent", "Kimi")], report: null }).map((account) => account.status)).toEqual(["unknown", "unsupported"]);
   });
 
   it("leaves out an engine that is off, not installed, or a signed-out one that reports nothing", () => {
     const accounts = read({
-      instances: [instance("off", "claudeAgent", "Off", false), instance("missing"), instance("cursor", "cursorAgent", "Cursor")],
-      status: (id) => id === "missing" ? { state: "unavailable", reason: "no CLI" } : id === "cursor" ? { ...ready, authenticated: false } : ready,
+      instances: [instance("off", "claudeAgent", "Off", false), instance("missing"), instance("kimi", "kimiAgent", "Kimi")],
+      status: (id) => id === "missing" ? { state: "unavailable", reason: "no CLI" } : id === "kimi" ? { ...ready, authenticated: false } : ready,
       report: report(row("off"), row("missing")),
     });
     expect(accounts).toEqual([]);
@@ -166,6 +207,46 @@ describe("the internal route", () => {
     expect(status).toBe(200);
     expect(JSON.parse(body!.text!).accounts[0]).toMatchObject({ account: "Claude", status: "ok" });
     expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" })]);
+  });
+
+  it("asks for the Antigravity account's usage too", async () => {
+    const { run, load } = route({
+      instances: () => [instance("claude"), instance("antigravity", "antigravityAgent", "Antigravity")],
+      configs: () => ({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } }) as InstanceConfigMap,
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "claude", driver: "claude" }), expect.objectContaining({ id: "antigravity", driver: "antigravity" })]);
+  });
+
+  it("checks the live CLI when a queued billing read starts", async () => {
+    let cli = "/original";
+    const checks: Array<boolean | undefined> = [];
+    const { run } = route({
+      instances: () => [instance("personal", "grokAgent")],
+      configs: () => ({ personal: { driver: "grokAgent", config: { cli } } }) as InstanceConfigMap,
+      load: async accounts => {
+        const stillCurrent = accounts[0]?.stillCurrent;
+        checks.push(stillCurrent?.());
+        cli = "/replacement";
+        checks.push(stillCurrent?.());
+        return report(row("personal", { driver: "grok", plan: "old" }));
+      },
+    });
+    const { body } = await call(run);
+    expect(checks).toEqual([true, false]);
+    expect(JSON.parse(body!.text!).accounts[0]?.status).toBe("unknown");
+  });
+
+  it("only starts billing reads for visible, available subscriptions", async () => {
+    const ids = ["visible", "private", "out", "missing", "paid"];
+    const { run, load } = route({
+      instances: () => ids.map(id => instance(id, "grokAgent")),
+      configs: () => Object.fromEntries(ids.map(id => [id, { driver: "grokAgent", environment: id === "private"
+        ? { GROK_HOME: join(audienceHome(DATA, memberAudience("other")), ".grok") } : {} }])) as InstanceConfigMap,
+      status: id => id === "missing" ? undefined : id === "paid" ? { ...ready, billing: "metered" } : { ...ready, billing: undefined, authenticated: id !== "out" },
+    });
+    await call(run);
+    expect(load).toHaveBeenCalledWith([expect.objectContaining({ id: "visible" })]);
   });
 
   it("refuses a turn someone else started, without reading anything", async () => {

@@ -11,10 +11,22 @@ import type { WorkOrigin } from "./peer-provenance.ts";
 import type { RoutineRunTrigger } from "./routines.ts";
 
 type Card = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; autoApplied?: boolean; answeredBy?: { kind: string; person?: string } };
-type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card };
+/** `ownerRoutineId`: the server's own tag on a routine run's prompt line, set only when that run was the owner's (index.ts). */
+type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card; automated?: boolean; ownerRoutineId?: string };
+
+export type CheckBackWake = { id: string; ownerLine: string };
+
+/** The check-back a request works for: a wake's own (`null`: a wake with none of its own, which never takes an earlier
+ * one's), else the one `kept` from the same request it continues. */
+export function requestCheckBack(own: CheckBackWake | null | undefined, kept: CheckBackWake | undefined): { checkBack?: CheckBackWake } {
+  const checkBack = own === undefined ? kept : own;
+  return checkBack ? { checkBack } : {};
+}
 
 export interface CloudLendingTurn {
-  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin } | undefined;
+  request: { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: RoutineRunTrigger; origin?: WorkOrigin;
+    /** A check-back's wake, set by a turn that answered `ownerLine` and could use the lent computer then (host/check-backs.ts). */
+    checkBack?: CheckBackWake } | undefined;
   generation: string;
   thread: readonly Line[];
   /** Whoever opened the conversation chose its title, so they must be the owner too. */
@@ -29,7 +41,17 @@ export interface CloudLendingTurn {
   openedForOwner?: boolean;
   ownerPerson: (person: string | undefined) => boolean;
   cardAnswerer: (card: Card) => string | undefined;
-  routineRun: () => { triggerSource: RoutineRunTrigger; ownerStarted: boolean; ownerAuthored: boolean } | null;
+  routineRun: () => RoutineRunOwnership | null;
+  /** A routine still the owner's own: an earlier run's prompt line tagged with it (`ownerRoutineId`) is theirs too. */
+  ownersRoutine?: (routineId: string) => boolean;
+}
+
+export type RoutineRunOwnership = { triggerSource: RoutineRunTrigger; ownerStarted: boolean; ownerAuthored: boolean };
+
+/** A routine's run acts for the owner: one they wrote, never a webhook's or the API's, and by hand only when they started it. */
+export function ownersRoutineRun(automation: RoutineRunTrigger | undefined, run: RoutineRunOwnership | null): boolean {
+  return automation !== undefined && automation !== "webhook" && automation !== "api" && run !== null && run.triggerSource !== "webhook" &&
+    run.ownerAuthored && (run.triggerSource !== "manual" || run.ownerStarted);
 }
 
 const personOf = (line: Line | undefined) => line?.role === "user" && !line.peerAsk ? line.sender?.id : undefined;
@@ -62,11 +84,11 @@ export const ON_THE_CARD = "Don't call this again or try another way. End your t
  * checked: each way out it names works. `room`: a group chat. `fromBefore`: each line that is not the owner's is one of theirs
  * the Cloud cannot prove, written before My Cloud carried their name on their lines. `botOpened`: a bot opened it. `outside`: no other person wrote here,
  * a webhook or a routine they didn't write did. `memoryChanged`: this bot is locked whichever conversation asks. `onCard`: a
- * card in this chat lets them lift it. */
-export function cloudLendingRefusalText(why: CloudLendingRefusal | "memory-changed", { room, fromBefore, botOpened = false, outside = false, memoryChanged = false, onCard = false, device }: { room: boolean; fromBefore: boolean; botOpened?: boolean; outside?: boolean; memoryChanged?: boolean; onCard?: boolean; device: "Mac" | "PC" | "computer" | "Chrome" }): string {
+ * card in this chat lets them lift it. `checkBack`: the turn is a check-back's wake. */
+export function cloudLendingRefusalText(why: CloudLendingRefusal | "memory-changed", { room, fromBefore, botOpened = false, outside = false, memoryChanged = false, onCard = false, checkBack = false, device }: { room: boolean; fromBefore: boolean; botOpened?: boolean; outside?: boolean; memoryChanged?: boolean; onCard?: boolean; checkBack?: boolean; device: "Mac" | "PC" | "computer" | "Chrome" }): string {
   const yours = `your ${device}`;
   const fresh = room ? "Start a new thread in this group chat to use it." : "Start a new conversation with this bot to use it.";
-  if (onCard) return `${why === "memory-changed" || memoryChanged ? "This bot's memory was changed in a conversation you didn't write" : botOpened ? "A bot opened this conversation" : "A webhook or a routine you didn't write posted in this conversation"}, so it can't use ${yours} until you allow it on the card in this chat.`;
+  if (onCard) return `${checkBack ? "This check-back woke on its own" : why === "memory-changed" || memoryChanged ? "This bot's memory was changed in a conversation you didn't write" : botOpened ? "A bot opened this conversation" : "A webhook or a routine you didn't write posted in this conversation"}, so it can't use ${yours} until you allow it on the card in this chat.`;
   if (why === "memory-changed" || memoryChanged) {
     const next = why === "memory-changed" ? "ask again here"
       : room ? (why === "someone-else" ? "start a new thread in this group chat and ask there" : "ask here yourself")
@@ -89,6 +111,33 @@ export function changedRoutineRefusalText(name: string, device: "Mac" | "PC" | "
 /** On a team nobody's own computer is lent: the team's bots use the team's cloud computer. */
 export function teamLendingRefusal(team: string): string {
   return `${team}'s bots never use anyone's own computer; they use ${team}'s cloud computer.`;
+}
+
+/** Where MausBot's browser link may lend the person's Chrome: never a team Cloud or a hosted workspace. */
+export type LinkPlace = "team" | "hosted" | "lends";
+
+/** What decides whether a place lends Chrome at all. `oneOwner`: a server only its one owner signs in to. */
+export interface ChromeLinkFacts { place: LinkPlace; desktop: boolean; personalCloud: boolean; oneOwner: boolean; sharedComputers: boolean }
+
+/** This computer, the person's own Cloud, and a server with one owner or with shared computers on lend Chrome. */
+export function chromeLinkLends(facts: ChromeLinkFacts): boolean {
+  return facts.place === "lends" && (facts.desktop || facts.personalCloud || facts.oneOwner || facts.sharedComputers);
+}
+
+/** A session may open a link: on a personal Cloud only its owner's; elsewhere the one owner's, or anyone's while shared
+ * computers are on. */
+export function chromeLinkAllowed(facts: ChromeLinkFacts, session: { admin: boolean; ownLender: boolean }): boolean {
+  if (!chromeLinkLends(facts)) return false;
+  if (facts.personalCloud) return session.admin;
+  return session.ownLender || facts.sharedComputers;
+}
+
+/** Security invariant: a turn uses the person's Chrome only under the rule every lent computer has (its own provable line or
+ * work handed on for it, this turn generation, a conversation nobody else wrote in or answered a card in, a routine the
+ * person wrote), with `turn.ownerPerson` naming the link's person; a team Cloud or a hosted workspace never. */
+export function linkLendingRefusal(place: LinkPlace, turn: CloudLendingTurn | null): CloudLendingRefusal | "not-here" | null {
+  if (place !== "lends") return "not-here";
+  return turn ? judgeCloudTurn(turn, true) : "unproven";
 }
 
 /** Who may use the lent computer. */
@@ -115,9 +164,7 @@ function judgeCloudTurn(turn: CloudLendingTurn, handOffsCount: boolean): CloudLe
     if (request.automation === undefined) {
       owner = turn.ownerPerson(personOf(turn.thread[index]));
     } else {
-      const run = turn.routineRun();
-      owner = request.automation !== "webhook" && request.automation !== "api" && Boolean(run) && run!.triggerSource !== "webhook" &&
-        run!.ownerAuthored && (run!.triggerSource !== "manual" || run!.ownerStarted);
+      owner = ownersRoutineRun(request.automation, turn.routineRun());
     }
   }
   if (!owner) return "not-owner";
@@ -126,7 +173,7 @@ function judgeCloudTurn(turn: CloudLendingTurn, handOffsCount: boolean): CloudLe
   if ((turn.botOpened && !(handOffsCount && turn.openedForOwner)) || turn.reportsFromOthers) return "someone-else";
   // No line (sent, queued, steered or handed in) and no card answer by anyone else, ever; a routine's own prompt names nobody.
   const clean = ownerOnlyConversation(turn.thread, turn.ownerPerson, turn.cardAnswerer,
-    request.automation !== undefined ? request.messageId : undefined);
+    request.automation !== undefined ? request.messageId : undefined, turn.ownersRoutine);
   return clean ? null : "someone-else";
 }
 
@@ -136,10 +183,21 @@ export function ownerOnlyConversation(
   ownerPerson: (person: string | undefined) => boolean,
   cardAnswerer: (card: Card) => string | undefined,
   exempt?: string,
+  ownersRoutine?: (routineId: string) => boolean,
 ): boolean {
+  const owned = new Map<string, boolean>();
   return thread.every(line =>
-    (line.role !== "user" || line.id === exempt || ownerPerson(personOf(line))) &&
+    (line.role !== "user" || line.id === exempt || ownerPerson(personOf(line)) || ownersRoutineLine(line, ownersRoutine, owned)) &&
     (!answeredByPerson(line.card) || ownerPerson(cardAnswerer(line.card!))));
+}
+
+/** An earlier run's prompt line of a routine still the owner's, which the server tagged when that run was theirs; each
+ * routine is looked up once per conversation (`owned`), as a kept conversation holds one such line per run. */
+function ownersRoutineLine(line: Line, ownersRoutine: ((routineId: string) => boolean) | undefined, owned: Map<string, boolean>): boolean {
+  const routineId = line.ownerRoutineId;
+  if (!routineId || !line.automated || line.sender || line.peerAsk || !ownersRoutine) return false;
+  if (!owned.has(routineId)) owned.set(routineId, ownersRoutine(routineId));
+  return owned.get(routineId) === true;
 }
 
 /** The harness's own settlements (dismissed, unavailable, a bot's change applied on its own, or a question a bot decided)
@@ -187,8 +245,9 @@ export function createCloudRoutineAuthors(file: string) {
   return {
     record(id: string, routine: RoutineShape) { routines = { ...routines, [id]: routineFingerprint(routine) }; save(); },
     forget(id: string) { if (Object.hasOwn(routines, id)) { const next = { ...routines }; delete next[id]; routines = next; save(); } },
-    /** Security invariant: what outside work wrote stays outside until a person saves it; a bot's change never makes it nobody's. */
-    wrote(id: string, person: string) { if (writers[id] !== person && !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY)) { writers = { ...writers, [id]: person }; save(); } },
+    /** Security invariant: what outside work wrote stays outside until a person saves it or their own turn changes it
+     * (`byPerson`); any other bot's change never makes it nobody's. */
+    wrote(id: string, person: string, byPerson = false) { if (writers[id] !== person && (byPerson || !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY))) { writers = { ...writers, [id]: person }; save(); } },
     writer(id: string): string | undefined { return Object.hasOwn(writers, id) ? writers[id] : undefined; },
     remove(id: string) {
       if (!Object.hasOwn(routines, id) && !Object.hasOwn(writers, id)) return;

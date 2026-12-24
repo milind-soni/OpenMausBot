@@ -1,9 +1,32 @@
 /** A room's speaker entry, kept while its turn still holds the room. */
 export interface RoomSpeaker {
   botId: string;
+  /** The engine this turn selected, recorded at claim time so setup counts as using it before dispatch. */
+  instanceId?: string;
   name: string;
   color: string;
   since?: number;
+}
+
+/** The engine a room turn selected, recorded before its setup can yield so setup counts as using it. */
+export interface RoomSetupEngine {
+  botId: string;
+  threadId: string;
+  instanceId: string;
+  generation: string;
+}
+
+/** Selected engines of room turns still setting up, one per bot and thread; a release only drops its own generation, so a retry's record survives the attempt it replaced. */
+export function createRoomSetupEngines() {
+  const entries = new Map<string, RoomSetupEngine>();
+  const key = (botId: string, threadId: string) => JSON.stringify([threadId, botId]);
+  return {
+    record(entry: RoomSetupEngine): void { entries.set(key(entry.botId, entry.threadId), entry); },
+    release(entry: RoomSetupEngine): void {
+      if (entries.get(key(entry.botId, entry.threadId))?.generation === entry.generation) entries.delete(key(entry.botId, entry.threadId));
+    },
+    instanceId(botId: string, threadId: string): string | undefined { return entries.get(key(botId, threadId))?.instanceId; },
+  };
 }
 
 /** Long enough for setup to reach the engine, short enough that a dead turn does not strand the room. */

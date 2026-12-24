@@ -6,6 +6,8 @@ import vm from "node:vm";
 import { parseCloudList } from "./cloud-list.mjs";
 import { addCloudView, createAddedCloudNotice, installCloudRail, railPlaces } from "./cloud-rail.mjs";
 import { otherCloudSnapshot } from "./cloud-plan-ipc.mjs";
+import { createLocalProfiles } from "./local-profiles.mjs";
+import { createPlaceSwitch } from "./place-switch.mjs";
 
 const HOME = "https://omb-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://omb-c-a.fly.dev", TEAM = "https://omb-t-acme.fly.dev", VPS = "https://bots.example.test";
 const LOCAL = "http://127.0.0.1:8799";
@@ -43,19 +45,18 @@ test("the rail: My Cloud, the person's Clouds and teams' Clouds in the session's
     "once My Cloud is home, this computer is no circle, whatever its colour");
 });
 
-test("a Cloud of your own is a rail even alone, for its ＋; otherwise one place, or none: no rail, the window as it was", () => {
+test("everyone gets a rail, one place alone included, for its ＋ and its foot", () => {
   const alone = { activeId: "home", environments: [{ id: "home", kind: "remote", name: "My Cloud", origin: HOME, home: true }] };
   assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }) }).map(place => place.id), ["home"],
     "My Cloud alone, after the move: its circle, so the ＋ that buys another is there");
-  assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: null }), [], "signed out of Cloud: one saved place is no rail");
+  assert.deepEqual(railPlaces({ saved: alone, home: HOME, mine: HOME, state: null }).map(place => place.id), ["home"], "signed out of Cloud: its one saved place is still the rail");
   assert.deepEqual(railPlaces({ saved: alone, home: null, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }) }).map(place => place.id), ["local", "home"],
     "before the move, This computer and My Cloud are two places: two circles");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, state: null }), []);
   const two = railPlaces({ saved: { activeId: "home", environments: [alone.environments[0], { id: "vps", kind: "remote", name: "Office", origin: VPS }] }, home: HOME, mine: HOME, state: null });
   assert.deepEqual(two.map(place => place.id), ["home", "vps"], "a server saved by hand is a place");
   const typed = { activeId: "local", environments: [{ id: "vps", kind: "remote", name: "Office", origin: VPS }] };
   assert.deepEqual(railPlaces({ saved: typed, home: null, state: null }).map(place => place.id), ["local", "vps"], "This computer and one server: two circles");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }), [], "This computer alone: no rail");
+  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }).map(place => place.id), ["local"], "This computer alone: its one circle");
 });
 
 test("a Cloud being set up shows how far it is, one at checkout waits, one the Admin is still making opens its own screen, and a payment problem needs its owner", () => {
@@ -116,7 +117,7 @@ function rail(over = {}) {
   const installed = installCloudRail({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, guard: handler => handler, trusted: () => w.trusted,
     lists: () => w.lists, beside: () => w.beside,
     places: () => railPlaces({ saved: saved(), home: HOME, mine: HOME, state: w.state }), open: id => opened.push(id), account: () => account,
-    add: { choices: () => ({ cloud: true, link: true, address: false }), run: (...args) => ran.push(args), probe: (...args) => ran.push(["probe", ...args]) }, clipboard: { writeText: text => sent.push(text) },
+    add: { choices: () => ({ cloud: true, link: true, address: false }), run: (...args) => ran.push(args), probe: (...args) => ran.push(["probe", ...args]), tailscalePeers: () => ({ tailnet: { name: "ada.ts.net", magicDnsSuffix: "tail1234.ts.net" }, peers: [{ id: "p1", hostName: "work-mac", dnsName: "work-mac.tail1234.ts.net", tailnet: "tail1234.ts.net", addresses: ["100.64.0.2"], os: "macos", online: true, active: true }] }) }, clipboard: { writeText: text => sent.push(text) },
     openCloud: async id => opened.push(`cloud:${id}`), targets: () => [{ isDestroyed: () => false, send: (channel) => sent.push(`page:${channel}`) }, null,
       { isDestroyed: () => false, send: (channel) => sent.push(`rail:${channel}`) }], ...over });
   return { handlers, opened, ran, sent, w, installed, call: (channel, ...args) => handlers.get(channel)({ sender: {} }, ...args) };
@@ -154,6 +155,20 @@ test("the rail's channels: the list only for the rail's own page, a circle only 
   assert.deepEqual(r.sent.slice(2), ["page:workspaces:changed", "rail:workspaces:changed"], "the rail came beside the page (or went): the page reads it again");
 });
 
+test("a place's page learns whether the rail stands beside it as tabs in its top bar, and hears when that changes", async () => {
+  let tabs = true;
+  const r = rail({ tabs: () => tabs });
+  r.w.lists = false;
+  assert.deepEqual(await r.call("workspaces:places"), { places: [], add: { cloud: false, link: false, address: false, organization: false }, beside: true, tabs: true });
+  r.installed.changed();
+  tabs = false;
+  r.installed.changed();
+  assert.equal(r.sent.length, 4, "tabs or the rail at the edge: the page reads it again");
+  r.w.beside = false;
+  tabs = true;
+  assert.deepEqual(await r.call("workspaces:places"), { places: [], add: { cloud: false, link: false, address: false, organization: false } }, "no rail beside it, no tabs either");
+});
+
 test("a circle's click goes through main's list of what is being opened, the rail's page reads it, and it hears when it changes", async () => {
   const asked = [], w = { trusted: true }, sent = [];
   let target = null;
@@ -175,6 +190,37 @@ test("a circle's click goes through main's list of what is being opened, the rai
   assert.deepEqual(sent, ["workspaces:changed"], "and only when it changed");
 });
 
+test("the menu bar's Server list opens a place the way its tab does: through main's list of what is being opened, and only a place main listed", async () => {
+  const asked = [], changes = [];
+  let listed = [{ id: "a", name: "Client A", color: null, kind: "cloud", opens: true }, { id: "pending:c-new", name: "New", color: null, kind: "cloud", opens: true, cloudId: "c-new" },
+    { id: "signed-in:s-mini", name: "Mac mini", color: null, kind: "server", opens: false }];
+  const installed = installCloudRail({ ipcMain: { handle: () => {} }, guard: handler => handler, trusted: () => true, places: () => listed,
+    open: async (id, stale) => { asked.push(["open", id, stale()]); return "opened"; }, openCloud: async id => { asked.push(["cloud", id]); return "screen"; },
+    add: { choices: () => ({ cloud: false, link: false, address: false }), run: () => {} }, account: () => null, clipboard: {}, targets: () => [],
+    ask: async (id, run) => { asked.push(["ask", id]); return run(() => false); }, listChanged: () => changes.push(listed.length) });
+  assert.equal(await installed.open("a"), "opened");
+  assert.deepEqual(asked, [["ask", "a"], ["open", "a", false]], "listed before main switches, as a tab's click is");
+  asked.length = 0;
+  assert.equal(await installed.open("pending:c-new"), "screen", "a Cloud still being made opens its own screen, as its tab does");
+  assert.deepEqual(asked, [["ask", "pending:c-new"], ["cloud", "c-new"]]);
+  assert.throws(() => installed.open("signed-in:s-mini"), /isn't here/, "nothing to open there");
+  assert.throws(() => installed.open("elsewhere"), /isn't here/);
+  installed.changed();
+  installed.changed();
+  assert.deepEqual(changes, [3], "the menu is built again when the list changed, and only then");
+  listed = listed.slice(0, 1);
+  installed.changed();
+  assert.deepEqual(changes, [3, 1]);
+});
+
+test("a Cloud the Admin lists as offline is marked before any click; one that is only asleep, or running, is not", () => {
+  const power = { state: "asleep", since: 1_761_000_000_000, sleeps: true };
+  const clouds = parseCloudList([PRIMARY, entry({ status: "offline" }), entry({ id: "c-team", name: "Acme", color: "amber", teamId: "team-acme", role: "member", origin: TEAM, power })]);
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session({ clouds }) });
+  assert.deepEqual(places.map(place => [place.id, place.offline ?? false]), [["home", false], ["a", true], ["acme", false], ["vps", false]]);
+  assert.equal(places.find(place => place.id === "a").server, undefined, "a Cloud, not a server of the person's own");
+});
+
 test("Settings → Servers on this computer's own page looks a server up and connects to it; a page main doesn't vouch for can't", () => {
   const r = rail();
   r.w.lists = false;
@@ -185,6 +231,9 @@ test("Settings → Servers on this computer's own page looks a server up and con
   r.w.trusted = false;
   assert.throws(() => r.call("workspaces:probe", "192.168.1.20:8799", "x"), /only available/, "a server's own page can't make main look anywhere up");
   assert.throws(() => r.call("workspaces:add", "link", "192.168.1.20:8799", "x"), /only available/);
+  assert.throws(() => r.call("workspaces:tailscale-peers"), /only available/, "untrusted pages cannot enumerate local tailnet peers");
+  r.w.trusted = true;
+  assert.equal(r.call("workspaces:tailscale-peers").peers[0].hostName, "work-mac");
   assert.equal(r.ran.length, 2);
 });
 
@@ -365,7 +414,7 @@ function preload(origin, { activation = false } = {}) {
 
 test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle, ＋ and checkout open only from the person's click", async () => {
   const page = preload(HOME);
-  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "together", "onChanged", "local", "onNewLocal"]);
+  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "tailscalePeers", "thisComputer", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "settingsPlaces", "settingsMenu", "together", "onChanged", "local", "onNewLocal"]);
   assert.deepEqual(Object.keys(page.bridge.cloudAdd), ["state", "start", "reopen", "copyLink", "open", "interest", "sheet", "organization"]);
   await page.bridge.workspaces.places();
   await page.bridge.cloudAdd.state();
@@ -379,9 +428,11 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await assert.rejects(page.bridge.workspaces.color("rose"), /Choose a color/, "a page changes its place's colour only from the person's click");
   await assert.rejects(page.bridge.workspaces.recolor("vps", "rose"), /Choose a color/);
   await assert.rejects(page.bridge.workspaces.together(true), /Show bots together/, "a Cloud's page turns Show bots together only from the person's click");
+  await assert.rejects(page.bridge.workspaces.settingsMenu("ai"), /Choose a place/, "a Cloud's page shows the places menu only from the person's click");
   await assert.rejects(page.bridge.workspaces.remove("old"), /Choose Remove from list/, "Remove from list only from the person's click");
   await assert.rejects(page.bridge.workspaces.rename("vps", "Office"), /Choose Rename/, "Rename only from the person's click");
   await assert.rejects(page.bridge.workspaces.makeHome("vps"), /Choose Make my home/, "a move starts only from the person's click");
+  await assert.rejects(page.bridge.workspaces.thisComputer(), /Choose This computer/, "back to This computer only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.create("Work", "rose"), /Choose a name/, "a workspace of this computer's own only from the person's click");
   await assert.rejects(page.bridge.workspaces.local.edit("profile:work", { name: "Office" }), /Choose a change/);
   await assert.rejects(page.bridge.workspaces.local.remove("profile:work"), /Choose Remove/);
@@ -394,8 +445,9 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await clicked.bridge.workspaces.color("rose");
   await clicked.bridge.workspaces.color(null);
   await clicked.bridge.cloudAdd.organization({ toString: () => "Client C" }, null);
+  await clicked.bridge.workspaces.thisComputer("vps");
   assert.deepEqual(clicked.invoked, [["workspaces:open", "a"], ["workspaces:add", "link"], ["cloud-add:start", "pro", "Client B", null], ["workspaces:color", "rose"], ["workspaces:color", null],
-    ["cloud-add:organization", "Client C", null]]);
+    ["cloud-add:organization", "Client C", null], ["workspaces:this-computer"]], "no place travels with it");
   await clicked.bridge.cloudAdd.start("team", "Studio", "blue", { toString: () => "app_whats_new_team" });
   assert.deepEqual(clicked.invoked.at(-1), ["cloud-add:start", "team", "Studio", "blue", "app_whats_new_team"], "a source travels as plain text");
   assert.equal(page.bridge.cloudAccount, undefined, "never the account bridge");
@@ -457,7 +509,7 @@ test("once My Cloud is home, This Mac is a circle of its own, first, by its prof
     ["profile:default", "home"], "My Cloud and This Mac: a rail of two");
   assert.deepEqual(railPlaces({ saved: alone, home: null, mine: HOME, state: session({ teams: [], clouds: parseCloudList([PRIMARY]) }), profiles: [] }).map(place => place.id), ["local", "home"],
     "before the move nothing changes: This computer is the place it always was");
-  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }), [], "no Cloud: no rail, as before");
+  assert.deepEqual(railPlaces({ saved: { activeId: "local", environments: [] }, home: null, state: null }).map(place => place.id), ["local"], "no Cloud: This computer's circle");
 });
 
 test("a profile's circle opens it by main's own word for it: only one main listed, and never through the switch to the frozen copy", async () => {
@@ -481,12 +533,44 @@ test("workspaces of this computer's own with names: first after My Cloud is home
     { id: "profile:lab", name: "Lab", color: null, kind: "computer", profile: "lab", named: true, opens: true, paint: { swatch: null }, settling: "Scout" },
   ]);
   const local = { activeId: "local", environments: [] };
-  assert.deepEqual(railPlaces({ saved: local, home: null, state: null, profiles: [] }), [], "This computer alone: no rail, as ever");
+  assert.deepEqual(railPlaces({ saved: local, home: null, state: null, profiles: [] }).map(place => place.id), ["local"], "This computer alone: its one circle");
   const two = railPlaces({ saved: local, home: null, state: null, profiles: [{ id: "work", name: "Work", color: null, swatch: null }] });
   assert.deepEqual(two.map(place => [place.id, place.active ?? false]), [["local", true], ["profile:work", false]], "This computer and Work: a rail of two, This computer on screen");
   const inWork = railPlaces({ saved: local, home: null, state: null, profiles: [{ id: "work", name: "Work", color: null, swatch: null, active: true }], computerSettling: "Juno" });
   assert.deepEqual(inWork.map(place => [place.id, place.active ?? false]), [["local", false], ["profile:work", true]], "Work on screen: This computer isn't marked too");
   assert.equal(inWork[0].settling, "Juno", "This computer opens once Juno, in Work, finishes");
+});
+
+test("the circle whose server installs a restored backup says so, This computer's included", () => {
+  const local = { activeId: "local", environments: [] };
+  const profiles = [{ id: "work", name: "Work", color: null, swatch: null, active: true }];
+  const restoring = (id) => railPlaces({ saved: local, home: null, state: null, profiles, restoring: id }).filter(place => place.restoring).map(place => place.id);
+  assert.deepEqual(restoring("local"), ["local"]);
+  assert.deepEqual(restoring("profile:work"), ["profile:work"]);
+  assert.deepEqual(restoring(null), []);
+});
+
+test("clicking This computer again while Work is busy opens it immediately", async (t) => {
+  let running = "work", busy = true;
+  const wait = Promise.withResolvers();
+  t.after(() => { busy = false; wait.resolve(); });
+  const clean = { profile: () => running, leave: async () => { running = null; return true; } };
+  const local = createLocalProfiles({ registry: { list: () => [{ id: "work", name: "Work" }] }, clean,
+    home: () => "local", busy: async () => busy ? { name: "Coder" } : null, sleep: () => wait.promise });
+  const r = rail({ local, ask: createPlaceSwitch().ask, open: () => local.computer(),
+    places: () => railPlaces({ saved: saved("local"), profiles: local.places({ activeLocal: true }), computerSettling: local.settling()?.name }) });
+
+  const first = r.call("workspaces:open", "local");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await r.call("workspaces:places")).places[0].settling, "Coder");
+  assert.equal(running, "work");
+
+  const second = r.call("workspaces:open", "local");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(running, null);
+  assert.equal(await second, true);
+  wait.resolve();
+  assert.equal(await first, null);
 });
 
 test("＋'s new workspace and a workspace's menu: only while main offers it, only for a workspace main listed, never a Cloud or another account's", async () => {
@@ -534,4 +618,53 @@ test("Show bots together: in the menu of This computer and My Cloud while this c
   assert.deepEqual(marked(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), profiles: [{ id: "default" }, { id: "work", name: "Work" }], together: { on: false, profile: "default" } })),
     [["profile:default", false], ["home", false]], "My Cloud as home: This Mac, which runs, and My Cloud; never Client A, a team's Cloud or a server");
   assert.deepEqual(marked(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), profiles: [{ id: "default" }], together: null })), [], "not offered (the frozen copy runs): no row");
+});
+
+test("Back to This computer, from a saved server's sign-in page: always this computer, never a place the page names", async () => {
+  const asked = [];
+  const ask = (id, run) => { asked.push(id); return run(() => false); };
+  const before = rail({ ask, places: () => railPlaces({ saved: saved("vps"), home: null, mine: HOME, state: session() }) });
+  before.w.trusted = false; before.w.lists = false;
+  await before.handlers.get("workspaces:this-computer")({ sender: {} }, "vps");
+  assert.deepEqual([asked, before.opened], [["local"], ["local"]], "the Server menu's This computer, on a page main doesn't list for");
+  const profiles = [];
+  const home = rail({ ask, openProfile: id => { profiles.push(id); }, places: () => railPlaces({ saved: saved("vps"), home: HOME, mine: HOME, state: session(), profiles: [{ id: "work", name: "Work" }, { id: "default" }] }) });
+  await home.call("workspaces:this-computer");
+  assert.deepEqual(profiles, ["default"], "once My Cloud is home, This Mac's own workspace, not a named one");
+  const none = rail({ ask, places: () => [] });
+  await none.call("workspaces:this-computer");
+  assert.deepEqual(none.opened, ["local"], "no rail: still This computer");
+});
+
+test("a server saved by hand says why it can't be used, as a code, once this computer's checks found it; never its address", () => {
+  const status = { vps: { id: "vps", state: "cantReach", cause: "refused", since: 0, version: null, behind: false, install: null } };
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null });
+  const office = places.find(place => place.id === "vps");
+  assert.equal(office.reach, "not-running");
+  assert.equal(office.offline, true);
+  assert.equal(JSON.stringify(places).includes("bots.example.test"), false);
+  status.vps = { ...status.vps, state: "signedOut" };
+  const removed = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null }).find(place => place.id === "vps");
+  assert.equal(removed.reach, "access-removed");
+  assert.equal(removed.offline, undefined, "it answers; only its sign-in ended");
+  assert.equal(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).find(place => place.id === "vps").reach, undefined, "nothing checked yet, nothing said");
+});
+
+test("the add sheet's trials are the Admin's word on adding: a team plan's as its session says, none on a plan of one's own, nothing said of a team plan an older Admin doesn't name", () => {
+  const pro = { tier: "pro", label: "Pro", amount: 4900 }, team = { tier: "team", label: "Team", amount: 4000 }, business = { tier: "business", label: "Business", amount: 9900 };
+  const offer = (...plans) => ({ recommended: "pro", plans });
+  const plans = (addCloud, given) => addCloudView(session(addCloud ? { addCloud } : {}), given).offer.plans;
+  // Its Cloud on: the offer is the public one, every trial removed; the Admin says Team's first-team trial (and Business's used up).
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 1, business: 0 } }, offer(pro, team, business)), [pro, { ...team, trialDays: 1 }, business]);
+  // A first Cloud's offer (an ended Cloud's session) says 7 days on every plan; adding one starts none of them: none is said,
+  // so today's charge is, on Pro too; Business, which the Admin doesn't name, says neither.
+  assert.deepEqual(plans({ canAdd: true, trialDays: { team: 0 } }, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 7 }, { ...business, trialDays: 7 })),
+    [pro, team, { ...business, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true, trialDays: {} }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: false, blocked: "cap", trialDays: { team: 3 } }, offer(team)), [{ ...team, trialDays: 3 }]);
+  // An older Admin, or a word this app doesn't know: a team plan's trial and today's charge are not known, so neither is said;
+  // a plan of one's own still has no trial.
+  assert.deepEqual(plans(null, offer({ ...pro, trialDays: 7 }, { ...team, trialDays: 1 })), [pro, { ...team, trialUnknown: true }]);
+  assert.deepEqual(plans({ canAdd: true }, offer(team)), [{ ...team, trialUnknown: true }]);
+  assert.equal(addCloudView(session(), null).offer, null);
 });

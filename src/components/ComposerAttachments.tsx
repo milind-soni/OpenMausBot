@@ -1,23 +1,58 @@
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquareText, X } from "lucide-react";
+import { ClipboardPaste, File as FileIcon, Image as ImageIcon, LoaderCircle, MessageSquare, MessageSquareText, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   attachmentImageUrl,
+  dataTransferFiles,
+  dataTransferHasFiles,
   intakeFiles,
   imageBytesLeft,
   imageSlotsLeft,
   type Attachment,
+  type ChatContextOrigin,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { LazyAttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
 import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notice";
+import { localizedTaskTitle } from "@/lib/task-title";
 
 /** Electron 32 removed File.path — only the preload can name a file. */
 export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
+}
+
+export type ComposerPreviewImage = PreviewImage & { id: string };
+
+/** Pending composer images as a preview queue, in chip order, keyed by attachment id. */
+export function composerImagePreviews(items: readonly Attachment[]): ComposerPreviewImage[] {
+  return items.flatMap((attachment) => {
+    if (attachment.kind !== "image") return [];
+    const image = previewImage(attachment.path, attachment.name);
+    if (image) return [{ ...image, id: attachment.id }];
+    if (attachment.previewUrl) return [{ src: attachment.previewUrl, name: attachment.name, id: attachment.id }];
+    return [];
+  });
+}
+
+/** Index of `id` in the preview queue, or -1 when that chip is not in it. */
+export function composerPreviewIndex(images: readonly ComposerPreviewImage[], id: string): number {
+  return images.findIndex((image) => image.id === id);
+}
+
+const THREAD_PANEL = "[data-thread-panel]";
+
+// The open thread panel under a point, or null for the main view. The drop overlay covers the
+// whole window, so the event target can't tell where the files were dropped; the point can.
+function threadPanelAt(x: number, y: number): Element | null {
+  for (const panel of document.querySelectorAll(THREAD_PANEL)) {
+    const r = panel.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return panel;
+  }
+  return null;
 }
 
 /** A file's place for a bot on this same computer: the desktop app on its own server, never one paired to another. */
@@ -49,7 +84,18 @@ export function ComposerAttachments({
   uploadImage: (file: File) => Promise<Attachment | null>;
 }) {
   const [dragging, setDragging] = useState(false);
-  const [preview, setPreview] = useState<PreviewImage | null>(null);
+  // Live queue by id so a failed upload drops its revoked blob instead of leaving it arrowable.
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewQueue = previewId ? composerImagePreviews(items) : [];
+  const previewIndex = previewId ? composerPreviewIndex(previewQueue, previewId) : -1;
+  const preview = previewIndex >= 0 ? previewQueue[previewIndex]! : null;
+  const openPreview = (id: string) => {
+    if (composerPreviewIndex(composerImagePreviews(items), id) < 0) return;
+    setPreviewId(id);
+  };
+  useEffect(() => {
+    if (previewId !== null && previewIndex < 0) setPreviewId(null);
+  }, [previewId, previewIndex]);
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -58,9 +104,11 @@ export function ComposerAttachments({
   const callbacks = useRef({ onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage });
   callbacks.current = { onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage };
   const pendingDrops = useRef(new Set<symbol>());
+  // Marks which pane this composer sits in, so a drop is taken only by the composer under it.
+  const anchor = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const carriesFiles = (e: DragEvent) => dataTransferHasFiles(e.dataTransfer);
 
     const onEnter = (e: DragEvent) => {
       if (!carriesFiles(e)) return;
@@ -77,11 +125,18 @@ export function ComposerAttachments({
       if (carriesFiles(e)) e.preventDefault();
     };
     const onDrop = async (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      e.preventDefault();
+      const hasFiles = carriesFiles(e);
+      const wasDragging = depth.current > 0;
       depth.current = 0;
       setDragging(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (!hasFiles && !wasDragging) return;
+      e.preventDefault();
+      if (threadPanelAt(e.clientX, e.clientY) !== (anchor.current?.closest(THREAD_PANEL) ?? null)) return;
+      const files = dataTransferFiles(e.dataTransfer);
+      if (files.length === 0) {
+        callbacks.current.onNotice(t("attach.dropUnavailable"));
+        return;
+      }
       const operation = Symbol("attachment-drop");
       pendingDrops.current.add(operation);
       callbacks.current.onPendingChange?.(true);
@@ -116,6 +171,7 @@ export function ComposerAttachments({
 
   return (
     <>
+      <span ref={anchor} hidden />
       {dragging && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-10">
           <div className="rounded-2xl border-2 border-dashed border-accent/70 bg-panel/90 px-8 py-6 text-[14px] font-medium text-ink shadow-2xl">
@@ -148,6 +204,8 @@ export function ComposerAttachments({
                 onRemove={() => onRemove(a.id)}
                 solid
               />
+            ) : a.kind === "paste" && a.chat ? (
+              <ChatChip key={a.id} chat={a.chat} onRemove={() => onRemove(a.id)} />
             ) : a.kind === "paste" ? (
               <Chip
                 key={a.id}
@@ -177,11 +235,7 @@ export function ComposerAttachments({
               <Chip key={a.id} label="IMAGE" title={a.name} onRemove={() => onRemove(a.id)}>
                 <button
                   type="button"
-                  onClick={() => {
-                    const image = previewImage(a.path, a.name);
-                    const src = image?.src ?? a.previewUrl;
-                    if (src) setPreview(image ?? { src, name: a.name });
-                  }}
+                  onClick={() => openPreview(a.id)}
                   disabled={!attachmentImageUrl(a.path) && !a.previewUrl}
                   aria-busy={a.uploading || undefined}
                   className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
@@ -201,13 +255,13 @@ export function ComposerAttachments({
                   )}
                 </button>
                 <div className="mt-1 truncate text-[11px] text-ink-tertiary">
-                  {a.uploading ? t("composer.chip.uploading") : sizeText(a.size)}
+                  {a.uploading ? t("composer.chip.uploading") : a.size ? sizeText(a.size) : a.name}
                 </div>
               </Chip>
             ) : (
               <Chip key={a.id} label="FILE" title={a.path} onRemove={() => onRemove(a.id)}>
                 <div className="flex h-[76px] items-center gap-2">
-                  <FileIcon size={16} className="shrink-0 text-ink-secondary" />
+                  <FileTypeIcon name={a.name} size={16} className="text-ink-secondary" />
                   <div className="min-w-0">
                     <div className="truncate text-[12px] text-ink">{a.name}</div>
                     <div className="text-[11px] text-ink-tertiary">{sizeText(a.size)}</div>
@@ -218,12 +272,34 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && (
+        <LazyAttachmentPreviewDialog
+          key={`${previewId}:${previewQueue.map((image) => image.id).join(",")}`}
+          image={preview}
+          images={previewQueue.length > 1 ? previewQueue : undefined}
+          initialIndex={previewIndex}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
     </>
   );
 }
 
-const CHIP_LABEL = { PASTED: "composer.chip.pasted", IMAGE: "composer.chip.image", FILE: "composer.chip.file" } as const;
+function ChatChip({ chat, onRemove }: { chat: ChatContextOrigin; onRemove: () => void }) {
+  const title = chat.title ? localizedTaskTitle(chat.title) : t("task.untitledChat");
+  return (
+    <Chip label="CHAT" title={title} onRemove={onRemove}>
+      <div data-chat-context={chat.threadId} className="flex h-[76px] min-w-0 flex-col justify-center">
+        <div className="truncate text-[12px] font-medium text-ink">{title}</div>
+        <div className="truncate text-[11px] text-ink-secondary">{chat.ownerName}</div>
+        <div className="mt-1 text-[11px] text-ink-tertiary">{t(chat.messages === 1 ? "composer.chip.chatSummary.one" : "composer.chip.chatSummary.other", { count: chat.messages })}</div>
+      </div>
+    </Chip>
+  );
+}
+
+const CHIP_LABEL = { PASTED: "composer.chip.pasted", CHAT: "composer.chip.chat", IMAGE: "composer.chip.image", FILE: "composer.chip.file" } as const;
+const REMOVE_LABEL = { PASTED: "composer.chip.removePasted", CHAT: "composer.chip.removeChat", IMAGE: "composer.chip.removeFile", FILE: "composer.chip.removeFile" } as const;
 
 function Chip({
   children,
@@ -232,11 +308,11 @@ function Chip({
   onRemove,
 }: {
   children: React.ReactNode;
-  label: "PASTED" | "FILE" | "IMAGE";
+  label: keyof typeof CHIP_LABEL;
   title: string;
   onRemove: () => void;
 }) {
-  const Icon = label === "PASTED" ? ClipboardPaste : label === "IMAGE" ? ImageIcon : FileIcon;
+  const Icon = label === "PASTED" ? ClipboardPaste : label === "CHAT" ? MessageSquare : label === "IMAGE" ? ImageIcon : FileIcon;
   return (
     <div
       title={title}
@@ -255,7 +331,7 @@ function Chip({
       {/* Not `hidden`: that would take the only way to remove a chip out of the keyboard's reach. */}
       <button
         onClick={onRemove}
-        aria-label={t(label === "PASTED" ? "composer.chip.removePasted" : "composer.chip.removeFile")}
+        aria-label={t(REMOVE_LABEL[label], { title })}
         className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-hairline/60 bg-panel text-ink-secondary opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"
       >
         <X size={11} />

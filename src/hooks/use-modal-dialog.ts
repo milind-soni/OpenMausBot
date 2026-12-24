@@ -1,6 +1,21 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+import { imeComposing } from "@/lib/send-key";
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]';
+
+/** Whether the key event belongs to an open menu: then Escape closes the menu, not the dialog around it. */
+export function opensPopupNow(target: EventTarget | null): boolean {
+  const closest = (target as Partial<Element> | null)?.closest;
+  return typeof closest === "function" && Boolean(closest.call(target, '[aria-haspopup][aria-expanded="true"], [role="combobox"][aria-expanded="true"], [data-select-menu]'));
+}
+
+function insideNestedDialog(target: EventTarget | null, dialog: HTMLElement): boolean {
+  const closest = (target as Partial<Element> | null)?.closest;
+  if (typeof closest !== "function") return false;
+  const owner = closest.call(target, '[role="dialog"], [role="alertdialog"], dialog[open]');
+  return owner !== null && owner !== dialog;
+}
 
 /** The dialog element needs `tabIndex={-1}` so it can take focus when it has no field to start in. */
 export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose: () => void) {
@@ -14,8 +29,9 @@ export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose
     const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
       .filter((element) => element.getAttribute("tabindex") !== "-1" && !element.closest("[hidden], [inert]"));
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || imeComposing(event)) return;
       if (event.key === "Escape") {
+        if (opensPopupNow(event.target) || insideNestedDialog(event.target, dialog)) return;
         event.preventDefault();
         event.stopPropagation();
         onCloseRef.current();

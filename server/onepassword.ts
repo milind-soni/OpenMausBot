@@ -2,7 +2,7 @@
 // The official SDK (@1password/sdk, MIT) is a CommonJS wrapper over a 14 MB
 // WebAssembly core it reads from beside itself, so it is never bundled: it is
 // required on first use, and only when a token exists.
-import type { LoginBots, LoginPlace, LoginSummary, OnePasswordItemRef, OnePasswordStatus, OnePasswordVault } from "../shared/logins.ts";
+import type { LoginBots, LoginPlace, LoginSummary, OnePasswordItemRef, OnePasswordKeyProblem, OnePasswordStatus, OnePasswordVault } from "../shared/logins.ts";
 import { loginSite, normalizeLoginHost } from "../shared/logins.ts";
 import { parseTotpKey } from "./totp.ts";
 import type { LinkedSecret } from "../shared/vault.ts";
@@ -180,10 +180,6 @@ export function onePasswordItemKey(vaultId: string, itemId: string): string {
   return `${vaultId}:${itemId}`;
 }
 
-export function isOnePasswordLoginId(id: string): boolean {
-  return id.startsWith(ID_PREFIX);
-}
-
 function bySite(hosts: Iterable<string>): Map<string, string[]> {
   const sites = new Map<string, string[]>();
   for (const host of hosts) {
@@ -195,6 +191,8 @@ function bySite(hosts: Iterable<string>): Map<string, string[]> {
 
 export const ONE_PASSWORD_MALFORMED = "That is not a whole 1Password service account token. Copy all of it (it starts with ops_ and is very long), or make a new one in 1Password under Developer → Service accounts.";
 export const ONE_PASSWORD_REFUSED = "1Password did not accept the token: it may have been revoked, expired, or lost access to its vault. Make a new service account token in 1Password and paste it here.";
+
+export const ONE_PASSWORD_NO_VAULTS = "1Password accepted this token, but it cannot read any vault. A service account's vaults cannot be changed later: make a new service account in 1Password, give it one vault, and paste its token here.";
 
 const ONE_PASSWORD_LIMITED = "1Password is limiting requests right now. Try again in a few minutes.";
 const ONE_PASSWORD_UNREACHABLE = "Could not reach 1Password. Check the internet connection and try again.";
@@ -223,6 +221,12 @@ export function onePasswordFailure(problem: string): VaultProviderFailure {
   return "unreadable";
 }
 
+export function onePasswordKeyProblem(problem: string): OnePasswordKeyProblem {
+  if (problem === ONE_PASSWORD_MALFORMED) return "incomplete";
+  if (problem === ONE_PASSWORD_NO_VAULTS) return "no-vaults";
+  return onePasswordFailure(problem);
+}
+
 export class OnePasswordLogins implements VaultProvider {
   readonly id = "1password";
   readonly label = "1Password";
@@ -239,6 +243,8 @@ export class OnePasswordLogins implements VaultProvider {
   private vaults: Array<Omit<OnePasswordVault, "bots">> = [];
   private itemCount = 0;
   private refreshedAt: number | null = null;
+  /** When the last miss-driven read finished, which bounds how often one may read again. */
+  private missRefreshedAt: number | null = null;
   private error: string | undefined;
   private refreshing: Promise<OnePasswordStatus> | null = null;
   private readonly lastUsed = new Map<string, number>();
@@ -298,6 +304,16 @@ export class OnePasswordLogins implements VaultProvider {
     const client = await this.connect(token);
     this.client = { token, client };
     return client;
+  }
+
+  /** The titles of the vaults a token reads, asked of 1Password without keeping the token or reading any item. */
+  async reach(token: string): Promise<string[]> {
+    try {
+      const titles = (await (await this.connect(token)).vaults()).map((vault) => vault.title);
+      return titles.sort((a, b) => a.localeCompare(b));
+    } catch (error) {
+      throw new Error(onePasswordProblem(error));
+    }
   }
 
   refresh(token?: string): Promise<OnePasswordStatus> {
@@ -371,6 +387,7 @@ export class OnePasswordLogins implements VaultProvider {
     this.vaults = [];
     this.itemCount = 0;
     this.refreshedAt = null;
+    this.missRefreshedAt = null;
     this.error = undefined;
     this.lastUsed.clear();
   }
@@ -378,6 +395,17 @@ export class OnePasswordLogins implements VaultProvider {
   async fresh(): Promise<void> {
     if (!this.token()) return;
     if (this.refreshedAt === null || this.now() - this.refreshedAt > STALE_MS) await this.refresh();
+  }
+
+  /** One more read when a fill found no candidate on the page, so a login added to a vault since the last load is found
+   * on the next fill instead of answered "No saved login"; at most once per STALE_MS, since a service account's
+   * requests are limited by the day. */
+  async refreshOnMiss(): Promise<void> {
+    if (!this.token()) return;
+    const at = this.missRefreshedAt;
+    if (at !== null && this.now() - at < STALE_MS) return;
+    await this.refresh();
+    this.missRefreshedAt = this.now();
   }
 
   private lastUsedOf(itemId: string): { lastUsedAt?: number } {

@@ -13,7 +13,24 @@ import worker, {
   requestAlias,
   sha256,
 } from "./index";
-import { streamedBody } from "./test-harness";
+import { brokerHarness, streamedBody } from "./test-harness";
+
+it("refuses a second registration from one address even when the caller changes its User-Agent", async () => {
+  const harness = brokerHarness();
+  const seen = new Set<string>();
+  harness.env.REGISTRATION_LIMITER = {
+    limit: async ({ key }: { key: string }) => {
+      if (seen.has(key)) return { success: false };
+      seen.add(key);
+      return { success: true };
+    },
+  };
+  const register = (agent: string) => harness.fetch("/v1/installations", {
+    method: "POST", body: "{}", headers: { "cf-connecting-ip": "203.0.113.7", "user-agent": agent },
+  });
+  expect((await register("Maus/1.0")).status).toBe(201);
+  expect((await register("Maus/1.0 (rotated)")).status).toBe(429);
+});
 
 const multiAccount = {
   enable: true,
@@ -58,6 +75,15 @@ function testEnv(fetchCalls: Array<{ url: string; init?: RequestInit }>, userId 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("connected-apps broker boundaries", () => {
+  it("sends a visitor at the root to the page that explains the link, and nothing else", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request("https://broker.test/", { method }), {} as never, {} as never);
+      expect([response.status, response.headers.get("location")]).toEqual([302, "https://mausbot.com/mcp"]);
+    }
+    expect((await worker.fetch(new Request("https://broker.test/", { method: "POST" }), {} as never, {} as never)).status).toBe(404);
+    expect((await worker.fetch(new Request("https://broker.test/other"), {} as never, {} as never)).status).toBe(404);
+  });
+
   it("accepts an empty authorize body as a first-account request", async () => {
     await expect(requestAlias(new Request("https://broker.test/v1/connectors/gmail/authorize", {
       method: "POST",
@@ -92,6 +118,11 @@ describe("connected-apps broker boundaries", () => {
     });
     expect(() => parseSession({ session_id: "session-1", mcp: { url: "https://attacker.example/mcp" } })).toThrow(/untrusted/i);
     expect(() => parseSession({ session_id: "session-1", mcp: { url: "http://mcp.composio.dev/session" } })).toThrow(/untrusted/i);
+    // The sandbox echo is read when it is `{ enable: boolean }` and ignored in any other shape: it never fails a lookup.
+    const echoed = (workbench: unknown) => parseSession({ session_id: "session-1", mcp: { url: "https://mcp.composio.dev/session" }, config: { workbench } }).sandbox;
+    expect(echoed({ enable: false })).toBe(false);
+    expect(echoed({ enable: true, sandbox_size: "standard" })).toBe(true);
+    for (const odd of [undefined, null, true, "off", [], {}, { enable: "false" }, { enable: null }]) expect(echoed(odd), JSON.stringify(odd)).toBeUndefined();
   });
 
   it("hashes installation tokens before storage", async () => {
@@ -194,6 +225,7 @@ describe("connected-apps broker boundaries", () => {
       id: "install-1",
       composio_user_id: "omb_stable",
       session_id: "trs_multi",
+      sandbox_off_session_id: "trs_multi",
       disabled_at: null,
     };
 
@@ -296,7 +328,7 @@ describe("connected-apps broker boundaries", () => {
   function accountFixture(installationUser: string) {
     const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
     const { env, ctx } = testEnv(fetchCalls, installationUser);
-    const installation = { id: "retry-install", composio_user_id: installationUser, session_id: "trs_retry", disabled_at: null };
+    const installation = { id: "retry-install", composio_user_id: installationUser, session_id: "trs_retry", sandbox_off_session_id: "trs_retry", disabled_at: null };
     const fixture = {
       accounts: [] as Array<{ id: string; status?: string; alias?: string; toolkit: { slug: string } }>,
       deleteStatus: 200,
@@ -351,7 +383,7 @@ describe("connected-apps broker boundaries", () => {
   it("links a sixth account, raising a Session made under the old cap of 5 in place first", async () => {
     const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
     const { env, ctx } = testEnv(fetchCalls, "agency-user");
-    const installation = { id: "agency-install", composio_user_id: "agency-user", session_id: "trs_old_cap", disabled_at: null };
+    const installation = { id: "agency-install", composio_user_id: "agency-user", session_id: "trs_old_cap", sandbox_off_session_id: "trs_old_cap", disabled_at: null };
     let cap = 5;
     const accounts = Array.from({ length: 5 }, (_, id) => ({ id: `ca_${id}`, alias: `sub-${id}`, status: "ACTIVE", toolkit: { slug: "gmail" } }));
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -382,7 +414,7 @@ describe("connected-apps broker boundaries", () => {
   it("still links when the request to raise the old cap cannot reach Composio", async () => {
     const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
     const { env, ctx } = testEnv(fetchCalls, "offline-cap-user");
-    const installation = { id: "offline-cap-install", composio_user_id: "offline-cap-user", session_id: "trs_cap_offline", disabled_at: null };
+    const installation = { id: "offline-cap-install", composio_user_id: "offline-cap-user", session_id: "trs_cap_offline", sandbox_off_session_id: "trs_cap_offline", disabled_at: null };
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       fetchCalls.push({ url, init });
@@ -600,7 +632,7 @@ describe("connected-apps broker boundaries", () => {
                 run: async () => {},
                 first: async () => (
                   sql.includes("FROM installations")
-                    ? { id: "install-1", composio_user_id: "omb_user", session_id: "trs_test", disabled_at: null }
+                    ? { id: "install-1", composio_user_id: "omb_user", session_id: "trs_test", sandbox_off_session_id: "trs_test", disabled_at: null }
                     : null
                 ),
               };
@@ -643,7 +675,7 @@ describe("MCP relay Session reuse", () => {
    *  writes, and a Composio stub that logs each upstream call in order. */
   function relayHarness(sessionId: string, lastSeenAt = 0) {
     const token = "b".repeat(64);
-    const row = { id: `install-${sessionId}`, composio_user_id: "omb_relay", session_id: sessionId, disabled_at: null, last_seen_at: lastSeenAt };
+    const row = { id: `install-${sessionId}`, composio_user_id: "omb_relay", session_id: sessionId, sandbox_off_session_id: sessionId, disabled_at: null, last_seen_at: lastSeenAt };
     const calls: string[] = [];
     const mcpBodies: string[] = [];
     const lastSeenWrites: number[] = [];
@@ -660,7 +692,7 @@ describe("MCP relay Session reuse", () => {
               return {
                 first: async () => ({ ...row }),
                 run: async () => {
-                  if (sql.includes("SET session_id")) row.session_id = String(values[0]);
+                  if (sql.includes("SET session_id")) row.session_id = row.sandbox_off_session_id = String(values[0]);
                   if (sql.startsWith("UPDATE installations SET last_seen_at")) {
                     lastSeenWrites.push(Number(values[0]));
                     row.last_seen_at = Number(values[0]);
@@ -735,7 +767,7 @@ describe("MCP relay Session reuse", () => {
   it("re-reads the Session when D1 points the installation at another one", async () => {
     const relay = relayHarness("trs_before_upgrade");
     await relay.mcp();
-    relay.row.session_id = "trs_after_upgrade";
+    relay.row.session_id = relay.row.sandbox_off_session_id = "trs_after_upgrade";
 
     expect((await relay.mcp("mcp-1")).calls).toEqual(["GET /tool_router/session/trs_after_upgrade", "MCP trs_after_upgrade"]);
   });
@@ -877,7 +909,7 @@ describe("MCP relay Session reuse", () => {
   it("looks the Session up again when D1 points the installation at another one", async () => {
     const relay = relayHarness("trs_before_adoption");
     await relay.send("/v1/connectors/connected");
-    relay.row.session_id = "trs_after_adoption";
+    relay.row.session_id = relay.row.sandbox_off_session_id = "trs_after_adoption";
     expect((await relay.send("/v1/connectors/connected")).calls[0]).toBe("GET /tool_router/session/trs_after_adoption");
   });
 });
@@ -899,7 +931,7 @@ describe("project auth configs", () => {
       echoAuthConfigs: true,
       creations: () => fetchCalls.filter((call) => call.init?.method === "POST").map((call) => JSON.parse(String(call.init?.body)) as Record<string, unknown>),
       authConfigReads: () => fetchCalls.filter((call) => call.url.includes("/auth_configs")),
-      install: (sessionId: string | null) => ({ id: "install-1", composio_user_id: "omb_stable", session_id: sessionId, disabled_at: null }),
+      install: (sessionId: string | null) => ({ id: "install-1", composio_user_id: "omb_stable", session_id: sessionId, sandbox_off_session_id: sessionId, disabled_at: null }),
     };
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);

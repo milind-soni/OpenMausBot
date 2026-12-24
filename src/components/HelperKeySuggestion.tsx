@@ -1,16 +1,17 @@
 // The proactive bot's one suggestion to add a helper-model key (server/host/helper-suggestion.ts), in the person's own
 // language. A suggestion, not an approval: Add key opens Settings on this device, Not now is kept and ends it. Labelled as
 // the app's own tip, with what the key and Jev are, so it never reads as an unattributed message from a stranger.
+import { useStoreDispatch } from "@/state/store-select";
 import { useState } from "react";
 import { Lightbulb, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { api, useStore, type Message } from "@/state/store";
+import { api, type Message } from "@/state/store";
 import { ASK_PRIMARY_BUTTON, ASK_QUIET_BUTTON } from "./AskCard";
 
 export function HelperKeySuggestion({ threadId, message }: { threadId?: string; message: Message }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const declined = message.setupSuggestion?.answer === "notNow";

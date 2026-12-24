@@ -15,7 +15,7 @@ export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other age
   openmausbot status                    every bot at a glance: working, waiting on you, paused, failed or idle, and its computer
   openmausbot bots delete|pause|resume|stop (BOT… | --team T | --all)   act on bots; delete asks first (--yes, --dry-run)
   openmausbot stop (BOT… | --team T | --all)   stop their work now, without pausing
-  openmausbot threads list|clear|delete BOT    a bot's conversations
+  openmausbot threads list|clear|delete|archive|unarchive BOT   a bot's conversations
   openmausbot computers list|start|sleep       the bots' cloud computers
   openmausbot doctor                    check the server answers and an engine is ready
   openmausbot doctor --host             check this Linux machine can run a server (exit 7 if not)
@@ -32,6 +32,7 @@ export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other age
   openmausbot engine set claude --key-env ANTHROPIC_API_KEY   give it an engine without a screen
   openmausbot connect URL --code CODE --out FILE              get a token for a workspace elsewhere
   openmausbot token create NAME --out FILE [--expires 90d]    a token for CI that ends on its date (token list, token revoke ID)
+  openmausbot platform provision BOT --tenant T --name N --out FILE   install a bot for an embedded-platform tenant (on the server)
   openmausbot new-bot | new-channel | set-model | edit | mcp
 
   Server: --url URL (or OPENMAUSBOT_URL), --port N (or OMB_PORT), else the one you signed in to, else this computer's.

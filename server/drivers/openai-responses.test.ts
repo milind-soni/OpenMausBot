@@ -231,6 +231,71 @@ describe("the Responses request", () => {
 });
 
 describe("a model that refuses tools over Chat Completions, at OpenAI's address", () => {
+  it("preserves a maximum-length tool-call ID through the shared Responses parser and next request", async () => {
+    const id = "call_" + "x".repeat(8_187);
+    const call = callItem("audit_write", '{"name":"receipt","value":"done"}', id);
+    const f = await fixture((request, response, nth) => {
+      if (request.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      if (nth === 2) events(response, [created, done(call), completed([call])]);
+      else answer(response);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(f.paths()).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/responses"]);
+    expect(f.calls[2]!.body.input).toContainEqual(call);
+    expect(f.calls[2]!.body.input).toContainEqual({ type: "function_call_output", call_id: id, output: expect.stringContaining("Stored.") });
+    expect(seen.filter((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool").map((event) => event.itemId)).toEqual([id, id]);
+  });
+
+  it("keeps accepting a complete final Responses line without a blank separator", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      events(response, [textDelta("Done.")], false);
+      response.end(`data: ${JSON.stringify(completed())}\n`);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(textOf(seen, "assistant_text")).toBe("Done.");
+  });
+
+  it("reads single-newline Responses data lines on a stream the provider leaves open", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const frames = [created, textDelta("Hello "), textDelta("there."), done(messageItem("Hello there.")), completed()];
+      response.write(frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n`).join(""));
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true, usage: { input: 40, output: 12, cachedInput: 8 } });
+    expect(textOf(seen, "assistant_text")).toBe("Hello there.");
+  });
+
+  it("still refuses a malformed Responses data line in a single-newline stream", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify(created)}\ndata: not json\ndata: ${JSON.stringify(completed())}\n`);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: false });
+    expect(failureOf(seen)).not.toBe("");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("reads multiline Responses SSE events with %j line endings", async (newline) => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const frames = [created, textDelta("Hello 世界🐭."), done(messageItem("Hello 世界🐭.")), completed()];
+      response.end("\ufeff: keepalive" + newline + frames.map(frame => "event: " + frame.type + newline
+        + JSON.stringify(frame, null, 2).split("\n").map(line => `data:${line}`).join(newline)
+        + newline.repeat(2)).join(""));
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(textOf(seen, "assistant_text")).toBe("Hello 世界🐭.");
+    expect(end).toMatchObject({ usage: { input: 40, output: 12, cachedInput: 8 } });
+  });
+
   it("moves to Responses in the same turn and stays there", async () => {
     const f = await fixture((call, response) => {
       if (call.path.endsWith("/chat/completions")) reject(response, 400, refusalOf(MODEL));
@@ -358,6 +423,34 @@ describe("a model that refuses tools over Chat Completions, at OpenAI's address"
     expect(f.paths()).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/chat/completions"]);
     expect(f.calls[2]!.body).not.toHaveProperty("reasoning_effort");
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ input: 3, output: 2 }));
+  });
+
+  it.each([[OPENAI, "max_completion_tokens"], ["relay", "max_tokens"]])("caps a title completion and discards reasoning-only output on %s", async (apiUrl, field) => {
+    const f = await fixture((_call, response) => {
+      reject(response, 200, JSON.stringify({ choices: [{ message: { content: null, reasoning_content: "Thinking it over." }, finish_reason: "length" }] }));
+    }, apiUrl);
+    await expect(f.instance.generateText!("Name this", { model: MODEL, finalTextOnly: true, maxOutputTokens: 512 })).resolves.toBe("");
+    await expect(f.instance.generateText!("Other helper job", { model: MODEL })).resolves.toBe("Thinking it over.");
+    expect(f.calls[0]?.body[field]).toBe(512);
+    expect(f.calls[1]?.body).not.toHaveProperty(field);
+  });
+
+  it("caps a title on the learned Responses route and keeps only final assistant text", async () => {
+    const f = await fixture((call, response, nth) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      if (nth === 2) return answer(response);
+      const output = [reasoningItem(), messageItem("I will name this chat.", "msg_intro", "commentary")];
+      if (nth === 3) output.push(messageItem("A short title"));
+      events(response, [completed(output)]);
+    });
+    expect(await f.turn()).toMatchObject({ end: { ok: true } });
+    const onUsage = vi.fn();
+    const options = { model: MODEL, finalTextOnly: true, maxOutputTokens: 512, onUsage };
+    await expect(f.instance.generateText!("Name this", options)).resolves.toBe("A short title");
+    await expect(f.instance.generateText!("Name this", options)).resolves.toBe("");
+    expect(f.paths().slice(2)).toEqual(["/v1/responses", "/v1/responses"]);
+    expect(f.calls[2]?.body).toMatchObject({ max_output_tokens: 512, store: false, tools: [] });
+    expect(onUsage).toHaveBeenCalledWith({ model: MODEL, input: 40, output: 12, cachedInput: 8 });
   });
 });
 
@@ -534,6 +627,34 @@ describe("what Responses can answer", () => {
       content: "[OpenMausBot: your reply was cut at the output limit. Continue exactly where you stopped.]",
     });
     expect(textOf(seen, "assistant_text")).toBe("Half and half.");
+  });
+
+  it("continues a reasoning-only incomplete response and replays its reasoning item", async () => {
+    let responses = 0;
+    const f = await fixture(onResponses((response) => {
+      responses += 1;
+      if (responses === 1) {
+        const reasoning = reasoningItem();
+        events(response, [
+          created,
+          { type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, summary_index: 0, delta: "Thinking it over." },
+          done(reasoning, 0),
+          { type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [reasoning], usage } },
+        ]);
+        return;
+      }
+      answer(response, "Done.");
+    }));
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    const continuation = f.calls.at(-1)!;
+    expect(continuation.body.input.filter((item: any) => item.type === "reasoning")).toEqual([reasoningItem()]);
+    expect(continuation.body.input.at(-1)).toEqual({
+      role: "user",
+      content: "[OpenMausBot: your reply was cut at the output limit. Continue exactly where you stopped.]",
+    });
+    expect(textOf(seen, "assistant_text")).toBe("Done.");
+    expect(textOf(seen, "reasoning_text")).toBe("Thinking it over.");
   });
 
   it("replays a cut message when only its reasoning item finished", async () => {

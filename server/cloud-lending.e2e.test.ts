@@ -138,7 +138,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     claude: { driver: "claudeAgent", displayName: "Claude", config: { cli } },
     // A model that uses the Mac, asks a question, and uses it again once the
     // card is answered (fake-acp-cli.ts "lend-question").
-    grok: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "lend-question" }, config: { cli: join(SERVER_DIR, "testing", "fake-acp-cli.ts"), fullAuto: false } },
+    grok: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "lend-question" }, config: { cli: join(SERVER_DIR, "testing", "fake-acp-cli.ts"), fullAuto: false } },
   } }));
   chmodSync(join(SERVER_DIR, "testing", "fake-acp-cli.ts"), 0o755);
   // A Cloud home starts a new engine only while the machine has room for it, holding each new turn's share for 90 s, and
@@ -160,6 +160,7 @@ async function boot() {
   child = spawn(process.execPath, ["--import", offlinePrelude, "--import", memoryGate, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       // The seam takes only a fixture whose home is its data folder.
       HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir, OMB_TEST_MEMORY_GATE: "1", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
@@ -197,7 +198,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
   const routineFor = async (botName: string, prompt = "Read plan.md from my Mac.") => {
     const botId = (await newBot(botName)).id as string;
     const created = await api("POST", "/api/routines", { token: owner, body: {
-      name: botName, prompt, botId, enabled: false,
+      name: botName, prompt, botId, enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
     } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -333,7 +334,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     method: "POST", headers: { authorization: `Bearer ${apiOn.body.key}`, "content-type": "application/json" }, body: JSON.stringify({ message: apiMessage, wait: 0 }),
   });
   expect(apiAnswered.status).toBe(202);
-  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } } | undefined;
+  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } | null; sdkMcpServers: string[] } | undefined;
   await expect.poll(() => {
     for (const name of readdirSync(join(home, "turns"))) {
       try {
@@ -344,7 +345,9 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     return false;
   }, { timeout: 15_000 }).toBe(true);
   expect(apiTurn!.argv).toContain("--restricted");
-  expect(Object.keys(apiTurn!.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  // Only the question tool, served in the server's own process; no MCP server is launched.
+  expect(Object.keys(apiTurn!.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  expect(apiTurn!.sdkMcpServers).toEqual(["ogb"]);
   expect((await api("POST", `/api/bots/${apiBot.id}/interrupt`, { token: owner, body: { threadId: (await apiAnswered.json() as { thread: string }).thread } })).status).toBe(200);
   const router = await newAcpBot("Router bot");
   const routerHook = await newHook(router.id);
@@ -607,12 +610,19 @@ it("paused, the PC still hears a bot that needs it: one card in the chat, the ap
   const pcHome = realpathSync(mkdtempSync(join(tmpdir(), "omb-asks-home-")));
   rmSync(join(home, "desktop-profile"), { recursive: true, force: true });
   const prompts: string[] = [];
+  let pausedReported = false;
   connector = createComputerSharing({
     file: join(home, "desktop-profile", "computer-sharing.json"), environments: () => [env], myCloud: () => env, ownClouds: () => [env], cuaConnection: async () => null, enabled: async () => false,
     cloud: () => ({ status: "connected", accountId: "acct_fixture", origin: base }), home: pcHome,
     screen: () => ({ ready: true, lent: true, reason: null, fix: null }),
     prompt: async (_env: unknown, ask: { id: string }) => { prompts.push(ask.id); return null; },
-    fetch: (url: string, init: RequestInit) => fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } }),
+    fetch: async (url: string, init: RequestInit) => {
+      const response = await fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } });
+      if (response.ok && url.endsWith("/api/shared-computers/asks") && typeof init.body === "string" && JSON.parse(init.body).paused === true) {
+        pausedReported = true;
+      }
+      return response;
+    },
     linkHeaders: () => ({ authorization: `Bearer ${owner}`, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" }),
   });
   const lending = connector;
@@ -621,6 +631,8 @@ it("paused, the PC still hears a bot that needs it: one card in the chat, the ap
   await expect.poll(async () => (await lentNow()).computers[0]?.scopes.screen, { timeout: 8000 }).toBe(true);
   lending.pause();
   await expect.poll(async () => (await lentNow()).computers.length, { timeout: 5000 }).toBe(0);
+
+  await expect.poll(() => pausedReported, { timeout: hostTimeout(45_000) }).toBe(true);
 
   const bot = (await api("POST", "/api/bots", { token: owner, body: { name: "Asker", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } } })).body.bot;
   const call = await proxyFor(async () => {
@@ -715,7 +727,7 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
 
   // A run of the owner's routine that changes the routine itself keeps it theirs (cloud-personal.e2e.test.ts pins the fingerprint).
   call = await ownerAsks("Read plan.md from my computer every hour.");
-  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   await stop();
   const first = authors().routines[hourly];
   const tuning = await runOf(hourly);
@@ -727,11 +739,23 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
   expect(lent(await tuned.call("list_shared_computers")).computers).toHaveLength(1);
   expect((await tuned.ended()).status).toBe("completed");
 
+  // Kept in one conversation, each later run has the computer too: the earlier runs' prompt lines are the owner's routine's.
+  call = await ownerAsks("Read plan.md from my computer every day, in one conversation.");
+  const daily = made(await call("create_trigger", { when: "schedule", name: "Daily plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: true }));
+  await stop();
+  for (const attempt of [1, 2]) {
+    const kept = await runOf(daily);
+    expect(lent(await kept.call("list_shared_computers")).computers, `run ${attempt}`).toHaveLength(1);
+    expect((await kept.ended()).status, `run ${attempt}`).toBe("completed");
+    // As an hour later, the next run starts its own engine, not this run's one still warm.
+    process.kill(Number(turnDump.replace(/\.json$/u, "")));
+  }
+
   // Deleted, Morning plan's report in the chat is no longer the owner's routine's, so the chat can't be proven theirs alone
   // (cloud-routine-level.e2e.test.ts pins this): the routine the bot makes there again is not confirmed for the computer.
   call = await ownerAsks("Replace Morning plan with a new one.");
   applied(await call("delete_trigger", { trigger_id: morning }));
-  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   expect(authors().routines[again]).toBeUndefined();
   await stop();
   const said = `"Morning plan again" can't use your ${device} because it isn't confirmed as yours: it was last changed or made outside your own chats. Open it and save it to make it yours again.`;

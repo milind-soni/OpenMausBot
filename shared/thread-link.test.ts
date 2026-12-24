@@ -6,6 +6,8 @@ describe("thread links", () => {
     expect(threadLinkUrl(" https://github.com/o/r/pull/12 ")).toBe("https://github.com/o/r/pull/12");
     expect(threadLinkUrl("https://example.com")).toBe("https://example.com/");
     expect(threadLinkUrl("javascript:alert(1)")).toBeNull();
+    expect(threadLinkUrl("https://trusted.example@evil.example/x")).toBeNull();
+    expect(threadLinkUrl("https://user:pass@github.com/o/r/pull/12")).toBeNull();
     expect(threadLinkUrl("file:///etc/passwd")).toBeNull();
     expect(threadLinkUrl("not a url")).toBeNull();
     expect(threadLinkUrl(42)).toBeNull();

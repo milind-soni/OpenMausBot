@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -80,7 +81,7 @@ jobs:
             ELECTRON_RUN_AS_NODE=1 "$exe" --check "$res/app.asar/electron/$entry" || {
               echo "::error::app.asar/electron/$entry is missing or does not parse"; fail=1; }
           done
-          main=$(ELECTRON_RUN_AS_NODE=1 "$exe" -p "require(process.argv[1]).main" "$res/app.asar/package.json")
+          main=$(ELECTRON_RUN_AS_NODE=1 "$exe" -p "require(require('path').resolve(process.argv[1])).main" "$res/app.asar/package.json")
           [ "$main" = "electron/boot.mjs" ] || { echo "::error::app.asar package.json main is '$main'"; fail=1; }
           # missing → the server has nothing to serve → black window
           [ -f "$res/ui/index.html" ] || { echo "::error::missing $res/ui/index.html"; fail=1; }

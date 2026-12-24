@@ -1,0 +1,22 @@
+{
+  "id": "script-burgers",
+  "name": "Script Skill Burgers",
+  "version": "1.0.0",
+  "description": "Write a repeatable job as a short program that loops and asks for judgement only where needed, saved as a skill and run with run_workflow.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "script burger",
+    "skill burger",
+    "for each email",
+    "for each message",
+    "for each row",
+    "for each item",
+    "for every email",
+    "for every message",
+    "loop over",
+    "automate this",
+    "make this repeatable",
+    "save this as a script"
+  ],
+  "requiredCapabilities": []
+}

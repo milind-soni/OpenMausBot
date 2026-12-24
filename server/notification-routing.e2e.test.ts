@@ -121,16 +121,16 @@ beforeAll(async () => {
       },
       // stops mid-turn to ask the person a question no rule may answer
       curious: {
-        driver: "grokAgent",
+        driver: "customAcp",
         displayName: "Curious fixture",
-        environment: { FAKE_ACP_MODE: "question" },
+        environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
       // hands one piece of work (not a consultation) to the first teammate list_bots shows, then reviews its result
       lead: {
-        driver: "grokAgent",
+        driver: "customAcp",
         displayName: "Lead fixture",
-        environment: { FAKE_ACP_MODE: "delegate-peer" },
+        environment: { FAKE_ACP_MODELS: "claude-sonnet-5", FAKE_ACP_MODE: "delegate-peer" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
       // every turn stops on the account's usage cap
@@ -142,9 +142,9 @@ beforeAll(async () => {
       },
       // consults the first teammate list_bots shows through the real agents proxy, and its resume says it saw the result
       asker: {
-        driver: "grokAgent",
+        driver: "customAcp",
         displayName: "Asker fixture",
-        environment: { FAKE_ACP_MODE: "ask-peer" },
+        environment: { FAKE_ACP_MODELS: "claude-sonnet-5", FAKE_ACP_MODE: "ask-peer" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
     },
@@ -154,6 +154,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,

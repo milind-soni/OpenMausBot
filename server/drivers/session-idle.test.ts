@@ -16,10 +16,13 @@ describe("sessionIdlePolicy", () => {
     expect(sessionIdlePolicy("ACP", {}, DESKTOP)).toEqual({ idleMs: 10 * 60_000, minimumMs: 10_000 });
   });
 
-  it("keeps an idle engine two and a half minutes on a box of 1.5 GB or less, unless configured", () => {
+  it("keeps an idle engine two and a half minutes on a box of 2.5 GB or less, unless configured", () => {
     expect(sessionIdlePolicy("CLAUDE", {}, 1.5 * GB).idleMs).toBe(SMALL_BOX_IDLE_MS);
     expect(sessionIdlePolicy("ACP", {}, 512 * 1024 ** 2).idleMs).toBe(SMALL_BOX_IDLE_MS);
-    expect(sessionIdlePolicy("ACP", {}, 2 * GB).idleMs).toBe(10 * 60_000);
+    expect(sessionIdlePolicy("ACP", {}, 2 * GB).idleMs).toBe(SMALL_BOX_IDLE_MS);
+    expect(sessionIdlePolicy("ACP", {}, 2.5 * GB).idleMs).toBe(SMALL_BOX_IDLE_MS);
+    expect(sessionIdlePolicy("ACP", {}, 2.5 * GB + 1).idleMs).toBe(10 * 60_000);
+    expect(sessionIdlePolicy("ACP", {}, 3 * GB).idleMs).toBe(10 * 60_000);
     expect(sessionIdlePolicy("CLAUDE", { OMB_SESSION_IDLE_MS: "600000" }, GB).idleMs).toBe(600_000);
     expect(sessionIdlePolicy("ACP", { OMB_ACP_SESSION_IDLE_MIN_MS: "200000" }, GB)).toEqual({ idleMs: 200_000, minimumMs: 200_000 });
   });
@@ -129,12 +132,25 @@ describe("idle engines on a small box", () => {
 
   it("closes the engine idle longest when another goes idle and memory is tight, never a busy one", () => {
     const [a, b, c] = [engine(), engine(true), engine()];
-    keepWarm("a", a.warm, small, () => 0.6 * GB);
-    keepWarm("b", b.warm, small, () => 0.6 * GB);
+    const two = () => 2;
+    keepWarm("a", a.warm, small, () => 0.6 * GB, () => Infinity, two);
+    keepWarm("b", b.warm, small, () => 0.6 * GB, () => Infinity, two);
     expect(a.state.closed).toBe(0);
-    keepWarm("c", c.warm, small, () => 0.3 * GB);
+    keepWarm("c", c.warm, small, () => 0.3 * GB, () => Infinity, two);
     expect([a.state.closed, b.state.closed, c.state.closed]).toEqual([1, 0, 0]);
     expect(warmEngineKeys()).toEqual(["c"]);
+  });
+
+  it("keeps one idle engine on a 2 GB box with room to spare, and several just above the small line", () => {
+    const [a, b] = [engine(), engine()];
+    keepWarm("a", a.warm, { bytes: 2 * GB }, () => 1.5 * GB, () => Infinity);
+    keepWarm("b", b.warm, { bytes: 2 * GB }, () => 1.5 * GB, () => Infinity);
+    expect([a.state.closed, b.state.closed, warmEngineKeys()]).toEqual([1, 0, ["b"]]);
+    stopIdleClose("b", null);
+    const [c, d] = [engine(), engine()];
+    keepWarm("c", c.warm, { bytes: 3 * GB }, () => 0.2 * GB, () => Infinity);
+    keepWarm("d", d.warm, { bytes: 3 * GB }, () => 0.2 * GB, () => Infinity);
+    expect([c.state.closed, d.state.closed, warmEngineKeys()]).toEqual([0, 0, ["c", "d"]]);
   });
 
   it("keeps every idle engine on a large box up to the cap, and forgets one once it closes or works again", () => {
@@ -223,7 +239,13 @@ describe("the cap on idle engines", () => {
     forgetPresence();
   });
 
-  it("is one idle engine per 2 GB between four and eight, two on a small box, or OMB_IDLE_ENGINES_MAX", () => {
+  it("is one idle engine per 2 GB between four and eight, one on a small box, or OMB_IDLE_ENGINES_MAX", () => {
+    expect(SMALL_BOX_BYTES).toBe(2.5 * GB);
+    expect(idleEngineCap({}, 2 * GB)).toBe(1);
+    expect(idleEngineCap({}, 2.5 * GB)).toBe(1);
+    expect(idleEngineCap({}, 2.5 * GB + 1)).toBe(4);
+    expect(idleEngineCap({}, 3 * GB)).toBe(4);
+    expect(idleEngineCap({ OMB_IDLE_ENGINES_MAX: "3" }, 2 * GB)).toBe(3);
     expect(idleEngineCap({}, 4 * GB)).toBe(4);
     expect(idleEngineCap({}, 8 * GB)).toBe(4);
     expect(idleEngineCap({}, 12 * GB)).toBe(6);

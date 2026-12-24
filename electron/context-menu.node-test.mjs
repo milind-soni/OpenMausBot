@@ -91,6 +91,15 @@ test("a link to a picture, video or audio file, or a chat player's link, also op
   assert.equal(mediaLink("https://example.com/watch?v=1"), false);
 });
 
+test("a link whose percent-encoding is malformed answers false instead of throwing", () => {
+  const { menu } = harness();
+  assert.equal(mediaLink(`${CLOUD}/api/attachments/%E0%A4%A`), false);
+  assert.equal(mediaLink(`${CLOUD}/api/attachments/%zz`), false);
+  const items = labels(menu({ linkURL: `${CLOUD}/api/attachments/%E0%A4%A` }));
+  assert.equal(items[0], "Copy Link");
+  assert.equal(items.includes("Open in Default App"), false);
+});
+
 test("an editable field and a spelling mistake keep the existing menu", () => {
   const { calls, menu } = harness();
   const editable = menu({ isEditable: true, editFlags: { ...editFlags, canCopy: true, canPaste: true } });

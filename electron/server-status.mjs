@@ -1,6 +1,8 @@
 // How each server saved by hand is doing, for Settings → Servers: connected, reconnecting after a passing problem, or
 // blocked on something only the person can fix. Clouds and teams are the Admin's to report, never checked here.
 import { allowedServerOrigin } from "./server-address.mjs";
+import { failureKind } from "./server-probe.mjs";
+import { placeReach } from "./place-reach.mjs";
 
 export const RECONNECT = Object.freeze({ baseMs: 2_000, capMs: 300_000, healthyMs: 60_000, cantReachAfterMs: 120_000, timeoutMs: 15_000, refocusMs: 5_000 });
 const INSTALLS = new Set(["npx", "global", "docker", "source", "podman-service"]);
@@ -24,10 +26,25 @@ export function versionBehind(server, app) {
   return false;
 }
 
+/** The addresses of the person's Clouds in the session (`state`, cloud-account.mjs): My Cloud, the others of their own and
+ * their teams'. */
+export function accountCloudOrigins(state) {
+  const origins = new Set();
+  if (state?.status !== "connected") return origins;
+  for (const origin of [state.machine?.origin, ...(state.clouds ?? []).map((cloud) => cloud?.origin), ...(state.teams ?? []).map((team) => team?.machine?.origin)]) {
+    if (typeof origin === "string" && origin) origins.add(origin);
+  }
+  return origins;
+}
+
+/** A proxy in front of a server answers for it while the server itself is stopped. */
+const PROXY_DOWN = new Set([502, 503, 504]);
+
 /**
- * One look at a saved server: `{ kind: "ok", version, install }`; `{ kind: "transient" }` for the network, a timeout or
- * a server restarting; `{ kind: "blocked", reason }` for a session it no longer takes (signedOut) or an address on the
- * open internet over plain http (insecure), where nothing is sent at all.
+ * One look at a saved server: `{ kind: "ok", version, install }`; `{ kind: "transient", cause }` for the network, a
+ * timeout or a server restarting (`cause`: failureKind's word, `proxy` for a gateway answering while the server is
+ * stopped, `notMausBot` for something else at the address); `{ kind: "blocked", reason }` for a session it no longer
+ * takes (signedOut) or an address on the open internet over plain http (insecure), where nothing is sent at all.
  */
 export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeoutMs) {
   if (!allowedServerOrigin(origin)) return { kind: "blocked", reason: "insecure" };
@@ -35,15 +52,15 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
   try {
     const described = await get("/.well-known/openmausbot/environment", { credentials: "omit" });
     const body = described.ok ? await described.json().catch(() => null) : null;
-    if (typeof body?.environmentId !== "string") return { kind: "transient" };
+    if (typeof body?.environmentId !== "string") return { kind: "transient", cause: PROXY_DOWN.has(described.status) ? "proxy" : "notMausBot" };
     const session = await get("/api/auth/session", { credentials: "include", headers: { origin } });
     await session.body?.cancel?.().catch(() => {});
     if (session.status === 401 || session.status === 403) return { kind: "blocked", reason: "signedOut" };
-    if (!session.ok) return { kind: "transient" };
+    if (!session.ok) return { kind: "transient", cause: PROXY_DOWN.has(session.status) ? "proxy" : "unreachable" };
     const install = body.capabilities?.install;
     return { kind: "ok", version: typeof body.version === "string" ? body.version.slice(0, 32) : null, install: INSTALLS.has(install) ? install : null };
-  } catch {
-    return { kind: "transient" };
+  } catch (error) {
+    return { kind: "transient", cause: failureKind(error) };
   }
 }
 
@@ -51,11 +68,17 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
  * Keeps one timer per saved server. A reachable one is looked at again each minute; a passing problem retries with
  * `reconnectDelay` and reads "Can't reach" after two minutes; a blocked one waits for the person. `retry()` (a network
  * change, the app coming to the front) looks at once at every server with a passing problem; `retry(id)` (Try now,
- * after Pair again) looks at that one whatever its state. `entries()`: the saved servers, `{ id, origin }`.
+ * after Pair again) looks at that one whatever its state. `recheck(id)`: something here just changed that server (an
+ * install or an update finished, its tunnel opened), so it is looked at now, once checks have started at all.
+ * `entries()`: the saved servers, `{ id, origin }`. `cloud(origin)`: that address is one of the person's Clouds (My Cloud,
+ * another of theirs, a team's), even saved here by hand: never looked at here. The Admin reports on those, and this look's
+ * signed-in session check would count as someone using the Cloud, keeping one on a plan that sleeps awake for good.
  */
-export function createServerStatus({ entries, check, appVersion, onChange = () => {}, random = Math.random, now = Date.now, setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout }) {
+export function createServerStatus({ entries: saved, check, appVersion, onChange = () => {}, random = Math.random, now = Date.now, setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout, cloud = () => false }) {
+  const entries = () => saved().filter((entry) => !entry.origin || !cloud(entry.origin));
   const rows = new Map();
   let stopped = false;
+  let started = false;
   let lastRefocus = -Infinity;
 
   const schedule = (row, ms) => {
@@ -68,20 +91,21 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
     cancel(row.timer);
     row.timer = null;
     const generation = ++row.generation;
-    const result = await check(row.origin).catch(() => ({ kind: "transient" }));
+    const result = await check(row.origin).catch(() => ({ kind: "transient", cause: "unreachable" }));
     if (stopped || rows.get(row.id) !== row || generation !== row.generation) return;
     if (result.kind === "ok") {
       if (row.state !== "connected") row.since = now();
-      Object.assign(row, { state: "connected", attempt: 0, failingSince: null, version: result.version, install: result.install });
+      Object.assign(row, { state: "connected", attempt: 0, failingSince: null, cause: null, version: result.version, install: result.install });
       schedule(row, RECONNECT.healthyMs);
     } else if (result.kind === "blocked") {
       if (row.state !== result.reason) row.since = now();
-      Object.assign(row, { state: result.reason, attempt: 0, failingSince: null });
+      Object.assign(row, { state: result.reason, attempt: 0, failingSince: null, cause: null });
     } else {
       row.failingSince ??= now();
       const state = now() - row.failingSince >= RECONNECT.cantReachAfterMs ? "cantReach" : "reconnecting";
       if (state === "reconnecting" || row.state !== "cantReach") row.since = row.failingSince;
       row.state = state;
+      row.cause = result.cause ?? "unreachable";
       schedule(row, reconnectDelay(row.attempt++, random));
     }
     onChange();
@@ -89,9 +113,10 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
 
   const failing = (row) => row.state === "reconnecting" || row.state === "cantReach";
 
-  return {
+  const status = {
     sync() {
       if (stopped) return;
+      started = true;
       const wanted = new Map(entries().filter((entry) => entry.origin).map((entry) => [entry.id, entry.origin]));
       for (const [id, row] of rows) {
         if (wanted.get(id) === row.origin) continue;
@@ -100,7 +125,7 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       }
       for (const [id, origin] of wanted) {
         if (rows.has(id)) continue;
-        const row = { id, origin, state: "checking", since: now(), attempt: 0, failingSince: null, version: null, install: null, timer: null, generation: 0 };
+        const row = { id, origin, state: "checking", since: now(), attempt: 0, failingSince: null, cause: null, version: null, install: null, timer: null, generation: 0 };
         rows.set(id, row);
         void look(row);
       }
@@ -115,12 +140,23 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       lastRefocus = now();
       for (const row of rows.values()) if (failing(row)) void look(row);
     },
+    recheck(id) {
+      if (!started || stopped) return;
+      const known = rows.has(id);
+      status.sync();
+      if (known) status.retry(id);
+    },
     /** The saved servers it checks, `{ id, origin }`, whether or not they were looked at yet. */
     saved() {
       return entries().filter((entry) => entry.origin).map(({ id, origin }) => ({ id, origin }));
     },
     list() {
-      return [...rows.values()].map((row) => ({ id: row.id, state: row.state, since: row.since, version: row.version, behind: versionBehind(row.version, appVersion), install: row.install }));
+      return [...rows.values()].map((row) => {
+        const behind = versionBehind(row.version, appVersion);
+        const reach = placeReach({ origin: row.origin, status: { state: row.state, cause: row.cause, behind } });
+        return { id: row.id, state: row.state, since: row.since, version: row.version, behind, install: row.install,
+          ...(row.cause && failing(row) ? { cause: row.cause } : {}), ...(reach ? { reach } : {}) };
+      });
     },
     stop() {
       stopped = true;
@@ -128,6 +164,7 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       rows.clear();
     },
   };
+  return status;
 }
 
 /**

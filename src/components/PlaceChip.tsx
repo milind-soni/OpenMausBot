@@ -2,6 +2,7 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { MENU_HEADING, MENU_SHEET } from "./menu-recipe";
 import { t } from "@/lib/i18n";
 import { instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable, pageOnRemoteServer } from "@/lib/local-computer";
@@ -118,6 +119,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
 }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((value) => !value));
   const wrapperRef = useRef<HTMLDivElement>(null);
   const places = usePlaceViews(bot);
   const effective = effectivePlace(bot, task);
@@ -151,7 +153,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         disabled={disabled || off}
         title={off || disabled ? title : `${label} — ${title}`}
         data-testid="place-chip"
-        onClick={() => setOpen((value) => !value)}
+        {...press.triggerProps}
         className={cn(
           "relative flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-control hover:text-ink",
           pinned && "text-accent hover:text-accent",
@@ -159,7 +161,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         )}
       >
         <PlaceIcon place={effective} size={16} className="shrink-0 opacity-80" aria-hidden="true" />
-        {showLive && <span className="absolute right-1.5 top-1.5 size-1.5 animate-pulse rounded-full bg-success" aria-label={t("place.live")} />}
+        {showLive && <span className="absolute right-1.5 top-1.5 size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" aria-label={t("place.live")} />}
       </button>
       {motion.shown && (
         <div role="menu" aria-label={t("place.chipTitle")} className={cn("absolute bottom-full left-0 z-40 mb-2 w-[300px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}>

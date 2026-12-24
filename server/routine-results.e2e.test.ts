@@ -34,7 +34,7 @@ it("reports every run into the bot's main thread while fresh executions, approva
     await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" });
     const originalThread = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === bot.id).threadId;
     const { routine } = await api("POST", "/api/routines", {
-      name: "Persistent report", prompt: "Report this run's state.", botId: bot.id, enabled: false,
+      name: "Persistent report", prompt: "Report this run's state.", botId: bot.id, enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
     }, 201);
     const completed: any[] = [];
@@ -81,6 +81,9 @@ it("reports every run into the bot's main thread while fresh executions, approva
     expect((await currentBot()).mainThreadId, "writing in another thread leaves the main one alone").toBe(originalThread);
     await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: live });
     expect((await currentBot()).mainThreadId).toBe(live);
+    const { run: sticky } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
+    expect(sticky.resultsThreadId).toBe(originalThread);
+    await expect.poll(async () => (await messages(originalThread)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
     const { task: chosenTask } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen reports" }, 201);
     const dedicated = chosenTask.threadId as string;
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
@@ -89,12 +92,12 @@ it("reports every run into the bot's main thread while fresh executions, approva
     const { task: legacy } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Retained destination · Results" }, 201);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: legacy.threadId });
     const { run: moved } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
-    expect(moved.resultsThreadId).toBe(live);
+    expect(moved.resultsThreadId).toBe(legacy.threadId);
     await expect.poll(async () => (await runState(moved.id))?.status, { timeout: 15_000 }).toBe("completed");
-    expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBeUndefined();
+    expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBe(legacy.threadId);
     expect((await currentBot()).tasks.some((task: any) => task.threadId === legacy.threadId)).toBe(true);
-    expect((await messages(live)).filter((message) => message.automation)).toHaveLength(1);
-    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(2);
+    expect((await messages(legacy.threadId)).filter((message) => message.automation)).toHaveLength(1);
+    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(3);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
 
     const gate = join(fixture.info.dataDir, "results-finish");
@@ -114,7 +117,7 @@ it("reports every run into the bot's main thread while fresh executions, approva
       return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig?.mcpServers?.agents?.env?.OMB_THREAD_ID === active.threadId;
     }, { timeout: 15_000 }).toBe(true);
     const launched = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    const socketPath = launched.mcpConfig.mcpServers.ogb.args.at(-1);
+    const socketPath = launched.askSocket;
     broker = connect(socketPath);
     broker.on("error", () => {});
     await new Promise<void>((resolve, reject) => { broker!.once("connect", resolve); broker!.once("error", reject); });
@@ -228,8 +231,8 @@ async function resultsFixture() {
   const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=100`)).messages as any[];
   const savedBot = async (id: string) => (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === id);
   const destination = async (id: string) => (await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === id).resultsThreadId;
-  const routine = async (botId: string) => (await api("POST", "/api/routines", {
-    name: "Morning report", prompt: "Report this run's state.", botId, enabled: false,
+  const routine = async (botId: string, name = "Morning report") => (await api("POST", "/api/routines", {
+    name, prompt: "Report this run's state.", botId, enabled: false,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
   }, 201)).routine.id as string;
   const report = async (id: string) => {
@@ -264,7 +267,7 @@ async function resultsFixture() {
   return { api, control, messages, savedBot, destination, routine, report, restart, close };
 }
 
-it("reports into the bot's main thread, its first conversation, whichever one the person wrote in last or left selected", async () => {
+it("keeps previous reports together and starts a new routine in the replacement main thread", async () => {
   const f = await resultsFixture();
   try {
     const { bot } = await f.control("new-bot", "--name", "Hidden threads");
@@ -283,6 +286,15 @@ it("reports into the bot's main thread, its first conversation, whichever one th
     expect(saved.threadId).toBe(live);
     expect(saved.mainThreadId).toBe(oldest);
     expect(await f.destination(routine)).toBeUndefined();
+
+    const { task: chosen } = await f.api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen main" }, 201);
+    await f.api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: chosen.threadId });
+    expect((await f.savedBot(bot.id)).mainThreadId).toBe(chosen.threadId);
+    await f.api("PATCH", `/api/bots/${bot.id}/tasks/${chosen.threadId}`, { archivedAt: Date.now() });
+    expect(await f.report(routine)).toBe(oldest);
+    const fresh = await f.routine(bot.id, "Evening report");
+    expect(await f.report(fresh)).toBe(live);
+    expect((await f.messages(live)).some((message) => message.automation)).toBe(true);
   } finally {
     await f.close();
   }

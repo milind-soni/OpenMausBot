@@ -1,7 +1,8 @@
 // No answer ever carries a password, a 2FA key or the token: a saved secret is only ever replaced.
-import { LOGIN_FIELD_MAX, loginPlace, normalizeLoginHost, type BitwardenCredentials, type BitwardenSecretsCredentials, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordStatus } from "../../shared/logins.ts";
+import { LOGIN_FIELD_MAX, loginPlace, normalizeLoginHost, onePasswordKeyShape, type BitwardenCredentials, type BitwardenSecretsCredentials, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordStatus } from "../../shared/logins.ts";
 import { parseAccessToken } from "../host/bitwarden-secrets-api.ts";
 import { bitwardenServerUrl } from "../host/bitwarden-vault.ts";
+import { ONE_PASSWORD_NO_VAULTS, onePasswordKeyProblem } from "../onepassword.ts";
 import type { LoginPatch, NewLogin } from "../vault-store.ts";
 import { parseTotpKey, type TotpKey } from "../totp.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
@@ -16,6 +17,8 @@ export interface LoginRouteDeps {
     status(): OnePasswordStatus;
     list(): LoginSummary[];
     connect(token: string): Promise<OnePasswordStatus>;
+    /** The titles of the vaults a token reads; nothing is kept. Rejects with words for the person when 1Password refuses it. */
+    reach(token: string): Promise<string[]>;
     refresh(): Promise<OnePasswordStatus>;
     disconnect(): OnePasswordStatus;
     /** Null for a vault the token does not read. */
@@ -24,8 +27,8 @@ export interface LoginRouteDeps {
      * read, null when 1Password could not be read just now. */
     grantItem(item: string, bots: LoginBots | null): Promise<boolean | null>;
     /** Every item's own bots at once (what My Cloud keeps of another computer's choices); an item left out goes back to its vault's,
-     * unless `keep` leaves the items not named as they are. */
-    setItemGrants(grants: Record<string, LoginBots>, keep?: boolean): void;
+     * unless `keep` leaves the items not named as they are. How many vault and item choices it held before. */
+    setItemGrants(grants: Record<string, LoginBots>, keep?: boolean): number | void;
   };
   /** Absent where Bitwarden is not offered. */
   bitwarden?: {
@@ -161,13 +164,20 @@ export function createLoginRoutes(deps: LoginRouteDeps): RouteHandler {
     // JSON only, so a form posted from another local page cannot add or change one.
     if (method !== "GET" && method !== "DELETE" && !isJson(req)) return json(res, 415, { error: "content-type must be application/json" });
     // 1Password's own paths, ahead of the /api/logins/:id pattern they would match.
-    if (path === ONE_PASSWORD && method === "POST") {
+    if ((path === ONE_PASSWORD || path === `${ONE_PASSWORD}/check`) && method === "POST") {
       const body = await readBody(req, 16_384);
       const token = body && typeof body === "object" && typeof body.token === "string" ? body.token.trim() : "";
-      if (!token || token.length > 8192 || /\s/u.test(token)) return json(res, 400, { error: LOGIN_ERRORS.token });
-      if (!token.startsWith("ops_")) return json(res, 400, { error: LOGIN_ERRORS.notServiceAccount });
-      try { return json(res, 200, { onePassword: await deps.onePassword.connect(token) }); }
-      catch (error) { return json(res, 400, { error: error instanceof Error && error.message ? error.message : LOGIN_ERRORS.token }); }
+      const shape = onePasswordKeyShape(token);
+      if (shape) return json(res, 400, { error: shape === "wrong-kind" ? LOGIN_ERRORS.notServiceAccount : LOGIN_ERRORS.token, code: shape });
+      try {
+        if (path === ONE_PASSWORD) return json(res, 200, { onePassword: await deps.onePassword.connect(token) });
+        const vaults = await deps.onePassword.reach(token);
+        if (!vaults.length) return json(res, 400, { error: ONE_PASSWORD_NO_VAULTS, code: "no-vaults" });
+        return json(res, 200, { vaults });
+      } catch (error) {
+        const message = error instanceof Error && error.message ? error.message : LOGIN_ERRORS.token;
+        return json(res, 400, { error: message, code: onePasswordKeyProblem(message) });
+      }
     }
     if (path === `${ONE_PASSWORD}/refresh` && method === "POST") return json(res, 200, { onePassword: await deps.onePassword.refresh() });
     if (path === BITWARDEN_SECRETS || path.startsWith(`${BITWARDEN_SECRETS}/`)) return bitwardenSecretsRoute(ctx, deps.bitwardenSecrets);
@@ -211,8 +221,9 @@ export function createLoginRoutes(deps: LoginRouteDeps): RouteHandler {
         if (!ITEM_KEY.test(key) || !bots.ok || bots.value === undefined) return json(res, 400, { error: bots.ok ? LOGIN_ERRORS.bots : bots.error });
         grants[key] = bots.value;
       }
-      deps.onePassword.setItemGrants(grants, body.keep === true);
-      return json(res, 200, { items: Object.keys(grants).length });
+      // `had`: how many vault and item choices this server held before, whose they were (a copy names what it replaced).
+      const had = deps.onePassword.setItemGrants(grants, body.keep === true);
+      return json(res, 200, { items: Object.keys(grants).length, ...(typeof had === "number" ? { had } : {}) });
     }
     if (path === ONE_PASSWORD || path.startsWith(`${ONE_PASSWORD}/`)) return json(res, 405, { error: "method not allowed" });
     if (path === "/api/logins" && method === "POST") {

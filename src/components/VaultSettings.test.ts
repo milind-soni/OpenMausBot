@@ -3,14 +3,22 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), opened: [] as string[], advanced: false, admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null, githubPending: false, githubLogin: null as string | null }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
   useStore: () => ({ state: { bots: [{ id: "pepper", name: "Pepper" }, { id: "quill", name: "Quill" }], config: fixture.config }, dispatch: fixture.dispatch }),
 }));
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => fixture.advanced }));
+vi.mock("@/lib/app-links", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
+vi.mock("@/lib/github-sign-in", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/github-sign-in")>(),
+  useGithubSignIn: () => ({ phase: fixture.githubPending ? "loading" : "ready", busy: null, refused: false, error: null,
+    status: fixture.githubLogin ? { state: "signed-in", login: fixture.githubLogin, source: "mausbot", scopes: [], checkedAt: null } : { state: "signed-out" } }),
+}));
 const { VaultSettings } = await import("./VaultSettings");
+const { ApiError } = await import("@/state/api");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -26,7 +34,11 @@ beforeEach(() => {
   fixture.api.mockReset();
   fixture.dispatch.mockReset();
   fixture.admin = true;
+  fixture.advanced = false;
+  fixture.opened.length = 0;
   fixture.config = null;
+  fixture.githubPending = false;
+  fixture.githubLogin = null;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -36,8 +48,8 @@ afterEach(() => {
   host.remove();
 });
 
-async function render() {
-  await act(async () => root.render(createElement(VaultSettings)));
+async function render(props: { botId?: string } = {}) {
+  await act(async () => root.render(createElement(VaultSettings, { ...props, key: props.botId ?? "all" })));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 const button = (label: string) => [...document.body.querySelectorAll("button")].find((candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent) === label)!;
@@ -159,6 +171,7 @@ describe("Settings → Vault: logins", () => {
     const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 1, bots: "all" }], items: 1 };
     fixture.api
       .mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockResolvedValueOnce({ vaults: ["Shared with OMB"] })
       .mockResolvedValueOnce({ onePassword: on })
       .mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on })
       .mockResolvedValueOnce({ onePassword: OFF })
@@ -166,13 +179,34 @@ describe("Settings → Vault: logins", () => {
     await render();
     expect(host.querySelector('input[name="onePasswordToken"]'), "no token field on the page itself").toBeNull();
     await click("Connect 1Password");
-    expect(document.body.querySelector("[data-settings-dialog]")!.textContent).toContain("create a service account that can read one vault only");
+    const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in 1Password is changed.",
+      "Bots reach only the vaults this key can read.",
+      "The key is kept encrypted on localhost:3000. Remove it any time, here or in 1Password.",
+    ]);
+    expect([...dialog().querySelectorAll("[data-connect-step]")].map((step) => step.querySelector("span + div span")!.textContent)).toEqual(["Make a key in 1Password", "Paste the key"]);
+    expect(dialog().querySelector('[data-connect-step="1"]')!.textContent).toContain("give it one vault, and leave it read-only");
+    await act(async () => inDialog("Open 1Password").click());
+    expect(fixture.opened).toEqual(["https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/"]);
+    const how = dialog().querySelector<HTMLButtonElement>("[data-connect-how] button")!;
+    const long = () => document.getElementById(how.getAttribute("aria-controls")!)!;
+    expect([how.getAttribute("aria-expanded"), long().hidden]).toEqual(["false", true]);
+    await act(async () => how.click());
+    expect([how.getAttribute("aria-expanded"), long().hidden]).toEqual(["true", false]);
+    expect(long().textContent).toContain("A vault is for every bot unless you choose bots for it.");
     const field = document.body.querySelector<HTMLInputElement>('input[name="onePasswordToken"]')!;
     expect(field.type).toBe("password");
+    expect(dialog().textContent).toContain("1Password calls it a service account token.");
+    expect(inDialog("Check key").disabled, "nothing to check yet").toBe(true);
     await type("onePasswordToken", "ops_fake-typed-token");
+    await act(async () => inDialog("Check key").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/1password/check", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(dialog().querySelector("[data-onepassword-reach]")!.textContent).toBe("This key can read: Shared with OMB");
     await act(async () => inDialog("Connect 1Password").click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
     expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB · 1 logins, keys and secrets");
     expect(host.innerHTML).not.toContain("ops_fake-typed-token");
     const row = host.querySelector('[data-login-row="example.com"]')!;
@@ -180,12 +214,13 @@ describe("Settings → Vault: logins", () => {
     expect(row.querySelectorAll("button")).toHaveLength(0);
     await click("Disconnect");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(fixture.api).toHaveBeenNthCalledWith(4, "/api/logins/1password", { method: "DELETE" });
+    expect(fixture.api).toHaveBeenNthCalledWith(5, "/api/logins/1password", { method: "DELETE" });
     await click("Connect 1Password");
     expect(document.body.querySelector<HTMLInputElement>('input[name="onePasswordToken"]')!.value).toBe("");
   });
 
-  it("keeps a 1Password vault to the bots chosen for it, on the same screen", async () => {
+  it("keeps a 1Password vault to the bots chosen for it, on the same screen in Advanced mode", async () => {
+    fixture.advanced = true;
     const vault = { id: "v1", title: "Shared with OMB", items: 2, bots: "all" };
     const on = { connected: true, vaults: [vault], items: 2 };
     const narrowed = { ...on, vaults: [{ ...vault, bots: ["quill"] }] };
@@ -239,14 +274,82 @@ describe("Settings → Vault: logins", () => {
     expect(host.querySelector("[data-onepassword-item]")).toBeNull();
   });
 
-  it("says why 1Password refused a token", async () => {
-    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF }).mockRejectedValueOnce(new Error("1Password did not accept the token."));
+  it("names a connected vault in Simple mode and keeps choosing its bots to Advanced", async () => {
+    const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 2, bots: "all" }], items: 2 };
+    fixture.api.mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on });
+    await render();
+    expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB");
+    expect(host.querySelector('[data-vault="Shared with OMB"]')).toBeNull();
+  });
+
+  it("checks a pasted key before keeping it, and says what is wrong in the person's words", async () => {
+    const refused = (code: string, error = "the server's own words") => new ApiError(error, 400, { error, code });
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockRejectedValueOnce(refused("refused"))
+      .mockRejectedValueOnce(refused("no-vaults"))
+      .mockRejectedValueOnce(refused("cant-connect"))
+      .mockRejectedValueOnce(new Error("1Password did not accept the token."))
+      .mockResolvedValueOnce({ vaults: ["Private", "Shared with OMB"] });
     await render();
     await click("Connect 1Password");
-    await type("onePasswordToken", "ops_fake-wrong");
-    await act(async () => inDialog("Connect 1Password").click());
+    const alert = () => document.body.querySelector("[data-settings-dialog] [role=alert]")?.textContent;
+    const check = async (key: string) => {
+      await type("onePasswordToken", key);
+      await act(async () => inDialog("Check key").click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    };
+    // The wrong kind of key and half a key are caught here, before the server or 1Password is asked.
+    await check("eyJhbGciOiJFUzI1NiJ9.fake-connect-token");
+    expect(alert()).toMatch(/^That isn't a service account token: those start with ops_\./u);
+    await check("ops_fake half");
+    expect(alert()).toMatch(/^That isn't the whole key\./u);
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    await check("ops_fake-expired");
+    expect(alert()).toBe("1Password didn't accept this key. It may have expired or been removed. Make a new key in 1Password and paste it here.");
+    await check("ops_fake-no-vaults");
+    expect(alert()).toMatch(/^This key works, but it can't read any vault\./u);
+    await check("ops_fake-offline");
+    expect(alert()).toBe("Couldn't reach 1Password. Check the internet connection and try again.");
+    // A server too old to say which keeps its own words.
+    await check("ops_fake-old-server");
+    expect(alert()).toBe("1Password did not accept the token.");
+    expect(inDialog("Connect 1Password"), "nothing is kept until a key passes").toBeUndefined();
+    await check("ops_fake-wide");
+    expect(alert()).toBeUndefined();
+    expect(document.body.querySelector("[data-onepassword-reach]")!.textContent)
+      .toBe("This key can read: Private, Shared with OMBBots will be able to use all of them. For one vault only, make a new key in 1Password.");
+    expect(inDialog("Connect 1Password").disabled).toBe(false);
+    // A changed key is checked again before it can be kept.
+    await type("onePasswordToken", "ops_fake-other");
+    expect(document.body.querySelector("[data-onepassword-reach]")).toBeNull();
+    expect(inDialog("Connect 1Password")).toBeUndefined();
+    expect(fixture.api.mock.calls.every(([path]) => path !== "/api/logins/1password")).toBe(true);
+  });
+
+  it("connects straight away on a server from before the key check, which checks the key itself", async () => {
+    const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 1, bots: "all" }], items: 1 };
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockRejectedValueOnce(new ApiError("method not allowed", 405, { error: "method not allowed" }))
+      .mockResolvedValueOnce({ onePassword: on })
+      .mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on });
+    await render();
+    await click("Connect 1Password");
+    await type("onePasswordToken", "ops_fake-typed-token");
+    await act(async () => inDialog("Check key").click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(document.body.querySelector("[data-settings-dialog] [role=alert]")?.textContent).toBe("1Password did not accept the token.");
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(document.body.querySelector("[data-settings-dialog]")).toBeNull();
+    expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB");
+  });
+
+  it("says this computer in a sentence's own words, and any other place by its name", async () => {
+    (window as { ogb?: unknown }).ogb = { companion: {} };
+    try {
+      fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF });
+      await render();
+      await click("Connect 1Password");
+      expect(document.body.querySelector("[data-connect-promises] li:last-child")!.textContent).toBe("The key is kept encrypted on this computer. Remove it any time, here or in 1Password.");
+    } finally { delete (window as { ogb?: unknown }).ogb; }
   });
 
   it("on a Team Cloud, has an admin connect 1Password for the whole team, with the setup to use in one line", async () => {
@@ -266,6 +369,33 @@ describe("Settings → Vault: logins", () => {
     expect(host.textContent, "off a team").not.toContain(hint);
   });
 
+  it("connects Bitwarden Secrets Manager in the same two steps, with the token sent once and forgotten", async () => {
+    const on = { connected: true, server: "vault.bitwarden.eu", items: 3 };
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwardenSecrets: OFF })
+      .mockResolvedValueOnce({ bitwardenSecrets: on })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwardenSecrets: on });
+    await render();
+    await click("Connect Secrets Manager");
+    const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in Bitwarden is changed.",
+      "Bots reach only the projects this machine account can read.",
+      "The access token is kept encrypted on localhost:3000. Remove it any time, here or in Bitwarden.",
+    ]);
+    expect([...dialog().querySelectorAll("[data-connect-step]")].map((step) => step.querySelector("span + div span")!.textContent))
+      .toEqual(["Make an access token in Bitwarden", "Paste the access token"]);
+    await act(async () => inDialog("Open Bitwarden").click());
+    expect(fixture.opened).toEqual(["https://vault.bitwarden.com"]);
+    expect(dialog().querySelector("[data-bitwarden-secrets-guide]")!.closest("[hidden]"), "the long explanation waits behind How this works").not.toBeNull();
+    await type("bitwardenSecretsToken", "0.fake-id.fake-secret:fake-key");
+    await act(async () => inDialog("Connect Secrets Manager").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/bitwarden-secrets", { method: "POST", body: JSON.stringify({ serverUrl: "https://vault.bitwarden.com", accessToken: "0.fake-id.fake-secret:fake-key" }) });
+    expect(host.querySelector("[data-bitwarden-secrets-line]")!.textContent).toBe("Connected to vault.bitwarden.eu · 3 logins and secrets");
+    expect(host.innerHTML).not.toContain("fake-secret");
+  });
+
   it("connects Bitwarden with its server, API key and master password, sent once and forgotten, with the setup to use in one line", async () => {
     const on = { connected: true, server: "vw.example.test", account: "bots@acme.test", items: 2 };
     const linked = { id: "bitwarden:i1", name: "Stripe", fields: [], source: "linked", provider: "bitwarden", bots: "all", readOnly: true };
@@ -282,6 +412,13 @@ describe("Settings → Vault: logins", () => {
     await click("Connect Bitwarden");
     const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
     expect(dialog().querySelector("[data-bitwarden-guide]")!.textContent).toMatch(/^Use a dedicated Bitwarden account that can only see one collection\./u);
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in Bitwarden is changed.",
+      "Bots reach everything this Bitwarden account can see, so use an account made for them.",
+      "The API key and master password are kept encrypted on localhost:3000. Disconnect any time.",
+    ]);
+    expect(dialog().querySelector('[data-connect-step="1"]')!.textContent).toContain("Get the account's API key");
+    expect(dialog().querySelector("[data-connect-how] button")!.getAttribute("aria-expanded")).toBe("false");
     expect(dialog().querySelector('input[name="bitwardenServerUrl"]'), "no address field for bitwarden.com").toBeNull();
     await act(async () => {
       const select = dialog().querySelector<HTMLSelectElement>('select[name="bitwardenServer"]')!;
@@ -334,7 +471,7 @@ describe("Settings → Vault: logins", () => {
     expect(host.textContent).toContain("Only you can use them, in your own chats with that bot");
     expect([...host.querySelectorAll("[data-secret-row]")].map((row) => row.textContent)).toEqual([expect.stringContaining("Saved from a chat · Pepper")]);
     for (const absent of ["Add", "Change Stripe secret key"]) expect(button(absent), absent).toBeUndefined();
-    for (const selector of ["[data-onepassword]", "[data-vault-keys]", "[data-vault-filter]"]) expect(host.querySelector(selector), selector).toBeNull();
+    for (const selector of ["[data-onepassword]", "[data-vault-keys]", "[data-vault-filter]", "[data-secret-mask]"]) expect(host.querySelector(selector), selector).toBeNull();
     await click("Delete Stripe secret key");
     await click("Delete for good");
     expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets/s9", { method: "DELETE" });
@@ -385,6 +522,7 @@ describe("Settings → Vault: keys and secrets", () => {
     await render();
     await click("Add");
     await click("Add a secret");
+    expect(host.querySelector("[data-secret-form] fieldset")?.textContent).toContain("All bots");
     await fill('input[name="secretName"]', " Stripe secret key ");
     await fill('input[name="secretValue"]', "sk_test_fake-typed-secret");
     expect(host.querySelector<HTMLInputElement>('input[name="secretValue"]')!.type).toBe("password");
@@ -423,6 +561,7 @@ describe("Settings → Vault: keys and secrets", () => {
     await render();
     await click("Add");
     await click("Paste a .env file");
+    expect(host.querySelector("[data-env-form] fieldset")?.textContent).toContain("All bots");
     await fill('textarea[name="envText"]', "# keys\nexport STRIPE_SECRET_KEY=sk_test_fake-one\nNOTION_TOKEN=\"fake two\"\n");
     await send("env-form");
     const posts = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
@@ -437,6 +576,369 @@ describe("Settings → Vault: keys and secrets", () => {
     expect(host.querySelector("[data-vault-keys]")!.textContent).toContain("AI and app keys");
     await act(async () => host.querySelector<HTMLButtonElement>("[data-vault-keys] button")!.click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "connections" });
+  });
+});
+
+describe("Settings → Vault: masking in chat", () => {
+  const SAVED = { id: "s1", name: "Dummy key", source: "settings", bots: "all", createdAt: 1, updatedAt: 1 };
+  const PLAIN = { ...SAVED, masked: false };
+  const LINKED = { id: "1password:v1:i9", name: "Dummy linked", fields: [], source: "linked", provider: "1password", bots: "all", readOnly: true };
+  const listed = (secrets: unknown[] = [SAVED]) => ({ logins: [CARD_LOGIN], secrets, onePassword: OFF });
+  // Lets every settled fake answer reach the screen without a clock.
+  const flush = () => act(async () => { for (let step = 0; step < 20; step++) await Promise.resolve(); });
+  const toggle = () => button("Mask Dummy key in chat");
+  const patches = () => fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
+  const methods = () => fixture.api.mock.calls.map(([path, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(path)}`);
+  const warning = () => host.querySelector("[data-secret-mask-warning]");
+  async function fill(name: string, value: string) {
+    const field = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  async function send() {
+    await act(async () => { host.querySelector<HTMLFormElement>("[data-secret-form]")!.requestSubmit(); });
+    await flush();
+  }
+  async function addNew(value: string) {
+    await click("Add");
+    await click("Add a secret");
+    await fill("secretName", "Dummy key");
+    await fill("secretValue", value);
+    await send();
+  }
+
+  it("turns masking off and on again from a saved secret's row, showing what the server holds", async () => {
+    fixture.api.mockResolvedValueOnce(listed([SAVED, LINKED])).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN, LINKED]))
+      .mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed([SAVED, LINKED]));
+    await render();
+    expect(host.querySelector('[data-secret-row="Dummy key"] [data-secret-mask]')!.textContent).toContain("A masked value shows as •••••• in chat.");
+    expect(host.querySelector('[data-secret-row="Dummy linked"] [data-secret-mask]'), "not on a linked secret").toBeNull();
+    expect(host.querySelector('[data-login-row] [data-secret-mask]'), "not on a login").toBeNull();
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle().click());
+    await flush();
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ masked: false }) });
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/vault");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle().click());
+    await flush();
+    expect(fixture.api).toHaveBeenNthCalledWith(4, "/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ masked: true }) });
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a confirmed masking change when the list refresh fails", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: PLAIN }).mockRejectedValueOnce(new Error("offline"));
+    await render();
+    await act(async () => toggle().click());
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.textContent).toContain("offline");
+  });
+
+  it("waits for the GitHub login check before offering a secret form", async () => {
+    fixture.githubPending = true;
+    fixture.api.mockResolvedValueOnce(listed([]));
+    await render();
+    await click("Add");
+    await click("Add a secret");
+    expect(host.querySelector("[data-secret-form]")).toBeNull();
+    expect(host.querySelector('[role="status"]')).not.toBeNull();
+  });
+
+  it("keeps the switch where the server has it while a change is refused, and says why in words", async () => {
+    let refuse: (cause: unknown) => void = () => {};
+    const owner = "Only the owner, at their own computer or signed in as an admin, can stop masking a secret.";
+    fixture.api.mockResolvedValueOnce(listed()).mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }))
+      .mockRejectedValueOnce(new ApiError("Forbidden", 403));
+    await render();
+    await act(async () => toggle().click());
+    expect(toggle().disabled, "busy while it is asked").toBe(true);
+    await act(async () => refuse(new ApiError(owner, 403, { error: owner })));
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(toggle().disabled).toBe(false);
+    expect(host.querySelector('[data-secret-mask] [role="alert"]')!.textContent).toBe(owner);
+    await act(async () => toggle().click());
+    await flush();
+    expect(host.querySelector('[data-secret-mask] [role="alert"]')!.textContent, "no server words: ours, never a status").toBe("Only the owner at their own computer, or an admin, can do this.");
+    expect(methods()).toEqual(["GET /api/vault", "PATCH /api/vault/secrets/s1", "PATCH /api/vault/secrets/s1"]);
+  });
+
+  it("warns before saving a very short value masked, and asks again once the value changes", async () => {
+    fixture.api.mockResolvedValueOnce(listed([]));
+    await render();
+    await addNew("dum1");
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    expect(warning()!.getAttribute("role")).toBe("alert");
+    expect(warning()!.textContent).toBe("Chat masking skips values shorter than four characters.It is very short, so ordinary words in chat may be masked too.");
+    expect(button("Save secret"), "the two choices take the save button's place").toBeUndefined();
+    await fill("secretValue", "dummy-word-1234");
+    expect(warning()).toBeNull();
+  });
+
+  it("warns when the value is the signed-in GitHub login written another way", async () => {
+    fixture.githubLogin = "Dummy-Octo-Login";
+    fixture.api.mockResolvedValueOnce(listed([]));
+    await render();
+    await addNew(" dummy-octo-login ");
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    expect(warning()!.textContent).toContain("It looks like your GitHub login.");
+  });
+
+  it("saves a long value unlike the login straight away, masked", async () => {
+    fixture.githubLogin = "Dummy-Octo-Login";
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
+    await render();
+    await addNew("dummy-long-value-1234");
+    expect(warning()).toBeNull();
+    expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "GET /api/vault"]);
+  });
+
+  it("saves the value and its masking choice in one request", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Dummy key", value: "dum1", bots: "all", masked: false }) });
+    expect(patches()).toEqual([]);
+    expect(host.querySelector("[data-secret-form]")).toBeNull();
+    expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("reports a saved value still masked by an older server", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "GET /api/vault"]);
+    expect(host.querySelector("[data-vault-still-masked]")!.textContent).toBe("Saved, but still masked: only the owner or an admin can stop masking it.");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps the still-masked note from the save when the refresh fails", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockRejectedValueOnce(new ApiError("Could not load.", 500, { error: "Could not load." }));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(host.querySelector("[data-vault-still-masked]")).not.toBeNull();
+  });
+
+  it("hides the note when the refreshed list shows the secret plain", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
+  });
+
+  it("drops the still-masked note once the fetched secret is no longer masked", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed())
+      .mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await addNew("dum1");
+    await click("Save as not secret");
+    await flush();
+    expect(host.querySelector("[data-vault-still-masked]")).not.toBeNull();
+    await click("Mask Dummy key in chat");
+    await flush();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector("[data-vault-still-masked]")).toBeNull();
+  });
+
+  it("saves anyway as masked, and does not warn again once the person chose", async () => {
+    fixture.api.mockResolvedValueOnce(listed([])).mockRejectedValueOnce(new ApiError("A secret with this name exists.", 409, { error: "A secret with this name exists." }))
+      .mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
+    await render();
+    await addNew("dum1");
+    await click("Save anyway");
+    await flush();
+    expect(host.querySelector('[data-secret-form] [role="alert"]')!.textContent).toBe("A secret with this name exists.");
+    await send();
+    expect(warning()).toBeNull();
+    expect(patches()).toEqual([]);
+    expect(methods()).toEqual(["GET /api/vault", "POST /api/vault/secrets", "POST /api/vault/secrets", "GET /api/vault"]);
+  });
+
+  it("changes a secret's value and stops masking it in one request", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]));
+    await render();
+    await click("Change Dummy key");
+    await fill("secretValue", "dum2");
+    await send();
+    expect(warning()).not.toBeNull();
+    await click("Save as not secret");
+    await flush();
+    expect(patches()).toEqual([["/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ value: "dum2", bots: "all", masked: false }) }]]);
+  });
+
+  it("asks again after a refused Save as not secret when the value changes, and sends nothing until a choice", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockRejectedValueOnce(new ApiError("Forbidden", 403));
+    await render();
+    await click("Change Dummy key");
+    await fill("secretValue", "dum2");
+    await send();
+    await click("Save as not secret");
+    await flush();
+    expect(patches()).toHaveLength(1);
+    await fill("secretValue", "dum3");
+    await send();
+    expect(warning()).not.toBeNull();
+    expect(patches()).toHaveLength(1);
+  });
+
+  it("forgets a refused Save as not secret when a long unrelated value is saved", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockRejectedValueOnce(new ApiError("Forbidden", 403)).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed());
+    await render();
+    await click("Change Dummy key");
+    await fill("secretValue", "dum2");
+    await send();
+    await click("Save as not secret");
+    await flush();
+    await fill("secretValue", "dummy-long-unrelated-value-1234");
+    await send();
+    await flush();
+    expect(warning()).toBeNull();
+    expect(patches()).toHaveLength(2);
+    expect(String(patches()[1]![1].body)).not.toContain("masked");
+  });
+
+  it("asks again after a refused Save as not secret when the name changes, and sends nothing until a choice", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockRejectedValueOnce(new ApiError("Forbidden", 403));
+    await render();
+    await click("Change Dummy key");
+    await fill("secretValue", "dum2");
+    await send();
+    await click("Save as not secret");
+    await flush();
+    await fill("secretName", "Dummy other");
+    await send();
+    expect(warning()).not.toBeNull();
+    expect(patches()).toHaveLength(1);
+  });
+
+  it("checks the replacement value afresh but skips the warning when the value is kept", async () => {
+    fixture.api.mockResolvedValueOnce(listed([PLAIN])).mockResolvedValueOnce({ secret: PLAIN }).mockResolvedValueOnce(listed([PLAIN]))
+      .mockResolvedValueOnce(listed([SAVED])).mockResolvedValueOnce({ secret: SAVED }).mockResolvedValueOnce(listed([SAVED]));
+    await render();
+    await click("Change Dummy key");
+    await fill("secretValue", "dum2");
+    await send();
+    expect(warning()).not.toBeNull();
+    await click("Save anyway");
+    expect(patches()).toEqual([["/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ value: "dum2", bots: "all" }) }]]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render();
+    await click("Change Dummy key");
+    await send();
+    expect(warning()).toBeNull();
+    expect(patches()[1]).toEqual(["/api/vault/secrets/s1", { method: "PATCH", body: JSON.stringify({ bots: "all" }) }]);
+  });
+
+  it("treats a masked flag it does not know as masked", async () => {
+    fixture.api.mockResolvedValueOnce(listed([{ ...SAVED, masked: "false" }]));
+    await render();
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("Bot settings → Vault", () => {
+  const KEPT_SECRET = { id: "s1", name: "Stripe secret key", source: "card", bots: ["pepper"], createdAt: 1, updatedAt: 1 };
+  const OTHER_SECRET = { id: "s2", name: "Quill token", source: "settings", bots: ["quill"], createdAt: 1, updatedAt: 1 };
+  const SHARED_SECRET = { id: "s3", name: "Notion token", source: "settings", bots: "all", createdAt: 1, updatedAt: 1 };
+  const QUILL_LOGIN = { ...SHARED_LOGIN, id: "l4", site: "quill.example", bots: ["quill"] };
+  const listed = () => ({ logins: [CARD_LOGIN, SHARED_LOGIN, QUILL_LOGIN], secrets: [KEPT_SECRET, OTHER_SECRET, SHARED_SECRET], onePassword: OFF });
+  const shown = () => [...host.querySelectorAll("[data-login-row], [data-secret-row]")].map((row) => row.getAttribute("data-login-row") ?? row.getAttribute("data-secret-row"));
+  async function fill(selector: string, value: string) {
+    const field = host.querySelector<HTMLInputElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("lists only what this bot may use, its own and every bot's, and says which is which", async () => {
+    fixture.api.mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    expect(shown()).toEqual(["example.com", "example.org", "Notion token", "Stripe secret key"]);
+    expect(host.querySelector('[data-secret-row="Notion token"]')!.textContent).toContain("All bots");
+    expect(host.querySelector('[data-secret-row="Stripe secret key"]')!.textContent).toContain("Pepper");
+  });
+
+  it("starts a new login kept to this bot without showing the bot picker", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ login: CARD_LOGIN }).mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a login");
+    const form = host.querySelector<HTMLFormElement>("[data-login-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
+    await type("site", "crm.example.org");
+    await type("username", "team");
+    await type("password", "fake-typed-pass");
+    await submit();
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins", { method: "POST", body: JSON.stringify({ site: "crm.example.org", username: "team", password: "fake-typed-pass", bots: ["pepper"] }) });
+  });
+
+  it("starts a new secret kept to this bot without showing the bot picker", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: KEPT_SECRET }).mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a secret");
+    const form = host.querySelector<HTMLFormElement>("[data-secret-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
+    await fill('input[name="secretName"]', "Pepper key");
+    await fill('input[name="secretValue"]', "fake-value");
+    await act(async () => { form.requestSubmit(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Pepper key", value: "fake-value", bots: ["pepper"] }) });
+  });
+
+  it("imports a pasted .env file kept to this bot without showing the bot picker", async () => {
+    fixture.api.mockImplementation(async (path: string) => (path === "/api/vault" ? listed() : { secret: KEPT_SECRET }));
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Paste a .env file");
+    const form = host.querySelector<HTMLFormElement>("[data-env-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
+    const envField = form.querySelector<HTMLTextAreaElement>('textarea[name="envText"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(envField, "PEPPER_KEY=fake-one\nSECOND_KEY=fake-two\n");
+      envField.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { form.requestSubmit(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const posts = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(posts).toEqual([{ name: "PEPPER_KEY", value: "fake-one", bots: ["pepper"] }, { name: "SECOND_KEY", value: "fake-two", bots: ["pepper"] }]);
+  });
+
+  it("says when this bot has nothing yet, and leaves password managers to the whole Vault it links to", async () => {
+    fixture.api.mockResolvedValueOnce({ logins: [QUILL_LOGIN], secrets: [OTHER_SECRET], onePassword: OFF });
+    await render({ botId: "pepper" });
+    expect(shown()).toEqual([]);
+    expect(host.textContent).toContain("Nothing this bot can use yet.");
+    expect(host.querySelector("[data-onepassword]")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-vault-open-all] button")!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "vault" });
   });
 });
 

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
+import { usePageVisible } from "@/lib/page-visible";
 
 export type LendView = DesktopLendView;
 
@@ -16,10 +17,15 @@ export function lendLine(view: LendView, app = productName()): string {
   if (!view.lendable) {
     switch (view.why) {
       case "team": return t("lend.why.team", { name });
-      case "cloud": return t("lend.why.cloud", { name, app });
+      case "cloud":
+        // `paused` comes only with the button under this line, so the line says nothing about the icon's menu then.
+        if (view.paused === undefined) return t("lend.why.cloud", { name, app });
+        if (view.paused) return t("computerSharing.paused");
+        return view.home ? t("lend.why.home", { name, app }) : t("lend.why.cloudHere", { name });
       case "shared": return t("lend.why.shared", { name });
       case "not-owner": return t("lend.why.notOwner", { name });
       case "old": return t("lend.why.old", { name });
+      case "off": return t("lend.why.off", { name });
       case "settings": return t("lend.why.settings", { name });
       default: return t("lend.why.unreachable", { name });
     }
@@ -44,14 +50,16 @@ export function useLendComputer(id: string | null, enabled = true) {
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const pageVisible = usePageVisible();
   useEffect(() => {
     if (!bridge || !enabled) { setView(null); return; }
+    if (!pageVisible) return;
     let alive = true;
     const read = () => void bridge.state(id).then((next) => { if (alive && !busy.current) setView(next); }).catch(() => {});
     read();
     const timer = window.setInterval(read, READ_EVERY_MS);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [bridge, id, enabled]);
+  }, [bridge, id, enabled, pageVisible]);
   const run = useCallback(async (act: (lend: NonNullable<typeof bridge>) => Promise<LendView>, next: boolean | null) => {
     if (!bridge || busy.current) return;
     busy.current = true; setPending(next); setError("");
@@ -68,5 +76,7 @@ export function useLendComputer(id: string | null, enabled = true) {
     error,
     set: (on: boolean) => run((lend) => lend.set(id, on), on),
     allowScreen: () => run((lend) => lend.allowScreen(id), null),
+    canPause: Boolean(bridge?.pause && bridge.resume),
+    setPaused: (paused: boolean) => run((lend) => (paused ? lend.pause! : lend.resume!)(id), paused),
   };
 }

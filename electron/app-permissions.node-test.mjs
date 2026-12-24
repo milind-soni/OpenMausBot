@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 import { appPermissionAllowed, appPermissionHandlers, emailDraftUrl, externalLinkUrl, externalWebUrl, obsidianNoteUrl, remoteClipboardWriteAllowed } from "./app-permissions.mjs";
-import { boatClaimMailto } from "../src/lib/boat-offer.ts";
 import { cloudPlanSnapshot, createCloudAccountClient } from "./cloud-account.mjs";
 import { myCloudOrigin, rememberedCloudHome } from "./cloud-home.mjs";
 
@@ -131,10 +130,6 @@ test("an Obsidian link opens only a note in a named vault", () => {
   assert.throws(() => obsidianNoteUrl("https://example.com"), /Only Obsidian links/);
   for (const link of ["obsidianx://open?vault=botbrain", "x-obsidian://open?vault=botbrain", "zotero://select/items/1", "vscode://file/etc/passwd"])
     assert.throws(() => externalLinkUrl(link), /Only web/, link);
-});
-
-test("the app's claim to Boat opens exactly as the app drafts it", () => {
-  assert.equal(externalLinkUrl(boatClaimMailto()), boatClaimMailto());
 });
 
 test("both external-link entry points use the policy and IPC retains the local-origin gate", () => {
@@ -293,6 +288,31 @@ test("this computer's own page keeps its permissions through the same handlers",
   assert.equal(ask("notifications", {}, local), true);
   assert.equal(check("clipboard-read", "", { isMainFrame: true }, local), true);
   assert.equal(check("clipboard-read", "https://other.example", { isMainFrame: true }, local), false);
+});
+
+test("display capture on this computer's page does not ask macOS for the microphone, while audio requests do", async () => {
+  const asked = [];
+  const local = { getURL: () => LOCAL_PAGE };
+  const handlers = appPermissionHandlers({
+    rendererOrigin: () => LOCAL_ORIGIN,
+    mainContents: () => local,
+    cloudHomeOrigin: () => null,
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => {
+      asked.push("microphone");
+      return Promise.resolve(true);
+    },
+  });
+  const request = (details) => new Promise((resolve) => {
+    handlers.request(local, "media", resolve, { requestingUrl: LOCAL_PAGE, isMainFrame: true, ...details });
+  });
+  assert.equal(await request({ mediaTypes: [] }), true, "display capture stays allowed");
+  assert.deepEqual(asked, [], "display-only media never asks for the system microphone");
+  await request({ mediaTypes: ["video"] });
+  assert.deepEqual(asked, [], "a camera-only request never asks for the system microphone");
+  assert.equal(await request({ mediaTypes: ["audio"] }), true, "explicit audio array asks");
+  assert.equal(await request({ mediaType: "audio" }), true, "explicit mediaType audio asks");
+  assert.deepEqual(asked, ["microphone", "microphone"]);
 });
 
 test("the app installs these handlers, with its one rule for My Cloud and a wait for the saved sign-in", () => {

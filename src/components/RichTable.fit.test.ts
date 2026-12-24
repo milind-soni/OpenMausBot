@@ -63,8 +63,8 @@ describe("a table in a reply", () => {
     const needed = minimums.reduce((sum, width) => sum + width + 24, 0);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed })).toBe(true);
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed - 1 })).toBe(false);
-    let report: () => void = () => undefined;
-    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { report = callback; } observe() {} disconnect() {} });
+    const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.getAttribute("role") === "region" ? 300 : 0;
     });
@@ -73,7 +73,7 @@ describe("a table in a reply", () => {
     try {
       flushSync(() => root.render(createElement(RichTable, { columns: header.map((text) => ({ text })), rows: Array.from({ length: 10 }, () => row.map((text) => ({ text }))) })));
       expect(host.querySelector("table")!.className).toContain("table-auto");
-      flushSync(() => report());
+      flushSync(() => { for (const report of reports) report([]); });
       const viewport = host.querySelector<HTMLElement>("[role=region]")!;
       expect(host.querySelector("table")!.className).toContain("table-fixed");
       expect(host.querySelectorAll("col")).toHaveLength(7);
@@ -102,16 +102,27 @@ describe("a table in a reply", () => {
     expect(css).toMatch(/\.chat-wide \.chat-md > :not\(\.chat-table\) \{\s*max-width: var\(--chat-prose-max\);\s*min-width: 100%;/);
   });
 
-  it("lets Simple mode's prose widen the bubble only to the reading width, then fill the width its tables gave it", () => {
+  it("draws Simple mode's prose as bubbles and each table or task list as a card of its own under them, with the files last", () => {
     const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
-      blocks: [{ kind: "prose", text: "Before" }, { kind: "table", text: markdown }, { kind: "prose", text: "After" }],
+      blocks: [{ kind: "prose", text: "Before", start: 0 }, { kind: "table", text: markdown, start: 8 }, { kind: "tasks", text: "- [x] done", start: 10 + markdown.length }, { kind: "prose", text: "After", start: 22 + markdown.length }],
+      citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
+      after: createElement("section", { "data-files": "" }),
+      render: (text: string) => text,
+    })));
+    const column = doc.querySelector("[data-reply-blocks]")!.firstElementChild!;
+    expect(column.className).toContain("gap-2");
+    expect(column.className).toContain("max-w-[min(var(--chat-bubble-max)");
+    expect([...column.children].map((child) => child.getAttribute("data-reply-card") ?? (child.hasAttribute("data-reply-bubble") ? "bubble" : "files")))
+      .toEqual(["bubble", "table", "tasks", "bubble", "files"]);
+    for (const card of doc.querySelectorAll("[data-reply-card]")) expect(card.closest("[data-chat-bubble]")).toBeNull();
+  });
+
+  it("draws no bubble for a reply that is only a card", () => {
+    const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
+      blocks: [{ kind: "table", text: markdown, start: 0 }],
       citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
       render: (text: string) => text,
     })));
-    expect(doc.querySelector("[data-reply-bubble]")!.className).toContain("w-fit");
-    const prose = [...doc.querySelectorAll("[data-reply-prose]")];
-    expect(prose).toHaveLength(2);
-    for (const block of prose) expect(block.className).toBe("min-w-full max-w-[var(--chat-bubble-max)]");
-    expect(doc.querySelector("[data-reply-table]")!.className).toBe("min-w-0");
+    expect(doc.querySelector("[data-chat-bubble]")).toBeNull();
   });
 });

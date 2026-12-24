@@ -2,7 +2,7 @@
 // site (an attribute selector plus a url()). The browser parses the text first, so every check below reads values the
 // way the browser will use them; then any declaration or rule that could load something other than this server's theme
 // files, a data: address or an #id is removed. A rule of a kind this file does not know is removed too.
-import { themeValueLoads } from "../../../shared/theme";
+import { themeValueLoads } from "../../../shared/theme-tokens";
 
 type RuleParent = { readonly cssRules: CSSRuleList; deleteRule(index: number): void };
 type Declarations = Pick<CSSStyleDeclaration, "length" | "item" | "getPropertyValue" | "removeProperty">;

@@ -72,6 +72,7 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
 }
 
 export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
+  if (ctx.flags.bot !== undefined || ctx.flags.thread !== undefined) return (await import("./bot-doctor.ts")).botDoctor(ctx);
   if (ctx.flags.host === true) {
     if (flag(ctx.flags, "wait") !== undefined || flag(ctx.flags, "url") !== undefined) throw usageError("doctor --host checks this machine: drop --wait and --url");
     if (ctx.flags.data === true || ctx.flags.fix === true) throw usageError("doctor --host and doctor --data are two runs");
@@ -136,15 +137,19 @@ export async function send(ctx: VerbContext): Promise<VerbOutcome> {
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
   const title = opened === "new" && !target.taskId ? conversationTitle(ctx, text) : undefined;
   const current = opened === "current" && !target.taskId ? await conversationFor(await ctx.client(), target, "current") : undefined;
-  const args = { ...targetArgs(current ? { ...target, taskId: current } : target), text, send_id: flag(ctx.flags, "send-id") ?? newSendId() };
+  const requestedSendId = flag(ctx.flags, "send-id");
+  const args = { ...targetArgs(current ? { ...target, taskId: current } : target), text, send_id: requestedSendId ?? newSendId() };
   const preview = dryRun(ctx, tool, args, title !== undefined ? { newConversation: { title } } : {});
   if (preview) return preview;
   const client = await ctx.client();
-  const result = await client.tool(tool, title !== undefined ? { ...args, task_id: await conversationFor(client, target, "new", title) } : args);
+  const sent = await client.tool(tool, title !== undefined ? { ...args, task_id: await conversationFor(client, target, "new", title, requestedSendId) } : args);
+  // The stored message's server time: a wait from it still sees a turn that ended before the wait began.
+  const since = typeof sent.at === "number" ? sent.at : undefined;
+  const result = { ...sent, ...(since !== undefined ? { since } : {}), ...(title !== undefined ? { newConversation: { title } } : {}) };
   return {
-    result: title !== undefined ? { ...result, newConversation: { title } } : result, exitCode: EXIT.done,
+    result, exitCode: EXIT.done,
     human: [`Sent to ${target.name ?? target.id} ${title !== undefined ? `in a new conversation, "${title}", ` : ""}(thread ${result.taskId})${result.queued ? "; it waits until the turn running there ends" : ""}.`,
-      `Follow it with: openmausbot wait --thread ${result.taskId}`],
+      `Follow it with: openmausbot wait --thread ${result.taskId}${since !== undefined ? ` --since ${since}` : ""}`],
   };
 }
 

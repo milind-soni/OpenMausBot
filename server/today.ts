@@ -7,6 +7,7 @@ import type { TurnDigest } from "../shared/digest.ts";
 import { isClientCancellation } from "../shared/client-cancel.ts";
 import { failedTurnCause } from "../shared/failed-turn.ts";
 import type { PlaceRow, PlaceState } from "../shared/place-view.ts";
+import { overtakenQuestions } from "../shared/person-wait.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import type { RoutineRunReport, RoutineRunStatus, RoutineRunTrigger } from "../shared/routines.ts";
 import { classifyToolCall, isReportRoutine, minutesSaved, OUTCOME_CATEGORIES, toolApps, type OutcomeCategory, type OutcomeCounts } from "../shared/today-outcomes.ts";
@@ -41,16 +42,21 @@ interface RunRecord {
   finishedAt?: number;
   error?: string;
   report?: RoutineRunReport;
+  webhookId?: string;
 }
 
 export interface TodaySources {
-  bots: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }>; modelSelection?: { instanceId: string } }>;
-  groups: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }>;
+  bots: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string; closedBy?: unknown }>; modelSelection?: { instanceId: string } }>;
+  groups: ReadonlyArray<{ id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string; closedBy?: unknown }> }>;
   routines: { listRoutines(): ReadonlyArray<{ botId: string; groupId?: string }>; listRuns(from?: number): readonly RunRecord[] } | null;
   engines: ReadonlyArray<{ instanceId: string; snapshot?: { state: string; authenticated?: boolean } }>;
+  /** Active branch rows for a conversation, used to check whether a question was already replied past. */
+  activePath: (threadId: string) => ReadonlyArray<Parameters<typeof overtakenQuestions>[0][number]>;
   /** Work parked on a question for the person (a NEEDS INPUT line rather than a card); one its requester decides
    * (`decide`) waits on no person. */
   parked: ReadonlyArray<{ id: string; botId: string; threadId: string; question?: string; decide?: unknown; createdAt: number }>;
+  /** Webhook deliveries; one refused because its automation has too many unfinished runs tells the person why. */
+  webhooks?: { listAttempts(): ReadonlyArray<{ webhookId: string; receivedAt: number; statusCode: number; reason?: string }> } | null;
 }
 
 /** Place failures a person fixes by changing a setting or plan; the rest pass or retry by themselves. */
@@ -67,27 +73,35 @@ const TITLE_CHARS = 160;
 const FAILURE_SETTLES_MS = 30_000;
 /** A run's last turn summary lands this soon after the run is marked finished. */
 const RUN_SETTLES_MS = 60_000;
-/** Enough of an app's name to find its calls however a tool spells it (GOOGLEDRIVE_…, claude_ai_Google_Drive). */
-const APP_WORD_CHARS = 5;
+/** Enough of an app's name to find its calls however a tool spells it (GOOGLEDRIVE_…, claude_ai_Google_Drive, ZOHO_MAIL_…). */
+const APP_WORD_CHARS = 4;
 
 type Owner = { botId?: string; groupId?: string };
 /** A card's fields that tell a question for the person from an approval, a receipt or an offer to switch engines. */
 type QuestionCard = NonNullable<Parameters<typeof isPersistentQuestionCard>[0]> & {
   requestId?: string; title?: string; subtitle?: string; questionRequest?: QuestionRequestCardData; outboundRequest?: unknown; quotaSwitch?: unknown;
   teamMemoryRequest?: unknown; autoApplied?: boolean;
+  answered?: unknown; dismissed?: boolean; expired?: boolean;
 };
 
-function threadOwners(sources: TodaySources): Map<string, Owner> {
+function threadOwners(sources: TodaySources): { owners: Map<string, Owner>; closed: Set<string> } {
   const owners = new Map<string, Owner>();
+  const closed = new Set<string>();
   for (const bot of sources.bots) {
     owners.set(bot.threadId, { botId: bot.id });
-    for (const task of bot.tasks ?? []) owners.set(task.threadId, { botId: bot.id });
+    for (const task of bot.tasks ?? []) {
+      owners.set(task.threadId, { botId: bot.id });
+      if (task.closedBy) closed.add(task.threadId);
+    }
   }
   for (const group of sources.groups) {
     if (!owners.has(group.threadId)) owners.set(group.threadId, { groupId: group.id });
-    for (const task of group.tasks ?? []) if (!owners.has(task.threadId)) owners.set(task.threadId, { groupId: group.id });
+    for (const task of group.tasks ?? []) {
+      if (!owners.has(task.threadId)) owners.set(task.threadId, { groupId: group.id });
+      if (task.closedBy) closed.add(task.threadId);
+    }
   }
-  return owners;
+  return { owners, closed };
 }
 
 const turnKey = (threadId: string, turnId: string) => `${threadId}\u0000${turnId}`;
@@ -135,7 +149,7 @@ function questionText(card: QuestionCard): string {
 
 export function todayReport(sources: TodaySources, viewer: TodayViewer, requestedSince: number, now = Date.now()): TodayReport {
   const since = Math.min(now, Math.max(requestedSince, now - TODAY_MAX_WINDOW_MS));
-  const owners = threadOwners(sources);
+  const { owners, closed } = threadOwners(sources);
   const seen = (threadId: string | undefined): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId));
 
   const counts: OutcomeCounts = {};
@@ -241,7 +255,7 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
     tiles: OUTCOME_CATEGORIES.flatMap((category) => counts[category] ? [{ category, count: counts[category]! }] : []),
     minutesSaved: minutesSaved(counts),
     routines,
-    needsYou: needsYou(sources, viewer, owners, seen, now),
+    needsYou: needsYou(sources, viewer, owners, closed, seen, now),
     lines: finished,
     moreLines: Math.max(0, lines.length - shown.length),
     routineCount: (sources.routines?.listRoutines() ?? []).filter((routine) => viewer.routine(routine)).length,
@@ -250,11 +264,11 @@ export function todayReport(sources: TodaySources, viewer: TodayViewer, requeste
 
 /** What only the person can fix right now, across every conversation the viewer may see. */
 export function needsYouNow(sources: TodaySources, viewer: TodayViewer, now = Date.now()): NeedsYouItem[] {
-  const owners = threadOwners(sources);
-  return needsYou(sources, viewer, owners, (threadId): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)), now);
+  const { owners, closed } = threadOwners(sources);
+  return needsYou(sources, viewer, owners, closed, (threadId): threadId is string => Boolean(threadId && owners.has(threadId) && viewer.thread(threadId)), now);
 }
 
-function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, seen: (threadId: string | undefined) => threadId is string, now: number): NeedsYouItem[] {
+function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string, Owner>, closed: Set<string>, seen: (threadId: string | undefined) => threadId is string, now: number): NeedsYouItem[] {
   const rows = attentionRows(now - NEEDS_YOU_WINDOW_MS).filter((row) => seen(row.threadId));
   const botOf = (row: AttentionRow) => row.digestBotId ?? row.fromBotId ?? owners.get(row.threadId)?.botId;
   const engineOf = new Map(sources.bots.map((bot) => [bot.id, bot.modelSelection?.instanceId]));
@@ -267,6 +281,7 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
 
   const items = new Map<string, NeedsYouItem>();
   const askedIn = new Map<string, string>();
+  const requestIn = new Map<string, string>();
   const connectionApps = new Map<string, string>();
   const keep = (key: string, item: NeedsYouItem) => {
     const previous = items.get(key);
@@ -276,17 +291,25 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     items.set(key, "botIds" in newer ? { ...newer, botIds } as NeedsYouItem : newer);
   };
   const settled = (botId: string, at: number) => (lastTurnByBot.get(botId) ?? -Infinity) > at;
+  const passed = new Map<string, Set<string>>();
+  const overtaken = (threadId: string) => {
+    let set = passed.get(threadId);
+    if (!set) passed.set(threadId, set = overtakenQuestions(sources.activePath(threadId), Boolean(owners.get(threadId)?.groupId)));
+    return set;
+  };
 
   for (const row of rows) {
     if (row.kind === "options") {
       const card = parse<QuestionCard>(row.card);
       const botId = botOf(row);
-      if (!card || !botId || card.outboundRequest || card.quotaSwitch || card.teamMemoryRequest || card.autoApplied) continue;
+      if (!card || !botId || card.answered || card.dismissed || card.expired || card.outboundRequest || card.quotaSwitch || card.teamMemoryRequest || card.autoApplied) continue;
+      if (closed.has(row.threadId)) continue;
       const approval = viewer.asks !== undefined && (card.requestType === "permission" || Boolean(card.tool));
       if (!(approval || isPersistentQuestionCard(card)) || (viewer.asks && !viewer.asks(botId, row.threadId))) continue;
+      if (!approval && overtaken(row.threadId).has(row.id)) continue;
       const earlier = card.requestId ? askedIn.get(card.requestId) : undefined;
       if (earlier && earlier !== `question:${row.threadId}`) items.delete(earlier);
-      if (card.requestId) askedIn.set(card.requestId, `question:${row.threadId}`);
+      if (card.requestId) { askedIn.set(card.requestId, `question:${row.threadId}`); requestIn.set(row.threadId, card.requestId); }
       keep(`question:${row.threadId}`, { kind: "question", id: row.id, at: row.at, botId, threadId: row.threadId, ...(approval ? approvalText(card) : { text: questionText(card) }) });
       continue;
     }
@@ -336,8 +359,20 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
   }
 
   for (const work of sources.parked) {
-    if (!work.question || work.decide || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
+    if (!work.question || work.decide || closed.has(work.threadId) || items.has(`question:${work.threadId}`) || !seen(work.threadId) || (viewer.asks && !viewer.asks(work.botId, work.threadId))) continue;
     keep(`question:${work.threadId}`, { kind: "question", id: work.id, at: work.createdAt, botId: work.botId, threadId: work.threadId, text: plainTitle(work.question) });
+  }
+
+  // A run waiting on a card still counts toward its webhook's unfinished runs, so new events are refused until it is answered.
+  const refused = (sources.webhooks?.listAttempts() ?? []).filter((attempt) => attempt.statusCode === 429 && /unfinished/.test(attempt.reason ?? ""));
+  for (const run of refused.length ? sources.routines?.listRuns(now - NEEDS_YOU_WINDOW_MS) ?? [] : []) {
+    if (run.status !== "waiting" || !run.webhookId || !run.threadId) continue;
+    const since = run.startedAt ?? run.scheduledFor;
+    if (!refused.some((attempt) => attempt.webhookId === run.webhookId && attempt.receivedAt >= since)) continue;
+    const request = requestIn.get(run.threadId);
+    const key = (request && askedIn.get(request)) ?? `question:${run.threadId}`;
+    const item = items.get(key);
+    if (item?.kind === "question") items.set(key, { ...item, ...noticeLine("chat.notice.eventsRefused", { name: run.routineName, question: item.text }) });
   }
 
   return [...items.values()].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.at - a.at);

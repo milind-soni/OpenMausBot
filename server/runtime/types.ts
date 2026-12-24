@@ -60,6 +60,18 @@ export type Status =
 
 export const TERMINAL: readonly Status[] = ["completed", "failed", "cancelled"];
 
+/** A stop with no other cause is the person's own. */
+export const STOPPED_BY_USER = "Stopped by user";
+/** The cause a stop leaves on the work its stopped assignment had handed on. */
+export const STOPPED_WITH_REQUEST = "Stopped with the request it was for";
+/** The causes a stopped requester leaves on the work it had queued: it never started, or was due to start again. Whose stop
+ * it was is the requester's. */
+export const STOPPED_BEFORE_START = "Stopped before it started";
+export const STOPPED_BEFORE_RESUME = "Stopped before it resumed";
+/** A coordinated turn's own abort. Within a stop under way it is that stop; with none it is a cut the system made, never
+ * the person's Stop. */
+export const TURN_CUT = "The coordinated turn was cut";
+
 /** Why it ended the way it did, typed so a requester can branch on it. */
 export type Outcome =
   | "done"
@@ -77,6 +89,9 @@ export type Outcome =
 
 export type Level = ApprovalMode;
 export type LevelSource = "own" | "chief" | "engine_cap";
+
+/** A turn refused by its AI's usage limit: when the limit resets, when the engine said, and the engine instance it was on. */
+export interface UsageLimitStop { resetsAt?: number; engine?: string }
 
 export interface Assignment {
   id: string;
@@ -96,12 +111,16 @@ export interface Assignment {
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
+  /** The originating direct-chat message, only on its host-created root. */
+  sourceMessageId?: string;
   status: Status;
   outcome?: Outcome;
   outcomeDetail?: string;
   /** A failed turn's cause outside the work itself, read from the system's own failure words (never the bot's reply),
    * when sending the same work again would meet it again. */
   fault?: HostFault;
+  /** The assignee's turn was refused by its AI's usage limit: sent to it again before the reset, it is refused again. */
+  usageLimit?: UsageLimitStop;
   level: Level;
   levelSource: LevelSource;
   /** Turns started for it, including resumes and reruns. */
@@ -124,6 +143,9 @@ export interface Assignment {
   evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
+  /** What its requester's latest resume turn was given: when, and why its words were withheld when they were. The stored
+   * `result` keeps the words either way; this is the read-time access verdict. */
+  delivered?: { at: number; withheld?: string };
   /** The same brief to the same assignee under one parent is one request;
    * a repeat lands on it unless rework is set. */
   rework: boolean;
@@ -133,9 +155,9 @@ export interface Assignment {
   question?: string;
   /** While parked: when the person was reminded of it, so a restart never reminds them twice. */
   remindedAt?: number;
-  /** While parked under Full access: the question is its requester's to answer, never the person's.
-   * Still unanswered when the requester's turn that carries it ends, the assignee goes on with `default`, or with its
-   * own pick when it named none. */
+  /** While parked: the question is its requester's to answer, not the person's. Still unanswered when the requester's
+   * turn that carries it ends, at Full access the assignee goes on with `default` (or its own pick when it named none);
+   * below Full access the question goes to the person, as it does after `decideWaitMs` too. */
   decide?: { default?: string };
   /** The answer, harness-quoted, carried into the next turn. */
   answer?: string;
@@ -185,7 +207,7 @@ export interface TurnEvidence {
 export type EventKind =
   | "enqueued" | "refused" | "admitted" | "started" | "progress" | "parked" | "answered"
   | "waiting" | "resume_due" | "settled" | "reported" | "woken" | "cancelled"
-  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded";
+  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded" | "bot_answered" | "to_person";
 
 export interface AssignmentEvent {
   id: number;
@@ -265,7 +287,7 @@ export type RunResult =
   /** statusOnly: nothing in `text` for the requester to do (status-reply.ts). */
   | { kind: "completed"; text: string; evidence?: TurnEvidence; statusOnly?: boolean }
   /** failure: the system's own words for why the turn failed and the engine's stop reason, apart from anything the bot said. */
-  | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence; failure?: { text: string; stopReason?: string | null } }
+  | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence; failure?: { text: string; stopReason?: string | null; usageLimit?: UsageLimitStop } }
   | { kind: "needs_input"; question: string; cards?: string[]; decide?: { default?: string }; evidence?: TurnEvidence }
   /** The turn stopped short (a step cap, a seat it could not get) and the
    * same node continues in place with its next execution. */
@@ -369,6 +391,9 @@ export interface Limits {
   /** How long that work waits before the person is reminded of it, once. The rest of inputWaitMs always follows the
    * reminder, however late a restart let it go out. Infinite: no reminder. */
   inputRemindMs: number;
+  /** How long a question below Full access waits on the bot that handed the work on (`decide`) before it goes to the
+   * person, as any other question does. On the wall clock, from when it parked. */
+  decideWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -383,6 +408,7 @@ export const DEFAULT_LIMITS: Limits = {
   turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,
   inputRemindMs: Number.POSITIVE_INFINITY,
+  decideWaitMs: 30 * 60_000,
 };
 
 export interface LiveEdge {

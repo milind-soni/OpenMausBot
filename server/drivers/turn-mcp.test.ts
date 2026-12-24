@@ -7,7 +7,7 @@ import { TOOL_LIMIT_ENV, TOOL_LIMIT_HEADER } from "../tool-count-limit.ts";
 import { TEXT_ONLY_TOOLS_ENV } from "../mcp-text-only.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "../tool-schema-profile.ts";
 import { agentsToolList } from "./agents-mcp.ts";
-import { acpMcpServers, ownMcpOverHttp } from "./turn-mcp.ts";
+import { acpMcpServers, agentsBearerOf, ownMcpOverHttp } from "./turn-mcp.ts";
 
 const HARNESS = "http://127.0.0.1:8799";
 const turn = (extra: Partial<SendTurnInput> = {}): SendTurnInput => ({
@@ -91,7 +91,7 @@ describe("the MCP servers a Kimi Code turn gets", () => {
   });
 
   it("are unchanged for every other engine", () => {
-    for (const engine of [undefined, "opencodeGo", "grokAgent", "qwenAgent"]) {
+    for (const engine of [undefined, "opencodeGo", "grokBuild", "qwenAgent"]) {
       const servers = acpMcpServers(withRemote(), { engine });
       expect(servers.some((server) => TOOL_SCHEMA_PROFILE_ENV in env(server))).toBe(false);
       expect(servers.find((server) => server.name === "notes")).toEqual({ name: "notes", command: "npx", args: ["-y", "notes-mcp"], env: [{ name: "NOTES_KEY", value: "k" }] });
@@ -182,5 +182,20 @@ describe("the MCP servers of a turn whose model reads text only", () => {
     for (const server of acpMcpServers(turn(), { http: true })) {
       expect(env(server)[TEXT_ONLY_TOOLS_ENV]).toBeUndefined();
     }
+  });
+});
+
+describe("the bearer a turn's agents server carries", () => {
+  const upstream = JSON.stringify({ command: "node", args: ["agents.js"], env: { OMB_COMMS_TOKEN: "bearer-1" } });
+  it.each([
+    ["mounted plainly", [{ name: "OMB_COMMS_TOKEN", value: "bearer-1" }]],
+    ["behind a tool-selection gate", [{ name: "OMB_GATE_NAME", value: "agents" }, { name: "OMB_GATE_UPSTREAM", value: upstream }]],
+    ["behind a gate whose settings sit in one private variable", [{ name: `OMB_GATE_CONFIG_${"a".repeat(64)}`, value: JSON.stringify({ OMB_GATE_NAME: "agents", OMB_GATE_UPSTREAM: upstream }) }]],
+  ])("is read when %s", (_how, env) => {
+    expect(agentsBearerOf([{ name: "agents", command: "node", args: [], env }])).toBe("bearer-1");
+  });
+  it("is read from an HTTP mount's authorization header, and is null without an agents server", () => {
+    expect(agentsBearerOf([{ type: "http", name: "agents", url: "http://127.0.0.1/mcp", headers: [{ name: "Authorization", value: "Bearer b" }] }])).toBe("Bearer b");
+    expect(agentsBearerOf([{ name: "computer", command: "node", args: [], env: [{ name: "OMB_COMMS_TOKEN", value: "x" }] }])).toBeNull();
   });
 });

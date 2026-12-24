@@ -267,7 +267,7 @@ again…".
 
 ## Not yet
 
-- The web UI: a relay QR in the server's own Settings → Remote access, and the
+- The web UI: a relay QR in the server's own Settings → Devices, and the
   relay's state there. Medium.
 - `openmausbot setup` and `start` offering the relay, `status` showing it, and
   saving it with the startup choices. Small.

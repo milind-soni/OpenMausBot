@@ -2,7 +2,9 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
 import { readMcpPaste, type McpPasteError } from "@/lib/mcp-paste";
 
 import { McpResultBudgetField, withResultBudget, type McpMessage } from "./McpResultBudgetField";
@@ -15,6 +17,8 @@ export interface McpServerSubmission {
   body: Record<string, unknown>;
   /** On a Team Cloud, "Only for me": the key kept as this person's own. */
   ownKey?: string;
+  /** On a Team Cloud, "Only for me" was offered and turned off: the admin chose the whole team. */
+  forTeam?: true;
 }
 
 const FIELD = "mt-1.5 w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2.5 text-[13px] text-ink outline-none focus:border-accent";
@@ -42,11 +46,13 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const [pasteError, setPasteError] = useState<McpPasteError | null>(null);
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
-  const [onlyMe, setOnlyMe] = useState(false);
+  const [onlyMe, setOnlyMe] = useState(true);
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
   const setDraft = (update: (current: McpDraft) => McpDraft) => setDrafts((current) => current.length === 1 ? [update(current[0]!)] : current);
   const savedOAuth = server && isRemoteMcpListing(server) ? server.oauth : undefined;
+  const redirectCopy = useCopyFeedback(savedOAuth?.redirectUri ?? "");
+  const advanced = useAdvancedMode();
   const secretKept = Boolean(savedOAuth?.clientSecretConfigured && !draft?.oauthForgetSecret);
   const canKeepOwn = team && adding && draft !== null && soleKey(draft) !== null;
 
@@ -64,7 +70,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}) });
     }
     setError(null);
     onSubmit(items);
@@ -161,7 +167,14 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
                 </div>
                 <div className="sm:col-span-2">
                   <div className="text-[12px] font-medium text-ink">{t("mcp.oauth.title")}</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">{savedOAuth ? t("mcp.oauth.hintRedirect", { uri: savedOAuth.redirectUri }) : t("mcp.oauth.hint")}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] leading-relaxed text-ink-secondary">
+                    <span>{savedOAuth ? t("mcp.oauth.hintRedirect", { uri: savedOAuth.redirectUri }) : t("mcp.oauth.hint")}</span>
+                    {advanced && savedOAuth && (
+                      <button type="button" onClick={redirectCopy.copy} className="ui-button ui-button-sm shrink-0">
+                        {t(redirectCopy.state === "copied" ? "mcp.oauth.copied" : redirectCopy.state === "failed" ? "mcp.oauth.copyFailed" : "mcp.oauth.copy")}
+                      </button>
+                    )}
+                  </p>
                   <div className="mt-2 grid gap-4 sm:grid-cols-2">
                     <label className="block">
                       <span className={LABEL}>{t("mcp.oauth.clientId")}</span>
@@ -186,6 +199,12 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
                       <input value={draft.oauthScopes} placeholder="offline_access api://my-app/mcp.read" spellCheck={false} className={cn(FIELD, "font-mono text-[12px]")}
                         onChange={(event) => setDraft((current) => ({ ...current, oauthScopes: event.target.value }))} />
                     </label>
+                    {advanced && <label className="block sm:col-span-2">
+                      <span className={LABEL}>{t("mcp.oauth.redirectUri")}</span>
+                      <input value={draft.oauthRedirectUri} placeholder={savedOAuth?.redirectUri ?? "https://maus.example/mcp-oauth/callback"} spellCheck={false} autoComplete="off" className={cn(FIELD, "font-mono text-[12px]")}
+                        onChange={(event) => setDraft((current) => ({ ...current, oauthRedirectUri: event.target.value }))} />
+                      <span className="mt-1.5 block text-[11px] text-ink-secondary">{t("mcp.oauth.redirectHint")}</span>
+                    </label>}
                   </div>
                 </div>
               </>

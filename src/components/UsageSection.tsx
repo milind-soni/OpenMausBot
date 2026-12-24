@@ -7,7 +7,8 @@ import { listenLiveFrames } from "@/lib/live-events";
 import { modelColor, modelFamily } from "@/lib/model-color";
 import { formatTokens, hasFiniteCost, headlineTokens } from "@/lib/usage";
 import { currentBotName, fetchTraces, formatCost, formatDuration, localPeriodRange, runTitle, USAGE_PERIODS, usageExportHref, type UsagePeriod } from "@/lib/usage-trace";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import type { LocaleKey } from "@/locales";
 import type { TraceList, TraceRootSummary } from "../../shared/usage-trace";
 import { BotAvatar } from "./Avatar";
@@ -43,18 +44,20 @@ interface UsageSummary {
   total?: { turns: number; unpriced: number };
   budget?: BudgetState | null;
   caps?: UsageCapView | null;
-  /** Dollars booked on engines signed in with a subscription: an estimate nobody is billed. */
-  notBilled?: { usd: number; turns: number };
+  /** Estimated dollars booked on subscriptions and local models: nobody is billed for them. */
+  notBilled?: { usd: number; turns: number; localUsd?: number; localTurns?: number };
 }
 
 /** What the period's dollars leave out or overstate, one line each; nothing when the total is complete and billed. */
 export function CostCaveats({ summary }: { summary: Pick<UsageSummary, "total" | "notBilled"> | null }) {
-  const plan = summary?.notBilled?.usd ?? 0;
+  const local = summary?.notBilled?.localUsd ?? 0;
+  const plan = (summary?.notBilled?.usd ?? 0) - local;
   const unpriced = summary?.total?.unpriced ?? 0;
-  if (!(plan > 0) && !unpriced) return null;
+  if (!(plan > 0) && !(local > 0) && !unpriced) return null;
   return (
     <div data-testid="usage-caveats" className="flex flex-col gap-0.5 px-1 text-[12px] leading-5 text-ink-secondary">
       {plan > 0 && <p>{t("usage.page.notBilled", { cost: formatCost(plan) })}</p>}
+      {local > 0 && <p>{t("usage.page.localNotBilled", { cost: formatCost(local) })}</p>}
       {unpriced > 0 && <p>{t("usage.page.unpriced", { count: String(unpriced) })}</p>}
     </div>
   );
@@ -118,7 +121,7 @@ function useUsageGroups(
 
 /** One bar: a group's models stacked in their own colours, or a single solid bar when it has no split. */
 function Bar({ group, width, color }: { group: UsageGroup; width: number; color?: string }) {
-  const { state } = useStore();
+  const instances = useStoreSelector((s) => s.instances);
   const segments = group.segments ?? [];
   const stack = segments.reduce((sum, piece) => sum + barTokens(piece), 0);
   if (segments.length && stack > 0) {
@@ -133,7 +136,7 @@ function Bar({ group, width, color }: { group: UsageGroup; width: number; color?
               className="h-full"
               data-model-color={modelColor(piece.key)}
               style={{ width: `${(tokens / stack) * 100}%`, backgroundColor: modelColor(piece.key) }}
-              title={`${modelName(piece.label, state.instances)} · ${formatTokens(tokens)} · ${share}%`}
+              title={`${modelName(piece.label, instances)} · ${formatTokens(tokens)} · ${share}%`}
             />
           );
         })}
@@ -145,7 +148,7 @@ function Bar({ group, width, color }: { group: UsageGroup; width: number; color?
 
 /** The six largest groups as proportional bars, with a model colour dot when the grouping is by model. */
 export function GroupBars({ groupBy, groups }: { groupBy: UsageGroupBy; groups: readonly UsageGroup[] }) {
-  const { state } = useStore();
+  const { bots, instances } = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
   const settings = useContext(SettingsLook);
   const top = [...groups].sort((a, b) => barTokens(b) - barTokens(a)).slice(0, 6);
   const max = Math.max(...top.map(barTokens), 0);
@@ -153,7 +156,7 @@ export function GroupBars({ groupBy, groups }: { groupBy: UsageGroupBy; groups: 
   return (
     <ul className="flex flex-col gap-2.5">
       {top.map((group) => {
-        const bot = groupBy === "bot" ? state.bots.find((item) => `bot:${item.id}` === group.key) : undefined;
+        const bot = groupBy === "bot" ? bots.find((item) => `bot:${item.id}` === group.key) : undefined;
         const family = !settings && groupBy === "model" ? modelFamily(group.key) : undefined;
         const color = family ? modelColor(group.key) : undefined;
         return (
@@ -161,7 +164,7 @@ export function GroupBars({ groupBy, groups }: { groupBy: UsageGroupBy; groups: 
             <span className="flex min-w-0 items-center gap-2 text-ink">
               {bot && <BotAvatar bot={bot} state="idle" size={18} animated={false} />}
               {family && <span aria-hidden="true" title={family.label} data-model-color={color} className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />}
-              <span className="truncate">{bot ? bot.name : groupBy === "model" ? modelName(group.label, state.instances) : usageGroupLabel(groupBy, group)}</span>
+              <span className="truncate">{bot ? bot.name : groupBy === "model" ? modelName(group.label, instances) : usageGroupLabel(groupBy, group)}</span>
             </span>
             <span className={cn("h-2 overflow-hidden rounded-full", settings ? "bg-ink/[0.08]" : "bg-raised")}>
               {settings
@@ -181,7 +184,7 @@ export function GroupBars({ groupBy, groups }: { groupBy: UsageGroupBy; groups: 
 
 /** The colours a stacked bar is made of, so its slices read without hovering. */
 function ModelLegend({ groups }: { groups: readonly UsageGroup[] }) {
-  const { state } = useStore();
+  const instances = useStoreSelector((s) => s.instances);
   const totals = new Map<string, { label: string; tokens: number }>();
   for (const group of groups) {
     for (const piece of group.segments ?? []) {
@@ -196,7 +199,7 @@ function ModelLegend({ groups }: { groups: readonly UsageGroup[] }) {
       {items.map(([key, item]) => (
         <li key={key} className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-secondary">
           <span aria-hidden="true" data-model-color={modelColor(key)} className="size-2 shrink-0 rounded-full" style={{ backgroundColor: modelColor(key) }} />
-          <span className="max-w-[9rem] truncate">{modelName(item.label, state.instances)}</span>
+          <span className="max-w-[9rem] truncate">{modelName(item.label, instances)}</span>
         </li>
       ))}
     </ul>
@@ -215,7 +218,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
       <h3 className="text-[15px] font-medium text-ink">{t("usage.page.where")}</h3>
       <div className="mt-4 grid gap-6 md:grid-cols-2">
         <div>
-          <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
+          <div className="mb-3 text-[12px] font-medium text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
           {byBot ? (
             <>
               <GroupBars groupBy="bot" groups={byBot.groups} />
@@ -232,7 +235,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
                 role="tab"
                 aria-selected={other === option}
                 onClick={() => setOther(option)}
-                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em]",
+                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium",
                   other === option ? "bg-accent/12 text-accent" : "text-ink-secondary hover:bg-raised/60 hover:text-ink")}
               >{t(GROUP_LABEL_KEYS[option])}</button>
             ))}
@@ -249,15 +252,15 @@ function startedLabel(at: number): string {
 }
 
 export function RunRow({ root, onOpen }: { root: TraceRootSummary; onOpen: () => void }) {
-  const { state } = useStore();
-  const title = runTitle(root, state.bots);
-  const names = root.bots.map((entry) => currentBotName(state.bots, entry.id, entry.name)).join(", ");
+  const bots = useStoreSelector((s) => s.bots);
+  const title = runTitle(root, bots);
+  const names = root.bots.map((entry) => currentBotName(bots, entry.id, entry.name)).join(", ");
   return (
     <li>
       <button type="button" onClick={onOpen} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-raised/50" data-testid="usage-run">
         <span className="flex w-[38px] shrink-0 -space-x-1.5 sm:w-[74px]">
           {root.bots.slice(0, 4).map((entry, index) => {
-            const bot = state.bots.find((item) => item.id === entry.id);
+            const bot = bots.find((item) => item.id === entry.id);
             return bot
               ? <span key={entry.id} className={cn("rounded-full ring-2 ring-card", index > 1 && "hidden sm:block")}><BotAvatar bot={bot} state="idle" size={22} animated={false} /></span>
               : <span key={entry.id} className={cn("flex size-[22px] items-center justify-center rounded-full bg-raised text-[10px] font-semibold text-ink-secondary ring-2 ring-card", index > 1 && "hidden sm:flex")}>{entry.name.slice(0, 1).toUpperCase()}</span>;

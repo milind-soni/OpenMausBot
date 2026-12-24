@@ -155,6 +155,17 @@ describe("VisibleSet", () => {
     expect(new VisibleSet(bots, groups, ADA).attachment("in-hr.png", lookup)).toBe(true);
   });
 
+  it("says when a visible bot's picture decides an attachment before any conversation is asked about", () => {
+    const asked: string[] = [];
+    const lookup = (name: string) => { asked.push(name); return []; };
+    const ada = new VisibleSet(bots, groups, ADA), bob = new VisibleSet(bots, groups, BOB);
+    expect(ada.attachmentShownWithoutThreads("hr.png")).toBe(true);
+    expect(ada.attachment("hr.png", lookup)).toBe(true);
+    expect(asked).toEqual([]);
+    expect([bob.attachmentShownWithoutThreads("hr.png"), bob.attachmentShownWithoutThreads("fresh.png")]).toEqual([false, false]);
+    expect(new VisibleSet(bots, groups, SEES_EVERYTHING).attachmentShownWithoutThreads("fresh.png")).toBe(true);
+  });
+
   it("routes each path to the entity it names", () => {
     expect(pathSubject("/api/bots/hr/messages")).toEqual({ kind: "bot", id: "hr" });
     expect(pathSubject("/api/bots/hr")).toEqual({ kind: "bot", id: "hr" });
@@ -196,6 +207,16 @@ describe("live frames for a member", () => {
     freshGroup: (id) => ({ id, messages: [] }),
   });
   const seen = (): StreamSeen => ({ bots: new Set(["pub", "corp"]), groups: new Set(["room-pub"]) });
+
+  it("filters extra bots in live schedules without changing the saved targets", () => {
+    const routine = { id: "r", botId: "pub", botIds: ["pub", "hr"] };
+    const frame = { kind: "routine", routine };
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, BOB)), seen())).toEqual({
+      kind: "routine", routine: { ...routine, botIds: ["pub"], readOnly: true },
+    });
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, ADA)), seen())).toBe(frame);
+    expect(routine.botIds).toEqual(["pub", "hr"]);
+  });
 
   it("drops every frame about a hidden bot, thread or room", () => {
     const bob = new VisibleSet(bots, groups, BOB);
@@ -252,6 +273,15 @@ describe("live frames for a member", () => {
       { kind: "board.item", threadId: "t-room-pub", item: null },
       { kind: "board.item", groupId: "room-pub", item: null },
     ]) expect(frameForMember(frame, ctx, seen()), JSON.stringify(frame)).toBeUndefined();
+  });
+
+  it("sends a pinned widget only to someone who sees both its bot and its chat", () => {
+    const ctx = context(new VisibleSet(bots, groups, BOB));
+    const shown = { kind: "home-widget", widget: { id: "hwabcdef12", botId: "pub", threadId: "t-pub-2" } };
+    expect(frameForMember(shown, ctx, seen())).toBe(shown);
+    for (const widget of [{ botId: "hr", threadId: "t-hr" }, { botId: "pub", threadId: "t-hr" }, { threadId: "t-pub-2" }]) {
+      expect(frameForMember({ kind: "home-widget", widget }, ctx, seen()), JSON.stringify(widget)).toBeUndefined();
+    }
   });
 
   it("withdraws a bot once when it becomes hidden, and sends it whole when it appears", () => {

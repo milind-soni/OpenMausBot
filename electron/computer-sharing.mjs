@@ -8,7 +8,6 @@ import { allowedServerOrigin } from "./server-address.mjs"; import { ownServerRe
 import { createSharedCua, executeSharedOperation, personalSecretPaths, sharedComputerError, validCommandSeconds } from "./shared-computer-access.mjs";
 import { createLentMcp, LENT_MCP_ACTIONS, ownPorts, validLentMcpJob } from "./lent-mcp.mjs";
 import { sharedCuaConnection } from "./shared-cua-connection.mjs";
-export { sharedCuaConnection };
 import { createLendingActivity, describeSharedOperation } from "./lending-activity.mjs";
 import { cuaUnavailable, SCREEN_LOCKED } from "./lent-screen-failures.mjs";
 import { createLentScreenPresence } from "./lent-screen-presence.mjs";
@@ -19,6 +18,7 @@ import { LINK_ASLEEP, linkPath } from "./device-link-protocol.mjs";
 import { isSystemDrive, shareableDrive } from "./shared-drives.mjs";
 import nativeText from "./native-text.cjs";
 import { actingBot } from "./lending-indicator.mjs";
+import { actingBots, jobLanes, keepLeased, lentJobs } from "./lent-jobs.mjs";
 
 const uuid = value => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 const DATA_VOLUME = "/System/Volumes/Data";
@@ -206,7 +206,7 @@ const RECONNECT_EVERY_MS = 15 * 60_000;
 const LINK_RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 /** Lending that is failing, as the menu and a notification say it; a sleeping Cloud or a Pause is no failure. */
 const WHY_NOT_LENT = Object.freeze({ "connect-first": "native.lendTray.whySignIn", "machine-changed": "native.lendTray.whyMoved", "account-changed": "native.lendTray.whyAccount", "not-cloud": "native.lendTray.whyMoved", "not-own": "native.lendTray.whyMoved" });
-const whyNotLent = problem => WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
+const whyNotLent = (problem, why) => ({ shared: "native.lendTray.whyShared", "not-owner": "native.lendTray.whyNotOwner" })[why] ?? WHY_NOT_LENT[problem] ?? "native.lendTray.whyUnreachable";
 /** The link carried bytes this recently: the tray says the computer is in use. */
 const IN_USE_MS = 5_000;
 /** The menu keeps naming the bot that acted here this long after its last action, so it doesn't flicker between steps. */
@@ -257,26 +257,18 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** The Clouds whose device link is open now. */
   const linked = new Set();
   const inUse = new Map();
-  /** Each bot that acted here lately, by Cloud and bot name, until ACTING_MS after its last action ends (`held` while it runs). */
-  const acting = new Map();
-  const actedFor = (id, by, held = false) => {
-    const key = `${id}\n${by.name}`;
-    clearTimeout(acting.get(key)?.timer);
-    const timer = held ? null : setTimeout(() => { acting.delete(key); changed(); }, ACTING_MS);
-    timer?.unref?.();
-    acting.set(key, { env: id, by, timer });
-  };
-  const forgetHeld = (id, by) => { const key = `${id}\n${by.name}`; if (acting.get(key)?.timer === null) acting.delete(key); };
-  const forgetActing = id => { for (const [key, entry] of acting) if (id === undefined || entry.env === id) { clearTimeout(entry.timer); acting.delete(key); } };
+  /** Each bot that acted here lately, until ACTING_MS after its last action ends. */
+  const acting = actingBots(() => changed(), ACTING_MS);
+  const actedFor = acting.acted, forgetHeld = acting.forgetHeld, forgetActing = acting.forget;
   const actingOn = env => status.get(env.id)?.connected ? [...acting.values()].filter(entry => entry.env === env.id) : [];
   let closed = false;
   let maintainerOff = false;
-  let executing = null;
+  const executing = lentJobs(envId => supportsParallel.has(envId)), inLane = jobLanes();
   const changed = () => { if (!closed) try { onChange(summary()); } catch {} };
   const summary = () => {
     const browsing = [...inUse.keys()].find(id => linked.has(id));
-    const lent = paused ? [] : environments().filter(env => (records[env.id]?.cloud || records[env.id]?.own) && records[env.id]?.enabled === true);
-    const using = lent.filter(env => executing?.env === env.id || actingOn(env).length || (inUse.has(env.id) && linked.has(env.id)));
+    const lent = paused ? [] : environments().filter(env => (records[env.id]?.cloud || records[env.id]?.own) && records[env.id]?.enabled === true), ownCommands = env => records[env.id].own === true && records[env.id].terminal === true && typeof records[env.id].environmentId === "string";
+    const using = lent.filter(env => executing.on(env.id) || actingOn(env).length || (inUse.has(env.id) && linked.has(env.id)));
     const bots = using.flatMap(env => actingOn(env).map(({ by }) => ({ ...by, cloud: env.name })));
     const problems = lendingProblems(lent);
     return {
@@ -292,8 +284,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       ...(pauseError ? { pauseError } : {}),
       terminal: terminalAccount !== null && terminalAccount === signedInAccount(),
       // The menu's terminal switch is the Clouds' one; a server of the person's own lends the terminal from Settings.
-      terminalSwitch: ownClouds().length > 0,
-      busy: executing ?? (browsing ? { env: browsing, action: "internet" } : null),
+      terminalSwitch: ownClouds().length > 0, ...(lent.some(ownCommands) ? { serverCommands: lent.filter(ownCommands).map(env => records[env.id].environmentId) } : {}), // the servers of their own whose grant lends the terminal
+      busy: executing.first() ?? (browsing ? { env: browsing, action: "internet" } : null),
       screen: screenNow,
     };
   };
@@ -303,7 +295,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     if (paused) return [];
     const failing = lent.flatMap(env => {
       const now = status.get(env.id);
-      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem)) }] : [];
+      return now && !now.connected && now.problem !== "asleep" && now.problem !== "paused" && (now.problem || now.error) ? [{ name: env.name, why: t(whyNotLent(now.problem, now.why)) }] : [];
     });
     const ended = environments().flatMap(env => {
       const record = records[env.id], reason = record?.stopped?.reason;
@@ -385,7 +377,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const ownGates = new Map();
   const sleepGate = env => {
     if (env.id === myCloud()?.id || cloud()?.origin === env.origin) return power;
-    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin) }));
+    if (!ownGates.has(env.id)) ownGates.set(env.id, createCloudPowerGate({ power: () => cloudPower(env.origin), read: power?.read ?? null }));
     return ownGates.get(env.id);
   };
   const request = async (env, route, body, signal, secret) => {
@@ -417,28 +409,29 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     // A server of the person's own says what it takes from them in their own sign-in's answer (`lending`), never before pairing.
     const offered = { ...descriptor.capabilities, ...(ownServerSession(auth) && auth.lending && typeof auth.lending === "object" ? auth.lending : {}) };
     if (required && offered.sharedComputers !== true) throw new Error(UPDATE_SERVER);
-    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true };
+    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, parallel: offered.parallelJobs === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true };
   };
   const identity = async env => {
     await requireEnabled();
-    const { info, edits } = await describe(env);
+    const { info, edits, parallel } = await describe(env);
     await requireEnabled();
     if (edits) supportsEdits.add(env.id); else supportsEdits.delete(env.id);
+    if (parallel) supportsParallel.add(env.id); else supportsParallel.delete(env.id);
     return info;
   };
   /** A server of the person's own their bots moved to: lent as their Clouds are, to its one owner's sign-in alone, at the
    * server the move chose (lending-target.mjs `own:<environment id>`). */
   const ownHomeId = env => { const current = cloud(env); return current?.origin === env.origin && current.accountId?.startsWith("own:") ? current.accountId.slice(4) : null; };
   /** What the server says it takes, remembered for its connect; a server of the person's own never gets the device link. */
-  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, mcp, caller }) => {
-    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
+  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, parallel, mcp, caller }) => {
+    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsParallel, parallel], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
       if (on) set.add(env.id); else set.delete(env.id);
     }
   };
   const cloudIdentity = async env => {
     const described = await describe(env), { auth, info } = described;
     const own = ownHomeId(env);
-    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud" });
+    if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud", ...(info.environmentId === own ? { why: ownServerRefusal(auth) } : {}) });
     if ((own === null && auth.cloudHome !== true) || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
     takes(env, described);
     return info;
@@ -447,7 +440,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const ownIdentity = async env => {
     const described = await describe(env, false);
     if (!ownServerSession(described.auth)) throw Object.assign(new Error(t("native.lend.notOwnServer")), { problem: "not-own", why: ownServerRefusal(described.auth) ?? "not-owner" });
-    if (!described.supported) throw Object.assign(new Error(UPDATE_SERVER), { why: "old" });
+    if (!described.supported) throw described.auth.lendingOff === true ? Object.assign(new Error(t("native.lend.sharingOff")), { why: "off" }) : Object.assign(new Error(UPDATE_SERVER), { why: "old" });
     takes(env, { ...described, link: false, chrome: false });
     return described.info;
   };
@@ -460,6 +453,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const supportsTimeouts = new Set();
   const supportsLong = new Set();
   const supportsEdits = new Set();
+  const supportsParallel = new Set();
   /** My Cloud's browsers reach the web through this computer while lending runs; never while My Cloud sleeps, so a
    * sleeping Cloud is never dialled. */
   const keepLink = async (env, grant, signal) => {
@@ -468,14 +462,22 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
         await sleepGate(env).wait(signal);
         continue;
       }
-      let opened = false;
+      // The link opens only on a fresh "awake" (cloud-power.mjs `confirmedAwake`): the Admin may have put the Cloud to sleep
+      // since its last word, and opening the link would wake it. It isn't a fetch, so main's session can't hold it back.
+      if (sleepsHere(env) && sleepGate(env).awakeNow && !(await sleepGate(env).awakeNow())) {
+        await sleepGate(env).waitAwake(signal);
+        continue;
+      }
+      // While the link is open it proves the Cloud awake (a Cloud going to sleep ends it with LINK_ASLEEP first).
+      let opened = false, proof = () => {};
       const signIn = await Promise.resolve().then(() => linkHeaders(env)).catch(() => ({}));
       const ended = await runDeviceLink({
         url: linkUrl(env.origin, linkPath(grant.id)), signal, WebSocket: linkSocket, egress, traffic: traffic(env.id), onStream: browsed(env), chrome,
         lends: () => ({ internet: lendsInternet(grant), chrome: grant.chrome === true && supportsChrome.has(env.id) }),
         headers: { ...signIn, origin: env.origin, ...BACKGROUND_HEADERS, "x-omb-computer-secret": grant.secret },
-        onOpen: () => { opened = true; failures = 0; linked.add(env.id); changed(); },
+        onOpen: () => { opened = true; failures = 0; linked.add(env.id); if (sleepsHere(env)) proof = sleepGate(env).opened?.() ?? proof; changed(); },
       });
+      proof();
       linked.delete(env.id); changed();
       if (signal.aborted) return;
       if (ended.code === LINK_ASLEEP) { if (sleepsHere(env)) sleepGate(env).hold(); continue; }
@@ -539,6 +541,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             ...(supportsTimeouts.has(env.id) ? { commandTimeouts: true } : {}),
             ...(supportsLong.has(env.id) ? { longCommands: true } : {}),
             ...(supportsEdits.has(env.id) ? { fileEdits: true } : {}),
+            ...(supportsParallel.has(env.id) ? { parallelJobs: true } : {}),
             ...((grant.cloud || grant.own) && supportsMcp.has(env.id) ? lendsMcp(localEnvironments(), supportsMcpCaller.has(env.id)) : {}),
           }, signal, grant.secret);
           if (signal.aborted) break;
@@ -557,63 +560,57 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
               await call("result", { jobId: job.id, result: sharedComputerError(new Error("Invalid computer request")) });
               continue;
             }
-            if (executing) { await call("result", { jobId: job.id, result: sharedComputerError(new Error("This computer is busy with another server")) }); continue; }
+            const busy = executing.refusal(env.id, job.operation.action);
+            if (busy) { await call("result", { jobId: job.id, result: sharedComputerError(new Error(busy)) }); continue; }
             const by = actingBot(job.by);
-            executing = { env: env.id, action: job.operation.action };
+            executing.start(job.id, env.id, job.operation.action);
             if (by) actedFor(env.id, by, true);
             changed();
-            const jobAbort = new AbortController();
-            const jobSignal = AbortSignal.any([signal, jobAbort.signal]);
-            let leasing = false, ended = false, renewal = null;
-            let control;
-            const lease = async () => {
-              if (leasing) return;
-              leasing = true;
+            const run = async () => {
+              const jobAbort = new AbortController();
+              const jobSignal = AbortSignal.any([signal, jobAbort.signal]);
+              let control;
+              const leased = keepLeased({ gate, lease: () => call("lease", { jobId: job.id }), abort: () => jobAbort.abort(), renew: () => control?.renew() });
+              let result;
               try {
-                await gate();
-                if (!(await call("lease", { jobId: job.id })).active) jobAbort.abort();
-                if (!ended) await (renewal = control?.renew());
-              } catch { jobAbort.abort(); }
-              finally { leasing = false; renewal = null; }
-            };
-            const heartbeat = setInterval(() => void lease(), 1000);
-            let result;
-            try {
-              await lease(); jobSignal.throwIfAborted();
-              // Listing the tools never touches the screen, so only a call takes this computer's screen lock.
-              if (grant.computer && job.operation.action === "computer_call") {
-                if (screenLocked()) throw new Error(SCREEN_LOCKED);
-                const waits = presence.refusal(job.operation.tool_name, job.operation.arguments);
-                if (waits) throw new Error(waits);
-                if (!hostControl) throw new Error("The local computer control gate is unavailable");
-                control = await hostControl(job.id, jobSignal);
-                jobSignal.throwIfAborted();
-              }
-              result = await executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
-                if (!live.cua) {
-                  const connection = await cuaConnection();
+                await leased.now(); jobSignal.throwIfAborted();
+                // Listing the tools never touches the screen, so only a call takes this computer's screen lock.
+                if (grant.computer && job.operation.action === "computer_call") {
+                  if (screenLocked()) throw new Error(SCREEN_LOCKED);
+                  const waits = presence.refusal(job.operation.tool_name, job.operation.arguments);
+                  if (waits) throw new Error(waits);
+                  if (!hostControl) throw new Error("The local computer control gate is unavailable");
+                  control = await hostControl(job.id, jobSignal);
                   jobSignal.throwIfAborted();
-                  const mcp = sharedCuaConnection(connection);
-                  if (!mcp) { if (grant.cloud || grant.own) try { askForScreen(connection); } catch {} throw new Error(cuaUnavailable(connection?.reason, process.platform, t)); }
-                  live.cua = createSharedCua(mcp, { t });
                 }
-                return live.cua;
-              }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) })));
-            } catch (error) { result = sharedComputerError(error); live.cua?.close(); live.cua = null; }
-            finally {
-              clearInterval(heartbeat); ended = true;
-              if (control) presence.acted(job.operation.tool_name, job.operation.arguments);
-              await renewal?.catch(() => {});
-              await control?.release().catch(() => {});
-              // A stopped or replaced run must not name its bot again after stop() cleared it.
-              executing = null; if (by) { if (!closed && !signal.aborted && running.get(env.id) === live) actedFor(env.id, by); else forgetHeld(env.id, by); } changed();
-            }
-            activity.record({
-              env, action: job.operation.action, detail: describeSharedOperation(grant, job.operation), ok: result?.isError !== true,
-              error: result?.isError === true ? result?.content?.[0]?.text : undefined,
-            });
-            // Never retry an action if the result delivery fails.
-            await call("result", { jobId: job.id, result });
+                result = await inLane(job.operation, jobSignal, () => executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
+                  if (!live.cua) {
+                    const connection = await cuaConnection();
+                    jobSignal.throwIfAborted();
+                    const mcp = sharedCuaConnection(connection);
+                    if (!mcp) { if (grant.cloud || grant.own) try { askForScreen(connection); } catch {} throw new Error(cuaUnavailable(connection?.reason, process.platform, t)); }
+                    live.cua = createSharedCua(mcp, { t });
+                  }
+                  return live.cua;
+                }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) }))));
+              } catch (error) { result = sharedComputerError(error); if (job.operation.action.startsWith("computer_")) { live.cua?.close(); live.cua = null; } }
+              finally {
+                const stopped = leased.stop();
+                if (control) presence.acted(job.operation.tool_name, job.operation.arguments);
+                await stopped;
+                await control?.release().catch(() => {});
+                // A stopped or replaced run must not name its bot again after stop() cleared it.
+                executing.end(job.id); if (by) { if (!closed && !signal.aborted && running.get(env.id) === live) actedFor(env.id, by); else forgetHeld(env.id, by); } changed();
+              }
+              activity.record({
+                env, action: job.operation.action, detail: describeSharedOperation(grant, job.operation), ok: result?.isError !== true,
+                error: result?.isError === true ? result?.content?.[0]?.text : undefined,
+              });
+              // Never retry an action if the result delivery fails.
+              await call("result", { jobId: job.id, result });
+            };
+            // A Cloud that sends jobs side by side gets the next one while this runs; any other waits for it.
+            if (supportsParallel.has(env.id)) void run().catch(() => {}); else await run();
           }
         } catch (error) {
           if (error?.problem === "not-own" && grant.own) { endCloud(env, "not-own"); break; }
@@ -630,7 +627,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             continue;
           }
           const problem = grant.cloud ? error.problem ?? (error.status === 401 || error.status === 403 ? "connect-first" : "waiting") : undefined;
-          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}) });
+          if (!signal.aborted) status.set(env.id, { connected: false, error: error.message, ...(problem ? { problem } : {}), ...(problem && error.why ? { why: error.why } : {}) });
           changed();
           // Its session on My Cloud ended (unused for a month, or signed out there): sign back in rather than wait for a click.
           if (problem === "connect-first" && reconnect && !signal.aborted && now() - (reconnected.get(env.id) ?? -Infinity) >= RECONNECT_EVERY_MS) {
@@ -676,7 +673,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       terminal: lent?.enabled === true && lent.terminal === true,
       ...internetState(env, lent),
       ...chromeState(env, lent),
-      busy: Boolean(env && executing?.env === env.id),
+      busy: Boolean(env && executing.on(env.id)),
       ...(env ? status.get(env.id) : {}),
     };
   };
@@ -737,7 +734,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       const keptFolders = kept?.cloud?.accountId === current.accountId && Array.isArray(kept.folders) ? await lendable(kept.folders) : [];
       const wanted = automaticGrant({ kept: keptFolders, home: homeFolder, screen: screenLent, projects: env.id === (target ?? myCloud())?.id ? projectFolders : [],
         terminal: terminalAccount === current.accountId });
-      if (closed || paused || turn !== accountTurn || records[env.id] !== kept) continue;
+      // A server removed while this pass waited (Remove forgets its grant, then drops it from the list) is not lent again.
+      if (closed || paused || turn !== accountTurn || records[env.id] !== kept || !ownClouds().some(listed => listed.id === env.id)) continue;
       if (!lendsAsWanted(kept, wanted)) lendNow(env, current, kept, wanted);
       else if (!running.has(env.id) && validRecord(kept) && cloudLendingVerdict(kept.cloud, cloud(env), env).allow) run(env, kept);
     }
@@ -838,7 +836,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     return passing;
   };
   return {
-    state, identity,
+    state, identity, lentAs: id => (typeof records[id]?.environmentId === "string" ? records[id].environmentId : null), // the identity lending recorded for that saved server
     activity(id, limit) {
       const env = id === undefined ? null : environments().find(entry => entry.id === id);
       const entries = activity.list(env ? 500 : limit);
@@ -865,7 +863,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     },
     /** Whether `env` is a server of the person's own, checked now: its identity, or null (not paired as its admin, a team
      * or Cloud, too old to take a lent computer, or not answering). */
-    ownServer: env => ownIdentity(env).catch(() => null), /** Why `env` is not a server of the person's own: ownServerRefusal's word, "old", or "unreachable". */ ownRefusal: env => ownIdentity(env).then(() => null, error => error?.why ?? "unreachable"),
+    ownServer: env => ownIdentity(env).catch(() => null), /** Why `env` is not a server of the person's own: ownServerRefusal's word, "old", "off" (its owner turned Computer sharing off there) or "unreachable". */ ownRefusal: env => ownIdentity(env).then(() => null, error => error?.why ?? "unreachable"),
     /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once the
      * person answered for this pairing (a grant they allowed carries over to a new pairing of that same server); false
      * when it is not a server of their own. */
@@ -914,6 +912,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       if (records[env.id]?.enabled !== true) throw new Error(t("native.lend.moveNotStarted"));
     },
     paused: () => paused,
+    ruled: env => (ownClouds().some(own => own.id === env.id) || (records[env.id]?.cloud && records[env.id].enabled === true)
+      ? { paused, unsaved: Boolean(pauseError) } : null),
     /** Lending's last requests have been answered or have timed out (10 s at most). Security: a Cloud re-issues its session
      * cookie in the answer to any request that carried one, so that answer must land before the window's session is cleared. */
     goodbyesDone: () => Promise.allSettled([...goodbyes, passing]),

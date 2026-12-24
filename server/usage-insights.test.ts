@@ -34,6 +34,90 @@ describe("summarizeInsights", () => {
     expect(insights.buckets[14]).toMatchObject({ start: "2026-11-03T14", turns: 1 });
     expect(insights.totals).toMatchObject({ costUsd: null, unpriced: 1 });
   });
+
+  it("separates billed spend from subscription-covered plan value without floating-point residue", () => {
+    const purePlan = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { costUsd: 0.1, billing: "subscription" }),
+      row("2026-11-03T11:00:00Z", { costUsd: 0.2, billing: "subscription" }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC");
+    expect(purePlan.totals).toMatchObject({ billedCostUsd: 0, planCostUsd: expect.closeTo(0.3, 12) });
+    expect(purePlan.models[0]).toMatchObject({ billedCostUsd: 0, planCostUsd: expect.closeTo(0.3, 12) });
+    expect(purePlan.buckets[10]).toMatchObject({ costUsd: 0.1, billedCostUsd: 0, planCostUsd: 0.1 });
+    expect(purePlan.buckets[11]).toMatchObject({ costUsd: 0.2, billedCostUsd: 0, planCostUsd: 0.2 });
+
+    const asked: string[] = [];
+    const mixed = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "claude", costUsd: 2, billing: "subscription" }),
+      row("2026-11-03T11:00:00Z", { instanceId: "claude", costUsd: 1, billing: "metered" }),
+      row("2026-11-03T12:00:00Z", { instanceId: "openai", driverKind: "codex", model: "gpt-5.5", costUsd: 0.5 }),
+      row("2026-11-02T12:00:00Z", { instanceId: "claude", costUsd: 0.75 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", (id) => {
+      asked.push(id);
+      return id === "claude";
+    });
+    expect(asked).toEqual(["openai", "claude"]);
+    expect(mixed.totals).toMatchObject({ billedCostUsd: 1.5, planCostUsd: 2 });
+    expect(mixed.previous).toMatchObject({ billedCostUsd: 0, planCostUsd: 0.75 });
+    expect(mixed.buckets[10]).toMatchObject({ costUsd: 2, billedCostUsd: 0, planCostUsd: 2 });
+    expect(mixed.buckets[11]).toMatchObject({ costUsd: 1, billedCostUsd: 1, planCostUsd: 0 });
+    expect(mixed.buckets[12]).toMatchObject({ costUsd: 0.5, billedCostUsd: 0.5, planCostUsd: 0 });
+    expect(mixed.models.find((entry) => entry.key === "model:claudeAgent/claude-sonnet-5-5")).toMatchObject({
+      billedCostUsd: 1,
+      planCostUsd: 2,
+    });
+    expect(mixed.models.find((entry) => entry.key === "model:codex/gpt-5.5")).toMatchObject({
+      billedCostUsd: 0.5,
+      planCostUsd: 0,
+    });
+  });
+
+  it("keeps local token and cache totals while excluding local estimates from billed and plan spend", () => {
+    const local = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "qwen", driverKind: "openai-compat", model: "qwen-local", billing: "local", costUsd: 0.4 }),
+      row("2026-11-03T11:00:00Z", { instanceId: "hosted", driverKind: "openai-compat", model: "hosted", billing: "metered", costUsd: 0.6 }),
+      row("2026-11-03T12:00:00Z", { instanceId: "claude", billing: "subscription", costUsd: 0.2 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", () => true);
+    expect(local.totals).toMatchObject({ turns: 3, input: 1_800, cachedInput: 1_200, output: 600, costUsd: 1.2, billedCostUsd: 0.6, planCostUsd: 0.2, localCostUsd: 0.4 });
+    expect(local.models.find((entry) => entry.label === "qwen-local")).toMatchObject({
+      turns: 1, input: 600, cachedInput: 400, output: 200, costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0.4,
+    });
+    expect(local.buckets[10]).toMatchObject({ costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0.4 });
+    expect(local.buckets[11]).toMatchObject({ costUsd: 0.6, billedCostUsd: 0.6, planCostUsd: 0, localCostUsd: 0 });
+    expect(local.buckets[12]).toMatchObject({ costUsd: 0.2, billedCostUsd: 0, planCostUsd: 0.2, localCostUsd: 0 });
+
+    const meteredAndPlan = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "hosted", driverKind: "openai-compat", model: "hosted", billing: "metered", costUsd: 0.1 }),
+      row("2026-11-03T11:00:00Z", { instanceId: "claude", billing: "subscription", costUsd: 0.2 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", () => true);
+    expect(meteredAndPlan.totals).toMatchObject({ billedCostUsd: 0.1, planCostUsd: 0.2, localCostUsd: 0 });
+  });
+
+  it("deduplicates turn-level counts across split model rows sharing a turnId while summing tokens and cost", () => {
+    const insights = summarizeInsights([
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-sonnet-5-5",
+        input: 12, cachedInput: 2, output: 5, costUsd: 0.01, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-haiku-5-5",
+        input: 120, cachedInput: 20, output: 20, costUsd: 0.02, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T11:00:00Z", { threadId: "t1", input: 50, cachedInput: 0, output: 10, costUsd: 0.03 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC");
+    expect(insights.totals).toMatchObject({
+      turns: 2, errors: 1, tools: 3, durationMs: 5_000, timedTurns: 1,
+      input: 160, cachedInput: 22, output: 35,
+    });
+    expect(insights.totals.costUsd).toBeCloseTo(0.06, 12);
+    expect(insights.buckets[10]).toMatchObject({ turns: 1, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.buckets[10]!.costUsd).toBeCloseTo(0.03, 12);
+    expect(insights.hours[2]![10]).toBe(1);
+    expect(insights.bots[0]).toMatchObject({ turns: 2, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.models.find((entry) => entry.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2, input: 60, output: 15, costUsd: expect.closeTo(0.04, 12) });
+    expect(insights.models.find((entry) => entry.label === "claude-haiku-5-5")).toMatchObject({ turns: 1, input: 100, output: 20, costUsd: 0.02 });
+  });
 });
 
 describe("insight helpers", () => {

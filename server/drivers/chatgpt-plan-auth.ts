@@ -343,6 +343,10 @@ export class ChatGptPlanAuthController {
     if (this.flow) this.finish(this.flow, "cancelled", "ChatGPT sign-in cancelled.");
   }
   async dispose(): Promise<void> { this.disposed = true; await this.cancel(); this.flow = null; }
+  /** Holds a saved sign-in with plan-usage consent, read without starting a flow; unreadable storage counts as none. */
+  signedIn(): boolean {
+    try { return !!this.read()?.tokens?.scopes.includes(DIRECT_SCOPE); } catch { return false; }
+  }
   async snapshot(): Promise<{ authenticated: boolean; account?: ProviderSnapshot["account"]; reason?: string }> {
     const record = this.read();
     return { authenticated: !!record?.tokens?.scopes.includes(DIRECT_SCOPE),

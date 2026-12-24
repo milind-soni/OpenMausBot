@@ -36,6 +36,18 @@ async function fillBuffer(handle: FileHandle, buffer: Buffer, position: number):
   return true;
 }
 
+/** `fillBuffer`'s synchronous twin: a filesystem may answer with fewer bytes than asked, so keep reading until the
+ * buffer is full, and report only a real end of file. */
+function fillBufferSync(fd: number, buffer: Buffer, position: number): boolean {
+  let filled = 0;
+  while (filled < buffer.length) {
+    const bytesRead = readSync(fd, buffer, filled, buffer.length - filled, position + filled);
+    if (bytesRead === 0) return false;
+    filled += bytesRead;
+  }
+  return true;
+}
+
 /** A central-directory record; `member` is null for one that cannot be read plainly (encrypted, ZIP64, on another
  * disk, or compressed some other way). */
 export interface ZipRecord {
@@ -141,10 +153,10 @@ export function listZipSync(path: string, limits: { maxEntries: number; maxDirec
   try {
     const size = fstatSync(fd).size;
     const tail = Buffer.alloc(Math.min(size, MAX_EOCD_BYTES));
-    if (readSync(fd, tail, 0, tail.length, size - tail.length) !== tail.length) throw new Error("The archive was truncated.");
+    if (!fillBufferSync(fd, tail, size - tail.length)) throw new Error("The archive was truncated.");
     const { entryCount, directoryBytes, directoryOffset } = endOfDirectory(tail, size - tail.length);
     const directory = Buffer.alloc(Math.min(directoryBytes, limits.maxDirectoryBytes));
-    if (readSync(fd, directory, 0, directory.length, directoryOffset) !== directory.length) throw new Error("The archive directory was truncated.");
+    if (!fillBufferSync(fd, directory, directoryOffset)) throw new Error("The archive directory was truncated.");
     const wanted = Math.min(entryCount, limits.maxEntries);
     const records = directoryRecords(directory, wanted);
     if (records.length !== wanted) throw new Error("The archive directory is invalid.");
@@ -168,14 +180,14 @@ export function readZipMemberSync(archivePath: string, entry: ZipMember): Buffer
   const fd = openSync(archivePath, "r");
   try {
     const header = Buffer.alloc(30);
-    if (readSync(fd, header, 0, header.length, entry.localHeaderOffset) !== header.length) throw new Error("An archive member header was truncated.");
+    if (!fillBufferSync(fd, header, entry.localHeaderOffset)) throw new Error("An archive member header was truncated.");
     const { nameBytes, extraBytes } = localHeaderLengths(header, entry);
     const name = Buffer.alloc(nameBytes);
-    if (readSync(fd, name, 0, nameBytes, entry.localHeaderOffset + 30) !== nameBytes || name.toString("utf8") !== entry.name) {
+    if (!fillBufferSync(fd, name, entry.localHeaderOffset + 30) || name.toString("utf8") !== entry.name) {
       throw new Error("An archive member name did not match its directory.");
     }
     const data = Buffer.alloc(entry.compressedBytes);
-    if (readSync(fd, data, 0, data.length, entry.localHeaderOffset + 30 + nameBytes + extraBytes) !== data.length) {
+    if (!fillBufferSync(fd, data, entry.localHeaderOffset + 30 + nameBytes + extraBytes)) {
       throw new Error("An archive member was truncated.");
     }
     // zlib refuses a maxOutputLength of 0.

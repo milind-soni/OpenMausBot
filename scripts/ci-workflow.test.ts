@@ -3,8 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { EVALS_LANE, PACKAGED_SERVER_LANE, vitestLane } from "./ci-linux-lanes.mjs";
-import { SELECTABLE_JOBS, vitestMatrix } from "./ci-scope.mjs";
-import { interpolate } from "./testing/github-expression.ts";
+import { SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
+import { evaluate, interpolate } from "./testing/github-expression.ts";
 
 const workflow = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 const requiredRuntimeJobs = ["build", "vitest", "behavior-evals", "packaged-server", "windows-cua", "electron-smokes"];
@@ -38,14 +38,14 @@ describe("CI concurrency", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
-  it("keeps main's pushes to one running and one waiting run, and gives every other run a group no push joins", () => {
-    // One group for every main push: GitHub keeps the running run and only
-    // the newest waiting one, so a burst of merges cannot pile up runs. A
-    // merge group has its own ref; the nightly run and each manual run (the
-    // release lane among them) are named by event and branch, so a push
-    // never replaces one that is waiting.
+  it("gives every push to main its own run, and every other run a group no push joins", () => {
+    // A push's group is its commit, so no merge cancels or replaces another
+    // merge's run and a red main names the merge that broke it. A merge group
+    // has its own ref; the nightly run and each manual run (the release lane
+    // among them) are named by event and branch, so a push never replaces one
+    // that is waiting.
     expect(workflow.concurrency.group).toBe(
-      "ci-${{ github.event_name == 'merge_group' && github.event.merge_group.head_ref || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || format('{0}-{1}', github.event_name, github.ref) }}",
+      "ci-${{ github.event_name == 'merge_group' && github.event.merge_group.head_ref || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('push-{0}', github.sha) || format('{0}-{1}', github.event_name, github.ref) }}",
     );
   });
 
@@ -86,7 +86,7 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.gate.strategy).toBeUndefined();
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.jobs.vitest.strategy.matrix).toBe("${{ fromJSON(needs.static.outputs.vitest_matrix) }}");
-    expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 25 || 30 }}");
+    expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}");
     // Ubuntu 26.04 (today's ubuntu-latest) lets bubblewrap box the Cloud e2e fixtures; the Linux shards keep 24.04.
     expect(workflow.jobs.vitest["runs-on"]).toBe("${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}");
   });
@@ -99,6 +99,7 @@ describe("CI concurrency", () => {
     expect(run.run).toContain("pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} ");
     expect(run.env?.OMB_VITEST_E2E).toBe("${{ matrix.e2e }}");
     expect(run.env?.OMB_VITEST_SUBSET).toBe("${{ matrix.files }}");
+    expect(run.env?.OMB_VITEST_SKIP).toBe("${{ matrix.skip }}");
     expect(run.env?.OMB_VITEST_WORKERS).toBe("${{ matrix.workers }}");
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     for (const os of ["macos-latest", "ubuntu-latest", "windows-latest"]) {
@@ -123,6 +124,15 @@ describe("CI concurrency", () => {
     expect(macosJobs.sort()).toEqual(["electron-smokes"]);
     const smokes = workflow.jobs["electron-smokes"].steps.map((step: { run?: string }) => step.run);
     expect(smokes).toContain("pnpm test:packaged-server");
+  });
+
+  it("skips only the Pointer helper's steps, last in the macOS smokes, and only when the scope says so", () => {
+    const steps = workflow.jobs["electron-smokes"].steps as { name?: string; if?: string }[];
+    const conditional = steps.filter((step) => step.if !== undefined);
+    expect(conditional).toEqual(steps.slice(-2));
+    // Not `== 'false'`: a missing output runs them.
+    expect(conditional.map((step) => step.if)).toEqual(Array(2).fill("needs.static.outputs.skip_pointer_helper != 'true'"));
+    expect(steps.at(-1)?.name).toBe("Point and ask helper (Swift tests and the universal build)");
   });
 
   it("checks delegated approval modes on the receipt's work thread, not the selected sibling", () => {
@@ -160,10 +170,15 @@ describe("CI concurrency", () => {
     const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
     const checkout = release.jobs.ci.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/checkout@"));
     const sparse = (checkout.with["sparse-checkout"] as string).split("\n").map((line) => line.trim()).filter(Boolean);
-    const imports = [...readFileSync(new URL("./release-ci.mjs", import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)]
-      .map((match) => `scripts/${match[1]}`);
+    // Every local module the gate loads, followed through the modules it imports in turn.
+    const loaded = new Set<string>(["release-ci.mjs"]);
+    for (const file of loaded) {
+      for (const match of readFileSync(new URL(`./${file}`, import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)) loaded.add(match[1]);
+    }
+    const imports = [...loaded].map((file) => `scripts/${file}`);
     expect(imports).toContain("scripts/ci-scope.mjs");
-    expect(sparse.sort()).toEqual(["scripts/release-ci.mjs", ...imports].sort());
+    expect(imports).toContain("scripts/ci-import-graph.mjs");
+    expect(sparse.sort()).toEqual(imports.sort());
   });
 
   it("builds the Windows Defender check's installer exactly as the release's Windows job does", () => {
@@ -219,10 +234,13 @@ describe("CI concurrency", () => {
     for (const path of named) expect(existsSync(new URL(`../${path}`, import.meta.url)), path).toBe(true);
     expect(named).toContain("src/locales/");
     expect(named).toContain("scripts/testing/file-size-ratchet.test.ts");
+    expect(named).toContain("scripts/testing/source-coverage-map.test.ts");
+    expect(named).toContain("scripts/testing/dependency-advisories.test.ts");
     // Before the slow checks, so a failed guard reports within a minute: typecheck and the build wait for static.
     expect(steps.some((step) => step.run === "pnpm typecheck")).toBe(false);
     expect(workflow.jobs.build.needs).toBe("static");
-    // Every test the guards run stays in the suite: vitest's include has them, so the shards still deal them out.
+    // The guards run here once: the shards leave out exactly these (SOURCE_GUARDS, OMB_VITEST_SKIP).
+    expect(named).toEqual(SOURCE_GUARDS);
     expect(workflow.jobs.vitest.needs).toBe("static");
   });
 
@@ -241,6 +259,14 @@ describe("CI concurrency", () => {
     }
   });
 
+  it("fails a draft's run, whose static checks passed, so its green cannot stand for the commit once it is marked ready", () => {
+    const draft = { ...gateNeeds([]), static: { result: "success", outputs: { jobs: "[]", draft: "true" } } };
+    const check = runGate(draft);
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("::error title=Draft pull request::");
+    expect(runGate({ ...gateNeeds([]), static: { result: "success", outputs: { jobs: "[]", draft: "" } } }).status).toBe(0);
+  });
+
   it("rejects failed preflight and missing or malformed selection", () => {
     for (const result of ["failure", "cancelled", "skipped"]) {
       expect(runGate({ ...gateNeeds([]), static: { result, outputs: { jobs: "[]" } } }).status).toBe(1);
@@ -252,7 +278,8 @@ describe("CI concurrency", () => {
   });
 
   it("always starts the workflow and validates selection and docs before fanout", () => {
-    expect(workflow.on.pull_request).toBeNull();
+    // ready_for_review: a draft runs only the static checks, so marking it ready must run CI again.
+    expect(workflow.on.pull_request).toEqual({ types: ["opened", "synchronize", "reopened", "ready_for_review"] });
     expect(workflow.jobs.static.if).toBeUndefined();
     expect(workflow.jobs.static.steps[0].with["fetch-depth"]).toBe(0);
     expect(workflow.jobs.static.steps.find((step: { id?: string }) => step.id === "scope").run).toBe("node scripts/ci-scope.mjs");
@@ -261,6 +288,8 @@ describe("CI concurrency", () => {
       vitest_os: "${{ steps.scope.outputs.vitest_os }}",
       vitest_matrix: "${{ steps.scope.outputs.vitest_matrix }}",
       packaged_server_os: "${{ steps.scope.outputs.packaged_server_os }}",
+      draft: "${{ steps.scope.outputs.draft }}",
+      skip_pointer_helper: "${{ steps.scope.outputs.skip_pointer_helper }}",
     });
     // The build job runs where the scope selects it, and static holds only what is quick and always runs.
     expect(workflow.jobs.build.if).toBe(`contains(needs.static.outputs.jobs, '"build"')`);
@@ -274,7 +303,7 @@ describe("CI concurrency", () => {
     }
     expect((workflow.jobs.static.steps as { if?: string }[]).some((step) => step.if?.includes("outputs.build"))).toBe(false);
     expect(workflow.jobs.static.steps.some((step: { run?: string }) =>
-      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts",
+      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts",
     )).toBe(true);
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { needs?: string | string[]; if?: string }][]) {
       if (["static", "gate"].includes(name)) continue;
@@ -319,10 +348,38 @@ describe("CI concurrency", () => {
   });
 
   it("pins every external action to a full commit SHA", () => {
-    const uses = (Object.values(workflow.jobs) as { steps?: { uses?: string }[] }[])
-      .flatMap((job) => job.steps ?? []).flatMap((step) => (step.uses && !step.uses.startsWith("./") ? [step.uses] : []));
-    expect(uses.length).toBeGreaterThan(0);
-    for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const files = readdirSync(directory).filter((file) => /\.ya?ml$/.test(file));
+    expect(files.length).toBeGreaterThan(0);
+    let pinned = 0;
+    for (const file of files) {
+      const jobs = (parse(readFileSync(new URL(file, directory), "utf8")).jobs ?? {}) as Record<string, { steps?: { uses?: string }[] }>;
+      for (const step of Object.values(jobs).flatMap((job) => job.steps ?? [])) {
+        if (!step.uses || step.uses.startsWith("./")) continue;
+        expect(step.uses, `${file}: ${step.uses}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+        pinned += 1;
+      }
+    }
+    expect(pinned).toBeGreaterThan(100);
+  });
+
+  it("supersedes a pull request's Docker image run, keeps main's to one running and one waiting, and gives each tag and manual run its own", () => {
+    const docker = parse(readFileSync(new URL("../.github/workflows/docker.yml", import.meta.url), "utf8"));
+    expect(docker.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
+    const group = (github: Record<string, unknown>) => interpolate(docker.concurrency.group, { github });
+    expect(group({ event_name: "pull_request", event: { pull_request: { number: 7 } }, ref: "refs/pull/7/merge" })).toBe("docker-pr-7");
+    expect(group({ event_name: "push", ref: "refs/heads/main", run_id: 1 })).toBe("docker-refs/heads/main");
+    expect(group({ event_name: "push", ref: "refs/tags/v0.1.200", run_id: 1 })).toBe("docker-refs/tags/v0.1.200");
+    expect(group({ event_name: "workflow_dispatch", ref: "refs/tags/v0.1.200", run_id: 42 })).toBe("docker-workflow_dispatch-42");
+  });
+
+  it("installs the server on Ubuntu 24.04 for a pull request, and on 22.04 too every night and by hand", () => {
+    const installer = parse(readFileSync(new URL("../.github/workflows/server-installer.yml", import.meta.url), "utf8"));
+    expect(installer.on.schedule).toEqual([{ cron: expect.stringMatching(/^\d+ \d+ \* \* \*$/) }]);
+    expect(installer.on).toHaveProperty("workflow_dispatch");
+    const oses = (event_name: string) => evaluate(installer.jobs.e2e.strategy.matrix.os.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { github: { event_name } });
+    expect(oses("pull_request")).toEqual(["ubuntu-24.04"]);
+    for (const event of ["schedule", "workflow_dispatch"]) expect(oses(event), event).toEqual(["ubuntu-24.04", "ubuntu-22.04"]);
   });
 
   it("keeps the redundant Windows workflow available only for manual debugging", () => {

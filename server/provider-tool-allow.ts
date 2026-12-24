@@ -1,13 +1,13 @@
 // The grant key binds approval to the instance, the exact MCP server/tool and that server's config, so editing the server invalidates it.
 import { createHash } from "node:crypto";
 
-import { isOutboundTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundMcpTool } from "../shared/outbound.ts";
 
 /** The app's own bridges: their launch carries a token for one turn, so a grant names the bridge instead. */
-const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "dweb"]);
+const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "icloudcalendar", "dweb"]);
 /** Tools that drive a computer or a phone: each use is asked, never remembered. */
 const CONTROLS_A_DEVICE: ReadonlySet<string> = new Set(["computer", "phone", "openmausbot_phone"]);
-const CONTROL_TOOLS: ReadonlySet<string> = new Set(["agents:shared_computer"]);
+export const CONTROL_TOOLS: ReadonlySet<string> = new Set(["agents:shared_computer"]);
 
 /** Engines that ask about servers from their own config, which the app cannot read (Hermes: its config.yaml). */
 const OWN_MCP_CONFIG: ReadonlySet<string> = new Set(["hermesAgent"]);
@@ -33,17 +33,49 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   return { server: parts[1], tool: parts.slice(2).join("__") };
 }
 
+/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>")
+ * or reports the flattened name directly. A flattened name is resolved only when exactly one of `servers` and the
+ * built-in bridges fits it: `servers` must name everything the turn could mount — member-personal and lent servers
+ * included, which the grant list omits — or a report could be attributed to the shorter prefix it only shares. */
+export function providerRequestTool(
+  name: string,
+  summary: string | undefined,
+  servers: Record<string, unknown>,
+): ProviderMcpTool | null {
+  const parsed = providerMcpTool(name);
+  if (parsed) return parsed;
+  const flattened = effectiveToolName(name, summary);
+  if (!flattened.startsWith("mcp_")) return null;
+  const rest = flattened.slice("mcp_".length);
+  const matches = [...new Set([...Object.keys(servers), ...BUILTIN_SERVERS])].filter((candidate) =>
+    candidate.length > 0 && rest.length > candidate.length + 1 && rest.startsWith(`${candidate}_`));
+  if (matches.length !== 1) return null;
+  const server = matches[0]!;
+  return { server, tool: rest.slice(server.length + 1) };
+}
+
+/** The durable key a resolved tool's `<server>/<tool>` identity gets; null for a send, a computer or phone tool,
+ * or no server config. Outbound status is decided on the resolved pair, never the flat report: its own tokens start
+ * with the server's second `_`-part, which can pass for a read verb and hide a send — and rebuilding an
+ * `mcp__<server>__<tool>` string would re-split a `__` inside the server name into the action. */
+export function providerResolvedToolAllowKey(
+  providerInstanceId: string,
+  parsed: ProviderMcpTool | null,
+  serverConfig: unknown,
+): string | null {
+  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundMcpTool(parsed.server, parsed.tool)) return null;
+  if (CONTROLS_A_DEVICE.has(parsed.server) || CONTROL_TOOLS.has(`${parsed.server}:${parsed.tool}`)) return null;
+  const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
+  return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;
+}
+
 /** A durable key for any exact tool that sends nothing and drives no computer or phone; null for everything else. */
 export function providerToolAllowKey(
   providerInstanceId: string,
   name: string,
   serverConfig: unknown,
 ): string | null {
-  const parsed = providerMcpTool(name);
-  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundTool(name)) return null;
-  if (CONTROLS_A_DEVICE.has(parsed.server) || CONTROL_TOOLS.has(`${parsed.server}:${parsed.tool}`)) return null;
-  const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
-  return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;
+  return providerResolvedToolAllowKey(providerInstanceId, providerMcpTool(name), serverConfig);
 }
 
 /** Whether `key` is saved for this turn: in the thread's own list, or in its bot's, which Settings → Access shows. A

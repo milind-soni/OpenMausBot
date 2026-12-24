@@ -33,7 +33,7 @@ export const TurnNarrationRun = memo(function TurnNarrationRun({ label, title, f
         >
           <Check size={13} className="text-success" />
           <span>{label}</span>
-          <ChevronRight size={13} className={open ? "rotate-90" : undefined} />
+          <ChevronRight size={13} className={open ? "chevron-turn rotate-90" : "chevron-turn"} />
         </button>
       </div>
       {open && (steps ? steps.map(step) : children)}

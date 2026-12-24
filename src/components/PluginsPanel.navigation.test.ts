@@ -56,9 +56,11 @@ vi.mock("./XCard", () => ({
   X_CARD_SEARCH: "x twitter treg tweets posts",
   XCard: () => createElement("div", { "data-x-card": true }, "X (Twitter)"),
 }));
+vi.mock("./GoogleCard", () => ({ GOOGLE_CARD_SEARCH: "google gmail calendar drive", GoogleCard: () => null }));
 vi.mock("./EmailCard", () => ({
   EmailCard: () => createElement("div", { "data-email-card": true }, "Email"),
 }));
+vi.mock("./ICloudCalendarCard", () => ({ ICloudCalendarCard: () => null }));
 vi.mock("./PostizCard", () => ({
   PostizCard: () => createElement("div", { "data-postiz-card": true }, "Postiz"),
 }));
@@ -77,6 +79,8 @@ const X_CONNECTED = 21;
 const CATEGORY = 20;
 const POSTIZ_CONNECTED = 22;
 const EMAIL_CONNECTED = 23;
+const GOOGLE_CONNECTED = 24;
+const ICLOUD_CONNECTED = 34;
 const MODE = 4;
 const SEARCH = 15;
 const HOSTED_CONNECTED = 18;
@@ -324,6 +328,44 @@ describe("Apps pop-up", () => {
     expect(page.location.replace).toHaveBeenCalledWith("https://auth.example.test/retry");
     const cleanup = fixture.effects.find(({ deps }) => deps?.length === 0)!.effect();
     if (typeof cleanup === "function") cleanup();
+  });
+
+  it("lists the apps with an active account under N connected, and folds the signed-out ones below", () => {
+    const active = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`live${n}`, { connected: true, accounts: [{ id: `ca_live${n}`, status: "ACTIVE" }] }]));
+    const old = Object.fromEntries(Array.from({ length: 41 }, (_, n) => [`old${n}`, { connected: false, status: "EXPIRED", accounts: [{ id: `ca_old${n}`, status: n % 2 ? "EXPIRED" : "REVOKED" }] }]));
+    fixture.overrides.set(STATUS, { ...active, ...old });
+    fixture.overrides.set(CARDS, []);
+    fixture.overrides.set(TAB, "connected");
+    const { html } = render();
+    expect(html).toContain("30 connected");
+    const [listed, folded] = html.split("data-apps-signed-out");
+    expect(listed!.match(/data-app-tile="live\d+"/g)).toHaveLength(30);
+    expect(listed).not.toMatch(/data-app-tile="old/);
+    expect(folded).toContain("Signed out (41)");
+    expect(folded!.match(/data-app-tile="old\d+"/g)).toHaveLength(41);
+    expect(html).not.toMatch(/<details data-apps-signed-out[^>]*open/);
+  });
+
+  it("shows a tile with one active and four expired accounts as one account, the four folded behind a count", () => {
+    fixture.overrides.set(STATUS, { gmail: { connected: true, accounts: [
+      { id: "ca_now", status: "ACTIVE" }, { id: "ca_a", status: "EXPIRED" }, { id: "ca_b", status: "EXPIRED" }, { id: "ca_c", status: "REVOKED" }, { id: "ca_d", status: "FAILED" },
+    ] } });
+    fixture.overrides.set(TAB, "connected");
+    const { html } = render();
+    const tile = html.slice(html.indexOf('data-app-tile="gmail"'));
+    const [shown, folded] = tile.split("data-app-signed-out-accounts");
+    expect(shown).toContain("ca_now");
+    expect(shown).not.toMatch(/ca_[abcd]\b/);
+    expect(shown).not.toContain('data-app-accounts="gmail"');
+    expect(folded).toContain("4 signed out");
+    for (const id of ["ca_a", "ca_b", "ca_c", "ca_d"]) expect(folded).toContain(id);
+  });
+
+  it("gives a connected app the catalog doesn't list its own tile, counted in the header", () => {
+    fixture.overrides.set(CARDS, [card("gmail")]);
+    const { html, nodes: tree } = render();
+    expect(tree.some((node) => node.props["data-app-tile"] === "slack")).toBe(true);
+    expect(html).toContain("1 connected");
   });
 
   it("shows an app whose only account expired as signed out, and reconnects that account under its own label", async () => {
@@ -574,16 +616,18 @@ describe("Apps pop-up", () => {
     const headings = [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
     // Postiz's own card lives in Social, so Social counts it beside the catalog's one social app.
     expect(headings).toEqual(["Connected", "Productivity", "Communication", "Social", "All apps"]);
-    expect(tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"])).toEqual(["Productivity", "Communication", "Social", "Analytics", "Design"]);
+    // AdPlug's cards live in Marketing, which this catalog has no app in: it stays inline all the same, and Design moves to More.
+    expect(tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"])).toEqual(["Productivity", "Communication", "Social", "Analytics", "marketing"]);
     expect(html).toContain('aria-label="More categories"');
     // The dialog clips overflow, so the menu must portal out of it rather than open in place.
     expect(tree.find((node) => node.props.ariaLabel === "More categories")!.props.placement).toBeUndefined();
-    tree.find((node) => node.props["data-apps-category"] === "Design")!.props.onClick!();
-    const design = render();
-    expect(design.html.match(/data-app-tile="(?!whop)[^"]*"/g)).toEqual(['data-app-tile="figma"']);
-    expect([...design.html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1])).toEqual(["Design"]);
-    expect(chip(design.nodes, "all").props["aria-pressed"]).toBe(false);
-    expect(design.nodes.find((node) => node.props["data-apps-category"] === "Design")!.props["aria-pressed"]).toBe(true);
+    tree.find((node) => node.props["data-apps-category"] === "Analytics")!.props.onClick!();
+    const analytics = render();
+    expect(analytics.html.match(/data-app-tile="(?!whop)[^"]*"/g)).toEqual(['data-app-tile="analytics"']);
+    expect(analytics.html).not.toContain("data-hosted-app=");
+    expect([...analytics.html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1])).toEqual(["Analytics"]);
+    expect(chip(analytics.nodes, "all").props["aria-pressed"]).toBe(false);
+    expect(analytics.nodes.find((node) => node.props["data-apps-category"] === "Analytics")!.props["aria-pressed"]).toBe(true);
     fixture.overrides.set(20, null);
     const again = render();
     expect(again.html.match(/>View all</g)).toHaveLength(1);
@@ -593,7 +637,7 @@ describe("Apps pop-up", () => {
     expect(fixture.overrides.get(20)).toBe("Productivity");
   });
 
-  const MCP_SERVERS = 24, SUGGESTIONS = 28;
+  const MCP_SERVERS = 25, SUGGESTIONS = 29;
   const headings = (html: string) => [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
   const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]).filter((slug) => !HOSTED_MCP_APPS.some((app) => app.id === slug));
   const server = (name: string, extra: Record<string, unknown> = {}) => ({ name, type: "http", url: `https://${name}.example/mcp`, headerKeys: [], enabled: true, ...extra });
@@ -630,6 +674,38 @@ describe("Apps pop-up", () => {
     vi.mocked(api).mockClear();
     suggestedAction(tree)!.onClick();
     expect(vi.mocked(api).mock.calls).toEqual([["/api/connectors/suggestions/pick", { method: "POST" }]]);
+  });
+
+  it("offers the partners' cards first in Suggested, above every suggestion, in place of the last ones, each until it connects", () => {
+    fixture.overrides.set(SUGGESTIONS, { cards: ["notion", "gmail", "linear", "jira", "asana", "trello"].map(card), pick: "available" });
+    const suggested = (html: string) => html.slice(html.indexOf('data-apps-section="apps-section-suggested"'), html.indexOf('id="apps-grid-title"'));
+    let { html } = render();
+    expect(suggested(html).match(/data-app-tile="[^"]*"|data-suggested-partner="[^"]*"/g)).toEqual([
+      'data-suggested-partner="adplug"', 'data-suggested-partner="poppy"',
+      'data-app-tile="notion"', 'data-app-tile="gmail"', 'data-app-tile="linear"', 'data-app-tile="jira"',
+    ]);
+    fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true });
+    ({ html } = render());
+    expect(suggested(html).match(/data-suggested-partner="[^"]*"/g)).toEqual(['data-suggested-partner="poppy"']);
+    expect(suggested(html)).toContain('data-app-tile="jira"');
+    fixture.overrides.set(HOSTED_CONNECTED, { ...Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])), adplug: true, poppy: true });
+    ({ html } = render());
+    expect(html).not.toContain("data-suggested-partner");
+    expect(suggested(html)).toContain('data-app-tile="asana"');
+    expect(suggested(html)).toContain('data-app-tile="trello"');
+  });
+
+  it("lists AdPlug's and Poppy's cards under the catalog's own Marketing category, and only there among the categories", () => {
+    fixture.overrides.set(CARDS, [{ ...card("mailchimp"), categories: ["marketing automation"] }, { ...card("notion"), categories: ["Productivity"] }]);
+    const { nodes: tree } = render();
+    expect(tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"])).toContain("marketing automation");
+    tree.find((node) => node.props["data-apps-category"] === "marketing automation")!.props.onClick!();
+    let { html } = render();
+    expect([...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1])).toEqual(HOSTED_MCP_APPS.filter((app) => app.id.startsWith("adplug") || app.id === "poppy").map((app) => app.id));
+    expect(tiles(html)).toEqual(["mailchimp"]);
+    fixture.overrides.set(CATEGORY, "Productivity");
+    ({ html } = render());
+    expect(html).not.toContain("data-hosted-app=");
   });
 
   it("drops an app from Suggested once it is connected, and leaves the section out when nothing is left", () => {
@@ -681,7 +757,7 @@ describe("Apps pop-up", () => {
   it("doesn't call the Connected view empty while an MCP server is listed there", () => {
     fixture.overrides.set(STATUS, {});
     fixture.overrides.set(TAB, "connected");
-    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false);
+    for (const index of [X_CONNECTED, POSTIZ_CONNECTED, EMAIL_CONNECTED, GOOGLE_CONNECTED, ICLOUD_CONNECTED]) fixture.overrides.set(index, false);
     fixture.overrides.set(18, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])));
     const emptyTitle = connectedInventoryCopy("ready").title;
     expect(render().html).toContain(emptyTitle);
@@ -700,6 +776,7 @@ describe("Apps pop-up", () => {
   });
 
   it("caps the unsearched catalog so the MCP servers stay a short scroll away", () => {
+    fixture.overrides.set(STATUS, {});
     fixture.overrides.set(CARDS, Array.from({ length: APPS_PREVIEW_COUNT + 5 }, (_, index) => card(`app${index}`)));
     const { html } = render();
     expect(html.match(/data-app-tile=/g)).toHaveLength(APPS_PREVIEW_COUNT);

@@ -1,13 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, LifeBuoy, Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
+import { recoveryCapabilityProblem } from "../../../shared/recovery-compatibility";
 import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
 import { shortModelLabel } from "@/lib/model-friendly";
+import { useFavoriteModels } from "@/lib/favorite-models";
+import { useHiddenModels } from "@/lib/hidden-models";
 import { modelName, providerName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { type Bot, type InstanceInfo } from "@/state/store";
@@ -15,9 +18,9 @@ import { useMenuMotion } from "../MenuMotion";
 import { modelMenuKey, modelMenuPointerMove } from "../model-menu-keys";
 import { SIMPLE_POPOVER_WIDTH } from "../ModelPicker";
 import { InstanceProviderMark } from "../ProviderIcons";
-import { SimpleModelMenu } from "../SimpleModelMenu";
+import { SimpleModelList } from "../SimpleModelMenu";
 import { BackupReasoning } from "../BackupReasoning";
-import { buttonCls, Card, ColRow, RowIcon, RowText, TrashButton } from "./rows";
+import { buttonCls, TrashButton } from "./rows";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Backup = NonNullable<Bot["fallback"]>[number];
@@ -48,6 +51,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
+  useFavoriteModels(); const hidden = useHiddenModels();
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
   const ownRef = useRef<HTMLButtonElement>(null);
   const triggerRef = buttonRef ?? ownRef;
@@ -119,6 +123,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
     const built = simpleModelMenu({
       instances: state.instances, listed, selection: current ?? NO_SELECTION,
       bot: { name: bot.name, selection: bot.modelSelection }, query, expanded, probing: NOTHING_PROBED, loading, refreshing,
+      expandVariants: true, hidden,
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {
@@ -187,7 +192,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
           }}
           className={cn("menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
         >
-          <SimpleModelMenu
+          <SimpleModelList
             menu={menuFor()}
             query={query}
             bot={bot}
@@ -196,6 +201,15 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
             onQuery={setQuery}
             onPick={(instance, model, variant) => {
               if (instance.policy) return;
+              const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
+              const problem = main ? recoveryCapabilityProblem(main, instance) : null;
+              if (problem) {
+                dispatch({
+                  type: "error",
+                  message: t(problem === "workspace" ? "botPanel.backups.incompatibleWorkspace" : "botPanel.backups.incompatibleTools"),
+                });
+                return;
+              }
               onPick({ instanceId: instance.instanceId, model, ...(variant === undefined ? {} : { variant }) });
               close(true);
             }}
@@ -220,6 +234,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
 export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Backup[]) => void }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields);
   const chain = bot.fallback ?? [];
+  const primary = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
   const addRef = useRef<HTMLButtonElement>(null);
   const others = (except: number | null) => new Set([bot.modelSelection, ...chain.filter((_, index) => index !== except)]
     .map((entry) => modelKey(entry.instanceId, entry.model)));
@@ -231,17 +246,13 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
   };
 
   return (
-    <Card anchor="backups">
-      <ColRow data-panel-row="backups">
-        <div className="flex items-center gap-2.5">
-          <RowIcon icon={LifeBuoy} />
-          <RowText title={t("botPanel.backups.title")} />
-        </div>
-        <p className="-mt-1 pl-[38px] text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
+    <div data-panel-row="backups" className="flex flex-col gap-3">
+        <p className="text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
         {chain.length > 0 && (
-          <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1 pl-[38px]">
+          <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1">
             {chain.map((entry, index) => {
               const { instance, name, short } = describe(entry);
+              const problem = primary && instance ? recoveryCapabilityProblem(primary, instance) : null;
               return (
                 <li key={index} data-backup={entry.instanceId} className="flex min-w-0 items-center gap-1.5">
                   <span className="w-3 shrink-0 text-[12px] tabular-nums text-ink-tertiary" aria-hidden="true">{index + 1}</span>
@@ -259,6 +270,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
                       ? <InstanceProviderMark instance={instance} size={14} subtle />
                       : <span className="size-3.5 shrink-0 rounded-full bg-ink/[0.08]" aria-hidden="true" />}
                     <span className="min-w-0 flex-1 truncate">{short}</span>
+                    {problem && <span data-backup-incompatible={problem} title={t(problem === "workspace" ? "botPanel.backups.incompatibleWorkspace" : "botPanel.backups.incompatibleTools")} className="shrink-0 text-[11px] text-warning">{t("botPanel.backups.incompatible")}</span>}
                     {!instance && <span className="shrink-0 text-[12px] text-warning">{t("model.simple.unavailable")}</span>}
                     <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-ink-tertiary group-hover:text-ink-secondary" />
                   </BackupChooser>
@@ -278,7 +290,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
           </ol>
         )}
         {chain.length < MAX_BACKUPS && (
-          <div className="pl-[38px]">
+          <div>
             <BackupChooser
               bot={bot}
               current={null}
@@ -294,7 +306,6 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
             </BackupChooser>
           </div>
         )}
-      </ColRow>
-    </Card>
+    </div>
   );
 }

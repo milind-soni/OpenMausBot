@@ -327,19 +327,20 @@ describe("input to a page on the default browser engine", () => {
     const text = (at: number) => answers()[at].response.result.content.map((part: any) => part.text).join(" ");
     await send([look]);
     await expect.poll(() => answers().length, { timeout: 180_000, interval: 200 }).toBe(6);
-    // Engines number refs their own way (0.39 counts on across a session), so the next turn uses the ref this snapshot gave.
+    // Engines number refs their own way (0.39 and later count on across a session), so the next turn uses the ref this snapshot gave.
     const nameRef = /textbox "Name" \[ref=(e\d+)\]/.exec(text(5))?.[1];
     expect(nameRef, text(5)).toBeDefined();
     // After the swap that ref names a field the page replaced.
     await send([look, turn([step("click", { selector: "#swap" }), step("fill", { selector: `@${nameRef}`, text: "eve" }, true)])]);
     await expect.poll(() => answers().length, { timeout: 180_000, interval: 200 }).toBe(8);
     const errors = answers().map((entry: any) => `${entry.step.tool.replace("agent_browser_", "")}:${entry.response.result.isError === true}`);
-    expect(errors).toEqual(["open:false", "click:true", "click:false", "fill:true", "type:true", "snapshot:false", "click:false", "fill:true"]);
-    // Our own check's words on the pinned engine; agent-browser 0.39.2 and later refuse it themselves.
+    expect(errors).toEqual(["open:false", "click:true", "click:false", "fill:true", "type:true", "snapshot:false", "click:false", "fill:false"]);
+    // A disabled target: agent-browser 0.39.2 and later refuse it themselves.
     expect(text(1)).toMatch(/disabled/);
-    expect(text(3)).toContain("does not hold the text");
-    // Later engines refuse a ref the page replaced themselves.
-    expect(text(7)).toMatch(/Take a new snapshot|Unknown ref/);
+    // A target that takes no text: 0.44 and later refuse it before typing (`not_editable`); our own check said so before.
+    expect(text(3)).toMatch(/not_editable|does not hold the text/);
+    // A ref whose field the page replaced with one of the same role and name: 0.45 fills the replacement, the field the bot meant.
+    expect(seen).toContain("fresh:eve");
     expect(seen).not.toContain("off-click");
   }, 300_000);
 });

@@ -14,7 +14,8 @@ export interface LibraryItems {
   pages: LibraryPage[];
   apps: LibraryApp[];
   shared: LibraryFile[];
-  /** Files the open conversation changed and no reply shared, as paths. */
+  /** Files no reply shared, as paths: the ones the open conversation changed, then the ones in the bot's conversation
+   * folders. */
   unshared: string[];
 }
 
@@ -79,11 +80,20 @@ export function allLibraryItems(bot: Bot, local: LibraryItems, remote: BotLibrar
   if (!remote) return local;
   const known = knownThreads(bot), loaded = new Set(bot.messages.map((message) => message.id));
   const keep = (item: Made) => known.has(item.threadId) && !(item.threadId === bot.threadId && loaded.has(item.messageId));
+  const shared = newestOnce([...local.shared, ...sharedFiles(remote.files.filter(keep))], (item) => fileKey(item.file));
+  const listed = new Set(shared.map((item) => fileIdentity(item.file.path)));
+  const unshared = [...local.unshared, ...(remote.folderFiles ?? []).filter((file) => known.has(file.threadId)).map((file) => file.path)]
+    .filter((path) => {
+      const id = fileIdentity(path);
+      if (listed.has(id)) return false;
+      listed.add(id);
+      return true;
+    });
   return {
     pages: newestOnce([...local.pages, ...remote.pages.filter(keep)], (page) => page.url),
     apps: newestOnce([...local.apps, ...remote.apps.filter(keep)], (app) => app.messageId),
-    shared: newestOnce([...local.shared, ...sharedFiles(remote.files.filter(keep))], (item) => fileKey(item.file)),
-    unshared: local.unshared,
+    shared,
+    unshared,
   };
 }
 

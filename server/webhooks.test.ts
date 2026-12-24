@@ -89,6 +89,29 @@ afterEach(() => {
 });
 
 describe("WebhookManager", () => {
+  it.each(["post", "run"])("uses the saved thread for %s deliveries and rechecks it before delivery", (delivery) => {
+    const h = harness();
+    h.options.canChooseEventThread = (botId, id) => botId === "sales" && id === "weekly";
+    const { webhook } = h.manager.create({ name: "Orders", botId: "sales", prompt: "Report orders", delivery });
+    expect(() => h.manager.update(webhook.id, { preferredThreadId: "missing" })).toThrow("available conversation");
+    h.manager.update(webhook.id, { preferredThreadId: "weekly" });
+    const restarted = new WebhookManager(h.options);
+    restarted.test(webhook.id, { id: "one" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
+    restarted.rememberReport(webhook.id, "sales", "weekly");
+    restarted.update(webhook.id, { preferredThreadId: null });
+    const reloaded = new WebhookManager(h.options);
+    expect(reloaded.list()[0]?.lastReportedThreadId).toBe("weekly");
+    reloaded.test(webhook.id, { id: "still-here" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("weekly");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBe("weekly");
+    h.options.canChooseEventThread = () => false;
+    restarted.test(webhook.id, { id: "two" });
+    if (delivery === "post") expect(h.posted.at(-1)?.threadId).toBe("post-thread-1");
+    else expect(h.queued.at(-1)?.resultsThreadId).toBeUndefined();
+  });
+
   it("rejects malformed management input before it reaches stored state", () => {
     const h = harness();
     expect(() => h.manager.create({ name: 42, prompt: "Review it", botId: "maus-1" })).toThrow("name");
@@ -707,6 +730,26 @@ describe("turning a webhook back on, Run now, and a deleted bot's webhooks", () 
     h.manager.receive(webhook.endpointId, secret, { payload: { lead: "Ada" }, deliveryId: "outside-1" });
     expect(h.queued).toHaveLength(2);
     expect(h.queued.at(-1)?.byPerson).toBeUndefined();
+  });
+
+  it("keeps a recipe draft off until its first sample event arrives", () => {
+    const h = harness();
+    const { webhook, secret } = h.manager.create({
+      name: "Verify before on", prompt: "Review it", botId: "maus-1", enabled: false, verificationPending: true,
+    });
+    expect(() => h.manager.update(webhook.id, { enabled: true, verificationPending: false }))
+      .toThrow("Send one sample event to this automation's address before turning it on.");
+    h.manager.receive(webhook.endpointId, secret, { payload: { check: "sample" } });
+    expect(h.manager.update(webhook.id, { enabled: true })).toMatchObject({ enabled: true });
+  });
+
+  it("does not let one update clear the verification a later update would turn on", () => {
+    const h = harness();
+    const { webhook } = h.manager.create({
+      name: "Verify before on", prompt: "Review it", botId: "maus-1", enabled: false, verificationPending: true,
+    });
+    expect(h.manager.update(webhook.id, { verificationPending: false })).toMatchObject({ verificationPending: true });
+    expect(() => h.manager.update(webhook.id, { enabled: true })).toThrow("Send one sample event");
   });
 
   it("removes a deleted bot's webhooks for good, with their calls, and cancels their queued work", () => {

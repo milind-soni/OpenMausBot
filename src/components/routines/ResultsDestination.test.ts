@@ -17,12 +17,18 @@ describe("routine result destination", () => {
   it("offers a dedicated thread or visible conversations grouped by folder", () => {
     const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: null, onChange: vi.fn() }));
     expect(html).toContain("Post results to");
+    expect(html).toContain("Same thread as last time");
     expect(html).toContain('value="new" selected=""');
     expect(html).toContain('label="OMB management"');
     expect(html).toContain("Fleet health");
     expect(html).toContain("Everyday chat");
     expect(html).not.toContain("Internal run");
     expect(html).not.toContain("Keep current destination");
+  });
+
+  it("names the previous thread in the default option when it is available", () => {
+    const html = renderToStaticMarkup(createElement(ResultsDestination, { bot, value: null, lastReportedThreadId: "health", onChange: vi.fn() }));
+    expect(html).toContain("Same thread as last time (Fleet health)");
   });
 
   it("preserves a legacy destination on unrelated edits", () => {

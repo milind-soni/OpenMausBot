@@ -2,7 +2,7 @@
 # Build both server and renderer from this checkout, never mix release artifacts.
 FROM node:24.15.0-bookworm-slim AS build
 WORKDIR /src
-RUN npm install -g pnpm@10.33.0
+RUN npm install -g pnpm@10.33.0 --no-audit --no-fund
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/docs/package.json ./apps/docs/package.json
@@ -27,12 +27,13 @@ RUN curl -fsSL https://github.com/podman-container-tools/podman/releases/downloa
     && install -m 0755 /tmp/bin/podman-remote-static-linux_amd64 /usr/local/bin/podman \
     && rm /tmp/podman.tgz /tmp/bin/podman-remote-static-linux_amd64
 WORKDIR /app
+# Install optional engine CLIs beneath the per-commit app files and drop the npm cache in the same layer.
+ARG ENGINES=""
+RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g --no-audit --no-fund $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi
 COPY --from=build --chown=maus:maus /src/dist-native/duckdb/linux-x64 ./duckdb
 COPY --from=build --chown=maus:maus /src/dist-server ./dist-server
 COPY --from=build --chown=maus:maus /src/dist ./dist
 COPY --from=build --chown=maus:maus /src/skills ./skills
-ARG ENGINES=""
-RUN if [ -n "$ENGINES" ]; then npm install -g $ENGINES; fi
 ENV HOME=/data \
     OMB_DUCKDB_DIR=/app/duckdb \
     OMB_DATA_DIR=/data/.openmausbot \

@@ -11,6 +11,7 @@ export interface RoutineIntervalWindow {
 }
 
 export type RoutineSchedule =
+  | { type: "event" }
   | RoutineCronSchedule
   | LimitResetSchedule
   | { type: "once"; at: number }
@@ -28,7 +29,7 @@ export type RoutineSchedule =
   };
 
 export type RoutineScheduleInput =
-  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" }>
+  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" | "event" }>
   | LimitResetScheduleInput
   | {
     type: "interval";
@@ -44,7 +45,7 @@ export type RoutineScheduleInput =
 
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineTarget = "bot" | "room-goal";
+export type RoutineTarget = "bot" | "room-goal" | "room-message";
 export type RoutineGoalStatus =
   | "completed"
   | "needs-input"
@@ -69,6 +70,41 @@ export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "startup" | 
  * new inbox mail since the last check, `runs` other routines' finished runs. Nothing new means no AI turn. */
 export type RoutineCheck = "calendar" | "mail" | "runs";
 export const ROUTINE_CHECKS: readonly RoutineCheck[] = ["calendar", "mail", "runs"];
+
+/** The apps a routine's mail and calendar checks read: `mail` reads Gmail and Outlook, `calendar` Google Calendar. */
+export type RoutineCheckApp = "gmail" | "googlecalendar" | "outlook";
+export const ROUTINE_CHECK_APPS: readonly RoutineCheckApp[] = ["gmail", "googlecalendar", "outlook"];
+/** The connected account (its id) a routine's checks and its runs use in each app; an app left out uses the one the
+ * checks pick by themselves, which stays the same until it is gone. */
+export type RoutineCheckAccounts = Partial<Record<RoutineCheckApp, string>>;
+
+/** A JSON value a routine's script keeps or is given. */
+export type RoutineScriptJson = null | boolean | number | string | RoutineScriptJson[] | { [key: string]: RoutineScriptJson };
+
+/** A program a routine runs on each tick before any AI turn, with no AI: it returns nothing to stay quiet, or
+ * `{ state?, done?, send? }` (server/routine-script.ts). `uses` lists the tools it calls, read from its code when it was
+ * saved, which is what the person approved; `sha256` is the hash of `code`. */
+export interface RoutineScript {
+  code: string;
+  args?: RoutineScriptJson;
+  sha256: string;
+  uses: string[];
+}
+
+/** What a routine's script did last, and what it keeps for its next run. */
+export interface RoutineScriptRun {
+  /** A parked script resumes on a matching delivery or its absolute deadline. */
+  resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
+  state?: RoutineScriptJson;
+  /** Runs that ended without an error. */
+  runs: number;
+  /** Errors in a row; a run that ends well sets it back to 0. */
+  failures: number;
+  outcome: "quiet" | "sent" | "held" | "failed" | "done";
+  /** Its console lines, and the error of a run that failed. */
+  output?: string;
+  at: number;
+}
 
 /** What a routine's runs may do. `read-and-draft`: read Gmail and Google Calendar and write reply drafts; every other
  * tool is refused outright, never turned into a card. Missing means the bot's own level. */
@@ -141,29 +177,58 @@ export function isCountedSkip(run: Pick<RoutineRun, "skipped">): boolean {
  * indicators count, or one exact status. */
 export type RoutineRunStatusFilter = "all" | "problems" | RoutineRunStatus;
 
+/** A computer a routine's runs can be kept on: the person's own, the Local VM, the cloud computer, or the built-in browser only. */
+export type RoutineComputer = "local" | "vm" | "cloud" | "browser";
+export const ROUTINE_COMPUTERS: readonly RoutineComputer[] = ["local", "vm", "cloud", "browser"];
+
 export interface Routine {
   id: string;
   name: string;
   prompt: string;
   target: RoutineTarget;
   botId: string;
-  /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
+  /** Present when a routine runs for several bots; the primary bot is first. */
+  botIds?: string[];
+  /** Some assigned bots are hidden from this viewer. */
+  readOnly?: boolean;
+  /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
+  /** The bots picked from the @ list for a room message's words, so a name several bots share reaches the one meant.
+   * A pick never adds a bot the words do not name. */
+  mentions?: string[];
   runOn: RoutineRunOn;
+  /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */
+  useLentComputer?: true;
   enabled: boolean;
   schedule: RoutineSchedule;
   durationMinutes: number;
   /** How many minutes a run may take before it is stopped, 5 to 1,440. Missing means the default limit on its work:
    * ROUTINE_RUN_LIMIT_MINUTES, or ROUTINE_GOAL_RUN_LIMIT_MINUTES for a room goal. */
   timeoutMinutes?: number;
+  /** The most AI runs its checks may start in any 24 hours; absent takes the server default of 24. */
+  maxAiRunsPerDay?: number;
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Each run continues the same conversation thread as the previous run instead of starting a new one. */
+  sameConversation?: boolean;
   /** The model each run's thread uses instead of its bot's. Missing means the bot's model. */
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
+  /** What a run missed while nothing could start it does once OpenMausBot is back: skip it, or run the newest one late. */
+  misfire?: "skip" | "catch_up";
+  /** How late the newest missed occurrence may still run, in minutes, 5 to 10080; only with `catch_up`. Missing means
+   * twelve hours. */
+  catchUpMaxMinutes?: number;
+  /** The person's own line, shown after the bot's name by the phone push of a finished run. Missing keeps the usual one. */
+  pushLine?: string;
   checks?: RoutineCheck[];
+  /** The account its checks read in an app with several, kept only with `checks`. */
+  accounts?: RoutineCheckAccounts;
+  /** Runs on each tick in place of checks; its `send` starts the AI run. */
+  script?: RoutineScript;
+  scriptRun?: RoutineScriptRun;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
   /** When its checks last read everything and found nothing for the AI. */
@@ -189,7 +254,11 @@ export interface Routine {
   heldFor?: RoutineHoldCause;
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
+  /** The computer each run works on, kept from the chat the routine was made in when that chat was set to one.
+   * Missing means the bot's own Works on setting. */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -206,8 +275,12 @@ export interface RoutineRun {
   target: RoutineTarget;
   goalStatus?: RoutineGoalStatus;
   botId: string;
+  /** Its lane's occurrence id when its routine ran for several bots; kept when the bots change. */
+  laneId?: string;
   groupId?: string;
   runOn: RoutineRunOn;
+  /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
+  useLentComputer?: true;
   scheduledFor: number;
   status: RoutineRunStatus;
   manual: boolean;
@@ -219,13 +292,16 @@ export interface RoutineRun {
   /** Room task created for a team-goal run. */
   executionThreadId?: string;
   sourceThreadId?: string;
+  /** The routine's own computer when the run started (Routine.computer). */
+  computer?: RoutineComputer;
   resultsThreadId?: string;
   threadId?: string;
   startedAt?: number;
   finishedAt?: number;
   output?: string;
-  /** Catalog key for `output` when it is one of the server's fixed lines; `output` keeps the English. */
+  /** Catalog key and params for `output` when it is one of the server's fixed lines; `output` keeps the English. */
   outputCode?: string;
+  outputParams?: ServerTextParams;
   /** Catalog key and params for `error` and for `attention` when the server wrote them from a fixed line. A client words
    * one only while its field still reads as that line's English; the field always keeps the English. */
   errorCode?: string;
@@ -233,7 +309,8 @@ export interface RoutineRun {
   attentionCode?: string;
   attentionParams?: ServerTextParams;
   error?: string;
-  /** A failed run whose reply still came back: only a step it ran failed or wasn't allowed. */
+  /** The turn stopped on a step it ran that failed or wasn't allowed; a failed run with this and an output is partly
+   * done. */
   partial?: boolean;
   /** Set when the run used its one automatic second start, and why. */
   retried?: RoutineRetryCause;
@@ -248,6 +325,8 @@ export interface RoutineRun {
   report?: RoutineRunReport;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
+  /** The routine's push line as it stood before the run started. */
+  pushLine?: string;
   /** The items its routine's checks handed this run, so they are kept or released once it ends. */
   checkKey?: string;
   /** On a missed row that stands for occurrences skipped for one cause: how many, the first and last scheduled time,
@@ -257,32 +336,56 @@ export interface RoutineRun {
   seenAt?: number;
 }
 
+/** How many characters of a routine's push line are kept. */
+export const ROUTINE_PUSH_LINE_MAX = 100;
+
 export interface RoutineInput {
   name: string;
   prompt: string;
   target?: RoutineTarget;
   botId: string;
+  /** Bots it runs for, `botId` first. Omitted on an update, they stay; null or a list of `botId` alone clears the others. */
+  botIds?: string[] | null;
   groupId?: string | null;
+  /** The bots picked from the @ list for a room message's words. `null` clears them; omission preserves them on an
+   * update that keeps the words. */
+  mentions?: string[] | null;
   runOn?: RoutineRunOn;
+  /** May use the person's lent computer; only a bot routine on a server only they use can. */
+  useLentComputer?: boolean;
   enabled?: boolean;
   schedule: RoutineScheduleInput;
   durationMinutes?: number;
   /** `null` explicitly removes the limit; omission preserves it on updates. */
   timeoutMinutes?: number | null;
+  /** A higher daily cap for the AI runs its checks start; `null` goes back to the default. Omission preserves it. */
+  maxAiRunsPerDay?: number | null;
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Reuse the previous run's thread. Omission preserves the setting on updates, and `false` clears it. */
+  sameConversation?: boolean;
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
+  /** Omission preserves it on updates; a routine created without it catches up the newest run it missed, within twelve hours. */
+  misfire?: "skip" | "catch_up" | null;
+  /** `null` clears it back to twelve hours; omission preserves it. Kept only with `misfire: "catch_up"`. */
+  catchUpMaxMinutes?: number | null;
+  /** `null` or an empty line removes it; omission preserves it on updates. */
+  pushLine?: string | null;
   /** `null` explicitly removes them on updates; omission preserves them. */
   checks?: RoutineCheck[] | null;
+  /** `null` removes the choice, so every app reads the account its checks pick; omission preserves it. */
+  accounts?: RoutineCheckAccounts | null;
   access?: RoutineAccess | null;
   deliver?: RoutineDelivery | null;
   attachments?: RoutineContextAttachment[];
   /** Omission preserves routing; null resets it to the bot's main thread (on a Team Cloud, a results chat everyone who
    * sees the bot reads); RESULTS_JUST_ME, on a Team Cloud only, the person's own private chat with the bot. */
   resultsThreadId?: string | null;
+  /** Omission preserves it on updates; null clears it, so runs follow the bot's Works on setting again. */
+  computer?: RoutineComputer | null;
 }
 
 /** On a Team Cloud, "Just me": the routine reports into the person's own private chat with the bot, theirs alone. */

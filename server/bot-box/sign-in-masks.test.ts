@@ -33,6 +33,7 @@ function volume(name: string) {
     opencode: join(home, ".local", "share", "opencode", "auth.json"),
     pi: join(home, ".pi", "agent", "auth.json"),
     muse: join(home, ".config", "muse", "auth.json"),
+    copilot: join(home, ".copilot", "config.json"),
   };
   for (const file of Object.values(signIns)) put(file, `{"token":"${file}"}`);
   const edge = join(edgeCertificateStorage(home), "certificates", "site.key");
@@ -88,8 +89,15 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, signIns.claude)).toBe("none");
   });
 
+  it("a Copilot bot keeps the login `copilot login` left on this server, and no other engine's bot reads it", () => {
+    const plan = cloud.plan({ env: { HOME: home }, engine: "copilotAgent" });
+    expect(visibleInBox(plan, signIns.copilot)).toBe("rw");
+    for (const other of [signIns.claude, signIns.codex, signIns.grok]) expect(visibleInBox(plan, other), other).toBe("none");
+    for (const engine of ["claudeAgent", "codex"]) expect(visibleInBox(cloud.plan({ env: { HOME: home }, engine }), signIns.copilot), engine).toBe("none");
+  });
+
   it("a process of no signed-in engine (a shell step, an MCP server) keeps no sign-in at all", () => {
-    for (const plan of [cloud.plan({ env: { HOME: home } }), cloud.plan({ env: { HOME: home }, engine: "cursorAgent" })]) {
+    for (const plan of [cloud.plan({ env: { HOME: home } }), cloud.plan({ env: { HOME: home }, engine: "customAcp" })]) {
       for (const file of Object.values(signIns)) expect(visibleInBox(plan, file), file).toBe("none");
     }
   });
@@ -191,11 +199,12 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   });
 
   it("every boxed spawn of an engine that signs in in HOME names its engine, or its bots would lose their login", () => {
-    const files = ["claude.ts", "claude-keepwarm.ts", "codex.ts", "pi.ts", "muse-code.ts", "acp/core.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
+    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
     let checked = 0;
     for (const file of files) {
       const source = readFileSync(join(import.meta.dirname, "..", "drivers", file), "utf8");
-      for (const match of source.matchAll(/\b(?:spawnCli|execCliBoxed)\(/g)) {
+      // Claude's processes start through the SDK's spawn hook, claudeSpawner, with the box options its caller gives.
+      for (const match of source.matchAll(/\b(?:spawnCli|execCliBoxed|claudeSpawner)\(/g)) {
         let depth = 0, end = match.index;
         for (; end < source.length; end++) {
           if (source[end] === "(") depth++;
@@ -208,6 +217,6 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
       }
     }
     expect(checked).toBeGreaterThanOrEqual(12);
-    expect(readFileSync(join(import.meta.dirname, "..", "drivers", "claude-keepwarm.ts"), "utf8")).toMatch(/box: \{ ro: \[dir\], engine: "claudeAgent" \}/);
+    expect(readFileSync(join(import.meta.dirname, "..", "drivers", "claude-keepwarm.ts"), "utf8")).toMatch(/box: \{ ro: \[dir\b.*\], engine: "claudeAgent" \}/);
   });
 });

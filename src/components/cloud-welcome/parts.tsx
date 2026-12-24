@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode, type Ref } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 
 export const PRIMARY = "ui-button ui-button-primary min-h-9 px-4 text-[14px]";
 export const SECONDARY = "ui-button min-h-9 px-4 text-[14px]";
@@ -36,7 +36,7 @@ export function Footer({ children, className }: { children: ReactNode; className
 
 /** The name this app keeps for the server open in the window; My Cloud wherever the app has none. */
 export function useCloudName(): string {
-  const team = useStore().state.config?.team?.name?.trim();
+  const team = useStoreSelector((s) => s.config?.team?.name?.trim());
   const bridge = window.ogb?.workspaces;
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {

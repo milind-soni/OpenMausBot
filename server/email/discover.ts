@@ -102,15 +102,42 @@ export function parseAutoconfig(xml: string, domain: string): MailCandidates {
   return out;
 }
 
-export const liveDiscoverDeps = (allowed: (url: URL) => Promise<boolean>): DiscoverDeps => ({
+export const liveDiscoverDeps = (allowed: (url: URL) => Promise<boolean>, fetchImpl: typeof fetch = fetch): DiscoverDeps => ({
   async fetchText(address) {
     const url = new URL(address);
     if (url.protocol !== "https:" || !await allowed(url).catch(() => false)) return null;
     try {
-      const answer = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(FETCH_MS), headers: { accept: "text/xml,application/xml" } });
-      if (!answer.ok) return null;
-      const text = await answer.text();
-      return text.length > MAX_BODY ? null : text;
+      const answer = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(FETCH_MS), headers: { accept: "text/xml,application/xml" } });
+      if (!answer.ok) {
+        await answer.body?.cancel().catch(() => {});
+        return null;
+      }
+      const lengthHeader = answer.headers.get("content-length");
+      const declared = lengthHeader === null ? NaN : Number(lengthHeader);
+      if (Number.isFinite(declared) && declared > MAX_BODY) {
+        await answer.body?.cancel().catch(() => {});
+        return null;
+      }
+      const reader = answer.body?.getReader();
+      if (!reader) {
+        const text = await answer.text();
+        return Buffer.byteLength(text, "utf8") > MAX_BODY ? null : text;
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          size += value.byteLength;
+          if (size > MAX_BODY) return null;
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      return Buffer.concat(chunks).toString("utf8");
     } catch { return null; }
   },
   mx: async (domain) => (await resolveMx(domain).catch(() => [])).sort((a, b) => a.priority - b.priority).map((record) => record.exchange.toLowerCase()),

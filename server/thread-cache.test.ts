@@ -5,7 +5,7 @@ import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { Store } from "./store.ts";
-import { approxBytes, ThreadCache, THREAD_IDLE_MS } from "./thread-cache.ts";
+import { approxBytes, ThreadCache, threadCacheMaxBytes, THREAD_IDLE_MS } from "./thread-cache.ts";
 import type { Message } from "./store.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
@@ -49,6 +49,42 @@ describe("Store message cache", () => {
     const after = store.messagesFor(bot.threadId);
     expect(after).not.toBe(before);
     expect({ messages: after, leaf: store.activeLeaf(bot.threadId), path: store.activePath(bot.threadId) }).toEqual(snapshot);
+  });
+
+  it("returns independent paths and follows earlier leaves after a reply changes parent", () => {
+    const store = new Store(selection);
+    const { threadId } = store.createBot({}, { seedMessages: false });
+    const first = store.appendMessage(threadId, { role: "user", kind: "text", text: "first" });
+    const reply = store.appendMessage(threadId, { role: "bot", kind: "text", text: "reply", turnId: "old" });
+    const last = store.appendMessage(threadId, { role: "bot", kind: "text", text: "last", turnId: "new" });
+    const path = store.activePath(threadId);
+    expect(path.pop()).toBe(last);
+    expect(store.activePath(threadId)).toEqual([first, reply, last]);
+    expect(store.activePath(threadId, reply.id)).toEqual([first, reply]);
+    expect(store.activePath(threadId, "missing")).toEqual([]);
+
+    const moved = store.patchMessage(threadId, last.id, { parentId: first.id })!;
+    expect(store.activePath(threadId)).toEqual([first, moved]);
+    expect(store.markTerminalAssistantMessage(threadId, "old")).toBeNull();
+    expect(store.markTerminalAssistantMessage(threadId, "new")?.id).toBe(last.id);
+    expect(store.activePath(threadId, reply.id)).toEqual([first, reply]);
+  });
+
+  it("respects a stored earlier leaf, a new sibling and a parent inserted after its children", () => {
+    const store = new Store(selection);
+    const { id, threadId } = store.createBot({}, { seedMessages: false });
+    const first = store.appendMessage(threadId, { role: "user", kind: "text", text: "first" });
+    const reply = store.appendMessage(threadId, { role: "bot", kind: "text", text: "reply", turnId: "old" });
+    const other = store.createTask(id, "Other", false)!;
+    store.importTranscript(other.threadId, [first, reply], first.id);
+    expect(store.activePath(other.threadId)).toEqual([first]);
+    expect(store.markTerminalAssistantMessage(other.threadId, "old")).toBeNull();
+    const sibling = store.appendMessage(other.threadId, { role: "bot", kind: "text", text: "retry" });
+    expect(store.activePath(other.threadId)).toEqual([first, sibling]);
+    const inserted = store.insertMessageAfter(other.threadId, first.id, { role: "bot", kind: "text", text: "note" });
+    const ids = (leaf?: string) => store.activePath(other.threadId, leaf).map((m) => m.id);
+    expect(ids()).toEqual([first.id, inserted.id, sibling.id]);
+    expect(ids(reply.id)).toEqual([first.id, inserted.id, reply.id]);
   });
 
   it("keeps a conversation someone used within the idle window", () => {
@@ -155,5 +191,50 @@ describe("the transcript cache's count of a thread with live screens", () => {
     const kept = store.messagesFor(bot.threadId).filter((message) => message.kind === "screen" && message.png).length;
     expect(kept).toBe(4);
     expect(cache.approxBytes).toBeLessThan(5 * 200_000 + 100_000);
+  });
+});
+
+describe("the transcript cache's size and its idle sweep", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("holds 48 MB of transcripts on a small box and 256 MB above it, unless OMB_THREAD_CACHE_MB says otherwise", () => {
+    expect(threadCacheMaxBytes({}, true)).toBe(48 * 1024 * 1024);
+    expect(threadCacheMaxBytes({}, false)).toBe(256 * 1024 * 1024);
+    expect(threadCacheMaxBytes({ OMB_THREAD_CACHE_MB: "96" }, true)).toBe(96 * 1024 * 1024);
+    expect(threadCacheMaxBytes({ OMB_THREAD_CACHE_MB: "512" }, false)).toBe(512 * 1024 * 1024);
+    for (const unusable of ["0", "-4", "many", ""]) expect(threadCacheMaxBytes({ OMB_THREAD_CACHE_MB: unusable }, true)).toBe(48 * 1024 * 1024);
+  });
+
+  it("keeps a quarter of the cap for other transcripts while one huge busy conversation fills it alone", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const rows = (id: string, size: number) => ({ messages: [{ id: `${id}-1`, at: 1, role: "bot", kind: "text", text: "x".repeat(size) } as Message], activeLeafId: null });
+    const busy = new Set(["huge"]);
+    const cache = new ThreadCache(() => busy, 10_000);
+    cache.load("huge", rows("huge", 20_000));
+    for (const id of ["a", "b"]) { cache.load(id, rows(id, 1_000)); vi.setSystemTime(Date.now() + 6_000); }
+    cache.load("c", rows("c", 1_000));
+    expect([cache.get("a"), cache.get("b"), cache.get("c")].every(Boolean)).toBe(true);
+    vi.setSystemTime(Date.now() + 6_000);
+    cache.load("d", rows("d", 1_000));
+    // The others held more than a quarter of the cap: only the least recently used of them went.
+    expect(cache.size).toBe(4);
+    expect(cache.get("a")).toBeUndefined();
+    expect(["huge", "b", "c", "d"].every((id) => cache.get(id) !== undefined)).toBe(true);
+  });
+
+  it("gives an idle transcript back on its timer with no read, keeps a busy one, and stops the timer once empty", () => {
+    const rows = (id: string, size: number) => ({ messages: [{ id: `${id}-1`, at: 1, role: "bot", kind: "text", text: "x".repeat(size) } as Message], activeLeafId: null });
+    vi.useFakeTimers();
+    const busy = new Set(["b"]);
+    const cache = new ThreadCache(() => busy, 1_000_000);
+    cache.load("a", rows("a", 1_000));
+    cache.load("b", rows("b", 1_000));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(THREAD_IDLE_MS + 60_000);
+    expect(cache.size).toBe(1);
+    busy.clear();
+    vi.advanceTimersByTime(60_000);
+    expect(cache.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

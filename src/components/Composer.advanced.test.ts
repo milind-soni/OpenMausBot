@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot, Group } from "@/state/store";
+import type { Bot, Group, InstanceInfo } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { setCallMode } from "@/lib/call-mode";
 import { BOT_BUTTON, botButtonTone } from "@/lib/bot-button";
@@ -18,14 +18,16 @@ const fixture = vi.hoisted(() => ({
   groupCall: null as Record<string, unknown> | null,
   model: null as Record<string, unknown> | null,
   config: undefined as unknown,
+  instances: null as InstanceInfo[] | null,
+  queued: null as Record<string, Array<{ queueId: string; text: string }>> | null,
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: [{
+    state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: fixture.instances ?? [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
-    }] },
+    }], pendingQueued: fixture.queued ?? original.initialState.pendingQueued },
     dispatch: fixture.dispatch,
   }) };
 });
@@ -81,6 +83,15 @@ const type = (value: string) => {
   });
 };
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+/** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
+function pointBridge(start: { available: boolean; enabled: boolean }) {
+  let now = { ...start, accessibility: true };
+  const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
+  vi.stubGlobal("ogb", { pointAndAsk: bridge });
+  return bridge;
+}
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+
 function openPlus() {
   click(plus());
   expect(popover()).not.toBeNull();
@@ -89,6 +100,8 @@ function openPlus() {
 beforeEach(() => {
   fixture.agentsMcp = true;
   fixture.config = undefined;
+  fixture.instances = null;
+  fixture.queued = null;
   fixture.call = null;
   fixture.groupCall = null;
   fixture.model = null;
@@ -129,7 +142,7 @@ describe("the Advanced composer in a bot chat", () => {
     expect(tools.querySelector("[data-composer-plus]")).not.toBeNull();
     expect(plus()?.getAttribute("aria-label")).toBe("Add");
     expect(classes("[data-composer-plus]")).toEqual(expect.arrayContaining(["size-8", "text-ink-secondary"]));
-    for (const gone of ["Attach a file", "Teach a task", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
+    for (const gone of ["Attach a file", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
     expect(container.querySelector('[aria-label$="for Claude"]')).toBeNull();
     expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
@@ -141,12 +154,25 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.call?.fill).toBeUndefined();
   });
 
-  it("holds attach, Work until done, Teach a task, where it works, the approval level and the call mode in the +", () => {
+  it("holds attach, Work until done, where it works, the approval level and the call mode in the +", () => {
     render({ bot });
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach", "place", "approval", "call:turns", "call:live"]);
+    expect(keys()).toEqual(["attach", "goal", "place", "approval", "call:turns", "call:live"]);
     expect(item("approval")!.textContent).toContain("Before Atlas acts");
     expect(item("place")!.textContent).toContain("Works on");
+  });
+
+  it("holds Show and tell after Work until done on this Mac's own app, shown as on while it is, and choosing it then turns it off", async () => {
+    const bridge = pointBridge({ available: true, enabled: true });
+    render({ bot });
+    await settle();
+    openPlus();
+    expect(keys()).toEqual(["attach", "goal", "show-and-tell", "place", "approval", "call:turns", "call:live"]);
+    expect(item("show-and-tell")!.className).toContain("bg-menu-active");
+    click(item("show-and-tell"));
+    await settle();
+    expect(bridge.set).toHaveBeenCalledWith(false);
+    expect(container.querySelector("[data-show-and-tell-hint]")).toBeNull();
   });
 
   it("attaches through the file picker", () => {
@@ -157,22 +183,18 @@ describe("the Advanced composer in a bot chat", () => {
     expect(picker).toHaveBeenCalledOnce();
   });
 
-  it("starts a /learn draft from Teach a task, ahead of anything typed", () => {
-    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "how I file expenses", attachments: [] });
+  it("uploads an image through the image route when the session cannot read the engine list", async () => {
+    fixture.instances = [];
+    const uploads = vi.fn(async (_url: string) => new Response(JSON.stringify({ path: "/api/attachments/abc.png", mime: "image/png", bytes: 3 }),
+      { status: 201, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", uploads);
     render({ bot });
-    openPlus();
-    click(item("teach"));
-    expect(container.querySelector("textarea")!.value).toBe("/learn how I file expenses");
-  });
-
-  it.each([
-    ["skill authoring is off", () => { fixture.config = { features: { skillAuthoring: false } }; }],
-    ["the engine can't run agents", () => { fixture.agentsMcp = false; }],
-  ])("leaves Teach a task out when %s", (_, setup) => {
-    setup();
-    render({ bot });
-    openPlus();
-    expect(keys()).not.toContain("teach");
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new File([new Uint8Array([1, 2, 3])], "check.png", { type: "image/png" })] });
+    flushSync(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    const called = (fragment: string) => uploads.mock.calls.some(([url]) => String(url).includes(fragment));
+    await vi.waitFor(() => expect(called("/api/attachments?uploadId=")).toBe(true));
+    expect(called("/api/files?")).toBe(false);
   });
 
   it("shows Work until done as a chip only while it is on", () => {
@@ -225,6 +247,38 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.call).toMatchObject({ placement: "composer", modeMenu: false });
   });
 
+  it("stops and sends a queued image when the working engine cannot steer images", () => {
+    fixture.instances = [{
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
+      capabilities: { queueing: true, steerImages: false }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
+    }];
+    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />' }] };
+    render({ bot: { ...bot, busy: true } });
+    const stop = [...container.querySelectorAll("button")].find((button) => button.textContent === "Stop and send");
+    expect(stop).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Steer queued message now"]')).toBeNull();
+    click(stop!);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({
+      type: "interrupt", botId: bot.id, threadId: bot.threadId,
+    }));
+    expect(fixture.dispatch.mock.calls.map(([action]) => action).some((action) => action.type === "steerQueued")).toBe(false);
+  });
+
+  it("keeps Steer for a queued image when the engine takes images mid-turn", () => {
+    fixture.instances = [{
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
+      capabilities: { queueing: true, steerImages: true }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
+    }];
+    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />' }] };
+    render({ bot: { ...bot, busy: true } });
+    const steer = [...container.querySelectorAll("button")].find((button) => button.textContent === "Steer");
+    expect(steer).not.toBeNull();
+    click(steer!);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({
+      type: "steerQueued", botId: bot.id, threadId: bot.threadId, queueId: "q-image",
+    }));
+  });
+
   it("keeps the model in the footer while the conversation loads, with the tools put away", () => {
     render({ bot: { ...bot, awaitingThreadSnapshot: true } });
     expect(plus()).toBeNull();
@@ -238,7 +292,7 @@ describe("the Advanced composer in a room", () => {
     expect(container.querySelector("[data-test-model]")).toBeNull();
     expect(fixture.groupCall).toBeNull();
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach"]);
+    expect(keys()).toEqual(["attach", "goal"]);
     expect(item("goal")!.textContent).toBe("Finish together");
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "hello room", attachments: [] });
     render({ group: room, members: [bot, peer] });

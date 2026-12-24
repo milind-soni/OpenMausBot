@@ -143,6 +143,28 @@ describe("saved apps on the apps page", () => {
     expect(host.querySelector(`[data-local-app-view="${SAMPLE.id}"]`)?.getAttribute("data-local-app-state")).toBe("live");
   });
 
+  it("offers no Rename or Remove on a sample this person may not change, and still opens it", async () => {
+    const theirs = app("la_theirs00000000000", "Their board", { canChange: false });
+    saved = [{ ...SAMPLE, canChange: false }, theirs];
+    await show();
+    expect(button(card(SAMPLE.id), "More for Ledger")).toBeUndefined();
+    act(() => button(card(theirs.id), "More for Their board").click());
+    expect(menuItem("Rename")).toBeDefined();
+    expect(menuItem("Remove")).toBeDefined();
+    act(() => button(card(SAMPLE.id), "Open Ledger").click());
+    await settle();
+    expect(host.querySelector(`[data-local-app-view="${SAMPLE.id}"]`)?.getAttribute("data-local-app-state")).toBe("live");
+    expect(calls.some((call) => call.method !== "GET")).toBe(false);
+  });
+
+  it("offers Rename and Remove on a sample this person may change", async () => {
+    saved = [{ ...SAMPLE, canChange: true }];
+    await show();
+    act(() => button(card(SAMPLE.id), "More for Ledger").click());
+    expect(menuItem("Rename")).toBeDefined();
+    expect(menuItem("Remove")).toBeDefined();
+  });
+
   it("opens an app in its own window on the desktop", async () => {
     const openWindow = vi.fn(async () => true);
     vi.stubGlobal("ogb", { localApps: { openWindow, openChat: vi.fn() } });
@@ -287,6 +309,15 @@ describe("installing a saved app on this computer", () => {
     await settle();
     expect(bridge.install).toHaveBeenCalledWith({ id: SAMPLE.id, name: "Ledger" });
     expect(card(SAMPLE.id).querySelector("[data-local-app-installed]")).not.toBeNull();
+  });
+
+  it("keeps Install on a sample this person may not change, without Rename or Remove", async () => {
+    saved = [{ ...SAMPLE, canChange: false }];
+    await show();
+    act(() => button(card(SAMPLE.id), "More for Ledger").click());
+    expect(menuItem("Install on this computer")).toBeDefined();
+    expect(menuItem("Rename")).toBeUndefined();
+    expect(menuItem("Remove")).toBeUndefined();
   });
 
   it("says so in one line when a launcher couldn't be written", async () => {

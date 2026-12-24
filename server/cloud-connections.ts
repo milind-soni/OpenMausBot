@@ -9,6 +9,7 @@ import { basename, isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../shared/package-format.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
+import { isPersonalKey } from "./composio-project.ts";
 import type { ComposioIdentity } from "./composio-share.ts";
 import type { AppConfig } from "./config.ts";
 import type { EmailAccount } from "./email/store.ts";
@@ -137,6 +138,12 @@ function movingKeys(cfg: AppConfig): Array<{ provider: Provider; fragment: Parti
   });
 }
 
+/** Every key provider this server has a key for, also one whose model address stays here (movingKeys leaves those out
+ * of the list): a copy writes no key over one of these. */
+export function heldKeys(cfg: AppConfig): string[] {
+  return KEY_PROVIDERS.filter((provider) => provider.config(cfg)).map((provider) => `key:${provider.id}`);
+}
+
 export interface ConnectionSources {
   config: AppConfig;
   mcpAuth(name: string, url: string): McpAuthState;
@@ -225,6 +232,7 @@ export function answerConnection(id: string, sources: HandoffSources):
   }
   if (id === "composio") {
     const apiKey = cfg.composio?.apiKey?.trim(), userId = cfg.composio?.userId;
+    if (apiKey && isPersonalKey(apiKey)) return { ok: false, error: "A personal Composio key stays on this computer. Paste it in My Cloud's Settings as well to use the same apps there." };
     return apiKey && userId ? { ok: true, connection: { composio: { apiKey, userId } } } : { ok: false, error: "Connected apps here use OpenMausBot's service." };
   }
   if (id === "email") {
@@ -269,7 +277,7 @@ export function connectionFingerprints(nonce: string, sources: Pick<HandoffSourc
   }
   for (const { provider, fragment } of movingKeys(cfg)) out[`key:${provider.id}`] = fingerprint(nonce, fragment);
   const apiKey = cfg.composio?.apiKey?.trim(), userId = cfg.composio?.userId;
-  if (apiKey && userId) out.composio = fingerprint(nonce, { apiKey, userId });
+  if (apiKey && userId && !isPersonalKey(apiKey)) out.composio = fingerprint(nonce, { apiKey, userId });
   return out;
 }
 

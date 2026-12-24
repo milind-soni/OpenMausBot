@@ -88,6 +88,16 @@ describe("the composer's context button", () => {
     expect(panel()).toBeNull();
   });
 
+  it("is one gauge before and after the first reading: the needle rests like the plain icon, then points at the level", async () => {
+    const needle = () => trigger().querySelector("[data-context-gauge] path:last-child")!.getAttribute("transform");
+    await render({ bot: chat({ tokens: 0, window: 0 }) });
+    expect(needle()).toBe("rotate(45 12 14)");
+    await render({ bot: chat({ tokens: 100_000, window: 200_000 }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context 50%");
+    expect(needle()).toBe("rotate(0 12 14)");
+    expect(trigger().querySelector("circle"), "no ring that reads as a spinner").toBeNull();
+  });
+
   it("names the Start fresh chord on its menu row", async () => {
     const win = globalThis.window as unknown as { ogb?: { platform?: string } };
     win.ogb = { platform: "win32" };
@@ -328,6 +338,8 @@ describe("the composer's context button", () => {
     expect(posted()).toEqual([["/api/groups/g1/members/s/compact", {}]]);
     await render({ group: { id: "g1", memberContext: null } as unknown as Group, members });
     expect(words()).toContain("No reading yet");
+    expect(panel()!.className).toContain("overflow-x-hidden");
+    expect(panel()!.querySelector("[class*='whitespace-normal']")).toBeTruthy();
   });
 
   it("in Advanced mode adds each room bot's tokens under its share, and keeps them out of Simple mode", async () => {

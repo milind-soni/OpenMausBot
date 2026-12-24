@@ -5,20 +5,21 @@ import { t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { setThreadsUnfolded, useThreadsUnfolded } from "@/lib/thread-fold-preferences";
+import { useThreadsChosenOn } from "@/lib/thread-preferences";
 import type { Action, AppState, Bot } from "@/state/store";
 import { botOpensTo } from "@/state/thread-navigation";
 import { canUnfold, openThreadPinned, threadLabels, type LabelRow } from "./sidebar-thread-labels";
 import { isWorking } from "./SidebarThreadRow";
-import { showAllConversations } from "./bot-panel/Conversations";
+import { openBotSettings } from "./bot-panel/panel-link";
 import { reducedMotion } from "./MenuMotion";
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { MainThreadMark } from "./SidebarRowMarkers";
 
-const SLOT = "pointer-events-none absolute end-[30px] top-1.5 flex size-6 items-center justify-center rounded-lg text-ink-secondary opacity-0 transition-opacity hover:bg-raised hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-md:hidden touch:pointer-events-auto touch:opacity-70 motion-reduce:transition-none";
+const SLOT = "pointer-events-none absolute end-[30px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-lg text-ink-secondary opacity-0 transition-opacity hover:bg-raised hover:text-ink group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100 focus-visible:opacity-100 max-md:hidden touch:pointer-events-auto touch:opacity-70 motion-reduce:transition-none";
 const ROW = "group/label relative flex h-8 w-full min-w-0 items-center gap-2 rounded-lg ps-2.5 pe-2 text-start text-[13px] leading-[18px] outline-none transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none";
 /** Below tablet width a row's hover controls show at rest, so the fold chevron does too, under the row's ⋯ (its time
  * sits where it is on a wide row): a bot unfolded in a wide window can still be folded after the window narrows. */
-const FOLD_SLOT = cn(SLOT, "max-md:flex max-md:pointer-events-auto max-md:opacity-70 max-md:top-auto max-md:bottom-1.5 max-md:end-[3px]");
+const FOLD_SLOT = cn(SLOT, "max-md:flex max-md:pointer-events-auto max-md:opacity-70 max-md:top-auto max-md:bottom-1.5 max-md:end-[3px] max-md:translate-y-0");
 const FOLD_MS = 200;
 const STAGGER_MS = 25;
 /** Rows past the fourth arrive with it, so the slide stays near 250ms however many there are. */
@@ -30,10 +31,12 @@ type FillBot = FoldBot & Pick<Bot, "threadId" | "switchingTo">;
 
 export const threadLabelsId = (botId: string) => `thread-labels-${botId}`;
 
-/** Simple mode's chevron on a bot row: unfolds the bot's threads under it. A bot with one thread gets New thread here. */
+/** Simple mode's chevron on a bot row: unfolds the bot's threads under it. A bot with one thread, or every bot row while
+ * threads in the sidebar are on, gets New thread here. */
 export function ThreadFoldChevron({ bot, dispatch }: { bot: FoldBot; dispatch: Dispatch<Action> }) {
   const unfolded = useThreadsUnfolded(bot.id);
-  if (!canUnfold(bot)) {
+  const listed = useThreadsChosenOn();
+  if (listed || !canUnfold(bot)) {
     return <button type="button" data-bot-new-thread={bot.id} aria-label={t("task.newShort")} title={t("task.newShort")}
       onClick={() => dispatch({ type: "newTask", botId: bot.id })} className={SLOT}><Plus size={14} /></button>;
   }
@@ -68,7 +71,9 @@ function StatusMark({ row }: { row: LabelRow }) {
 export function SidebarThreadLabels({ bot, selected, drafting = false, rowThreadId, pendingQueued, dispatch }: {
   bot: Bot; selected: boolean; drafting?: boolean; rowThreadId: string; pendingQueued: AppState["pendingQueued"]; dispatch: Dispatch<Action>;
 }) {
+  const listed = useThreadsChosenOn();
   const unfolded = useThreadsUnfolded(bot.id) && canUnfold(bot);
+  const foldable = unfolded && !listed;
   const current = selected && !drafting ? bot.switchingTo ?? bot.threadId : undefined;
   const { rows, more, runningMore } = threadLabels(bot, pendingQueued, { unfolded, current, rowThreadId, now: Date.now() });
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -98,11 +103,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const items = () => Array.from(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? []);
   const focusItem = (index: number) => { setFocusAt(index); items()[index]?.focus(); };
   const open = (threadId: string) => dispatch({ type: "switchTask", botId: bot.id, threadId });
-  const openPanel = () => {
-    showAllConversations(bot.id);
-    dispatch({ type: "toggleSettings", open: true, botId: bot.id });
-    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-panel-card="conversations"]')?.scrollIntoView({ block: "nearest" })));
-  };
+  const openPanel = () => openBotSettings(dispatch, "overview", { botId: bot.id, page: "threads" });
   const hideable = (row: LabelRow) => !row.main && !row.task.sharedChat && !isWorking(row.task);
   const hide = (row: LabelRow) => {
     if (!hideable(row)) return;
@@ -132,7 +133,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
       : event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : null;
     if (to !== null) { event.preventDefault(); focusItem(to); return; }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); list[at]?.click(); return; }
-    if (event.key === "ArrowLeft" && unfolded) {
+    if (event.key === "ArrowLeft" && foldable) {
       event.preventDefault();
       setThreadsUnfolded(bot.id, false);
       document.querySelector<HTMLElement>(`[data-bot-threads-fold="${CSS.escape(bot.id)}"]`)?.focus();
@@ -177,7 +178,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
                 <span dir="auto" className="min-w-0 truncate">{title}</span>
                 {row.pinned && <Pin size={10} role="img" aria-label={t("task.pinned")} className="shrink-0 text-ink-tertiary" />}
               </span>
-              {row.task.threadId === bot.mainThreadId && <MainThreadMark />}
+              {row.task.threadId === bot.mainThreadId && <MainThreadMark threadTitle={title} />}
               <span className={cn("flex shrink-0 items-center", hideable(row) && "transition-opacity duration-[120ms] group-hover/label:opacity-0 motion-reduce:transition-none")}>
                 <StatusMark row={row} />
               </span>

@@ -1,7 +1,6 @@
 import type { Decider } from "./index.ts";
 import type { DeciderFailure, DeciderProvider } from "./types.ts";
 
-export const ROOM_ROUTING_TIMEOUT_MS = 1_500;
 /** Bench calibration: answers at >= 0.6 were right 92–99% of the time. */
 export const ROOM_ROUTING_MIN_PROBABILITY = 0.6;
 export const EVERYONE_OPTION = "__everyone__";
@@ -88,10 +87,7 @@ export async function decideRoomResponder(
   try {
     if (input.members.length < 2) return { kind: "fallback", reason: "no_choice" };
     const { state, question } = roomRoutingRequest(input);
-    const result = await decider.choose("roomRouting", state, question, {
-      timeoutMs: options.timeoutMs ?? ROOM_ROUTING_TIMEOUT_MS,
-      signal: options.signal,
-    });
+    const result = await decider.choose("roomRouting", state, question, options);
     if (!result.ok) return { kind: "fallback", reason: result.reason };
     const { choice, pTop } = result.answers;
     if (pTop < ROOM_ROUTING_MIN_PROBABILITY) return { kind: "fallback", reason: "low_confidence" };

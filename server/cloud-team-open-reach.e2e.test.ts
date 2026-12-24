@@ -1,4 +1,4 @@
-// Every bot reaches every bot on a Team Cloud, end to end. Acme's Support has Scout and Quill, which report to Bob, a
+// Every bot reaches every bot on a Team Cloud whose departments are open to each other, end to end. Acme's Support has Scout and Quill, which report to Bob, a
 // member with a Chief of Staff of his own; Dev has Bolt, which reports to Olive. In Bob's private chat he asks Scout to
 // write to Bolt; Scout asks Bolt and Bolt's answer comes back to that chat, with nothing set up first. The chat stays
 // Bob's alone, his Chief still supervises only his own bots, and nothing from his private chat goes into a room. The
@@ -51,6 +51,8 @@ beforeAll(async () => {
   team = fx.team!;
   olive = (await team.pair(OLIVE)).token!;
   bob = (await team.pair(BOB)).token!;
+  expect((await team.as(olive, "GET", "/api/sidebar-sections/meta")).body.coordination.reach, "a new Team Cloud starts through Chiefs").toBe("chiefs");
+  expect((await team.as(olive, "PUT", "/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" })).status).toBe(200);
   scout = await create({ name: "Scout", title: "Support agent", section: "Support", reportsTo: BOB.email });
   quill = await create({ name: "Quill", title: "Support writer", section: "Support", reportsTo: BOB.email });
   bolt = await create({ name: "Bolt", title: "Developer", section: "Dev", reportsTo: OLIVE.email });
@@ -149,7 +151,7 @@ it("takes an @ that a teammate and a bot share as the teammate's: the bot hears 
   const namesake = await create({ name: "Olive", title: "Marketing writer", section: "Support", reportsTo: BOB.email });
   const said = (await messages(olive, namesake.threadId)).messages.filter((message) => message.tool?.name.startsWith("notice: Olive is also a person here"));
   expect(said).toHaveLength(1);
-  const sent = await team.as(bob, "POST", `/api/bots/${scout.id}/messages`, { text: "@Olive can you sign off the PHP upgrade?", threadId: bobsChat });
+  const sent = await team.as(bob, "POST", `/api/bots/${scout.id}/messages`, { text: "@Scout ask @Olive to sign off the PHP upgrade", threadId: bobsChat });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(() => turns().some((turn) => turn.botId === scout.id && turn.turnIndex === 3), { timeout: 60_000 }).toBe(true);
   await expect.poll(settled, { timeout: 20_000 }).toBe(true);

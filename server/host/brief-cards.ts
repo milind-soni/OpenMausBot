@@ -68,7 +68,9 @@ function attendeeWords(event: CalendarEvent): WidgetText | string {
   return words(others.length === 2 ? "brief.part.andOneOther" : "brief.part.andOthers", { name: name(others[0]!), count: others.length - 1 });
 }
 
-export const gmailUrl = (threadId: string): string => `https://mail.google.com/mail/#all/${encodeURIComponent(threadId)}`;
+/** With the connected account's address, Gmail opens that account rather than the browser's first signed-in one. */
+export const gmailUrl = (threadId: string, account?: string): string =>
+  `https://mail.google.com/mail/${account ? `?authuser=${encodeURIComponent(account)}` : ""}#all/${encodeURIComponent(threadId)}`;
 
 const i18n = (fields: WidgetTextFields): Node => ({ i18n: fields });
 const button = (label: string, onClickAction: Node, primary = false, said?: WidgetText): Node =>
@@ -132,7 +134,7 @@ export const BRIEF_ROWS = 6;
 export const DISMISS_ACTION = "dismiss_row";
 export const DRAFT_ACTION = "draft_reply";
 
-export interface BriefEmail { messageId: string; threadId: string; from: string; subject: string; why?: string; whyText?: ServerText; needsReply: boolean; app?: MailApp; link?: string }
+export interface BriefEmail { messageId: string; threadId: string; from: string; subject: string; why?: string; whyText?: ServerText; needsReply: boolean; app?: MailApp; link?: string; account?: string }
 /** `page`: the live page a routine's run published; its row's Open page opens it, while Open opens the run's chat. */
 export interface BriefRow { text: string; note: string; open?: OpenTarget; page?: string; said?: { text?: WidgetText; note?: WidgetText } }
 /** A row that needs the person. `key` names what it is about in no particular language, so a new language is not news. */
@@ -186,7 +188,7 @@ function openEmailButton(email: BriefEmail, w: BriefWords): Node[] {
     const link = httpsLink(email.link), outlook = link ? openUrl(link) : undefined;
     return outlook ? [button(w.openInOutlook, outlook, false, words("brief.card.openOutlook"))] : [];
   }
-  const gmail = email.threadId.length <= BRIEF_TEXT.link ? openUrl(gmailUrl(email.threadId)) : undefined;
+  const gmail = email.threadId.length <= BRIEF_TEXT.link ? openUrl(gmailUrl(email.threadId, email.account)) : undefined;
   return gmail ? [button(w.openInGmail, gmail, false, words("brief.card.openGmail"))] : [];
 }
 

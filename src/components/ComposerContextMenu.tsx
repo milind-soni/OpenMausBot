@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { Gauge, RotateCcw, Shrink } from "lucide-react";
+import { RotateCcw, Shrink } from "lucide-react";
 
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
@@ -17,16 +17,18 @@ import { ShortcutHint } from "./ShortcutHint";
 
 const TONE_INK: Record<ContextTone, string> = { quiet: "", warning: "text-warning", danger: "text-danger" };
 const TONE_FILL: Record<ContextTone, string> = { quiet: "bg-ink-tertiary", warning: "bg-warning", danger: "bg-danger" };
-const RING = 16;
-const RING_RADIUS = 6;
-const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+const PANEL_WRAP = "min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain";
+const WRAP_LABEL = `${MENU_LABEL} h-auto min-h-6 items-start whitespace-normal py-0.5`;
+const WRAP_NOTE = `${MENU_NOTE} text-pretty break-words`;
 
-function ContextRing({ percent }: { percent: number }) {
-  const filled = RING_LENGTH * Math.min(100, Math.max(4, percent)) / 100;
+/** lucide's Gauge with its needle at the level: empty at the dial's left end, full at its right. With no reading the
+ * needle rests where the plain icon's does, so the button is the same control before and after the first message. */
+function ContextGauge({ percent }: { percent?: number }) {
+  const angle = percent === undefined ? 45 : -120 + 2.4 * Math.min(100, Math.max(0, percent));
   return (
-    <svg aria-hidden="true" width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} fill="none" stroke="currentColor" strokeWidth={1.75} className="-rotate-90">
-      <circle cx={RING / 2} cy={RING / 2} r={RING_RADIUS} opacity={0.3} />
-      <circle cx={RING / 2} cy={RING / 2} r={RING_RADIUS} strokeLinecap="round" strokeDasharray={`${filled} ${RING_LENGTH}`} />
+    <svg aria-hidden="true" data-context-gauge={percent ?? ""} width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+      <path d="M12 14V8.34" transform={`rotate(${angle} 12 14)`} />
     </svg>
   );
 }
@@ -151,9 +153,9 @@ function ChatContext({ bot, reading, breakdown, detailed, onDone }: { bot: Bot; 
   return (
     <>
       <div className={MENU_LABEL}>{t("contextMenu.title")}</div>
-      {reading && (detailed || reading.percent !== undefined) ? <Meter reading={reading} detailed={detailed} /> : <p className={MENU_NOTE}>{t("contextMenu.empty")}</p>}
+      {reading && (detailed || reading.percent !== undefined) ? <Meter reading={reading} detailed={detailed} /> : <p className={WRAP_NOTE}>{t("contextMenu.empty")}</p>}
       {rows && <Breakdown rows={rows} />}
-      {breakdown?.autoCompact === true && <p className={MENU_NOTE}>{t("contextMenu.providerCompacts")}</p>}
+      {breakdown?.autoCompact === true && <p className={WRAP_NOTE}>{t("contextMenu.providerCompacts")}</p>}
       <div className={MENU_SEPARATOR} />
       <button type="button" data-context-compact className={MENU_ROW} disabled={compact.pending || fresh.pending || !canCompactConversation(bot, messages)}
         title={t(bot.busy ? "contextWarning.busy" : "contextMenu.compactHint")}
@@ -179,13 +181,13 @@ function RoomContext({ group, members, detailed }: { group: Group; members: read
   const readings = roomContextReadings(group, members);
   return (
     <>
-      <div className={MENU_LABEL}>{t("contextMenu.roomTitle")}</div>
-      {!readings.length && <p className={MENU_NOTE}>{t("contextMenu.roomEmpty")}</p>}
+      <div className={WRAP_LABEL}>{t("contextMenu.roomTitle")}</div>
+      {!readings.length && <p className={WRAP_NOTE}>{t("contextMenu.roomEmpty")}</p>}
       {readings.map(({ bot, reading, requested }) => (
         <div key={bot.id} data-context-member={bot.id} className="flex flex-col">
           <Meter reading={reading} name={bot.name} detailed={detailed} />
           {requested
-            ? <p className={MENU_NOTE}>{t("contextWarning.roomRequested")}</p>
+            ? <p className={WRAP_NOTE}>{t("contextWarning.roomRequested")}</p>
             : <button type="button" data-context-compact className={MENU_ROW} disabled={pending} title={t("contextWarning.roomHint")}
               onClick={() => { setTarget(bot.id); run(`/api/groups/${group.id}/members/${bot.id}/compact`, {}); }}>
               <Shrink size={16} className={MENU_ICON} />
@@ -204,11 +206,11 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = () => { setOpen(false); trigger.current?.focus(); };
+  const advanced = useAdvancedMode();
   usePopoverDismiss(open, root, close);
   useEffect(() => {
     if (open) panel.current?.focus();
   }, [open]);
-  const advanced = useAdvancedMode();
   const breakdown = useContextBreakdown(group || !advanced ? undefined : bot, open);
   if (!bot && !group) return null;
   const context = bot && currentContext(bot, visibleMessages(bot));
@@ -221,11 +223,11 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
       <button ref={trigger} type="button" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className={cn("flex shrink-0 items-center justify-center rounded-full", className, fullest && TONE_INK[fullest.tone], open && "bg-ink/[0.09] text-ink")}>
-        {fullest?.percent === undefined ? <Gauge size={16} /> : <ContextRing percent={fullest.percent} />}
+        <ContextGauge percent={fullest?.percent} />
       </button>
       {open && (
         <div ref={panel} role="dialog" tabIndex={-1} aria-label={t("contextMenu.title")} data-context-panel
-          className={cn("animate-pop-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(28rem,calc(100dvh-8rem))] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain outline-none", MENU_SHEET)}>
+          className={cn("animate-menu-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(28rem,calc(100dvh-8rem))] w-72 min-w-0 max-w-[calc(100vw-1.5rem)] outline-none", PANEL_WRAP, MENU_SHEET)}>
           {group ? <RoomContext group={group} members={members ?? []} detailed={advanced} /> : bot && <ChatContext bot={bot} reading={fullest ?? null} breakdown={breakdown} detailed={advanced} onDone={close} />}
         </div>
       )}

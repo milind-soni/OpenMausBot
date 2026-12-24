@@ -56,6 +56,12 @@ async function serve(extra: Partial<SkillBurgerRouteDeps> = {}, scopes: readonly
 const send = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const names = async (api: Awaited<ReturnType<typeof serve>>["api"]) => (await api("/api/skill-burgers")).body.skills.map((skill: { name: string }) => skill.name);
 
+it("answers a skill name whose percent-encoding is malformed with not found", async () => {
+  const { api } = await serve();
+  const out = await api("/api/skill-burgers/%E0%A4%A");
+  expect(out.status).toBe(404);
+});
+
 it("saves a run for every chat, renames, undoes and puts a removal back", async () => {
   const { api, bot } = await serve();
   const saved = await api("/api/skill-burgers", send("POST", { botId: bot, threadId: "t1", summary: "Send the invoice" }));

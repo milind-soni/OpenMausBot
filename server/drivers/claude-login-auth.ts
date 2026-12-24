@@ -49,13 +49,33 @@ export function claudeLoginCode(value: string): string | null {
 }
 
 const NOT_THE_CODE = "That is not the code from Claude's page. If it is the login code Claude emails you, enter it on Claude's page, click Authorize, then paste the longer code Claude shows.";
+const EXPIRED = "This sign-in link expired. Start again.";
+
+const OUTPUT_LINES = 40;
+const OUTPUT_LINE_CHARS = 240;
+/** One line of the CLI's output as a Details view may show it: no escape sequences or control characters, bounded. */
+function outputLine(raw: string): string {
+  return stripVTControlCharacters(raw).replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trimEnd().slice(0, OUTPUT_LINE_CHARS);
+}
+
+type Stream = "out" | "err";
 
 type Flow = {
   status: ProviderAuthenticationStatus;
   child: ChildProcess | null;
   ready: boolean;
   codeSent: boolean;
+  /** The CLI's raw output, only until its sign-in link is found. */
   output: string;
+  received: number;
+  /** The line the CLI is still writing, on each of its outputs. */
+  partial: Record<Stream, string>;
+  /** The CLI's own lines so far, for the status's `output`. */
+  lines: string[];
+  /** After the code: the CLI said it refused it. */
+  refused: boolean;
+  /** Claude Code was already signed in when this sign-in began: its status alone proves nothing about this one. */
+  signedInBefore: boolean;
   resolve: (value: ProviderAuthenticationStart) => void;
   reject: (error: Error) => void;
   startupTimer: NodeJS.Timeout;
@@ -63,6 +83,7 @@ type Flow = {
   homeKey: string;
   env: NodeJS.ProcessEnv;
   completion?: { resolve: () => void; reject: (error: Error) => void };
+  completeTimer?: NodeJS.Timeout;
   stopping?: Promise<void>;
   terminationFailed?: boolean;
 };
@@ -120,6 +141,11 @@ export class ClaudeLoginController {
         ready: false,
         codeSent: false,
         output: "",
+        received: 0,
+        partial: { out: "", err: "" },
+        lines: [],
+        refused: false,
+        signedInBefore: false,
         resolve: resolveStart,
         reject,
         homeKey,
@@ -128,50 +154,66 @@ export class ClaudeLoginController {
           () => this.finish(flow, "failed", "Claude Code did not show a sign-in link in time. Check that it is installed and up to date on the server, then try again.", "timed_out"),
           this.options.startupTimeoutMs ?? 30_000,
         ),
-        expiryTimer: setTimeout(() => this.finish(flow, "expired", "The Claude sign-in link expired. Start sign-in again.", "expired"), this.options.lifetimeMs ?? 15 * 60_000),
+        expiryTimer: setTimeout(() => this.finish(flow, "expired", EXPIRED, "expired"), this.options.lifetimeMs ?? 15 * 60_000),
       };
       flow.startupTimer.unref();
       flow.expiryTimer.unref();
       this.flow = flow;
-      // Never replace a working login because the button was clicked twice.
+      // A second click while a sign-in waits gets that one (above); an account already signed in signs in again.
       void this.signedIn(env).then((already) => {
         if (flow.status.phase !== "waiting") return;
-        if (already) {
-          this.finish(flow, "succeeded");
-          return;
-        }
+        flow.signedInBefore = already;
         this.login(flow);
       });
     });
   }
 
-  async complete(flowId: string, pasted: string): Promise<void> {
+  /** Not async on purpose: the pasted code lives only in this call's frame, which ends once it is written to the CLI. */
+  complete(flowId: string, pasted: string): Promise<void> {
+    try {
+      return this.awaitResult(this.send(flowId, pasted));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  private send(flowId: string, pasted: string): Flow {
     const flow = this.flow;
     if (!flowId || flow?.status.flowId !== flowId) throw new Error(NOT_AVAILABLE);
     if (flow.status.phase !== "waiting" || !flow.ready) throw new Error(NOT_AVAILABLE);
     if (flow.codeSent) throw new Error("A code was already sent for this sign-in. Wait for the result, or cancel and start again.");
     const code = claudeLoginCode(pasted);
     if (!code) throw withSignInReason(new Error(NOT_THE_CODE), "wrong_code");
-    const child = flow.child;
-    const stdin = child?.stdin;
-    if (!child || !stdin || child.exitCode !== null || child.signalCode !== null) throw new Error(NOT_AVAILABLE);
+    const stdin = flow.child?.stdin;
+    if (!flow.child || !stdin || flow.child.exitCode !== null || flow.child.signalCode !== null) throw new Error(NOT_AVAILABLE);
     flow.codeSent = true;
-    await new Promise<void>((resolveDone, rejectDone) => {
+    flow.partial = { out: "", err: "" };
+    stdin.write(`${code}\n`, (error) => {
+      if (error) this.finish(flow, "failed", "The code could not be handed to Claude Code on the server. Start sign-in again.", "failed");
+    });
+    return flow;
+  }
+
+  private awaitResult(flow: Flow): Promise<void> {
+    return new Promise<void>((resolveDone, rejectDone) => {
+      if (flow.status.phase !== "waiting") {
+        if (flow.status.phase === "succeeded") resolveDone();
+        else rejectDone(withSignInReason(new Error(flow.status.message ?? "Claude sign-in did not finish."), flow.status.reason ?? "failed"));
+        return;
+      }
       flow.completion = { resolve: resolveDone, reject: rejectDone };
-      const timer = setTimeout(
+      flow.completeTimer = setTimeout(
         () => this.finish(flow, "failed", "Claude Code did not finish the sign-in after the code was entered. Start sign-in again.", "timed_out"),
         this.options.completeTimeoutMs ?? 60_000,
       );
-      timer.unref();
-      stdin.write(`${code}\n`, (error) => {
-        if (error) this.finish(flow, "failed", "The code could not be handed to Claude Code on the server. Start sign-in again.", "failed");
-      });
+      flow.completeTimer.unref();
     });
   }
 
   async get(flowId: string): Promise<ProviderAuthenticationStatus> {
     if (!flowId || this.flow?.status.flowId !== flowId) throw new Error(NOT_AVAILABLE);
-    return { ...this.flow.status };
+    const lines = this.flow.lines;
+    return { ...this.flow.status, ...(lines.length ? { output: [...lines] } : {}) };
   }
 
   async cancel(): Promise<void> {
@@ -326,23 +368,27 @@ export class ClaudeLoginController {
       return;
     }
     flow.child = child;
-    const receive = (chunk: Buffer) => {
+    const receive = (stream: Stream) => (chunk: Buffer) => {
       if (flow.status.phase !== "waiting") return;
-      if (flow.output.length + chunk.length > MAX_OUTPUT) {
+      flow.received += chunk.length;
+      if (flow.received > MAX_OUTPUT) {
         this.finish(flow, "failed", "Claude Code returned an unexpected sign-in response. Update the server's Claude CLI and try again.", "failed");
         return;
       }
-      flow.output += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      this.keepLines(flow, stream, text);
       if (flow.ready) return;
+      flow.output += text;
       const prompt = claudeLoginPrompt(flow.output);
       if (!prompt) return;
+      flow.output = "";
       flow.status = { ...flow.status, authorizationUrl: prompt.authorizationUrl };
       flow.ready = true;
       clearTimeout(flow.startupTimer);
       flow.resolve({ ...flow.status, phase: "waiting" });
     };
-    child.stdout.on("data", receive);
-    child.stderr.on("data", receive);
+    child.stdout.on("data", receive("out"));
+    child.stderr.on("data", receive("err"));
     child.once("error", (error: NodeJS.ErrnoException) => {
       const message = error.code === "ENOENT"
         ? "Claude Code is not installed on this server. Install it on the server, then try again."
@@ -352,15 +398,16 @@ export class ClaudeLoginController {
     child.once("close", (code) => {
       if (flow.child === child) flow.child = null;
       if (flow.status.phase !== "waiting") return;
-      const output = stripVTControlCharacters(flow.output);
+      this.keepLines(flow, "out", "\n");
+      this.keepLines(flow, "err", "\n");
       flow.output = "";
       void this.signedIn(flow.env).then((signedIn) => {
         if (flow.status.phase !== "waiting") return;
-        if (signedIn) {
+        if (signedIn && (!flow.signedInBefore || (flow.codeSent && code === 0))) {
           this.finish(flow, "succeeded");
           return;
         }
-        const refused = flow.codeSent && /invalid|expired|denied|rejected/i.test(output);
+        const refused = flow.refused;
         this.finish(flow, "failed", flow.codeSent
           ? refused
             ? "Anthropic did not accept that code. Start sign-in again and paste the whole code it shows."
@@ -372,11 +419,29 @@ export class ClaudeLoginController {
     });
   }
 
+  /** Whole lines only, so a line is judged once it is complete. Security: nothing the CLI writes after the code is kept, so
+   * an echo of the code can never reach a status; the outcome is told by the status's own message. */
+  private keepLines(flow: Flow, stream: Stream, text: string): void {
+    const parts = (flow.partial[stream] + text).split(/\r\n|\n|\r/);
+    flow.partial[stream] = parts.pop()!.slice(-MAX_OUTPUT);
+    for (const raw of parts) {
+      if (flow.codeSent) {
+        if (/invalid|expired|denied|rejected/i.test(raw)) flow.refused = true;
+        continue;
+      }
+      const line = outputLine(raw);
+      if (!line || flow.lines.at(-1) === line) continue;
+      flow.lines.push(line);
+      if (flow.lines.length > OUTPUT_LINES) flow.lines.shift();
+    }
+  }
+
   /** `reason`: why it ended, as a fixed code, on the status and on the error a waiting start or code gets. */
   private finish(flow: Flow, phase: Exclude<ProviderAuthenticationStatus["phase"], "waiting">, message?: string, reason?: SignInOutcome): void {
     if (flow.status.phase !== "waiting") return;
     clearTimeout(flow.startupTimer);
     clearTimeout(flow.expiryTimer);
+    clearTimeout(flow.completeTimer);
     flow.status = {
       phase,
       flowId: flow.status.flowId,
@@ -386,6 +451,8 @@ export class ClaudeLoginController {
       ...(phase !== "succeeded" && reason ? { reason } : {}),
     };
     flow.output = "";
+    flow.partial = { out: "", err: "" };
+
     const failure = () => {
       const error = new Error(message ?? "Claude sign-in did not finish.");
       return reason ? withSignInReason(error, reason) : error;

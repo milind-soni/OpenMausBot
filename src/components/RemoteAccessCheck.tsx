@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Circle, X } from "lucide-react";
 
 import { desktopAppVersion } from "@/lib/app-links";
@@ -12,6 +12,8 @@ import {
   type RemoteAccessDiagnosis,
   type RemoteAccessFacts,
 } from "@/lib/remote-access-diagnosis";
+import type { Device } from "@/lib/devices";
+import { placeDiagnosis } from "@/lib/place-reach";
 import type { CompanionAccountState } from "../types/ogb";
 import type { CompanionState } from "@/lib/companion-types";
 import { SettingsFoldRow } from "./SettingsPrimitives";
@@ -79,5 +81,39 @@ export function RemoteAccessCheckRow({ account, state }: { account: CompanionAcc
       subtitle={<span data-remote-access-headline="" className={cn(diagnosis.failed && "text-danger")}>{diagnosis.headline}</span>}>
       <div className="px-4 py-3"><RemoteAccessSteps diagnosis={diagnosis} /></div>
     </SettingsFoldRow>
+  );
+}
+
+const hostOf = (address: string) => { try { return new URL(address).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase(); } catch { return ""; } };
+
+/** Whether the private network lists the computer at `address` as online; undefined while it isn't asked or doesn't
+ * list it. Asked once, only for a computer on it that isn't answering. */
+function usePeerOnline(address: string | undefined, ask: boolean): boolean | undefined {
+  const [online, setOnline] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    const peers = window.ogb?.workspaces?.tailscalePeers;
+    if (!ask || !address || typeof peers !== "function") return;
+    let current = true;
+    const host = hostOf(address);
+    void peers().then((result) => {
+      const peer = result?.peers.find((one) => (one.dnsName ?? "").replace(/\.$/, "").toLowerCase() === host || one.addresses.includes(host));
+      if (current && peer) setOnline(peer.online);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [address, ask]);
+  return online;
+}
+
+/** A saved computer's or server's Connection check, in its details: shown in both modes while it can't be used. */
+export function PlaceConnectionCheck({ device }: { device: Device }) {
+  const peerOnline = usePeerOnline(device.address, device.reach === "not-answering" && device.route === "tailscale");
+  const reach = device.reach === "not-answering" && peerOnline === false ? "asleep" : device.reach;
+  const diagnosis = placeDiagnosis({ ...device, reach }, desktopAppVersion());
+  if (!diagnosis) return null;
+  return (
+    <section data-place-check={reach} aria-label={t("remote.diagnosis.title")} className="flex flex-col gap-2">
+      <span className="text-[12px] font-medium leading-4 text-ink-secondary">{t("remote.diagnosis.title")}</span>
+      <RemoteAccessSteps diagnosis={diagnosis} />
+    </section>
   );
 }

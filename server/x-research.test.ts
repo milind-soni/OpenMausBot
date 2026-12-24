@@ -242,6 +242,16 @@ describe("search", () => {
     expect(result.more).toBe(true);
   });
 
+  it("asks whether it may go on before every page, and fetches nothing more once refused", async () => {
+    const page = (start: number) => anyapi({ items: Array.from({ length: 20 }, (_, i) => searchRow(String(start - i))), nextCursor: `after-${start}` });
+    const { fetcher, calls } = fakeFetch({ body: page(1000) }, { body: page(980) }, { body: page(960) });
+    let asked = 0;
+    const assertAllowed = () => { asked += 1; if (asked > 1) throw new Error("research was switched off"); };
+    const client = createXRelayClient({ url: RELAY, token: "omb_xd_test", fetcher, assertAllowed });
+    await expect(client.search({ query: "maus", sort: "latest", limit: 50 })).rejects.toThrow("research was switched off");
+    expect(calls).toHaveLength(1);
+  });
+
   it("with sinceId, asks X for newer posts and stops at the first one already seen", async () => {
     const { fetcher, calls } = fakeFetch({ body: anyapi({ items: ["103", "102", "101", "100", "99"].map((id) => searchRow(id)), nextCursor: "c2" }) });
     const result = await clientWith(fetcher).search({ query: "maus", sort: "latest", limit: 20, sinceId: "100" });

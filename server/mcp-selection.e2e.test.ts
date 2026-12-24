@@ -114,7 +114,7 @@ it("validates MCP grants, saves live changes, refuses client sessions and rechec
   await withFixture("hang", async ({ api, control, dump, clearDump, url, evidence }) => {
     const { bot } = await control(["new-bot", "--name", "Working fixture"]) as { bot: Bot };
     const { bot: idle } = await control(["new-bot", "--name", "Idle fixture"]) as { bot: Bot };
-    for (const mcpServers of ["notes", [""], ["bad.name"], ["agents"], [1], Array.from({ length: 21 }, (_, i) => `server-${i}`)]) {
+    for (const mcpServers of ["notes", [""], ["bad.name"], ["agents"], [1], Array.from({ length: 101 }, (_, i) => `server-${i}`)]) {
       expect((await api("PATCH", `/api/bots/${bot.id}`, { mcpServers })).status).toBe(400);
     }
     expect((await api("PATCH", `/api/bots/${bot.id}`, { mcpServers: ["notes", "notes"] })).body.bot.mcpServers).toEqual(["notes"]);

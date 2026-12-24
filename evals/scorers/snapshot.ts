@@ -12,6 +12,8 @@ export interface EvidenceTurn {
   system: string;
   prompt: string;
   toolCalls: Array<{ tool: string; arguments: Record<string, unknown>; errored: boolean }>;
+  /** The tools the turn's engine was listed, where the evidence has them. */
+  listedTools?: string[];
 }
 
 export interface HandoffNodeView {
@@ -32,6 +34,8 @@ export interface WorldSnapshot {
   handoffs: HandoffNodeView[];
   /** threadId of each bot's active chat thread, by bot key. */
   activeThreads: Record<string, string>;
+  /** threadId of each chat a newThread step opened, by its name. */
+  namedThreads?: Record<string, string>;
   /** Messages collected at snapshot time, keyed by threadId. */
   threads: Record<string, Array<{ role?: string; text?: string; kind?: string; tool?: { name?: string } }>>;
   sends: SendReceipt[];

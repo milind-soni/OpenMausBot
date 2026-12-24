@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { createLocalComputerGrant, LOCAL_COMPUTER_GRANT, localComputerGrantMessage } from "./local-computer-grant.mjs";
 
@@ -43,4 +44,25 @@ test("a missing or odd record is sent as no connection, and a failed send is onl
   assert.match(lines[0], /channel closed/);
   grant.changed();
   assert.equal(lines.length, 2);
+});
+
+test("a server whose listener comes after spawn still gets the grant once the app sends it again at ready", () => {
+  const grant = createLocalComputerGrant({ connection: () => READY });
+  let listening = false;
+  const heard = [];
+  const late = { postMessage: (message) => { if (listening) heard.push(message); } };
+  grant.attach(late, () => true);
+  assert.deepEqual(heard, [], "the spawn-time post is lost while the server bundle is still loading");
+  listening = true;
+  grant.attach(late, () => true);
+  assert.deepEqual(heard, [{ type: LOCAL_COMPUTER_GRANT, connection: READY }]);
+});
+
+test("the app grants this computer again when its server reports ready, on every start path", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const start = main.indexOf("async function startServerOn(");
+  const ready = main.indexOf('if (identity.outcome === "ready" && serverSupervisor.isCurrent(proc)) {', start);
+  assert.ok(start >= 0 && ready > start, "startServerOn checks the server's ready identity");
+  const block = main.slice(ready, main.indexOf("return { proc };", ready));
+  assert.match(block, /grantLocalComputer\(proc, /);
 });

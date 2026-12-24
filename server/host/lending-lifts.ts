@@ -1,6 +1,6 @@
 // Security invariant: a lock on the lent computer is lifted only by the owner's own answer on a card the harness wrote,
-// raised only for a turn answering the owner's own line. A webhook's or a routine's run never raises one and never
-// benefits from one. Nothing a bot says or writes can answer it, and what it allows is what the card showed.
+// raised only for a turn answering the owner's own line, or for the one wake of a check-back such a turn set while it
+// could use the computer. A webhook's or a routine's run never raises one and never benefits from one. Nothing a bot says or writes can answer it, and what it allows is what the card showed.
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -28,6 +28,8 @@ const WORDS_CHARS = 400;
 const BOT_FOLDER = /^.*[\\/](?:workspaces[\\/][^\\/]+|task-workspaces[\\/][^\\/]+[\\/][^\\/]+)[\\/]/u;
 
 type Lift = NonNullable<NonNullable<Message["card"]>["lendingLift"]>;
+type CheckBackLift = NonNullable<Lift["checkBack"]>;
+const userText = (line: Message) => line.role === "user" && line.kind === "text";
 
 /** What a changed file says now, for the card: the lines a memory file's last change added, or the file itself. */
 export function changedWords(botId: string, file: string): string | undefined {
@@ -66,7 +68,7 @@ export interface LendingLiftDeps {
   stopped(threadId: string): boolean;
   threadBusy(botId: string, threadId: string): boolean;
   queued(botId: string, threadId: string): boolean;
-  continueRequest(botId: string, text: string, opts: { threadId: string; cardContinuation: true; requestMessageId: string }): Promise<unknown>;
+  continueRequest(botId: string, text: string, opts: { threadId: string; cardContinuation: true } & ({ requestMessageId: string } | { checkBack: CheckBackLift })): Promise<unknown>;
   language(threadId: string): string | undefined;
   /** What to call the lent computer. */
   device(): string;
@@ -85,9 +87,10 @@ export function createLendingLifts(deps: LendingLiftDeps) {
   /** Allowed by the owner, read from the card as it is now, never trusted from how it got there. */
   const allowedByOwner = (card: NonNullable<Message["card"]>) => card.answered === "allow" && !card.dismissed && !card.expired && deps.ownersAnswer(card);
 
-  function subtitle(threadId: string, botId: string, memory: { changed: readonly string[] } | null, outside: boolean, botOpened = false): string {
+  function subtitle(threadId: string, botId: string, memory: { changed: readonly string[] } | null, outside: boolean, botOpened = false, checkBack = false): string {
     const language = deps.language(threadId);
     const parts: string[] = [];
+    if (checkBack) parts.push(serverLine(language, "server.lendingLift.checkBack", { device: deps.device() }));
     if (memory) {
       parts.push(serverLine(language, "server.lendingLift.memory"));
       // A skill's folder says nothing its SKILL.md doesn't. Either separator: the names come from the Cloud's own paths.
@@ -103,29 +106,38 @@ export function createLendingLifts(deps: LendingLiftDeps) {
     return whole.length <= SHOWN_CHARS ? whole : `${whole.slice(0, SHOWN_CHARS)}…\n${serverLine(language, "server.lendingLift.more")}`;
   }
 
-  function carryOn(botId: string, threadId: string, requestMessageId: string, since: number): void {
+  /** A check-back's card answers no line, so any line written after the card, on any branch, takes over from its Allow,
+   * and so does another check-back that started since: its work is not this one's. */
+  function checkBackOvertaken(threadId: string, lift: Lift): boolean {
+    const lines = store.messagesFor(threadId);
+    const shown = lines.findLastIndex((line) => line.card?.lendingLift?.requestMessageId === lift.requestMessageId), shownAt = lines[shown]?.at ?? 0;
+    return lines.slice(shown + 1).some(userText) || lines.some((line) => line.checkBack && line.checkBack.id !== lift.checkBack?.id && (line.checkBack.startedAt ?? -1) >= shownAt);
+  }
+
+  function carryOn(botId: string, threadId: string, lift: Lift, since: number): void {
     if (!store.taskByThread(botId, threadId) || deps.stopped(threadId)) return;
+    const { requestMessageId, checkBack } = lift;
     // Someone wrote since: they lead now.
-    if (store.activePath(threadId).findLast((message) => message.role === "user" && message.kind === "text")?.id !== requestMessageId) return;
+    if (checkBack ? checkBackOvertaken(threadId, lift) : store.activePath(threadId).findLast(userText)?.id !== requestMessageId) return;
     if (deps.threadBusy(botId, threadId) || deps.queued(botId, threadId)) {
       if (now() - since >= CARRY_ON_MS) return;
-      (setTimer(() => carryOn(botId, threadId, requestMessageId, since), CARRY_ON_EVERY_MS) as { unref?: () => void }).unref?.();
+      (setTimer(() => carryOn(botId, threadId, lift, since), CARRY_ON_EVERY_MS) as { unref?: () => void }).unref?.();
       return;
     }
-    const text = "[They allowed it on the card.] Carry on with their request where you left off: list_shared_computers gives its computer_id for shared_computer. Verify the result before saying it's done.";
-    void deps.continueRequest(botId, text, { threadId, cardContinuation: true, requestMessageId }).catch((error: unknown) => {
+    const text = `[They allowed it on the card.] Carry on with ${checkBack ? "the check-back" : "their request"} where you left off: list_shared_computers gives its computer_id for shared_computer. Verify the result before saying it's done.`;
+    void deps.continueRequest(botId, text, { threadId, cardContinuation: true, ...(checkBack ? { checkBack } : { requestMessageId }) }).catch((error: unknown) => {
       console.warn(`lending lift: the request could not go on: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
 
   return {
     /** The one card for this line of the owner's. "declined": they said Not now to it, so nothing is asked again until their next line. */
-    raise(input: { botId: string; threadId: string; requestMessageId: string; memoryChanged: boolean; outside: boolean; botOpened?: boolean }): "open" | "declined" {
-      const { botId, threadId, requestMessageId, memoryChanged, outside } = input;
+    raise(input: { botId: string; threadId: string; requestMessageId: string; memoryChanged: boolean; outside: boolean; botOpened?: boolean; checkBack?: CheckBackLift }): "open" | "declined" {
+      const { botId, threadId, requestMessageId, memoryChanged, outside, checkBack } = input;
       const botOpened = outside && input.botOpened === true;
       const bot = store.bot(botId);
       const memory = memoryChanged ? deps.memory.info(botId) : null;
-      const lift: Lift = { requestMessageId, ...(memory ? { memoryToken: memory.token } : {}), ...(outside ? { outside: true as const } : {}), ...(botOpened ? { botOpened: true as const } : {}) };
+      const lift: Lift = { requestMessageId, ...(memory ? { memoryToken: memory.token } : {}), ...(outside ? { outside: true as const } : {}), ...(botOpened ? { botOpened: true as const } : {}), ...(checkBack ? { checkBack } : {}) };
       const last = cards(threadId, requestMessageId).at(-1);
       if (last?.card && open(last.card)) {
         // What it allows is what it shows: keep both current while it waits.
@@ -143,7 +155,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       store.appendMessage(threadId, {
         role: "bot", kind: "options",
         ...(room && bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}),
-        card: { title, subtitle: subtitle(threadId, botId, memory, outside, botOpened), options: [serverLine(language, "server.lendingLift.allow"), serverLine(language, "server.lendingLift.notNow")], requestId, requestType: "permission", tool: TOOL, lendingLift: lift },
+        card: { title, subtitle: subtitle(threadId, botId, memory, outside, botOpened, checkBack !== undefined), options: [serverLine(language, "server.lendingLift.allow"), serverLine(language, "server.lendingLift.notNow")], requestId, requestType: "permission", tool: TOOL, lendingLift: lift },
       });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: title, decision: "card-shown", source: "question" });
       if (store.projectBotForTask(botId, threadId)?.busy) store.setTaskActivity(botId, threadId, "waiting-on-you");
@@ -173,6 +185,12 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       return index < 0 || typeof at !== "number" ? null : { index, at };
     },
 
+    /** The owner allowed this one check-back's wake on its card, and nothing took over from that Allow since. */
+    checkBackAllowed(threadId: string, checkBackId: string): boolean {
+      const card = store.messagesFor(threadId).findLast((line) => line.card?.lendingLift?.checkBack?.id === checkBackId)?.card;
+      return Boolean(card?.lendingLift && allowedByOwner(card) && !checkBackOvertaken(threadId, card.lendingLift));
+    },
+
     /** The person's answer; null when the request is not one of these cards. */
     resolve(threadId: string, requestId: string, behavior: string): { status: number; body: Record<string, unknown> } | null {
       const message = store.messagesFor(threadId).find((line) => line.card?.requestId === requestId && line.card.lendingLift);
@@ -187,7 +205,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       if (allowed && lift.memoryToken && !deps.memory.accept(botId, lift.memoryToken)) {
         // It changed again after the card was shown: show what's there now, and let them decide on that.
         const memory = deps.memory.info(botId);
-        store.patchMessage(threadId, message.id, { card: { ...card, subtitle: subtitle(threadId, botId, memory, lift.outside === true, lift.botOpened === true), lendingLift: { ...lift, memoryToken: memory.token } } });
+        store.patchMessage(threadId, message.id, { card: { ...card, subtitle: subtitle(threadId, botId, memory, lift.outside === true, lift.botOpened === true, lift.checkBack !== undefined), lendingLift: { ...lift, memoryToken: memory.token } } });
         return { status: 200, body: { ok: true, outcome: "changed-again" } };
       }
       // When they allowed it: work handed in after this shuts it again.
@@ -196,7 +214,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       if (turnWaitedOnPerson(store.taskByThread(botId, threadId))) store.setTaskActivity(botId, threadId, "working");
       if (allowed && store.groupByThread(threadId)) {
         store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.lendingLift.askAgain"), ok: true } });
-      } else if (allowed) carryOn(botId, threadId, lift.requestMessageId, now());
+      } else if (allowed) carryOn(botId, threadId, lift, now());
       return { status: 200, body: { ok: true, outcome: allowed ? "allowed-once" : "rejected" } };
     },
   };

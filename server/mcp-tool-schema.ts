@@ -1,6 +1,7 @@
 // Strict providers (OpenAI, xAI, Bedrock, Kimi…) refuse a tool schema whose root is not a plain `type: "object"`, failing
 // the whole turn; cua-driver 0.22.1 ships such a root on browser_prepare. Servers still validate calls against their own.
 import { fitToolSchema, type ToolSchemaProfile } from "./tool-schema-profile.ts";
+import { PROTECTED_TOOLS } from "./tool-list-budget.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -112,8 +113,9 @@ export function fitToolList(tools: readonly unknown[], profile: ToolSchemaProfil
       continue;
     }
     const rooted = providerSafeInputSchema(tool.inputSchema);
-    const fit = fitToolSchema(rooted, profile);
     const name = toolName(tool);
+    const keep = PROTECTED_TOOLS.includes(name);
+    const fit = fitToolSchema(rooted, profile, { keep });
     const limit = `${profile.provider}'s ${profile.maxSchemaBytes}-byte limit for one tool`;
     if (fit.outcome === "dropped") {
       log(`left out tool "${name}": its parameters are ${fit.from} bytes and still ${fit.bytes} at their shortest, over ${limit}`);
@@ -124,7 +126,7 @@ export function fitToolList(tools: readonly unknown[], profile: ToolSchemaProfil
       continue;
     }
     const what = { trimmed: "shortened the descriptions in", loosened: "left nested fields out of", minimal: "kept only the top-level fields of" }[fit.outcome];
-    log(`${what} tool "${name}"'s parameters (${fit.from} to ${fit.bytes} bytes) to fit ${limit}`);
+    log(`${what} tool "${name}"'s parameters (${fit.from} to ${fit.bytes} bytes) to fit ${limit}${fit.bytes > profile.maxSchemaBytes && keep ? "; it is kept whatever its size, because a list without it cannot do its job" : ""}`);
     if (fit.outcome === "trimmed") {
       fitted.push({ ...tool, inputSchema: fit.schema });
       continue;

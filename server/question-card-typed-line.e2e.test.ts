@@ -76,10 +76,10 @@ it("in the bot's own chat, a line typed while Claude's own question of several p
     const threadId = bot.activeTaskId as string;
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "Ask me two things");
     await expect.poll(() => {
-      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig?.mcpServers?.ogb?.args[1]; } catch { return undefined; }
+      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket; } catch { return undefined; }
     }, POLL).toEqual(expect.any(String));
     // The turn's question broker, as Claude's own AskUserQuestion reaches it through the permission proxy.
-    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.ogb.args[1]);
+    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket);
     socket.on("error", () => {});
     await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
     let replies = "";

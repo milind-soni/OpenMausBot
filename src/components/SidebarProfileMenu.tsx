@@ -17,6 +17,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  QrCode,
   Sparkles,
   FolderTree,
   Hamburger,
@@ -24,6 +25,7 @@ import {
   Rocket,
   Settings as SettingsIcon,
   Smartphone,
+  UserPlus,
   UserRound,
   UsersRound,
   Zap,
@@ -35,27 +37,33 @@ import { usePhonePlaceState, type PhonePlaceState } from "./settings/phone-statu
 import { useSettingsPlace } from "./settings/settings-place";
 import { AccountMoveStatus, useAccountMove, type AccountMoveKind } from "./AccountMove";
 import { InitialsAvatar } from "./Avatar";
-import { SignOutConfirm } from "./settings/SignOutConfirm";
-import { AboutDialog } from "./AboutDialog";
+import { AboutDialog, SignOutConfirm } from "./lazy-views";
 import { CloudTile } from "./cloud-buy/parts";
 import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
 import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
-import { railShown, usePlaces } from "@/lib/places";
+import { railShown, usePlaces, type RailState } from "@/lib/places";
+import { railTabsSupported } from "@/lib/chrome-rail";
+import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { api, useStore, type Action, type AppSettingsSection } from "@/state/store";
+import { api, type AppSettingsSection } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
-import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
 import { cn } from "@/lib/cn";
-import { meterPercent, resetLine } from "@/lib/usage-meter";
-import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
-import { activeLocale, t } from "@/lib/i18n";
+import { includedUsePercent } from "@/lib/usage-meter";
+import { t } from "@/lib/i18n";
+import { profileInitials, profileLabel } from "@/lib/profile-name";
+import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
+import { createTeamAction } from "@/lib/teams-whats-new";
+import type { LocaleKey } from "@/locales";
+import { useTeamPeople } from "@/state/team-people";
+import { useTeamInviteLink } from "./InvitePeople";
 import { FEEDBACK_URL, HELP_CENTER_URL, RELEASES_URL, appVersion, openExternalLink } from "@/lib/app-links";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
@@ -64,28 +72,13 @@ import { useAnnouncements } from "./announcements/use-announcements";
 import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
 import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
 import {
-  cloudPhoneDestination,
   phonePairingSettingsAction,
-  type CloudPhoneDestination,
-  type PhoneDestination,
+  phonePairNowAction,
 } from "@/lib/phone-pairing";
 
-export function profileInitials(profile?: { name?: string; email?: string }): string {
-  const name = profile?.name?.trim();
-  if (name) {
-    const words = name.split(/\s+/);
-    return words
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("");
-  }
-  const email = profile?.email?.trim();
-  return email ? email[0]!.toUpperCase() : "?";
-}
+export { profileInitials, profileLabel };
+export { useCloudPhoneDestination };
 
-export function profileLabel(profile?: { name?: string; email?: string }): string {
-  return profile?.name?.trim() || profile?.email?.trim() || t("sidebar.profile.you");
-}
 
 export type UpdatePhase =
   | UpdaterState["status"]
@@ -266,27 +259,6 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   };
 }
 
-export function useCloudPhoneDestination(enabled: boolean): { cloud: CloudPhoneDestination; bridge?: CloudAccountBridge } {
-  const bridge = enabled && !window.ogb?.remoteClient?.active ? window.ogb?.cloudAccount : undefined;
-  const [account, setAccount] = useState<CloudAccountState | null>(null);
-  useEffect(() => {
-    if (!bridge) return;
-    let active = true, updated = false;
-    const unsubscribe = bridge.onState((next) => { updated = true; if (active) setAccount(next); });
-    void bridge.state().then((next) => { if (active && !updated) setAccount(next); }).catch(() => {});
-    return () => { active = false; unsubscribe(); };
-  }, [bridge]);
-  return bridge ? { cloud: cloudPhoneDestination(account), bridge } : { cloud: null };
-}
-
-export function selectPhoneDestination(destination: PhoneDestination, { bridge, dispatch }: { bridge?: Pick<CloudAccountBridge, "connectHomeForPhone">; dispatch: (action: Action) => void }): void {
-  if (destination.id !== "cloud" || !bridge) {
-    dispatch(phonePairingSettingsAction());
-    return;
-  }
-  void bridge.connectHomeForPhone().catch(() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" }));
-}
-
 /** The menu row's line under Devices: where a phone goes and how it is doing there, in a few words. */
 export function phoneDevicesSubtitle(state: PhonePlaceState, place: string): string {
   switch (state.kind) {
@@ -311,11 +283,20 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   };
 }
 
-export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
+/** Under Devices: straight to the code a phone scans. Not where this place can't pair a phone. */
+export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): SidebarMenuItem | null {
+  if (state.kind === "managed" || state.kind === "chat-only" || state.kind === "portal") return null;
+  return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
+}
+
+export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
   onAutomations: () => void;
-  onTeamMap: () => void;
+  /** set only on a team */
+  onTeamMap?: () => void;
+  /** set only where someone with no team may start one */
+  onCreateTeam?: () => void;
   /** set once My Cloud's files are ready to open */
   onFiles?: () => void;
   onPublishedApps?: () => void;
@@ -326,7 +307,8 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
 }): SidebarMenuItem[] {
   return [
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
-    { key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap },
+    ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }] : []),
+    ...(onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UserPlus size={16} />, onSelect: onCreateTeam }] : []),
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
     ...(onPublishedApps ? [{ key: "published-apps", label: t("sidebar.nav.publishedApps"), icon: <Rocket size={16} />, active: activeView === "published-apps", onSelect: onPublishedApps }] : []),
     ...(onSkillBurgers ? [{ key: "skill-burgers", label: t("skillBurger.list.title"), icon: <Hamburger size={16} />, active: activeView === "skill-burgers", onSelect: onSkillBurgers }] : []),
@@ -355,8 +337,8 @@ const DOT_COLOR: Record<AccountDot, string> = { danger: "bg-danger", accent: "bg
 export function accountDot({ automationsNeedYou, update, move, announcements = false }: {
   automationsNeedYou: boolean; update: "failed" | "news" | null; move: AccountMoveKind | null; announcements?: boolean;
 }): AccountDot | null {
-  if (automationsNeedYou || update === "failed" || move === "failed" || announcements) return "danger";
-  return update ? "accent" : null;
+  if (automationsNeedYou || update === "failed" || move === "failed") return "danger";
+  return update || announcements ? "accent" : null;
 }
 
 /** `besideRail`: the window's rail of places stands beside the page and switches places, so Switch to… isn't offered twice. */
@@ -382,42 +364,6 @@ export function placeMenuItems(place: Pick<WorkspacePlace, "bridge" | "current" 
   ];
 }
 
-type PlanWindowUse = { available: boolean; usedPercent: number | null; resetsAt: string | null };
-export type PlanUsageWindows = { providers: Array<{ ok: boolean; plan: string | null; weekly: PlanWindowUse; fiveHour: PlanWindowUse; extra?: Array<{ label: string; usedPercent: number }> }> };
-
-export interface UsageSummary {
-  value: string;
-  weekly?: boolean;
-  resets?: string;
-}
-
-export function resetsIn(at: number | null, now: number): string | undefined {
-  if (at === null || !Number.isFinite(at) || at <= now) return undefined;
-  const hours = (at - now) / 3_600_000;
-  const format = new Intl.RelativeTimeFormat(activeLocale(), { numeric: "auto" });
-  return t("sidebar.menu.resets", { when: hours < 24 ? format.format(Math.max(1, Math.round(hours)), "hour") : format.format(Math.round(hours / 24), "day") });
-}
-
-export function planUsageSummary(report: PlanUsageWindows | null, now = Date.now()): UsageSummary | null {
-  const signedIn = report?.providers.filter((provider) => provider.ok) ?? [];
-  for (const window of ["weekly", "fiveHour"] as const) {
-    const known = signedIn.map((provider) => provider[window]).filter((entry) => entry.available && entry.usedPercent !== null);
-    if (known.length === 0) continue;
-    const tightest = known.reduce((most, entry) => (entry.usedPercent! > most.usedPercent! ? entry : most));
-    const resets = resetsIn(tightest.resetsAt ? Date.parse(tightest.resetsAt) : null, now);
-    return { value: t("sidebar.menu.usageUsed", { percent: Math.round(tightest.usedPercent!) }), weekly: window === "weekly", ...(resets ? { resets } : {}) };
-  }
-  const budgets = signedIn.flatMap((provider) => provider.extra?.filter((extra) => extra.label === "Monthly spend") ?? []);
-  return budgets.length ? { value: t("sidebar.menu.usageUsed", { percent: Math.round(Math.max(...budgets.map((budget) => budget.usedPercent))) }) } : null;
-}
-
-export function cloudUsageSummary(plan: CloudPlanSnapshot | null): UsageSummary | null {
-  if (plan?.status !== "paid") return null;
-  const usage = plan.usage;
-  if (usage?.meters.length) return { value: t("sidebar.menu.usageUsed", { percent: Math.max(...usage.meters.map(meterPercent)) }), resets: resetLine(usage) };
-  return null;
-}
-
 /** A key hint at a menu row's end: plain 12/16 tertiary text, the same for every row. */
 function keyHint(label: string | null | undefined): React.ReactNode {
   return label ? <span aria-hidden="true" className="shrink-0 text-[12px] leading-4 text-ink-tertiary">{label}</span> : undefined;
@@ -430,6 +376,8 @@ function settingsKeyHint(): React.ReactNode {
   return keyHint(platform === "darwin" ? "⌘," : "Ctrl+,");
 }
 
+const ROLE_WORDS: Record<string, LocaleKey> = { owner: "sidebar.menu.role.owner", admin: "sidebar.menu.role.admin", member: "sidebar.menu.role.member" };
+
 export interface AccountHeader {
   name: string;
   line: string;
@@ -437,14 +385,36 @@ export interface AccountHeader {
   onOpen: () => void;
 }
 
+export interface HelpActions {
+  onShortcuts: () => void;
+  onAbout: () => void;
+  onHelp: () => void;
+  onFeedback: () => void;
+  onWhatsNew?: () => void;
+}
+
+/** Help's rows, in the account menu's Help submenu on a phone and behind the sidebar's Help button elsewhere. */
+export function helpMenuItems({ update, onShortcuts, onAbout, onHelp, onFeedback, onWhatsNew }: HelpActions & { update: SidebarMenuItem | null }): SidebarMenuItem[] {
+  return [
+    { key: "help", label: t("sidebar.menu.help"), icon: <HelpCircle size={16} />, onSelect: onHelp },
+    ...(onWhatsNew ? [{ key: "whats-new", label: t("sidebar.menu.whatsNew"), icon: <Sparkles size={16} />, onSelect: onWhatsNew }] : []),
+    { key: "shortcuts", label: t("sidebar.menu.shortcuts"), icon: <Keyboard size={16} />, trailing: keyHint(shortcutLabel("shortcuts-cheat-sheet")), onSelect: onShortcuts },
+    { key: "feedback", label: t("sidebar.menu.feedback"), icon: <MessageSquare size={16} />, onSelect: onFeedback },
+    ...(update ? [{ ...update, separatorBefore: true }] : []),
+    { key: "about", label: t("sidebar.menu.aboutApp", { app: productName() }), icon: <Info size={16} />, separatorBefore: !update, onSelect: onAbout },
+  ];
+}
+
 /** One menu for Simple, Advanced and phone width: your account, Devices and Settings, Simple's own places to go,
  * then Plan & billing and Help, with any other accounts and Sign out last. A ready update is raised to the top. */
 export function profileMenuItems({
   phone,
+  connectPhone = null,
   update,
   updateTop = null,
   move = [],
   header,
+  invite = null,
   plan = null,
   switchPlace = null,
   accounts = [],
@@ -458,13 +428,18 @@ export function profileMenuItems({
   announcements = null,
   signOut = null,
   signOutElsewhere = null,
+  sidebarShortcuts = false,
 }: {
   phone: SidebarMenuItem | null;
+  /** Connect your phone, right under Devices */
+  connectPhone?: SidebarMenuItem | null;
   update: SidebarMenuItem | null;
   updateTop?: { label: string; action: string } | null;
   /** the move to My Cloud's own rows, first of all (AccountMove) */
   move?: SidebarMenuItem[];
   header: AccountHeader;
+  /** a team's Invite people, for its Owner and Admins: under the header */
+  invite?: (() => void) | null;
   plan?: SidebarMenuItem | null;
   /** only when the rail is hidden and there is another place to go to */
   switchPlace?: SidebarMenuItem | null;
@@ -483,6 +458,8 @@ export function profileMenuItems({
   signOut?: (() => void) | null;
   /** a Cloud's page in the desktop window: Sign out happens on This computer, and this row goes there */
   signOutElsewhere?: { place: string; open: () => void } | null;
+  /** Plan & billing, Announcements and Help are at the window rail's foot (RailFoot), so the menu leaves them out */
+  sidebarShortcuts?: boolean;
 }): SidebarMenuItem[] {
   const raised: SidebarMenuItem | null = update && updateTop ? {
     ...update,
@@ -491,19 +468,15 @@ export function profileMenuItems({
     attention: false,
     trailing: <span className="ui-button ui-button-sm ui-button-primary pointer-events-none flex h-6 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium">{updateTop.action}</span>,
   } : null;
-  const help: SidebarMenuItem[] = [
-    { key: "help", label: t("sidebar.menu.help"), icon: <HelpCircle size={16} />, onSelect: onHelp },
-    ...(onWhatsNew ? [{ key: "whats-new", label: t("sidebar.menu.whatsNew"), icon: <Sparkles size={16} />, onSelect: onWhatsNew }] : []),
-    { key: "shortcuts", label: t("sidebar.menu.shortcuts"), icon: <Keyboard size={16} />, trailing: keyHint(shortcutLabel("shortcuts-cheat-sheet")), onSelect: onShortcuts },
-    { key: "feedback", label: t("sidebar.menu.feedback"), icon: <MessageSquare size={16} />, onSelect: onFeedback },
-    ...(update && !raised ? [{ ...update, separatorBefore: true }] : []),
-    { key: "about", label: t("sidebar.menu.aboutApp", { app: productName() }), icon: <Info size={16} />, separatorBefore: !(update && !raised), onSelect: onAbout },
-  ];
+  const help = helpMenuItems({ update: raised ? null : update, onShortcuts, onAbout, onHelp, onFeedback, onWhatsNew });
   const account: SidebarMenuItem = { key: "account", label: header.name, subtitle: header.line, icon: header.avatar, large: true, chevron: true, onSelect: header.onOpen };
+  const inviting: SidebarMenuItem | null = invite ? { key: "invite", label: t("sidebar.invitePeople"), icon: <UserPlus size={16} />,
+    trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: invite } : null;
   const settings: SidebarMenuItem = { key: "settings", label: t("sidebar.menu.settings"), icon: <SettingsIcon size={16} />, trailing: settingsKeyHint(), onSelect: onSettings };
-  const support: SidebarMenuItem = { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: help, onSelect: () => {} };
-  const news: SidebarMenuItem | null = announcements ? { key: "announcements", label: t("announcements.title"), icon: <Megaphone size={16} />, active: announcements.active,
-    attention: announcements.unread, onSelect: announcements.onSelect } : null;
+  const support: SidebarMenuItem | null = sidebarShortcuts ? null : { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: help, onSelect: () => {} };
+  const news: SidebarMenuItem | null = announcements && !sidebarShortcuts ? { key: "announcements", label: t("announcements.title"), icon: <Megaphone size={16} />, active: announcements.active,
+    attention: announcements.unread, attentionTone: "accent", onSelect: announcements.onSelect } : null;
+  if (sidebarShortcuts) plan = null;
   const present = (...items: Array<SidebarMenuItem | null | false>) => items.filter((item): item is SidebarMenuItem => Boolean(item));
   const out: SidebarMenuItem[] = [...accounts.filter((item) => item.key !== "accounts-sign-out"),
     ...(signOut ? [{ key: "sign-out", label: t("accounts.signOut"), icon: <LogOut size={16} />, onSelect: signOut }]
@@ -512,9 +485,11 @@ export function profileMenuItems({
         trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: signOutElsewhere.open }]
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
+  // One phone row: "Connect your phone" while none is set up, Devices once there is something to manage.
+  const devices = connectPhone ? null : phone;
   const groups = simple
-    ? [move, present(raised), [account], present(phone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), [account], present(phone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), present(account, inviting), present(devices, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
+    : [move, present(raised), present(account, inviting), present(devices, connectPhone, settings, plan), present(switchPlace, news, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -535,35 +510,8 @@ export function useSimpleAccount(place: WorkspacePlace, owner: string | null, ar
   return { place, owner, automationsNeedYou: useAutomationsNeedYou(), archived };
 }
 
-/** `circle` is the phone's round avatar button at the top of the bot list. */
-export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account }: {
-  iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount;
-} = {}) {
-  const { state, dispatch } = useStore();
-  const simple = account !== undefined;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const advancedMode = useAdvancedMode(), skillBurger = useFeature("skillBurger");
-  const automationsNeedYou = useAutomationsNeedYou();
-  const planSnapshot = useCloudPlanSnapshot(usageBridge(state.config?.cloudHome === true) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
-  const cloudUsage = cloudUsageSummary(planSnapshot);
-  const phoneState = usePhonePlaceState(menuOpen);
-  const place = useSettingsPlace();
-  const summary = useAccountSummary();
-  const desktopUpdate = useUpdateItem();
-  const serverUpdate = useServerUpdateItem(!window.ogb?.updater);
-  const here = pageIsThisComputer();
-  const openComputer = window.ogb?.rail?.openComputer;
-  // A Cloud's page in the desktop window can't update the app: the row says where that happens, and goes there.
-  const elsewhereUpdate: UpdateEntry | null = !desktopUpdate && !here && Boolean(window.ogb) && state.config?.cloudHome === true && openComputer ? {
-    phase: "idle", pending: false, label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }),
-    item: { key: "update", label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }), wrap: true, icon: <RefreshCw size={16} />, trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: () => void openComputer("app").catch(() => {}) },
-  } : null;
-  const update = desktopUpdate ?? elsewhereUpdate ?? serverUpdate;
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState<"desktop" | "browser" | null>(null);
+export function useSessionState(): SessionState | null {
   const [session, setSession] = useState<SessionState | null>(null);
-  const triggerRef = useRef<HTMLSpanElement>(null);
-
   useEffect(() => {
     let active = true;
     void readSessionState().then((state) => {
@@ -571,62 +519,162 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     });
     return () => { active = false; };
   }, []);
+  return session;
+}
 
-  const profile = profileForSession(state.config?.profile, session);
+/** The update row: this app's updater, else (a Cloud's page in the desktop window, which can't update the app) where that
+ * happens, else the server's own check. */
+export function useUpdateEntry(cloudHome: boolean): UpdateEntry | null {
+  const desktopUpdate = useUpdateItem();
+  const serverUpdate = useServerUpdateItem(!window.ogb?.updater);
+  const openComputer = window.ogb?.rail?.openComputer;
+  const elsewhere = !desktopUpdate && !pageIsThisComputer() && Boolean(window.ogb) && cloudHome && openComputer;
+  if (desktopUpdate) return desktopUpdate;
+  if (elsewhere) {
+    const label = t("settings.updates.checkFrom", { place: t("rail.thisComputer") });
+    return { phase: "idle", pending: false, label,
+      item: { key: "update", label, wrap: true, icon: <RefreshCw size={16} />, trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: () => void openComputer("app").catch(() => {}) } };
+  }
+  return serverUpdate;
+}
+
+/** `refocus` puts focus back on the button that opened the menu before the shortcuts sheet opens over it. */
+export function useHelpActions(refocus: () => void): { actions: HelpActions; dialog: React.ReactNode } {
+  const dispatch = useStoreDispatch();
+  const [aboutOpen, setAboutOpen] = useState(false);
+  return {
+    actions: {
+      onShortcuts: () => {
+        refocus();
+        dispatch({ type: "toggleShortcuts", open: true });
+      },
+      onAbout: () => setAboutOpen(true),
+      onHelp: () => void openExternalLink(HELP_CENTER_URL),
+      onFeedback: () => void openExternalLink(FEEDBACK_URL),
+      onWhatsNew: () => void openExternalLink(RELEASES_URL),
+    },
+    dialog: aboutOpen ? <AboutDialog open onClose={() => setAboutOpen(false)} /> : null,
+  };
+}
+
+export interface PlanEntry {
+  /** "Pro · 8% used this week", "Free · Add a Cloud" or the plan's name; none in a browser */
+  line?: string;
+  /** the paid Cloud plan's tightest meter, for the sidebar button's dial */
+  percent: number | null;
+  open: () => void;
+}
+
+/** Plan & billing, where this window can show it: the desktop app with a Cloud account or plan, or a Cloud's owner in a browser. */
+export function usePlanEntry(session: SessionState | null): PlanEntry | null {
+  const { cloudHome, hasTeam } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, hasTeam: Boolean(state.config?.team) }), sameFields);
+  const dispatch = useStoreDispatch();
+  const remote = window.ogb?.remoteClient?.active === true;
+  const desktop = Boolean(window.ogb);
+  const snapshot = useCloudPlanSnapshot(usageBridge(cloudHome) ?? (remote ? undefined : window.ogb?.cloudPlan));
+  const summary = useAccountSummary();
+  const here = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && cloudHome))
+    : cloudHome && !hasTeam && isOwnerOrAdmin(session));
+  if (!here) return null;
+  const percent = snapshot?.status === "paid" && snapshot.usage?.meters.length ? includedUsePercent(snapshot.usage) : null;
+  const line = !desktop ? undefined : percent !== null ? t("sidebar.menu.plan.used", { plan: summary.plan ?? cloudPlanLabel(snapshot?.tier), percent })
+    : summary.signedIn === false || summary.plan === t("settings.account.free") ? t("sidebar.menu.plan.free") : summary.plan ?? undefined;
+  return { ...(line ? { line } : {}), percent, open: () => dispatch({ type: "toggleAppSettings", open: true, section: "plan" }) };
+}
+
+/** Whether the window rail's foot holds Plan & billing, Announcements and Help, so the account menu leaves them out. Not
+ * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), not while the places are tabs in
+ * the window's top bar (`tabs`), which have no foot, and not on an app too old for the foot, beside which a newer Cloud's
+ * page keeps them. */
+/** Switch place stays in the account menu while the places are tabs in the top bar, so there is a second way to switch;
+ * beside the rail at the window's edge it isn't offered twice. */
+export const switchPlaceOffered = (places: RailState): boolean => !railShown(places) || places.tabs === true;
+
+export function railFootBeside(besideRail: boolean, circle: boolean, tabs = false): boolean {
+  return besideRail && !circle && !tabs && typeof window.ogb?.rail?.onAct === "function";
+}
+
+/** `circle` is the phone's round avatar button at the top of the bot list. */
+export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account }: {
+  iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount;
+} = {}) {
+  const { cloudHome, configProfile, teamName, activeView } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, configProfile: state.config?.profile, teamName: state.config?.team?.name ?? null, activeView: state.activeView }), sameFields);
+  const hasTeam = teamName !== null;
+  const dispatch = useStoreDispatch();
+  const simple = account !== undefined;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const advancedMode = useAdvancedMode(), skillBurger = useFeature("skillBurger"), promotions = useFeature("promotions");
+  const teamRole = useTeamPeople()?.me?.role, invite = useTeamInviteLink();
+  const automationsNeedYou = useAutomationsNeedYou();
+  const phoneState = usePhonePlaceState(menuOpen);
+  const place = useSettingsPlace();
+  const summary = useAccountSummary();
+  const update = useUpdateEntry(cloudHome);
+  const here = pageIsThisComputer();
+  const openComputer = window.ogb?.rail?.openComputer;
+  const [signingOut, setSigningOut] = useState<"desktop" | "browser" | null>(null);
+  const session = useSessionState();
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const help = useHelpActions(() => triggerRef.current?.closest("button")?.focus());
+  const plan = usePlanEntry(session);
+
+  const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
-  const besideRail = railShown(usePlaces());
+  const places = usePlaces(), besideRail = railShown(places);
+  const sidebarShortcuts = railFootBeside(besideRail, circle, windowFramed(useDesktopCapabilities().capabilities) && railTabsSupported());
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
-  const planHere = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && state.config?.cloudHome === true))
-    : state.config?.cloudHome === true && !state.config?.team && isOwnerOrAdmin(session));
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
-  const move = useAccountMove(state.config?.cloudHome === true, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
+  const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
   const accounts = useAccounts();
   const news = useAnnouncements();
   const openSource = desktop && !window.ogb?.cloudAccount && !window.ogb?.cloudPlan;
-  const planLine = !desktop ? undefined : cloudUsage ? t("sidebar.menu.plan.used", { plan: summary.plan ?? cloudPlanLabel(planSnapshot?.tier), percent: cloudUsage.value.replace(/\D+/g, "") })
-    : summary.signedIn === false || summary.plan === t("settings.account.free") ? t("sidebar.menu.plan.free") : summary.plan ?? undefined;
+  const createTeam = createTeamAction({ team: hasTeam, account: news.account, canAddCloud: news.cloudBridge, branded: news.branded, organization: news.organization, promotions, remote });
 
   const items = profileMenuItems({
     phone: remote ? null : phoneDevicesItem(phoneState, place.name, () => openSettings("phone")),
+    connectPhone: remote ? null : connectPhoneItem(phoneState, () => dispatch(phonePairNowAction())),
     update: update?.item ?? null,
     updateTop: simpleUpdateTop(update),
     move: move.items,
-    header: {
+    header: teamName !== null ? {
+      name: teamName,
+      line: [teamRole && ROLE_WORDS[teamRole] ? t(ROLE_WORDS[teamRole]) : "", name].filter(Boolean).join(" · "),
+      avatar: <span aria-hidden="true" data-account-team="" className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink/[0.08] text-[13px] font-semibold text-ink-secondary">{profileInitials({ name: teamName })}</span>,
+      onOpen: () => openSettings("overview"),
+    } : {
       name,
-      line: accountLine({ ...summary, email: summary.email ?? (summary.plan ? profile?.email ?? null : null) }, { browser: !desktop, place: place.name, openSource }),
+      // A browser's line would name the server's address; Settings → Your account keeps it.
+      line: !desktop && place.kind === "server" ? profile?.email?.trim() ?? ""
+        : accountLine({ ...summary, email: summary.email ?? (summary.plan ? profile?.email ?? null : null) }, { browser: !desktop, place: place.name, openSource }),
       avatar: <InitialsAvatar initials={profileInitials(profile)} avatarUrl={profile?.avatarUrl} size={32} fontSize={13} className="bg-ink/[0.08]" />,
       onOpen: () => openSettings("account"),
     },
-    plan: planHere ? { key: "plan", label: t("settings.page.plan"), ...(planLine ? { subtitle: planLine } : {}), icon: <CreditCard size={16} />, onSelect: () => openSettings("plan") } : null,
-    switchPlace: !besideRail && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
+    invite: invite ? () => void openExternalLink(invite) : null,
+    plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open } : null,
+    switchPlace: switchPlaceOffered(places) && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
-        activeView: state.activeView,
+        activeView: activeView,
         automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
         onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
+        // Every place has its bots and departments to see on the map, with or without a team.
         onTeamMap: () => dispatch({ type: "showTeamMap" }),
+        onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: createTeam.source }) : void openExternalLink(createTeam.url) : undefined,
         onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
         onPublishedApps: () => dispatch({ type: "showPublishedApps" }),
         onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
-        onTeamFiles: state.config?.team ? () => dispatch({ type: "showTeamFiles" }) : undefined,
+        onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
         archived: account?.archived,
       }),
     } } : {}),
     onSettings: () => openSettings("overview"),
-    onShortcuts: () => {
-      triggerRef.current?.closest("button")?.focus();
-      dispatch({ type: "toggleShortcuts", open: true });
-    },
-    onAbout: () => setAboutOpen(true),
-    onHelp: () => void openExternalLink(HELP_CENTER_URL),
-    onFeedback: () => void openExternalLink(FEEDBACK_URL),
-    onWhatsNew: () => void openExternalLink(RELEASES_URL),
-    announcements: { unread: news.unread, active: state.activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
+    ...help.actions,
+    announcements: { unread: news.unread, active: activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
     // Every Sign out asks first: "Sign out of MausBot?" and what keeps running.
     signOut: accounts.view?.active ? null
       : !desktop && session?.kind === "session" ? () => setSigningOut("browser")
@@ -634,15 +682,18 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       : null,
     signOutElsewhere: desktop && !remote && !here && !window.ogb?.cloudAccount && summary.signedIn && openComputer
       ? { place: t("rail.thisComputer"), open: () => void openComputer("account").catch(() => {}) } : null,
+    sidebarShortcuts,
   });
+  // The rail's Announcements button wears its own dot.
+  const newsDot = news.unread && !sidebarShortcuts;
   const noteworthy = update && updateNoteworthy(update.phase, update.pending) && !updateHasButton(update.phase);
   const needsYou = account?.automationsNeedYou === true;
   const initials = profileInitials(profile);
-  const nameless = simple && initials === "?" ? <UserRound size={16} aria-hidden /> : undefined;
-  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: news.unread });
-  const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: news.unread });
+  const nameless = initials === "?" ? <UserRound size={16} aria-hidden /> : undefined;
+  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: newsDot });
+  const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: newsDot });
   // Advanced's full row has its own update badge: its avatar's dot is the move's and the announcements' alone.
-  const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind, announcements: news.unread });
+  const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind, announcements: newsDot });
 
   return (
     <>
@@ -674,19 +725,19 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
               open ? "bg-raised" : "hover:bg-raised/50",
             )}
           >
-            <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={rail ? 30 : circle ? 26 : 28} />
+            <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={rail ? 30 : circle ? 26 : 28} fallback={nameless} />
             {dot && <span aria-hidden data-account-dot={dot} className={cn("absolute end-1 top-1 size-2.5 rounded-full ring-2 ring-app", DOT_COLOR[dot])} />}
           </span>
         ) : (
           <span
             ref={triggerRef}
             className={cn(
-              "flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",
+              "flex min-h-11 w-full items-center gap-2 rounded-xl ps-5 pe-3 py-1.5 text-start transition-colors",
               open ? "bg-raised" : "hover:bg-raised/50",
             )}
           >
             <span className="relative flex shrink-0">
-              <InitialsAvatar initials={profileInitials(profile)} avatarUrl={profile?.avatarUrl} size={28} />
+              <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={32} fallback={nameless} />
               {moveDot && <span aria-hidden data-account-dot={moveDot} className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full ring-2 ring-app", DOT_COLOR[moveDot])} />}
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
@@ -708,7 +759,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
           </span>
         )}
       />
-      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {help.dialog}
       {signingOut && <SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"

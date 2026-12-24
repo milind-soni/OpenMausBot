@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserBundlePaths, browserBundleSpec, CHROME_VERSION, SUPPORTED_BROWSER_TARGETS } from "../server/browser-bundle-release.ts";
 import { resolveAgentBrowserReleaseAsset } from "../server/browser-engine-release.ts";
-import { BROWSER_LICENSE_FILES, browserExtractionCommand, bundleInventory, parsePrepareBrowserArgs, releaseBytes, stageBrowserTarget, targetsForPreparation, verifyAssetBytes, verifyBrowserBundle, verifyBundleInventory } from "./prepare-browser.mjs";
+import { BROWSER_LICENSE_FILES, archiveListingCommand, archiveMemberRefusal, browserExtractionCommand, bundleInventory, checkArchiveMembers, extractCheckedArchive, parsePrepareBrowserArgs, releaseBytes, stageBrowserTarget, targetsForPreparation, verifyAssetBytes, verifyBrowserBundle, verifyBundleInventory } from "./prepare-browser.mjs";
 
 const fixtures = [];
 function fixture() { const root = mkdtempSync(join(tmpdir(), "omb-browser-prepare-test-")); fixtures.push(root); return root; }
@@ -64,6 +64,36 @@ describe("pinned desktop browser preparation", () => {
   it("uses Windows' ZIP-capable system tar instead of Git Bash's GNU tar", () => {
     expect(browserExtractionCommand("a.zip", "out", { platform: "win32", systemRoot: "D:\\Windows" })).toEqual({ file: "D:\\Windows\\System32\\tar.exe", args: ["-xf", "a.zip", "-C", "out"] });
     expect(browserExtractionCommand("a.zip", "out", { platform: "darwin" })).toEqual({ file: "unzip", args: ["-q", "a.zip", "-d", "out"] });
+    expect(archiveListingCommand("a.zip", { platform: "win32", systemRoot: "D:\\Windows" })).toEqual({ file: "D:\\Windows\\System32\\tar.exe", args: ["-tf", "a.zip"] });
+    expect(archiveListingCommand("a.zip", { platform: "linux" })).toEqual({ file: "unzip", args: ["-Z1", "a.zip"] });
+  });
+
+  it("names the archive members it will not extract into the bundle folder", () => {
+    for (const name of ["../escape", "chrome/../../escape", "/etc/passwd", "C:\\Windows\\win.ini", "chrome\\..\\..\\escape", "chrome/\u0000name"]) {
+      expect(archiveMemberRefusal(name)).toBeTruthy();
+    }
+    for (const name of ["chrome-headless-shell", "chrome/resources/en-US.pak", "chrome/", "LICENSE.headless_shell"]) {
+      expect(archiveMemberRefusal(name)).toBeNull();
+    }
+  });
+
+  it("lists the archive before extracting it and refuses one member that would leave the bundle", () => {
+    const listing = (stdout, status = 0) => vi.fn(() => ({ status, stdout, stderr: "" }));
+    const bad = listing("chrome/headless_shell\n../escape\n");
+    expect(() => checkArchiveMembers("a.zip", { platform: "linux", run: bad })).toThrow(/parent folder/);
+    expect(bad).toHaveBeenCalledWith("unzip", ["-Z1", "a.zip"], expect.anything());
+    expect(() => checkArchiveMembers("a.zip", { platform: "linux", run: listing("chrome/headless_shell\n") })).not.toThrow();
+    expect(() => checkArchiveMembers("a.zip", { platform: "linux", run: listing("", 2) })).toThrow(/listing failed/);
+  });
+
+  it("never reaches extraction for an archive whose member would leave the bundle", () => {
+    const commands = [];
+    const run = vi.fn((file, args) => {
+      commands.push([file, ...args]);
+      return args[0] === "-Z1" ? { status: 0, stdout: "chrome/headless_shell\n../escape\n", stderr: "" } : { status: 0, stdout: "", stderr: "" };
+    });
+    expect(() => extractCheckedArchive("a.zip", "out", { platform: "linux", run })).toThrow(/parent folder/);
+    expect(commands).toEqual([["unzip", "-Z1", "a.zip"]]);
   });
 
   it("repairs a tampered cache by re-downloading and fails closed on a bad download", async () => {

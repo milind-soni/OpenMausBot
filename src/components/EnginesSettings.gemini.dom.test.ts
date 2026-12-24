@@ -160,7 +160,7 @@ describe("Settings → AI → Providers: ModelGo sits in the main list, among it
   });
 });
 
-describe("Settings → AI → Providers: ModelGo stands directly above Cursor, within the first three rows", () => {
+describe("Settings → AI → Providers: ModelGo stands directly above Grok Build, within the first three rows", () => {
   // The rows a fresh install lists first, in the server's order: sign-in agents lead the Simple list, Droid has no sign-in.
   const agent = (instanceId: string, driverKind: string, signIn = true) => ({
     instanceId, driverKind, displayName: instanceId, access: "subscription", cliDefault: instanceId, snapshot: { state: "unavailable", reason: "Not installed" },
@@ -169,7 +169,7 @@ describe("Settings → AI → Providers: ModelGo stands directly above Cursor, w
   const key = (instanceId: string, driverKind: string, snapshot: InstanceInfo["snapshot"] = { state: "unavailable", reason: "No API key" }) => ({
     instanceId, driverKind, displayName: instanceId === "modelgo" ? "ModelGo" : instanceId, access: "api", snapshot, models: { default: "model", options: [] },
   } as unknown as InstanceInfo);
-  const [grok, kimi, droid, cursor, vibe] = [agent("grok", "grokAgent"), agent("kimi", "kimiAgent"), agent("droid", "droidAgent", false), agent("cursor", "cursorAgent"), agent("mistralVibe", "mistralVibeAgent")];
+  const [grok, kimi, droid, cursor, vibe] = [agent("omp", "ompAgent"), agent("kimi", "kimiAgent"), agent("droid", "droidAgent", false), agent("grokBuild", "grokBuild"), agent("mistralVibe", "mistralVibeAgent")];
   const fleet = [grok, kimi, droid, cursor, vibe, key("groq", "groq"), key("modelgo", "modelgo"), key("meta", "meta")];
   const simple = async (open = false) => { await act(async () => { root.render(createElement(EnginesSettings, { simple: true, more: { id: "more", open, onToggle: () => {} } })); }); };
   const advanced = async () => { await act(async () => { root.render(createElement(EnginesSettings)); }); };
@@ -177,57 +177,57 @@ describe("Settings → AI → Providers: ModelGo stands directly above Cursor, w
   const cards = () => [...container.querySelectorAll("[data-engine-card]")].map((card) => card.getAttribute("data-engine-card"));
   const raised = (ids: Array<string | null>) => { expect(ids.indexOf("modelgo")).toBeGreaterThanOrEqual(0); expect(ids.indexOf("modelgo")).toBeLessThan(3); };
 
-  it("takes Cursor's third place in the Simple list, the others keeping their order, and is listed once with the fold open", async () => {
+  it("takes Grok Build's third place in the Simple list, the others keeping their order, and is listed once with the fold open", async () => {
     fixture.state = { ...fixture.state, instances: fleet };
     await simple();
-    expect(order().slice(0, 6)).toEqual(["grok", "kimi", "modelgo", "cursor", "mistralVibe", "google-ai-studio"]);
+    expect(order().slice(0, 6)).toEqual(["omp", "kimi", "modelgo", "grokBuild", "mistralVibe", "google-ai-studio"]);
     await simple(true);
     expect(order().filter((id) => id === "modelgo")).toHaveLength(1);
-    expect(order().slice(0, 4)).toEqual(["grok", "kimi", "modelgo", "cursor"]);
+    expect(order().slice(0, 4)).toEqual(["omp", "kimi", "modelgo", "grokBuild"]);
   });
 
-  it("goes directly above Cursor when Cursor leads, and third when Cursor is lower or gone", async () => {
+  it("goes directly above Grok Build when Grok Build leads, and third when Grok Build is lower or gone", async () => {
     fixture.state = { ...fixture.state, instances: [cursor, grok, kimi, key("modelgo", "modelgo")] };
     await simple();
-    expect(order().slice(0, 3)).toEqual(["modelgo", "cursor", "grok"]);
+    expect(order().slice(0, 3)).toEqual(["modelgo", "grokBuild", "omp"]);
     fixture.state = { ...fixture.state, instances: [grok, kimi, vibe, cursor, key("modelgo", "modelgo")] };
     await simple();
-    expect(order().slice(0, 5)).toEqual(["grok", "kimi", "modelgo", "mistralVibe", "cursor"]);
+    expect(order().slice(0, 5)).toEqual(["omp", "kimi", "modelgo", "mistralVibe", "grokBuild"]);
     fixture.state = { ...fixture.state, instances: [grok, kimi, vibe, key("modelgo", "modelgo")] };
     await simple();
-    expect(order().slice(0, 4)).toEqual(["grok", "kimi", "modelgo", "mistralVibe"]);
+    expect(order().slice(0, 4)).toEqual(["omp", "kimi", "modelgo", "mistralVibe"]);
   });
 
   it("keeps that place, once, when ModelGo is set up", async () => {
     fixture.state = { ...fixture.state, instances: [grok, kimi, droid, cursor, vibe, key("modelgo", "modelgo", { state: "available", authenticated: true })] };
     await simple(true);
-    expect(order().slice(0, 4)).toEqual(["grok", "kimi", "modelgo", "cursor"]);
+    expect(order().slice(0, 4)).toEqual(["omp", "kimi", "modelgo", "grokBuild"]);
     expect(order().filter((id) => id === "modelgo")).toHaveLength(1);
   });
 
   it("leaves the order alone where ModelGo may not be offered, and stays hidden once hidden", async () => {
     fixture.state = { ...fixture.state, instances: fleet, config: { managedPolicy: { organizationName: "Acme", companyModelsOnly: false, allowedEngines: ["groq"] } } };
     await simple();
-    expect(order().slice(0, 4)).toEqual(["grok", "kimi", "cursor", "mistralVibe"]);
+    expect(order().slice(0, 4)).toEqual(["omp", "kimi", "grokBuild", "mistralVibe"]);
     expect(order()).not.toContain("modelgo");
     fixture.state = { ...fixture.state, instances: fleet.filter((instance) => instance.instanceId !== "modelgo"), config: {} };
     fixture.hidden = [{ instanceId: "modelgo", driverKind: "modelgo", displayName: "ModelGo" }];
     await simple(true);
-    expect(order().slice(0, 4)).toEqual(["grok", "kimi", "cursor", "mistralVibe"]);
+    expect(order().slice(0, 4)).toEqual(["omp", "kimi", "grokBuild", "mistralVibe"]);
     expect(order()).not.toContain("modelgo");
   });
 
-  it("stands third, above Cursor, among the Advanced list's providers that need setting up", async () => {
+  it("stands third, above Grok Build, among the Advanced list's providers that need setting up", async () => {
     fixture.state = { ...fixture.state, instances: fleet };
     await advanced();
-    expect(cards().slice(0, 5)).toEqual(["grok", "kimi", "modelgo", "droid", "cursor"]);
+    expect(cards().slice(0, 5)).toEqual(["omp", "kimi", "modelgo", "droid", "grokBuild"]);
     raised(cards());
     const ready = { state: "available", authenticated: true } as const;
     fixture.state = { ...fixture.state, instances: [grok, cursor, key("groq", "groq", ready), key("mistral", "mistral", ready), key("meta", "meta", ready), key("modelgo", "modelgo", ready)] };
     await advanced();
-    expect(cards(), "set up, it is third among the ready ones").toEqual(["groq", "mistral", "modelgo", "meta", "grok", "cursor"]);
+    expect(cards(), "set up, it is third among the ready ones").toEqual(["groq", "mistral", "modelgo", "meta", "omp", "grokBuild"]);
     fixture.state = { ...fixture.state, instances: fleet, config: { managedPolicy: { organizationName: "Acme", companyModelsOnly: false, allowedEngines: ["groq"] } } };
     await advanced();
-    expect(cards().slice(0, 4)).toEqual(["grok", "kimi", "droid", "cursor"]);
+    expect(cards().slice(0, 4)).toEqual(["omp", "kimi", "droid", "grokBuild"]);
   });
 });

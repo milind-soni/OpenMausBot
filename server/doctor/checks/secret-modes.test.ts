@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { backupFolder, context, dataFolder, manifest, NOW } from "../../testing/doctor-folders.ts";
+import { EMAIL_FILE, EMAIL_KEY_FILE } from "../../email/store.ts";
+import { ICLOUD_CALENDAR_FILE, ICLOUD_CALENDAR_KEY_FILE } from "../../icloud-calendar/store.ts";
 import { LOGINS_FILE, LOGINS_KEY_FILE, MEMBER_SECRETS_FILE } from "../../vault-store.ts";
 import { runDoctor } from "../run.ts";
 import { secretModesCheck } from "./secret-modes.ts";
@@ -24,9 +26,9 @@ describe.skipIf(process.platform === "win32")("secret-modes check", () => {
     expect(readdirSync(backup)).toEqual(["manifest.json"]);
     expect(manifest(backup).entries).toEqual([{ check: "secret-modes", action: "made owner-only (0600); the old mode is here", path: join(data, "config.json"), mode: "0644" }]);
   });
-  it("covers the Vault's own key and blobs, and mcp-oauth.json, not only the settings files", () => {
+  it("covers the Vault's own key and blobs, the mailbox key and its blob, and mcp-oauth.json, not only the settings files", () => {
     const data = dataFolder();
-    const names = [LOGINS_KEY_FILE, LOGINS_FILE, MEMBER_SECRETS_FILE, "mcp-oauth.json"];
+    const names = [LOGINS_KEY_FILE, LOGINS_FILE, MEMBER_SECRETS_FILE, EMAIL_KEY_FILE, EMAIL_FILE, ICLOUD_CALENDAR_KEY_FILE, ICLOUD_CALENDAR_FILE, "mcp-oauth.json"];
     for (const name of names) writeFileSync(join(data, name), "x");
     for (const name of names) chmodSync(join(data, name), 0o644);
     expect(secretModesCheck().check(context(data))).toMatchObject({ status: "problem" });
@@ -36,7 +38,9 @@ describe.skipIf(process.platform === "win32")("secret-modes check", () => {
 });
 
 describe("secret-modes check on Windows", () => {
-  it("does not look", () => {
-    expect(secretModesCheck("win32").check(context(dataFolder())).summary).toBe("Not checked on Windows.");
+  it("looks at the ACL instead of the mode bits", () => {
+    const check = secretModesCheck("win32");
+    expect(check.id).toBe("secret-modes");
+    expect(check.looksAt).toContain("config.json");
   });
 });

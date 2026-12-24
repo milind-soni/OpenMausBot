@@ -58,9 +58,9 @@ posixOnly("routine failure notification wiring", () => {
       JSON.stringify({
         instances: {
           grok: {
-            driver: "grokAgent",
+            driver: "customAcp",
             // a partial answer before failing: with a non-empty reply only the routine-failed/done dedup suppresses the generic done
-            environment: { FAKE_ACP_MODE: "fail-after-text" },
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "fail-after-text" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },
@@ -68,6 +68,7 @@ posixOnly("routine failure notification wiring", () => {
     );
 
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),

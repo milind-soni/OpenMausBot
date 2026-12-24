@@ -46,6 +46,14 @@ export function quietSignals({ powerMonitor, window, lastInput, local, place, cl
       }
       return null;
     },
+    /** This computer's server holds its restart for the install; one older than the hold answers 404 and is only counted. */
+    async hold() {
+      const got = await local("/api/updates/hold", { method: "POST", body: JSON.stringify({ by: "quiet-install" }), headers: { "content-type": "application/json" }, signal: timeout() });
+      return got.ok || got.status === 404;
+    },
+    async release() {
+      return local("/api/updates/hold", { method: "DELETE", body: JSON.stringify({ by: "quiet-install" }), headers: { "content-type": "application/json" }, signal: timeout() });
+    },
     /** Looks at once when the screen locks: a laptop may sleep soon after. */
     watch(look) {
       powerMonitor.on("lock-screen", () => void look());

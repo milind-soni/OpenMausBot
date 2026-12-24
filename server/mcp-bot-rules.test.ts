@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { botChangeLines, botListing, botMayChange, botServerTarget, mcpOwner, mergeBotUpdate } from "./mcp-bot-rules.ts";
+import { mcpOAuthRedirectUri } from "./mcp-oauth.ts";
 import { parseMcpServerMutation, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "./mcp-registry.ts";
 
 const REF = `secret-ref:${"a".repeat(32)}`;
@@ -57,6 +58,14 @@ describe("botChangeLines", () => {
     const changed = botChangeLines(remote(), remote({ headers }), { headers });
     expect(changed).toEqual({ lines: ["headers.X-Team → acme"], keys: ["X-Api-Key", "Authorization"], clientSecret: false });
     expect(JSON.stringify(changed)).not.toMatch(/plainopaque123xyz|opaque-value-123|abc123/);
+  });
+
+  it("names a redirect-only oauth change so the update is not reported as nothing changed", () => {
+    const redirectUri = "http://127.0.0.1:33418/callback";
+    const before = remote();
+    const after = remote({ oauth: { ...before.oauth, redirectUri } });
+    expect(botChangeLines(before, after, { oauth: { redirectUri } }).lines).toEqual([`oauth.redirectUri: – → ${redirectUri}`]);
+    expect(botChangeLines(after, before, { oauth: { redirectUri: "" } }).lines).toEqual([`oauth.redirectUri: ${redirectUri} → –`]);
   });
 });
 
@@ -148,6 +157,57 @@ describe("mergeBotUpdate", () => {
 
 describe("botListing", () => {
   const extra = { owner: "shared", authState: "none", forThisBot: true } as const;
+
+  it("shows a saved sign-in app's client ID, scopes and redirect URI, never its secret", () => {
+    const listing = botListing("entra", remote({ oauth: { clientId: "entra-app", clientSecret: "shh", scopes: ["api://corp/access_as_user"] } }), extra);
+    expect(listing.oauth).toEqual({ clientId: "entra-app", scopes: ["api://corp/access_as_user"], redirectUri: mcpOAuthRedirectUri("https://mcp.example.com/mcp") });
+    expect(JSON.stringify(listing)).not.toContain("shh");
+    expect(botListing("plain", remote({ oauth: undefined }), extra)).not.toHaveProperty("oauth");
+  });
+
+  it("says sign-in uses the server's advertised scopes when none are saved", () => {
+    for (const scopes of [undefined, []]) {
+      const listing = botListing("entra", remote({ oauth: { clientId: "entra-app", scopes } }), extra);
+      expect(listing.oauth).not.toHaveProperty("scopes");
+      expect(listing.oauthScopes).toBe("none saved: sign-in asks for the server's advertised scopes");
+    }
+  });
+
+  it("lists an oauth object the update schema accepts", () => {
+    const existing = remote({ oauth: { clientId: "entra-app" } });
+    const listing = botListing("entra", existing, extra);
+    const { body } = mergeBotUpdate(existing, { oauth: listing.oauth as Record<string, unknown> });
+    expect(parseMcpServerMutation("x", body, existing).ok).toBe(true);
+  });
+
+  it("keeps a saved redirect URI and takes a new one through an update, never storing the derived default", () => {
+    const registered = remote({ oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" } });
+    expect(mergeBotUpdate(registered, { oauth: { clientId: "other-app" } }).body.oauth).toEqual({ clientId: "other-app", redirectUri: "http://127.0.0.1:3000/cb" });
+    expect(mergeBotUpdate(registered, { oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:4000/cb" } }).body.oauth).toEqual({ clientId: "entra-app", redirectUri: "http://127.0.0.1:4000/cb" });
+    const derived = remote({ oauth: { clientId: "entra-app" } });
+    const listing = botListing("entra", derived, extra);
+    const { body } = mergeBotUpdate(derived, { oauth: { ...(listing.oauth as Record<string, unknown>), clientId: "other-app" } });
+    expect(body.oauth).toEqual({ clientId: "other-app" });
+  });
+
+  it("passes an empty redirect URI through so an update can clear a saved one", () => {
+    const registered = remote({ oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" } });
+    const { body } = mergeBotUpdate(registered, { oauth: { clientId: "entra-app", redirectUri: "" } });
+    expect(body.oauth).toEqual({ clientId: "entra-app", redirectUri: "" });
+    expect(parseMcpServerMutation("x", body, registered)).toEqual({
+      ok: true,
+      server: { type: "http", url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer abc" }, oauth: { clientId: "entra-app" }, enabled: true },
+    });
+  });
+
+  it("leaves out a default redirect URI derived from a URL with hidden parts", () => {
+    for (const url of ["https://mcp.example.com/mcp?token=0", "https://user:pw@mcp.example.com/mcp"]) {
+      const listing = botListing("entra", remote({ url, oauth: { clientId: "entra-app" } }), extra);
+      expect(listing.oauth).toEqual({ clientId: "entra-app" });
+    }
+    const saved = botListing("entra", remote({ url: "https://mcp.example.com/mcp?token=0", oauth: { clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" } }), extra);
+    expect(saved.oauth).toEqual({ clientId: "entra-app", redirectUri: "http://127.0.0.1:3000/cb" });
+  });
 
   it("strips the url query and redacts --api-key values in args", () => {
     const secret = "hunter2hunter2";

@@ -105,13 +105,13 @@ posixOnly("authorization decisions are logged", () => {
       JSON.stringify({
         instances: {
           grok: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "permission" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
           grokq: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "question" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },
@@ -120,6 +120,7 @@ posixOnly("authorization decisions are logged", () => {
     child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
       env: {
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home,

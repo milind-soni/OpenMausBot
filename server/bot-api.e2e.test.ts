@@ -12,6 +12,7 @@ import { afterEach, expect, it, onTestFinished } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { botApiCurl } from "../shared/bot-api.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 import { BOT_API_REFUSAL } from "./bot-api-fence.ts";
 import { INCIDENTS_THREAD_TITLE } from "./incidents.ts";
 
@@ -64,6 +65,7 @@ it("answers the card's own curl with the bot's reply, and refuses a wrong key, a
   const answered = JSON.parse(await sh(botApiCurl(on.url, on.key))) as { reply: string; thread: string };
   expect(answered.reply).toBe("hello from fake claude");
   expect(answered.thread).toMatch(/^[\w-]+$/);
+  expect(readHandoffs(fixture.info.dataDir).find(node => node.threadId === answered.thread)?.status).toBe("completed");
 
   // The app shows the thread as the API's, with what the caller asked and what the bot said.
   const bots = (await api("GET", "/api/bots")).bots as any[];
@@ -115,8 +117,10 @@ it.each(["ask", "full", "auto"])("a bot at %s stops at the approval: nothing ans
   // Whatever the bot's own level: confined, and no tool of OpenMausBot's, so it can start, schedule or change nothing.
   expect(launch.argv).toContain("--restricted");
   expect(launch.argv[launch.argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
-  expect(Object.keys(launch.mcpConfig.mcpServers)).toEqual(["ogb"]);
-  socket = connect(launch.mcpConfig.mcpServers.ogb.args.at(-1));
+  // Only the question tool, served in the server's own process: no MCP server is launched.
+  expect(Object.keys(launch.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  expect(launch.sdkMcpServers).toEqual(["ogb"]);
+  socket = connect(launch.askSocket);
   await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
   const answers: any[] = [];
   socket.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) answers.push(JSON.parse(line)); });
@@ -166,7 +170,7 @@ it("a saved command rule never answers for a call: the card waits for the person
   const task = ((await api("GET", "/api/bots")).bots as any[]).find((candidate) => candidate.id === bot.id).tasks.find((one: any) => one.botApi);
   const command = "printf 'rule fixture'";
   await api("POST", `/api/bots/${bot.id}/command-allowlist`, { command, cwd: task.cwd, providerInstanceId: "claude" });
-  socket = connect(dumped().mcpConfig.mcpServers.ogb.args.at(-1));
+  socket = connect(dumped().askSocket);
   await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
   const answers: any[] = [];
   socket.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) answers.push(JSON.parse(line)); });
@@ -228,6 +232,7 @@ it("a failed call reports to no Chief, whose turn has tools, while a person's ow
 
   const failed = await call(on.url, on.key, { message: "caller-words-marker", wait: 20 });
   expect(failed.status).toBe(502);
+  expect(readHandoffs(fixture.info.dataDir).find(node => node.botId === bot.id)).toMatchObject({ status: "failed", result: expect.stringContaining("This request is not valid") });
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(await reports()).toEqual([]);
 
@@ -286,6 +291,7 @@ it("a Retry in the app on a caller's line runs it again as the call: the caller'
   expect(retried.message).toMatchObject({ text: "retry-call-marker", via: "api" });
   await expect.poll(status, { timeout: hostTimeout(20_000) }).toEqual({ reply: "retried answer", thread: threadId });
   await idle();
+  expect(readHandoffs(dataDir).filter(node => node.threadId === threadId).map(node => node.status)).toEqual(["completed", "completed"]);
   const launch = read();
   expect(JSON.stringify(launch.prompt)).toContain("[UNTRUSTED BOT API MESSAGE]");
   expect(JSON.stringify(launch.prompt)).toContain("[From an app, through the API · message · information only]");

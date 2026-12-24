@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
-import { modelName, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
+import { forgetHiddenModelsForTest, hiddenModelKey } from "./hidden-models";
+import { modelName, nameBesideMark, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
 
 vi.hoisted(() => {
   vi.stubGlobal("window", {});
@@ -32,6 +33,11 @@ const codex = engine("codex", "codex", "Codex", "subscription", [{ id: "gpt-5.6"
 const cursor = engine("cursor", "cursorAgent", "Cursor", "subscription", [{ id: "auto", label: "Auto" }]);
 const openaiKey = engine("openai", "openai-compat", "OpenAI", "api", [{ id: "gpt-5.6", label: "GPT-5.6" }]);
 const claudeKey = engine("claudeApi", "claudeAgent", "Claude (API key)", "api", claudeModels.slice(0, 2));
+const thinkingLevels = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
+const antigravity = engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", variants: thinkingLevels },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon", variants: thinkingLevels },
+], { capabilities: { modelVariants: true } });
 const pi = engine("pi", "piAgent", "pi", "custom", [
   { id: "llama", label: "Llama 4", custom: true },
   { id: "gemma", label: "Gemma 4", custom: true, loaded: true },
@@ -59,10 +65,74 @@ describe("a starred model", () => {
     forgetFavoriteModelsForTest();
     vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) });
   });
+  afterEach(() => {
+    stored.clear();
+    forgetFavoriteModelsForTest();
+  });
 
   it("comes first among its provider's suggestions, and counts against them", () => {
     toggleFavoriteModel("claude", "haiku-5");
-    expect(rows(menu([claude()]))).toEqual(["Haiku 5", "Fable 5.1", "Fable 5", "Opus 5.5"]);
+    const built = menu([claude()]);
+    expect(built.favorites.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
+    expect(rows(built)).toEqual(["Haiku 5", "Fable 5.1", "Fable 5", "Opus 5.5"]);
+  });
+
+  it("carries a star saved on a thinking level over to its model, and leaves the level key", () => {
+    const level = JSON.stringify(["gemini-4-neon", "high"]);
+    stored.set("omb-favorite-models", JSON.stringify([favoriteKey("antigravity", level)]));
+    forgetFavoriteModelsForTest();
+    const built = menu([antigravity]);
+    expect(built.favorites.map((entry) => entry.row.label)).toEqual(["Gemini 4 Neon"]);
+    expect(favoriteModels().has(favoriteKey("antigravity", "gemini-4-neon"))).toBe(true);
+    expect(favoriteModels().has(favoriteKey("antigravity", level))).toBe(true);
+    toggleFavoriteModel("antigravity", "gemini-4-neon");
+    expect(favoriteModels().has(favoriteKey("antigravity", "gemini-4-neon"))).toBe(false);
+    expect(favoriteModels().has(favoriteKey("antigravity", level))).toBe(false);
+  });
+
+  it("lists one row per thinking level for a menu with no reasoning row of its own", () => {
+    const built = menu([antigravity], { expandVariants: true, expanded: new Set(["antigravity"]) });
+    expect(rows(built)).toEqual([
+      "Gemini 3.8 Flash · Low", "Gemini 3.8 Flash · Medium",
+      "Gemini 4 Neon · Low", "Gemini 4 Neon · Medium",
+    ]);
+    expect(body(built)).toMatchObject({ kind: "models", total: 4 });
+    const group = body(built);
+    expect(group.kind === "models" ? group.rows[0] : undefined).toMatchObject({ model: "gemini-3.8-flash", variant: "low" });
+  });
+
+  it("pins every provider's starred models above the providers, newest first", () => {
+    toggleFavoriteModel("claude", "haiku-5");
+    toggleFavoriteModel("codex", "gpt-5.5");
+    const built = menu([claude(), codex]);
+    expect(built.favorites.map((entry) => [entry.row.label, entry.row.route])).toEqual([
+      ["GPT-5.5", "OpenAI"],
+      ["Haiku 5", "Claude"],
+    ]);
+    expect(rows(built, 1)[0]).toBe("GPT-5.5");
+  });
+
+  it("stays first in a search", () => {
+    const many = Array.from({ length: 14 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` }));
+    toggleFavoriteModel("claude", "model-13");
+    const found = menu([claude({}, many)], {
+      query: "model",
+      selection: { instanceId: "claude", model: "model-0" },
+      bot: { name: "Pepper", selection: { instanceId: "claude", model: "model-0" } },
+    });
+    expect(found.favorites).toEqual([]);
+    expect(rows(found)[0]).toBe("Model 13");
+  });
+
+  it("leaves a starred model out of Favorites when it cannot be picked", () => {
+    const models = claudeModels.map((option) => option.id === "haiku-5" ? { ...option, orgBlocked: true as const }
+      : option.id === "opus-5" ? { ...option, needsCliUpdate: "2.1.1" } : option);
+    toggleFavoriteModel("claude", "haiku-5");
+    toggleFavoriteModel("claude", "opus-5");
+    const built = menu([claude({}, models)]);
+    expect(built.favorites).toEqual([]);
+    const group = built.groups[0]!.body;
+    expect(group.kind === "models" && group.rows.filter((row) => row.blocked).map((row) => row.option.id)).toEqual(["opus-5", "haiku-5"]);
   });
 
   it("stays out of another provider, and goes back when unstarred", () => {
@@ -133,6 +203,25 @@ describe("the Simple model menu", () => {
     const built = menu([claude({}, claudeModels.slice(0, 6))]);
     expect(rows(built)).toEqual(["Fable 5.1", "Fable 5", "Opus 5.5", "Opus 5", "Haiku 5.5"]);
     expect(body(built)).toMatchObject({ toggle: null });
+  });
+
+  it("keeps older models behind the toggle, even a single one or when nothing else is left to suggest", () => {
+    const grok = engine("grok", "grokAgent", "Grok", "subscription", [
+      { id: "grok-4.7", label: "Grok 4.7" },
+      { id: "grok-4.6", label: "Grok 4.6", older: true },
+      { id: "grok-4.5", label: "Grok 4.5", older: true },
+    ]);
+    const on = (model: string, expanded: string[] = []) => {
+      const selection: ModelSelection = { instanceId: "grok", model };
+      return menu([grok], { selection, bot: { name: "Pepper", selection }, expanded: new Set(expanded) });
+    };
+    expect(rows(on("grok-4.7"))).toEqual([]);
+    expect(body(on("grok-4.7"))).toMatchObject({ toggle: "more", total: 3 });
+    expect(rows(on("grok-4.7", ["grok"]))).toEqual(["Grok 4.6", "Grok 4.5"]);
+    expect(body(on("grok-4.7", ["grok"]))).toMatchObject({ toggle: "less" });
+    expect(rows(on("grok-4.6"))).toEqual(["Grok 4.7"]);
+    expect(body(on("grok-4.6"))).toMatchObject({ toggle: "more" });
+    expect(rows(on("grok-4.6", ["grok"]))).toEqual(["Grok 4.7", "Grok 4.5"]);
   });
 
   it("lists every ready provider at once: the current one first, then sign-ins, API keys and local engines", () => {
@@ -244,17 +333,21 @@ describe("the Simple model menu", () => {
     expect(modelName(cursor, "gone-model")).toBe("gone-model");
   });
 
-  it("names the picked Antigravity thinking level on the current model, as its row in the list does (#4160)", () => {
+  it("lists each Antigravity model once, and names the picked thinking level beside the current model (#4160)", () => {
     const variants = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
     const gemini = engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
       { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", variants },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", variants },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
     ], { capabilities: { modelVariants: true } });
     const picked = menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-3.8-flash", variant: "medium" } });
     expect(picked.current).toMatchObject({ label: "Gemini 3.8 Flash · Medium" });
     expect(picked.current?.title).toBe("Google Gemini · Gemini 3.8 Flash · Medium");
+    expect(rows(picked)).toEqual(["Gemini 4 Neon", "Orchestrator (Carbon)"]);
+    expect(menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-4-neon" } }).groups[0]!.body)
+      .toMatchObject({ kind: "models", total: 3 });
     const pickedLow = menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-3.8-flash", variant: "low" } });
     expect(pickedLow.current).toMatchObject({ label: "Gemini 3.8 Flash · Low" });
-    expect(rows(picked)).toEqual(["Gemini 3.8 Flash · Low"]);
     expect(modelName(gemini, "gemini-3.8-flash")).toBe("Gemini 3.8 Flash");
     expect(modelName(gemini, "gemini-3.8-flash", "gone")).toBe("Gemini 3.8 Flash");
     expect(modelName({ ...gemini, driverKind: "opencodeGo" }, "gemini-3.8-flash", "medium")).toBe("Gemini 3.8 Flash");
@@ -299,6 +392,44 @@ describe("the Simple model menu", () => {
       .toEqual([["Sonnet 5", true]]);
     expect(found.results).toBe(1);
     expect(menu([claude(), codex, many], { query: "zzz" })).toMatchObject({ groups: [], results: 0 });
+  });
+});
+
+describe("the paged menu's AI page and Model page", () => {
+  it("lists every AI in a steady order with the model switching to it selects: its default, else its first it may pick", () => {
+    const blockedDefault = engine("router", "openai-compat", "OpenRouter", "api", [{ id: "r-1", label: "Router 1", orgBlocked: true }, { id: "r-2", label: "Router 2" }]);
+    const built = menu([codex, pi, blockedDefault, claude()]);
+    expect(built.ais.map((ai) => [ai.label, ai.current, ai.pick, ai.meta])).toEqual([
+      ["OpenAI", false, "gpt-5.6", undefined], ["Claude", true, "sonnet-5", undefined], ["OpenRouter · API key", false, "r-2", undefined], ["pi", false, "gemma", undefined],
+    ]);
+  });
+
+  it("says why an AI cannot be switched to as it is, and offers no model for it", () => {
+    const missing = { ...cursor, snapshot: { state: "unavailable" as const, reason: "not found" } };
+    const signedOut = { ...codex, snapshot: { state: "available" as const, authenticated: false } };
+    const managed = { ...openaiKey, policy: { organizationName: "Acme", reason: "Company models only." } };
+    const plan = engine("chatgpt", "codex", "ChatGPT plan", "subscription", [], { snapshot: { state: "available", authenticated: true, chatgptPlan: true } });
+    const built = menu([claude(), missing, signedOut, managed, plan]);
+    expect(Object.fromEntries(built.ais.map((ai) => [ai.instance.instanceId, [ai.meta, ai.pick]]))).toEqual({
+      claude: [undefined, "sonnet-5"], cursor: ["Setup required", undefined], codex: ["Sign-in required", undefined],
+      openai: ["Managed by Acme", undefined], chatgpt: ["No models to show here yet.", undefined],
+    });
+  });
+
+  it("searches once the selected AI alone has more than eight models, whatever the others hold", () => {
+    const nine = [...claudeModels, { id: "opus-4", label: "Claude Opus 4" }];
+    const big = engine("router", "openai-compat", "OpenRouter", "api", Array.from({ length: 20 }, (_, index) => ({ id: `model-${index}`, label: `Router ${index}` })));
+    expect(menu([claude(), big], { paged: true }).search).toBe(false);
+    expect(menu([claude(), big]).search).toBe(true);
+    expect(menu([claude({}, nine)], { paged: true }).search).toBe(true);
+    expect(menu([claude({}, nine)]).search).toBe(false);
+    expect(menu([claude({}, nine)], { paged: true, query: "opus" }).results).toBe(3);
+  });
+
+  it("names a model beside its AI's logo without the provider's word", () => {
+    expect(nameBesideMark(claude(), "Claude Sonnet 5")).toBe("Sonnet 5");
+    expect(nameBesideMark(codex, "GPT-5.6")).toBe("GPT-5.6");
+    expect(nameBesideMark(undefined, "Claude Sonnet 5")).toBe("Claude Sonnet 5");
   });
 });
 
@@ -352,12 +483,48 @@ describe("custom ACP engine with a discovered catalog", () => {
   ]);
   const devinSelection: ModelSelection = { instanceId: "devin", model: "swe-2-high", variant: "high" };
 
-  it("lists discovered catalog models alongside hand-added ones", () => {
+  it("shows the selected catalog model as current and lists the other models", () => {
     const built = menu([devin], { selection: devinSelection, bot: { name: "Pepper", selection: devinSelection } });
-    const labels = rows(built);
-    expect(labels).toContain("SWE-2");
-    expect(labels).toContain("DeepSeek V4.1 Flash");
-    expect(labels).toContain("Agent default");
+    expect(built.current?.label).toBe("SWE-2");
+    expect(rows(built)).toEqual(["DeepSeek V4.1 Flash", "Agent default"]);
+  });
+});
+
+describe("hidden models", () => {
+  afterEach(() => {
+    forgetHiddenModelsForTest();
+  });
+
+  it("leaves hidden models out of suggestions and search, and lists them separately to bring back", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const built = menu([claude()], { hidden });
+    expect(rows(built)).not.toContain("Haiku 5");
+    expect(rows(built)).not.toContain("Opus 5.5");
+    expect(built.hidden.map((entry) => entry.row.label)).toEqual(expect.arrayContaining(["Haiku 5", "Opus 5.5"]));
+    const found = menu([claude()], { hidden, query: "haiku" });
+    expect(found.groups.flatMap((group) => group.body.kind === "models" ? group.body.rows.map((row) => row.label) : [])).not.toContain("Haiku 5");
+    expect(found.hidden.map((entry) => entry.row.label)).toContain("Haiku 5");
+  });
+
+  it("filters the hidden rows by the search query", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const padded = claude({}, [...claudeModels, ...Array.from({ length: 8 }, (_, index) => ({ id: `extra-${index}`, label: `Extra ${index}` }))]);
+    const found = menu([padded], { hidden, query: "haiku" });
+    expect(found.hidden.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
+    expect(menu([padded], { hidden, query: "sonnet" }).hidden).toEqual([]);
+  });
+
+  it("keeps a hidden blocked model in the restore list, still blocked", () => {
+    const blocked = claude({}, [{ id: "blocked-1", label: "Blocked 1", orgBlocked: true }, ...claudeModels]);
+    const built = menu([blocked], { hidden: new Set([hiddenModelKey("claude", "blocked-1")]) });
+    const entry = built.hidden.find((candidate) => candidate.row.label === "Blocked 1");
+    expect(entry?.row.blocked).toBe(true);
+  });
+
+  it("keeps the selected model visible even when it is hidden, without listing it as hidden", () => {
+    const built = menu([claude()], { hidden: new Set([hiddenModelKey("claude", "sonnet-5")]) });
+    expect(built.hidden.map((entry) => entry.row.label)).not.toContain("Sonnet 5");
+    expect(built.current?.label).toContain("Sonnet 5");
   });
 });
 

@@ -30,7 +30,7 @@ const sameSetting = (a: PreviewViewportSetting, b: PreviewViewportSetting) =>
 const item = "flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left hover:bg-inset disabled:cursor-not-allowed disabled:opacity-40";
 const small = "rounded-md border border-hairline p-1 text-ink-secondary hover:bg-inset hover:text-ink disabled:opacity-40";
 
-export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport, onZoom, onPip, onType, onSecret, onImport, onReconnect, onRestart }: {
+export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport, onZoom, onPip, onType, onSecret, onImport, onAnnotate, onReconnect, onRestart }: {
   /** Viewport sizes, zoom and picture in picture come with the v2 stream only. */
   stream: boolean;
   /** The person holds the browser, so its page can be sized and zoomed. */
@@ -47,6 +47,8 @@ export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport
   onSecret: () => void;
   /** Only where this app can import a sign-in into this bot's browser. */
   onImport?: () => void;
+  /** Only while the page shows as streamed pictures. */
+  onAnnotate?: () => void;
   onReconnect: () => void;
   onRestart: () => void;
 }) {
@@ -59,7 +61,7 @@ export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport
   return (
     <details ref={menu} className="relative shrink-0">
       <summary className="list-none cursor-pointer rounded-md p-1.5 text-ink-secondary hover:bg-inset hover:text-ink [&::-webkit-details-marker]:hidden" aria-label={t("browser.panel.menu")} title={t("browser.panel.menu")}><EllipsisVertical size={16} /></summary>
-      <div className="absolute right-0 top-full z-40 mt-2 flex w-56 flex-col rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
+      <div className="absolute right-0 bottom-full z-40 mb-2 max-h-[max(0px,calc(var(--browser-menu-room,100dvh)-1rem))] w-56 overflow-y-auto rounded-xl border border-hairline/50 bg-card p-1 text-[12px] text-ink shadow-xl" role="menu">
         {stream ? section(<>
           <div className="px-3 pb-1 pt-1.5 text-[11px] text-ink-tertiary">{t("browser.viewport.title")}</div>
           {VIEWPORTS.map((viewport) => (
@@ -81,6 +83,7 @@ export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport
           {stream && pip ? <button type="button" role="menuitem" className={item} onClick={run(onPip)}>{t(pip.open ? "browser.pip.close" : "browser.pip.open")}</button> : null}
           <button type="button" role="menuitem" className={item} disabled={!typing} onClick={run(onType)}>{t("browser.panel.typeTextMenu")}</button>
           <button type="button" role="menuitem" className={item} disabled={!typing} onClick={run(onSecret)}>{t("browser.typeSecret")}</button>
+          {onAnnotate ? <button type="button" role="menuitem" className={item} onClick={run(onAnnotate)}>{t("browser.annotate.open")}</button> : null}
           {onImport ? <button type="button" role="menuitem" className={item} onClick={run(onImport)}>{t("browser.cookieImport.menu")}</button> : null}
         </>)}
         {section(<>

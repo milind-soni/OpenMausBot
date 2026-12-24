@@ -8,6 +8,7 @@ import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
 import { brokerClient, type AppTriggerBroker, type BrokerAccess } from "./app-trigger-broker.ts";
 import { AppTriggerRequestService, type AppTriggerRequestStore } from "./app-trigger-requests.ts";
+import { eventRouter } from "./routine-events.ts";
 import { AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
 import { managedComposioBrokerOff } from "./composio-broker-access.ts";
 import type { RosterMember } from "./peer-roster.ts";
@@ -35,6 +36,7 @@ export interface AppTriggerHostDeps {
   webhooks: WebhookManager;
   /** Where webhook addresses start: this computer's receiver, or the workspace's public address. */
   webhookBase: () => string;
+  canChooseEventThread?: (botId: string, threadId: string) => boolean;
   botState: (botId: string) => "ready" | "busy" | "missing";
   timeZone: () => string;
   visibleBot: (auth: RequestAuth, botId: string) => boolean;
@@ -71,15 +73,16 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     return mode === "managed" && deps.access() ? { available: true as const } : { available: false as const, reason: "unavailable" as const };
   };
   const manager = new AppTriggerManager({
+    router: eventRouter(deps.routines),
     file: deps.file,
     broker,
     service,
     connectedApps: deps.connectedApps,
-    botState: deps.botState,
+    botState: deps.botState, canChooseEventThread: deps.canChooseEventThread,
     accountLimit: (botId, app) => accountLimit(deps.store.bot(botId)?.connectorScopes, app),
     runs: {
       enqueue: (input) => deps.routines().enqueueWebhook(input),
-      merge: (triggerId, eventId, sameConversation, merge) => deps.routines().mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge),
+      merge: (triggerId, eventId, sameConversation, merge, resultsThreadId) => deps.routines().mergeIntoQueuedRun(triggerId, eventId, sameConversation, merge, resultsThreadId),
       receipt: (triggerId, eventId) => deps.routines().webhookRunReceipt(triggerId, eventId),
       pending: (triggerId) => deps.routines().activeWebhookRunCount(triggerId),
       cancelQueued: (triggerId, message) => deps.routines().cancelQueuedWebhook(triggerId, message),
@@ -131,6 +134,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
         const app = typeof body.app === "string" ? body.app.trim().toLowerCase() : "";
         if (!botMayWatchApp(bot, app)) return json(res, 403, { error: `${bot.name} has not been given access to ${appLabel(app)}. Allow it in the bot's Access settings first.` });
         const trigger = await manager.create({
+          ...(body.automationId !== undefined ? { automationId: String(body.automationId) } : {}),
           botId: bot.id, name: String(body.name ?? ""), prompt: String(body.prompt ?? ""), app, event: String(body.event ?? ""),
           ...(typeof body.account === "string" ? { account: body.account } : {}),
           ...(body.filter && typeof body.filter === "object" ? { filter: body.filter as never } : {}),
@@ -150,6 +154,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       if (!match[2] && method === "PATCH") {
         const body = (await readBody(req)) as Record<string, unknown>;
         const patch: AppTriggerPatch = {
+          ...(typeof body.preferredThreadId === "string" || body.preferredThreadId === null ? { preferredThreadId: body.preferredThreadId } : {}),
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.prompt === "string" ? { prompt: body.prompt } : {}),
           ...(body.runOn === "maus" || body.runOn === "cloud" ? { runOn: body.runOn } : {}),
@@ -224,6 +229,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   const runRefusal = (run: { webhookId?: string; eventSource?: string }) => (run.eventSource === "app" && run.webhookId ? manager.runRefusal(run.webhookId) : null);
   return {
     manager,
+    catalog,
     routes,
     internalRoutes,
     submit,

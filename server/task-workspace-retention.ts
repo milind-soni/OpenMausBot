@@ -51,7 +51,7 @@ function findRecreatable(dir: string, depth: number, found: string[]): void {
   }
 }
 
-/** Returns the folders it removed. Each candidate is read when its turn comes, so a thread that wakes mid-sweep is kept. */
+/** Returns the folders it removed. Read live candidate fields before each removal, so a thread that wakes keeps the rest. */
 export async function sweepTaskWorkspaceBuildFolders(
   candidates: Iterable<TaskWorkspaceRetentionCandidate>,
   idleDays: number = TASK_WORKSPACE_IDLE_DAYS,
@@ -61,17 +61,19 @@ export async function sweepTaskWorkspaceBuildFolders(
   const cutoff = now - idleDays * DAY_MS;
   const removed: string[] = [];
   for (const candidate of candidates) {
-    if (candidate.unread || candidate.busy || candidate.openDirectHandoff) continue;
-    if (candidate.lastActiveAt >= cutoff) continue;
+    const eligible = () => !candidate.unread && !candidate.busy && !candidate.openDirectHandoff && candidate.lastActiveAt < cutoff;
+    if (!eligible()) continue;
     if (!ID.test(candidate.botId) || !ID.test(candidate.threadId)) continue;
     const botDir = join(root, candidate.botId);
     const workspace = join(botDir, candidate.threadId);
     if (!isRealDirectory(botDir) || !isRealDirectory(workspace)) continue;
     // One workspace's walk per turn of the event loop, even where nothing is removed.
     await new Promise((resolve) => setImmediate(resolve));
+    if (!eligible()) continue;
     const found: string[] = [];
     findRecreatable(workspace, 1, found);
     for (const path of found) {
+      if (!eligible()) break;
       if (!isRealDirectory(path)) continue;
       try {
         await rm(path, { recursive: true, force: true, maxRetries: 2 });

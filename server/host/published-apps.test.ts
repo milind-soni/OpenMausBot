@@ -114,6 +114,11 @@ describe("the list on a person's own server", () => {
     expect(listed.every((app) => app.canDelete)).toBe(true);
   });
 
+  it("lists an owner-only page as only the owner's, not as anyone with the link", async () => {
+    pages = [{ ...page(PAGE_ADA, "mira", "ada-chat", 400), visibility: "owner" }];
+    expect((await apps().list(visibleFor(OWNER, false), OWNER)).find((app) => app.source === "page")?.access).toBe("owner");
+  });
+
   it("lists a page whose bot is gone, without a name", async () => {
     pages = [page("orphanpage0000000000000", "deleted-bot", "gone-thread", 5)];
     expect((await apps().list(visibleFor(OWNER, false), OWNER)).find((app) => app.source === "page")?.bot).toEqual({ id: "deleted-bot", name: "" });
@@ -130,6 +135,16 @@ describe("the list on a person's own server", () => {
     const made = apps({ folders });
     await Promise.all([made.list(visibleFor(OWNER, false), OWNER), made.list(visibleFor(OWNER, false), OWNER), made.lists(visibleFor(OWNER, false), OWNER, "https://adas-shop.netlify.app/")]);
     expect(folders).toHaveBeenCalledTimes(bots.length);
+  });
+
+  it("lists a site once when several bots' folders hold its record, under the bot whose conversation holds it", async () => {
+    const shared = join(ownFolder("mira", "ada-chat"), "plan");
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(join(shared, SITE_FILE), JSON.stringify(site("plan")));
+    const folders = (bot: { id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }) =>
+      [workspace(bot.id), ...[bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].map((threadId) => ownFolder(bot.id, threadId)), shared];
+    const listed = (await apps({ folders }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.title === "plan site");
+    expect(listed).toEqual([expect.objectContaining({ id: "netlify-mira-id-plan", bot: { id: "mira", name: "Mira" }, threadId: "ada-chat" })]);
   });
 
   it("names the conversation whose own folder holds a site's record, so the card opens it", async () => {
@@ -228,6 +243,15 @@ describe("deleting a published app", () => {
     expect(existsSync(file)).toBe(false);
     expect((await made.list(visibleFor(OWNER, false), OWNER)).map((app) => app.title)).not.toContain("adas-shop site");
     expect(existsSync(join(workspace("mira"), "team-site", SITE_FILE))).toBe(true);
+  });
+
+  it("deletes a site several bots' folders hold once, and no other bot's card for it stays behind", async () => {
+    const shared = join(workspace("mira"), "adas-shop");
+    const made = apps({ folders: (bot) => [workspace(bot.id), shared] });
+    expect((await made.list(visibleFor(OWNER, false), OWNER)).filter((app) => app.title === "adas-shop site")).toHaveLength(1);
+    expect((await made.remove(visibleFor(OWNER, false), OWNER, "netlify-mira-id-adas-shop")).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect((await made.list(visibleFor(OWNER, false), OWNER)).map((app) => app.title)).not.toContain("adas-shop site");
   });
 
   it("counts a site Netlify no longer has as deleted", async () => {

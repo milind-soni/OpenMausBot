@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { Card } from "./SettingsPrimitives";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { sharedComputersEnabled } from "@/lib/feature-flags";
 import { LendingActivityList } from "./LendingActivity";
 import { t } from "@/lib/i18n";
@@ -9,8 +9,8 @@ import { t } from "@/lib/i18n";
 /** Security: grants are edited locally and confirmed by a native dialog, never by the hosted page. */
 /** `own`: a server of the person's own (this desktop is its admin), lent without the maintainer flag once they allowed it. */
 export function ComputerSharingSettings({ workspace, own = false, onClose }: { workspace: { id: string; name: string; origin: string }; own?: boolean; onClose: () => void }) {
-  const { state: appState } = useStore();
-  const offered = own || sharedComputersEnabled(appState.config);
+  const sharedEnabled = useStoreSelector((s) => sharedComputersEnabled(s.config));
+  const offered = own || sharedEnabled;
   const bridge = offered ? window.ogb?.computerSharing : undefined;
   const [state, setState] = useState<DesktopComputerSharing | null>(null);
   const [folders, setFolders] = useState<DesktopSharedFolder[]>([]);
@@ -30,13 +30,16 @@ export function ComputerSharingSettings({ workspace, own = false, onClose }: { w
     panel.current?.scrollIntoView({ block: "start" });
     void bridge?.state(workspace.id).then(next => { if (mounted.current) apply(next); })
       .catch(() => { if (mounted.current) setError(t("computerSharing.loadFailed")); });
+    void bridge?.activity?.(workspace.id).then(next => { if (mounted.current) setActivity(next); }).catch(() => {});
     const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void bridge?.state(workspace.id).then(next => { if (mounted.current) setState(next); }).catch(() => {});
       void bridge?.activity?.(workspace.id).then(next => { if (mounted.current) setActivity(next); }).catch(() => {});
     };
-    refresh();
     const timer = setInterval(refresh, 3000);
-    return () => { mounted.current = false; clearInterval(timer); };
+    const doc = typeof document === "undefined" ? undefined : document;
+    doc?.addEventListener("visibilitychange", refresh);
+    return () => { mounted.current = false; clearInterval(timer); doc?.removeEventListener("visibilitychange", refresh); };
   }, [bridge, workspace.id]);
   const perform = async (action: () => Promise<void>) => {
     if (pending.current) return;

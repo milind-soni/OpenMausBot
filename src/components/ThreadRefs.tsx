@@ -1,9 +1,12 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { MentionText } from "./MentionText";
+import { LINK_CLASS } from "./ChatLinks";
 import { parseAppLink } from "../../electron/app-link.mjs";
 import { openLocalApp } from "@/lib/local-apps";
 import type { MentionPeer } from "@/lib/mentions";
-import { createContext, Fragment, useContext, useMemo, useRef, type ReactNode } from "react";
-import { botOpensTo, openBot, openThread, useStore, type Action, type AppState, type Bot, type Group, type ThreadTarget } from "@/state/store";
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
+import { botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type Group, type ThreadTarget } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useStoreRef } from "@/state/store-ref";
 import { t } from "@/lib/i18n";
@@ -33,7 +36,7 @@ export function collectThreadRefs(
   for (const group of groups) {
     if (group.dm) continue;
     for (const task of group.tasks ?? []) {
-      refs.push({ botId: group.id, botName: group.name, threadId: task.threadId, title: task.title, activeAt: task.createdAt });
+      refs.push({ botId: group.id, botName: groupDisplayName(group), threadId: task.threadId, title: task.title, activeAt: task.createdAt });
     }
   }
   return refs;
@@ -43,13 +46,13 @@ const signatureOf = (refs: ThreadRefCandidate[]) =>
   refs.map((ref) => `${ref.botId}\u0000${ref.threadId}\u0000${ref.title}\u0000${ref.activeAt ?? ""}\u0000${ref.botName}`).join("\u0001");
 
 export function ThreadRefsProvider({ children }: { children: ReactNode }) {
-  const { state } = useStore();
-  const next = collectThreadRefs(state.bots, state.groups);
-  const signature = signatureOf(next);
-  const cache = useRef({ signature, threads: next });
-  if (cache.current.signature !== signature) cache.current = { signature, threads: next };
-  const threads = cache.current.threads;
-  const currentBotId = state.selectedId;
+  const { threads, currentBotId } = useStoreSelector(
+    (state) => {
+      const next = collectThreadRefs(state.bots, state.groups);
+      return { signature: signatureOf(next), threads: next, currentBotId: state.selectedId };
+    },
+    (a, b) => a.signature === b.signature && a.currentBotId === b.currentBotId,
+  );
   const value = useMemo(() => ({ threads, currentBotId }), [threads, currentBotId]);
   return <ThreadRefsContext.Provider value={value}>{children}</ThreadRefsContext.Provider>;
 }
@@ -153,12 +156,14 @@ export function ThreadRefText({ text, peers, everyone = false }: {
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);
   const plain = (run: string, key: number) =>
     peers ? <MentionText key={key} text={run} peers={peers} everyone={everyone} /> : <Fragment key={key}>{run}</Fragment>;
-  if (!spans.some((span) => span.ref)) return plain(text, 0);
+  if (!spans.some((span) => span.ref || span.href)) return plain(text, 0);
   return (
     <>
       {spans.map((span, index) => (span.ref
         ? <ThreadLink key={index} target={span.ref} ambiguous={span.ref.ambiguous}>{span.text}</ThreadLink>
-        : plain(span.text, index)))}
+        : span.href
+          ? <a key={index} href={span.href} target="_blank" rel="noreferrer" dir="auto" title={span.href} className={LINK_CLASS}>{span.text}</a>
+          : plain(span.text, index)))}
     </>
   );
 }

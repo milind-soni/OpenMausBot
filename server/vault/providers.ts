@@ -19,6 +19,8 @@ export interface VaultProvider {
   readonly label: string;
   /** Reads the manager's list again once it is older than the provider allows. */
   fresh(): Promise<void>;
+  /** Reads the manager's list again before matching a fill page, when the provider refreshes logins more often than `fresh()`. */
+  freshForFill?(): Promise<void>;
   /** Every item and the bots that may use it, never a value. */
   items(): LinkedItem[];
   /** A login's password and 2FA key, or a secret's main value (or its `field`), read from the manager now. */
@@ -27,6 +29,13 @@ export interface VaultProvider {
   /** The secret a reference in the manager's own form names (1Password's `op://…`, Bitwarden's `bw://…`) and the field it
    * reads; the secret may be one the list does not show by name. */
   resolve?(reference: string): { secret: LinkedSecret; field?: string } | null;
+  /** Logins whose saved URIs match this page address. When present, host matching is not used for that call. */
+  candidatesForPage?(pageUrl: string, bots: string | readonly string[]): FillCandidate[];
+  /** True when a login can be filled on some page, including a regex-only login with no Settings site row. */
+  hasAutofillLogins?(): boolean;
+  /** One more read when a fill found no candidate on the page, so a login added to the manager since its last load is
+   * found on the next fill; each provider bounds how often this may read again. */
+  refreshOnMiss?(): Promise<void>;
 }
 
 function logins(provider: VaultProvider, bots: string | readonly string[]): LoginSummary[] {
@@ -37,9 +46,14 @@ export function linkedSites(provider: VaultProvider, bots: string | readonly str
   return logins(provider, bots).map((login) => ({ site: login.site, hosts: [...login.hosts], exactHost: login.exactHost, username: login.username }));
 }
 
-export function linkedCandidates(provider: VaultProvider, pageHost: string, bots: string | readonly string[]): FillCandidate[] {
+export function linkedCandidates(provider: VaultProvider, pageHost: string, bots: string | readonly string[], pageUrl?: string): FillCandidate[] {
+  if (provider.candidatesForPage) {
+    // Host matching would offer a path-specific Bitwarden URI anywhere on that host.
+    if (!pageUrl) return [];
+    return provider.candidatesForPage(pageUrl, bots).filter((login) => login.bots !== undefined && loginUsableBy({ bots: login.bots }, bots));
+  }
   return logins(provider, bots).filter((login) => loginMatchesHost(login, pageHost)).map((login) => ({
-    id: login.id, site: login.site, hosts: [...login.hosts], exactHost: login.exactHost, username: login.username, source: login.source,
+    id: login.id, site: login.site, hosts: [...login.hosts], exactHost: login.exactHost, username: login.username, source: login.source, bots: login.bots,
     secrets: async () => {
       const { password, totp } = await provider.read(login.id);
       if (!password) throw new Error(`This login is no longer in ${provider.label}, or has no password there.`);

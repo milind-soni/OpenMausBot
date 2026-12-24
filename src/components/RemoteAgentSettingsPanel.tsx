@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { Bell, ChevronLeft, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 
-import { api, useStore, type Bot } from "@/state/store";
+import { api, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { VoiceSettings } from "./VoiceSettings";
@@ -20,7 +21,7 @@ export function RemoteAgentSettingsPanel({ bot, overlay = false }: {
   bot: Bot;
   overlay?: boolean;
 }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");

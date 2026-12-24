@@ -9,14 +9,18 @@ import {
   clipboardHasImages,
   clipboardImageFiles,
   composeMessage,
+  dataTransferFiles,
+  dataTransferHasFiles,
   documentMime,
   FILE_MAX_BYTES,
   fileAttachment,
   fileAttachmentFromFile,
   handoffAttachmentImagePreview,
   imageAttachmentFromFile,
+  instanceTakesImages,
   isImageFile,
   optimisticImageAttachment,
+  pasteAttachment,
   PREVIEW_MAX_BYTES,
   releaseAttachmentImagePreview,
   splitTranscriptAttachments,
@@ -71,6 +75,12 @@ function appendPastedTextTests() {
 }
 
 describe("appendPastedText", appendPastedTextTests);
+
+it("keeps a Windows paste's line breaks as the chat box's own, so the shown words line up with the caret", () => {
+  const paste = pasteAttachment("First line\r\n\r\nSecond line\rThird line\n");
+  expect(paste.text).toBe("First line\n\nSecond line\nThird line\n");
+  expect([paste.lines, paste.size]).toEqual([5, paste.text.length]);
+});
 
 function image(path: string): ImageAttachment {
   return {
@@ -405,6 +415,24 @@ describe("isImageFile", () => {
   });
 });
 
+describe("instanceTakesImages", () => {
+  const instance = (instanceId: string, images?: boolean) => ({ instanceId, capabilities: images === undefined ? {} : { images } });
+
+  it("takes an unreadable engine list as unknown, so the server decides", () => {
+    expect(instanceTakesImages([], "claude")).toBe(true);
+  });
+
+  it("follows the listed engine's own capability", () => {
+    expect(instanceTakesImages([instance("claude", true)], "claude")).toBe(true);
+    expect(instanceTakesImages([instance("claude", false)], "claude")).toBe(false);
+    expect(instanceTakesImages([instance("other", true)], "claude")).toBe(false);
+  });
+
+  it("says no to a missing engine when the list itself is readable", () => {
+    expect(instanceTakesImages([instance("other", true)], undefined)).toBe(false);
+  });
+});
+
 function mockClipboardItem(kind: string, type: string, file: File | null = null) {
   function getAsFile() {
     return file;
@@ -482,6 +510,53 @@ describe("clipboardFilesToAttach", () => {
     expect(clipboardFilesToAttach({ files: [png] })).toEqual([]);
     expect(clipboardFilesToAttach({ files: [] })).toEqual([]);
     expect(clipboardFilesToAttach(null)).toEqual([]);
+  });
+});
+
+describe("dataTransferHasFiles", () => {
+  it("recognizes file drags from types, items, or files", () => {
+    const zip = new File([new Uint8Array([0x50, 0x4b])], "archive.zip", { type: "application/zip" });
+    expect(dataTransferHasFiles(null)).toBe(false);
+    expect(dataTransferHasFiles(undefined)).toBe(false);
+    expect(dataTransferHasFiles({ types: ["text/plain"], files: [], items: [mockClipboardItem("string", "text/plain")] })).toBe(false);
+    expect(dataTransferHasFiles({ types: ["Files"], files: [], items: [] })).toBe(true);
+    expect(dataTransferHasFiles({ types: [], files: [], items: [mockClipboardItem("file", "application/zip", zip)] })).toBe(true);
+    expect(dataTransferHasFiles({ files: [zip] })).toBe(true);
+  });
+});
+
+describe("dataTransferFiles", () => {
+  it("returns empty array for missing or empty dataTransfer", () => {
+    expect(dataTransferFiles(null)).toEqual([]);
+    expect(dataTransferFiles(undefined)).toEqual([]);
+    expect(dataTransferFiles({ files: [], items: [] })).toEqual([]);
+  });
+
+  it("extracts dropped files from items when dataTransfer.files is empty", () => {
+    const zip = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip" });
+    expect(dataTransferFiles({
+      types: ["Files"],
+      files: [],
+      items: [
+        mockClipboardItem("string", "text/plain"),
+        mockClipboardItem("file", "application/zip", zip),
+      ],
+    })).toEqual([zip]);
+  });
+
+  it("deduplicates files exposed in both files and items and keeps extra items", () => {
+    const zipFromFiles = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip", lastModified: 100 });
+    const zipClone = new File([new Uint8Array([0x50, 0x4b])], "bundle.zip", { type: "application/zip", lastModified: 100 });
+    const pdf = new File(["%PDF"], "spec.pdf", { type: "application/pdf", lastModified: 200 });
+    expect(dataTransferFiles({
+      files: [zipFromFiles],
+      items: [
+        mockClipboardItem("file", "application/zip", zipFromFiles),
+        mockClipboardItem("file", "application/zip", zipClone),
+        mockClipboardItem("file", "application/pdf", pdf),
+        mockClipboardItem("file", "application/octet-stream", null),
+      ],
+    })).toEqual([zipFromFiles, pdf]);
   });
 });
 

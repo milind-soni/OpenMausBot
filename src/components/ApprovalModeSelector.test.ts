@@ -55,43 +55,37 @@ describe("approval mode selector", () => {
     ]);
   });
 
-  it.each(["cursorAgent", "opencodeGo"])("offers Full access for %s, and no Edits level it cannot map", (kind) => {
+  it.each(["grokBuild", "opencodeGo"])("offers Full access for %s, and no Edits level it cannot map", (kind) => {
     expect(approvalModeOptionsFor(kind).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
     expect(approvalModeOptionsFor(kind, false).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
 
-  it("offers Grok its native acceptEdits as Auto-accept edits", () => {
-    expect(approvalModeOptionsFor("grokAgent").map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
-    expect(approvalModeOptionsFor("grokAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
-  });
-
-  it("offers Antigravity Auto as the explicit full-access grant, not native review", () => {
+  it("offers Antigravity all four levels with native Auto review and standard Full access labels", () => {
     const options = approvalModeOptionsFor("antigravityAgent");
     expect(options.map(({ mode, label }) => ({ mode, label }))).toEqual([
       { mode: "ask", label: "Ask for approval" },
       { mode: "edits", label: "Auto-accept edits" },
-      { mode: "full", label: "Auto (full access)" },
+      { mode: "auto", label: "Approve for me" },
+      { mode: "full", label: "Full access" },
     ]);
-    expect(options[2].chip).toBe("Auto");
-    expect(options[2].description).toContain("Automatically approve tool requests");
-    expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "full"]);
+    expect(options[2].description).toContain("automatic review to approve routine actions");
+    expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
   });
 
-  it("shows the effective Antigravity mode without upgrading saved Auto settings", () => {
+  it("shows Antigravity saved modes directly, including native Auto and Full access", () => {
     const render = (mode: "ask" | "auto" | "full" | undefined, autoApprove = false, trustedModesAvailable = true) => renderToStaticMarkup(createElement(ApprovalModeSelector, {
       approvalMode: mode, autoApprove, trustedModesAvailable,
       providerName: "Antigravity", driverKind: "antigravityAgent", onSelect: () => {},
     }));
-    for (const html of [render("ask"), render("auto"), render(undefined, true)]) {
-      expect(html).toContain('aria-label="Ask for approval for Antigravity"');
-      expect(html).not.toContain('aria-label="Auto (full access)');
-    }
-    expect(render("full")).toContain('aria-label="Auto (full access) for Antigravity"');
-    expect(render("full", false, false)).toContain('aria-label="Auto (full access) for Antigravity"');
+    expect(render("ask")).toContain('aria-label="Ask for approval for Antigravity"');
+    expect(render("auto")).toContain('aria-label="Approve for me for Antigravity"');
+    expect(render(undefined, true)).toContain('aria-label="Approve for me for Antigravity"');
+    expect(render("full")).toContain('aria-label="Full access for Antigravity"');
+    expect(render("full", false, false)).toContain('aria-label="Full access for Antigravity"');
   });
 
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {
-    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
+    expect(approvalModeOptionsFor("grokBuild").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
     expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("behaves like Ask");
     expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
@@ -107,13 +101,13 @@ describe("approval mode selector", () => {
 
   it("keeps the composer trigger icon-only and the settings trigger labeled", () => {
     const compact = renderToStaticMarkup(createElement(ApprovalModeSelector, {
-      approvalMode: "full", providerName: "Grok", driverKind: "grokAgent", onSelect: () => {},
+      approvalMode: "full", providerName: "Grok Build", driverKind: "grokBuild", onSelect: () => {},
     }));
-    expect(compact).toContain('aria-label="Full access for Grok"');
+    expect(compact).toContain('aria-label="Full access for Grok Build"');
     expect(compact).toContain('title="Full access"');
     expect(compact).not.toMatch(/<span class="truncate">Full access<\/span>/);
     const settings = renderToStaticMarkup(createElement(ApprovalModeSelector, {
-      approvalMode: "full", providerName: "Grok", driverKind: "grokAgent", onSelect: () => {}, wide: true,
+      approvalMode: "full", providerName: "Grok Build", driverKind: "grokBuild", onSelect: () => {}, wide: true,
     }));
     expect(settings).toMatch(/<span class="truncate">Full access<\/span>/);
   });

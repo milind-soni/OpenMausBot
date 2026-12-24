@@ -4,6 +4,8 @@ export function profilesDir(dataDir: string): string;
 export function profileDir(dataDir: string, id: string): string;
 export declare const DEFAULT_PROFILE: "default";
 export declare const PROFILE_ID: RegExp;
+export declare const HOLD_WAIT_MS: number;
+export declare const BUSY_WAITS_MS: readonly number[];
 export function cleanWorkspaceConfig(language?: string | null, now?: Date): { language?: string; onboarding: { completedAt: string; version: number; hintsSeen: string[] } };
 export interface CleanWorkspace {
   active(): boolean;
@@ -16,6 +18,7 @@ export interface CleanWorkspace {
   leave(options?: { background?: boolean }): Promise<boolean>;
   settled(): Promise<unknown>;
   holding<T>(work: () => Promise<T>): Promise<T>;
+  unheld(limitMs?: number): Promise<boolean>;
   realCopy(request: (route: string, init?: RequestInit) => Promise<Response>): (route: string, init?: RequestInit) => Promise<Response>;
 }
 export function createCleanWorkspace(deps: {
@@ -26,4 +29,6 @@ export function createCleanWorkspace(deps: {
   t?(key: string, params?: Record<string, string | number>): string;
   changed?(): void;
   log?(line: string): void;
+  sleep?(ms: number): Promise<void>;
+  turn?(): unknown;
 }): CleanWorkspace;

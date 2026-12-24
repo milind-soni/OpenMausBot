@@ -1,6 +1,6 @@
 // A self-hosted server cannot replace itself, so this only says whether a newer version exists and how this install is updated.
-import { existsSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest";
 /** Written by .github/workflows/promote-stable.yml: the released version our own Clouds have run for 48 hours. */
@@ -13,8 +13,9 @@ const FRESH_MS = 5 * 60_000;
 const STALE_MS = 24 * 60 * 60_000;
 
 /** "managed" is a hosted or Cloud server that is updated for its owner. "podman" is deploy/podman's Compose recipe;
- * "podman-service" the rootless service deploy/podman/install.sh writes, whose unit sets OMB_PODMAN_SERVICE. */
-export type InstallKind = "desktop" | "managed" | "docker" | "podman" | "podman-service" | "npm" | "git" | "unknown";
+ * "podman-service" the rootless service deploy/podman/install.sh writes, whose unit sets OMB_PODMAN_SERVICE.
+ * "desktop-ssh" a server the desktop app set up over ssh, whose unit sets OMB_INSTALLED_BY: that app updates it. */
+export type InstallKind = "desktop" | "managed" | "docker" | "podman" | "podman-service" | "desktop-ssh" | "npm" | "git" | "unknown";
 
 /** Where deploy/podman/install.sh puts the install unless told otherwise. */
 export const PODMAN_SERVICE_DIR = "~/.local/share/openmausbot";
@@ -33,17 +34,32 @@ export function updateChannel(env: NodeJS.ProcessEnv = process.env): UpdateChann
   return env.OMB_UPDATE_CHANNEL?.trim().toLowerCase() === "newest" ? "newest" : "stable";
 }
 
+function npmInstallScope(serverRoot: string | undefined, platform: NodeJS.Platform = process.platform): string {
+  if (!serverRoot || (platform !== "linux" && platform !== "darwin")) return "-g";
+  const packageDir = dirname(serverRoot);
+  const modules = dirname(packageDir);
+  if (basename(packageDir) !== "openmausbot" || basename(modules) !== "node_modules") return "-g";
+  const prefix = dirname(modules);
+  try {
+    const manifest = JSON.parse(readFileSync(join(prefix, "package.json"), "utf8")) as { dependencies?: { openmausbot?: unknown } } | null;
+    if (typeof manifest?.dependencies?.openmausbot !== "string") return "-g";
+    return `--prefix '${prefix.replaceAll("'", "'\"'\"'")}'`;
+  } catch {
+    return "-g";
+  }
+}
+
 /**
  * As docs/self-hosting.md and deploy/podman/README.md give them. `version` is the one the channel names: an npm install
  * is pinned to it, and a Docker install passes it to deploy/update.sh unless that is the stable one update.sh takes anyway.
  */
-export function updateCommand(install: InstallKind, target?: { version: string; stable: boolean }, env: NodeJS.ProcessEnv = process.env): { command: string; restart: boolean } | undefined {
+export function updateCommand(install: InstallKind, target?: { version: string; stable: boolean }, env: NodeJS.ProcessEnv = process.env, source: { serverRoot?: string; platform?: NodeJS.Platform } = {}): { command: string; restart: boolean } | undefined {
   const version = target && !target.stable ? ` --version ${target.version}` : "";
   switch (install) {
     case "docker": return { command: `git pull && ./update.sh${version}`, restart: false };
     case "podman-service": return { command: `${podmanServiceDir(env)}/update.sh${version}`, restart: false };
     case "podman": return { command: "git pull && cd deploy/podman && PODMAN_COMPOSE_PROVIDER=podman-compose podman compose --env-file .env -f compose.yaml up -d --build", restart: false };
-    case "npm": return { command: `npm install -g openmausbot@${target?.version ?? "latest"}`, restart: true };
+    case "npm": return { command: `npm install ${npmInstallScope(source.serverRoot, source.platform)} openmausbot@${target?.version ?? "latest"}`, restart: true };
     case "git": return { command: "git pull && pnpm install", restart: true };
     default: return undefined;
   }
@@ -60,6 +76,7 @@ export function installKind(input: {
   if (input.desktopManaged) return "desktop";
   if (input.managed) return "managed";
   if ((input.env ?? process.env).OMB_PODMAN_SERVICE?.trim()) return "podman-service";
+  if ((input.env ?? process.env).OMB_INSTALLED_BY === "desktop-ssh") return "desktop-ssh";
   if (exists("/.dockerenv")) return "docker";
   if (exists("/run/.containerenv")) return "podman";
   if (input.serverRoot.split(sep).includes("node_modules")) return "npm";
@@ -106,12 +123,63 @@ export interface UpdateCheck {
   restart?: boolean;
 }
 
+const MAX_UPDATE_RESPONSE_BYTES = 512 * 1024;
+
+async function cancelResponseBody(response: Response): Promise<void> {
+  if (typeof response.body?.cancel === "function") {
+    await response.body.cancel().catch(() => {});
+  }
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const lengthHeader = response.headers?.get?.("content-length");
+  if (lengthHeader !== null && lengthHeader !== undefined) {
+    const contentLength = Number(lengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await cancelResponseBody(response);
+      throw new Error("Update check response too large");
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error("Update check response too large");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as unknown;
+  }
+
+  if (typeof response.text === "function") {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error("Update check response too large");
+    }
+    return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
+  }
+
+  return await response.json();
+}
+
 type Found = { version: string; releaseUrl?: string };
 
 /** One cached lookup an hour, shared by every caller. */
 export function createUpdateChecker(options: {
   current: string;
   install: InstallKind;
+  serverRoot?: string;
   channel?: UpdateChannel;
   fetch?: typeof fetch;
   now?: () => number;
@@ -129,7 +197,7 @@ export function createUpdateChecker(options: {
     current: options.current,
     install: options.install,
     available: false,
-    ...updateCommand(options.install),
+    ...updateCommand(options.install, undefined, undefined, options),
   });
   const ask = (url: string) => fetchJson(url, {
     headers: { accept: "application/vnd.github+json", "user-agent": "openmausbot-update-check" },
@@ -139,17 +207,32 @@ export function createUpdateChecker(options: {
   /** Null until a first version has been promoted: the record does not exist yet. */
   async function stable(): Promise<Found | null> {
     const response = await ask(STABLE_CHANNEL_URL);
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`The stable channel answered ${response.status}`);
-    const record = await response.json() as { version?: unknown; releaseUrl?: unknown };
+    if (response.status === 404) {
+      await cancelResponseBody(response);
+      return null;
+    }
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      throw new Error(`The stable channel answered ${response.status}`);
+    }
+    const raw = await readBoundedJson(response, MAX_UPDATE_RESPONSE_BYTES);
+    const record = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? raw as { version?: unknown; releaseUrl?: unknown }
+      : {};
     if (typeof record.version !== "string" || !/^\d+\.\d+\.\d+$/.test(record.version)) throw new Error("The stable channel named no version");
     return { version: record.version, ...(typeof record.releaseUrl === "string" ? { releaseUrl: record.releaseUrl } : {}) };
   }
 
   async function newest(): Promise<Found> {
     const response = await ask(LATEST_RELEASE_URL);
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const release = await response.json() as { tag_name?: unknown; html_url?: unknown };
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      throw new Error(`GitHub answered ${response.status}`);
+    }
+    const raw = await readBoundedJson(response, MAX_UPDATE_RESPONSE_BYTES);
+    const release = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? raw as { tag_name?: unknown; html_url?: unknown }
+      : {};
     if (typeof release.tag_name !== "string") throw new Error("GitHub sent no release tag");
     return { version: release.tag_name.replace(/^v/, ""), ...(typeof release.html_url === "string" ? { releaseUrl: release.html_url } : {}) };
   }
@@ -169,7 +252,7 @@ export function createUpdateChecker(options: {
           latest: found.version,
           available: isNewerVersion(found.version, options.current),
           ...(found.releaseUrl ? { releaseUrl: found.releaseUrl } : {}),
-          ...updateCommand(options.install, { version: found.version, stable: promoted !== null }),
+          ...updateCommand(options.install, { version: found.version, stable: promoted !== null }, undefined, options),
         };
         cached = lastGood = { at: now(), result };
         failed = undefined;

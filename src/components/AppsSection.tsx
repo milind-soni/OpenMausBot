@@ -1,6 +1,7 @@
 // One section of the Apps page (PluginsPanel.tsx): its title, a note beside it, View all, and its apps in a grid.
-export function AppsSection({ id, gridRef, title, note, viewAll, after, children }: {
+export function AppsSection({ id, hidden, gridRef, title, note, viewAll, after, children }: {
   id: string;
+  hidden?: boolean;
   gridRef?: React.Ref<HTMLDivElement>;
   title: string;
   note?: string;
@@ -9,9 +10,9 @@ export function AppsSection({ id, gridRef, title, note, viewAll, after, children
   children: React.ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} data-apps-section={id}>
-      <div className="mb-1.5 flex min-h-7 items-center justify-between gap-3 px-2">
-        <h3 id={id} className="min-w-0 truncate text-[14px] font-semibold leading-5 text-ink">
+    <section hidden={hidden} aria-labelledby={id} data-apps-section={id}>
+      <div className="mb-1.5 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-2">
+        <h3 id={id} className="min-w-0 text-[14px] font-semibold leading-5 text-ink">
           {title}
           {note && <span className="ms-2 text-[12px] font-normal text-ink-secondary">{note}</span>}
         </h3>

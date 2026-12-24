@@ -9,6 +9,7 @@ const packLoaders = {
   es: () => import("./es.json"),
   fr: () => import("./fr.json"),
   hi: () => import("./hi.json"),
+  id: () => import("./id.json"),
   ja: () => import("./ja.json"),
   "pt-br": () => import("./pt-br.json"),
   zh: () => import("./zh.json"),
@@ -20,6 +21,10 @@ const packLoaders = {
   ru: () => import("./ru.json"),
   it: () => import("./it.json"),
   ko: () => import("./ko.json"),
+  th: () => import("./th.json"),
+  fa: () => import("./fa.json"),
+  nl: () => import("./nl.json"),
+  ar: () => import("./ar.json"),
 } satisfies Record<string, () => Promise<{ default: LocalePack }>>;
 
 export type PackName = "en" | keyof typeof packLoaders;
@@ -31,6 +36,7 @@ export const localePacks: Readonly<Record<string, PackName>> = {
   es: "es",
   fr: "fr",
   hi: "hi",
+  id: "id",
   ja: "ja",
   pt: "pt-br",
   "pt-br": "pt-br",
@@ -46,6 +52,10 @@ export const localePacks: Readonly<Record<string, PackName>> = {
   ru: "ru",
   it: "it",
   ko: "ko",
+  th: "th",
+  fa: "fa",
+  nl: "nl",
+  ar: "ar",
 };
 
 /** The packs this page has loaded, under every tag that shows them: English, and each one loadLocalePack fetched. */
@@ -65,6 +75,7 @@ export const localeChoices: ReadonlyArray<{ code: string; label: string }> = [
   { code: "es", label: "Español" },
   { code: "fr", label: "Français" },
   { code: "hi", label: "हिन्दी" },
+  { code: "id", label: "Bahasa Indonesia" },
   { code: "ja", label: "日本語" },
   { code: "pt-br", label: "Português (Brasil)" },
   { code: "zh", label: "简体中文" },
@@ -76,4 +87,8 @@ export const localeChoices: ReadonlyArray<{ code: string; label: string }> = [
   { code: "ru", label: "Русский" },
   { code: "it", label: "Italiano" },
   { code: "ko", label: "한국어" },
+  { code: "th", label: "ไทย" },
+  { code: "fa", label: "فارسی" },
+  { code: "nl", label: "Nederlands" },
+  { code: "ar", label: "العربية" },
 ];

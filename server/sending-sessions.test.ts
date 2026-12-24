@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noteSendingSession, sendingSession } from "./sending-sessions.ts";
+import { noteSendingSession, noteTurnTypingSession, sendingSession, turnTypingSession } from "./sending-sessions.ts";
 
 describe("the session that sent a line", () => {
   it("is known only for the same thread and sendId", () => {
@@ -21,5 +21,13 @@ describe("the session that sent a line", () => {
     for (let index = 0; index < 2_000; index++) noteSendingSession("thread-many", `send-${index}`, "pc");
     expect(sendingSession("thread-old", "send-old")).toBeUndefined();
     expect(sendingSession("thread-many", "send-1999")).toBe("pc");
+  });
+
+  it("tracks the active typing session per turn owner for multi-computer routing", () => {
+    noteTurnTypingSession("thread-r", "gen-1", "work-mac");
+    noteTurnTypingSession("thread-r", "gen-2", undefined);
+    expect(turnTypingSession({ threadId: "thread-r", generation: "gen-1" })).toBe("work-mac");
+    expect(turnTypingSession({ threadId: "thread-r", generation: "gen-2" })).toBeUndefined();
+    expect(turnTypingSession(undefined)).toBeUndefined();
   });
 });

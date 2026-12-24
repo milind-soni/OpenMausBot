@@ -12,6 +12,8 @@ const pairs: Array<[UserErrorKey, string]> = [
   ["serverError.computer.systemUnsupported", "chat.notice.computerSystemUnsupported"],
   ["serverError.computer.aiUnsupported", "chat.notice.computerAiUnsupported"],
   ["serverError.engine.signedOut", "chat.notice.engineSignedOut"],
+  ["serverError.engine.ownSignIn", "chat.notice.engineOwnSignIn"],
+  ["serverError.engine.ownSignInShared", "chat.notice.engineOwnSignInShared"],
 ];
 
 describe("coded start failures", () => {
@@ -42,5 +44,21 @@ describe("coded start failures", () => {
       desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: { mode: "unavailable", reason } });
       check(key);
     }
+  });
+
+  it("carries a Linux unavailable diagnostic into the coded startup notice", () => {
+    const desktop = createDesktopComputer({ platform: "linux" });
+    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: {
+      schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+      compositor: "hyprland", ownerPid: process.pid,
+    } });
+    const error = thisComputerNotReadyError(desktop, "linux");
+    expect(userErrorFields(error)).toEqual({ errorKey: "serverError.computer.notReadyDetail",
+      errorParams: { reason: "Install and enable cua-hyprland-plugin, then reload Hyprland." } });
+    expect(startFailureText(error)).toEqual({ key: "chat.notice.computerNotReadyDetail",
+      params: { reason: "Install and enable cua-hyprland-plugin, then reload Hyprland." } });
+    expect(error.message).toBe("OpenMausBot can't use this computer yet — Install and enable cua-hyprland-plugin, then reload Hyprland.");
+    expect(desktop.connection()).toBeNull();
   });
 });

@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
+import { setAdvancedMode } from "@/lib/interface-mode";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,7 +82,7 @@ beforeEach(async () => {
       return { servers: fixture.servers };
     }
     if (method === "PUT" && path === "/api/team/connection-scopes") {
-      fixture.personalMcp = [body.id];
+      fixture.personalMcp = body.scope === "person" ? [body.id] : fixture.personalMcp.filter((name: string) => name !== body.id);
       return { scopes: { apps: [], mcp: fixture.personalMcp } };
     }
     if (method === "PUT" && path.startsWith("/api/team/my-connections/mcp/")) {
@@ -249,8 +250,7 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", `claude mcp add --transport http mail https://mail.example.com/mcp -H "${header}: Bearer $MAIL_KEY"`);
     await type(`input[aria-label='${header}']`, "mail-key-12345");
-    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-    await settle();
+    expect(host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.checked, "each person's own unless the admin says the team's").toBe(true);
     expect(host.querySelector("[data-mcp-team-scope]")?.textContent).toContain("Only you can use this. Teammates can add their own key from their team page.");
     await click("Add");
     expect(calls("POST", "/api/mcp/servers")[0]?.body.headers).toEqual({ [header]: "" });
@@ -280,7 +280,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", `claude mcp add --transport http mail https://mail.example.com/mcp -H "${header}: Bearer $MAIL_KEY"`);
     await type(`input[aria-label='${header}']`, "mail-key-12345");
-    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
     if (action === "fix") fixture.test = { ok: false, reason: "keys", status: 401 };
     await click("Add");
     fixture.api.mockClear();
@@ -356,6 +355,31 @@ describe("Adding an MCP server on a Team Cloud", () => {
     expect(host.querySelector("[data-mcp-editor]")).toBeNull();
   });
 
+  it("shows the sign-in app's return address, copies it, and saves an edited one", async () => {
+    // The return address field and Copy are Advanced-mode controls.
+    setAdvancedMode(true);
+    onTestFinished(() => setAdvancedMode(false));
+    fixture.servers = [{
+      name: "mail", type: "http", url: "https://mail.example.com/mcp", headerKeys: [], enabled: true,
+      oauth: { clientId: "fixture-client-id", scopes: [], clientSecretConfigured: false, redirectUri: "https://maus.example/mcp-oauth/callback", redirectUriDefault: false },
+    }];
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Refresh MCP servers']")!.click());
+    await settle();
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Edit mail']")!.click());
+    await settle();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await click("Copy");
+    expect(writeText).toHaveBeenCalledWith("https://maus.example/mcp-oauth/callback");
+
+    const field = "input[placeholder='https://maus.example/mcp-oauth/callback']";
+    expect(host.querySelector<HTMLInputElement>(field)!.value).toBe("https://maus.example/mcp-oauth/callback");
+    await type(field, "https://new.example/mcp-oauth/callback");
+    await click("Save");
+    expect(calls("PUT", "/api/mcp/servers/mail")[0]!.body).toMatchObject({
+      oauth: { clientId: "fixture-client-id", redirectUri: "https://new.example/mcp-oauth/callback" },
+    });
+  });
+
   it.each([
     ["edit", ""], ["fix", ""],
     ["edit", "Bearer replacement-key"], ["fix", "Bearer replacement-key"],
@@ -403,11 +427,35 @@ describe("Adding an MCP server on a Team Cloud", () => {
     expect(fixture.personalKeys.mail).toBe("Bearer kept-key-12345");
   });
 
+  it("keeps a replacement personal key private when scopes are typed without a client ID", async () => {
+    fixture.servers = [{ name: "mail", type: "http", url: "https://mail.example.com/mcp", headerKeys: ["Authorization"], enabled: true }];
+    fixture.sharedHeaders.mail = { Authorization: "" };
+    fixture.personalMcp = ["mail"];
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Refresh MCP servers']")!.click());
+    await settle();
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Edit mail']")!.click());
+    await type("input[aria-label='Authorization']", "Bearer replacement-key-67890");
+    await type("input[placeholder='offline_access api://my-app/mcp.read']", "mail.read");
+    await click("Save");
+
+    expect(calls("PUT", "/api/mcp/servers/mail")[0]?.body).toMatchObject({ headers: { Authorization: "" }, oauth: { scopes: ["mail.read"] } });
+    expect(calls("PUT", "/api/team/my-connections/mcp/mail/key")).toEqual([
+      { url: "/api/team/my-connections/mcp/mail/key", body: { value: "Bearer replacement-key-67890", url: "https://mail.example.com/mcp" } },
+    ]);
+    expect(fixture.sharedHeaders.mail).toEqual({ Authorization: "" });
+    expect(fixture.personalKeys.mail).toBe("Bearer replacement-key-67890");
+  });
+
   it("still writes replacement team keys to shared headers", async () => {
     await click("Add server");
     await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
     await type("input[aria-label='Authorization']", "team-key-12345");
+    await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
+    await settle();
+    expect(host.querySelector("[data-mcp-team-scope]")?.textContent).toContain("Everyone on your team can use this.");
     await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[0]?.body.headers).toEqual({ Authorization: "Bearer team-key-12345" });
+    expect(calls("PUT", "/api/team/connection-scopes")).toEqual([{ url: "/api/team/connection-scopes", body: { kind: "mcp", id: "mail", scope: "team" } }]);
     await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Edit mail']")!.click());
     await type("input[aria-label='Authorization']", "Bearer replacement-team-key");
     await click("Save");
@@ -487,8 +535,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
       await click("Add server");
       await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
       await type("input[aria-label='Authorization']", "mail-key-12345");
-      await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-      await settle();
       await click("Add");
 
       expect(fixture.servers).toEqual([expect.objectContaining({ name: "mail", enabled: false })]);
@@ -511,8 +557,6 @@ describe("Adding an MCP server on a Team Cloud", () => {
       await click("Add server");
       await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "Authorization: Bearer $MAIL_KEY"');
       await type("input[aria-label='Authorization']", "mail-key-12345");
-      await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click());
-      await settle();
       await click("Add");
 
       expect.soft(host.textContent).toContain("Personal setup failed.");

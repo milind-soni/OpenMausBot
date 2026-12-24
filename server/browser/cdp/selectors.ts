@@ -82,7 +82,7 @@ async function queryRole(frames: FrameTree, selector: Extract<Selector, { engine
 }
 
 /** Every match (CSS and text return a count instead of nodes when there is more than one). */
-async function query(frames: FrameTree, selector: Selector): Promise<{ count: number; backendNodeId?: number }> {
+async function query(frames: FrameTree, selector: Selector, frameId = frames.mainFrameId): Promise<{ count: number; backendNodeId?: number }> {
   if (selector.engine === "role") {
     const ids = [...new Set(await queryRole(frames, selector))];
     return { count: ids.length, ...(ids.length === 1 ? { backendNodeId: ids[0] } : {}) };
@@ -91,7 +91,7 @@ async function query(frames: FrameTree, selector: Selector): Promise<{ count: nu
   const args = selector.engine === "css" ? [selector.css] : [selector.text, selector.exact];
   let answer: Awaited<ReturnType<typeof callInWorld>>;
   try {
-    answer = await callInWorld(frames, frames.mainFrameId, fn, args);
+    answer = await callInWorld(frames, frameId, fn, args);
   } catch (error) {
     if (selector.engine === "css" && /SyntaxError|not a valid selector/i.test(messageOf(error))) {
       throw new DriverError("invalid-selector", `${selector.css} is not a valid CSS selector.`);
@@ -115,12 +115,22 @@ export async function countSelector(frames: FrameTree, input: string): Promise<n
 
 /** Exactly one element, or an error: an ambiguous selector never acts on the first match. */
 export async function resolveSelector(frames: FrameTree, input: string): Promise<NodeHandle> {
-  const { count, backendNodeId } = await query(frames, parseSelector(input));
+  return resolveInFrame(frames, frames.mainFrameId, parseSelector(input), input);
+}
+
+export async function resolveFrameCss(frames: FrameTree, frameId: string, css: string): Promise<NodeHandle> {
+  return resolveInFrame(frames, frameId, { engine: "css", css }, css);
+}
+
+async function resolveInFrame(frames: FrameTree, frameId: string, selector: Selector, input: string): Promise<NodeHandle> {
+  const frame = frames.get(frameId);
+  if (!frame) throw new DriverError("not-found", "That frame is gone.");
+  const { count, backendNodeId } = await query(frames, selector, frameId);
   if (count === 0) throw new DriverError("not-found", `No element matches ${input}.`);
   if (count > 1 || backendNodeId === undefined) {
     throw new DriverError("ambiguous", `strict mode violation: ${input} matches ${count} elements. Use a ref from a snapshot, or a selector that names one element.`, { count });
   }
-  return { frameId: frames.mainFrameId, session: frames.mainSession, backendNodeId };
+  return { frameId, session: frame.session, backendNodeId };
 }
 
 /** A ref, or a selector that reads as one ("aria-ref=e5"), resolves through the tab's refs. */

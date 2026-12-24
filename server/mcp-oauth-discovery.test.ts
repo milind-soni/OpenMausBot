@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { discoverMcpAuth, isAllowedAuthUrl, isAllowedDiscoveryUrl, resourceMetadataUrl } from "./mcp-oauth-discovery.ts";
+import { discoverMcpAuth, isAllowedAuthUrl, isAllowedDiscoveryUrl, isMicrosoftIdentityIssuer, resourceMetadataUrl } from "./mcp-oauth-discovery.ts";
 
 const AS = {
   issuer: "https://auth.example.com",
@@ -120,6 +120,96 @@ describe("discoverMcpAuth", () => {
       "https://auth.example.com/.well-known/oauth-authorization-server": { ...AS, code_challenge_methods_supported: ["plain"] },
     });
     expect(await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl })).toBeNull();
+  });
+
+  it("refuses an authorization server that does not list its PKCE methods", async () => {
+    const { code_challenge_methods_supported: _, ...unlisted } = AS;
+    const { impl } = stubFetch({
+      "https://mcp.example.com/.well-known/oauth-protected-resource": { authorization_servers: ["https://auth.example.com"] },
+      "https://auth.example.com/.well-known/oauth-authorization-server": unlisted,
+    });
+    expect(await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl })).toBeNull();
+  });
+
+  describe("Microsoft Entra ID", () => {
+    const tenant = "https://login.microsoftonline.com/0b5c1d2e-0000-4000-8000-000000000001/v2.0";
+    // Entra's v2.0 openid-configuration, trimmed: no code_challenge_methods_supported, no registration endpoint.
+    const entra = {
+      issuer: tenant,
+      authorization_endpoint: "https://login.microsoftonline.com/0b5c1d2e-0000-4000-8000-000000000001/oauth2/v2.0/authorize",
+      token_endpoint: "https://login.microsoftonline.com/0b5c1d2e-0000-4000-8000-000000000001/oauth2/v2.0/token",
+      scopes_supported: ["openid", "profile", "email", "offline_access"],
+    };
+    const routes = (metadata: Record<string, unknown>) => ({
+      "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": { authorization_servers: [tenant], scopes_supported: ["api://corp-mcp/access_as_user"] },
+      [`${tenant}/.well-known/openid-configuration`]: metadata,
+    });
+
+    it("signs in although its metadata does not list PKCE methods", async () => {
+      const meta = await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: stubFetch(routes(entra)).impl });
+      expect(meta).toMatchObject({ issuer: tenant, tokenEndpoint: entra.token_endpoint, scopes: ["api://corp-mcp/access_as_user", "offline_access"] });
+    });
+
+    it("still refuses it when it lists PKCE methods without S256", async () => {
+      const { impl } = stubFetch(routes({ ...entra, code_challenge_methods_supported: ["plain"] }));
+      expect(await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl })).toBeNull();
+    });
+
+    const microsoft = "https://login.microsoftonline.com";
+    const organizations = `${microsoft}/organizations`;
+    const common = `${microsoft}/common`;
+    const us = "https://login.microsoftonline.us/organizations";
+    const china = "https://login.chinacloudapi.cn/common";
+    const foreign = "https://auth.example.com/organizations";
+    const specificTenant = `${microsoft}/0b5c1d2e-0000-4000-8000-000000000001`;
+    const nonstandard = `${microsoft}:8443/organizations`;
+    it.each([
+      { name: "organizations", base: organizations, ok: true },
+      { name: "common", base: common, ok: true },
+      { name: "US", base: us, ok: true },
+      { name: "China", base: china, ok: true },
+      { name: "tenant-specific", base: specificTenant, ok: false },
+      { name: "foreign provider", base: foreign, ok: false },
+      { name: "nonstandard port", base: nonstandard, ok: false },
+      { name: "noncanonical path", base: organizations, path: `${microsoft}/extra/../organizations`, ok: false },
+      { name: "wrong placeholder", base: organizations, template: `${microsoft}/{tid}/v2.0`, ok: false },
+      { name: "foreign template", base: organizations, template: "https://auth.example.com/{tenantid}/v2.0", ok: false },
+      { name: "foreign token host", base: organizations, token: foreign, ok: false },
+      { name: "wrong token authority", base: organizations, token: common, ok: false },
+      { name: "foreign authorization host", base: organizations, authorize: foreign, ok: false },
+      { name: "wrong authorization authority", base: organizations, authorize: common, ok: false },
+      { name: "authorization port", base: organizations, authorize: nonstandard, ok: false },
+      { name: "authorization query", base: organizations, query: "?prompt=login", ok: false },
+    ])("checks Entra issuer templates: $name", async ({ base, path, template, token, authorize, query, ok }) => {
+      const issuer = `${path ?? base}/v2.0`;
+      const tokenEndpoint = `${token ?? base}/oauth2/v2.0/token`;
+      const authorizationEndpoint = `${authorize ?? base}/oauth2/v2.0/authorize${query ?? ""}`;
+      const { impl } = stubFetch({
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": { authorization_servers: [issuer] },
+        [`${issuer}/.well-known/openid-configuration`]: {
+          issuer: template ?? `${new URL(base).origin}/{tenantid}/v2.0`,
+          authorization_endpoint: authorizationEndpoint,
+          token_endpoint: tokenEndpoint,
+          code_challenge_methods_supported: ["S256"],
+        },
+      });
+      const meta = await discoverMcpAuth("https://mcp.example.com/mcp", null, { fetch: impl });
+      if (ok) expect(meta).toMatchObject({ issuer, authorizationEndpoint, tokenEndpoint });
+      else expect(meta).toBeNull();
+    });
+
+    it.each([
+      ["https://login.microsoftonline.com/common/v2.0", true],
+      ["https://login.microsoftonline.us/tid/v2.0", true],
+      ["https://login.chinacloudapi.cn/tid/v2.0", true],
+      ["https://login.microsoftonline.com.evil.example/tid", false],
+      ["https://evil-login.microsoftonline.com/tid", false],
+      ["http://login.microsoftonline.com/tid", false],
+      ["https://auth.example.com", false],
+      [undefined, false],
+    ])("knows %s by its host: %s", (issuer, expected) => {
+      expect(isMicrosoftIdentityIssuer(issuer)).toBe(expected);
+    });
   });
 
   it("refuses plain-http endpoints on a non-loopback host", async () => {

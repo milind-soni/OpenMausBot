@@ -37,6 +37,7 @@ vi.mock("./DesktopCapabilities", async () => {
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.showThreads }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: () => {} }));
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
+vi.mock("@/state/store-ref", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreRef(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, api: fixture.api, useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) };
@@ -105,7 +106,7 @@ describe.each([false, true])("with threads shown: %s", (shown) => {
     fixture.api.mockImplementation(async (_path: string, init: RequestInit) => ({ bot: { ...left("scout"), ...JSON.parse(String(init.body)) } }));
     const sidebar = () => render(() => drawSidebar({ open: false, onClose: () => {} }));
     sidebar().find((node) => node.type === BotContextMenu)!.props.onArchive!(fixture.state.bots[0]!);
-    sidebar().find((node) => node.type === ConfirmDialog && node.props.open)!.props.onConfirm!();
+    expect(sidebar().some((node) => node.type === ConfirmDialog && node.props.open), "archive is undone from its notice, so it asks nothing first").toBe(false);
     await flush();
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({ body: JSON.stringify({ hidden: true }) }));
     expect(actions()).toEqual([opened("atlas")]);

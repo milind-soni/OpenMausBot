@@ -346,7 +346,7 @@ describe("VPS computer", () => {
     expect(probes.every(({ args }) => args.includes(CONTAINER_ID))).toBe(true);
     expect(probes.every(({ args }) => !args.includes(fake.name))).toBe(true);
     expect(probes.every(({ args }) => args.includes(`DISPLAY=${DISPLAY}`))).toBe(true);
-    expect(probes.every(({ args }) => args.includes("CUA_DRIVER_RS_TELEMETRY_ENABLED=0"))).toBe(true);
+    expect(probes.every(({ args }) => args.includes("CUA_DRIVER_RS_TELEMETRY_ENABLED=false") && args.includes("CUA_DRIVER_RS_UPDATE_CHECK=false"))).toBe(true);
     expect(fake.calls.some(({ args }) => args.includes("openmausbot-preview"))).toBe(false);
     expect(fake.calls.some(({ args }) => args.includes("--screenshot-out-file"))).toBe(false);
   });
@@ -681,7 +681,9 @@ describe("VPS computer", () => {
       "-e",
       "CUA_DRIVER_INSTALL_CHANNEL=python_package",
       "-e",
-      "CUA_DRIVER_RS_TELEMETRY_ENABLED=0",
+      "CUA_DRIVER_RS_TELEMETRY_ENABLED=false",
+      "-e",
+      "CUA_DRIVER_RS_UPDATE_CHECK=false",
       vpsContainerName(BOT_ID),
       "/usr/local/libexec/openmausbot/cua-driver",
       "mcp",

@@ -1,6 +1,7 @@
 // What this server remembers about the computers lent to it, so the person and their bots can tell "lent but offline
 // since Tuesday" from "never lent", across restarts: a name, its platform, what it lends, when it was last online and
-// last used, and whether its owner stopped lending. Never a folder path, a credential or anything a job carried.
+// last used, the session that lent it, and whether its owner stopped lending. Never a folder path, a credential or
+// anything a job carried.
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 
@@ -14,6 +15,8 @@ const recordSchema = z.object({
   folders: z.number().int().min(0).max(20), terminal: z.boolean(), screen: z.boolean(), internet: z.boolean().optional(), chrome: z.boolean().optional(),
   environments: z.array(z.string().uuid()).max(8).optional(),
   lastSeenAt: z.number(), lastUsedAt: z.number().nullable(), stoppedAt: z.number().nullable(),
+  /** The paired session that lent it last: once that session ends, the computer can no longer lend here. */
+  session: z.string().min(1).max(200).optional(),
 }).strict();
 const fileSchema = z.object({ version: z.literal(1), computers: z.array(recordSchema).max(200) });
 export type LentComputer = z.infer<typeof recordSchema>;
@@ -54,27 +57,43 @@ export class LentComputers {
     }
   }
 
-  private save(): void {
+  /** Whether the record reached the disk: lending itself goes on without it, but a removal the person asked for must not. */
+  private save(): boolean {
     const cutoff = this.now() - KEEP_MS;
     this.computers = this.computers.filter((computer) => computer.lastSeenAt >= cutoff);
-    try { writeFileAtomic(this.file, `${JSON.stringify({ version: 1, computers: this.computers })}\n`, { mode: 0o600 }); }
-    catch (error) { console.warn(`lending: could not save the record of lent computers: ${error instanceof Error ? error.message : String(error)}`); }
+    try { writeFileAtomic(this.file, `${JSON.stringify({ version: 1, computers: this.computers })}\n`, { mode: 0o600 }); return true; }
+    catch (error) { console.warn(`lending: could not save the record of lent computers: ${error instanceof Error ? error.message : String(error)}`); return false; }
   }
 
   private find(person: string, id: string): LentComputer | undefined {
     return this.computers.find((computer) => computer.person === person && computer.id === id);
   }
 
-  /** A computer that registered, now lending these scopes. Each new grant has a new id, so a computer is known by its
-   * name: lending again from the same computer updates its one record. A person's newest computers are kept. */
-  connected(person: string, input: { id: string; name: string; platform?: LentPlatform; folders: number; terminal: boolean; screen: boolean; internet?: boolean; chrome?: boolean; environments?: string[] }): void {
+  /**
+   * A computer that registered, now lending these scopes. Matches by exact grant `id` first, then by overlapping
+   * `environments` UUIDs when both sides provide them (so two distinct machines with the same hostname like "MacBook Pro"
+   * never overwrite each other, and a renamed machine keeps its history), falling back to `name` only when either record
+   * has no `environments` list.
+   */
+  connected(person: string, input: { id: string; name: string; platform?: LentPlatform; folders: number; terminal: boolean; screen: boolean; internet?: boolean; chrome?: boolean; environments?: string[]; session?: string }): void {
     const at = this.now();
-    const same = (computer: LentComputer) => computer.person === person && (computer.id === input.id || computer.name === input.name);
+    const inputEnvs = input.environments?.length ? new Set(input.environments) : null;
+    const same = (computer: LentComputer): boolean => {
+      if (computer.person !== person) return false;
+      if (computer.id === input.id) return true;
+      if (inputEnvs && computer.environments?.length) {
+        return computer.environments.some((envId) => inputEnvs.has(envId));
+      }
+      return computer.name === input.name;
+    };
     const previous = this.computers.find(same);
+    const mergedEnvs = input.environments?.length
+      ? [...new Set([...input.environments, ...(previous?.environments ?? [])])].slice(0, 8)
+      : previous?.environments;
     const next: LentComputer = { id: input.id, person, name: input.name, platform: input.platform ?? previous?.platform ?? null, folders: input.folders,
       terminal: input.terminal, screen: input.screen, internet: input.internet === true, chrome: input.chrome === true,
-      ...(input.environments?.length ? { environments: input.environments } : previous?.environments ? { environments: previous.environments } : {}),
-      lastSeenAt: at, lastUsedAt: previous?.lastUsedAt ?? null, stoppedAt: null };
+      ...(mergedEnvs?.length ? { environments: mergedEnvs } : {}),
+      lastSeenAt: at, lastUsedAt: previous?.lastUsedAt ?? null, stoppedAt: null, ...(input.session ? { session: input.session } : {}) };
     const others = this.computers.filter((computer) => !same(computer));
     const mine = [next, ...others.filter((computer) => computer.person === person)].slice(0, PER_PERSON);
     this.computers = [...mine, ...others.filter((computer) => computer.person !== person)];
@@ -107,6 +126,33 @@ export class LentComputers {
     if (!computer) return;
     computer.stoppedAt = computer.lastSeenAt = this.now();
     this.save();
+  }
+
+  /** Sessions that ended (removed in Devices, signed out, its copy of MausBot removed): what they lent can no longer lend
+   * here, whether or not their desktop said goodbye first. A computer another live session of the same person still
+   * serves (`survivor`) stays lent, now under that session. Whether any record changed. */
+  stopEnded(ended: (session: string) => boolean, survivor: (person: string, id: string) => string | undefined = () => undefined): boolean {
+    const at = this.now();
+    let changed = false;
+    for (const computer of this.computers) {
+      if (computer.session === undefined || computer.stoppedAt !== null || !ended(computer.session)) continue;
+      const other = survivor(computer.person, computer.id);
+      if (other) computer.session = other;
+      else computer.stoppedAt = computer.lastSeenAt = at;
+      changed = true;
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
+  /** Its owner removed it: nothing about it is kept. "failed": it could not be saved, so it is kept and a retry works. */
+  forget(person: string, id: string): "forgotten" | "unknown" | "failed" {
+    const kept = this.computers;
+    this.computers = kept.filter((computer) => computer.person !== person || computer.id !== id);
+    if (this.computers.length === kept.length) return "unknown";
+    if (!this.save()) { this.computers = kept; return "failed"; }
+    this.written.delete(`${person}\n${id}`);
+    return "forgotten";
   }
 
   /** Anyone's computer is still lent (online or away). */

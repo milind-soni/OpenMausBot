@@ -98,5 +98,25 @@ describe("AppDocs", () => {
     expect(docs.readFile(second.doc, "app.js")?.toString()).toBe("b()");
     docs.sweep([]);
     expect(files(dir, "file")).toEqual([]);
+    expect(docs.readFile(second.doc, "app.js")).toBeNull();
+  });
+
+  it("caches manifest metadata across readFile calls and invalidates on sweep", () => {
+    const dir = fresh();
+    const docs = new AppDocs(dir);
+    const put = docs.put({
+      source: "html",
+      html: "<h1>heavy</h1>",
+      data: { folder: "/w/dash", videos: { "clip.mp4": { file: "/w/dash/clip.mp4", bytes: 42, dev: "1", ino: "2", mtimeNs: "3" } } },
+      files: [{ path: "a.js", data: Buffer.from("a") }, { path: "b.js", data: Buffer.from("b") }],
+    });
+    if (!put.ok) throw new Error("not stored");
+    expect(docs.readFile(put.doc, "a.js")?.toString()).toBe("a");
+    expect(docs.readFile(put.doc, "b.js")?.toString()).toBe("b");
+    expect(docs.video(put.doc, "clip.mp4")?.bytes).toBe(42);
+    age(dir, APP_DOCS_SWEEP_GRACE_MS + 1_000);
+    docs.sweep([]);
+    expect(docs.readFile(put.doc, "a.js")).toBeNull();
+    expect(docs.video(put.doc, "clip.mp4")).toBeNull();
   });
 });

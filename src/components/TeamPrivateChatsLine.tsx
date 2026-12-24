@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Lock, UserRound, Users } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { useStoreSelector } from "@/state/store-select";
 
 const SEEN_KEY = (teamId: string) => `omb.team-private-chats.${teamId}`;
 
@@ -26,15 +27,26 @@ export function TeamPrivateHeader() {
   return <ChatHeadAudience icon={<Lock size={12} aria-hidden="true" className="shrink-0" />} label={t("team.privateHeader")} data-chathead-private="" />;
 }
 
+/** The department name to show in a shared chat's audience label, only when the bot is shared via its department. */
+export function sharedDepartmentName(bot?: { departmentShared?: boolean; section?: string } | null): string | undefined {
+  return bot?.departmentShared ? bot.section?.trim() || undefined : undefined;
+}
+
 /** Who can read a team bot's shared chats (its main chat, a routine's report, a conversation its person shared); `sharedWith`
- * the one other person a conversation shared with one person is read by. */
-export function sharedChatAudience(team: string, onlyPeopleAdded?: boolean, sharedWith?: string): string {
+ * the one other person a conversation shared with one person is read by, `department` the department whose people
+ * share the bot, and `plusPeople` whether individual people outside that department were also added. */
+export function sharedChatAudience(team: string, onlyPeopleAdded?: boolean, sharedWith?: string, department?: string, plusPeople?: boolean): string {
   if (sharedWith !== undefined) return t("teamSide.sharedWith", { name: sharedWith });
+  if (onlyPeopleAdded && department) {
+    return plusPeople
+      ? t("team.sharedHeaderDepartmentAndPeople", { department })
+      : t("team.sharedHeaderDepartment", { department });
+  }
   return onlyPeopleAdded ? t("team.sharedHeaderPeople") : t("team.sharedHeader", { team });
 }
 
-export function TeamSharedHeader({ team, onlyPeopleAdded, sharedWith }: { team: { name: string }; onlyPeopleAdded?: boolean; sharedWith?: string }) {
-  return <ChatHeadAudience icon={<Users size={12} aria-hidden="true" className="shrink-0" />} label={sharedChatAudience(team.name, onlyPeopleAdded, sharedWith)} data-chathead-shared="" />;
+export function TeamSharedHeader({ team, onlyPeopleAdded, sharedWith, department, plusPeople }: { team: { name: string }; onlyPeopleAdded?: boolean; sharedWith?: string; department?: string; plusPeople?: boolean }) {
+  return <ChatHeadAudience icon={<Users size={12} aria-hidden="true" className="shrink-0" />} label={sharedChatAudience(team.name, onlyPeopleAdded, sharedWith, department, plusPeople)} data-chathead-shared="" />;
 }
 
 /** On a narrow header only the icon shows, so the bot's name keeps its room. */
@@ -54,4 +66,14 @@ export function TeamPrivateFirstLine({ team }: { team: { id: string; name: strin
   const [due] = useState(() => teamPrivateChatsLineDue(team.id, typeof localStorage === "undefined" ? null : localStorage));
   if (!due) return null;
   return <p role="status" data-team-private-chats className="mx-5 mb-2 text-[13px] text-ink-secondary">{t("team.privateChats", { team: team.name })}</p>;
+}
+
+/** Beside a team's group chat's name: everyone in it reads it, said once, in its tooltip. */
+export function RoomAudienceMark() {
+  const team = useStoreSelector((state) => Boolean(state.config?.team));
+  if (!team) return null;
+  const label = t("teamSide.groupAudience");
+  return <span data-room-audience title={label} className="flex shrink-0 text-ink-tertiary">
+    <Users size={13} aria-hidden="true" /><span className="sr-only">{label}</span>
+  </span>;
 }

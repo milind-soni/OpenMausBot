@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { initialState, type Action, type AppState, type Bot } from "@/state/store";
+import { initialState, reducer, type Action, type AppState, type Bot, type Group } from "@/state/store";
 
 const store = vi.hoisted(() => ({ state: null as unknown as AppState, dispatch: (_action: unknown) => {} }));
 vi.mock("@/state/store", async (original) => ({ ...(await original<typeof import("@/state/store")>()), useStore: () => store }));
@@ -34,7 +34,7 @@ it("reads the shown chat when the window gets focus back, and only while it is u
   root = createRoot(document.createElement("div"));
   flushSync(() => root!.render(createElement(Shell)));
   window.dispatchEvent(new Event("focus"));
-  expect(dispatched).toEqual([{ type: "select", id: "reviewer" }]);
+  expect(dispatched).toEqual([{ type: "select", id: "reviewer", keepPanel: true }]);
 
   store.state = { ...store.state, bots: [bot(false)] };
   flushSync(() => root!.render(createElement(Shell)));
@@ -58,6 +58,24 @@ it("leaves a chat the person marked unread alone when the window gets focus back
   store.state = { ...store.state, bots: [bot(true, 11)] };
   flushSync(() => root!.render(createElement(Shell)));
   window.dispatchEvent(new Event("focus"));
-  expect(dispatched).toEqual([{ type: "select", id: "reviewer" }]);
+  expect(dispatched).toEqual([{ type: "select", id: "reviewer", keepPanel: true }]);
   holdMarkedUnread({ type: "select", id: "reviewer" }, store.state);
+});
+
+it("keeps a room thread open beside the room when the window gets focus back and reads the room", () => {
+  const room: Group = {
+    id: "brand", threadId: "main", name: "Brand", memberIds: [], defaultResponder: { kind: "everyone" }, bulletin: "", unread: true,
+    createdAt: 1, messages: [], tasks: [{ threadId: "main", title: "Main", createdAt: 1, unread: true }, { threadId: "open", title: "Open", createdAt: 2 }],
+  };
+  const panel = { kind: "group" as const, ownerId: "brand", threadId: "open", messages: [], activeLeafId: null, loading: false, loadId: "load-1", loadFailed: false };
+  store.state = { ...initialState, activeView: "chat", selectedId: "brand", groups: [room], forkPanel: panel };
+  store.dispatch = (action) => { store.state = reducer(store.state, action as Action); };
+  root = createRoot(document.createElement("div"));
+  flushSync(() => root!.render(createElement(Shell)));
+  window.dispatchEvent(new Event("focus"));
+  expect(store.state.forkPanel?.threadId).toBe("open");
+  expect(store.state.groups[0].tasks?.find((task) => task.threadId === "main")?.unread).toBe(false);
+
+  store.dispatch({ type: "select", id: "brand" });
+  expect(store.state.forkPanel).toBeNull();
 });

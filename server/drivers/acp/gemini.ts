@@ -3,42 +3,28 @@
 // {"instances": {"gemini": {"driver": "geminiAgent"}}} in config.json. Remaining auth: GEMINI_API_KEY,
 // Vertex, or an enterprise Code Assist licence. Untested against a live CLI: the flag and auth ids
 // follow the published Gemini CLI ACP contract.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { userHome } from "../../env-path.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 
-const AUTH_PREFERENCE = ["gemini-api-key", "oauth-personal", "vertex-ai"];
-
-/** oauth_creds.json counts only when it looks alive: unexpired, or a refresh token an enterprise licence may redeem. */
-function liveOauthCredential(env: Record<string, string | undefined>): boolean {
-  try {
-    const creds = JSON.parse(readFileSync(join(userHome(env), ".gemini", "oauth_creds.json"), "utf8")) as {
-      access_token?: unknown;
-      refresh_token?: unknown;
-      expiry_date?: unknown;
-    };
-    if (typeof creds.access_token !== "string" || creds.access_token.trim().length === 0) return false;
-    const hasRefresh = typeof creds.refresh_token === "string" && creds.refresh_token.trim().length > 0;
-    if (creds.expiry_date !== undefined) {
-      if (typeof creds.expiry_date !== "number" || !Number.isFinite(creds.expiry_date)) return false;
-      return Date.now() < creds.expiry_date || hasRefresh;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const nonBlank = (value: string | undefined): boolean => Boolean(value?.trim());
 
+/** Signed in by a key the instance names, or by the Google sign-in Gemini CLI stored itself. Security: the CLI's
+ * sign-in file is only looked for, never opened: its tokens are the CLI's alone. */
 export function geminiIsAuthenticated(env: Record<string, string | undefined>): boolean {
-  return (
-    nonBlank(env.GEMINI_API_KEY) ||
-    nonBlank(env.GOOGLE_API_KEY) ||
-    (existsSync(join(userHome(env), ".gemini", "oauth_creds.json")) && liveOauthCredential(env))
-  );
+  return nonBlank(env.GEMINI_API_KEY) || nonBlank(env.GOOGLE_API_KEY) || geminiStoredSignIn(env);
+}
+
+const geminiStoredSignIn = (env: Record<string, string | undefined>): boolean => existsSync(join(userHome(env), ".gemini", "oauth_creds.json"));
+
+/** The ACP auth method a session sends: a key method only when its key is set, else the Google sign-in the CLI stored
+ * itself, and none at all when there is neither, so a turn never starts the CLI's browser sign-in. */
+export function geminiAuthMethod(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null {
+  const ids = methods.map((method) => method.id).filter((id): id is string => typeof id === "string");
+  const wanted = nonBlank(env.GEMINI_API_KEY) ? "gemini-api-key" : nonBlank(env.GOOGLE_API_KEY) ? "vertex-ai" : geminiStoredSignIn(env) ? "oauth-personal" : null;
+  return wanted !== null && ids.includes(wanted) ? wanted : null;
 }
 
 /** `--approval-mode auto_edit` approves edits, `--yolo` everything; Gemini has no automatic reviewer, so Auto stays Ask. */
@@ -76,11 +62,7 @@ const support: AcpSupport = {
   spawnArgs: (config, turn) => ["--acp", ...geminiApprovalArgs(config.fullAuto, turn.approvalMode), ...(turn.model ? ["-m", turn.model] : [])],
   credentialEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
 
-  pickAuthMethod: (methods) => {
-    const ids = methods.map((m) => m.id).filter((id): id is string => typeof id === "string");
-    for (const pref of AUTH_PREFERENCE) if (ids.includes(pref)) return pref;
-    return ids[0] ?? null;
-  },
+  pickAuthMethod: geminiAuthMethod,
   authFailure: "continue",
 
   isAuthenticated: geminiIsAuthenticated,

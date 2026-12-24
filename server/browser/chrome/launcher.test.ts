@@ -1,7 +1,17 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
+
+const writes = vi.hoisted(() => ({ refused: false }));
+vi.mock("./wrapper.ts", async (original) => {
+  const actual = await original<typeof import("./wrapper.ts")>();
+  const writeLauncher: typeof actual.writeLauncher = (...args) => {
+    if (writes.refused) throw new Error("no space left on device");
+    actual.writeLauncher(...args);
+  };
+  return { ...actual, writeLauncher };
+});
 
 import { removeTempDir } from "../../testing/cleanup.ts";
 import type { ChromeIdentity } from "./identity.ts";
@@ -11,6 +21,7 @@ import { ChromeLaunchError } from "./launch.ts";
 import { ChromeLauncher, runsLauncher } from "./launcher.ts";
 import { chromeHost } from "./resolve.ts";
 import type { IdentitySidecars } from "./sidecar.ts";
+import { launcherPath, windowsLauncherPath } from "./wrapper.ts";
 
 const folders: string[] = [];
 afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
@@ -60,7 +71,76 @@ function launcher(machine: ReturnType<typeof mac>, overrides: Partial<Constructo
 
 const headless = (path: string) => ({ command: "/engine/agent-browser", env: { AGENT_BROWSER_EXECUTABLE_PATH: path, AGENT_BROWSER_HEADLESS: "1" } });
 
+function windows() {
+  const root = mkdtempSync(join(tmpdir(), "omb-launcher-win-"));
+  folders.push(root);
+  const exe = join(root, "chrome.exe");
+  writeFileSync(exe, "MZ");
+  const dataDir = join(root, "data");
+  const env = { USERPROFILE: root };
+  const real = chromeHost({ dataDir, env, platform: "win32", arch: "x64" });
+  const host = { ...real, exists: (path: string) => path === exe, list: () => [], registryValue: () => exe, registryKeyExists: () => false };
+  const built = vi.fn(async (path: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "MZ"); });
+  const lines: string[] = [];
+  const start = (overrides: Partial<ConstructorParameters<typeof ChromeLauncher>[0]> = {}) => new ChromeLauncher({
+    dataDir, env, platform: "win32", arch: "x64", host, engine: () => ({ managed: true }), buildLauncher: built,
+    calibrate: vi.fn(async () => identity("155")), screen: async () => ({ width: 1536, height: 864 }), sidecars: sidecars(), log: (line) => lines.push(line),
+    install: async () => { throw new Error("offline"); },
+    ...overrides,
+  });
+  return { exe, dataDir, built, lines, start, windowless: windowsLauncherPath(dataDir), batch: launcherPath(dataDir, "win32") };
+}
+
 describe("the Chrome launcher", () => {
+  it("uses a separate Mac app for compatible local profiles without switching newer ones", async () => {
+    const machine = mac();
+    const install = vi.fn(async ({ dataDir, pin }: Parameters<typeof installChromeForTesting>[0]) => {
+      const path = chromeForTestingExecutable(dataDir, pin);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
+      return path;
+    });
+    const chrome = launcher(machine, { wrapper: false, install, calibrate: async (path) => identity(path === machine.chrome ? "155" : "153") });
+    expect(await chrome.binary()).toMatchObject({ source: "downloaded", product: "Chrome/153.0.1.2" });
+    expect(await chrome.binary("154.0")).toMatchObject({ path: machine.chrome, product: "Chrome/155.0.1.2" });
+    expect((await chrome.binary("153.0.1.2")).source).toBe("downloaded");
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses installed Chrome when the separate download stalls", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 200, calibrate: async () => identity("155") });
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("bounds and shares installed Chrome calibration for newer profiles", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const calibrate = vi.fn(() => new Promise<never>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 50, calibrate });
+    await Promise.all([1, 2].map(() => expect(chrome.binary("154.0")).rejects.toThrow("Getting the browser ready")));
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("leaves Intel and explicitly selected Mac browsers alone", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("unexpected download"); });
+    const intel = launcher(machine, { wrapper: false, install, host: { ...machine.host, arch: "x64" } });
+    expect((await intel.binary()).source).toBe("installed");
+    const named = launcher(machine, { wrapper: false, install, host: { ...machine.host, env: { OMB_CHROME_PATH: machine.chrome } } });
+    expect((await named.binary()).source).toBe("named");
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("keeps installed Chrome if the separate Mac app cannot be downloaded", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("offline"); });
+    expect((await launcher(machine, { wrapper: false, install }).binary()).path).toBe(machine.chrome);
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
   it("gives agent-browser a launcher for the installed Google Chrome, with the identity read from that binary", async () => {
     const machine = mac();
     const calibrate = vi.fn(async () => identity("155"));
@@ -371,5 +451,176 @@ describe("the Chrome launcher", () => {
     expect(attached.ensure).toHaveBeenCalledOnce();
     chrome.stopped("bot-1");
     expect(attached.forget).toHaveBeenCalledWith("bot-1");
+  });
+
+  it("builds the Windows launcher from source when unpackaged Electron supplies a resources path", async () => {
+    const machine = windows();
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: join(machine.dataDir, "resources"), OMB_DESKTOP_PACKAGED: "0" } });
+    await chrome.prepare();
+    expect(machine.built).toHaveBeenCalledExactlyOnceWith(machine.windowless);
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+  });
+
+  it("runs the packaged Windows launcher in place and keeps settings in the data folder", async () => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "Program Files", "resources");
+    const path = windowsLauncherPath(resources);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "fixture");
+    const checkLauncher = vi.fn(async () => {});
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher });
+    const flags = join(machine.dataDir, "browser", "chrome-launcher.args");
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: path, OMB_CHROME_LAUNCHER_ARGS: flags });
+    await chrome.ready(headless(path));
+    expect(checkLauncher).toHaveBeenCalledOnce();
+    expect(readFileSync(flags, "utf8").split("\r\n")[0]).toBe(machine.exe);
+    expect(existsSync(machine.windowless)).toBe(false);
+    expect(existsSync(join(dirname(path), "chrome-launcher.args"))).toBe(false);
+    rmSync(flags);
+    await chrome.ready(headless(path));
+    expect(existsSync(flags)).toBe(true);
+    rmSync(path);
+    await expect(chrome.ready(headless(path))).rejects.toThrow("Getting the browser ready");
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(machine.built).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "blocked"])("uses the batch fallback for a %s packaged launcher without compiling", async failure => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "resources");
+    const path = windowsLauncherPath(resources);
+    if (failure === "blocked") {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "fixture");
+    }
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher: async () => { throw new Error("blocked"); } });
+    await chrome.prepare();
+    expect(machine.built).not.toHaveBeenCalled();
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(machine.exe);
+  });
+
+  it("starts Chrome on Windows through a launcher that has no console, built before a bot needs it, with the same flags", async () => {
+    const machine = windows();
+    const chrome = machine.start();
+    chrome.start();
+    await chrome.prepare();
+    expect(machine.built).toHaveBeenCalledExactlyOnceWith(machine.windowless);
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    await chrome.ready(headless(chrome.path));
+    expect(readFileSync(join(dirname(machine.windowless), "chrome-launcher.args"), "utf8").split("\r\n")).toEqual([
+      machine.exe, "--disable-blink-features=AutomationControlled", `--user-agent=${identity("155").userAgent}`, "--screen-info={1536x864}", "",
+    ]);
+    expect(existsSync(machine.batch)).toBe(false);
+    const next = machine.start();
+    expect(next.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+  });
+
+  it("keeps the Windows batch file where the launcher cannot be built, and builds the launcher for a bot that starts a browser before the server prepared one", async () => {
+    const blocked = windows();
+    const refused = blocked.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    await refused.prepare();
+    expect(refused.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: blocked.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(blocked.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
+    expect(blocked.lines).toContainEqual(expect.stringContaining("blocked by policy"));
+    const early = windows();
+    const chrome = early.start();
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: early.windowless });
+    expect(existsSync(early.windowless)).toBe(false);
+    await chrome.ready(headless(early.windowless));
+    expect(existsSync(early.windowless)).toBe(true);
+    expect(existsSync(early.batch)).toBe(false);
+    const earlyAndBlocked = windows();
+    const first = earlyAndBlocked.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.windowless });
+    await expect(first.ready(headless(earlyAndBlocked.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.batch });
+    await expect(first.ready(headless(earlyAndBlocked.windowless)), "a call still carrying the launcher that was given up").rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    await first.ready({ command: "/engine/agent-browser", env: { ...headless(earlyAndBlocked.windowless).env, AGENT_BROWSER_AUTO_CONNECT: "1" } });
+    await first.ready(headless("C:\\bundle\\chrome-headless-shell.exe"));
+    await first.ready(headless(earlyAndBlocked.batch));
+    expect(readFileSync(earlyAndBlocked.batch, "utf8")).toContain(earlyAndBlocked.exe);
+  });
+
+  it("builds a Windows launcher that went missing again at the same path, and where it cannot, refuses that launch and gives the batch file from then on", async () => {
+    const machine = windows();
+    await machine.start().prepare();
+    const rebuilt = machine.start();
+    expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    rmSync(machine.windowless);
+    await rebuilt.ready(headless(machine.windowless));
+    expect(existsSync(machine.windowless), "while the browser was being prepared").toBe(true);
+    rmSync(machine.windowless);
+    await rebuilt.ready(headless(machine.windowless));
+    expect(existsSync(machine.windowless), "once the browser was ready").toBe(true);
+    const flags = join(dirname(machine.windowless), "chrome-launcher.args");
+    rmSync(flags);
+    await rebuilt.ready(headless(machine.windowless));
+    expect(readFileSync(flags, "utf8"), "the file its flags are read from").toContain(`--user-agent=${identity("155").userAgent}`);
+    expect(rebuilt.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    const blocked = machine.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(blocked.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    await blocked.ready(headless(machine.windowless));
+    rmSync(machine.windowless);
+    await expect(blocked.ready(headless(machine.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    expect(blocked.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
+    await blocked.ready(headless(machine.batch));
+  });
+
+  it("starts no browser while the Windows batch file it fell back to cannot be written, and writes it on a later try", async () => {
+    const machine = windows();
+    await machine.start().prepare();
+    const chrome = machine.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    await chrome.ready(headless(machine.windowless));
+    rmSync(machine.windowless);
+    writes.refused = true;
+    try {
+      await expect(chrome.ready(headless(machine.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+      expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch });
+      await expect(chrome.ready(headless(machine.batch))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+      expect(existsSync(machine.batch)).toBe(false);
+    } finally {
+      writes.refused = false;
+    }
+    await chrome.ready(headless(machine.batch));
+    expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
+  });
+
+  it("falls back to Microsoft Edge on Windows when installed Google Chrome fails headless calibration", async () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-launcher-win-edge-"));
+    folders.push(root);
+    const chromeExe = join(root, "chrome.exe");
+    const edgeExe = join(root, "msedge.exe");
+    writeFileSync(chromeExe, "MZ");
+    writeFileSync(edgeExe, "MZ");
+    const dataDir = join(root, "data");
+    const env = { USERPROFILE: root };
+    const real = chromeHost({ dataDir, env, platform: "win32", arch: "x64" });
+    const host = {
+      ...real,
+      exists: (path: string) => path === chromeExe || path === edgeExe,
+      list: () => [],
+      registryValue: (key: string) => key.endsWith("chrome.exe") ? chromeExe : key.endsWith("msedge.exe") ? edgeExe : null,
+      registryKeyExists: () => false,
+    };
+    const built = vi.fn(async (path: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "MZ"); });
+    const calibrate = vi.fn(async (executable: string) => {
+      if (executable === chromeExe) throw new Error("chrome exited early");
+      return identity("159", "Microsoft Edge");
+    });
+    const lines: string[] = [];
+    const chrome = new ChromeLauncher({
+      dataDir, env, platform: "win32", arch: "x64", host, engine: () => ({ managed: true }),
+      buildLauncher: built, calibrate, screen: async () => ({ width: 1536, height: 864 }),
+      sidecars: sidecars(), log: (line) => lines.push(line),
+    });
+    await chrome.ready(headless(chrome.path));
+    expect(calibrate).toHaveBeenNthCalledWith(1, chromeExe, env);
+    expect(calibrate).toHaveBeenNthCalledWith(2, edgeExe, env);
+    expect(readFileSync(join(dirname(chrome.path), "chrome-launcher.args"), "utf8")).toContain(edgeExe);
+    expect(chrome.describe()).toBe("Microsoft Edge 159 (installed)");
+    expect(lines).toContainEqual(expect.stringContaining("trying Microsoft Edge"));
   });
 });

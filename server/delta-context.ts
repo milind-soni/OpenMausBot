@@ -1,5 +1,6 @@
 // What a resumed provider session has not received yet. Whenever the record cannot say what the session holds, the turn replays.
 
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { Message } from "./store.ts";
 
@@ -19,13 +20,15 @@ export function voiceNoteTexts(m: Pick<Message, "attachments">): string[] {
     attachment.kind === "audio" && attachment.text?.trim() ? [attachment.text.trim()] : []);
 }
 
-/** What a provider reads for a message: its text, then each voice note's words. This is the exact string the
- * turn fold used to store as the message text, so moving the words onto the attachment changed no replay.
- * A room post (`peerPost`, stamped on every post_to_room append) or a webhook post (`webhookPost`) never had
- * its note folded in — the note is usually the caption itself — so those keep their post text alone. */
+/** What a provider reads for a message: its text, then each voice note's words, with hidden citation payloads
+ * removed. The text and note order match what the turn fold used to store as the message text, so moving the words
+ * onto the attachment changed no replay. A room post (`peerPost`, stamped on every post_to_room append) or a webhook
+ * post (`webhookPost`) never had its note folded in — the note is usually the caption itself — so those keep their
+ * post text alone. */
 export function contextText(m: Pick<Message, "text" | "attachments" | "peerPost" | "webhookPost">): string {
   const spoken = m.peerPost !== undefined || m.webhookPost ? [] : voiceNoteTexts(m);
-  return spoken.length ? [m.text?.trim(), ...spoken].filter(Boolean).join("\n\n") : m.text ?? "";
+  const text = withoutCitationMarkers(m.text ?? "");
+  return spoken.length ? [text.trim(), ...spoken].filter(Boolean).join("\n\n") : text;
 }
 
 /** A Live call's row (kind "call") and an engine's own compaction marker (kind "compaction", engineCompaction) are
@@ -40,6 +43,8 @@ export interface HandedState {
   config?: string;
   /** Codex: the effort last sent; the thread keeps it until sent another, and no turn can clear one. */
   effort?: string | null;
+  /** Codex: the model selection last sent on this session. */
+  model?: string | null;
   /** The newest context message left out of the session's starting history: it and everything before were never received. */
   omitted?: string;
   /** Received: everything after `omitted` through this, plus `ids`; a message withdrawn by stopping its turn counts too. */
@@ -123,8 +128,10 @@ export function renderUnseen(unseen: readonly UnseenMessage[]): { block: string;
 /** Ends the unseen block, so the turn's own message never reads as one more line of it. */
 export const UNSEEN_END = "[End of those messages. Now reply to the user's latest message:]";
 
-export function withUnseenMessages(block: string, text: string): string {
-  return block ? `${block}\n\n${UNSEEN_END}\n\n${text}` : text;
+export function withUnseenMessages(block: string, text: string, continuation = false): string {
+  if (!block) return text;
+  const end = continuation ? "[End of those messages. Current continuation follows.]" : UNSEEN_END;
+  return `${block}\n\n${end}\n\n${text}`;
 }
 
 export function recordHanded(state: HandedState, order: readonly string[], received: Iterable<string>): HandedState {
@@ -148,6 +155,7 @@ export function recordHanded(state: HandedState, order: readonly string[], recei
     ...(state.session === undefined ? {} : { session: state.session }),
     ...(state.config === undefined ? {} : { config: state.config }),
     ...(state.effort === undefined ? {} : { effort: state.effort }),
+    ...(state.model === undefined ? {} : { model: state.model }),
     ...(state.omitted === undefined ? {} : { omitted: state.omitted }),
     ...(through === undefined ? {} : { through }),
     ids: sorted,
@@ -161,8 +169,20 @@ export interface SessionStart {
 
 export function sessionStart(order: readonly string[], window: readonly string[], carried: readonly string[]): SessionStart {
   const sent = new Set([...window, ...carried]);
-  const first = window.length ? order.indexOf(window[0]) : -1;
-  const omitted = window.length ? (first > 0 ? order[first - 1] : undefined) : order.findLast((id) => !sent.has(id));
+  let omitted: string | undefined;
+  if (!window.length) {
+    omitted = order.findLast((id) => !sent.has(id));
+  } else {
+    const inWindow = new Set(window);
+    let last = -1;
+    for (let i = order.length - 1; i >= 0; i--) {
+      if (inWindow.has(order[i]!)) { last = i; break; }
+    }
+    // Find the newest intentionally dropped entry inside a non-contiguous replay window (for example after compaction).
+    for (let i = last - 1; i >= 0; i--) {
+      if (!sent.has(order[i]!)) { omitted = order[i]; break; }
+    }
+  }
   return { ...(omitted === undefined ? {} : { omitted }), sent: [...sent] };
 }
 
@@ -170,6 +190,7 @@ export interface HandoffStore {
   order(threadId: string): string[];
   read(botId: string, threadId: string, instanceId: string): HandedState | undefined;
   write(botId: string, threadId: string, instanceId: string, state: HandedState): void;
+  invalidate?(botId: string, threadId: string, instanceId: string, session: string): void;
   replies(threadId: string, turnId: string): string[];
 }
 
@@ -180,6 +201,7 @@ export interface Handoff {
   resumeCursor: string | undefined;
   config: string;
   effort?: string | null;
+  model?: string | null;
   started: SessionStart;
   recovery: SessionStart;
   resumed: SessionStart;
@@ -288,7 +310,9 @@ export class Handoffs {
     if (!pending?.dispatched || event.providerInstanceId !== pending.instanceId) return;
     if (pending.turnId && event.turnId && event.turnId !== pending.turnId) return;
     if (event.type === "session.started") {
-      if (!event.sessionId || event.sessionId === pending.session || pending.accepted) return;
+      if (!event.sessionId || pending.accepted) return;
+      if (event.selectedModel) pending.model = event.selectedModel;
+      if (event.sessionId === pending.session) return;
       pending.session = event.sessionId;
       pending.replaced = event.sessionId !== pending.resumeCursor;
       pending.rebuilt = event.rebuilt === true;
@@ -303,6 +327,11 @@ export class Handoffs {
     }
     if (event.type !== "turn.completed") return;
     this.pending.delete(event.threadId);
+    if (!event.ok && event.invalidatedSessionId && (pending.session ?? pending.resumeCursor) === event.invalidatedSessionId) {
+      this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
+      this.store.invalidate?.(pending.botId, event.threadId, pending.instanceId, event.invalidatedSessionId);
+      return;
+    }
     const turnId = event.turnId ?? pending.turnId;
     if (pending.accepted) this.add(event.threadId, pending, [...(turnId ? this.store.replies(event.threadId, turnId) : []), ...pending.authored]);
     this.settle(event.threadId, pending);
@@ -325,14 +354,23 @@ export class Handoffs {
       ? pending.resumeCursor === undefined ? pending.started : pending.recovery
       : existing === undefined ? pending.resumed : undefined;
     if (!start) {
-      if (typeof pending.effort === "string" && existing?.session === session && existing.effort !== pending.effort) {
-        this.store.write(pending.botId, threadId, pending.instanceId, { ...existing, effort: pending.effort });
+      if (existing?.session === session) {
+        const effortChanged = typeof pending.effort === "string" && existing.effort !== pending.effort;
+        const modelChanged = typeof pending.model === "string" && pending.model.length > 0 && existing.model !== pending.model;
+        if (effortChanged || modelChanged) {
+          this.store.write(pending.botId, threadId, pending.instanceId, {
+            ...existing,
+            ...(effortChanged ? { effort: pending.effort } : {}),
+            ...(modelChanged ? { model: pending.model } : {}),
+          });
+        }
       }
       this.add(threadId, pending, [...pending.placed, ...pending.carried]);
       return;
     }
     this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(
       { session, config: pending.config, ...(pending.effort === undefined ? {} : { effort: pending.effort }),
+        ...(pending.model === undefined ? {} : { model: pending.model }),
         ...(start.omitted === undefined ? {} : { omitted: start.omitted }), ids: [] },
       this.store.order(threadId), start.sent));
   }

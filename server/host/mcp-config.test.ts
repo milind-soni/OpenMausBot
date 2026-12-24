@@ -1,18 +1,24 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import * as probeModule from "../mcp-probe.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
+import { McpOAuthStore } from "../mcp-oauth-store.ts";
 import { listMcpServers, type StoredMcpServer } from "../mcp-registry.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES } from "../../shared/google-mcp.ts";
+import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
+import { startFakeOAuth } from "../testing/fake-oauth-server.ts";
 import { createMcpConfig } from "./mcp-config.ts";
 import type { TeamConnectionsHost } from "./team-connections-host.ts";
 
 const remote = (url = "https://data.example.com/mcp"): StoredMcpServer => ({ type: "http", url, headers: {}, enabled: false }) as StoredMcpServer;
 
-function fixture(options: { refuse?: (name: string) => string | undefined; personal?: string[]; keys?: Parameters<typeof createMcpConfig>[0]["keys"] } = {}) {
+function fixture(options: { refuse?: (name: string) => string | undefined; personal?: string[]; keys?: Parameters<typeof createMcpConfig>[0]["keys"]; mcpOAuth?: McpOAuthManager } = {}) {
   const cfg: Pick<AppConfig, "mcpServers" | "postiz"> = { mcpServers: {} };
-  const mcpOAuth = new McpOAuthManager({ file: join(DATA_DIR, "mcp-config-oauth.json") });
+  const mcpOAuth = options.mcpOAuth ?? new McpOAuthManager({ file: join(DATA_DIR, "mcp-config-oauth.json") });
   const forget = vi.spyOn(mcpOAuth, "forget");
   const changed = vi.fn();
   let busy = false;
@@ -173,6 +179,98 @@ describe("shared MCP config", () => {
   });
 });
 
+describe("Test of a signed-in MCP server that refuses the access token it was sent", () => {
+  async function signedIn(options: { rejectRefresh?: boolean; refuseEveryToken?: boolean } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-config-refused-"));
+    const oauth = await startFakeOAuth({ rejectRefresh: options.rejectRefresh });
+    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
+    const mcpOAuth = new McpOAuthManager({ file: join(dir, "mcp-oauth.json") });
+    const started = await mcpOAuth.start("granola", mcp.url);
+    await fetch(started.authorizationUrl!, { redirect: "follow" });
+    await vi.waitFor(() => expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in"));
+    const record = mcpOAuth.signInRecord("granola", mcp.url)!;
+    await fetch(`${oauth.issuer}/revoke`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: record.tokens!.access, client_id: record.clientId! }) });
+    expect(oauth.isValid(`Bearer ${record.tokens!.access}`)).toBe(false);
+    const { cfg, config } = fixture({ mcpOAuth });
+    cfg.mcpServers = { granola: { ...remote(mcp.url), enabled: true } };
+    const test = async () => {
+      const result = await config.test("granola", { signal: AbortSignal.timeout(10_000), person: () => null });
+      return "body" in result ? result.body as { ok: boolean; auth?: string } : null;
+    };
+    const close = async () => { mcpOAuth.dispose(); await mcp.close(); await oauth.close(); rmSync(dir, { recursive: true, force: true }); };
+    return { oauth, mcp, mcpOAuth, test, close };
+  }
+
+  it("refreshes the sign-in and passes when the refresh token still works", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("keeps the sign-in another Test renewed while this one was refused", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      const results = await Promise.all([test(), test()]);
+      expect(results.some((result) => result?.ok)).toBe(true);
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("ends the sign-in when the refresh is refused", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn({ rejectRefresh: true });
+    try {
+      expect(await test()).toMatchObject({ ok: false, auth: "required" });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("needs-sign-in");
+    } finally { await close(); }
+  });
+
+  it("ends the sign-in when the server refuses the renewed token too", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn({ refuseEveryToken: true });
+    try {
+      expect(await test()).toMatchObject({ ok: false, auth: "required" });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("needs-sign-in");
+    } finally { await close(); }
+  });
+});
+
+describe("a Google sign-in a probe refused", () => {
+  const gmail = GOOGLE_SERVICES.find((service) => service.id === "gmail")!;
+
+  /** A Google sign-in for gmail whose access token is still good here: `sentAt` marks its refresh token as one that went
+   * out then, so a forced renewal waits for an answer that may still arrive instead of asking again. */
+  function googleSignIn(sentAt?: number) {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-config-google-refused-"));
+    const file = join(dir, "mcp-oauth.json");
+    const store = new McpOAuthStore(file);
+    const tokens = { access: "ya29.kept", refresh: "1//refresh", expiresAt: Date.now() + 3_600_000, scope: gmail.scopes.join(" ") };
+    const kept = { state: "signed-in" as const, clientId: "own-app.apps.googleusercontent.com", tokenEndpoint: "https://oauth2.googleapis.com/token", tokens };
+    store.put("google-gmail", { ...kept, url: gmail.url });
+    store.put(GOOGLE_ACCOUNT_KEY, { ...kept, url: GOOGLE_ACCOUNT_URL });
+    if (sentAt !== undefined) store.markSpentRefresh(GOOGLE_ACCOUNT_KEY, tokens.refresh, sentAt);
+    const mcpOAuth = new McpOAuthManager({ file });
+    const { cfg, config } = fixture({ mcpOAuth });
+    cfg.mcpServers = { [gmail.name]: { ...remote(gmail.url), enabled: true } };
+    return { file, config, close: () => { mcpOAuth.dispose(); rmSync(dir, { recursive: true, force: true }); } };
+  }
+
+  it("does not say its app was not made for an agent when the bearer it sent was never renewed", async () => {
+    const { file, config, close } = googleSignIn(Date.now());
+    const probe = vi.spyOn(probeModule, "probeMcpServer").mockResolvedValue({ ok: false, auth: "required" } as never);
+    try {
+      const tested = await config.test("google-gmail", { signal: AbortSignal.timeout(10_000) });
+      expect("body" in tested ? tested.body : null).toMatchObject({ ok: false, auth: "required" });
+      expect(probe, "the refused bearer is the one already held: no renewal was sent").toHaveBeenCalledOnce();
+      expect(new McpOAuthStore(file).get(GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL)?.refused).toBeUndefined();
+    } finally { probe.mockRestore(); await close(); }
+  });
+});
+
 describe("how many MCP servers fit", () => {
   const own = (bot: string): StoredMcpServer => ({ command: "linear-mcp", args: [], env: {}, enabled: false, bot }) as StoredMcpServer;
   const fill = (cfg: { mcpServers?: Record<string, unknown> }, count: number, make: (i: number) => StoredMcpServer, prefix: string) => {
@@ -181,48 +279,37 @@ describe("how many MCP servers fit", () => {
     cfg.mcpServers = next as never;
   };
 
-  it("lets each bot have its own servers up to 20 with the shared ones, while other bots can still add theirs", () => {
+  it("lets one bot use more than 20 servers, its own and the shared ones, while other bots still add theirs", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 2, () => remote(), "shared");
-    fill(cfg, 18, () => own("bot-a"), "a");
-    expect(config.add("a18", own("bot-a"))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
+    fill(cfg, 15, () => remote(), "shared");
+    fill(cfg, 30, () => own("bot-a"), "a");
+    expect(config.add("a30", own("bot-a"))).toMatchObject({ status: 201 });
+    expect(config.add("shared-more", remote())).toMatchObject({ status: 201 });
     expect(config.add("b0", own("bot-b"))).toMatchObject({ status: 201 });
-    fill(cfg, 17, () => own("bot-b"), "b-more");
-    expect(Object.keys(cfg.mcpServers ?? {})).toHaveLength(38);
-    expect(config.add("c0", own("bot-c"))).toMatchObject({ status: 201 });
   });
 
-  it("refuses a shared server that would take any bot past 20, and keeps the old words when no bot has its own", () => {
+  it("holds at most 100 servers in all, shared or one bot's own", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 20, () => remote(), "s");
-    expect(config.add("extra", remote())).toEqual({ status: 400, error: "You can add at most 20 MCP servers." });
-    cfg.mcpServers = {};
-    fill(cfg, 1, () => remote(), "s");
-    fill(cfg, 19, () => own("bot-a"), "a");
-    expect(config.add("extra", remote())).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-  });
-
-  it("holds at most 100 servers in all", () => {
-    const { cfg, config } = fixture();
-    for (let bot = 0; bot < 5; bot++) fill(cfg, 20, () => own(`bot-${bot}`), `b${bot}-`);
+    fill(cfg, 60, () => remote(), "s");
+    fill(cfg, 40, () => own("bot-a"), "a");
     expect(config.add("one-more", own("bot-new"))).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
+    expect(config.add("shared-more", remote())).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
   });
 
-  it("an edit that gives a server to a bot counts it against that bot's limit, and other edits still save", () => {
+  it("an edit that moves a server to another bot still saves when the install is full", () => {
     const { cfg, config } = fixture();
-    fill(cfg, 20, () => own("bot-a"), "a");
+    fill(cfg, 99, () => own("bot-a"), "a");
     fill(cfg, 1, () => own("bot-b"), "b");
-    expect(config.replace("b0", own("bot-a"))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-    expect(config.replace("a0", own("bot-b"))).toMatchObject({ status: 200 });
+    expect(config.replace("b0", own("bot-a"))).toMatchObject({ status: 200 });
     expect(config.replace("a1", { ...own("bot-a"), args: ["--readonly"] } as StoredMcpServer)).toMatchObject({ status: 200 });
   });
 
-  it("an import counts each pasted server against the same limits", async () => {
+  it("an import counts each pasted server against the 100 in all", async () => {
     const { cfg, config } = fixture();
-    fill(cfg, 15, () => own("bot-a"), "a");
-    const servers = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`p${i}`, remote()]));
-    expect(await config.addMany(async () => ({ servers }))).toEqual({ status: 400, error: "A bot can use at most 20 MCP servers: the shared ones plus its own." });
-    const five = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`p${i}`, remote()]));
-    expect(await config.addMany(async () => ({ servers: five }))).toMatchObject({ status: 201 });
+    fill(cfg, 75, () => own("bot-a"), "a");
+    const servers = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`p${i}`, remote()]));
+    expect(await config.addMany(async () => ({ servers }))).toEqual({ status: 400, error: "You can add at most 100 MCP servers in all." });
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`p${i}`, remote()]));
+    expect(await config.addMany(async () => ({ servers: many }))).toMatchObject({ status: 201 });
   });
 });

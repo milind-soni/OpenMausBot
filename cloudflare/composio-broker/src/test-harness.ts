@@ -2,6 +2,8 @@ import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
+import type { LinkManifest } from "../../../shared/grok-link";
+import { LinkRelay, type RelaySocket } from "./grok-link-relay";
 import worker from "./index";
 
 /** D1 over node:sqlite with the real migrations: the same SQLite engine, so constraints, RETURNING and partial
@@ -69,6 +71,51 @@ export function fakeD1(migrations = Infinity) {
   return { db, D1, rows, sqlLog };
 }
 
+/** The header a fake attach answers with, naming the object the socket belongs to: Node cannot build a 101 Response. */
+export const FAKE_GROK_LINK_ATTACHED = "x-fake-grok-link";
+
+/** The GROK_LINK namespace: each named object is a real LinkRelay over a store in memory. `attach` is what the object
+ *  does with an upgraded socket. */
+export function fakeGrokLinks() {
+  const objects = new Map<string, { relay: LinkRelay; sockets: RelaySocket[] }>();
+  const object = (name: string) => {
+    let made = objects.get(name);
+    if (!made) {
+      let manifest: LinkManifest | null = null;
+      const sockets: RelaySocket[] = [];
+      const relay = new LinkRelay({ read: async () => manifest, write: async (next) => { manifest = next; }, clear: async () => { manifest = null; } }, () => sockets);
+      objects.set(name, made = { relay, sockets });
+    }
+    return made;
+  };
+  return {
+    made: () => [...objects.keys()],
+    attach(name: string, socket: RelaySocket) {
+      const { relay, sockets } = object(name);
+      const gone = () => { if (sockets.includes(wired)) sockets.splice(sockets.indexOf(wired), 1); };
+      const wired: RelaySocket = { send: (text) => socket.send(text), close: (code, reason) => { gone(); socket.close(code, reason); } };
+      sockets.push(wired);
+      relay.attach(wired);
+      return { received: (text: string) => relay.received(wired, text), closed: () => { gone(); relay.closed(wired); } };
+    },
+    namespace: {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        async fetch(url: string, init: { body?: Uint8Array } = {}) {
+          const { relay } = object(name);
+          const { pathname } = new URL(url);
+          if (pathname === "/call") return relay.call(new TextDecoder().decode(init.body));
+          if (pathname === "/purge") {
+            await relay.purge();
+            return new Response(null, { status: 204 });
+          }
+          return new Response(null, { status: 200, headers: { [FAKE_GROK_LINK_ATTACHED]: name } });
+        },
+      }),
+    },
+  };
+}
+
 interface FakeAccount { id: string; user_id: string; toolkit: { slug: string }; status: string }
 interface FakeInstance {
   id: string;
@@ -91,7 +138,10 @@ export const GMAIL_TYPE = {
   version: "20260901_00",
 };
 
-export interface FakeSession { id: string; user_id: string }
+/** `sandbox`: made with the code tools (Composio's default when a Session names no `workbench`). */
+export interface FakeSession { id: string; user_id: string; sandbox: boolean }
+
+const FAKE_SANDBOX_TOOLS = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
 
 /** The slice of Composio's v3.1 API the broker calls, with the semantics the design relies on: an identical upsert
  *  returns (and re-enables) the existing instance, manage answers 409 for "already in that state", and a tool router
@@ -102,13 +152,16 @@ export function fakeComposio() {
   const types: Array<Record<string, unknown>> = [
     GMAIL_TYPE,
     { slug: "GMAIL_EMAIL_SENT", name: "Email sent", description: "", type: "poll", toolkit: { slug: "gmail" }, config: {}, payload: {} },
+    { slug: "GMAIL_POLL_WITH_ENDPOINT_FLAG", name: "Gmail poll trigger", description: "", type: "poll", toolkit: { slug: "gmail" }, config: {}, payload: {}, requires_webhook_endpoint_setup: true },
     { slug: "GMAIL_OWN_ENDPOINT", name: "Needs setup", description: "", type: "webhook", toolkit: { slug: "gmail" }, requires_webhook_endpoint_setup: true },
     { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", name: "Slack message", description: "", type: "webhook", toolkit: { slug: "slack" }, config: {}, payload: {} },
   ];
   const instances = new Map<string, FakeInstance>();
   const calls: FakeCall[] = [];
-  const failures: Array<{ match: (call: FakeCall) => boolean; status: number }> = [];
+  const failures: Array<{ match: (call: FakeCall) => boolean; status: number; message: string }> = [];
   let next = 1;
+  /** Whether a Session's answer says if it has the sandbox. Off by default: the broker must not depend on it. */
+  let echoSandbox = false;
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
   async function fetchImpl(input: string | URL | Request, init?: RequestInit) {
     const url = new URL(String(input));
@@ -123,8 +176,8 @@ export function fakeComposio() {
     calls.push(call);
     const failure = failures.findIndex((candidate) => candidate.match(call));
     if (failure >= 0) {
-      const [{ status }] = failures.splice(failure, 1);
-      return reply({ error: { message: `injected ${status}` } }, status);
+      const [{ status, message }] = failures.splice(failure, 1);
+      return reply({ error: { message } }, status);
     }
     if (method === "GET" && path === "/connected_accounts") {
       const user = url.searchParams.get("user_ids");
@@ -142,10 +195,10 @@ export function fakeComposio() {
     const sessionPayload = (session: FakeSession) => ({
       session_id: session.id,
       mcp: { type: "http", url: `https://backend.composio.dev/tool_router/${session.id}/mcp` },
-      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true } },
+      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true }, ...(echoSandbox ? { workbench: { enable: session.sandbox } } : {}) },
     });
     if (method === "POST" && path === "/tool_router/session" && body) {
-      const session = { id: `trs_${next++}`, user_id: String(body.user_id) };
+      const session = { id: `trs_${next++}`, user_id: String(body.user_id), sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false };
       sessions.set(session.id, session);
       return reply(sessionPayload(session), 201);
     }
@@ -166,10 +219,12 @@ export function fakeComposio() {
     if (session && method === "POST" && sessionPath![2] === "/mcp") {
       const rpc = (body ?? {}) as { id?: unknown; method?: unknown; params?: { name?: unknown } };
       if (rpc.method === "tools/call") {
+        // Composio rejects a sandbox call on a Session made without the sandbox.
+        if (!session.sandbox && FAKE_SANDBOX_TOOLS.includes(String(rpc.params?.name))) return reply({ error: { message: "Workbench is disabled for this session" } }, 400);
         const mine = accounts.filter((account) => account.user_id === session.user_id && /^active$/i.test(account.status)).map((account) => account.id);
         return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { content: [{ type: "text", text: JSON.stringify({ tool: rpc.params?.name, user: session.user_id, accounts: mine }) }] } });
       }
-      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: [{ name: "GMAIL_SEND_EMAIL", inputSchema: { type: "object" } }] } });
+      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: ["GMAIL_SEND_EMAIL", ...(session.sandbox ? FAKE_SANDBOX_TOOLS : [])].map((name) => ({ name, inputSchema: { type: "object" } })) } });
       return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-composio", version: "1" } } });
     }
     if (method === "GET" && path === "/triggers_types") {
@@ -229,7 +284,8 @@ export function fakeComposio() {
     sessions,
     calls,
     fetchImpl,
-    fail: (status: number, match: (call: FakeCall) => boolean) => failures.push({ match, status }),
+    echoSandbox: (on: boolean) => { echoSandbox = on; },
+    fail: (status: number, match: (call: FakeCall) => boolean, message = `injected ${status}`) => failures.push({ match, status, message }),
     callsTo: (prefix: string) => calls.filter((call) => call.path.startsWith(prefix)),
   };
 }
@@ -272,7 +328,8 @@ export interface Installation { id: string; token: string; userId: string }
 export function brokerHarness(options: { migrations?: number } = {}) {
   const d1 = fakeD1(options.migrations);
   const composio = fakeComposio();
-  const limits = { events: true };
+  const limits = { events: true, registration: true, link: true };
+  const grokLinks = fakeGrokLinks();
   const env = {
     DB: d1.D1,
     COMPOSIO_API_BASE: "https://backend.composio.dev/api/v3.1",
@@ -283,7 +340,9 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     CLOUD_GRANT_SECRET: CLOUD_GRANT_SECRET as string | undefined,
     STATS_TOKEN: STATS_TOKEN as string | undefined,
     CLOUD_ADMIN_URL: undefined as string | undefined,
-    REGISTRATION_LIMITER: { limit: async () => ({ success: true }) },
+    REGISTRATION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.registration }) },
+    LINK_LIMITER: { limit: async () => ({ success: limits.link }) },
+    GROK_LINK: grokLinks.namespace,
     SESSION_LIMITER: { limit: async () => ({ success: true }) },
     EVENTS_LIMITER: { limit: async () => ({ success: limits.events }) },
   };
@@ -299,6 +358,7 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     ctx,
     composio,
     limits,
+    grokLinks,
     background,
     fetch: fetchBroker,
     async install(): Promise<Installation> {

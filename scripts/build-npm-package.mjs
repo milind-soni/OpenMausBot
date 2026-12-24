@@ -51,10 +51,14 @@ writeFileSync(
       bin: { openmausbot: "cli.js" },
       // Never bundled, so npm installs them beside the server: DuckDB and
       // resvg are native addons that npm picks per platform from their
-      // optional packages, and the 1Password SDK reads its WebAssembly core
-      // from beside itself.
+      // optional packages, the 1Password SDK reads its WebAssembly core
+      // from beside itself, and the server loads the Claude Agent SDK and
+      // Grok Build's Cursor SDK by name at run time (see loadClaudeSdk and
+      // drivers/grok-build/bridge.ts), so they must ship in dependencies.
       dependencies: {
         "@1password/sdk": app.dependencies["@1password/sdk"],
+        "@anthropic-ai/claude-agent-sdk": app.dependencies["@anthropic-ai/claude-agent-sdk"],
+        "@cursor/sdk": app.dependencies["@cursor/sdk"],
         "@duckdb/node-api": app.dependencies["@duckdb/node-api"],
         "@resvg/resvg-js": app.dependencies["@resvg/resvg-js"],
       },

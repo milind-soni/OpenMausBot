@@ -33,6 +33,9 @@ const recordSchema = z.object({
   note: z.string().min(1).max(NOTE_MAX), condition: z.string().max(CONDITION_MAX).optional(),
   dueAt: z.number(), createdAt: z.number(), zone: z.string().max(100),
   origin: workOriginSchema,
+  /** The owner's line whose turn set it while that turn could use the lent computer: its wake may ask them on a card
+   * (host/lending-lifts.ts). Set only by the harness. */
+  ownerLine: id.optional(),
   lineMessageId: id.optional(),
   /** Set and saved right before the turn is asked for. */
   startingAt: z.number().optional(),
@@ -42,7 +45,8 @@ const fileSchema = z.object({ version: z.literal(1), checkBacks: z.array(z.unkno
 export type CheckBackRecord = z.infer<typeof recordSchema>;
 
 export interface NewCheckBack {
-  botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin;
+  botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin; ownerLine?: string;
+  lends?: boolean;
 }
 export type CreateResult = { ok: true; record: CheckBackRecord } | { ok: false; error: string };
 
@@ -57,6 +61,9 @@ export interface CheckBackDeps {
   line(record: CheckBackRecord, line: CheckBackLine, messageId: string | undefined): string | undefined;
   /** Asks for the turn; rejects when the server refused to start it. */
   start(record: CheckBackRecord, prompt: string): Promise<void>;
+  /** Someone other than the server's own person may sign in now. Security: a check-back joins the chat it was set in,
+   * so while a guest could write there it neither keeps nor uses the lent computer: read when set and again at start. */
+  guests?(): boolean;
   /** The refusal is the bot being paused or held: it waits for the bot, however long, without using up its tries. */
   paused?(error: unknown): boolean;
   log?(text: string): void;
@@ -149,10 +156,16 @@ export function createCheckBacks(deps: CheckBackDeps) {
     return null;
   }
 
+  function unlentWhileGuests(record: CheckBackRecord): CheckBackRecord {
+    if (!(record.origin as { lends?: true }).lends || !deps.guests?.()) return record;
+    const { lends: _lends, ...origin } = record.origin as WorkOrigin & { lends?: true };
+    return { ...record, origin: origin as WorkOrigin };
+  }
+
   async function startOne(record: CheckBackRecord, at: number): Promise<void> {
     commit(() => { record.startingAt = at; });
     try {
-      await deps.start(record, checkBackPrompt(record, at));
+      await deps.start(unlentWhileGuests(record), checkBackPrompt(record, at));
     } catch (error) {
       const tries = (record.tries ?? 0) + (deps.paused?.(error) ? 0 : 1);
       const why = error instanceof Error ? error.message : String(error);
@@ -192,7 +205,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const record: CheckBackRecord = {
         id: randomUUID(), botId: input.botId, threadId: input.threadId, note: input.note.slice(0, NOTE_MAX),
         ...(input.condition ? { condition: input.condition.slice(0, CONDITION_MAX) } : {}),
-        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: origin as WorkOrigin,
+        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && !deps.guests?.() && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
       };
       commit(() => { records.push(record); });
       drawLine(record, lineOf(record, "pending"));
@@ -205,6 +218,14 @@ export function createCheckBacks(deps: CheckBackDeps) {
     list(botId: string, threadId: string): CheckBackRecord[] {
       return live().filter((record) => record.botId === botId && record.threadId === threadId && record.startingAt === undefined)
         .sort((a, b) => a.dueAt - b.dueAt).map((record) => ({ ...record }));
+    },
+    /** Pending ones in all of the bot's conversations. */
+    forBot(botId: string): CheckBackRecord[] {
+      return live().filter((record) => record.botId === botId && record.startingAt === undefined).map((record) => ({ ...record }));
+    },
+    /** The bot's conversations with one pending. */
+    threads(botId: string): string[] {
+      return live().filter((record) => record.botId === botId && record.startingAt === undefined).map((record) => record.threadId);
     },
     get(checkBackId: string): CheckBackRecord | null {
       const found = records.find((record) => record.id === checkBackId);

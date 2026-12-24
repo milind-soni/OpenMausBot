@@ -52,6 +52,7 @@ function keyProviders(config: ConfigStatus): KeyProvider[] {
     [config.openaiCompat?.configured, "openai_compat"],
     [config.xai?.configured, "xai"],
     [config.mistral?.configured, "mistral"],
+    [config.minimax?.configured, "minimax"],
     [config.cerebras?.configured, "cerebras"],
     [config.groq?.configured, "groq"],
     [config.greenference?.configured, "greenference"],

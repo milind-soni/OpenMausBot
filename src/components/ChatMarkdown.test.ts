@@ -16,14 +16,25 @@ import {
   HIGHLIGHT_CACHE_MAX,
   HIGHLIGHT_CACHE_MAX_CHARS,
   HIGHLIGHT_MAX_CHARS,
+  MERMAID_CACHE_MAX_CHARS,
   samePeers,
   chatUrlTransform,
+  diagramIsSaveable,
   localFilePath,
   normalizeMathDelimiters,
   textDirection,
   ensureChatKatex,
   messageNeedsKatex,
 } from "./ChatMarkdown";
+
+describe("diagram save eligibility", () => {
+  it("saves only the SVG that was rendered from the source on screen", () => {
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph TD")).toBe(true);
+    expect(diagramIsSaveable("<svg/>", "graph TD", "graph LR")).toBe(false);
+    expect(diagramIsSaveable(null, "graph TD", "graph TD")).toBe(false);
+    expect(diagramIsSaveable("<svg/>", null, "graph TD")).toBe(false);
+  });
+});
 import { getSnippetFileName, parseFenceInfo } from "@/lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "@/lib/markdown-image";
 import { BotEditorStore, initialState, StoreProvider } from "@/state/store";
@@ -70,6 +81,36 @@ describe("soft line breaks", () => {
     expect(html).toContain('<p dir="ltr">1<br/>\n2<br/>\n3</p>');
     expect(html).toMatch(/>a<\/code><br\/>\nb<\/p>/);
     expect(html).toContain(">x\ny</pre>");
+  });
+});
+
+describe("ordered list start", () => {
+  const starts = (html: string) => (html.match(/<ol\b[^>]*>/g) ?? []).map((tag) => /start="(-?\d+)"/.exec(tag)?.[1] ?? "1");
+
+  it("keeps each list's start when a paragraph separates the items", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: [
+        "1. First principle",
+        "",
+        "Explanation for the first principle.",
+        "",
+        "2. Second principle",
+        "",
+        "Explanation for the second principle.",
+        "",
+        "3. Third principle",
+      ].join("\n"),
+    }));
+    expect(html).toMatch(/<ol\b[^>]*\bstart="2"/);
+    expect(html).toMatch(/<ol\b[^>]*\bstart="3"/);
+    expect(starts(html)).toEqual(["1", "2", "3"]);
+    expect(html).toContain("Explanation for the first principle.");
+    expect(html).toContain("Explanation for the second principle.");
+  });
+
+  it("keeps the start of one list that begins above 1", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "7. seven\n8. eight\n9. nine" }));
+    expect(starts(html)).toEqual(["7"]);
   });
 });
 
@@ -202,6 +243,37 @@ describe("math rendering", () => {
     expect(html).toContain("$$c$$");
   });
 
+  it("renders display math with absolute value fences without false table breaking", () => {
+    const text = "$$\n|x| + |y|\n$$";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toContain("katex-display");
+    expect(html).not.toContain("katex-error");
+  });
+
+  it("renders escaped percent signs in inline math without stripping as comments", () => {
+    const text = "\\(50\\% + x\\)";
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).toContain("katex");
+    expect(html).not.toContain("katex-error");
+  });
+
+  it("preserves list indentation for display math delimiter fences", () => {
+    const bracketText = "- Step 1:\n  \\[\n  x = 1\n  \\]\n- Step 2";
+    const bracketNorm = normalizeMathDelimiters(bracketText);
+    expect(bracketNorm).toBe("- Step 1:\n  $$\n  x = 1\n  $$\n- Step 2");
+    const bracketHtml = renderToStaticMarkup(createElement(ChatMarkdown, { text: bracketText }));
+    expect(bracketHtml).toContain("katex-display");
+    expect(bracketHtml).not.toContain("katex-error");
+    expect(bracketHtml).toContain("<ul");
+
+    const dollarText = "- Step 1:\n  $$x = 1$$\n- Step 2";
+    const dollarNorm = normalizeMathDelimiters(dollarText);
+    expect(dollarNorm).toBe("- Step 1:\n  $$\n  x = 1\n  $$\n- Step 2");
+    const dollarHtml = renderToStaticMarkup(createElement(ChatMarkdown, { text: dollarText }));
+    expect(dollarHtml).toContain("katex-display");
+    expect(dollarHtml).not.toContain("katex-error");
+  });
+
   it("protects fenced code when the closer has different indentation or is longer", () => {
     const text = "  ~~~tex\n\\(not rendered\\)\n ~~~~\n\nAfter \\(rendered\\).";
     const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
@@ -227,6 +299,16 @@ describe("math rendering", () => {
     expect(normalizeMathDelimiters(crlf)).toBe(
       "```tex\r\n\\(not rendered\\)\r\n```\r\n\r\nAfter $rendered$.",
     );
+  });
+
+  it("escapes an unclosed display fence instead of swallowing the rest of the message as math", () => {
+    const text = "Let me compute:\n$$\n1 + 2\n\n# Step two\n- item\n\nAnd more text after.";
+    const normalized = normalizeMathDelimiters(text);
+    expect(normalized).toContain("\\$\\$");
+    expect(normalized).toContain("# Step two");
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+    expect(html).not.toContain("katex-error");
+    expect(html).toContain("Step two");
   });
 
   it("keeps prices literal instead of rendering the text between them as math", () => {
@@ -948,7 +1030,7 @@ describe("ChatMarkdown attachments", () => {
       probedOutside: boolean | null = outsideWorkspace ? true : false,
       saveFailed = outsideWorkspace,
     ) => {
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(probedOutside);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: probedOutside, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: saveFailed ? "failed" : "idle",
         reason: outsideWorkspace ? "the linked file is outside this conversation's workspace" : "",
@@ -1020,7 +1102,7 @@ describe("ChatMarkdown attachments", () => {
       const folder = "D:\\Claude Works\\v3\\";
       const text = `The videos are in \`${folder}\``;
       const outsideSave = () => {
-        vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(null);
+        vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: null, canOpenOutside: false });
         return vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
           state: "failed", reason: "", savedTo: "", outsideWorkspace: true, canOpenOutside: false, retryable: false, folder: null,
           save: vi.fn(async () => undefined),
@@ -1050,7 +1132,7 @@ describe("ChatMarkdown attachments", () => {
 
       it("asks the desktop app to show the real folder", async () => {
         const save = outsideSave();
-        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(true);
+        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside: false });
         const ogb = (window as { ogb?: unknown }).ogb;
         const reveal = vi.fn(async () => "shown" as const);
         (window as { ogb?: unknown }).ogb = { revealInFolder: reveal, remoteClient: { active: false } };
@@ -1078,7 +1160,7 @@ describe("ChatMarkdown attachments", () => {
 
     it("leaves other failures alone", () => {
       vi.stubGlobal("window", { ogb: { revealInFolder, remoteClient: { active: false } } });
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(false);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: false, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: "failed",
         reason: "the linked file is outside this conversation's workspace",
@@ -1103,9 +1185,50 @@ describe("ChatMarkdown attachments", () => {
       }
     });
 
+    describe("a Windows file with no preview on another drive", () => {
+      const board = "H:\\01_Project\\boards\\board-01.png";
+      const mount = async (canOpenOutside: boolean) => {
+        const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside });
+        const saveFile = vi.fn(async () => undefined);
+        const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
+          state: "idle", reason: "", savedTo: "", outsideWorkspace: false, canOpenOutside: false, retryable: false, folder: null, save: saveFile,
+        });
+        const ogb = (window as { ogb?: unknown }).ogb;
+        (window as { ogb?: unknown }).ogb = { revealInFolder, remoteClient: { active: false } };
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        await act(async () => root.render(createElement(ChatMarkdown, { text: `[board-01.png](${board})`, message: { threadId: "thread-1", messageId: "message-1" } })));
+        const saveButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save this file");
+        return { host, saveButton, saveFile, done: async () => { await act(async () => root.unmount()); host.remove(); (window as { ogb?: unknown }).ogb = ogb; save.mockRestore(); probe.mockRestore(); } };
+      };
+
+      it("offers Save this file next to Show in folder when the server allows that one file", async () => {
+        const view = await mount(true);
+        try {
+          expect(view.host.querySelector('button[title="Show in folder"]')).not.toBeNull();
+          expect(view.saveButton).toBeDefined();
+          await act(async () => view.saveButton!.click());
+          expect(view.saveFile).toHaveBeenCalledWith({ allowOutsideWorkspace: true });
+        } finally {
+          await view.done();
+        }
+      });
+
+      it("offers nothing extra when the server would refuse it", async () => {
+        const view = await mount(false);
+        try {
+          expect(view.host.querySelector('button[title="Show in folder"]')).not.toBeNull();
+          expect(view.saveButton).toBeUndefined();
+        } finally {
+          await view.done();
+        }
+      });
+    });
+
     it("keeps Save this file available when revealOnClick is true and the server sets canOpenOutside", () => {
       vi.stubGlobal("window", { ogb: { revealInFolder, remoteClient: { active: false } } });
-      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue(true);
+      const probe = vi.spyOn(OutsideWorkspaceProbe, "useMessageFileOutsideWorkspace").mockReturnValue({ outside: true, canOpenOutside: false });
       const save = vi.spyOn(AttachmentPreview, "useLocalFileSave").mockReturnValue({
         state: "failed",
         reason: "the linked file is outside this conversation's workspace",
@@ -1535,6 +1658,17 @@ describe("bidi: message content carries its own direction", () => {
     expect(fenced).toContain('<div dir="ltr"');
   });
 
+  it("starts a single long line wrapped, but not a short line or several lines", () => {
+    const fence = (code: string, lang: string) => renderToStaticMarkup(createElement(ChatMarkdown, { text: `\`\`\`${lang}\n${code}\n\`\`\`` }));
+    const long = fence(`echo ${"a".repeat(40)} > ~/example/some-long-file-name.sha && cat ~/example/file`, "sh");
+    expect(long).toContain('aria-pressed="true"');
+    expect(long).toContain("whitespace-pre-wrap");
+    const short = fence("pnpm test", "sh");
+    expect(short).toContain('aria-pressed="false"');
+    const several = fence(`${"x".repeat(100)}\ny`, "ts");
+    expect(several).toContain('aria-pressed="false"');
+  });
+
   it("lets an inline span break, so a long path cannot leave the bubble", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
       text: `${ARABIC} \`dist/{download,privacy,terms,license,support,presskit,changelogs,docs,about,feedback}\` ${ARABIC}`,
@@ -1597,6 +1731,13 @@ describe("mermaid diagrams", () => {
     expect(html).toContain('title="Mermaid diagram"');
   });
 
+  it("offers the diagram as a file the person can save", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "```mermaid\nflowchart LR\n  Ship-->Sea\n```",
+    }));
+    expect(html).toContain("Save as file");
+  });
+
   it("keeps ordinary fenced code on the highlighter path", () => {
     const html = renderToStaticMarkup(createElement(ChatMarkdown, {
       text: "```ts\nconst sea = true;\n```",
@@ -1637,6 +1778,60 @@ it("renders mermaid strictly and serves repeat views from cache", async () => {
   }
 });
 
+it("bounds the mermaid diagram cache by bytes as well as by count", async () => {
+  // A diagram's SVG can be far larger than the code that made it, the way Shiki's HTML is. The cache was bounded by
+  // count alone, so fifty large diagrams could hold far more memory than the fifty small ones the bound was written
+  // for. The same bound the code-highlight cache has keeps the renderer's heap in one place.
+  const originalUseEffect = (await vi.importActual<typeof React>("react")).useEffect;
+  const effects: React.EffectCallback[] = [];
+  const effect = vi.mocked(React.useEffect).mockImplementation((callback) => { effects.push(callback); });
+  const initialize = vi.fn();
+  let svgChars = 1000;
+  const render = vi.fn().mockImplementation(async () => ({ svg: "<svg>" + "x".repeat(svgChars) + "</svg>" }));
+  vi.doMock("mermaid", () => ({ default: { initialize, render } }));
+  const cleanup: ReturnType<React.EffectCallback>[] = [];
+  const draw = async (code: string) => {
+    const calls = render.mock.calls.length;
+    renderToStaticMarkup(createElement(ChatMarkdown, { text: "```mermaid\n" + code + "\n```" }));
+    for (const callback of effects.splice(0)) cleanup.push(callback());
+    await vi.waitFor(() => expect(render.mock.calls.length).toBe(calls + 1), { interval: 1 });
+    await render.mock.results[calls]!.value;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  // Whether a diagram is still cached: drawing it again must not call mermaid again.
+  const cached = async (code: string) => {
+    const calls = render.mock.calls.length;
+    renderToStaticMarkup(createElement(ChatMarkdown, { text: "```mermaid\n" + code + "\n```" }));
+    for (const callback of effects.splice(0)) cleanup.push(callback());
+    // A cache miss goes through the dynamic import before render() is called; let that turn settle before deciding.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return render.mock.calls.length === calls;
+  };
+  try {
+    // A single diagram bigger than the whole bound is not kept: storing it would push every other entry out.
+    svgChars = MERMAID_CACHE_MAX_CHARS + 1;
+    await draw("huge diagram");
+    expect(await cached("huge diagram")).toBe(false);
+
+    // Diagrams that together pass the bound are kept.
+    svgChars = Math.floor(MERMAID_CACHE_MAX_CHARS / 4);
+    await draw("first diagram");
+    await draw("second diagram");
+    expect(await cached("first diagram")).toBe(true);
+
+    // Each of these is a quarter of the bound again, so before either is stored the two small ones are evicted:
+    // the cache keeps to the bound exactly as the highlight cache does.
+    svgChars = Math.floor(MERMAID_CACHE_MAX_CHARS / 2);
+    await draw("third diagram");
+    expect(await cached("third diagram")).toBe(true);
+    expect(await cached("first diagram")).toBe(false);
+  } finally {
+    for (const close of cleanup) if (typeof close === "function") close();
+    effect.mockImplementation(originalUseEffect);
+    vi.doUnmock("mermaid");
+  }
+});
+
 describe("Simple mode's code block", () => {
   const simple = (render: () => string) => {
     mode.advanced = false;
@@ -1645,7 +1840,7 @@ describe("Simple mode's code block", () => {
 
   it("drops the header bar for a quiet surface, with Copy and a ⋯ menu on a hover plate", () => {
     const html = simple(() => renderToStaticMarkup(createElement(CodeBlock, { code: "const a = 1;", lang: "js" })));
-    expect(html).toMatch(/class="chat-code-block group\/code relative my-2\.5 overflow-hidden rounded-xl bg-ink\/\[0\.04\]"/);
+    expect(html).toMatch(/class="chat-code-block group\/code relative my-2 overflow-hidden rounded-xl bg-ink\/\[0\.04\]"/);
     expect(html).not.toContain("border-hairline");
     expect(html).not.toContain('aria-label="Wrap long lines"');
     const plate = html.match(/<div data-code-plate="[^"]*" class="([^"]*)"/)?.[1] ?? "";
@@ -1690,6 +1885,29 @@ describe("a code block far from the screen", () => {
       host.remove();
       delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
       shiki.codeToHtml.mockReset();
+    }
+  });
+});
+
+describe("an inline local image in one part of a message", () => {
+  it("asks for the image at its offset in the whole message, not in the part", async () => {
+    const image = "![Chart](file:///work/chart.png)";
+    const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${image}`;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(ChatMarkdown, {
+        text: image,
+        sourceStart: message.indexOf(image),
+        message: { threadId: "thread-1", messageId: "message-1" },
+      })));
+      await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        `/api/threads/thread-1/messages/message-1/file?preview=1&ref=${message.indexOf(image)}`,
+      ));
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
     }
   });
 });

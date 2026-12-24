@@ -14,7 +14,7 @@ import type { ArrangedBot, BotHome } from "./places-together";
 
 /** The department the other place's bots land in until the person moves them: the place's own name, in the person's
  * language when drawn. */
-export const placeDepartment = (home: BotHome): string => t(home === "cloud" ? "cloudSetup.myCloud" : "place.local");
+export const placeDepartment = (home: BotHome): string => t(home === "cloud" ? "cloudSetup.myCloud" : "rail.thisComputer");
 
 /** How main keeps "the place's own department": a mark no department name can be (a server name has no control
  * character), so a change of language never splits it. An entry kept before this, under the department's name as text,
@@ -146,4 +146,15 @@ export function deletedEntries(members: readonly string[], mainOrder: readonly s
   if (!members.length) return null;
   const order = [...mainOrder.filter((key) => !members.includes(key)), ...members];
   return members.map((key) => ({ key, section: "", after: order[order.indexOf(key) - 1] ?? null }));
+}
+
+/** One place's bots as its own page lays them out, for its group in a list of several places (src/lib/place-list.ts):
+ * its MausBot first, then its bots outside any department in its own order, then each department in the place's order
+ * (`sections`), with a department only a bot names after those. Nothing is moved between places here. */
+export function layPlaceGroup<B extends { section?: string }>(bots: readonly B[], sections: readonly string[], chief: (bot: B) => boolean): { loose: B[]; departments: Array<{ name: string; bots: B[] }> } {
+  const named = (bot: B) => bot.section?.trim() ?? "";
+  const loose = bots.filter((bot) => !named(bot));
+  const names = [...new Set([...sections, ...bots.map(named).filter(Boolean)])];
+  return { loose: [...loose.filter(chief), ...loose.filter((bot) => !chief(bot))],
+    departments: names.map((name) => ({ name, bots: bots.filter((bot) => named(bot) === name) })).filter((department) => department.bots.length > 0) };
 }

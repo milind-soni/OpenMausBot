@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Share2, Trash2 } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, GripVertical, MoreHorizontal, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -7,7 +7,11 @@ import {
   sidebarAttentionLabel,
   type SidebarSectionAttention,
 } from "@/lib/sidebar-attention";
+import type { MausColor } from "@/lib/mascot";
 import type { SectionNaming } from "./SidebarBotDrag";
+import { DepartmentColorDot } from "./SidebarTeamColor";
+
+const SECTION_ACTION = "flex size-6 shrink-0 items-center justify-center rounded-[6px] touch:size-10 text-ink-tertiary opacity-0 transition-opacity hover:bg-raised hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-hover/section:opacity-100 group-has-[:focus-visible]/section:opacity-100 aria-expanded:bg-raised aria-expanded:text-ink aria-expanded:opacity-100 touch:opacity-100";
 
 export function SidebarSectionHeader({
   name,
@@ -21,8 +25,7 @@ export function SidebarSectionHeader({
   onDragStart,
   onDragEnd,
   onMove,
-  onDelete,
-  onShare,
+  onAddBots,
   onContextMenu,
   line = false,
   onMenu,
@@ -30,6 +33,8 @@ export function SidebarSectionHeader({
   menuOpen = false,
   naming,
   dropInto = false,
+  department = false,
+  color,
 }: {
   name: string;
   /** How many rows the section holds, for a section whose size is the point of it. */
@@ -43,8 +48,7 @@ export function SidebarSectionHeader({
   onDragStart?: (event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
   onMove?: (direction: -1 | 1) => void;
-  onDelete?: () => void;
-  onShare?: () => void;
+  onAddBots?: () => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   line?: boolean;
   onMenu?: (button: HTMLButtonElement) => void;
@@ -55,9 +59,13 @@ export function SidebarSectionHeader({
   naming?: SectionNaming;
   /** A dragged bot would go into this department. */
   dropInto?: boolean;
+  department?: boolean;
+  /** The department's own colour, a solid dot before its name; none leaves the heading as it was. */
+  color?: MausColor;
 }) {
   const reorderable = canReorder && !naming;
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
+  const Mark = collapsed ? Folder : FolderOpen;
+  const nameType = "text-[13px] leading-[18px] font-normal text-ink-secondary";
   const attentionLabel = attention ? sidebarAttentionLabel(attention) : "";
   const onHeaderKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!reorderable || !event.altKey) return;
@@ -78,13 +86,13 @@ export function SidebarSectionHeader({
       : t("sidebar.section.collapse", { name });
 
   const counted = count !== undefined;
-  const size = counted && <span data-section-count="" className={cn("shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary", line && "me-auto")}>{count}</span>;
+  const size = counted && <span data-section-count="" className="shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
+  const dot = department && color && <DepartmentColorDot color={color} />;
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
+  const mark = department && <><Mark size={16} aria-hidden="true" data-section-mark-icon="" className="shrink-0 text-ink-secondary" />{dot}</>;
   if (line) {
-    const tail = onToggle && (
-      <Chevron size={12} aria-hidden="true" className="shrink-0 text-ink-secondary opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 touch:opacity-100" />
-    );
+    const chevron = onToggle && <SectionChevron open={!collapsed} className="ms-auto text-ink-secondary" />;
     return (
       <div
         data-section={name}
@@ -95,9 +103,12 @@ export function SidebarSectionHeader({
         draggable={reorderable || undefined}
         onDragStart={reorderable ? onDragStart : undefined}
         onDragEnd={reorderable ? onDragEnd : undefined}
-        className={cn("group/section flex h-[30px] items-center gap-1.5 rounded-[6px] px-2 pb-1.5 pt-2 hover:bg-raised/50", reorderable && "cursor-grab", dragging && "opacity-40", naming && "py-0.5", dropMark)}
+        className={cn(
+          "group/section flex h-[30px] items-center gap-1.5 rounded-md px-2 hover:bg-ink/[0.06] touch:h-10",
+          reorderable && "cursor-grab", dragging && "opacity-40", naming && !department && "py-0.5", dropMark,
+        )}
       >
-        {naming ? <SectionNameField {...naming} /> : onToggle ? (
+        {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
           <button
             type="button"
             onClick={onToggle}
@@ -105,19 +116,22 @@ export function SidebarSectionHeader({
             aria-expanded={!collapsed}
             aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
             title={toggleTitle}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded text-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >
-            <span className={cn("min-w-0 truncate text-[13px] leading-[18px] text-ink-secondary", !counted && "flex-1")}>{name}</span>
-            {size}
-            {collapsed && <SectionAttention attention={attention} label={attentionLabel} alert={alert} />}
-            {tail}
+            {mark}
+            <span className={cn("min-w-0 truncate", nameType)}>{name}</span>
+            <span data-section-trail="" className="flex shrink-0 items-center gap-1.5 empty:hidden">
+              {size}
+              {collapsed && <SectionAttention attention={attention} label={attentionLabel} alert={alert} />}
+            </span>
+            {chevron}
           </button>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span className={cn("min-w-0 truncate text-[13px] leading-[18px] text-ink-secondary", !counted && "flex-1")}>{name}</span>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {mark}
+            <span className={cn("min-w-0 truncate", nameType)}>{name}</span>
             {size}
             {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
-            {tail}
           </div>
         )}
         {onMenu && !naming && (
@@ -128,9 +142,15 @@ export function SidebarSectionHeader({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={(event) => onMenu(event.currentTarget)}
-            className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-tertiary opacity-0 transition-opacity hover:bg-raised hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-hover/section:opacity-100 group-focus-within/section:opacity-100 aria-expanded:bg-raised aria-expanded:text-ink aria-expanded:opacity-100 touch:opacity-100"
+            className={SECTION_ACTION}
           >
             <MoreHorizontal size={15} aria-hidden="true" />
+          </button>
+        )}
+        {onAddBots && !naming && (
+          <button type="button" aria-label={t("team.manageBotsIn", { name })} title={t("team.manageBotsIn", { name })}
+            onClick={onAddBots} className={SECTION_ACTION}>
+            <Plus size={15} aria-hidden="true" />
           </button>
         )}
         {!onMenu && reserveMenu && !naming && <span aria-hidden="true" className="w-6 shrink-0" />}
@@ -139,8 +159,8 @@ export function SidebarSectionHeader({
   }
 
   return (
-    <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
-      {naming ? <SectionNameField {...naming} /> : onToggle ? (
+    <div className={cn("group/heading flex items-center gap-1 rounded-md px-2 hover:bg-ink/[0.06]", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
+      {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
         <button
           type="button"
           onClick={onToggle}
@@ -148,45 +168,25 @@ export function SidebarSectionHeader({
           aria-expanded={!collapsed}
           aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           title={toggleTitle}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-raised/50"
+          className="flex min-w-0 flex-1 items-center gap-2 min-h-[30px] rounded-md text-start touch:min-h-10"
         >
-          <span className="truncate text-[13px] leading-[18px] text-ink-secondary">
+          {mark}
+          <span className={cn("truncate", nameType)}>
             {name}
           </span>
           {size}
-          <Chevron size={12} className="shrink-0 text-ink-secondary" aria-hidden="true" />
           <SectionAttention attention={attention} label={attentionLabel} alert={alert} />
+          <SectionChevron open={!collapsed} className="ms-auto text-ink-secondary" />
         </button>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5">
-          <span className="truncate text-[13px] leading-[18px] text-ink-secondary">
+        <div className="flex min-w-0 flex-1 items-center gap-2 min-h-[30px]">
+          {mark}
+          <span className={cn("truncate", nameType)}>
             {name}
           </span>
           {size}
           {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
         </div>
-      )}
-      {onShare && !naming && (
-        <button
-          type="button"
-          onClick={onShare}
-          aria-label={t("template.shareDepartment", { name })}
-          title={t("template.shareDepartment", { name })}
-          className="flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink"
-        >
-          <Share2 size={13} aria-hidden="true" />
-        </button>
-      )}
-      {onDelete && !naming && (
-        <button
-          type="button"
-          onClick={onDelete}
-          aria-label={t("sidebar.section.deleteAria", { name })}
-          title={t("sidebar.section.deleteAria", { name })}
-          className="flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary hover:bg-danger/10 hover:text-danger"
-        >
-          <Trash2 size={13} aria-hidden="true" />
-        </button>
       )}
       {reorderable && (
         <span
@@ -196,7 +196,7 @@ export function SidebarSectionHeader({
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           className={cn(
-            "flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink",
+            "flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink opacity-0 group-hover/heading:opacity-100 focus-visible:opacity-100 touch:opacity-100",
             dragging && "opacity-40",
           )}
         >
@@ -204,6 +204,18 @@ export function SidebarSectionHeader({
         </span>
       )}
     </div>
+  );
+}
+
+/** One chevron that turns: it points at the name while folded and down while open, and never trades places. */
+export function SectionChevron({ open, className }: { open: boolean; className: string }) {
+  return (
+    <ChevronRight
+      size={14}
+      aria-hidden="true"
+      data-section-chevron={open ? "open" : "closed"}
+      className={cn("chevron-turn shrink-0 motion-reduce:transition-none", open ? "rotate-90" : "rtl:-scale-x-100", className)}
+    />
   );
 }
 
@@ -241,7 +253,7 @@ function SectionNameField({ value, label, onCommit, onCancel }: SectionNaming) {
           settle(false);
         }
       }}
-      className="h-6 min-w-0 flex-1 rounded-md bg-ink/[0.05] px-1.5 text-[13px] leading-[18px] text-ink outline-none ring-1 ring-accent/60"
+      className="-ms-1.5 h-7 min-w-0 flex-1 rounded-md bg-ink/[0.05] px-1.5 text-[13px] font-normal leading-[18px] text-ink outline-none ring-1 ring-accent/60"
     />
   );
 }

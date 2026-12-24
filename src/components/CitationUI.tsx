@@ -28,7 +28,7 @@ function focusComposer(): void {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus());
 }
 
-const CITATION_POPOVER = "popover-surface fixed z-50 rounded-xl border border-hairline/50 bg-menu p-3 text-start text-ink shadow-2xl shadow-black/50";
+const CITATION_POPOVER = "popover-surface fixed z-[60] rounded-xl border border-hairline/50 bg-menu p-3 text-start text-ink shadow-2xl shadow-black/50";
 const CITATION_NOTE = "text-[12px] leading-4";
 const CITATION_BUTTON = "ui-button touch:min-h-10";
 
@@ -45,11 +45,14 @@ function CitationEditor({
   citation,
   point,
   onSave,
+  onSend,
   onCancel,
 }: {
   citation: CitationAttachment;
   point?: Point;
   onSave: (citation: CitationAttachment) => void;
+  /** Cmd/Ctrl+Enter: adds the citation and sends the message. */
+  onSend?: (citation: CitationAttachment) => void;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -101,7 +104,10 @@ function CitationEditor({
         onKeyDown={(event) => {
           if (sendsMessage(event.nativeEvent, sendKey)) {
             event.preventDefault();
-            if (!tooLong) onSave(withCitationComment(citation, comment));
+            if (tooLong) return;
+            const saved = withCitationComment(citation, comment);
+            if (onSend && (event.ctrlKey || event.metaKey)) onSend(saved);
+            else onSave(saved);
           }
         }}
         className="mt-3 block w-full resize-none rounded-lg border border-hairline/60 bg-inset px-3 py-2 text-[13px] leading-[18px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent aria-invalid:border-danger"
@@ -121,7 +127,7 @@ export function CitationSelectionToolbar({
   onAdd,
 }: {
   viewportRef: RefObject<HTMLElement | null>;
-  onAdd: (citation: CitationAttachment) => void;
+  onAdd: (citation: CitationAttachment, send: boolean) => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const tabShortcut = useRef(citationTabShortcut()).current;
@@ -194,17 +200,19 @@ export function CitationSelectionToolbar({
   }, [captured, editing]);
   if (!captured) return null;
   if (editing) {
+    const add = (citation: CitationAttachment, send: boolean) => {
+      onAdd(citation, send);
+      window.getSelection()?.removeAllRanges();
+      setEditing(false);
+      setCaptured(null);
+      focusComposer();
+    };
     return <CitationEditor
       citation={captured.citation}
       point={captured.point}
       onCancel={() => { setEditing(false); setCaptured(null); focusComposer(); }}
-      onSave={(citation) => {
-        onAdd(citation);
-        window.getSelection()?.removeAllRanges();
-        setEditing(false);
-        setCaptured(null);
-        focusComposer();
-      }}
+      onSave={(citation) => add(citation, false)}
+      onSend={(citation) => add(citation, true)}
     />;
   }
   return <CiteButton
@@ -239,7 +247,7 @@ function CiteButton({ buttonRef, point, tooLong, shortcut, onCite, onDismiss }: 
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); onDismiss(); }
       }}
-      className="fixed z-50 flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
+      className="fixed z-[60] flex items-center gap-1.5 rounded-full border border-hairline/50 bg-panel px-3 py-1.5 text-[12px] font-medium text-ink shadow-lg disabled:text-danger"
       style={point}
     >
       <Quote size={13} aria-hidden="true" /> {t(tooLong ? "chat.citation.shorten" : "chat.citation.cite")}
@@ -254,7 +262,7 @@ function CiteButton({ buttonRef, point, tooLong, shortcut, onCite, onDismiss }: 
 export function PageCitationButton({ selection, source, onAdd, onDismiss }: {
   selection: { text: string; point: Point } | null;
   source: Omit<CitationSource, "start" | "end" | "prefix" | "suffix">;
-  onAdd: (citation: CitationAttachment) => void;
+  onAdd: (citation: CitationAttachment, send: boolean) => void;
   onDismiss: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -269,7 +277,7 @@ export function PageCitationButton({ selection, source, onAdd, onDismiss }: {
   }, [point]);
   if (editing) {
     const done = () => { setEditing(null); onDismiss(); focusComposer(); };
-    return <CitationEditor citation={editing.citation} point={editing.point} onCancel={done} onSave={(saved) => { onAdd(saved); done(); }} />;
+    return <CitationEditor citation={editing.citation} point={editing.point} onCancel={done} onSave={(saved) => { onAdd(saved, false); done(); }} onSend={(saved) => { onAdd(saved, true); done(); }} />;
   }
   if (!selection) return null;
   const cite = () => {

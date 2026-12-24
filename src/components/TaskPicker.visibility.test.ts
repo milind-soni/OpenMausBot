@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "@/lib/i18n";
 import type { Bot, Group } from "@/state/store";
-import { Select } from "./Select";
 
 const fixture = vi.hoisted(() => ({ showThreads: true, queued: {} as Record<string, unknown[]>, bots: [] as Bot[], dispatch: vi.fn() }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.showThreads }));
@@ -149,11 +148,23 @@ describe("optional bot thread picker", () => {
 
   it("selects the exact sibling without creating or stopping work", () => {
     fixture.showThreads = false;
-    const picker = BotActivityPicker({ bot });
-    const select = picker!.props.children[0];
-    expect(select.type).toBe(Select);
-    select.props.onChange({ target: { value: "waiting" } });
-    expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "pepper", threadId: "waiting" });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      flushSync(() => root.render(createElement(BotActivityPicker, { bot })));
+      const select = host.querySelector<HTMLSelectElement>("select")!;
+      expect(select).not.toBeNull();
+      const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      flushSync(() => {
+        setValue.call(select, "waiting");
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "pepper", threadId: "waiting" });
+    } finally {
+      flushSync(() => root.unmount());
+      host.remove();
+    }
   });
 
   it("renders nothing when only the selected conversation is working", () => {

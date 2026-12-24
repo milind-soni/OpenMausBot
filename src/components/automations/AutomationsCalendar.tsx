@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+import type { PendingOnCalendar } from "../../../shared/bot-pending";
 import { CalendarSidebar } from "@/components/routines/CalendarSidebar";
 import type { CalendarCall } from "@/lib/calendar-calls";
 import { cn } from "@/lib/cn";
 import { botInDepartment } from "@/lib/department-filter";
 import { activeLocale, t } from "@/lib/i18n";
+import { useShowThreads } from "@/lib/thread-preferences";
 import { addDays, calendarRangeLabel, projectCalls, projectedRoutineItems, scheduleAt, startOfDay, startOfWeek } from "@/lib/routine-calendar";
 import { resetMarkers, useEngineLimits, type ResetMarker } from "@/lib/limit-resets";
 import { automationsFrom, automationStatus } from "@/lib/automations";
 import type { RoutineRun } from "@/lib/routines";
-import { api, type Bot } from "@/state/store";
+import { api, openBotThread, type Bot } from "@/state/store";
 import { useBotsApartFromTurns, useGroupsApartFromTurns } from "@/state/apart-from-turns";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useRoutineRunsFrom } from "@/state/older-routine-runs";
@@ -35,6 +37,12 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
   const [days, setDays] = useState<1 | 7>(() => (window.innerWidth < 640 ? 1 : 7));
   const [anchor, setAnchor] = useState(() => startOfDay(Date.now()));
   const [calls, setCalls] = useState<CalendarCall[]>([]);
+  const [pending, setPending] = useState<PendingOnCalendar[]>([]);
+  const [pendingFailed, setPendingFailed] = useState(false);
+  const [pendingRead, setPendingRead] = useState(0);
+  const rereadPending = useCallback(() => setPendingRead((count) => count + 1), []);
+  const showThreads = useShowThreads();
+  const working = useStoreSelector((state) => state.bots.flatMap((bot) => (bot.tasks ?? []).filter((task) => task.busy || task.activity === "working").map((task) => task.threadId)).join());
   const [quick, setQuick] = useState<EventSeed | null>(null);
   const [editor, setEditor] = useState<EventSeed | null>(null);
   const [selected, setSelected] = useState<CalendarEventItem | null>(null);
@@ -53,6 +61,27 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }, []);
   useEffect(() => { if (!routinesOnly) void loadCalls(); }, [loadCalls, routinesOnly]);
+  useEffect(() => {
+    if (routinesOnly) return;
+    let current = true;
+    api<{ items?: PendingOnCalendar[] }>("/api/pending", { background: true })
+      .then((body) => { if (!Array.isArray(body?.items)) throw new Error("no list"); return body.items; })
+      .then((items) => { if (current) { setPending(items); setPendingFailed(false); } }, () => { if (current) setPendingFailed(true); });
+    return () => { current = false; };
+  }, [routinesOnly, working, pendingRead]);
+  useEffect(() => {
+    if (routinesOnly) return;
+    const now = Date.now();
+    const nextDue = pending.reduce((soonest, item) => (item.at > now && item.at < soonest ? item.at : soonest), Infinity);
+    if (nextDue === Infinity) return;
+    const timer = window.setTimeout(rereadPending, Math.min(nextDue - now + 5_000, 2 ** 31 - 1));
+    return () => window.clearTimeout(timer);
+  }, [pending, routinesOnly, rereadPending]);
+  useEffect(() => {
+    if (routinesOnly) return;
+    window.addEventListener("focus", rereadPending);
+    return () => window.removeEventListener("focus", rereadPending);
+  }, [routinesOnly, rereadPending]);
 
   const items = useMemo<CalendarEventItem[]>(() => {
     const botIds = new Set(bots.map((bot) => bot.id));
@@ -69,6 +98,15 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
       .filter((item) => botFilter === "all" || (item.kind === "call" ? item.call.botIds.includes(botFilter) : (item.routine?.botId ?? item.run?.botId) === botFilter))
       .sort((left, right) => left.at - right.at);
   }, [routines, routineRuns, bots, calls, rangeStart, rangeEnd, botFilter, department]);
+
+  const shownPending = useMemo(() => {
+    const byId = new Map(visibleBots.map((bot) => [bot.id, bot]));
+    return routinesOnly ? [] : pending.filter((item) => (botFilter === "all" || item.botId === botFilter) && byId.has(item.botId) && botInDepartment(byId.get(item.botId), department));
+  }, [pending, botFilter, visibleBots, department, routinesOnly]);
+  const openPending = (item: PendingOnCalendar) => {
+    const bot = bots.find((candidate) => candidate.id === item.botId);
+    if (bot) openBotThread(dispatch, bot, item.threadId, showThreads);
+  };
 
   const liveSelected = selected?.kind === "call"
     ? (() => { const call = calls.find((candidate) => candidate.id === selected.call.id); return call ? { ...selected, call } : null; })()
@@ -152,6 +190,10 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
           <button type="button" aria-pressed={days === 7} onClick={() => setDays(7)} className={segment(days === 7)}>{t("routines.view.week")}</button>
         </div>
         {error && <button type="button" onClick={() => setError("")} className="w-full text-left text-[12px] text-danger">{error}</button>}
+        {pendingFailed && <div role="alert" data-calendar-pending-error="" className="w-full text-[12px] text-danger">
+          {t("botPanel.pending.loadError")}{" "}
+          <button type="button" onClick={rereadPending} className="cursor-pointer text-accent-text hover:underline focus-visible:underline">{t("common.tryAgain")}</button>
+        </div>}
       </div>
       <div className="relative flex min-h-0 flex-1">
         {!liveSelected && <div className="hidden shrink-0 @min-[1040px]/routines:block"><CalendarSidebar bots={visibleBots} anchor={anchor} onSelectDate={selectDate} locale={activeLocale()} /></div>}
@@ -159,7 +201,8 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
           onOpen={openItem}
           onCreate={(seed) => { setSelected(null); setQuick(seed); }}
           onMove={(item, at) => void moveEvent(item, at)} onResize={(item, duration) => void resizeEvent(item, duration)}
-          markers={markers} onDropOnReset={(drop, marker) => void dropOnReset(drop, marker)} />
+          markers={markers} onDropOnReset={(drop, marker) => void dropOnReset(drop, marker)}
+          pending={shownPending} onOpenPending={openPending} />
         {liveSelected && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl @min-[760px]/routines:static @min-[760px]/routines:shadow-none">
             <EventDetails key={`${liveSelected.kind}:${liveSelected.id}`} item={liveSelected} bots={liveBots} onClose={() => setSelected(null)} onEdit={editSelected} onOpenRun={openRun}

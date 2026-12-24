@@ -18,6 +18,7 @@ import { listenLiveFrames } from "@/lib/live-events";
 import { localDay } from "@/lib/transcript-derivations";
 import { BotExchangesContext, latestPersonTurn, useBotExchanges, useEarlierExchange } from "@/lib/use-bot-exchanges";
 import { loadFullThread } from "@/state/message-history";
+import { isNewChatThread } from "@/state/new-chat";
 import { visibleMessages } from "@/state/snapshot-navigation";
 import type { Bot, Message } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -50,9 +51,10 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
   const openExchange = useCallback((exchange: HandoffExchange) => setOpen({ chat, exchange }), [chat]);
   const exchange = open?.chat === chat ? open.exchange : null;
   const since = useMemo(() => latestPersonTurn(bot.messages), [bot.messages]);
-  const current = useBotExchanges(bot.threadId, since, Boolean(bot.busy || bot.waitingForTeammates));
+  const savedThreadId = isNewChatThread(bot.threadId) ? undefined : bot.threadId;
+  const current = useBotExchanges(savedThreadId, since, Boolean(bot.busy || bot.waitingForTeammates));
   const covered = current.exchanges.some((entry) => entry.id === exchange?.id);
-  const earlier = useEarlierExchange(bot.threadId, exchange?.id, exchange?.sentAt, covered);
+  const earlier = useEarlierExchange(savedThreadId, exchange?.id, exchange?.sentAt, covered);
   const exchanges = useMemo(() => earlier && !covered ? { ...current, exchanges: [...current.exchanges, earlier] } : current,
     [current, earlier, covered]);
   return (
@@ -169,7 +171,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
           }}
         >
           <div role="log" aria-live="polite" aria-label={label} data-simple-rows=""
-            className="glass-scroller-content chat-column relative flex w-full flex-col gap-4 pb-8">
+            className="glass-scroller-content chat-column relative flex w-full flex-col gap-5 pb-8">
             {rows.map((row, index) => {
               const previous = rows[index - 1], next = rows[index + 1];
               const day = !previous || localDay(row.at) !== localDay(previous.at);
@@ -184,7 +186,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
                       <div className="mb-1"><ClusterLabel bot={botOf(row.speaker)} name={row.speaker.name} color={row.speaker.color ?? ""} /></div>
                     )}
                     <div
-                      data-chat-bubble="simple"
+                      data-chat-bubble="simple" data-look={person ? "user-bubble" : "bot-bubble"}
                       title={new Date(row.at).toLocaleString(intlLocale())}
                       className={cn("chat-text w-fit", SIMPLE_BUBBLE_MAX,
                         person ? cn(SIMPLE_USER_BUBBLE, "whitespace-pre-wrap [overflow-wrap:anywhere] text-ink") : SIMPLE_BOT_BUBBLE,

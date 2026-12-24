@@ -145,7 +145,7 @@ describe("in the chat (Simple mode)", () => {
     expect(first.dataset.chatBubble, "the chat's own Simple bubble").toBe("simple");
     expect(first.className).toContain(SIMPLE_BOT_BUBBLE);
     expect(chips()).toEqual(["apps", "phone", "cloud"]);
-    expect([...host.querySelectorAll("[data-helper-step]")].map((node) => node.textContent)).toEqual(["Connect email & calendar", "Connect your phone", "Try Cloud"]);
+    expect([...host.querySelectorAll("[data-helper-step]")].map((node) => node.textContent)).toEqual(["Connect email & calendar", "Connect your phone", "Run bots 24/7"]);
     expect(f.followups, "only a first run asks for a follow-up").toEqual([]);
   });
 
@@ -208,11 +208,18 @@ describe("in the chat (Simple mode)", () => {
     expect(f.detect).not.toHaveBeenCalled();
   });
 
-  it("counts Try Cloud as the first run's Cloud moment, then opens Add a Cloud", async () => {
+  it("counts Run bots 24/7 as the first run's Cloud moment, then opens Add a Cloud", async () => {
     await show();
     await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="cloud"]')!.click(); });
-    expect(analytics.track).toHaveBeenCalledWith("onboarding_cloud", { action: "start_trial" });
+    expect(analytics.track).toHaveBeenCalledWith("onboarding_cloud", { action: "open" });
     expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_onboarding" });
+  });
+
+  it("offers no Cloud chip with Promotional messages off; the other chips stay", async () => {
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { promotions: false } } };
+    await show();
+    expect(chips()).toEqual(["apps", "phone"]);
+    expect(host.textContent).not.toContain("Run bots 24/7");
   });
 
   it("opens the app's own flow for each chip", () => {
@@ -257,6 +264,30 @@ describe("as a first run lands in the chat", () => {
     expect(f.followups, "never asked twice").toHaveLength(1);
   });
 
+  it("keeps lines the person could already see when the first run lands, and still saves its follow-up once", async () => {
+    vi.useFakeTimers();
+    await show();
+    expect(lines()).toHaveLength(4);
+    stageIntro("maus");
+    await show();
+    expect(lines(), "nothing vanishes to arrive again").toHaveLength(4);
+    expect(f.followups).toEqual([{ threadId: "t", ai: "own", apps: [] }]);
+  });
+
+  it("still arrives part by part when it was drawn only behind the welcome's cover", async () => {
+    vi.useFakeTimers();
+    const cover = document.createElement("div");
+    cover.dataset.welcome = "waiting";
+    document.body.append(cover);
+    await show();
+    cover.remove();
+    stageIntro("maus");
+    await show();
+    expect(lines()).toEqual([]);
+    await tick(INTRO_TIMING.first);
+    expect(lines()).toHaveLength(1);
+  });
+
   it("with no AI shows no typing row, and follows up soon after the last line", async () => {
     vi.useFakeTimers();
     f.state = { ...f.state, instances: [claude(false)] };
@@ -291,8 +322,21 @@ describe("in Advanced mode", () => {
     expect(host.textContent).toContain(t("helperIntro.chief"));
     expect(host.querySelector('[data-helper-ask="helperIntro.ask.overview"]')).not.toBeNull();
     expect(chips()).toEqual(["bots", "apps", "phone", "cloud"]);
+    expect(host.querySelector('[data-helper-step="cloud"]')?.textContent).toBe("Run your bots 24/7 with MausBot Cloud");
     expect(host.querySelector("[data-helper-line]"), "no Simple bubbles").toBeNull();
     expect(f.followups).toEqual([]);
+  });
+
+  it("offers no Cloud step with Promotional messages off, and counts the step it does offer as open", async () => {
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { promotions: false } } };
+    await show();
+    expect(chips()).toEqual(["bots", "apps", "phone"]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    f.state = { ...f.state, config: { profile: { name: "" } } };
+    await show();
+    await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="cloud"]')!.click(); });
+    expect(analytics.track).toHaveBeenCalledWith("onboarding_cloud", { action: "open" });
   });
 
   it("drops the asks and setup once they were answered or dismissed, keeping what it said", async () => {

@@ -35,7 +35,7 @@ export class ToolResults {
   save(owner: Owner, text: string, truncated = false) {
     this.expire();
     // Redact before taking the prefix, including a secret crossing its edge.
-    const redacted = redactSecretsInText(text);
+    const redacted = redactSecretsInText(text, owner.botId);
     const bounded = toolResultPrefix(redacted, TOOL_RESULT_MAX_CHARS);
     const result = { botId: owner.botId, threadId: owner.threadId, text: bounded, bytes: Buffer.byteLength(bounded),
       expiresAt: this.now() + TOOL_RESULT_TTL_MS, truncated: truncated || bounded.length < redacted.length };

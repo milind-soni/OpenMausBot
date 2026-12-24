@@ -1,20 +1,28 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 
+import type { MediaPaneItem } from "@/components/media-pane/media-item";
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { closeAppPreview } from "./app-preview";
 import { closeSidePanels } from "./page-open";
 import { closeRoomPanel } from "./room-panel";
-import { SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
+import { SIDEBAR_AND_PANEL_FIT, useMediaQuery } from "./use-media-query";
 
 /** A file from a message, shown beside the chat. Renderer-only: nothing about it is stored or sent anywhere. */
 export interface FilePreview {
-  kind: "html" | "markdown" | "text" | "pdf" | "table" | "changes";
+  kind: "html" | "markdown" | "text" | "code" | "word" | "sheet" | "pdf" | "table" | "changes" | "image" | "video";
   path: string;
   shownPath?: string;
   name: string;
   message: { threadId: string; messageId: string };
   /** For "changes": the person's file this one is an edit of, in the message that attached it. */
   original?: { path: string; name: string; messageId: string };
+  /** For "image" and "video". */
+  media?: MediaPaneItem;
+  full?: boolean;
+  /** For media: false while it has only ever been in full view, so no pane beside the chat is mounted. */
+  docked?: boolean;
+  /** For media: whether it may go beside the chat. */
+  besideOk?: boolean;
   /** What opened it, to take focus back when the person closes the pane. */
   opener: HTMLElement | null;
 }
@@ -28,8 +36,16 @@ function set(next: FilePreview | null): void {
   for (const listener of listeners) listener();
 }
 
+export function watchFilePreview(fn: (preview: FilePreview | null) => void): () => void {
+  const listener = () => fn(current);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** The file each conversation the chat left had open beside it, shown again when the person comes back to it. */
 const leftOpen = new Map<string, FilePreview>();
+
+const sameItem = (a: FilePreview, b: FilePreview): boolean => a.path === b.path && a.message.messageId === b.message.messageId;
 
 /** A file opened in a conversation replaces the one it had kept from before, so closing it leaves that conversation
  * with none. */
@@ -39,10 +55,31 @@ export function openFilePreview(preview: FilePreview): void {
 }
 export const closeFilePreview = (): void => set(null);
 
+export function undockFilePreview(): void {
+  if (current?.media && current.docked !== false) set({ ...current, full: true, docked: false });
+}
+
+/** True while the side chat holds the chat's side; kept by the panel that sees the store. */
+let besideBlocked = false;
+const blockListeners = new Set<() => void>();
+export function setBesideBlocked(blocked: boolean): void {
+  if (besideBlocked === blocked) return;
+  besideBlocked = blocked;
+  for (const listener of blockListeners) listener();
+}
+
+/** Whether media can go beside the chat now: a wide enough window and no side chat in the way. */
+export function useMediaDockable(): boolean {
+  const wide = useMediaQuery(SIDEBAR_AND_PANEL_FIT, false);
+  const blocked = useSyncExternalStore((listener) => { blockListeners.add(listener); return () => { blockListeners.delete(listener); }; }, () => besideBlocked, () => false);
+  return wide && !blocked;
+}
+
 /** The chat moved from one conversation to another: keeps the open file for the one it left, and shows the one the
  * other had open when the person left it, if any and if `show`; otherwise that one stays kept for a later return. */
 export function moveFilePreview(from: string | undefined, to: string | undefined, show: boolean): void {
-  if (current && from !== undefined) leftOpen.set(from, { ...current, opener: null });
+  // A full view that never had a pane is not kept for the conversation.
+  if (current && from !== undefined && current.docked !== false) leftOpen.set(from, { ...current, opener: null, full: false });
   let kept: FilePreview | null = null;
   if (show && to !== undefined) {
     kept = leftOpen.get(to) ?? null;
@@ -51,10 +88,21 @@ export function moveFilePreview(from: string | undefined, to: string | undefined
   set(kept);
 }
 
+/** Leaving a full view that was never beside the chat mounts the pane now. */
+export function setFilePreviewFull(full: boolean): void {
+  if (!current?.media) return;
+  set({ ...current, full, docked: current.docked !== false || !full });
+}
+
 /** Closes the pane and forgets the files every conversation had open. */
 export function forgetFilePreviews(): void {
   leftOpen.clear();
   set(null);
+}
+
+/** Whether a preview holds the chat's right side now (a full view that never had a pane does not). */
+export function previewHoldsChatSide(activeView: string, appPreview: unknown, filePreview: FilePreview | null): boolean {
+  return activeView === "chat" && (appPreview !== null || (filePreview !== null && filePreview.docked !== false));
 }
 
 export function useFilePreview(): FilePreview | null {
@@ -68,19 +116,41 @@ export function opensBesideChat(opener: HTMLElement | null): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(SIDEBAR_AND_PANEL_FIT).matches;
 }
 
+type Dispatch = Parameters<typeof closeSidePanels>[0];
+
+function clearChatSide(dispatch: Dispatch): void {
+  closeSidePanels(dispatch);
+  closeAppPreview();
+  closeRoomPanel();
+}
+
+/** Makes room on the chat's right side and puts the media beside the chat. */
+export function dockFilePreview(dispatch: Dispatch): void {
+  clearChatSide(dispatch);
+  setFilePreviewFull(false);
+}
+
 /** Shows the file in the pane beside the chat, in place of any other panel on that side, and answers true; false
- * leaves it to the caller's dialog. */
+ * leaves it to the caller's dialog. Media asked for in full view, or where it cannot go beside, opens in a full view
+ * over everything and leaves every panel as it was. */
 export function useFileBesideChat(): (preview: FilePreview) => boolean {
   const store = useOptionalStoreRef();
   const latest = useRef(store);
   latest.current = store;
-  return useCallback((preview: FilePreview) => {
+  return useCallback((preview: FilePreview): boolean => {
     const app = latest.current;
-    if (!app || !opensBesideChat(preview.opener)) return false;
-    closeSidePanels(app.dispatch);
-    closeAppPreview();
-    closeRoomPanel();
-    openFilePreview(preview);
+    if (!app) return false;
+    const media = Boolean(preview.media);
+    const besideOk = opensBesideChat(preview.opener) && !(media && (besideBlocked || app.state().forkPanel));
+    if (media && (preview.full || !besideOk)) {
+      if (!besideOk && !preview.opener?.closest("main[data-look='chat'], [data-thread-panel]")) return false;
+      if (current && sameItem(current, preview) && current.docked !== false) { set({ ...current, full: true, opener: preview.opener ?? current.opener }); return true; }
+      openFilePreview({ ...preview, full: true, docked: false, besideOk });
+      return true;
+    }
+    if (!besideOk) return false;
+    clearChatSide(app.dispatch);
+    openFilePreview(media ? { ...preview, full: false, docked: true, besideOk } : preview);
     return true;
   }, []);
 }

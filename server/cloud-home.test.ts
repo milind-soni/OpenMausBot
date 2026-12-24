@@ -163,6 +163,25 @@ it("opens one ordinary pairing window for a correctly signed request", () => {
   expect(paired).toMatchObject({ ok: true, session: { label: "OpenMausBot app (Cloud)", scopes: ["admin", "client"] } });
 });
 
+it("binds a window to the copy of MausBot it names; refuses a renewal for a removed copy, which only a fresh signed pairing lifts", () => {
+  const f = fixture();
+  const installation = "mbx_" + "C".repeat(22);
+  const bound = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation })));
+  expect(bound.status).toBe(200);
+  expect(f.exchange(bound.body.code as string)).toMatchObject({ ok: false, code: "pairing_code_wrong" });
+  expect(f.sessions.exchange({ code: bound.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
+  f.sessions.revokeInstallation(installation);
+  expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true }))), "the Admin's renewal for a removed copy").toEqual({ status: 403, body: { error: "installation_removed" } });
+  expect(f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation }))), "an Admin that says neither brings nothing back").toEqual({ status: 403, body: { error: "installation_removed" } });
+  const fresh = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, fresh: true })));
+  expect(fresh.status, "a fresh sign-in the Admin signed lifts the removal").toBe(200);
+  const renewal = f.mint(f.sign(JSON.stringify({ label: "MausBot (Chrome)", installation, renewal: true })));
+  expect(f.sessions.exchange({ code: renewal.body.code as string, label: "", source: "198.51.100.4", installation })).toMatchObject({ ok: true, session: { installation } });
+  for (const body of [{ installation: "mbx_short" }, { installation, purpose: "browser", owner: "ada@example.test" }, { renewal: true }, { installation, renewal: "yes" }, { fresh: true }, { installation, fresh: true, renewal: true }, { installation, fresh: "yes" }]) {
+    expect(f.mint(f.sign(JSON.stringify(body))).status).toBe(400);
+  }
+});
+
 it("matches the Admin's signature byte for byte", () => {
   // printf 'v1\\n1800000000\\nnonce-fixture-0001\\nPOST\\n/api/cloud/pairing\\n<b64url sha256 of {}>' | openssl dgst -sha256 -hmac k -binary | base64url
   expect(cloudPairingSignature("k", "1800000000", "nonce-fixture-0001", "{}")).toBe("OlkaKFywjZ3VtoYxwTWpy025Itpl14gCeUrp8JYpX2o");
@@ -390,8 +409,9 @@ it("gives the edge only its routing name and the server the contract, never a ga
     OMB_CLOUD_AI_TOKEN: `omb_ai_${"a".repeat(43)}` };
   const config = cloudHomeConfiguration(withGateway())!;
   const { server, edge, secrets } = cloudHomeChildEnvironments(config, { ...withGateway(), ...relay, PATH: "/usr/bin" }, "/data");
-  expect(server).toMatchObject({ HOME: "/data", OMB_DATA_DIR: "/data/.openmausbot", NODE_COMPILE_CACHE: "/data/.openmausbot/cache/node-compile", OMB_PORT: "8799", OMB_WEBHOOK_PORT: "8800",
+  expect(server).toMatchObject({ HOME: "/data", OMB_DATA_DIR: "/data/.openmausbot", OMB_SERVER_COMPILE_CACHE: "/data/.openmausbot/cache/node-compile", OMB_PORT: "8799", OMB_WEBHOOK_PORT: "8800",
     OMB_PUBLIC_URL: "https://omb-u-1a2b3c4d5e6f.fly.dev", OMB_WEBHOOK_PUBLIC_URL: "https://omb-u-1a2b3c4d5e6f.fly.dev", OMB_CLOUD_SECRETS_FD: "3" });
+  expect(server).not.toHaveProperty("NODE_COMPILE_CACHE");
   for (const key of CLOUD_IGNORED_KEYS) expect(server).not.toHaveProperty(key);
   // The bot box and image-engines switches reach the server; an unknown name does not.
   expect(cloudHomeChildEnvironments(config, { ...withGateway(), PATH: "/usr/bin", OMB_BOT_BOX: "0", OMB_IMAGE_ENGINES: "1", OMB_SOMETHING_ELSE: "x" }, "/data").server).toMatchObject({ OMB_BOT_BOX: "0", OMB_IMAGE_ENGINES: "1" });
@@ -491,7 +511,7 @@ it("holds requests at the edge while the server starts only when the Admin asked
 it("hands the server the tool cache switch, and moves no cache of the server's own", () => {
   const config = cloudHomeConfiguration(withGateway())!;
   const server = cloudHomeChildEnvironments(config, { ...withGateway(), PATH: "/usr/bin", OMB_CACHE_ROOT: "on", OMB_CACHE_SWEEP: "on", OMB_CACHE_CAP_TOOLS: "4G", OMB_CACHE_CAP_APP: "1G" }, "/data").server;
-  expect(server).toMatchObject({ OMB_CACHE_ROOT: "on", OMB_CACHE_SWEEP: "on", OMB_CACHE_CAP_TOOLS: "4G", OMB_CACHE_CAP_APP: "1G", HOME: "/data", NODE_COMPILE_CACHE: "/data/.openmausbot/cache/node-compile" });
+  expect(server).toMatchObject({ OMB_CACHE_ROOT: "on", OMB_CACHE_SWEEP: "on", OMB_CACHE_CAP_TOOLS: "4G", OMB_CACHE_CAP_APP: "1G", HOME: "/data", OMB_SERVER_COMPILE_CACHE: "/data/.openmausbot/cache/node-compile" });
   // Only the bot box adds the tools' variables (bot-box/tool-caches.ts), for each box's own HOME.
   for (const name of ["npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "HF_HUB_CACHE", "XDG_CACHE_HOME"]) expect(server).not.toHaveProperty(name);
 });
@@ -528,6 +548,24 @@ it("gives the server only an allow-listed environment: a secret added later, a t
     expect(dropped).toContain(name);
   }
   expect(dropped).not.toContain("OMB_CLOUD_BOOTSTRAP_SECRET");
+});
+
+it("passes the memory limits an Admin tunes per plan to the server, and neither the browser lever, the browser cgroup's size nor a turn limit a Cloud ignores", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const limits = { OMB_BROWSER_MAX_RUNNING: "1", OMB_IDLE_ENGINES_MAX: "1", OMB_BACKGROUND_TEXT_MAX: "1", OMB_THREAD_CACHE_MB: "32", OMB_BOT_MEMORY_MAX_MB: "900" };
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", ...limits, OMB_BROWSER_MEMORY_MAX: "auto", OMB_CLOUD_BROWSER: "home", OMB_TURNS_MAX_RUNNING: "1" }, "/data");
+  expect(server).toMatchObject(limits);
+  for (const name of ["OMB_BROWSER_MEMORY_MAX", "OMB_CLOUD_BROWSER", "OMB_TURNS_MAX_RUNNING"]) {
+    expect(server).not.toHaveProperty(name);
+    expect(dropped).toContain(name);
+  }
+});
+
+it("passes the browser sandbox's runner switch, which the Admin turns on per home, to the server", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", OMB_CLOUD_BROWSER_RUNNER: "on" }, "/data");
+  expect(server).toMatchObject({ OMB_CLOUD_BROWSER_RUNNER: "on" });
+  expect(dropped).not.toContain("OMB_CLOUD_BROWSER_RUNNER");
 });
 
 it("the root supervisor runs and trusts only root's code, never the volume's or anything maus could rewrite", () => {
@@ -575,6 +613,11 @@ it("ships an edge and a Fly template that keep the server private", () => {
   expect(caddy.slice(homeStart, homeEnd)).toContain("handle /hooks/* {");
   expect(caddy.match(/header_up X-Forwarded-For \{client_ip\}/g)).toHaveLength(upstreams.length);
   expect(caddy.match(/lb_try_interval 50ms/g)).toHaveLength(upstreams.length);
+  // Only the edge marks a by-address health check for the server (CLOUD_PROBE_HEADER): any client's copy goes first, on every route.
+  expect(caddy).toMatch(/^request_header -X-Omb-Probe\r?\n@byAddress not host \{\$OMB_CLOUD_PUBLIC_HOST\}\r?$/m);
+  expect(caddy.indexOf("request_header -X-Omb-Probe")).toBeLessThan(caddy.indexOf("handle "));
+  expect(caddy).toMatch(/^handle \/api\/health \{\r?\n\trequest_header @byAddress X-Omb-Probe address\r?\n\treverse_proxy 127\.0\.0\.1:8799 \{/m);
+  expect(caddy.match(/X-Omb-Probe/g)).toHaveLength(2);
   // The root supervisor's code is root's, maus owns only the volume; the image's last step refuses to build otherwise.
   const dockerfile = readFileSync(join(import.meta.dirname, "../Dockerfile"), "utf8");
   const image = dockerfile.slice(dockerfile.indexOf("FROM runtime AS cloud-home"), dockerfile.indexOf("FROM runtime AS server"));

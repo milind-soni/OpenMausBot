@@ -24,6 +24,8 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => createElement("span") }));
 vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: () => createElement("span") }));
 
 const { ChatView } = await import("./ChatView");
+const { LazyAppMessage } = await import("./lazy-overlays");
+await LazyAppMessage.preload();
 afterAll(() => vi.unstubAllGlobals());
 
 const message = (id: string, text: string, extra: Partial<Message> = {}): Message =>

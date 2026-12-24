@@ -1,4 +1,5 @@
 import type { GroupTask } from "../shared/wire.ts";
+import { taskIn } from "./thread-lookup.ts";
 import { settleRoomThreadClose } from "./room-thread-close.ts";
 import type { GroupRecord, Store } from "./store.ts";
 
@@ -7,16 +8,26 @@ export function groupTasks(group: GroupRecord | undefined): GroupTask[] {
 }
 
 export function activeGroupTask(group: GroupRecord | undefined): GroupTask | undefined {
-  return group?.tasks?.find((task) => task.threadId === group.threadId);
+  return group ? taskIn(group.tasks, group.threadId) : undefined;
 }
 
 export function groupTaskByThread(group: GroupRecord | undefined, threadId: string): GroupTask | undefined {
-  return group?.dm ? undefined : group?.tasks?.find((task) => task.threadId === threadId);
+  return group?.dm ? undefined : taskIn(group?.tasks, threadId);
 }
 
 export function mirrorActiveGroupTask(group: GroupRecord, task: GroupTask): void {
   Object.assign(group, { threadId: task.threadId, pinnedCwd: task.pinnedCwd, pinnedMessageId: task.pinnedMessageId,
     lastReadMessageId: task.lastReadMessageId });
+}
+
+/** Pins or clears a message on one room thread, keeping the active thread's pin mirrored on the room record. */
+export function applyGroupTaskPinnedMessage(group: GroupRecord, task: GroupTask, patch: { pinnedMessageId?: string | null }): void {
+  if (!Object.hasOwn(patch, "pinnedMessageId")) return;
+  if (patch.pinnedMessageId === null || patch.pinnedMessageId === "") delete task.pinnedMessageId;
+  else if (patch.pinnedMessageId !== undefined) task.pinnedMessageId = patch.pinnedMessageId;
+  if (task.threadId !== group.threadId) return;
+  if (task.pinnedMessageId) group.pinnedMessageId = task.pinnedMessageId;
+  else delete group.pinnedMessageId;
 }
 
 export function migrateGroupTaskRead(group: GroupRecord, active: GroupTask): boolean {
@@ -34,16 +45,21 @@ export function migrateGroupTaskRead(group: GroupRecord, active: GroupTask): boo
 
 export function syncGroupReadPatch(group: GroupRecord, patch: Partial<Pick<GroupRecord, "unread" | "lastReadMessageId">>): void {
   if (group.dm) return;
-  const active = group.tasks?.find((task) => task.threadId === group.threadId);
+  const active = taskIn(group.tasks, group.threadId);
   if (patch.unread !== undefined) {
-    if (active) active.unread = patch.unread;
+    if (active) {
+      active.unread = patch.unread;
+      if (!patch.unread) delete active.manualUnread;
+    }
     group.unread = Boolean(group.tasks?.some((task) => task.unread));
   }
   if (patch.lastReadMessageId && active) active.lastReadMessageId = patch.lastReadMessageId;
 }
 
-export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: boolean, lastReadMessageId?: string): void {
+export function setGroupTaskRead(group: GroupRecord, task: GroupTask, unread: boolean, lastReadMessageId?: string, manual = false): void {
   task.unread = unread;
+  if (!unread) delete task.manualUnread;
+  else if (manual) task.manualUnread = true;
   group.unread = Boolean(group.tasks?.some((candidate) => candidate.unread));
   if (!unread && lastReadMessageId) {
     task.lastReadMessageId = lastReadMessageId;

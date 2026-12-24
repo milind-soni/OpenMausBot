@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import {
   applyTeamPlan,
   planAccess,
@@ -19,9 +20,10 @@ import {
   type TeamPlanRow,
   type TeamResultRow,
 } from "@/lib/team-bulk-settings";
-import { api, desktopApprovalBridge, persistBotUpdate, useStore } from "@/state/store";
+import { api, desktopApprovalBridge, persistBotUpdate } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
-import { EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
+import { GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
 import { saveAccess } from "./bot-access/access";
 import { useTeamName } from "./bot-access/ShareBotButton";
 import { approvalModeOptions } from "./ApprovalModeSelector";
@@ -55,7 +57,8 @@ export function TeamSettingsRows({ rows }: { rows: ReadonlyArray<TeamPlanRow | T
 }
 
 export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, instances: s.instances }), sameFields);
+  const dispatch = useStoreDispatch();
   const [tab, setTab] = useState<Tab>("approval");
   const [mode, setMode] = useState<TeamApprovalMode | null>(null);
   const [model, setModel] = useState<string>(KEEP);
@@ -77,7 +80,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
   const latestBots = useRef(state.bots);
   latestBots.current = state.bots;
   const models = useMemo(() => teamModelChoices(bots, state.instances), [bots, state.instances]);
-  const efforts = useMemo(() => teamEffortChoices(bots, state.instances, EFFORT_LEVELS), [bots, state.instances]);
+  const efforts = useMemo(() => teamEffortChoices(bots, state.instances, GLOBAL_EFFORT_LEVELS), [bots, state.instances]);
   const change: TeamChange | null = tab === "approval"
     ? mode ? { kind: "approval", mode } : null
     : tab === "access" ? everyone === KEEP && person === KEEP ? null
@@ -136,7 +139,13 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
     }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="team-settings-title" data-testid="team-settings-dialog"
         className="max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
-        onKeyDown={(event) => { if (event.key === "Escape" && !consent) { event.stopPropagation(); close(); } }}>
+        onKeyDown={(event) => {
+          if (imeComposing(event.nativeEvent)) {
+            if (event.key === "Escape") event.stopPropagation();
+            return;
+          }
+          if (event.key === "Escape" && !consent) { event.stopPropagation(); close(); }
+        }}>
         <div className="mb-2 flex items-center justify-between gap-3">
           <h2 id="team-settings-title" className="text-[17px] font-semibold">{t("teamSettings.title", { name: team || t("teamSettings.general") })}</h2>
           <button type="button" aria-label={t("teamSettings.close")} disabled={running} onClick={close} className="rounded-lg p-1.5 text-ink-secondary hover:bg-raised"><X size={18} /></button>

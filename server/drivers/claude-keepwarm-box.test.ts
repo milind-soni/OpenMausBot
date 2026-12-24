@@ -39,8 +39,8 @@ const boxedForks = (wrap: { mock: { results: Array<{ value: unknown }> } }, kind
 
 describe("a fork's spawn", () => {
   it("asks for the bot box by name, with its private folder read-only in it", () => {
-    const options = forkSpawnOptions({ cwd: "/work/t1" }, { PATH: "/usr/bin" }, "/tmp/omb-keepwarm-x");
-    expect(options).toMatchObject({ cwd: "/work/t1", engineHome: true, botWork: true, box: { ro: ["/tmp/omb-keepwarm-x"] } });
+    expect(forkSpawnOptions({ hookTokenDir: null }, "/tmp/omb-keepwarm-x")).toEqual({ engineHome: true, botWork: true, box: { ro: ["/tmp/omb-keepwarm-x"], engine: "claudeAgent" } });
+    expect(forkSpawnOptions({ hookTokenDir: "/data/hook-tokens/x" }, "/tmp/omb-keepwarm-x")).toMatchObject({ box: { ro: ["/tmp/omb-keepwarm-x", "/data/hook-tokens/x"] } });
   });
 });
 
@@ -159,9 +159,9 @@ describe("keep-warm forks in the bot box", () => {
       .map(([name, server]) => [name, name === "ogb" ? { ...server, args: server.args?.slice(0, -1) } : server]));
     const PREFIX_FLAGS = ["--model", "--permission-mode", "--strict-mcp-config", "--setting-sources", "--system-prompt-snapshot", "--allowedTools", "--disallowedTools", "--effort", "--permission-prompt-tool"];
     const flags = (argv: string[]) => PREFIX_FLAGS.map((flag) => [flag, argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : null]);
-    // What the box shows, but for each process's own private files: the turn's MCP config, prompt and permission socket,
+    // What the box shows, but for each process's own private files: the turn's folder (MCP config, settings) and prompt,
     // the fork's folder.
-    const PRIVATE = /\/(omb-(mcp|system|keepwarm|hook)-[^/]+|perm-[^/]+\.sock)(\/|$)/;
+    const PRIVATE = /\/omb-(claude|mcp|system|keepwarm|hook)-[^/]+(\/|$)/;
     const view = (spawned: WrappedSpawn) => ({
       mounts: spawned.plan.mounts.filter((mount) => !("source" in mount && PRIVATE.test(mount.source))),
       net: spawned.plan.net, botId: spawned.plan.botId, options: spawned.plan.options,

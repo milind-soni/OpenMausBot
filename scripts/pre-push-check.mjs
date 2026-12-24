@@ -37,8 +37,15 @@ export function checksFor(files) {
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 
+/** Vitest's own verdict, not a count of failed tests: a guard that cannot load - a renamed import, a syntax error, a
+ * dependency out of step - is a failed suite with no failed test. */
+export function guardsPassed(verdict) {
+  return verdict?.success === true && (verdict.numFailedTests ?? 0) === 0;
+}
+
 /** Vitest's own verdict from its report, since a dependency out of step fails before any test runs. A guard reads the
- * whole tree, so a failure that names none of the push's files is main's own, and that is CI's to report. */
+ * whole tree, so a failure that names none of the push's files is main's own, or this checkout's dependencies, and that
+ * is CI's to report. */
 function runGuards(guards, files, timeout) {
   const dir = mkdtempSync(join(tmpdir(), "omb-pre-push-"));
   const report = join(dir, "report.json");
@@ -46,14 +53,16 @@ function runGuards(guards, files, timeout) {
     const run = spawnSync("node_modules/.bin/vitest", ["run", ...guards, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024 });
     if (run.error) return { unknown: run.error.code === "ETIMEDOUT" ? `past ${BUDGET_MS / 1000} s` : run.error.code };
     if (!existsSync(report)) return { unknown: "it did not start" };
-    if (JSON.parse(readFileSync(report, "utf8")).numFailedTests === 0) return {};
+    const verdict = JSON.parse(readFileSync(report, "utf8"));
+    if (guardsPassed(verdict)) return {};
     const output = `${run.stdout}${run.stderr}`;
     // The vocabulary test names a catalog's key, not the catalog.
     if (files.some((file) => output.includes(file) || file === "src/locales/en.json")) {
       console.error(output);
       return { failed: true };
     }
-    return { unknown: "a failure that names no file of this push, so main may be red" };
+    // A guard that could not load and names none of the push's files: main's, or this checkout's dependencies.
+    return { unknown: (verdict.numFailedTests ?? 0) === 0 ? "a guard could not load, naming no file of this push" : "a failure that names no file of this push, so main may be red" };
   } catch (error) {
     return { unknown: error.message };
   } finally {

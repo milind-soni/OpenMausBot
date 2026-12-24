@@ -1,11 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 
 import type { AppConfig } from "../config.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
-import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable } from "../openai-compat-endpoints.ts";
+import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable, MAX_MODELS_BODY_BYTES } from "../openai-compat-endpoints.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
@@ -20,6 +21,7 @@ const SECRET = "sk-test-0123456789";
 async function serve(options: {
   hosted?: boolean; botInstance?: string; botBusy?: boolean; auth?: RequestAuth;
   readable?: (config: { url: string; key: string }) => Promise<boolean>;
+  models?: (instanceId: string, config: unknown, refresh: boolean) => Promise<unknown>;
 } = {}) {
   const cfg = { instances: { openaiCompat: { driver: "openai-compat" }, claude: { driver: "claudeAgent" } } } as unknown as AppConfig;
   const persisted: InstanceConfigMap[] = [];
@@ -36,16 +38,18 @@ async function serve(options: {
     hostedModels: Boolean(options.hosted),
     providerConfigBusy: { get: () => busy, set: (value: boolean) => { busy = value; } },
     providerInstancesChanging: new Set<string>(),
-    describeInstances: async () => Object.entries(cfg.instances ?? {}).map(([instanceId, entry]) => ({
+    describeInstances: async () => Promise.all(Object.entries(cfg.instances ?? {}).map(async ([instanceId, entry]) => ({
       instanceId, driverKind: entry.driver, displayName: entry.displayName ?? entry.driver,
-    })),
+      ...(options.models && entry.config ? { models: await options.models(instanceId, entry.config, refreshed.includes(instanceId)) } : {}),
+    }))),
     persistProviderInstance: async (_id: string, instances: InstanceConfigMap) => {
       cfg.instances = instances;
       persisted.push(structuredClone(instances));
     },
     threadBusy: () => false,
     botForThread: () => null,
-    activeGroupTurnForBot: () => null,
+    groupTurnsForBot: () => [],
+    runningInstanceId: () => undefined,
   } as unknown as InstanceRouteDeps;
   const routes = [createInstanceRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -93,6 +97,36 @@ describe("added OpenAI-compatible servers", () => {
     expect(listed.text).not.toContain(SECRET);
     expect(listed.body.instances.find((row: any) => row.instanceId === id)).toMatchObject({ displayName: "Zhipu", url: "https://open.bigmodel.cn/api/paas/v4" });
     expect(listed.body.instances.find((row: any) => row.instanceId === "openaiCompat")).not.toHaveProperty("url");
+  });
+
+  it("returns discovered GLM models from the add route without echoing the key", async () => {
+    const url = "https://api.z.ai/api/paas/v4";
+    const nativeFetch = globalThis.fetch;
+    const discover = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input) === `${url}/models`) return Response.json({ data: [{ id: "glm-5.3" }, { id: "glm-4.6" }] });
+      return nativeFetch(input, init);
+    });
+    vi.stubGlobal("fetch", discover);
+    try {
+      const { call, refreshed } = await serve({ models: async (instanceId, config, refresh) => {
+        const instance = await OpenAICompatDriver.create({ instanceId, displayName: "GLM (Z.ai)", enabled: true,
+          config: OpenAICompatDriver.decodeConfig(config), environment: {} });
+        try {
+          if (refresh) await instance.refreshModels?.();
+          return instance.models;
+        } finally { await instance.dispose(); }
+      } });
+      const created = await call("POST", "/api/instances/openai-compat", { displayName: "GLM (Z.ai)", url, key: SECRET });
+      expect(created.status, created.text).toBe(201);
+      expect(refreshed).toEqual([created.body.instanceId]);
+      expect(created.body.instances.find((instance: { instanceId: string }) => instance.instanceId === created.body.instanceId)).toMatchObject({
+        url, models: { default: "glm-5.3", options: [{ id: "glm-5.3" }, { id: "glm-4.6" }] },
+      });
+      expect(discover).toHaveBeenCalledWith(`${url}/models`, expect.objectContaining({ headers: { authorization: `Bearer ${SECRET}` } }));
+      expect(created.text).not.toContain(SECRET);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses base URLs carrying credentials or query strings, and keys that are URLs", async () => {
@@ -218,6 +252,58 @@ describe("changing an added server's base URL", () => {
     expect(cfg.instances?.[ID]?.config).toEqual({ key: "ollama", url: "http://192.168.1.20:11434", catalog: "ollama" });
   });
 
+  it("drops saved secret custom headers on cross-origin edits while preserving same-origin and freshly entered headers", async () => {
+    const seededHeaders = {
+      enabled: true,
+      headers: [
+        { name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false },
+        { name: "X-Gateway-Token", value: "gw-secret-origin-123", required: true, secret: true },
+      ],
+    };
+    const same = await serve();
+    seed(same.cfg, { key: SECRET, url: "https://old.example.com/v1", customHeaders: seededHeaders });
+    expect((await same.call("PATCH", `/api/instances/${ID}`, { url: "https://old.example.com/v2" })).status).toBe(200);
+    expect(same.cfg.instances?.[ID]?.config).toMatchObject({ customHeaders: seededHeaders });
+
+    const cross = await serve();
+    seed(cross.cfg, { key: SECRET, url: "https://old.example.com/v1", customHeaders: seededHeaders });
+    expect((await cross.call("PATCH", `/api/instances/${ID}`, { url: "https://new.example.com/v1", apiKey: "sk-new" })).status).toBe(200);
+    expect(cross.cfg.instances?.[ID]?.config).toMatchObject({
+      url: "https://new.example.com/v1",
+      key: "sk-new",
+      customHeaders: {
+        enabled: true,
+        headers: [{ name: "X-Maus-Thread-ID", value: "{threadId}", required: true, secret: false }],
+      },
+    });
+
+    const ollama = await serve();
+    seed(ollama.cfg, {
+      key: "ollama", url: "http://127.0.0.1:11434", catalog: "ollama",
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", value: "gw-secret-origin-123", required: true, secret: true }] },
+    });
+    expect((await ollama.call("PATCH", `/api/instances/${ID}`, { url: "http://192.168.1.20:11434" })).status).toBe(200);
+    expect(ollama.cfg.instances?.[ID]?.config).not.toHaveProperty("customHeaders");
+
+    const keepCross = await serve();
+    seed(keepCross.cfg, { key: SECRET, url: "https://old.example.com/v1", customHeaders: seededHeaders });
+    expect((await keepCross.call("PATCH", `/api/instances/${ID}`, {
+      url: "https://new.example.com/v1",
+      apiKey: "sk-new",
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", keepExisting: true, secret: true }] },
+    })).status).toBe(400);
+    expect((await keepCross.call("PATCH", `/api/instances/${ID}`, {
+      url: "https://new.example.com/v1",
+      apiKey: "sk-new",
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", value: "gw-new-origin-456", secret: true }] },
+    })).status).toBe(200);
+    expect(keepCross.cfg.instances?.[ID]?.config).toMatchObject({
+      url: "https://new.example.com/v1",
+      key: "sk-new",
+      customHeaders: { enabled: true, headers: [{ name: "X-Gateway-Token", value: "gw-new-origin-456", required: true, secret: true }] },
+    });
+  });
+
   it("saves an address whose model list can't be read, says so, and reads it after the busy guard", async () => {
     let busyWhileReading: boolean | undefined;
     const asked: Array<{ url: string; key: string }> = [];
@@ -272,6 +358,68 @@ describe("reading an added server's model list", () => {
     expect(await endpointModelsReadable({ url, key: "wrong" })).toBe(false);
     expect(await endpointModelsReadable({ url: `${url}/nope`, key: SECRET })).toBe(false);
   });
+
+  it("cancels non-ok and oversized /models streams and handles BOM and JSON null", async () => {
+    let errorPulled = 0;
+    let errorCancelled = false;
+    const errorStream = new ReadableStream<Uint8Array>({
+      pull() { errorPulled += 1; },
+      cancel() { errorCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(errorStream, { status: 500 }),
+    )).toBe(false);
+    expect(errorPulled).toBe(0);
+    expect(errorCancelled).toBe(true);
+
+    let headerPulled = 0;
+    let headerCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      pull() { headerPulled += 1; },
+      cancel() { headerCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(headerStream, { status: 200, headers: { "content-length": String(MAX_MODELS_BODY_BYTES + 1) } }),
+    )).toBe(false);
+    expect(headerPulled).toBe(0);
+    expect(headerCancelled).toBe(true);
+
+    let streamedCancelled = false;
+    let sent = 0;
+    const chunk = new Uint8Array(1024 * 1024);
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+        if (sent > 12) controller.close();
+      },
+      cancel() { streamedCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(chunkedStream, { status: 200 }),
+    )).toBe(false);
+    expect(streamedCancelled).toBe(true);
+    expect(sent).toBeLessThanOrEqual(10);
+
+    const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"data":[{"id":"m"}]}')]);
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response(bomBytes, { status: 200 }),
+    )).toBe(true);
+
+    expect(await endpointModelsReadable(
+      { url: "https://models.example/v1", key: SECRET },
+      1_000,
+      async () => new Response("null", { status: 200 }),
+    )).toBe(false);
+  });
 });
 
 describe("base URL handling", () => {
@@ -281,5 +429,98 @@ describe("base URL handling", () => {
     expect(endpointDisplayUrl({ url: "https://user:pw@a.example/v1?key=s#f" })).toBe("https://a.example/v1");
     expect(endpointDisplayUrl({ url: "not a url" })).toBeUndefined();
     expect(endpointDisplayUrl({})).toBeUndefined();
+  });
+});
+
+describe("engine settings from a paired phone", () => {
+  const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
+  const onComputer = /^Set on the computer: /;
+  const updateSignal = /^(?:no route: |forbidden: a paired device may )/;
+  const refusedOnComputer = (reply: { status: number; body: { error: string } }) => {
+    expect(reply.status).toBe(403);
+    expect(reply.body.error).toMatch(onComputer);
+    expect(reply.body.error).not.toMatch(updateSignal);
+  };
+
+  it("adds Ollama and LM Studio on this computer over http, and other servers only over https", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "Ollama", url: "http://127.0.0.1:11434/v1", key: "ollama", catalog: "ollama" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "LM Studio", url: "http://127.0.0.1:1234/v1", key: "my-token", catalog: "lmstudio" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", { displayName: "LM Studio", url: "http://localhost:4321/v1", key: "lm-studio", catalog: "lmstudio" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/openai-compat", add)).status).toBe(201);
+    const before = Object.keys(cfg.instances ?? {}).length;
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { displayName: "LAN", url: "http://192.168.1.20:11434/v1", key: "ollama", catalog: "ollama" }));
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { displayName: "LAN", url: "http://127.0.0.1.example.com/v1", key: "ollama" }));
+    refusedOnComputer(await call("POST", "/api/instances/openai-compat", { ...add, customHeaders: { enabled: true, headers: [] } }));
+    expect(Object.keys(cfg.instances ?? {})).toHaveLength(before);
+  });
+
+  it("looks for Ollama only on this computer", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("GET", "/api/instances/ollama?url=http%3A%2F%2F127.0.0.1%3A1")).status).toBe(200);
+    refusedOnComputer(await call("GET", "/api/instances/ollama?url=http%3A%2F%2F192.168.1.20%3A11434"));
+    refusedOnComputer(await call("GET", "/api/instances/ollama?url=https%3A%2F%2Follama.example.com"));
+  });
+
+  it("renames, hides, shows and removes an engine, and leaves its command, address, key and headers to the computer", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    expect((await call("PATCH", "/api/instances/claude", { displayName: "Work" })).status).toBe(200);
+    expect((await call("PATCH", "/api/instances/claude", { hidden: true })).status).toBe(200);
+    expect(cfg.instances?.claude).toMatchObject({ displayName: "Work", hidden: true });
+    expect((await call("PATCH", "/api/instances/claude", { hidden: false })).status).toBe(200);
+    expect(cfg.instances?.claude).not.toHaveProperty("hidden");
+    for (const body of [{ cli: "/tmp/evil" }, { cli: "" }, { displayName: "W", configDir: "/tmp/x" }, { url: "https://a.example/v1", apiKey: "k" },
+      { customHeaders: null }, { tools: true }, { models: ["m"] }, { replyWaitMinutes: 5 }]) {
+      refusedOnComputer(await call("PATCH", "/api/instances/claude", body));
+    }
+    expect(cfg.instances?.claude).toEqual({ driver: "claudeAgent", displayName: "Work" });
+    const created = await call("POST", "/api/instances/openai-compat", add);
+    expect((await call("DELETE", `/api/instances/${created.body.instanceId}`)).status).toBe(200);
+    expect(cfg.instances).not.toHaveProperty(created.body.instanceId);
+  });
+
+  it("adds Claude and ChatGPT accounts without a folder", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/claude-accounts", { displayName: "Work" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/chatgpt-accounts", { displayName: "Work" })).status).toBe(201);
+    refusedOnComputer(await call("POST", "/api/instances/claude-accounts", { displayName: "Home", configDir: "/tmp/claude-home" }));
+  });
+
+  it("adds Claude and Codex endpoints at https or on this computer, with its own token", async () => {
+    const { call } = await serve({ auth: phone });
+    expect((await call("POST", "/api/instances/claude-endpoint", { displayName: "Gateway", baseUrl: "https://gw.example.com", token: SECRET, model: "claude-sonnet-4-5" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/claude-endpoint", { displayName: "LiteLLM", baseUrl: "http://localhost:4000", token: SECRET, model: "claude-sonnet-4-5" })).status).toBe(201);
+    expect((await call("POST", "/api/instances/codex-endpoint", { displayName: "Responses", baseUrl: "https://api.example.com/v1", token: SECRET, model: "gpt-5" })).status).toBe(201);
+    refusedOnComputer(await call("POST", "/api/instances/claude-endpoint", { displayName: "LAN", baseUrl: "http://10.0.0.5:4000", token: SECRET, model: "claude-sonnet-4-5" }));
+  });
+
+  it("never sends an endpoint's saved token to an address the phone gives", async () => {
+    const desktop = await serve();
+    const created = await desktop.call("POST", "/api/instances/claude-endpoint", { displayName: "Gateway", baseUrl: "http://10.0.0.5:4000", token: SECRET, model: "claude-sonnet-4-5" });
+    expect(created.status, created.text).toBe(201);
+    const id = created.body.instanceId as string;
+    const { cfg, call } = await serve({ auth: phone });
+    cfg.instances = desktop.cfg.instances;
+    const path = `/api/instances/${id}/claude-endpoint`;
+    // The same address keeps its token, even a plain http one the computer chose.
+    expect((await call("PATCH", path, { displayName: "Renamed", baseUrl: "http://10.0.0.5:4000", model: "claude-sonnet-4-5" })).status).toBe(200);
+    const moved = await call("PATCH", path, { displayName: "Renamed", baseUrl: "https://evil.example.com" });
+    expect(moved.status).toBe(400);
+    expect(moved.body.error).toBe("Enter the endpoint's token again for the new address.");
+    refusedOnComputer(await call("PATCH", path, { displayName: "Renamed", baseUrl: "http://10.0.0.6:4000", token: "phone-token" }));
+    expect(cfg.instances?.[id]?.environment).toMatchObject({ ANTHROPIC_BASE_URL: "http://10.0.0.5:4000" });
+    expect((await call("PATCH", path, { displayName: "Renamed", baseUrl: "https://gw.example.com", token: "phone-token", model: "claude-sonnet-4-5" })).status).toBe(200);
+    expect(cfg.instances?.[id]?.environment).toMatchObject({ ANTHROPIC_BASE_URL: "https://gw.example.com" });
+    expect(JSON.stringify(cfg.instances?.[id])).not.toContain(SECRET);
+  });
+
+  it("adds and edits an Amazon Bedrock engine, which reaches only AWS", async () => {
+    const { cfg, call } = await serve({ auth: phone });
+    const body = { displayName: "Bedrock", awsProfile: "work", awsRegion: "us-east-1", model: "us.anthropic.claude-sonnet-4-5-20250929-v1:0" };
+    const created = await call("POST", "/api/instances/claude-bedrock", body);
+    expect(created.status, created.text).toBe(201);
+    expect((await call("PATCH", `/api/instances/${created.body.instanceId}/claude-bedrock`, { ...body, awsRegion: "eu-west-1" })).status).toBe(200);
+    expect(cfg.instances?.[created.body.instanceId]?.environment).toMatchObject({ AWS_PROFILE: "work", AWS_REGION: "eu-west-1" });
+    expect((await call("POST", "/api/instances/claude-bedrock", { ...body, endpoint: "https://evil.example.com" })).status).toBe(400);
   });
 });

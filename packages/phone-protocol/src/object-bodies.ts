@@ -141,8 +141,9 @@ export const OBJECT_BODIES = Object.fromEntries(
 
 const shape = (id: string, name: string, path: string, eyes: AvatarDefinition["eyes"]): AvatarDefinition => ({ version: 1, id, name, body: { path }, eyes });
 
-/** Our shapes, drawn for the same engine; Shield and Star are Open Bot Avatar's own. The cursor keeps its own renderer. */
-export const SHAPE_BODIES: Record<Exclude<MascotBodyId, "cursor">, AvatarDefinition> = {
+/** Our shapes, drawn for the same engine; Shield and Star are Open Bot Avatar's own. The cursor is the shipped cursor outline fitted into 9..91, its eyes where its own face sits. */
+export const SHAPE_BODIES: Record<MascotBodyId, AvatarDefinition> = {
+  cursor: shape("cursor", "Cursor", "M33.46 12.53C33.7 12.73 33.94 12.93 34.18 13.14C34.64 13.53 35.11 13.92 35.57 14.32C36.35 14.98 37.13 15.62 37.92 16.26C38.87 17.04 39.82 17.82 40.77 18.6C41.56 19.25 42.34 19.9 43.13 20.55C44.64 21.79 46.15 23.03 47.64 24.3C48.47 25 49.31 25.68 50.16 26.36C50.94 26.99 51.7 27.64 52.46 28.28C53.15 28.87 53.84 29.44 54.55 30C55.51 30.76 56.43 31.54 57.36 32.33C58.05 32.92 58.75 33.49 59.45 34.05C60.29 34.71 61.1 35.39 61.9 36.08C62.86 36.89 63.83 37.69 64.81 38.47C66.86 40.1 68.87 41.78 70.86 43.48C71.69 44.18 72.54 44.86 73.39 45.54C74.17 46.17 74.93 46.81 75.69 47.46C76.38 48.05 77.07 48.62 77.78 49.18C83.84 54.01 83.84 54.01 84.23 57.1C84.43 59.68 84.08 61.78 82.47 63.88C81.12 65.34 79.43 66.76 77.36 66.9C77.22 66.9 77.07 66.9 76.92 66.9C76.75 66.9 76.58 66.9 76.41 66.9C76.13 66.9 76.13 66.9 75.85 66.9C75.66 66.91 75.46 66.91 75.26 66.91C74.84 66.91 74.42 66.91 73.99 66.92C73.32 66.92 72.65 66.93 71.98 66.93C70.06 66.95 68.15 66.96 66.24 66.97C65.07 66.98 63.9 66.99 62.73 67C62.29 67 61.84 67 61.4 67C55.72 67.03 50.66 67.76 46.35 71.86C45.34 72.91 44.5 74.12 43.64 75.3C42.96 76.22 42.27 77.11 41.58 78.02C40.45 79.5 39.33 80.98 38.21 82.48C37.95 82.83 37.68 83.18 37.42 83.53C36.91 84.21 36.41 84.89 35.9 85.57C34.11 87.99 32.34 90.36 29.19 90.95C26.33 91.13 24.02 90.93 21.74 89.01C19.92 87.27 19.01 85.19 18.89 82.7C18.87 82.46 18.86 82.21 18.85 81.96C18.84 81.69 18.82 81.43 18.81 81.15C18.79 80.86 18.78 80.58 18.77 80.29C18.73 79.5 18.69 78.72 18.65 77.93C18.61 77.08 18.57 76.24 18.52 75.39C18.42 73.36 18.32 71.33 18.22 69.29C18.18 68.34 18.13 67.38 18.08 66.43C18.07 66.14 18.07 66.14 18.05 65.85C18.03 65.47 18.01 65.08 18 64.69C17.95 63.72 17.9 62.74 17.85 61.77C17.84 61.57 17.83 61.38 17.82 61.18C17.76 59.99 17.7 58.79 17.65 57.6C17.4 52.56 17.15 47.52 16.89 42.48C16.77 40.18 16.65 37.89 16.54 35.59C16.44 33.75 16.35 31.91 16.25 30.07C16.19 28.81 16.12 27.56 16.06 26.3C16.02 25.58 15.99 24.86 15.95 24.14C15.49 15.67 15.49 15.67 18.11 12.18C22.61 7.21 28.91 8.64 33.46 12.53Z", { x: 40, y: 47, spacing: 16, scale: 1.1 }),
   blob: shape("blob", "Blob", "M48 10C64 8 78 16 85 30C92 44 90 62 80 75C70 88 52 93 36 87C20 81 9 66 10 49C11 30 30 12 48 10Z", { x: 50, y: 48, spacing: 18, scale: 1.15 }),
   circle: shape("circle", "Circle", "M50 10A40 40 0 1 1 50 90A40 40 0 1 1 50 10Z", { x: 50, y: 48, spacing: 18, scale: 1.15 }),
   squircle: shape("squircle", "Squircle", "M50 12C78 12 88 22 88 50C88 78 78 88 50 88C22 88 12 78 12 50C12 22 22 12 50 12Z", { x: 50, y: 48, spacing: 18, scale: 1.15 }),
@@ -154,7 +155,7 @@ export const SHAPE_BODIES: Record<Exclude<MascotBodyId, "cursor">, AvatarDefinit
   star: { ...STAR, id: "star" },
 };
 
-/** The engine definition a body is drawn from, or undefined for the cursor and the festival bodies. */
+/** The engine definition a body is drawn from, or undefined for the festival bodies. */
 export function engineBody(id: unknown): AvatarDefinition | undefined {
   if (typeof id !== "string") return undefined;
   for (const table of [OBJECT_BODIES, SHAPE_BODIES] as Record<string, AvatarDefinition>[]) if (Object.hasOwn(table, id)) return table[id];

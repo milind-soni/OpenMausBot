@@ -45,8 +45,10 @@ describe("OpenMausBot's own listeners", () => {
     devTools = [42001];
     expect(listeners.has(41001)).toBe(true);
     expect(listeners.has(42001)).toBe(false);
+    devTools = [42002];
+    expect(listeners.has(42002)).toBe(false);
     now = 2_000;
-    expect(listeners.has(42001)).toBe(true);
+    expect(listeners.has(42002)).toBe(true);
     expect(listeners.has(3000)).toBe(false);
   });
 
@@ -275,6 +277,19 @@ describe("a session's gate once its browser has ended", () => {
       expect(again).toBeGreaterThan(0);
     } finally {
       squatter.close();
+      await egress.close();
+    }
+  });
+
+  it("forgets cached port and pending notices when released with forget: true", async () => {
+    const egress = new BrowserEgress();
+    egress.configure({ host: "server", config: () => undefined });
+    try {
+      await egress.open("temp:ephemeral-1");
+      await egress.release("temp:ephemeral-1", { forget: true });
+      expect(egress.sessions()).toEqual([]);
+      expect(egress.takeNotice("temp:ephemeral-1")).toBeNull();
+    } finally {
       await egress.close();
     }
   });

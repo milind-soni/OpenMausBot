@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Task } from "@/state/store";
 import { setThreadsUnfolded } from "@/lib/thread-fold-preferences";
-import { SidebarThreadLabels } from "./SidebarThreadLabels";
+import { setShowThreads } from "@/lib/thread-preferences";
+import { SidebarThreadLabels, ThreadFoldChevron } from "./SidebarThreadLabels";
 
 const now = Date.now();
 const task = (threadId: string, title: string, hoursAgo: number, extra: Partial<Task> = {}): Task =>
@@ -45,5 +46,28 @@ describe("a bot's threads unfolded under its row in Simple mode", () => {
     expect(marked()).toEqual(["deck"]);
     render(research());
     expect(marked()).toEqual([]);
+  });
+});
+
+describe("threads in the sidebar, turned on while the app is on Simple", () => {
+  const labels = () => [...host.querySelectorAll("[data-thread-label]")].map((row) => row.getAttribute("data-thread-label"));
+  const chevron = (bot: Bot) => flushSync(() => root.render(createElement(ThreadFoldChevron, { bot, dispatch: vi.fn() })));
+
+  it("lists every bot's threads under its row, with New thread where the fold was, and folds back only when turned off", () => {
+    setThreadsUnfolded("research", false);
+    render(research());
+    expect(labels()).toEqual([]);
+    chevron(research());
+    expect(host.querySelector("[data-bot-threads-fold]")).not.toBeNull();
+
+    flushSync(() => setShowThreads(true));
+    render(research());
+    expect(labels()).toEqual(["pricing", "home", "deck"]);
+    chevron(research());
+    expect([host.querySelector("[data-bot-threads-fold]"), host.querySelector("[data-bot-new-thread]")?.getAttribute("data-bot-new-thread")]).toEqual([null, "research"]);
+
+    flushSync(() => setShowThreads(false));
+    render(research());
+    expect(labels()).toEqual([]);
   });
 });

@@ -1,14 +1,26 @@
+import { createHash } from "node:crypto";
+import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
 import { z } from "zod";
 
 const sendIdSchema = z.string().regex(/^[A-Za-z0-9_-]{16,80}$/).optional();
 
-export function parseSendId(value: string | null | undefined): string | undefined {
+export function parseSendId(value: unknown): string | undefined {
   const parsed = sendIdSchema.safeParse(value);
   if (!parsed.success) {
     throw Object.assign(new Error("sendId must be a client-generated id"), { status: 400 });
   }
   return parsed.data;
+}
+
+export function taskCreationKey(
+  value: unknown, ownerId: string, auth: RequestAuth,
+  actorKey: (auth: RequestAuth & { kind: "session" }) => string,
+): string | undefined {
+  const sendId = parseSendId(value);
+  if (!sendId) return undefined;
+  const caller = auth.kind === "session" ? ["session", actorKey(auth)] : ["loopback", auth.trust, auth.companionDevice];
+  return createHash("sha256").update(JSON.stringify([ownerId, caller, sendId])).digest("base64url");
 }
 
 export type AcceptedSendMatch =
@@ -37,8 +49,16 @@ export function acceptedSendMatch(
   return { kind: "match", message };
 }
 
+/** The sequencer key of a send to one bot's thread (acceptDirectSend). */
+export const directSendKey = (botId: string, threadId: string, sendId: string): string => `bot:${botId}:${threadId}:${sendId}`;
+
 export class SendSequencer {
   private readonly inFlight = new Map<string, { fingerprint: string; result: Promise<unknown> }>();
+
+  /** A send with this key is being accepted now: a caller that arrives now shares its receipt and adds no line of its own. */
+  pending(key: string): boolean {
+    return this.inFlight.has(key);
+  }
 
   async run<T>(
     key: string | undefined,

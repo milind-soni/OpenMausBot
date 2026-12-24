@@ -177,6 +177,9 @@
         "properties": {
           "page": {
             "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
           }
         }
       }
@@ -189,6 +192,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
@@ -360,6 +366,9 @@
           },
           "report_back": {
             "type": "boolean"
+          },
+          "helper": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -369,7 +378,7 @@
       }
     },
     {
-      "name": "burst",
+      "name": "swarm",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -465,6 +474,24 @@
       }
     },
     {
+      "name": "show_draft",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
       "name": "show_html",
       "inputSchema": {
         "type": "object",
@@ -524,6 +551,13 @@
           },
           "live": {
             "type": "boolean"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "owner"
+            ]
           }
         },
         "required": [
@@ -549,6 +583,53 @@
       }
     },
     {
+      "name": "pin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "widget": {
+            "type": "object"
+          },
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "size",
+          "widget"
+        ]
+      }
+    },
+    {
+      "name": "unpin_widget",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "widget_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id"
+        ]
+      }
+    },
+    {
       "name": "post_to_room",
       "inputSchema": {
         "type": "object",
@@ -558,6 +639,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "thread_id": {
             "type": "string"
           },
           "attach_voice_note": {
@@ -573,6 +657,29 @@
         "required": [
           "group_id",
           "message"
+        ]
+      }
+    },
+    {
+      "name": "react",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
         ]
       }
     },
@@ -755,7 +862,6 @@
                     },
                     "mcpServers": {
                       "type": "array",
-                      "maxItems": 20,
                       "items": {
                         "type": "string"
                       }
@@ -856,6 +962,7 @@
               "anthropicApiKey",
               "openrouterApiKey",
               "mistralApiKey",
+              "minimaxApiKey",
               "cerebrasApiKey",
               "groqApiKey",
               "greenferenceApiKey",
@@ -1219,7 +1326,8 @@
             "type": "string",
             "enum": [
               "list",
-              "events"
+              "events",
+              "script"
             ]
           },
           "trigger_id": {
@@ -1289,7 +1397,8 @@
                   "weekly",
                   "daily",
                   "interval",
-                  "cron"
+                  "cron",
+                  "event"
                 ]
               },
               "expression": {
@@ -1381,6 +1490,9 @@
               }
             }
           },
+          "automation_id": {
+            "type": "string"
+          },
           "event_config": {
             "type": "object"
           },
@@ -1392,6 +1504,9 @@
             ]
           },
           "timeout_minutes": {
+            "type": "integer"
+          },
+          "max_ai_runs_per_day": {
             "type": "integer"
           },
           "clear_timeout": {
@@ -1411,6 +1526,15 @@
             ]
           },
           "run_on_startup": {
+            "type": "boolean"
+          },
+          "script": {
+            "type": "string"
+          },
+          "script_args": {
+            "type": "object"
+          },
+          "clear_script": {
             "type": "boolean"
           },
           "app": {
@@ -1479,7 +1603,9 @@
               "file_changed",
               "process_running",
               "process_gone",
-              "bot_idle"
+              "bot_idle",
+              "thread_idle",
+              "thread_settled"
             ]
           },
           "url": {
@@ -1495,6 +1621,48 @@
             "type": "string"
           },
           "bot": {
+            "type": "string"
+          },
+          "others": {
+            "type": "array",
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "properties": {
+                "thread": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "thread"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "all",
+              "any"
+            ]
+          },
+          "thread": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "succeeded"
+            ]
+          },
+          "automation_id": {
             "type": "string"
           },
           "follow_up": {
@@ -1530,6 +1698,34 @@
         },
         "required": [
           "id"
+        ]
+      }
+    },
+    {
+      "name": "automation_event",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "automation_id",
+          "id",
+          "type"
         ]
       }
     },
@@ -1581,6 +1777,9 @@
           },
           "speakReplies": {
             "type": "boolean"
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",
@@ -1645,6 +1844,13 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "forget"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -1776,6 +1982,8 @@
               "set",
               "show_card",
               "places",
+              "about",
+              "doctor",
               "theme",
               "set_theme",
               "add_theme_asset",
@@ -1904,6 +2112,31 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "agent_browser_script",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 50000
+          },
+          "view": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {

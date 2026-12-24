@@ -3,8 +3,12 @@ import { isAppOrigin } from "./web-panels";
 
 /** Security: a published site is untrusted content. Its frame keeps the site's own origin (so it runs like a normal
  * site, with its own storage) and gets scripts, forms and new tabs, never the top window, downloads, pointer lock or
- * a way out of the sandbox. A site on the app's own origin is never framed (`showable`). */
+ * a way out of the sandbox. A site on the app's own origin is never framed (`showable`); an owner-only
+ * page is the one exception, framed with OWNER_PAGE_FRAME_SANDBOX. */
 export const SITE_FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups";
+/** Security: an owner-only page loads from the app's own address, so its frame never gets the app's origin. The server
+ * also answers it with a CSP sandbox that keeps it in an opaque origin. */
+export const OWNER_PAGE_FRAME_SANDBOX = "allow-scripts allow-forms allow-popups";
 /** A card's small picture of the site: it only has to draw itself. */
 export const SITE_THUMB_SANDBOX = "allow-scripts allow-same-origin";
 /** What neither frame may ask the browser for. */
@@ -42,13 +46,19 @@ export function onPublishedAppsChange(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** The address of something a bot put online, or undefined when this build cannot read the one it was handed: a
+ * record from the server, or a link a bot wrote, may carry a spelling `new URL` refuses. */
+export function publishedAppUrl(value: string | null | undefined): URL | undefined {
+  if (!value) return undefined;
+  try { return new URL(value); } catch { return undefined; }
+}
+
 /** The app in the loaded list that this address is inside. */
 export function knownPublishedApp(href: string): PublishedApp | undefined {
-  let url: URL;
-  try { url = new URL(href); } catch { return undefined; }
+  const url = publishedAppUrl(href);
+  if (!url) return undefined;
   return known.find((app) => {
-    if (!app.url) return false;
-    const base = new URL(app.url);
-    return url.origin === base.origin && url.pathname.startsWith(base.pathname);
+    const base = publishedAppUrl(app.url);
+    return base !== undefined && url.origin === base.origin && url.pathname.startsWith(base.pathname);
   });
 }

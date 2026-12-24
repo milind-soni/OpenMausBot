@@ -39,12 +39,18 @@ pnpm control:omb doctor --url http://127.0.0.1:PORT
 Mutating commands refuse silent port discovery. This prevents a verification
 recipe from sending messages to the user's running app by accident.
 
+Run `pnpm demo:team` for a disposable two-bot handoff and approved inventory check. Pass a Playwright Chromium browser to `runTeam` in `examples/embedded-team.mjs` to use a local test page instead of the in-memory handler.
+
+For the headless platform, run `pnpm demo:platform` from the repository root. It launches and closes its own fixture, simulates user approval and verifies a two-step workflow with a local MCP server. Run `pnpm demo:recovery` to include the packaged backup, verification and restore drill.
+
 ## Drive
 
 Use only mapped, tested commands:
 
 - [The headless command line](headless-cli.md)
 - [Chat turns](chat-turns.md)
+- [Queued webhooks and Python workers](automation-queues.md)
+- [Browser WebSocket delivery and the SSE fallback](websocket-browser.md)
 - [OpenAI reply readout](openai-readout.md)
 - [Conversation context compaction](context-compaction.md)
 - [Work summaries and engine hooks](digests.md)
@@ -57,6 +63,7 @@ Use only mapped, tested commands:
 - [Profile proposal and credential-card lifecycle](proposal-cards.md)
 - [Full Access without duplicate approvals](full-access.md)
 - [Bots changing app settings, and the guards Full access cannot skip](app-settings.md)
+- [Bots that know OpenMausBot: its docs and a read-only setup check](self-help.md)
 - [Gmail draft creation, send approval and revision](gmail-drafts.md)
 - [Exact command allowlist UI and saved rules](command-allowlist.md)
 - [The safety floor: a never-list no grant can allow](safety-floor.md)
@@ -68,6 +75,7 @@ Use only mapped, tested commands:
 - [Native dictation retention and send-to-stop](dictation.md)
 - [Proactive routines and the brief](proactive-routines.md)
 - [Waits: tell me when, with no AI while waiting](waits.md)
+- [Deterministic thread waits and event automations](deterministic-automations.md)
 - [Check-backs: a bot comes back later by itself](check-backs.md)
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
@@ -81,16 +89,19 @@ Use only mapped, tested commands:
 - [Phone web app installation and safe areas](phone-web-app.md)
 - [Welcome flow and guided tour](onboarding.md)
 - [Channels](channels.md)
+- [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
+- [Room meetings](room-meetings.md)
+- [Scheduled room messages](room-message-routines.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)
 - [Engines and Doctor](engines.md)
 - [Pi shell timeout bounds and recovery after tool errors](pi-shell-timeouts.md)
 - [Cline engine and native loopback qualification](cline.md)
-- [Grok steering a running turn](grok-steering.md)
 - [Claude coordination and turn-scoped tools](claude-tool-lifecycle.md)
 - [Codex bot instructions](codex-instructions.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
+- [Claude subagent transcript isolation](claude-subagents.md)
 - [Codex helper event isolation](codex-helpers.md)
 - [Qwen model route selection](qwen-models.md)
 - [Kimi subscription and Platform model selection](kimi-models.md)
@@ -128,6 +139,9 @@ creating, switching between and recovering named local environments by hand on
 a packaged desktop install; the control surface cannot drive it, so it is not
 in the map above.
 
+The [Show and tell fixture](point-and-tell.md) checks capture routing, safe retries,
+picture preview and cropping, reply recovery and Stop in an isolated renderer and server.
+
 The [talk shortcut recipe](talk-shortcut.md) checks hold-to-talk from any app, the
 reply box and the Quick asks chat by hand on a packaged side-by-side build; the
 control surface cannot drive a global shortcut or the microphone, so it is not
@@ -154,6 +168,9 @@ The [bot contact cards fixture](bot-contact-cards.md) checks the AgentMail,
 AgentPhone, Vapi and Telnyx cards: a pasted key that is refused, replaced and
 deleted on Disconnect, kept in a header and out of every listing, against a
 loopback stand-in for Vapi.
+
+The [Telegram fixtures](telegram.md) exercise private chats, groups, topics, photos,
+voice notes and Team Cloud permissions with simulated Telegram and speech APIs.
 
 The [Postiz fixture](postiz.md) checks the Apps page's Postiz card in the Social
 category: Postiz Cloud's sign-in and an API key for a person's own Postiz, the
@@ -190,6 +207,10 @@ another Cloud, with a loopback Admin and the real app in a disposable preview.
 The [embedded server recovery smoke](desktop-server-recovery.md) crashes real
 Electron-owned fixture servers, verifies bounded recovery and private access,
 and proves quit cancels recovery without replaying an interrupted fixture turn.
+
+The [SSH server setup runs](ssh-install.md) set up a server from the real
+desktop app over SSH on a throwaway Docker machine: install, pairing, a
+relaunch through the reopened tunnel, Update and Uninstall.
 
 The [Tailscale discovery fixture](tailscale.md) checks standalone macOS CLI mode
 and HTTP tailnet endpoint refresh without touching a real Tailscale installation.
@@ -326,8 +347,8 @@ endpoint in Settings and its turn against the fake Claude CLI: its own
 directory, its model and routing, the token kept out of the engine list, and
 edits that keep the saved token.
 
-The [provider recovery recipe](provider-recovery.md) verifies real Grok image
-transport and Claude authentication against loopback APIs, plus scoped thread
+The [provider recovery recipe](provider-recovery.md) verifies real Claude
+authentication and OpenCode permissions against loopback APIs, plus scoped thread
 approvals and provider safety errors in an isolated desktop UI.
 
 The [automatic recovery fixture](automatic-recovery.md) checks opt-in, one-shot
@@ -358,6 +379,14 @@ server, with manual steps for real Google access and playback.
 The [DeepSeek speech fixture](deepseek-speech.md) checks the shared DeepSeek
 key, the Stella/Tide choice, WAV synthesis and DeepSeek transcription against an
 offline provider in an isolated server.
+
+The [chat and startup performance checks](chat-performance.md) measure shared
+conversation traversal and indexed helper recovery, with isolated restart, fork
+and composer workflows.
+
+The [cloud idle-memory checks](cloud-idle-memory.md) compare search-worker and
+comparison-cache lifetimes, including constrained Linux measurements and mixed
+chat, search and document-comparison tasks in an isolated fixture.
 
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility

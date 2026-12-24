@@ -273,7 +273,9 @@ test("every lent screen argument is one the driver itself defines, with the same
     "launch_app.session", "list_apps.session", "list_windows.app", "list_windows.session", "move_cursor.delivery_mode", "move_cursor.target",
     "press_key.post_action_wait", "press_key.target", "right_click.post_action_wait", "scroll.post_action_wait", "scroll.target",
     "set_agent_cursor_motion.effects", "set_agent_cursor_motion.style", "set_agent_cursor_motion.timing", "set_value.post_action_wait",
-    "start_session.cursor_motion", "start_session.cursor_theme", "type_text.post_action_wait", "type_text.target", "zoom.session"];
+    "start_session.cursor_badge", "start_session.cursor_motion", "start_session.cursor_theme", "type_text.post_action_wait", "type_text.target",
+    "zoom.session", ...["click", "double_click", "drag", "hotkey", "press_key", "right_click", "scroll", "set_value", "type_text"]
+      .map(tool => `${tool}.ui_tree_revision`)];
   assert.deepEqual(dropped.sort(), [...pathsAndCommands, ...notYetLent].sort());
   assert.equal(lentScreenArguments("get_desktop_state", undefined).arguments !== undefined, true);
   assert.match(lentScreenArguments("get_desktop_state", { screenshot_out_file: "/tmp/x" }).error, /not allowed/);

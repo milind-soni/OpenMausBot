@@ -2,14 +2,15 @@ import { useRef, useState, type RefObject } from "react";
 
 import { t } from "@/lib/i18n";
 import { canCompactConversation } from "@/lib/context-warning";
-import { threadCommandFromComposer, type ComposerSlashCommand } from "@/lib/composer-commands";
+import { newThreadPrompt, threadCommandFromComposer, type ComposerSlashCommand } from "@/lib/composer-commands";
 import { visibleMessages, type Action, type Bot } from "@/state/store";
 import { announceArchiveNotice } from "./bot-archive";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useContextAction } from "./ContextWarning";
 
-export function conversationCommands(): ComposerSlashCommand[] {
+export function conversationCommands(started: boolean): ComposerSlashCommand[] {
   return [
+    ...(started ? [{ kind: "command" as const, id: "new" as const, label: "/new" as const, description: t("composer.command.newDesc") }] : []),
     { kind: "command", id: "archive", label: "/archive", description: t("composer.command.archiveDesc") },
     { kind: "command", id: "delete", label: "/delete", description: t("composer.command.deleteDesc") },
     { kind: "command", id: "compact", label: "/compact", description: t("contextMenu.compact") },
@@ -17,10 +18,14 @@ export function conversationCommands(): ComposerSlashCommand[] {
   ];
 }
 
-export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, threads, title, busy, dispatch, returnFocusRef, clearText, onCleared }: {
+export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, threads, title, busy, dispatch, returnFocusRef, clearText, onCleared, threadActions, started }: {
   text: string;
   bot: Bot | undefined;
   threadId: string;
+  /** Archive, delete, compact, and context need a real conversation. `/new` does not. */
+  threadActions: boolean;
+  /** False on a blank thread, where `/new` is hidden and a bare `/new` does nothing. */
+  started: boolean;
   /** The conversation the person set as main, opened after this one leaves the list when it is not archived. */
   mainThreadId: string | undefined;
   /** The bot's conversations, for the next active one when there is no main to open. */
@@ -33,7 +38,11 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
   onCleared: () => void;
 }) {
   const botId = bot?.id;
-  const command = botId ? threadCommandFromComposer(text) : null;
+  const parsed = threadCommandFromComposer(text);
+  const newPrompt = parsed === "new" ? newThreadPrompt(text) : "";
+  // A room has no bot. A bare /new there clears the box. /new plus text stays a normal room message.
+  const command = parsed !== "new" ? (botId && threadActions ? parsed : null) : (newPrompt && !botId ? null : "new");
+  const freshPrompt = command === "new" ? newPrompt : "";
   const [confirming, setConfirming] = useState(false);
   const contextMenu = useRef<{ open: () => void }>(null);
   const compact = useContextAction();
@@ -47,6 +56,11 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
     if (target) dispatch({ type: "switchTask", botId, threadId: target });
   };
   const run = () => {
+    if (command === "new") {
+      onCleared();
+      if (botId && started) dispatch({ type: "newTask", botId });
+      return;
+    }
     if (!command || !bot || !botId) return;
     if (command === "context") {
       clearText();
@@ -101,5 +115,5 @@ export function useComposerThreadCommand({ text, bot, threadId, mainThreadId, th
       returnFocusRef={returnFocusRef}
     />
   );
-  return { command, run, dialog, contextMenu };
+  return { command, freshPrompt, run, dialog, contextMenu };
 }

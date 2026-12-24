@@ -1,6 +1,8 @@
 import type { Bot, ConfigStatus, Group, GroupDefaultResponder } from "@/state/store";
 import { tagsEveryone } from "../../shared/everyone-mention";
 import { departmentMentions, taggableDepartments } from "../../shared/department-mention";
+import type { MentionablePerson } from "../../shared/person-mention";
+import { mentionsOnlyTeammates } from "../../shared/person-only-mention";
 import { resolveMentions } from "../../shared/room-mentions";
 import { t } from "./i18n";
 
@@ -61,6 +63,7 @@ export function roomRouteForComposer<T extends { id: string; name: string; secti
   members: T[],
   group: Pick<Group, "defaultResponder">,
   picked: readonly string[] = [],
+  people: readonly MentionablePerson[] = [],
 ): { responders: T[]; ambiguous: boolean } {
   const available = members.filter((member) => !member.hidden);
   if (tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return { responders: available, ambiguous: false };
@@ -68,6 +71,7 @@ export function roomRouteForComposer<T extends { id: string; name: string; secti
   if (mentioned.ambiguous.length) return { responders: [], ambiguous: true };
   const tagged = [...new Set([...mentioned.bots, ...departmentMentions(text, available)])];
   if (tagged.length) return { responders: tagged, ambiguous: false };
+  if (mentionsOnlyTeammates(text, { people, botNames: available.map((one) => one.name) })) return { responders: [], ambiguous: false };
   const fallback = effectiveDefaultResponder(group, available);
   if (fallback.kind === "everyone" || fallback.kind === "auto") return { responders: available, ambiguous: false };
   const lead = fallback.kind === "member" ? available.find((member) => member.id === fallback.botId) : undefined;
@@ -107,4 +111,35 @@ export function goalCoordinatorForComposer<
     if (configured) return configured;
   }
   return available.find((member) => member.chiefOfStaff) ?? available[0] ?? null;
+}
+
+/** Who answers a /btw side question in a room: the bot the question names, else the one already answering beside this
+ * thread (`open`), else the bot that would lead a /goal here, the room's lead. @everyone names no one bot. `sameName`:
+ * the question @-tags a name several members share and none was picked, so it must not be sent until one is. */
+export function sideQuestionBotForComposer<
+  T extends { id: string; name: string; hidden?: boolean; chiefOfStaff?: boolean },
+>(
+  text: string,
+  members: T[],
+  group: Pick<Group, "defaultResponder">,
+  picked: readonly string[] = [],
+  open?: string,
+): { bot: T | null; sameName: T[] | null } {
+  const available = members.filter((member) => !member.hidden);
+  const mentioned = resolveMentions(text, available, picked);
+  const named = mentioned.ambiguous.length ? undefined : [...mentioned.bots, ...departmentMentions(text, available)][0];
+  const bot = named ?? available.find((member) => member.id === open) ?? goalCoordinatorForComposer("", available, group);
+  return { bot, sameName: mentioned.ambiguous[0] ?? null };
+}
+
+/** The room's refusal for a line that @-tags a shared name, shown before a /btw leaves the composer. */
+export function sameNameNotice(sharing: readonly { name: string; title?: string; chiefOfStaff?: boolean }[]): string {
+  const choices = sharing.map((bot) => {
+    const role = bot.title?.trim() || (bot.chiefOfStaff ? t("server.rooms.sameName.chief") : "");
+    return role ? t("server.rooms.sameName.choice", { name: bot.name, role }) : bot.name;
+  });
+  const name = sharing[0]?.name ?? "";
+  return choices.length === 2
+    ? t("server.rooms.sameName.two", { name, first: choices[0]!, second: choices[1]! })
+    : t("server.rooms.sameName.many", { name, count: choices.length, choices: choices.join("; ") });
 }

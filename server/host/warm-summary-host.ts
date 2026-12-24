@@ -115,6 +115,7 @@ export function keptAfterSummary(messages: readonly Message[], session: string, 
     session,
     ...(before?.config !== undefined ? { config: before.config } : {}),
     ...(before?.effort !== undefined ? { effort: before.effort } : {}),
+    ...(before?.model !== undefined ? { model: before.model } : {}),
     ...(through !== undefined ? { through } : {}),
     ids: [],
   };
@@ -205,7 +206,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
         const stale = waited && !control.awaited() ? control.stale() : null;
         if (stale) return { ok: false, reason: `${stale.reason} (after waiting for a free slot)`, retry: stale.retry };
         if (plan.way === "native") return native(target, control);
-        return await deps.fold(target, control.signal) ? { ok: true } : { ok: false, reason: "the conversation does not need a summary yet" };
+        return await deps.fold(target, control.signal) ? { ok: true } : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
       }, { signal: control.signal, urgent: control.awaited, onWait: () => { waited = true; } });
     },
     waiting: ({ threadId }) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: COMPACTION_STARTED_LINE, ok: true } }); },
@@ -245,5 +246,3 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     },
   };
 }
-
-export type WarmSummaryHost = ReturnType<typeof createWarmSummaryHost>;

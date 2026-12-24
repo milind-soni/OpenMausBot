@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread } from "./main-thread.ts";
+import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle } from "./main-thread.ts";
 
 const first = { threadId: "first", createdAt: 1 };
 const later = { threadId: "later", createdAt: 2 };
@@ -14,15 +14,16 @@ describe("a bot's main thread", () => {
     expect(mainThread([...tasks, newest])).toBe("first");
   });
 
-  it("is the thread the person chose while it is open, else the oldest open one", () => {
+  it("honours an open choice and falls back to the last written conversation when it disappears", () => {
     const tasks = [{ ...latest, askedAt: 10 }, { ...later, askedAt: 30 }, { ...first, askedAt: 20 }];
     expect(mainThread(tasks, "later")).toBe("later");
     expect(mainThread([{ ...latest, archivedAt: 5 }, later, first], "latest")).toBe("first");
     expect(mainThread([{ ...latest, routineRunId: "run" }, later, first], "latest")).toBe("first");
-    expect(mainThread(tasks, "deleted")).toBe("first");
+    expect(mainThread(tasks, "deleted")).toBe("later");
+    expect(mainThread([...tasks, { threadId: "gone", createdAt: 4, askedAt: 60, archivedAt: 61 }], "gone")).toBe("later");
   });
 
-  it("moves to the next oldest open conversation only when it is archived or deleted", () => {
+  it("defaults to the next oldest open conversation without a saved choice", () => {
     expect(mainThread([latest, later, { ...first, archivedAt: 9 }])).toBe("later");
     expect(mainThread([latest, later])).toBe("later");
   });
@@ -74,11 +75,22 @@ describe("the main thread a bot keeps", () => {
     expect(mainThreadToKeep(tasks, "latest")).toBeUndefined();
   });
 
-  it("is the oldest open conversation a person started once the saved thread is archived or deleted, wherever they last wrote", () => {
-    expect(mainThreadToKeep([latest, { ...later, askedAt: 30 }, { ...first, archivedAt: 40 }], "first")).toBe("later");
-    expect(mainThreadToKeep([{ ...latest, askedAt: 50 }, later], "first")).toBe("later");
-    expect(mainThreadToKeep([latest, later, { ...first, archivedAt: 40 }], "first", "latest")).toBe("later");
-    expect(mainThreadToKeep([latest, { ...later, openedBy: { botId: "teammate" } }], "first", "later")).toBe("latest");
+  it("uses the Clear main rule after deletion and archive, skipping newer archived chats and runs", () => {
+    const written = { ...latest, askedAt: 50 };
+    const live = [written, { ...later, askedAt: 30 }, { threadId: "run", createdAt: 4, askedAt: 60, routineRunId: "run" }];
+    const archived = { ...first, askedAt: 70, archivedAt: 80 };
+    for (const remaining of [live, [...live, archived]]) {
+      expect(mainThreadToKeep(remaining, "first", "later")).toBe("latest");
+      expect(mainThreadToKeep(remaining, "first", "later")).toBe(mainThreadToKeep(remaining, undefined, "later"));
+    }
+    expect(mainThreadToKeep([latest, { ...later, askedAt: 30 }, archived], "first")).toBe("later");
+    expect(mainThreadToKeep([written, later, first], "latest")).toBeUndefined();
+  });
+
+  it("uses the open selection when nobody wrote, then the oldest open thread", () => {
+    expect(mainThreadToKeep([latest, later, { ...first, archivedAt: 40 }], "first", "latest")).toBe("latest");
+    expect(mainThreadToKeep([latest, { ...later, openedBy: { botId: "teammate" } }], "first", "later")).toBe("later");
+    expect(mainThreadToKeep([latest, later], "first", "first")).toBe("later");
   });
 
   it("is the oldest open thread a bot opened once the saved thread is archived or deleted and the person has no other open", () => {
@@ -108,5 +120,24 @@ describe("a thread saved on a routine as the oldest one", () => {
     expect(wasOldestThread([latest, later, { ...first, routineRunId: "run" }], "later")).toBe(true);
     expect(wasOldestThread([latest, { ...later, routineRunId: "run" }], "later")).toBe(false);
     expect(wasOldestThread([latest, later], "deleted")).toBe(false);
+  });
+});
+
+describe("the main thread's title on the wire", () => {
+  const titled = (title: string, extra: object = {}) => ({ threadId: "main", title, ...extra });
+  const shown = (task: ReturnType<typeof titled>, main = "main") => withMainThreadTitle([task], main)[0].title;
+
+  it("is Main, not the first message or a generated title", () => {
+    expect(shown(titled("hey there, good morning", { titleMode: "automatic", titleFromFirstMessage: true }))).toBe("Main");
+    expect(shown(titled("Weekly planning", { titleMode: "automatic" }))).toBe("Main");
+    expect(shown(titled("New thread"))).toBe("Main");
+    expect(shown(titled("hey there", { titleFromFirstMessage: true }))).toBe("Main");
+  });
+
+  it("keeps a name a person gave it, and every other thread's title", () => {
+    expect(shown(titled("My plans", { titleMode: "manual" }))).toBe("My plans");
+    expect(shown(titled("Named before title modes"))).toBe("Named before title modes");
+    expect(shown(titled("plan my week", { titleMode: "automatic" }), "other")).toBe("plan my week");
+    expect(withMainThreadTitle([titled("New thread")], undefined)[0].title).toBe("New thread");
   });
 });

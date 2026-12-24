@@ -166,6 +166,13 @@ describe("what each host lets a bot's browser reach", () => {
     }
   });
 
+  it("keeps OpenMausBot's own ports shut inside an allow entry, as the owner's switch already does", async () => {
+    const entry = { allowed: () => true, localNetwork: false };
+    expect(await decide("server", "172.18.0.1:8799", ["172.18.0.1"], entry)).toBe("omb");
+    // The entry still opens the rest of that range.
+    expect(await decide("server", "172.18.0.1:5432", ["172.18.0.1"], entry)).toBeNull();
+  });
+
   it("refuses when any address a name resolves to is refused", async () => {
     expect(await decide("cloud", "mixed.example:443", ["93.184.215.14", "10.0.0.1"])).toBe("local-network");
   });

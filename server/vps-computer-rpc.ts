@@ -44,6 +44,7 @@ const queues = new Map<string, Promise<unknown>>();
 export function forgetVpsComputers(): void {
   for (const botId of children.keys()) dropChild(botId);
   targets.clear();
+  queues.clear();
 }
 
 /** The turn's bot serves its VPS computer's tools from here: remembers the target and drops a child that points at
@@ -126,7 +127,9 @@ export async function vpsComputerTurn(turn: {
       return failure(error);
     }
   });
-  queues.set(turn.botId, queued.then(() => undefined, () => undefined));
+  const nextQueue = queued.then(() => undefined, () => undefined);
+  queues.set(turn.botId, nextQueue);
+  void nextQueue.finally(() => { if (queues.get(turn.botId) === nextQueue) queues.delete(turn.botId); });
   let onAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(interrupted());

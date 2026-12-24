@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { api, type InstanceInfo } from "@/state/store";
@@ -6,15 +7,18 @@ import { useShowInstances } from "@/state/use-show-instances";
 import { EngineCard, EngineSections, RefreshEngines, engineReady } from "./EngineLibrary";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
+import type { EngineCliReason } from "../../shared/engine-cli-reason";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
-import { AntigravitySwitchCli } from "./AntigravitySwitchCli";
+import { ApiKeyEngineManage, EngineSetup, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
+import { CliUpdatesProvider, EngineUpdate, cliUpdateStatus, useCliUpdate } from "./CliUpdates";
 import { AppCopyNotice } from "./EngineAppCopy";
 import { forgetAppCopySwitches } from "@/state/engine-install";
 import { AccountsCard, AddAccount, accountGroupOf, accountGroupTitle, accountsReady, type AccountGroup } from "./EngineAccounts";
 import { engineDisplayName } from "@/lib/engine-name";
 import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
+import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
 import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
@@ -37,6 +41,7 @@ interface ProbeResult {
   ok: boolean;
   version?: string;
   message?: string;
+  messageCode?: EngineCliReason;
 }
 
 function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
@@ -147,7 +152,7 @@ function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
       {probe && !probe.ok && probe.message && (
         <div role="alert" className="flex gap-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-2 text-[12px] leading-relaxed text-warning">
           <TriangleAlert size={13} className="mt-0.5 shrink-0" />
-          <span>{t("engines.testFailed", { message: probe.message })}</span>
+          <span>{t("engines.testFailed", { message: localizedEngineCliReason(probe.message, probe.messageCode) })}</span>
         </div>
       )}
       {probe?.ok && probe.version && (
@@ -352,7 +357,7 @@ function EngineAccountAction({ instance, action, cli = false, removeBody = "acco
     setRunning(true);
     setError(null);
     try {
-      const path = `/api/instances/${encodeURIComponent(instance.instanceId)}${remove ? "" : "/auth/sign-out"}`;
+      const path = `/api/instances/${encodeURIComponent(instance.instanceId)}${remove ? "" : instance.ownSignIn ? "/own-auth/sign-out" : "/auth/sign-out"}`;
       await showInstances(await api(path, { method: remove ? "DELETE" : "POST" }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -387,6 +392,22 @@ function AntigravityAddAccount({ source }: { source: InstanceInfo }) {
   </>;
 }
 
+/** A Claude subscription account on a Team Cloud: the person's own sign-in, which only their own chats use. */
+function OwnSignIn({ instance, note = false }: { instance: InstanceInfo; note?: boolean }) {
+  const signedIn = instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
+  const [renewing, setRenewing] = useState(false);
+  return <div data-own-sign-in={instance.instanceId} className="mt-3 space-y-2">
+    <p className="text-[12px] text-ink-secondary">{t("engines.ownSignIn.note")}</p>
+    {signedIn && <>
+      <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engines.ownSignIn.signedIn")}</p>
+      <ClaudeSignInFacts account={instance.snapshot.account} />
+      {!note && !renewing && <ClaudeRenewal account={instance.snapshot.account} onSignIn={() => setRenewing(true)} />}
+      <EngineAccountAction instance={instance} action="signOut" />
+    </>}
+    {(signedIn ? renewing : !note) && <ClaudeSignIn key={instance.instanceId} instance={instance} own onDone={signedIn ? () => setRenewing(false) : undefined} />}
+  </div>;
+}
+
 function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: boolean }) {
   const policyNote = instance.policy && <p className="mb-2 text-[12px] leading-relaxed text-ink-secondary">
     <span className="font-medium text-ink">{t("policy.managedBy", { organization: instance.policy.organizationName })}</span> · {instance.policy.reason}
@@ -394,6 +415,10 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   if (instance.trialCredit) return <EngineCard instance={instance} bare={bare}>
     <p data-trial-credit={instance.trialCredit} className="text-[13px] leading-relaxed text-ink-secondary">{t(instance.trialCredit === "used_up" ? "engines.trialCreditUsedUp"
       : instance.trialCredit === "ended" ? "engines.trialCreditEnded" : engineReady(instance) ? "engines.trialCredit" : "engines.trialCreditOwn")}</p>
+  </EngineCard>;
+  if (instance.readOnly && instance.ownSignIn) return <EngineCard instance={instance} bare={bare}>
+    {policyNote}
+    <OwnSignIn instance={instance} />
   </EngineCard>;
   if (instance.readOnly) return <EngineCard instance={instance} bare={bare}>
     {policyNote}
@@ -411,18 +436,19 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       {isAddedServer(instance) && <div className="mt-3"><EngineAccountAction instance={instance} action="remove" removeBody="claudeEndpoints.removeBody" /></div>}
       {/* The setup panel that first said so is gone once the engine is Ready. */}
       {engineReady(instance) && <AppCopyNotice instance={instance} className="mt-3" />}
-      {instance.snapshot.update && <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className="mt-3" quiet />}
-      <AntigravitySwitchCli instance={instance} />
+      <EngineUpdate instance={instance} className="mt-3" />
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
-      {engineReady(instance) && instance.snapshot.authenticated === true && (
+      {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
         instance.authentication?.method === "device-code"
           ? <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
           : instance.authentication?.method === "paste-code" && (
             <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engineSetup.claude.connectedAccount")}</p>
           )
       )}
+      {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
-      {instance.driverKind !== "antigravityAgent" && engineReady(instance) && instance.snapshot.authenticated === true && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key" && (
+      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key"
+        && ((engineReady(instance) && instance.snapshot.authenticated === true) || instance.snapshot.paidPlanRequired === "login") && (
         <div data-engine-sign-out={instance.instanceId} className="mt-3"><EngineAccountAction instance={instance} action="signOut" cli /></div>
       )}
       {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}
@@ -439,14 +465,18 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   );
 }
 
-/** "Ready", "Not set up", "Needs attention": the status first, with its 6 px dot. */
+/** Installed but not signed in. Most people never signed in to this one, so it reads as a quiet fact with Sign in beside
+ * it, not as a warning. */
+const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state === "available" && instance.snapshot.authenticated === false;
+
+/** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
 function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
   if (ready) {
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
   }
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
-  if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: "warning", text: t("settings.ai.attention") };
+  if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
   const needs = instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
@@ -458,15 +488,17 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
   instance: InstanceInfo; ready: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
 }) {
   const status = simpleStatus(instance, ready);
+  const cli = useCliUpdate(instance);
+  const cliStatus = ready && cli ? cliUpdateStatus(cli.row) : null;
   return <>
     <div data-simple-engine={instance.instanceId} className={cn("flex items-center gap-3 px-4", compact && !ready && !status.tone ? "min-h-11 py-1.5" : "min-h-16 py-3")}>
       <SettingsMark><InstanceProviderMark instance={instance} size={18} subtle /></SettingsMark>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-[14px] leading-5 text-ink">{accountGroupOf(instance) === "antigravity" ? accountGroupTitle("antigravity") : instance.displayName}</span>
-        {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}</span>}
+        {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp")}
+        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
       </button>
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}
@@ -505,6 +537,17 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   offerModelgo?: boolean;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
+  const focus = useEngineFocus();
+  useEffect(() => {
+    if (!focus) return;
+    const asked = rows.find((instance) => instance.instanceId === focus.instanceId);
+    // An AI with no row here (hidden, or an account its provider's row stands for) is not asked for again later.
+    if (!asked) return finishEngineFocus(focus);
+    setOpened(asked.instanceId);
+    if (!more.open && !main.includes(asked)) more.onToggle();
+    // Only a new request opens a provider: the person's own folding afterwards stands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
   const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined || hasGeminiServer([instance]));
@@ -512,8 +555,13 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   const others = rows.filter((instance) => !featured.includes(instance) && instance !== modelgo);
   // A hidden Gemini server comes back through its own hidden row; adding another would only make a second one.
   const gemini = offerGemini && !hidden.some((provider) => provider.driverKind === "openai-compat" && provider.displayName === GEMINI_PRESET.name);
-  const main = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
-    ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "cursorAgent");
+  const placed = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
+    ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "grokBuild");
+  // The ones in use come first, each half in its own order. The sponsor's row keeps the place its own rule gave it.
+  const inUse = (entry: InstanceInfo | "google-ai-studio") => entry !== "google-ai-studio" && isReady(entry);
+  const sponsorAt = modelgo ? placed.indexOf(modelgo) : -1, rest = placed.filter((entry) => entry !== modelgo);
+  const main = [...rest.filter(inUse), ...rest.filter((entry) => !inUse(entry))];
+  if (modelgo && sponsorAt >= 0) main.splice(sponsorAt, 0, modelgo);
   const folded = others.length + hidden.length;
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;
@@ -575,6 +623,15 @@ export function AiSignInSettings() {
   </div></AdminOnly>;
 }
 
+/** A Team Cloud member who isn't an admin: only their own Claude subscription sign-in, which only their own chats use. */
+export function OwnSignInSettings() {
+  const own = useStoreSelector((s) => s.instances.filter((instance) => instance.readOnly && instance.ownSignIn), sameFields);
+  if (own.length === 0) return null;
+  return <div data-own-sign-in-settings="" className="flex flex-col gap-3 px-4">
+    {own.map((instance) => <EngineRow key={instance.instanceId} instance={instance} />)}
+  </div>;
+}
+
 export function EnginesSettings({ simple = false, more }: { simple?: boolean; more?: { id: string; open: boolean; onToggle: () => void } }) {
   const state = useStoreSelector((s) => ({ instances: s.instances, policy: s.config?.managedPolicy }), sameFields);
   // Leaving Settings ends the "now uses the copy OpenMausBot installed" lines.
@@ -595,14 +652,15 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
       : <EngineRow instance={instance} bare={bare} />;
   };
 
-  if (simple && more) return <>
+  if (simple && more) return <CliUpdatesProvider>
     <SimpleEngines rows={rows} isReady={isReady} renderEngine={renderEngine} more={more} offerGemini={!hostedWorkspace && !hasGeminiServer(state.instances)}
       offerModelgo={modelgoOfferable(state.policy)} />
     {orphanEndpoints && <div className="px-4"><ClaudeEndpoints /><ClaudeBedrockEndpoints /></div>}
     {orphanCodexEndpoints && <div className="px-4"><CodexEndpoints /></div>}
-  </>;
+  </CliUpdatesProvider>;
 
   return (
+    <CliUpdatesProvider>
     <div className="flex min-w-0 flex-col gap-6 pb-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-60 space-y-2 px-4">
@@ -617,5 +675,6 @@ export function EnginesSettings({ simple = false, more }: { simple?: boolean; mo
       <HiddenEngines />
       <CacheKeepWarmSettings />
     </div>
+    </CliUpdatesProvider>
   );
 }

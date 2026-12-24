@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { useOnCall } from "./call";
 import { isLiveCallRunning, useLiveMedia, type LiveMediaPhase } from "./live-call-media";
 
@@ -10,7 +10,7 @@ export function useReportCallPresence(): void {
   const onCall = useOnCall();
   const { phase } = useLiveMedia();
   const active = callInProgress(onCall, phase);
-  useEffect(() => {
+  useLayoutEffect(() => {
     void window.ogb?.callActive?.(active);
   }, [active]);
 }

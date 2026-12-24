@@ -5,6 +5,7 @@ import type { McpChangeRequest } from "../../shared/mcp-request.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { audienceWithin } from "../bot-visibility.ts";
+import { audienceOf } from "../department-access.ts";
 import { SERVER_PREFIXES } from "../drivers/agents-bridge.ts";
 import { MCP_CONFIG_BUSY, runsElsewhere, type McpConfig, type McpConfigRefusal } from "../host/mcp-config.ts";
 import { MCP_KEY_EXPIRED, type McpApplied, type McpCardAction, type McpUpdateFields } from "../host/mcp-requests.ts";
@@ -60,7 +61,7 @@ export interface InternalMcpDeps {
   policyRefusal(name: string, server: StoredMcpServer): string | undefined;
   /** A team that uses only the servers its admins add: no server is added from a chat, whoever asks. */
   addRefusal?(): string | undefined;
-  signOut(name: string, url: string): Promise<void>;
+  signOut(name: string, url: string): Promise<unknown>;
   /** The person this turn acts for, testing their own connection to a personal server. */
   testAs(name: string, url: string): { oauth: McpOAuthManager; key?: { header: string; value: string } } | null;
   /** `server`: the name the redeemed keys are for. A ref kept in the Vault comes back as a `vault:<id>` pointer, never its value. */
@@ -101,7 +102,7 @@ export type McpCall = { action: McpAction; name?: string };
 /** The names of the other bots `given` holds, leaving out hidden ones and any whose audience is narrower than the
  * sender's: everyone who sees the sender's chat or room may see the names, so a restricted bot's name stays with its own audience. */
 export function otherBotsGiven(bots: readonly BotRecord[], sender: BotRecord, given: (bot: BotRecord) => boolean): string[] {
-  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(sender.visibility, bot.visibility) && given(bot)).map((bot) => bot.name);
+  return bots.filter((bot) => bot.id !== sender.id && !bot.hidden && audienceWithin(audienceOf(sender), audienceOf(bot)) && given(bot)).map((bot) => bot.name);
 }
 
 export function createInternalMcpRoutes(deps: InternalMcpDeps): RouteHandler {

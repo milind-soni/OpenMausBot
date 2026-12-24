@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, type Bot } from "@/state/store";
-import { forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
+import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
@@ -38,11 +38,12 @@ const folderCount = () => host.querySelectorAll('[data-sidebar-folder-label="tax
 beforeEach(() => {
   localStorage.clear();
   forgetSidebarShowAllForTests();
+  forgetSidebarCollapsedFoldersForTests();
 });
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("folder header count with archived threads", () => {
-  it("shows 0 when a folder holds only hidden archived threads, offers Show all, and shows 2 once Show all is enabled", async () => {
+  it("shows 0 when a folder holds only archived threads, which stay in the Archived group with no Show all to offer", async () => {
     await mount(makeBot([
       { threadId: "open-main", title: "Main chat", createdAt: 10 },
       { threadId: "arch-1", title: "Q1 filing", createdAt: 5, projectId: "taxes", archivedAt: 20 },
@@ -52,14 +53,8 @@ describe("folder header count with archived threads", () => {
     expect(folderCount()).toBe("0");
     expect(host.querySelector('[data-sidebar-project="taxes"] [data-sidebar-thread-row]')).toBeNull();
     expect(host.querySelector('[data-sidebar-project="taxes"]')?.textContent).not.toContain("No threads yet");
-    const showAll = host.querySelector<HTMLButtonElement>('[data-sidebar-folder-show-all="taxes"]');
-    expect(showAll).not.toBeNull();
-
-    await act(async () => {
-      showAll!.click();
-    });
-    expect(folderCount()).toBe("2");
-    expect(host.querySelectorAll('[data-sidebar-project="taxes"] [data-sidebar-thread-row]')).toHaveLength(2);
+    expect(host.querySelector('[data-sidebar-folder-show-all="taxes"]')).toBeNull();
+    expect(host.querySelector("[data-sidebar-archived-threads]")?.textContent).toContain("2");
     await unmount();
   });
 

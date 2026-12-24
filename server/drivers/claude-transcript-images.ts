@@ -27,6 +27,7 @@ const PROJECT_DIR_MAX = 200;
 /** The copy of a transcript as it was before its latest fold. */
 export const FOLD_BACKUP_SUFFIX = ".before-image-fold";
 
+const MAX_COUNTED_TRANSCRIPTS = 512;
 const counted = new Map<string, { stamp: string; total: number }>();
 
 export interface FoldResult {
@@ -103,7 +104,7 @@ const stampOf = (stat: Stats) => `${stat.size}:${stat.mtimeMs}`;
 /** Images in one version of a transcript, counted once per version; rows that never say "image" are not parsed. */
 function imagesIn(file: string, stat: Stats): number {
   const stamp = stampOf(stat), seen = counted.get(file);
-  if (seen?.stamp === stamp) return seen.total;
+  if (seen?.stamp === stamp) { counted.delete(file); counted.set(file, seen); return seen.total; }
   let total = 0;
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.includes('"image"')) continue;
@@ -111,6 +112,8 @@ function imagesIn(file: string, stat: Stats): number {
       total += imageSlots(JSON.parse(line)).length;
     } catch { /* a half-written last line */ }
   }
+  counted.delete(file);
+  if (counted.size >= MAX_COUNTED_TRANSCRIPTS) counted.delete(counted.keys().next().value!);
   counted.set(file, { stamp, total });
   return total;
 }

@@ -11,6 +11,8 @@ export interface SharingState {
   connected?: boolean;
   /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
   problem?: string;
+  /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
+  why?: string;
   error?: string;
 }
 interface Workspace { id: string; name: string; origin: string }
@@ -79,6 +81,8 @@ export interface LendingSummary {
   terminal?: boolean;
   /** The menu shows the Clouds' terminal switch: a Cloud of the person's own is signed in here. */
   terminalSwitch?: boolean;
+  /** The servers of the person's own whose grant lends the terminal now, each by the identity it was proven as. */
+  serverCommands?: string[];
   busy: { env: string; action: string } | null;
   /** Computer control's latest state, null until it is first read. */
   screen: ScreenStatus | null;
@@ -161,7 +165,7 @@ export function createComputerSharing(options: {
   /** `env` is a server of the person's own, checked now: its identity, else null. */
   ownServer(env: Workspace): Promise<Identity | null>;
   /** Why `env` is not a server of the person's own, or null when it is. */
-  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "unreachable" | null>;
+  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | null>;
   /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once asked;
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;
@@ -185,6 +189,8 @@ export function createComputerSharing(options: {
   /** The move's project folders, lent to My Cloud with editing; rejects while that can't happen yet. */
   lendProjects(paths: string[], place?: { id: string; origin: string; name: string } | null): Promise<void>;
   paused(): boolean;
+  /** This computer is lent to `env` by the Cloud rules: whether that is paused, or null. */
+  ruled(env: Workspace): { paused: boolean; unsaved: boolean } | null;
   /** Stops every Cloud, across restarts too, until resume(); pauseError reports a pause that could not be saved. */
   pause(): void;
   resume(): Promise<void> | undefined;
@@ -197,4 +203,3 @@ export function createComputerSharing(options: {
   start(options?: { maintainer?: boolean }): void;
   close(): void;
 };
-export function sharedCuaConnection(connection: unknown): { mcpCommand: string; mcpArgs: string[]; mcpEnv?: Record<string, string> } | null;

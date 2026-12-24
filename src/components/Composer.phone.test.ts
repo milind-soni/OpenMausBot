@@ -101,6 +101,14 @@ describe("the phone composer", () => {
     expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).not.toContain("place");
   });
 
+  it.each([false, true])("keeps plain canvas behind the whole row in both modes (advanced: %s), the + as well as the pill", (advanced) => {
+    fixture.advanced = advanced;
+    render({ bot });
+    const backdrop = container.querySelector("[data-composer-backdrop]")!.className.split(" ");
+    expect(backdrop).toEqual(expect.arrayContaining(["bg-app", "top-0", "-bottom-3"]));
+    expect(backdrop).not.toContain("top-1/2");
+  });
+
   it("moves Advanced mode's row of buttons into the +", () => {
     fixture.advanced = true;
     render({ bot });
@@ -110,7 +118,7 @@ describe("the phone composer", () => {
     expect(fixture.call).toMatchObject({ inverse: true });
     openPlus();
     const keys = [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
-    expect(keys).toEqual(expect.arrayContaining(["attach", "teach", "place", "approval", "call:turns", "call:live"]));
+    expect(keys).toEqual(expect.arrayContaining(["attach", "place", "approval", "call:turns", "call:live"]));
     expect(item("place")?.textContent).toContain("Works on");
   });
 

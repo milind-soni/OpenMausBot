@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
 const FAKE = join(import.meta.dirname, "fake-compose-docker.mjs");
@@ -21,6 +22,24 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+// One fake docker for the whole file, answering over loopback: an update makes about 60 docker calls, and starting Node
+// for each was most of this file's time. Each install keeps its own state folder (FAKE_DOCKER_DIR), as before.
+let fakeDocker: ChildProcess | undefined;
+let fakeDockerPort = 0;
+// Loaded only where the file runs: Windows skips it, and loading it there failed with a SyntaxError.
+let client: (port: number) => string;
+beforeAll(async () => {
+  if (!posix) return;
+  ({ client } = await import("./fake-compose-docker.mjs"));
+  fakeDocker = spawn(process.execPath, [FAKE], { env: { ...process.env, FAKE_DOCKER_SERVE: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+  fakeDockerPort = await new Promise<number>((resolve, reject) => {
+    let said = "";
+    fakeDocker!.stdout!.on("data", (chunk) => { said += chunk; if (said.includes("\n")) resolve(Number(said.trim())); });
+    fakeDocker!.once("exit", (code) => reject(new Error(`the fake docker exited (${code}) before it listened`)));
+  });
+});
+afterAll(() => { fakeDocker?.stdin?.end(); fakeDocker?.kill(); });
 
 /** Every file under `dir` with its content: what "the data as it was" means. */
 function tree(dir: string, prefix = ""): Record<string, string> {
@@ -54,7 +73,7 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   copyFileSync(SCRIPT, join(deploy, "update.sh"));
   writeFileSync(join(deploy, "docker-compose.yml"), "services: {}\n");
   writeFileSync(join(deploy, ".env"), ENV);
-  writeFileSync(join(root, "bin", "docker"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+  writeFileSync(join(root, "bin", "docker"), client(fakeDockerPort));
   chmodSync(join(root, "bin", "docker"), 0o755);
   const next = { ...NEW, ...target };
   // A version that never answers is waited for; two seconds of that is enough here.
@@ -135,6 +154,51 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     );
     // The server was stopped, and seen to be stopped, before the copy.
     expect(calls.slice(calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("--entrypoint cp"))).some((call) => call.includes("{{.State.Running}}"))).toBe(true);
+  });
+
+  it("never moves an install whose bots run in the sandbox to an image without it, --allow-older or not", () => {
+    const boxed = "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n";
+    const refused = install();
+    writeFileSync(join(refused.deploy, ".env"), boxed);
+    for (const args of [[], ["--image", NEW.refs[1]!, "--allow-older"]]) {
+      const run = refused.run(args);
+      expect(run.status, run.stdout + run.stderr).toBe(4);
+      expect(run.said.at(-1)).toBe("This install runs its bots in the sandbox, and 0.1.151 has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again.");
+    }
+    expect(refused.env()).toBe(boxed);
+    expect(refused.copies()).toEqual([]);
+    expect(refused.calls()).not.toContain("compose stop");
+    expect(refused.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
+    expect(refused.journal()).toBe(false);
+    // An image with the sandbox goes ahead, and so does any image where the install has no sandbox to lose.
+    const sandboxed = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] });
+    writeFileSync(join(sandboxed.deploy, ".env"), boxed);
+    const updated = sandboxed.run();
+    expect(updated.status, updated.stdout + updated.stderr).toBe(0);
+    expect(sandboxed.state().containers.omb).toMatchObject({ image: NEW.id, status: "running" });
+    const plain = install();
+    expect(plain.run().status).toBe(0);
+  });
+
+  it("takes the sandbox's settings out of .env when a rollback puts back a version without the sandbox", () => {
+    const box = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] });
+    writeFileSync(join(box.deploy, ".env"), "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
+    expect(box.run().status).toBe(0);
+    const back = box.run(["--rollback", "--yes"]);
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect(back.said).toContain("0.1.150 has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox.");
+    expect(box.env()).not.toContain("compose.box.yaml");
+    expect(box.env()).toContain("COMPOSE_FILE=docker-compose.yml\n");
+    expect(box.state().containers.omb).toMatchObject({ image: OLD.id, status: "running" });
+    // A version with the sandbox keeps its settings when it is the one put back.
+    const kept = install({ env: ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"] }, {});
+    const state = kept.state();
+    state.images[0].env = ["PATH=/usr/bin", "OMB_SERVER_IMAGE=1"];
+    writeFileSync(join(kept.fake, "state.json"), JSON.stringify(state));
+    writeFileSync(join(kept.deploy, ".env"), "DOMAIN=maus.example.test\nCOMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
+    expect(kept.run().status).toBe(0);
+    expect(kept.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(kept.env()).toContain("COMPOSE_FILE=docker-compose.yml:compose.box.yaml\n");
   });
 
   it("changes nothing when it is run again", () => {
@@ -454,6 +518,134 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     kept.setState({ images: [{ ...OLD, ...hardened }, { ...NEW, ...hardened }] });
     expect(kept.run().status).toBe(0);
     expect(kept.state().containers.omb.image).toBe(NEW.id);
+  });
+
+  // The three Caddyfiles the installer has written (127.0.0.1 ports, then sockets, then without the password hint).
+  const installerHandle = (proxy: string, hint: string) => `{$DOMAIN} {
+	encode zstd gzip
+
+	# Webhook ingress is designed to be reachable by third parties (it has its
+	# own per-hook secrets), so it sits outside any login. The path is passed
+	# through unchanged: the receiver routes on /hooks/<id>.
+	handle /hooks/* {
+		reverse_proxy ${proxy === "tcp" ? "127.0.0.1:8800" : "unix//run/openmausbot/hooks.sock"}
+	}
+
+	handle {
+${hint}
+		reverse_proxy ${proxy === "tcp" ? "127.0.0.1:8799" : "unix//run/openmausbot/http.sock"} {
+			# SSE: stream events as they arrive
+			flush_interval -1${proxy === "tcp" ? "" : `
+			# Compression is \`encode\`'s job above; the server would gzip its
+			# JSON on its socket otherwise, as for the phone tunnel.
+			header_up -Accept-Encoding`}
+		}
+	}
+}
+`;
+  const passwordHint = `		# Optional second wall in front of pairing (a shared password):
+		#   basic_auth {
+		#     {$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+		#   }
+		# and set both variables in .env (hash with \`caddy hash-password\`,
+		# every \`$\` doubled for Compose).`;
+  const pairingHint = `		# No password here: pairing is the login. A basic_auth block would need
+		# variables neither Compose file passes to Caddy, the installer rewrites
+		# this file on every run, and it would refuse clients that send their own
+		# Authorization header. For a second wall, use a tailnet or a firewall.`;
+  const adminRule = `	@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$
+	handle @platform_admin {
+		respond 404
+	}
+
+`;
+  const installerCompose = "# Written by MausBot's installer (deploy/install.sh)\nservices:\n  caddy:\n    image: caddy:2\n";
+
+  it.each([
+    ["ports", installerHandle("tcp", passwordHint)],
+    ["sockets with the password hint", installerHandle("socket", passwordHint)],
+    ["sockets", installerHandle("socket", pairingHint)],
+  ])("adds the platform admin rule to the installer's Caddyfile (%s), checked by Caddy, and rolls back its exact file", (_shape, old) => {
+    const box = install();
+    const file = join(box.deploy, "Caddyfile");
+    writeFileSync(join(box.deploy, "compose.yaml"), installerCompose);
+    writeFileSync(file, old);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(old.replace("\n\thandle {\n", `\n${adminRule}\thandle {\n`));
+    expect(box.calls().filter((call) => call.includes("caddy validate"))).toEqual([
+      expect.stringMatching(/^compose run --rm --no-deps -T -v \S+\/Caddyfile\.update\.tmp:\/etc\/caddy\/Caddyfile\.update:ro caddy caddy validate /),
+    ]);
+    expect(box.calls()).toContain("compose up -d --no-build --no-deps --force-recreate caddy");
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(old);
+  });
+
+  // The rule is a second wall (the server refuses that route through any proxy): a Caddyfile it can't be placed in, or
+  // that Caddy refuses with it, stays as it is, and the update goes on.
+  it.each([
+    ["a second site with its own handle", "{$DOMAIN} {\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\nstatus.example.test {\n\thandle {\n\t\trespond \"ok\"\n\t}\n}\n"],
+    ["no handle", "{$DOMAIN} {\n\tencode gzip\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n"],
+    ["a comment after handle", "{$DOMAIN} {\n\thandle { # the app\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n"],
+    ["a matcher of the same name, which Caddy refuses twice", "{$DOMAIN} {\n\t@platform_admin path /admin/*\n\trespond @platform_admin 403\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n"],
+  ])("updates and leaves a Caddyfile with %s as it is", (_shape, old) => {
+    const box = install();
+    const file = join(box.deploy, "Caddyfile");
+    writeFileSync(join(box.deploy, "compose.yaml"), installerCompose);
+    writeFileSync(file, old);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    expect(box.state().containers.omb.image).toBe(NEW.id);
+    expect(readFileSync(file, "utf8")).toBe(old);
+    expect(box.calls().some((call) => call.includes("--force-recreate caddy"))).toBe(false);
+    expect(readdirSync(box.deploy).filter((name) => name.includes("update.tmp"))).toEqual([]);
+    expect(existsSync(join(box.deploy, ".update", "Caddyfile.before"))).toBe(false);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(old);
+    expect(box.run([]).status).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(old);
+  });
+
+  it("keeps the platform's private admin origin, its files and settings, through an update and a rollback", () => {
+    const box = install();
+    const admin = {
+      "compose.yaml": "# Written by MausBot's installer (deploy/install.sh)\nservices:\n  caddy:\n    image: caddy:2\n",
+      // Edited by hand, with the installer's platform rule kept.
+      Caddyfile: "{$DOMAIN} {\n\tencode gzip\n\theader X-Frame-Options DENY\n\t@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$\n" +
+        "\thandle @platform_admin {\n\t\trespond 404\n\t}\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n",
+      "compose.admin.yaml": "services:\n  caddy:\n    ports:\n      - \"127.0.0.1:8798:8798\"\n",
+      "admin.caddy": "import /etc/caddy/Caddyfile\n\nhttp://:8798 {\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n",
+    };
+    for (const [file, text] of Object.entries(admin)) writeFileSync(join(box.deploy, file), text);
+    const settings = "OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798\nCOMPOSE_FILE=compose.yaml:compose.admin.yaml\n";
+    writeFileSync(join(box.deploy, ".env"), ENV + settings);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    for (const [file, text] of Object.entries(admin)) expect(readFileSync(join(box.deploy, file), "utf8"), file).toBe(text);
+    expect(box.env()).toContain(settings);
+    expect(box.run(["--rollback", "--yes"]).status).toBe(0);
+    for (const [file, text] of Object.entries(admin)) expect(readFileSync(join(box.deploy, file), "utf8"), file).toBe(text);
+    expect(box.env()).toContain(settings);
+  });
+
+  it.each([
+    ["one bare handle, which takes the rule", "{$DOMAIN} {\n\tencode gzip\n\thandle {\n\t\treverse_proxy unix//run/openmausbot/http.sock\n\t}\n}\n", true],
+    ["no handle, which is left as it is", "{$DOMAIN} {\n\tencode gzip\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n", false],
+  ])("with the private admin origin on, updates over a Caddyfile edited by hand with %s, and keeps the origin's files", (_shape, old, rewritten) => {
+    const box = install();
+    const file = join(box.deploy, "Caddyfile");
+    const overlay = { "compose.admin.yaml": "services:\n  caddy:\n    ports:\n      - \"127.0.0.1:8798:8798\"\n",
+      "admin.caddy": "import /etc/caddy/Caddyfile\n\nhttp://:8798 {\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n" };
+    writeFileSync(join(box.deploy, "compose.yaml"), installerCompose);
+    writeFileSync(file, old);
+    for (const [name, text] of Object.entries(overlay)) writeFileSync(join(box.deploy, name), text);
+    const settings = "OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798\nCOMPOSE_FILE=compose.yaml:compose.admin.yaml\n";
+    writeFileSync(join(box.deploy, ".env"), ENV + settings);
+    const result = box.run([]);
+    expect(result.status, result.stdout).toBe(0);
+    expect(readFileSync(file, "utf8").includes("handle @platform_admin")).toBe(rewritten);
+    for (const [name, text] of Object.entries(overlay)) expect(readFileSync(join(box.deploy, name), "utf8"), name).toBe(text);
+    expect(box.env()).toContain(settings);
   });
 
   it("moves an install the installer made with Caddy in the server's network to the current files, and back on rollback", () => {

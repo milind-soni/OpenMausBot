@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { BotLibrary } from "../../shared/bot-library.ts";
@@ -11,7 +14,11 @@ import { createBotLibraryRoutes } from "./bot-library.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
-afterEach(async () => { await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done)))); });
+const folders: string[] = [];
+afterEach(async () => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
+});
 
 const ADA = { kind: "session", scopes: ["client"], session: { id: "s1", email: "ada@acme.test" } } as unknown as RequestAuth;
 const BOT = { id: "scout", threadId: "open", tasks: [{ threadId: "open" }, { threadId: "archived", archivedAt: 5 }, { threadId: "rui-private" }] };
@@ -20,6 +27,12 @@ const PAGE: PublishedPageRecord = { pageId: "aaaaaaaaaaaaaaaaaaaa", url: "https:
 
 async function fixture(seen: { bot: boolean; hidden: readonly string[] }) {
   const asked: string[][] = [];
+  const root = mkdtempSync(join(tmpdir(), "omb-bot-library-"));
+  folders.push(root);
+  for (const threadId of BOT.tasks.map((task) => task.threadId)) {
+    mkdirSync(join(root, threadId));
+    writeFileSync(join(root, threadId, `${threadId}.txt`), threadId);
+  }
   const rows: BotLibraryRows = {
     apps: (threadIds) => {
       asked.push([...threadIds]);
@@ -35,6 +48,7 @@ async function fixture(seen: { bot: boolean; hidden: readonly string[] }) {
     },
     pages: () => [PAGE],
     rows,
+    folder: (botId, threadId) => join(root, botId === BOT.id ? threadId : "wrong bot"),
   })];
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -48,7 +62,7 @@ async function fixture(seen: { bot: boolean; hidden: readonly string[] }) {
     const response = await fetch(`${base}${path}`, { method });
     return { status: response.status, body: await response.json() as BotLibrary & { error?: string } };
   };
-  return { call, asked };
+  return { call, asked, root };
 }
 
 describe("GET /api/bots/:id/library", () => {
@@ -66,14 +80,25 @@ describe("GET /api/bots/:id/library", () => {
     expect(answer.body.pages.map((page) => page.title)).toEqual(["Menu"]);
   });
 
+  it("lists the files in each of the bot's conversation folders, by path", async () => {
+    const { call, root } = await fixture({ bot: true, hidden: [] });
+    const answer = await call("GET", "/api/bots/scout/library");
+    expect(answer.body.folderFiles?.map((file) => [file.threadId, file.path]).sort()).toEqual([
+      ["archived", join(root, "archived", "archived.txt")],
+      ["open", join(root, "open", "open.txt")],
+      ["rui-private", join(root, "rui-private", "rui-private.txt")],
+    ]);
+  });
+
   it("never names anything from a conversation this viewer cannot read", async () => {
     const { call, asked } = await fixture({ bot: true, hidden: ["rui-private"] });
     const answer = await call("GET", "/api/bots/scout/library");
     expect(asked).toEqual([["open", "archived"]]);
-    expect(answer.body).toEqual({ pages: [], apps: [
+    expect({ ...answer.body, folderFiles: undefined }).toEqual({ pages: [], apps: [
       { threadId: "open", messageId: "app-open", at: 10, title: "App in open" },
       { threadId: "archived", messageId: "app-archived", at: 9, title: "App in archived" },
-    ], files: [] });
+    ], files: [], folderFiles: undefined });
+    expect(answer.body.folderFiles?.map((file) => file.threadId).sort()).toEqual(["archived", "open"]);
   });
 
   it("answers a bot the viewer cannot see, or one that does not exist, as not found, and leaves other paths alone", async () => {

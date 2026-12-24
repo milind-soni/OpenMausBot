@@ -24,6 +24,8 @@ export interface WelcomeViewer {
   cloudHome?: boolean;
   /** On a Team Cloud: the person's role there (owner, admin, member). */
   teamRole?: string;
+  /** On a Team Cloud: its own name, which the app calls it by. */
+  teamName?: string;
 }
 
 export const LOCAL_VIEWER: WelcomeViewer = { hosted: false, canSave: true };
@@ -37,13 +39,14 @@ export function spotlightsQuiet(viewer: WelcomeViewer | null): boolean {
 }
 
 export function welcomeViewer(session: unknown): WelcomeViewer {
-  const record = session && typeof session === "object" ? (session as { hosted?: unknown; scopes?: unknown; cloudHome?: unknown; team?: { role?: unknown } | null }) : {};
-  const teamRole = record.team?.role;
+  const record = session && typeof session === "object" ? (session as { hosted?: unknown; scopes?: unknown; cloudHome?: unknown; team?: { role?: unknown; name?: unknown } | null }) : {};
+  const teamRole = record.team?.role, teamName = record.team?.name;
   return {
     hosted: record.hosted === true,
     canSave: Array.isArray(record.scopes) ? record.scopes.includes("admin") : true,
     ...(record.cloudHome === true ? { cloudHome: true } : {}),
     ...(typeof teamRole === "string" ? { teamRole } : {}),
+    ...(typeof teamName === "string" && teamName.trim() ? { teamName: teamName.trim() } : {}),
   };
 }
 
@@ -74,13 +77,15 @@ export function completionPatch(now: Date = new Date()): { onboarding: { complet
  * corner notices until a reply, no spotlights). */
 export const MET_CHIEF_HINT = "met-chief-v1";
 
-/** The first run's record: done, and marked as the one that met the Chief (MET_CHIEF_HINT). */
+/** The first run's record: done, marked as the one that met the Chief (MET_CHIEF_HINT), and holding `also`. */
 export function firstRunPatch(
   record: OnboardingStatus | undefined,
   now: Date = new Date(),
+  also: readonly string[] = [],
 ): { onboarding: { completedAt: string; version: number; hintsSeen?: string[] } } {
   const have = record?.hintsSeen ?? [];
-  return { onboarding: { ...completionPatch(now).onboarding, ...(have.includes(MET_CHIEF_HINT) ? {} : { hintsSeen: [...have, MET_CHIEF_HINT] }) } };
+  const added = [MET_CHIEF_HINT, ...also].filter((hint, index, all) => !have.includes(hint) && all.indexOf(hint) === index);
+  return { onboarding: { ...completionPatch(now).onboarding, ...(added.length ? { hintsSeen: [...have, ...added] } : {}) } };
 }
 
 export function hintSeen(record: OnboardingStatus | undefined, id: string): boolean {
@@ -93,23 +98,6 @@ export function hintSeenPatch(
 ): { onboarding: { hintsSeen: string[] } } | null {
   if (hintSeen(record, id)) return null;
   return { onboarding: { hintsSeen: [...(record?.hintsSeen ?? []), id] } };
-}
-
-
-export type BeatId = "meet" | "chief";
-
-/** Every screen the first run can show, in the order it shows them. */
-export const BEAT_ORDER: readonly BeatId[] = ["meet", "chief"];
-
-/** Two screens, then the chat: meeting the app (and connecting an AI when none works), then the Chief of Staff. A hosted
- * place's admin only meets the app: their team's bots and Chief are already set up. */
-export function beatsFor(options: { hosted?: boolean }): BeatId[] {
-  return options.hosted ? ["meet"] : ["meet", "chief"];
-}
-
-/** Where a reloaded first run opens: the saved screen while it is offered, else the first. */
-export function resumeBeat(beats: readonly BeatId[], saved: BeatId | undefined): BeatId {
-  return saved && beats.includes(saved) ? saved : beats[0] ?? "meet";
 }
 
 export function onboardingCloudOffered(record: OnboardingStatus | undefined): boolean {

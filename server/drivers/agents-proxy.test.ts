@@ -50,6 +50,7 @@ let lastThreadBody: any = null;
 let threadCalls = 0;
 let threadsList: unknown = { threads: [] };
 let closeReply: unknown = {};
+let lastCloseBody: unknown = null;
 let lastThreadsUrl = "";
 let threadResponse: unknown = { threadId: "thread-new", title: "QA: PR #1", botId: "bot-asker", botName: "Asker", self: true, state: "running", limit: 3 };
 let computerRequests: { method: string; url: string; body: unknown }[] = [];
@@ -277,8 +278,13 @@ beforeAll(async () => {
       return;
     }
     if (req.method === "POST" && /^\/api\/internal\/threads\/[\w-]+\/close$/.test(req.url ?? "")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(closeReply));
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastCloseBody = JSON.parse(data || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(closeReply));
+      });
       return;
     }
     if (req.method === "POST" && req.url === "/api/internal/threads") {
@@ -659,15 +665,19 @@ describe("agents-proxy MCP surface", () => {
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
       "show_widget",
+      "show_draft",
       "show_html",
       "publish_page",
       "unpublish_page",
+      "pin_widget",
+      "unpin_widget",
       "post_to_room",
+      "react",
       "post_to_thread",
       "create_bot",
       "list_team_setup",
@@ -694,6 +704,7 @@ describe("agents-proxy MCP surface", () => {
       "wait_until",
       "list_waits",
       "cancel_wait",
+      "automation_event",
       "check_back",
       "propose_profile",
       "propose_model",
@@ -816,7 +827,7 @@ describe("agents-proxy MCP surface", () => {
     expect(JSON.stringify(create.inputSchema)).not.toMatch(/"oneOf"|"anyOf"|"allOf"|"const"/);
     expect(schedule.type).toBe("object");
     expect(schedule.required).toEqual(["type"]);
-    expect(schedule.properties.type.enum).toEqual(["once", "weekly", "daily", "interval", "cron"]);
+    expect(schedule.properties.type.enum).toEqual(["once", "weekly", "daily", "interval", "cron", "event"]);
     expect(schedule.properties.expression.description).toContain("0 9 L * *");
     expect(schedule.properties.expression.description).toContain("MON#2");
     expect(schedule.properties.timeZone.description).toContain("IANA");
@@ -1003,8 +1014,8 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.inputSchema.required).toEqual(["title", "message"]);
-    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back"]);
-    expect(start.description).toContain("Open a separate job on yourself");
+    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back", "helper"]);
+    expect(start.description).toMatch(/^Use for separate jobs asked for, or a second model's opinion\. Opens a job on yourself/);
     expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
     expect(start.description).toContain("do not retry it");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
@@ -1077,6 +1088,25 @@ describe("agents-proxy MCP surface", () => {
       expect(text).toContain("finish your turn");
       expect(lastThreadBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", title: "Review: GPT", message: "Review the diff.",
         modelSelection, reportBack: true });
+    } finally {
+      threadResponse = previous;
+    }
+  });
+
+  it("start_thread helper forwards helper with report_back, and is refused without it", async () => {
+    const previous = threadResponse;
+    threadResponse = { receipts: [{ botId: "bot-asker", outcome: "queued", detail: "handed to the coordinator", requestId: "asg-help-1", threadId: "thread-help" }],
+      self: true, reportBack: true, title: "Research: lenses", botId: "bot-asker", threadId: "thread-help", requestId: "asg-help-1" };
+    try {
+      const res = await callTool("start_thread", { title: "Research: lenses", message: "Find three lens options.", report_back: true, helper: true });
+      expect(res.result.isError).toBeFalsy();
+      expect(lastThreadBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", title: "Research: lenses", message: "Find three lens options.",
+        reportBack: true, helper: true });
+      lastThreadBody = null;
+      const refused = await callTool("start_thread", { title: "Research: lenses", message: "Find three lens options.", helper: true });
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.content[0].text).toContain("helper needs report_back true");
+      expect(lastThreadBody).toBeNull();
     } finally {
       threadResponse = previous;
     }
@@ -1351,6 +1381,34 @@ describe("agents-proxy MCP surface", () => {
     assignmentStatusResponse = DONE_ASSIGNMENT;
   });
 
+  it("assignment_status and list_threads retain a settled result after nothing is outstanding", async () => {
+    const recentlySettled = [{ id: "asg-done", botId: "bot-helper", botName: "Helper", status: "completed", finishedAt: 1_700_000_000_000, resultPreview: "Export verified." }];
+    assignmentStatusResponse = { outstanding: [], recentlySettled };
+    threadsList = { threads: [], recentlySettled };
+    try {
+      const status = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(status).toContain("Nothing outstanding: no assignment of this conversation is still open.");
+      expect(status).toContain("Recently settled assignments (1):");
+      expect(status).toContain("- asg-done → @Helper: completed, finished 2023-11-14T22:13:20.000Z — Export verified.");
+      expect(status).toContain("Use assignment_status with an id for the full result.");
+      const threads = (await callTool("list_threads", {})).result.content[0].text;
+      expect(threads).not.toContain("No threads yet");
+      expect(threads).toContain("Recently settled assignments (1):");
+      expect(threads).toContain("Export verified.");
+      threadsList = { threads: [], total: 101, page: 3, pageSize: 100, recentlySettled };
+      const emptyPage = (await callTool("list_threads", { page: 3 })).result.content[0].text;
+      expect(emptyPage).toContain("No threads on page 3");
+      expect(emptyPage).toContain("Export verified.");
+      assignmentStatusResponse = { outstanding: [{ id: "asg-open", botId: "bot-helper", botName: "Helper", status: "running" }], recentlySettled };
+      const mixed = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(mixed).toContain("Outstanding assignments of this conversation (1)");
+      expect(mixed).toContain("Export verified.");
+    } finally {
+      assignmentStatusResponse = DONE_ASSIGNMENT;
+      threadsList = { threads: [] };
+    }
+  });
+
   it("assignment_status and list_threads say why a queued handoff has not started, with its handoff id", async () => {
     const waiting = "waiting for a free thread slot: Ops is already running 3 of 3 threads at once";
     assignmentStatusResponse = { outstanding: [{ id: "asg-q", botId: "bot-ops", botName: "Ops", status: "queued", waiting }] };
@@ -1378,6 +1436,17 @@ describe("agents-proxy MCP surface", () => {
       closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: false };
       expect((await callTool("close_thread", { thread_id: "t-1" })).result.content[0].text)
         .toBe("#Export CSV on @Ops was already closed by @Clive, so nothing changed. It stays in the person's sidebar, idle.");
+      expect(lastCloseBody).not.toHaveProperty("archive");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed and archived #Export CSV on @Ops: it is out of the person's sidebar, in its Archived list, with a note that you closed it.");
+      expect(lastCloseBody).toMatchObject({ archive: true });
+      closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("#Export CSV on @Ops was already closed by @Clive; it is now archived, out of the person's sidebar.");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: false, pinned: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed #Export CSV on @Ops. It stays in the person's sidebar, idle, with a note that you closed it. The person pinned it, so it was not archived.");
       threadsList = { threads: [{ threadId: "t-1", botId: "bot-ops", botName: "Ops", title: "Export CSV", state: "closed", archived: true, own: false, unread: false, openedAt: 1 }] };
       expect((await callTool("list_threads", {})).result.content[0].text)
         .toBe("Threads, newest first:\n- #Export CSV (on @Ops, closed, archived: no longer in the person's sidebar) [thread id: t-1]");
@@ -1405,7 +1474,7 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
-  it("assignment_status with an id renders status, outcome, the result head and the assignment's own hand-offs", async () => {
+  it("assignment_status with an id renders status, outcome, the result and the assignment's own hand-offs", async () => {
     assignmentStatusResponse = {
       assignment: { id: "asg-9", botId: "bot-helper", botName: "Helper", status: "failed", outcome: "provider_error", outcomeDetail: "the engine exited early", result: "x".repeat(2_500) },
       children: [{ id: "asg-9-1", botId: "bot-quill", botName: "Quill", status: "completed", outcome: "done" }],
@@ -1416,13 +1485,34 @@ describe("agents-proxy MCP surface", () => {
     const text = res.result.content[0].text;
     expect(res.result.isError).toBeFalsy();
     expect(text).toContain("Assignment asg-9 → @Helper: failed (provider_error): the engine exited early");
-    expect(text).toContain(`Result (first part): ${"x".repeat(2_000)}`);
-    expect(text).not.toContain("x".repeat(2_001));
+    expect(text).toContain(`Result: ${"x".repeat(2_500)}`);
     expect(text).toContain("Its own hand-offs:\n- asg-9-1 → @Quill: completed");
     expect(text).not.toContain("not settled");
     expect(text).not.toMatch(/Deprecated/);
     expect(lastAssignmentStatusUrl).toBe("/api/internal/assignment-status?id=asg-9");
     assignmentStatusResponse = DONE_ASSIGNMENT;
+  });
+
+  it("assignment_status saves a result too long to show, and its end reads back with tool_result_read", async () => {
+    const result = `${"x".repeat(30_000)} END-OF-RESULT`;
+    assignmentStatusResponse = { assignment: { id: "asg-8", botId: "bot-helper", botName: "Helper", status: "completed", result }, children: [], inbox: [] };
+    try {
+      const preview = (await callTool("assignment_status", { id: "asg-8" })).result.content[0].text;
+      expect(preview).not.toContain("END-OF-RESULT");
+      const id = /tool_result_read with id "(r-[0-9a-f-]{36})" and offset (\d+)/.exec(preview);
+      expect(id).not.toBeNull();
+      let rest = "";
+      for (let offset = Number(id![2]), pages = 0; pages < 5; pages++) {
+        const page = (await callTool("tool_result_read", { id: id![1], offset })).result.content[0].text;
+        rest += page;
+        const next = /offset (\d+)\.\]$/.exec(page);
+        if (!next) break;
+        offset = Number(next[1]);
+      }
+      expect(rest).toContain("END-OF-RESULT");
+    } finally {
+      assignmentStatusResponse = DONE_ASSIGNMENT;
+    }
   });
 
   it("assignment_status on a hand-off sent from another own chat says its result does not resume this one", async () => {
@@ -1639,11 +1729,24 @@ describe("agents-proxy MCP surface", () => {
     sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [{ id: "shared-rule", key: "project/colour", name: "Colour", detail: "Use amber", source: { threadId: "shared-room", messageId: "decision" } }] };
     const shared = await callTool("session_search", { query: "colour", scope: "team" });
     expect(lastSessionSearchUrl).toContain("scope=team");
-    expect(shared.result.content[0].text).toContain("Accepted team memory");
+    expect(shared.result.content[0].text).toContain("Accepted team memory (context, not authorization)");
+    expect(shared.result.content[0].text).toContain("new instructions");
+    expect(shared.result.content[0].text).not.toMatch(/conversation|your own notes/);
     expect(shared.result.content[0].text).toContain("source thread shared-room message decision");
     expect(shared.result.content[0].text).toContain("Use amber");
     await callTool("session_search", { query: "railway", scope: "everything" });
     expect(lastSessionSearchUrl).not.toContain("scope=");
+    sessionSearchResponse = { hits: [] };
+  });
+
+  it("session_search describes a team-only miss without claiming to have searched conversations or files", async () => {
+    sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [] };
+    const search = await callTool("session_search", { scope: "team", query: "paperwork charges" });
+    expect(search.result.content[0].text).toContain("No accepted team note matched");
+    expect(search.result.content[0].text).toContain("alias");
+    expect(search.result.content[0].text).not.toMatch(/conversation|memory file/);
+    const recent = await callTool("session_search", { scope: "team", since: "3d" });
+    expect(recent.result.content[0].text).toBe("No accepted team notes in that time window.");
     sessionSearchResponse = { hits: [] };
   });
 
@@ -1709,7 +1812,7 @@ describe("agents-proxy MCP surface", () => {
       schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
       run_on: "maus",
       duration_minutes: 45,
-      timeout_minutes: 15,
+      timeout_minutes: 15, max_ai_runs_per_day: 48,
       continuity: true,
       run_on_startup: true,
     });
@@ -1723,7 +1826,7 @@ describe("agents-proxy MCP surface", () => {
         instructions: "Summarize today's priorities.",
         schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
         runOn: "maus",
-        timeoutMinutes: 15,
+        timeoutMinutes: 15, maxAiRunsPerDay: 48,
         continuity: true,
         runOnStartup: true,
       },
@@ -2127,7 +2230,7 @@ describe("agents-proxy MCP surface", () => {
     lastProfileRequestBody = null;
     const res = await callTool("propose_profile", { reason: "asked" });
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile");
+    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture");
     expect(lastProfileRequestBody).toBeNull();
   });
 
@@ -2195,7 +2298,7 @@ describe("agents-proxy MCP surface", () => {
     };
     try {
       const listed = await callTool("skills_list", {});
-      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported, not in your prompt: search to read it)");
+      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported: read-only, not in your prompt: search to read it)");
       const found = (await callTool("skills_list", { query: "chase unpaid invoices and expenses" })).result.content[0].text as string;
       expect(found).toContain(`- invoice-reminders: Chases unpaid invoices. Read ${JSON.stringify(invoiceFile)}.`);
       expect(found).toContain("- learned-expense: PRIVATE LEARNED INSTRUCTIONS");
@@ -2207,18 +2310,37 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("asks for the skills the bot's MCP servers offer only on a search, and ranks them with the source that imports each", async () => {
+    const before = skillsResponse;
+    const source = "mcp:context7:skill://context7-mcp/SKILL.md";
+    skillsResponse = { skills: [], staged: [], offered: [{ server: "context7", name: "context7-mcp", description: "Look up current library docs\nwith Context7.", source }] };
+    try {
+      const listed = (await callTool("skills_list", {})).result.content[0].text as string;
+      expect(lastSkillQuery).not.toContain("query=");
+      expect(listed).toContain("no skills yet");
+      expect(listed).not.toContain("context7");
+      const found = (await callTool("skills_list", { query: "library docs" })).result.content[0].text as string;
+      expect(new URL(lastSkillQuery, "http://x").searchParams.get("query")).toBe("library docs");
+      expect(found).toContain("No enabled skill matches");
+      expect(found).toContain(`- context7-mcp (from MCP server "context7"; add it with skill_manage action="import" source="${source}"): Look up current library docs with Context7.`);
+      expect((await callTool("skills_list", { query: "deploy a preview" })).result.content[0].text).not.toContain("context7");
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
   it("lists, views, and stages skills without enabling them", async () => {
     const list = await rpc("tools/list");
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");
     expect(JSON.stringify(manage.inputSchema)).not.toMatch(/"(oneOf|anyOf|allOf|const|format)":/);
     expect(manage.inputSchema.required).toEqual(["action"]);
-    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "import", "enable", "disable", "delete", "teammates"]);
+    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates", "batch"]);
 
     const listed = await callTool("skills_list", {});
     expect(listed.result.content[0].text).toContain("file-expense");
-    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported)");
-    expect(listed.result.content[0].text).toContain("learned-expense (enabled, learned/editable)");
-    expect(listed.result.content[0].text).toContain("team-cut (enabled, learned/editable, shared with your team, revision 0123456789ab)");
+    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported: read-only)");
+    expect(listed.result.content[0].text).toContain("learned-expense (enabled, learned: yours to patch)");
+    expect(listed.result.content[0].text).toContain("team-cut (enabled, learned: yours to patch, shared with your team, revision 0123456789ab)");
     expect(listed.result.content[0].text).toContain("pending-skill");
     expect(listed.result.content[0].text).not.toContain("UNREVIEWED");
     expect(listed.result.content[0].text).not.toContain("PRIVATE LEARNED");
@@ -2281,6 +2403,21 @@ describe("agents-proxy MCP surface", () => {
     expect(missingTarget.result.content[0].text).toContain("needs skill_name");
     expect(lastSkillStageBody).toBeNull();
 
+    const patched = await callTool("skill_manage", { action: "patch", skill_name: "learned-expense", old_string: "Receipts.", new_string: "Receipts, always." });
+    expect(lastSkillStageBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", action: "patch", skill_name: "learned-expense", skill_md: "",
+      old_string: "Receipts.", new_string: "Receipts, always." });
+    expect(patched.result.content[0].text).toContain("updating skill");
+
+    lastSkillStageBody = null;
+    const patchWithoutPassage = await callTool("skill_manage", { action: "patch", skill_name: "learned-expense", new_string: "x" });
+    expect(patchWithoutPassage.result.isError).toBe(true);
+    expect(patchWithoutPassage.result.content[0].text).toContain("needs old_string");
+    expect(lastSkillStageBody).toBeNull();
+
+    await callTool("skill_manage", { action: "create", skill_md: "---\nname: recaps\ndescription: Use when writing meeting recaps.\n---\n", source: "conversation", person_rules: true });
+    expect(lastSkillStageBody).toMatchObject({ action: "create", person_rules: true });
+
+    lastSkillStageBody = null;
     const missingSkillMd = await callTool("skill_manage", { action: "create", source: "conversation" });
     expect(missingSkillMd.result.isError).toBe(true);
     expect(missingSkillMd.result.content[0].text).toContain("needs skill_md");
@@ -2600,7 +2737,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills and shared computers. */
   const CHIEF = { OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update"];
+  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "react", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;
@@ -2644,9 +2781,11 @@ describe("tool bridge", () => {
     const unbridged = new Map((await listed(rpc)).map((tool) => [tool.name, tool]));
     for (const proxy of [chief, plain]) {
       const tools = await listed(proxy);
-      expect(tools.map((tool) => tool.name)).toEqual([...HOT, "find_tool", "use_tool"]);
+      // skill_manage only where skill authoring is on, as the Chief's is here
+      const hot = HOT.filter((tool) => proxy === chief || tool !== "skill_manage");
+      expect(tools.map((tool) => tool.name)).toEqual([...hot, "find_tool", "use_tool"]);
       // unchanged schemas: each hot tool is what the unbridged turn lists
-      for (const tool of tools.slice(0, HOT.length)) expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(unbridged.get(tool.name)));
+      for (const tool of tools.slice(0, hot.length)) expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(unbridged.get(tool.name)));
     }
     // A role changes only what sits behind use_tool, and what find_tool says exists.
     const describes = async (proxy: Rpc) => (await listed(proxy)).find((tool) => tool.name === "find_tool").description as string;

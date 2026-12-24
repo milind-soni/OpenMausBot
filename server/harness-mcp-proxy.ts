@@ -6,6 +6,7 @@ import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "./tool-schema-profile.ts";
 import { textOnlyToolsFromEnv } from "./mcp-text-only.ts";
+import { noteToolsListed } from "./mcp-start-clock.ts";
 
 export { harnessMcpRequest } from "./harness-mcp-request.ts";
 
@@ -44,7 +45,8 @@ function run(kind: HarnessMcpKind): void {
         continue;
       }
       pending++;
-      void harnessMcpRequest(frame, connection).then(output).finally(() => { pending--; });
+      const listing = (frame as { method?: unknown } | null)?.method === "tools/list";
+      void harnessMcpRequest(frame, connection).then((answer) => { output(answer); if (listing) noteToolsListed(kind); }).finally(() => { pending--; });
     }
     if (input.length > MAX_INPUT_BYTES) { process.stdin.destroy(); process.exitCode = 1; }
   });
@@ -53,7 +55,7 @@ function run(kind: HarnessMcpKind): void {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = parseHarnessMcpKind(process.argv[2]);
   if (!kind) {
-    process.stderr.write("usage: harness-mcp-proxy browser|computer|data|email|device\n");
+    process.stderr.write("usage: harness-mcp-proxy browser|computer|data|email|device|icloudcalendar\n");
     process.exitCode = 2;
   } else run(kind);
 }

@@ -85,7 +85,7 @@ async function slack(token: string, ask: Ask) {
   return { id, ...answer };
 }
 const stop = (token: string, id: string) => team.as(token, "POST", `/api/slack/team/messages/${id}/stop`, { v: 1 });
-const dump = () => JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; systemPrompt?: string; mcpConfig?: { mcpServers?: { ogb?: { args?: string[] } } } };
+const dump = () => JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; systemPrompt?: string; askSocket?: string };
 
 beforeAll(async () => {
   adminServer = createServer((req, res) => {
@@ -263,6 +263,7 @@ it("a final report the Admin did not take is sent again until it does", async ()
 
 it("the bot is the one named, +Name ignoring case, or the member's default; the list is the bots they can chat with", async () => {
   const mine = await team.as(priyaSlack, "GET", "/api/slack/team/bots");
+  expect((await team.as(priyaSlack, "GET", "/api/slack/team/capabilities")).body).toEqual({ ...mine.body, chatVersion: 2 });
   expect(mine.status).toBe(200);
   const listed = mine.body.bots as { id: string; name: string; shared: boolean; avatarUrl?: string }[];
   const sharedOf = Object.fromEntries(listed.map((bot) => [bot.id, bot.shared]));
@@ -342,7 +343,7 @@ it("an approval is reported as waiting, sits in the member's inbox and conversat
   await until(() => {
     try {
       const turn = dump();
-      if (JSON.stringify(turn.prompt).includes(text)) socketPath = turn.mcpConfig?.mcpServers?.ogb?.args?.[1];
+      if (JSON.stringify(turn.prompt).includes(text)) socketPath = turn.askSocket;
     } catch { /* not written yet */ }
     return socketPath !== undefined;
   }, 30_000);

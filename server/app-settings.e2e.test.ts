@@ -204,6 +204,22 @@ it("a bot's own name and a server setting change at once through the real routes
   expect(config().profile?.name ?? "").toBe("");
 }, 90_000);
 
+it("a bot's own look changes through bots.settings, and Undo restores the earlier mascot", async () => {
+  const before = await botNow();
+  await start("MASCOT-LOOK", [
+    step({ action: "set", id: "bots.settings", value: JSON.stringify({ botId: bot.id,
+      mascotBody: "obj-bull", mascotFaceColor: "black", mascotBodyColor: "#123abc", mascotMaterial: "matte" }) }),
+  ], 60_000);
+  const [styled] = results(await finished("MASCOT-LOOK"));
+  expect(styled).toMatchObject({ isError: false, text: expect.stringContaining("mascot body obj-bull; mascot face colour black; mascot body colour #123abc; mascot material matte") });
+  expect(await botNow()).toMatchObject({ mascotBody: "obj-bull", mascotFaceColor: "black", mascotBodyColor: "#123abc", mascotMaterial: "matte" });
+  expect(await newest("bots.settings")).toMatchObject({ options: [], autoApplied: true,
+    subtitle: expect.stringContaining("mascot body obj-bull; mascot face colour black; mascot body colour #123abc; mascot material matte") });
+  await api("POST", `/api/threads/${bot.threadId}/undo`, { requestId: (await newest("bots.settings")).requestId });
+  expect(await botNow()).toMatchObject({ mascotBody: before.mascotBody ?? "cursor",
+    mascotFaceColor: before.mascotFaceColor ?? null, mascotBodyColor: before.mascotBodyColor ?? null, mascotMaterial: before.mascotMaterial ?? null });
+}, 90_000);
+
 it("a Full-access bot's own approval mode changes at once on every thread, and Undo puts it back on Full access", async () => {
   await start("APPROVAL", [step({ action: "set", id: "bots.approvalModes", value: JSON.stringify({ botId: bot.id, mode: "ask" }) })], 60_000);
   expect(results(await finished("APPROVAL"))[0]).toMatchObject({ isError: false, text: expect.stringMatching(/^Done: Make Setter ask you before each command or file change \(Ask for approval\)\./) });

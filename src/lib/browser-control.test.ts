@@ -82,6 +82,19 @@ describe("taking browser control implicitly", () => {
     expect(h.options.onTakeStatus).not.toHaveBeenCalled();
   });
 
+  it("keeps a touch's probe for the take its tap starts, ahead of the tap, but never takes control for a probe alone", async () => {
+    const h = harness();
+    const probe = (x: number): PreviewStreamInput => ({ type: "probe", x, y: 20 });
+    h.interact(probe(5), probe(10));
+    await settle();
+    expect(h.transport.take).not.toHaveBeenCalled();
+    expect(h.sent).toEqual([]);
+    h.interact(hover, press, lift);
+    await settle();
+    expect(h.transport.take).toHaveBeenCalledOnce();
+    expect(h.sent).toEqual([probe(10), press, lift]);
+  });
+
   it.each<[string, PreviewStreamInput]>([
     ["a scroll", { type: "wheel", x: 1, y: 2, deltaX: 0, deltaY: 40, modifiers: 0 }],
     ["a key", key("keyDown")],

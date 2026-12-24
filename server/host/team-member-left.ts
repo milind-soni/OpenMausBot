@@ -52,6 +52,7 @@ export interface TeamMemberLeftDeps {
   privateTo(threadId: string): string | null;
   /** Their conversations shared with one person become that person's own, before their private chats go. */
   sharesLeft?(person: string): void;
+  prepareFolderRemoval(person: string): void;
   /** Ends every session and open pairing code of this address; how many sessions ended. */
   revokeSessions(email: string): number;
   busy(botId: string, threadId: string): boolean;
@@ -94,7 +95,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
   return async (email) => {
     const person = personKey({ id: "", email });
     if (!PERSON.test(person)) throw new Error("not a person key");
-    // First, so nothing of theirs is opened, written or streamed while it goes.
+    deps.prepareFolderRemoval(person);
     const sessions = deps.revokeSessions(email);
     const address = email.trim().toLowerCase();
     const botsHandedBack = deps.forgetOnBots(address);

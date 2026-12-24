@@ -27,3 +27,10 @@ it("still installs that engine from the pill before its sign-in", () => {
 it("opens the dialog when there is nothing the pill can do itself", () => {
   expect(pillWay(undefined)).toBe("dialog");
 });
+
+it("signs Claude in from the pill through Terminal at the computer itself, and through the dialog where no sign-in runs here", () => {
+  const claude = { ...signedOut("paste-code"), driverKind: "claudeAgent", access: "subscription", authentication: undefined } as InstanceInfo;
+  expect(pillWay(claude, "terminal")).toBe("sign-in");
+  expect(pillWay(claude, "in-app")).toBe("dialog");
+  expect(pillWay(claude)).toBe("dialog");
+});

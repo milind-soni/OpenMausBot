@@ -75,13 +75,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+const LIMIT_UPSTREAM = `
+const { createInterface } = require("node:readline");
+const { readFileSync } = require("node:fs");
+const catalog = JSON.parse(readFileSync(process.env.SCRIPT, "utf8"));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  const result = msg.method === "tools/list" ? catalog : { limit: process.env.OMB_TOOL_LIMIT ?? null };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+});
+`;
+
 describe("mcp-gate", () => {
   let scratch: string;
   let gate: ChildProcessWithoutNullStreams | undefined;
   let lines: string[];
   let waiting: Array<(line: string) => void>;
 
-  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = []) => {
+  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = [], upstreamEnv: Record<string, string> = {}) => {
     const script = join(scratch, "reply.json");
     writeFileSync(script, JSON.stringify(reply));
     const upstreamJs = join(scratch, "upstream.cjs");
@@ -95,7 +106,7 @@ describe("mcp-gate", () => {
         OMB_GATE_UPSTREAM: JSON.stringify({
           command: process.execPath,
           args: [upstreamJs],
-          env: { SCRIPT: script, UPSTREAM_ONLY: "yes" },
+          env: { SCRIPT: script, UPSTREAM_ONLY: "yes", ...upstreamEnv },
         }),
         ...env,
       },
@@ -136,6 +147,35 @@ describe("mcp-gate", () => {
     send({ jsonrpc: "2.0", id: 7, method: "tools/list", params: { cursor } });
     await nextLine();
   };
+
+  describe("its own tool search over a command server", () => {
+    const listed = async () => {
+      send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      return (JSON.parse(await nextLine()).result.tools as Array<{ name: string }>).map((tool) => tool.name);
+    };
+    const run = async (id: number, name: string, args: unknown) => {
+      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+      return JSON.parse(await nextLine());
+    };
+
+    it("lists only the search when the turn's menu left the server out, and runs a found tool under its own name and selection", async () => {
+      const record = join(scratch, "records", "shop.json");
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "always", OMB_GATE_RECORD: record, OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }) }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["search_tools", "describe_tool", "call_tool"]);
+      expect(JSON.parse(readFileSync(record, "utf8")).tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+      const found = JSON.parse((await run(2, "search_tools", { query: "read" })).result.content[0].text);
+      expect(found.matches.map((match: { name: string }) => match.name)).toEqual(["read"]);
+      expect(await run(3, "call_tool", { name: "read", arguments: {} })).toMatchObject({ id: 3, result: { content: [{ text: "done" }] } });
+      expect(await run(4, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 4, error: { message: expect.stringContaining("Tool selection excludes") } });
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
+    });
+
+    it("lists a small server whole when nothing asks it to search, and still answers call_tool", async () => {
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "auto" }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["read", "write"]);
+      expect(await run(2, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 2, result: { content: [{ text: "done" }] } });
+    });
+  });
 
   beforeEach(() => {
     scratch = mkdtempSync(join(tmpdir(), "omb-gate-test-"));
@@ -206,6 +246,21 @@ describe("mcp-gate", () => {
     expect(kept.nextOffset).toBe("1");
   });
 
+  it("masks a credential before saving the whole result for the bot to read", async () => {
+    const secret = "sk-ant-api03-AbCdEfGhIjKlMnOpQrSt";
+    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, blurb: "x".repeat(300) }));
+    const full = JSON.stringify({ nextOffset: "1", products, header: `Authorization: Bearer ${secret}` });
+    start({ content: [{ type: "text", text: full }] });
+
+    await call("search_products");
+    const spillDir = join(scratch, "spill");
+    const [file] = readdirSync(spillDir);
+    const spilled = readFileSync(join(spillDir, file), "utf8");
+    expect(spilled).not.toContain(secret);
+    expect(spilled).toContain("«redacted");
+    expect(JSON.parse(spilled).products).toHaveLength(300);
+  });
+
   it("trims structuredContent alongside the text it duplicates when an outputSchema is declared", async () => {
     const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
     start({
@@ -266,12 +321,127 @@ describe("mcp-gate", () => {
     expect(text.length).toBeLessThan(2_400);
   });
 
+  it.each([16, 100, 1000])("keeps %i text blocks within one shared character budget", async (count) => {
+    const content = Array.from({ length: count }, (_, index) => ({ type: "text", text: `${index}:` + "x".repeat(1000) }));
+    start({ content, isError: true, _meta: { marker: "kept" } }, { OMB_GATE_BUDGET: "8000" });
+    const result = (await call("many_blocks")).result;
+    expect(result.content.reduce((total: number, block: { text: string }) => total + block.text.length, 0)).toBeLessThanOrEqual(8000);
+    expect(result.content.map((block: { text: string }) => block.text).join("")).toMatch(/TRUNCATED|SHAPED|…/u);
+    expect(result.isError).toBe(true);
+    expect(result._meta).toEqual({ marker: "kept" });
+  });
+
+  it.each([1, 7, 64, 511, 512])("honours a positive budget of %i UTF-16 units", async (budget) => {
+    start({ content: [{ type: "text", text: "😀".repeat(1000) }] }, { OMB_GATE_BUDGET: String(budget) });
+    const text = (await call("emoji")).result.content[0].text as string;
+    expect(text.length).toBeLessThanOrEqual(budget);
+    expect(text).toMatch(/TRUNCATED|SHAPED|…/u);
+    expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  it("keeps a sub-unit positive budget enabled", async () => {
+    start({ content: [{ type: "text", text: "result text" }] }, { OMB_GATE_BUDGET: "0.5" });
+    const result = (await call("tool")).result;
+    expect(result.content[0].text).toBe("…");
+  });
+
+  it("keeps empty blocks and interleaved images and resources in their original positions", async () => {
+    const image = { type: "image", data: "QUJD", mimeType: "image/png", annotations: { audience: ["user"] } };
+    const resource = { type: "resource", resource: { uri: "fixture:///notes", mimeType: "text/plain", text: "resource contents" } };
+    const content = [{ type: "text", text: "" }, image, { type: "text", text: "😀".repeat(2000) }, resource,
+      ...Array.from({ length: 100 }, () => ({ type: "text", text: "tail".repeat(250) }))];
+    start({ content }, { OMB_GATE_BUDGET: "127" });
+    const result = (await call("mixed_blocks")).result;
+    expect(result.content).toHaveLength(content.length);
+    expect(result.content[0]).toEqual(content[0]);
+    expect(result.content[1]).toEqual(image);
+    expect(result.content[3]).toEqual(resource);
+    const texts = result.content.filter((block: { type: string }) => block.type === "text").map((block: { text: string }) => block.text);
+    expect(texts.reduce((total: number, text: string) => total + text.length, 0)).toBeLessThanOrEqual(127);
+    expect(texts.every((text: string) => !/[\uD800-\uDFFF]/u.test(text))).toBe(true);
+    expect(texts.join("")).toMatch(/TRUNCATED|SHAPED|…/u);
+  });
+
+  it.each([0, 12])("preserves an exact-limit response unchanged with budget %i", async (budget) => {
+    const result = { content: [{ type: "text", text: budget === 0 ? "abcdef".repeat(5000) : "abcdef" }, { type: "text", text: "ghijkl" }], _meta: { marker: "original" } };
+    start(result, { OMB_GATE_BUDGET: String(budget) });
+    expect((await call("exact")).result).toEqual(result);
+  });
+
+  it("marks omissions when the budget cannot allocate one character to every text block", async () => {
+    start({ content: Array.from({ length: 20 }, () => ({ type: "text", text: "😀".repeat(30) })) }, { OMB_GATE_BUDGET: "3" });
+    const texts = (await call("many_tiny")).result.content.map((block: { text: string }) => block.text) as string[];
+    expect(texts).toHaveLength(20);
+    expect(texts.join("")).toBe("………");
+    expect(texts.every((text) => !/[\uD800-\uDFFF]/u.test(text))).toBe(true);
+  });
+
+  it.each([1, 10, 99])("marks dropped whole blocks even when retained blocks fit unchanged in %i units", async (budget) => {
+    start({ content: Array.from({ length: 100 }, () => ({ type: "text", text: "x" })) }, { OMB_GATE_BUDGET: String(budget) });
+    const texts = (await call("whole_blocks")).result.content.map((block: { text: string }) => block.text) as string[];
+    expect(texts).toHaveLength(100);
+    expect(texts.join("").length).toBeLessThanOrEqual(budget);
+    expect(texts.join("")).toContain("…");
+    expect(texts.some(text => text === "")).toBe(true);
+  });
+
+  it("keeps query_result errors within the same tiny positive budget", async () => {
+    start({ content: [{ type: "text", text: "unused" }] }, { OMB_GATE_BUDGET: "7" });
+    const result = (await call("query_result")).result;
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text.length).toBeLessThanOrEqual(7);
+    expect(result.content[0].text).toContain("…");
+  });
+
   it("keeps the upstream server's own environment and hides the gate's", async () => {
     start({ content: [{ type: "text", text: "ok" }] });
     send({ jsonrpc: "2.0", id: 3, method: "peek" });
     await nextLine();
     // The upstream started at all, so it read SCRIPT from the env the gate passed through.
     expect(JSON.parse(JSON.stringify(process.env.OMB_GATE_UPSTREAM ?? null))).toBe(null);
+  });
+
+  it("owns the tool count cap instead of the upstream server", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "1" }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 8, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: null });
+  });
+
+  it("keeps a tool count limit configured on the upstream descriptor", async () => {
+    start({ tools: [] }, {}, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "2" });
+    send({ jsonrpc: "2.0", id: 9, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "2" });
+  });
+
+  it("caps with the tighter descriptor limit while forwarding it upstream", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "3" }, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "1" });
+    send({ jsonrpc: "2.0", id: 10, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 11, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "1" });
+  });
+
+  it("keeps query_result when a count cap fills after tool selection", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "2", OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read", "mcp:shop:erase"] }) }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 12, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read", "query_result"]);
   });
 
   it("spawns an upstream named as a bare command on PATH", async () => {
@@ -393,6 +563,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return JSON.parse(await nextLine());
   };
 
+  it("keeps call_tool with query_result under a tool count cap in directory mode", async () => {
+    const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };
+    start({}, { ...scope, OMB_GATE_DIRECTORY: "1", OMB_TOOL_LIMIT: "3" }, DIRECTORY_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search_tools", "call_tool", "query_result"]);
+  });
+
   it("checks call_tool against the tool it runs only when its upstream is the tool directory", async () => {
     const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };
     start({}, { ...scope, OMB_GATE_DIRECTORY: "1" }, DIRECTORY_UPSTREAM);
@@ -513,6 +690,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const answer = await query({ result: "r1", query: "@" }, 2);
       expect(answer.result.content[0].text.length).toBeLessThan(2_400);
       expect(answer.result.content[0].text).toContain("Narrow the query");
+    });
+
+    it.each([1, 7])("bounds successful query_result answers to %i UTF-16 units", async (budget) => {
+      start({ text: full }, { OMB_GATE_BUDGET: String(budget) }, SCOPED_UPSTREAM);
+      await call("read");
+      const answer = (await query({ result: "r1", query: "@" }, 2)).result;
+      expect(answer.isError).toBeUndefined();
+      expect(answer.content[0].text.length).toBeLessThanOrEqual(budget);
+      expect(answer.content[0].text).toContain("…");
+      const scalar = (await query({ result: "r1", query: "length(products[0].id)" }, 3)).result;
+      expect(scalar.content[0].text).toBe("2");
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
     });
 
     it("answers a bad handle or query as a tool error without touching upstream", async () => {

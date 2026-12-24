@@ -1,7 +1,11 @@
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
-export const IMAGE_PROMPT_MAX_CHARS = 4000;
+/** Characters a prompt may take. Muse Image 2 has a 66K-token context on OpenRouter, and the gateways that front it
+ * document caps from 4,000 to 200,000 characters. 120,000 is about 30,000 tokens - half of Muse's context - for
+ * this deployment; a stricter provider refuses what it cannot take. */
+export const IMAGE_PROMPT_MAX_CHARS = 120_000;
+export const IMAGE_MAX_REFERENCES = 10;
 export const IMAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["generate_image", "edit_image"]);
 
 export async function callImageTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
@@ -12,18 +16,26 @@ export async function callImageTool(name: string, args: Json, context: ToolCallC
   return ok ? { text: String(body.text ?? "") } : { text: String(body.error ?? "The image was not generated. Try again shortly."), isError: true };
 }
 
+const SAVE_AS = { type: "string", minLength: 1, maxLength: 1000, description: "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat." } as const;
+
 export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "edit_image",
     description:
-      "Change an existing image from a text instruction, optionally guided by a markup PNG: marks (circles, arrows, scribbles) drawn on a transparent background at the image's exact size, which point at where to change. Both files are paths in your working folder. The result is attached to your reply when the turn ends. Needs a GPT-Image-2.6 model on OpenAI.",
+      "Edit an image with a reference-capable model. Markup needs OpenAI GPT-Image-2.6. Native edits keep the original shape. Results appear in chat.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: IMAGE_PROMPT_MAX_CHARS, description: "What to change, in English. Refer to the marks if there is a markup." },
-        image: { type: "string", minLength: 1, maxLength: 1000, description: "Path of the PNG, JPEG or WebP to change." },
-        markup: { type: "string", minLength: 1, maxLength: 1000, description: "Path of a transparent PNG with the marks, the same size as the image." },
+        image: { type: "string", minLength: 1, maxLength: 1000, description: "Path of the PNG, JPEG or WebP to change: in your working folder, or attached in this chat." },
+        markup: { type: "string", minLength: 1, maxLength: 1000, description: "Path of a transparent PNG at the image's exact size, with marks where to change (GPT-Image-2.6 on OpenAI only)." },
+        aspect: { type: "string", maxLength: 10, description: "Shape such as 1:1, 16:9 or 3:4 when supported by the model." },
+        resolution: { type: "string", maxLength: 10, description: "Size tier such as 1K, 2K or 4K when supported by the model." },
+        output_format: { type: "string", enum: ["png", "jpeg", "webp"], description: "File type when supported by the model." },
+        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"], description: "Only when the person named one." },
+        params: { type: "object", properties: { seed: { type: "integer" }, quality: { enum: ["auto", "low", "medium", "high"] } }, additionalProperties: false },
+        save_as: SAVE_AS,
       },
       required: ["prompt", "image"],
     },
@@ -31,17 +43,22 @@ export const IMAGE_TOOL_DEFINITIONS = [
   {
     name: "generate_image",
     description:
-      "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
+      "Create one image from a description and optional reference images. The person sees it in the chat once made; do not attach, describe or link it again. Prompt in English, concrete and visual.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: IMAGE_PROMPT_MAX_CHARS, description: "What the image shows: subject, setting, style, lighting." },
-        aspect: { type: "string", enum: ["1:1", "16:9", "9:16"], description: "Shape; square when omitted." },
+        aspect: { type: "string", maxLength: 10, description: "Model-supported shape, e.g. 1:1, 16:9 or 3:4. Default square." },
+        resolution: { type: "string", maxLength: 10, description: "Size tier, e.g. 1K or 2K, when supported." },
+        output_format: { type: "string", enum: ["png", "jpeg", "webp"], description: "File type when supported." },
         format: { type: "string", enum: ["gif"], description: "gif makes an animated GIF; only GPT-Image-2.6 models on OpenAI can." },
         frames: { type: "integer", minimum: 2, maximum: 16, description: "GIF frame count; 9 when omitted." },
         frameDurationMs: { type: "integer", minimum: 20, maximum: 2000, description: "GIF milliseconds per frame; 200 when omitted." },
-        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
+        provider: { type: "string", enum: ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"], description: "Only when the person named one; it must be their base or backup." },
+        references: { type: "array", items: { type: "string", minLength: 1, maxLength: 1000 }, minItems: 1, maxItems: IMAGE_MAX_REFERENCES, description: `Paths of up to ${IMAGE_MAX_REFERENCES} PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat.` },
+        params: { type: "object", properties: { seed: { type: "integer" }, quality: { enum: ["auto", "low", "medium", "high"] } }, additionalProperties: false },
+        save_as: SAVE_AS,
       },
       required: ["prompt"],
     },

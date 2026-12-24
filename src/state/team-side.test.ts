@@ -10,7 +10,7 @@ vi.mock("./api", () => ({
 
 import { openBot } from "./thread-navigation";
 import { rememberOwnChat, setTeamChats, type TeamChats } from "./team-chats";
-import { botOnSide, listedSide, savedTeamSide, setTeamSide, sharedWithOthers, showTeamSide, sideOfThread, tasksOfSide, teamSide, teamSideView, teamThreadOf, teamThreadToOpen } from "./team-side";
+import { botOnSide, listedSide, onTeamMap, savedTeamSide, setTeamSide, sharedWithOthers, showTeamSide, sideOfThread, tasksOfSide, teamSide, teamSideView, teamThreadOf, teamThreadToOpen } from "./team-side";
 
 const ADA: TeamChats = { teamId: "team-acme", member: true, opened: [], person: "ada@acme.test" };
 const BEN: TeamChats = { ...ADA, person: "ben@acme.test" };
@@ -130,6 +130,13 @@ describe("what each side of the sidebar lists", () => {
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ada@acme.test": "edit" } } }), "the owner's own entry is nobody else").toBe(false);
     expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: { "ben@acme.test": "view" } } })).toBe(true);
     expect(sharedWithOthers({ ...owner, access: { everyone: "chat", people: {} } })).toBe(true);
+    expect(sharedWithOthers({ ...owner, access: { everyone: "none", people: {} }, departmentShared: true }), "its department's people read it").toBe(true);
+    // The Team map of a Team Cloud leaves out what nobody else can use; anywhere else it shows every bot.
+    const unshared = { ...owner, access: { everyone: "none" as const, people: {} } };
+    expect([onTeamMap(unshared, true), onTeamMap(unshared, false)]).toEqual([false, true]);
+    expect(onTeamMap({ ...unshared, departmentShared: true }, true)).toBe(true);
+    expect(onTeamMap({ defaultBot: { person: "ada@acme.test" }, yourAccess: "edit" }, true), "a person's own MausBot").toBe(false);
+    expect(onTeamMap({ yourAccess: "chat" }, true)).toBe(true);
     expect(sharedWithOthers({ ...owner, visibility: "admins" }), "set up before levels, admins only").toBe(false);
     expect(sharedWithOthers({ ...owner, visibility: { people: ["ada@acme.test"] } })).toBe(false);
     expect(sharedWithOthers({ ...owner }), "set up before levels, everyone").toBe(true);
@@ -157,6 +164,20 @@ describe("what each side of the sidebar lists", () => {
     const nowShared = { ...mine, access: { everyone: "none", people: { "ben@acme.test": "chat" } } };
     expect(ids(teamSideView([nowShared, mausbot()], [], ADA, "team").bots), "shared with one person, it is the team's too").toEqual(["scout"]);
     expect(teamSideView([nowShared, mausbot()], [], ADA, "me").bots[0]!.tasks.map((task) => task.threadId)).toEqual(["ada-own"]);
+  });
+
+  it("lists a bot filed in a department under Team, before anyone is on the department's list, and never a person's own MausBot", () => {
+    const filed = scout([{ threadId: "ada-own", private: true, createdAt: 2 }], { createdBy: "ada@acme.test", yourAccess: "edit", section: "Marketing", access: { everyone: "none", people: {} } });
+    expect(sharedWithOthers(filed), "its own sharing still names nobody, as Delete's rule reads it").toBe(false);
+    expect(botOnSide(filed, ADA, "team")).toBe(true);
+    expect(ids(teamSideView([filed, mausbot({ section: "Marketing" })], [], ADA, "team").bots)).toEqual(["scout"]);
+    expect(listedSide(filed, "scout-main")).toBe("team");
+    expect(listedSide(filed, "ada-own"), "its private chats stay under Just me").toBe("me");
+    expect(onTeamMap(filed, true)).toBe(true);
+    expect(onTeamMap(mausbot({ section: "Marketing" }), true)).toBe(false);
+    setTeamChats(ADA);
+    setTeamSide("team");
+    expect(teamThreadToOpen(filed, ADA)).toBe("scout-main");
   });
 
   it("keeps a private bot under Just me whole, a conversation of it shared with someone included; what that conversation says of its readers is still the server's", () => {

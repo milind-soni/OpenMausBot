@@ -17,7 +17,7 @@ vi.mock("../ModelPicker", () => ({
   EffortRow: () => null,
 }));
 
-const { FallbackChain, ModelSection } = await import("./ModelSection");
+const { FallbackChain, ImageModelRow, ModelSection, ThreadLimitRow } = await import("./ModelSection");
 const { BotEditorContext } = await import("./BotEditorContext");
 
 const engine = (instanceId: string, displayName: string, options: string[], authenticated = true) => ({
@@ -123,6 +123,33 @@ describe("a bot's backup models", () => {
   });
 });
 
+describe("a bot's image model", () => {
+  it("offers only models that receive images, and keeps a saved route visible", ({ onTestFinished }) => {
+    const original = [...instances];
+    onTestFinished(() => { instances.splice(0, instances.length, ...original); });
+    const vision = { ...engine("vision", "Vision", ["v1", "v2"]), capabilities: { images: true, nativeImageInput: true } } as InstanceInfo;
+    vision.models.options.push({ id: "local", label: "Local text", local: { vision: false } },
+      { id: "remote", label: "Remote text", imageInput: false });
+    const textOnly = { ...engine("text", "Text", ["t1"]), capabilities: { images: true } } as InstanceInfo;
+    instances.splice(0, instances.length, engine("primary", "Primary", ["p"]), textOnly, vision);
+    const markup = renderToStaticMarkup(createElement(ImageModelRow, {
+      bot: { id: "bot-1", modelSelection: { instanceId: "primary", model: "p" }, imageModelSelection: { instanceId: "vision", model: "v1" } } as unknown as Bot,
+    }));
+    expect(markup).toContain("Same as the default model");
+    expect(markup).toContain('<optgroup label="Vision">');
+    expect(markup).toContain("V1");
+    expect(markup).not.toContain("T1");
+    expect(markup).not.toContain("Local text");
+    expect(markup).not.toContain("Remote text");
+    vision.models.options = vision.models.options.filter((model) => model.id === "local");
+    const saved = renderToStaticMarkup(createElement(ImageModelRow, {
+      bot: { ...bot(undefined), imageModelSelection: { instanceId: "vision", model: "local" } },
+    }));
+    expect(saved).toMatch(/<option[^>]*disabled[^>]*>[^<]*Local text/);
+    expect(saved).not.toContain("<optgroup");
+  });
+});
+
 describe("the bot's model in Bot settings", () => {
   const hint = "A new bot starts on this installation&#x27;s default model unless you pick another here. To switch automatically when this model is at its usage limit, add backup models below.";
   const render = (draft: boolean) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
@@ -134,5 +161,32 @@ describe("the bot's model in Bot settings", () => {
 
   it("leaves the hint out while a bot is still being made", () => {
     expect(render(true)).not.toContain(hint);
+  });
+
+  it("says which model new threads start on when the last thread pick differs from the bot's", () => {
+    const picked = { ...bot(undefined), newThreadModel: { instanceId: "codex", model: "gpt-b" } } as Bot;
+    const show = (draft: boolean, shown: Bot) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
+      createElement(ModelSection, { bot: shown })));
+    expect(show(false, picked)).toContain("New threads start on Codex GPT-B, the model last picked in a thread. Picking a model here changes that too.");
+    expect(show(false, bot(undefined))).not.toContain("data-new-thread-model");
+    expect(show(true, picked)).not.toContain("data-new-thread-model");
+  });
+});
+
+describe("a bot's own limit on threads running at once", () => {
+  const select = (tree: ReactNode) => (isValidElement(tree) ? (tree.props as { children: ReactNode[] }).children : []).find((child) =>
+    isValidElement(child) && (child.props as { id?: string }).id === "bot-thread-limit") as { props: { value: string; onChange(event: { target: { value: string } }): void } };
+
+  it("follows the number in Settings until one is picked, and clears back to it", () => {
+    const markup = renderToStaticMarkup(createElement(ThreadLimitRow, { bot: bot(undefined), settings: 3, onChange: vi.fn() }));
+    expect(markup).toContain('<option value="" selected="">Same as Settings (3)</option>');
+    expect(markup).toContain('<option value="16">16</option>');
+    expect(markup).not.toContain('<option value="17">');
+    const onChange = vi.fn();
+    const row = select(ThreadLimitRow({ bot: { ...bot(undefined), maxThreads: 1 } as Bot, settings: 3, onChange }));
+    expect(row.props.value).toBe("1");
+    row.props.onChange({ target: { value: "4" } });
+    row.props.onChange({ target: { value: "" } });
+    expect(onChange.mock.calls).toEqual([[4], [null]]);
   });
 });

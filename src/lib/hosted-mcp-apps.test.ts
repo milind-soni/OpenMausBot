@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, type HostedApp } from "./hosted-mcp-apps";
+import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
+import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
   it("has unique ids that are valid server names and unique https endpoints", () => {
@@ -33,6 +35,17 @@ describe("hosted MCP apps", () => {
     });
   });
 
+  it("targets the connected entry when the first matching endpoint is disabled", () => {
+    const app = HOSTED_MCP_APPS.find(app => app.id === "kling-ai")!;
+    const disabled = { type: "http", url: app.url, enabled: false };
+    const active = { ...disabled, enabled: true, auth: "signed-in" as const, headerKeys: ["Authorization"] };
+    expect(hostedEntry(app, [disabled, active])).toBe(active);
+    expect(hostedEntry(app, [disabled])).toBe(disabled);
+    const pending = { ...disabled, name: "pending" };
+    expect(hostedEntry(app, [active, pending], "pending")).toBe(pending);
+    expect(hostedEntry(app, [active, pending], "unrelated")).toBe(active);
+  });
+
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
   const connectedWith = (app: HostedApp, extra: Extra) => hostedConnections([{ type: "http", url: app.url, ...extra }])[app.id];
 
@@ -58,6 +71,14 @@ describe("hosted MCP apps", () => {
     for (const app of HOSTED_MCP_APPS) if ("key" in app) expect(app.key.url).toMatch(/^https:\/\//);
   });
 
+  it("offers the person's own Composio account as one MCP server, apart from the built-in bridge", () => {
+    const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === "composio-connect")!;
+    expect(app).toMatchObject({ label: "Composio Connect", url: "https://connect.composio.dev/mcp" });
+    expect("key" in app).toBe(false);
+    expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
+    expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
+  });
+
   it("counts each app on its own server", () => {
     const [first] = HOSTED_MCP_APPS;
     const connections = hostedConnections([
@@ -65,5 +86,23 @@ describe("hosted MCP apps", () => {
       { type: "http", url: "https://unrelated.example/mcp", enabled: true, auth: "signed-in" },
     ]);
     expect(Object.entries(connections).filter(([, on]) => on).map(([id]) => id)).toEqual([first.id]);
+  });
+});
+
+describe("a server under a name kept for Google", () => {
+  it("is the Google card's only at Google's own address, and the person's own anywhere else", () => {
+    const gmail = GOOGLE_SERVICES[0]!;
+    expect(ownMcpServer({ name: gmail.name, url: gmail.url })).toBe(false);
+    expect(ownMcpServer({ name: gmail.name, url: "https://mail.example.com/mcp" })).toBe(true);
+  });
+});
+
+describe("Hindsight, reached through its API only", () => {
+  it("has no Apps card, and an entry saved from the old card stays as the person's own server", () => {
+    expect(HOSTED_MCP_APPS.map((app) => app.id)).not.toContain("hindsight");
+    const saved = { name: "hindsight", type: "http", url: "https://api.hindsight.ai/mcp", enabled: true, auth: "signed-in" as const };
+    expect(hostedMcpApp(saved)).toBeUndefined();
+    expect(ownMcpServer(saved)).toBe(true);
+    expect(Object.values(hostedConnections([saved])).some(Boolean)).toBe(false);
   });
 });

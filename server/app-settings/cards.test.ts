@@ -18,7 +18,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false } = {}) {
+function fixture(options: { owner?: boolean; shared?: boolean; guest?: boolean; group?: boolean; here?: boolean; on?: true | null; cards?: false } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "settings-cards-"));
   dirs.push(dataDir);
   const messages: Array<Message & { threadId: string }> = [];
@@ -36,6 +36,7 @@ function fixture(options: { owner?: boolean; guest?: boolean; group?: boolean; h
     store: store as never, dataDir, entries: [],
     turnOwner: () => (options.owner === false ? null : "owner"),
     guestDriven: () => options.guest === true,
+    ...(options.shared ? { ownerRefusal: () => "shared" as const } : {}),
     requestCredential: async () => ({ status: 500, body: {} }),
     connectorThread: () => (options.group ? { group: { id: "g", name: "Room" } as never } : null),
     language: () => "en",
@@ -61,14 +62,14 @@ describe("app_settings show_card", () => {
     const answer = await show("other-computers");
     expect(answer.status).toBe(200);
     expect(messages).toEqual([{ id: "m1", threadId: "t-kiwi", role: "bot", kind: "text", text: SETTINGS_CARDS["other-computers"].text, settingsCard: { id: "other-computers" } }]);
-    expect(answer.body).toEqual({ text: expect.stringMatching(/^Card shown: Your other computers\. Your other computers is on now\. Only the user can change it; you cannot, and you never see what the card shows\./) });
+    expect(answer.body).toEqual({ text: expect.stringMatching(/^Card shown: Let my other computers connect\. Let my other computers connect is on now\. Only the user can change it; you cannot, and you never see what the card shows\./) });
     expect(String(answer.body.text)).toContain("if the card shows a switch, turn it on there; otherwise open MausBot on that computer, Settings → Devices");
     expect(String(answer.body.text)).toContain("Connect to another computer");
   });
 
   it("never tells the bot the setting is off: the server knows on, or cannot tell (off, or on with nothing answering)", async () => {
     const unknown = String((await fixture({ on: null }).show("other-computers")).body.text);
-    expect(unknown).toContain("Whether Your other computers is on is not known to you: it may be off, or on but not reachable yet, so do not say it is off");
+    expect(unknown).toContain("Whether Let my other computers connect is on is not known to you: it may be off, or on but not reachable yet, so do not say it is off");
     expect(unknown).not.toMatch(/is (on|off) now/);
     expect(String((await fixture({ on: true }).show("other-computers")).body.text)).not.toContain("not known");
   });
@@ -84,7 +85,7 @@ describe("app_settings show_card", () => {
   it("in a room, where no control is drawn, posts nothing and tells the bot where the person finds it", async () => {
     const { show, messages } = fixture({ group: true, on: true });
     const answer = await show("other-computers");
-    expect(answer).toEqual({ status: 200, body: { text: "No card shown: a settings control is not drawn in a room. Tell the user in one line to open Settings → Devices → Private network → Your other computers in MausBot on the computer itself, or to ask you in your own chat, where you can show it." } });
+    expect(answer).toEqual({ status: 200, body: { text: "No card shown: a settings control is not drawn in a room. Tell the user in one line to open Settings → Devices → Private network → Let my other computers connect in MausBot on the computer itself, or to ask you in your own chat, where you can show it." } });
     expect(messages).toEqual([]);
   });
 
@@ -110,7 +111,7 @@ describe("app_settings show_card", () => {
     for (const options of [{ here: false }, { cards: false as const }]) {
       const { show, messages } = fixture(options);
       const answer = await show("other-computers");
-      expect(answer).toEqual({ status: 200, body: { text: "No card shown: Your other computers is set in the MausBot desktop app on the computer itself, in Settings → Devices → Private network. Tell the user that in one line." } });
+      expect(answer).toEqual({ status: 200, body: { text: "No card shown: Let my other computers connect is set in the MausBot desktop app on the computer itself, in Settings → Devices → Private network. Tell the user that in one line." } });
       expect(messages).toEqual([]);
     }
   });
@@ -121,6 +122,17 @@ describe("app_settings show_card", () => {
       expect((await show("other-computers")).status).toBe(403);
       expect(messages).toEqual([]);
     }
+  });
+
+  it("on a server several people share, the refusal says no chat on it shows the card, not to ask in another one", async () => {
+    const { show, messages } = fixture({ owner: false, shared: true });
+    const refused = await show("other-computers");
+    expect(refused.status).toBe(403);
+    expect(messages).toEqual([]);
+    const error = String(refused.body.error);
+    expect(error).toMatch(/^Bots can't show settings cards on this server\. Nothing was shown\. /);
+    expect(error).not.toContain("owner's own conversation");
+    expect(error).toContain("Asking again in another chat won't help.");
   });
 
   it("counts against the turn's change budget, so one turn can't fill the chat with cards", async () => {

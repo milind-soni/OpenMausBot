@@ -1,6 +1,6 @@
 // Real local-model proof, separate from the synthetic CLI contract probes.
 // Usage: node --experimental-strip-types scripts/verify-local-tool-selection.ts
-//   pi|grok /absolute/path/to/cli http://127.0.0.1:1234/v1 MODEL_ID
+//   pi /absolute/path/to/cli http://127.0.0.1:1234/v1 MODEL_ID
 // Start/load your local model separately. This script owns only disposable
 // HOME/data/MCP files. The loopback proxy bounds generation to 768 tokens;
 // it never changes tool schemas or invents model responses/tool calls.
@@ -14,7 +14,7 @@ import type { ToolScope } from "../shared/tool-scope.ts";
 import type { EngineInstance, RuntimeEvent } from "../server/contracts.ts";
 
 const [engine, cliArgument, providerArgument, model] = process.argv.slice(2);
-assert(engine === "pi" || engine === "grok", "Choose pi or grok");
+assert(engine === "pi", "Choose pi");
 assert(cliArgument && providerArgument && model, "Supply CLI, loopback /v1 URL and loaded model ID");
 const cli = resolve(cliArgument);
 const upstream = new URL(providerArgument);
@@ -99,12 +99,6 @@ try {
     const { PiDriver } = await import("../server/drivers/pi.ts");
     instance = await PiDriver.create({ instanceId: "local-test", displayName: "Local Pi fixture", enabled: true,
       config: { cli, fullAuto: false }, environment: { HOME: home, USERPROFILE: home } });
-  } else {
-    mkdirSync(join(home, ".grok")); writeFileSync(join(home, ".grok/config.toml"), "[cli]\nauto_update=false\n");
-    const { localHost } = await import("../server/drivers/local-inject.ts"); localHost("lmstudio")!.baseUrl = baseUrl;
-    const { GrokAgentDriver } = await import("../server/drivers/acp/grok.ts");
-    instance = await GrokAgentDriver.create({ instanceId: "local-test", displayName: "Local Grok fixture", enabled: true,
-      config: { cli: `${cli} --no-auto-update`, fullAuto: false }, environment: { HOME: home, USERPROFILE: home, GROK_HOME: join(home, ".grok") } });
   }
   instance.adapter.onEvent(event => {
     events.push(event);

@@ -60,7 +60,7 @@ it.skipIf(process.platform === "win32")("a bot on a signed-out Antigravity runs 
     const { bot } = await control("new-bot", "--name", "Wren");
     await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "antigravity", model } });
     await control("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "继续吧");
-    expect((await control("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "60")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "60")).status).toBe("needs-user");
     const stuck = await activePath(bot.activeTaskId);
     evidence.push({ stuck });
     expect(stuck.filter((row) => row.tool?.setup).map((row) => row.tool!.name)).toEqual([

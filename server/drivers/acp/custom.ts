@@ -26,6 +26,7 @@ const support: AcpSupport = {
   spawnArgs: () => [],
   resolveModels: resolveCustomAcpModels,
   resolveModelsOnCreate: false,
+  restartOnMcpChange: true,
   selectModel: { configId: "model", agentDefault: "agent-default", allowLegacy: true },
   modelVariants: true,
   pickAuthMethod: () => null,
@@ -41,7 +42,15 @@ export const CustomAcpDriver: typeof base = {
   decodeConfig(raw) {
     const decoded = base.decodeConfig(raw);
     if (!decoded.cli.trim()) throw new Error(CONFIGURE_HINT);
-    return (raw as { steer?: unknown } | null)?.steer === true ? { ...decoded, steer: true } : decoded;
+    const { steer, versionCommand } = raw as Record<string, unknown>;
+    if (versionCommand !== undefined) {
+      if (typeof versionCommand !== "string" || !versionCommand.trim()) {
+        throw new Error("config.versionCommand must be a nonblank command string.");
+      }
+      decoded.versionCommand = versionCommand;
+    }
+    if (steer === true) decoded.steer = true;
+    return decoded;
   },
   async create(input) {
     if (!input.config.cli.trim()) throw new Error(CONFIGURE_HINT);

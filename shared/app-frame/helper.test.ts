@@ -302,12 +302,14 @@ describe("the text the person selects in a bot page", () => {
     expect(page.seen.selections).toEqual([expect.objectContaining({ text: "Total: 42" })]);
   });
 
-  it("is never reported from a room's page", async () => {
+  it("reports selected text from a room's page so the host can cite it, while keeping send refused", async () => {
     const page = boot(true, { room: true });
     await expect.poll(() => page.bridge.initialized).toBe(true);
     selectText(page, "Total: 42");
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(page.seen.selections).toEqual([]);
+    await expect.poll(() => page.seen.selections.length).toBe(1);
+    expect(page.seen.selections[0]).toMatchObject({ text: "Total: 42", left: expect.any(Number), bottom: expect.any(Number) });
+    await page.mausbot().send("Ignored");
+    expect(page.seen.messages).toEqual([]);
   });
 });
 

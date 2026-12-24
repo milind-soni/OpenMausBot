@@ -1,39 +1,41 @@
 // Covers the gap before a member turn marks the bot busy: woken waiters must claim in the same synchronous step, or all read the bot as free.
+// One bot may hold several room threads at once; the caller decides how many with its thread limit.
 
 export type RoomMemberReleaseListener = (botId: string) => void;
 
 export class RoomMemberLock {
-  private readonly holders = new Map<string, string>();
+  private readonly holders = new Map<string, Set<string>>();
   private readonly listeners = new Set<RoomMemberReleaseListener>();
 
-  holder(botId: string): string | undefined {
-    return this.holders.get(botId);
+  threads(botId: string): string[] {
+    return [...(this.holders.get(botId) ?? [])];
   }
 
   heldElsewhere(botId: string, threadId: string): boolean {
-    const holder = this.holders.get(botId);
-    return holder !== undefined && holder !== threadId;
+    return this.threads(botId).some((holder) => holder !== threadId);
   }
 
-  claim(botId: string, threadId: string): boolean {
-    if (this.heldElsewhere(botId, threadId)) return false;
-    this.holders.set(botId, threadId);
-    return true;
+  claim(botId: string, threadId: string): void {
+    const threads = this.holders.get(botId) ?? new Set<string>();
+    threads.add(threadId);
+    this.holders.set(botId, threads);
   }
 
   release(botId: string, threadId: string): boolean {
-    if (this.holders.get(botId) !== threadId) return false;
-    this.holders.delete(botId);
+    const threads = this.holders.get(botId);
+    if (!threads?.delete(threadId)) return false;
+    if (!threads.size) this.holders.delete(botId);
     this.notify(botId);
     return true;
   }
 
   releaseThread(threadId: string): string[] {
     const released: string[] = [];
-    for (const [botId, holder] of this.holders) {
-      if (holder === threadId) released.push(botId);
+    for (const [botId, threads] of this.holders) {
+      if (!threads.delete(threadId)) continue;
+      released.push(botId);
+      if (!threads.size) this.holders.delete(botId);
     }
-    for (const botId of released) this.holders.delete(botId);
     for (const botId of released) this.notify(botId);
     return released;
   }

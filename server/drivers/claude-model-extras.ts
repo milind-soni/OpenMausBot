@@ -1,3 +1,5 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+
 import type { ModelCatalog } from "../contracts.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { CLAUDE_MODEL_ID } from "../model-manifest/schema.ts";
@@ -58,7 +60,49 @@ export function claudeModelExtras(settings: Record<string, unknown>, env: Record
 /** The bundled list, before any download: the picker reads `currentEngineCatalog("claude")`, which starts from this. */
 export const STATIC_CLAUDE_MODELS: ModelCatalog = bundledEngineCatalog("claude");
 
-/** An endpoint serves only its own models, each flagged `custom` so a `custom` instance's picker lists it. */
-export function endpointModelCatalog(models: string[] | undefined): ModelCatalog | null {
-  return models ? { default: models[0], options: models.map((id) => ({ id, label: id, custom: true })) } : null;
+/** The local read's list with the rows a list we keep holds that the local read does not: a failed account read drops
+ * nothing, so the rows the account gave stay until a read answers again. */
+export function withKnownRows(local: ModelCatalog, known: ModelCatalog): ModelCatalog {
+  const localIds = new Set(local.options.map((option) => option.id));
+  const kept = known.options.filter((option) => !localIds.has(option.id));
+  if (!kept.length) return local;
+  return { ...local, options: [...local.options, ...kept] };
+}
+
+/** Models the signed-in account can run (the SDK's ModelInfo rows), over the list the picker already has. An id the
+ * list has, or a `resolvedModel` one of its options covers, is a duplicate; a new row joins as `custom` like the
+ * settings extras. */
+export function mergeClaudeAccountModels(
+  catalog: ModelCatalog,
+  rows: readonly Partial<ModelInfo>[],
+): ModelCatalog {
+  const seen = new Set(catalog.options.map((option) => option.id));
+  const options = [...catalog.options];
+  for (const row of rows) {
+    const id = typeof row?.value === "string" ? row.value.trim() : "";
+    const resolved = typeof row?.resolvedModel === "string" ? row.resolvedModel.trim() : "";
+    if (!id || seen.has(id) || (resolved !== "" && seen.has(resolved))) continue;
+    seen.add(id);
+    if (resolved !== "") seen.add(resolved);
+    const label = typeof row.displayName === "string" && row.displayName.trim() !== "" ? row.displayName.trim() : id;
+    options.push({ id, label, custom: true });
+  }
+  return options.length === catalog.options.length ? catalog : { ...catalog, options };
+}
+
+/** An endpoint serves only its own models, each flagged `custom` so a `custom` instance's picker lists it,
+ * with the context window its gateway reported when it reported one. */
+export function endpointModelCatalog(models: string[] | undefined, windows?: Record<string, number>): ModelCatalog | null {
+  return models ? {
+    default: models[0],
+    options: models.map((id) => ({ id, label: id, custom: true, ...(windows?.[id] ? { contextWindow: windows[id] } : {}) })),
+  } : null;
+}
+
+/** The saved gateway windows as a config field, keeping only positive whole token counts for models the endpoint still serves. */
+export function endpointContextWindowsField(value: unknown, models: unknown): { endpointContextWindows?: Record<string, number> } {
+  if (!value || typeof value !== "object" || !Array.isArray(models)) return {};
+  const windows = Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => models.includes(entry[0]) && Number.isSafeInteger(entry[1]) && (entry[1] as number) > 0));
+  return Object.keys(windows).length ? { endpointContextWindows: windows } : {};
 }

@@ -40,14 +40,6 @@ native:edit
 native:write
 ```
 
-**Grok CLI drafting**:
-
-```text
-native:read_file
-native:search_replace
-native:write
-```
-
 **Pi with one custom MCP tool**:
 
 ```text
@@ -58,17 +50,6 @@ Select the `mail` server in the existing MCP servers card too. A selector
 does not enable a disabled server, connect an account, or grant integration
 access.
 
-**Grok CLI with one custom MCP tool** needs its native lookup and call tools
-explicitly selected:
-
-```text
-native:search_tool
-native:use_tool
-mcp:mail:read_notes
-```
-
-Grok uses those two helpers to discover and call the selected MCP tools.
-Their results and calls are checked against the same original selectors.
 Pi sends the selected MCP schemas directly to the model.
 
 **OpenMausBot's own tools** sit on the server named `agents`. A few of them do
@@ -98,22 +79,23 @@ checked against what it does.
 
 | Engines | Available selection |
 | --- | --- |
-| Pi, Grok CLI, Grok API, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
-| Claude, Codex, Gemini, Kimi, Droid, Cursor, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
+| Pi, Grok API, Grok Build, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
+| Claude | App-supplied MCP tools and native exclusions by name; keep `native:*` in Allow and do not exclude `native:*` |
+| Codex, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
 | Boat native | Meaningful tool restrictions are unsupported |
 
-Grok CLI's native contract is verified on version **1.0.41**. Other versions
-refuse native restrictions until their contract is verified. Inherited Grok
-profile restrictions still apply. Grok accepts simple `[agent]` name/definition
-entries, including trailing comments, and an explicit `--agent-profile` file.
-Quoted or dotted keys, inline agent tables, multiline TOML, conflicting
-profile sources and CLI tool overrides refuse scoped turns when their existing
-restrictions cannot be safely resolved. Scoped Grok disables its managed MCP gateway;
-unexpected native MCP servers prevent the prompt from starting. Scoped Claude
+Grok Build names its built-in tools as Cursor does (`native:read`, `native:edit`,
+`native:generateImage`, ...), and a name it does not know stops the turn instead
+of passing. Its exclusions apply to the main agent loop: a subagent it launches
+through `native:task` keeps its own tools. A scoped Grok Build turn loads none
+of the person's or the project's own Grok Build settings, so only the selected
+servers are there. Scoped Claude
 requires a modern CLI with strict MCP isolation and cannot inherit its native
-MCP configuration. Scoped Codex checks its effective MCP configuration before
-starting the prompt. Each Codex MCP mount keeps independent private gate
-settings on new and resumed threads; custom servers retain approval prompts.
+MCP configuration; it removes the built-in tools Exclude names, such as
+`native:GenerateImage`, and cannot narrow built-ins with Allow. Scoped Codex
+checks its effective MCP configuration before starting the prompt. Each Codex
+MCP mount keeps independent private gate settings on new and resumed threads;
+custom servers retain approval prompts.
 
 Unsupported restrictions and malformed saved selections stop the turn with a
 setup error. The settings warning is deliberate: it does not claim an engine

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Cloud, Laptop, Users, X } from "lucide-react";
 import { freeFallback } from "../../shared/ai-ranking";
+import { ELEVATED_FLOAT } from "@/components/elevated";
 import { engineReady } from "@/components/EngineLibrary";
 import { ConnectAiDialog } from "@/components/onboarding/ConnectAi";
 import { ConnectAiPlaceContext } from "@/lib/connect-ai-events";
@@ -9,7 +10,8 @@ import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
 import { hintSeenPatch } from "@/lib/onboarding";
 import { computerName } from "@/lib/places";
 import { setNotificationPlace } from "@/lib/notify";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Line = { kind: "left"; name: string } | { kind: "clean"; saved?: boolean } | { kind: "profile"; name?: string };
 
@@ -38,10 +40,11 @@ function ConnectAiLink() {
  * a few days (homeLineStage); connecting an AI stays offered while none is ready. */
 export function HomeLine() {
   const bridge = !window.ogb?.remoteClient?.active ? window.ogb?.workspaces : undefined;
-  const { state, dispatch } = useStore();
+  const record = useStoreSelector((state) => state.config?.onboarding);
+  const instances = useStoreSelector((state) => state.instances);
+  const dispatch = useStoreDispatch();
   const [line, setLine] = useState<Line | null>(null);
   const [closed, setClosed] = useState(false);
-  const record = state.config?.onboarding;
   const informational = line?.kind === "profile";
   const stage = informational && record ? homeLineStage(record, Date.now()) : null;
   const save = (patch: ReturnType<typeof homeLineShown>) => {
@@ -59,14 +62,17 @@ export function HomeLine() {
   if (!line) return null;
   // Until this workspace's config says how often the words were shown, they wait, so a line already closed never flashes.
   const words = !informational || (stage === "due" && !closed);
-  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => engineReady(instance) && !freeFallback(instance));
+  const aiMissing = line.kind !== "left" && !instances.some((instance) => engineReady(instance) && !freeFallback(instance));
   if (!words && !aiMissing) return null;
-  return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
+  return <div role="status" data-home-line={line.kind} className={informational
+    // Words only, with a ✕: a note in the window's corner, over the page, so the page never shifts down for it.
+    ? `fixed bottom-4 right-4 z-40 flex max-w-[22rem] items-start gap-2 rounded-2xl py-3 pl-4 pr-8 text-[13px] leading-[18px] text-ink-secondary [&>svg]:mt-0.5 [&>svg]:shrink-0 ${ELEVATED_FLOAT}`
+    : "relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary"}>
     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
     {words && <span dir="auto">{homeLineText(line)}</span>}
     {aiMissing && <ConnectAiLink />}
     {informational && words && <button type="button" data-home-line-close aria-label={t("common.close")} title={t("common.close")}
-      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 hover:bg-hairline/40 hover:text-ink" onClick={() => { setClosed(true); save(hintSeenPatch(record, HOME_LINE_NOTICE)); }}>
+      className="absolute right-2 top-2.5 rounded p-0.5 hover:bg-hairline/40 hover:text-ink" onClick={() => { setClosed(true); save(hintSeenPatch(record, HOME_LINE_NOTICE)); }}>
       <X size={14} aria-hidden="true" />
     </button>}
   </div>;

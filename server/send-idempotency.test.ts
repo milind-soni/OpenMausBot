@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, SendSequencer, StopReceipts } from "./send-idempotency.ts";
+import { acceptedSendMatch, directSendKey, parseSendId, parseStopId, sendFingerprint, SendSequencer, StopReceipts, taskCreationKey } from "./send-idempotency.ts";
 import type { Message } from "./store.ts";
 
 function userMessage(overrides: Partial<Message> = {}): Message {
@@ -16,6 +16,16 @@ function userMessage(overrides: Partial<Message> = {}): Message {
 }
 
 describe("send idempotency", () => {
+  it("scopes a new conversation's key to its owner and caller", () => {
+    const sendId = "retry-key-12345678";
+    const local = { kind: "loopback", scopes: ["admin"] } as const;
+    const key = taskCreationKey(sendId, "bot-a", local, () => "owner");
+    expect(key).toBeTruthy();
+    expect(taskCreationKey(sendId, "bot-b", local, () => "owner")).not.toBe(key);
+    expect(taskCreationKey(sendId, "bot-a", { ...local, companionDevice: "phone-a" }, () => "owner")).not.toBe(key);
+    expect(taskCreationKey(undefined, "bot-a", local, () => "owner")).toBeUndefined();
+  });
+
   it("accepts bounded client ids and rejects malformed input", () => {
     expect(parseSendId(undefined)).toBeUndefined();
     expect(parseSendId("send_1234567890123456")).toBe("send_1234567890123456");
@@ -108,6 +118,18 @@ describe("send idempotency", () => {
     expect(secondWork).not.toHaveBeenCalled();
 
     await expect(sequencer.run("same-error", "one", secondWork)).resolves.toBe(2);
+  });
+
+  it("knows a send is pending only while its work runs", async () => {
+    const sequencer = new SendSequencer();
+    const key = directSendKey("bot-1", "thread-1", "send-1");
+    let finish = () => {};
+    const running = sequencer.run(key, "one", () => new Promise<void>((done) => { finish = done; }));
+    expect(sequencer.pending(key)).toBe(true);
+    expect(sequencer.pending(directSendKey("bot-1", "thread-1", "send-2"))).toBe(false);
+    finish();
+    await running;
+    expect(sequencer.pending(key)).toBe(false);
   });
 });
 

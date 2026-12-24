@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { SessionRegistry } from "./sessions.ts";
@@ -123,6 +124,7 @@ beforeAll(async () => {
     }
   `);
   child = spawn(process.execPath, [join(ROOT, "server/index.ts")], { cwd: ROOT, env: fixtureEnv = {
+    ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     HOME: home, USERPROFILE: home, OMB_PORT: String(PORT), OMB_WEBHOOK_PORT: String(PORT + 1),
@@ -211,10 +213,14 @@ describe("hosted bridge in the full server", () => {
       req.on("error", reject); req.end();
     });
     expect(response.statusCode).toBe(200); response.resume();
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/events`, { headers: { host: HOST, origin: `https://${HOST}`, cookie, "x-forwarded-proto": "https" } });
+    const first = await new Promise<string>((resolve, reject) => { ws.once("message", data => resolve(data.toString())); ws.once("error", reject); });
+    expect(JSON.parse(first).frame.kind).toBe("hello");
+    const socketEnded = new Promise<void>(resolve => ws.once("close", () => resolve()));
     const revokedAt = Date.now();
     const ended = new Promise<void>((resolve) => response.on("end", resolve));
     state(null);
-    await ended;
+    await Promise.all([ended, socketEnded]);
     expect(Date.now() - revokedAt).toBeLessThan(15_000);
     expect((await call("/api/auth/session", { cookie })).status).toBe(401);
   }, 17_000);

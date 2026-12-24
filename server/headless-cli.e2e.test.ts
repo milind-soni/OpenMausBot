@@ -43,6 +43,25 @@ afterAll(async () => {
   if (dir) await removeTempDir(dir);
 });
 
+it("retries a new-task send in the original conversation", async () => {
+  const { bot } = json(await cli(["new-bot", "--name", "Retry probe", "--json"]));
+  const args = ["send", "--bot", bot.id, "Check the report", "--task", "new", "--send-id", "cli-retry-new-task-01", "--json"];
+  const [first, retry] = (await Promise.all([cli(args), cli(args)])).map(json);
+  expect(first).toMatchObject({ success: true, messageId: expect.any(String) });
+  expect(retry).toMatchObject({ taskId: first.taskId, messageId: first.messageId });
+  const messages = json(await cli(["messages", "--bot", bot.id, "--task", first.taskId, "--json"])).messages;
+  expect(messages.filter((m: { role: string; text?: string }) => m.role === "user" && m.text === "Check the report"))
+    .toEqual([expect.objectContaining({ id: first.messageId })]);
+  expect((await botsNow()).find(b => b.id === bot.id).tasks).toHaveLength(bot.tasks.length + 1);
+
+  const { channel } = json(await cli(["new-channel", "--name", "Retry room", "--members", bot.id, "--json"]));
+  const roomArgs = ["send", "--channel", channel.id, "Room report", "--task", "new", "--send-id", "cli-retry-new-task-01", "--json"];
+  const room = json(await cli(roomArgs));
+  expect(room).toMatchObject({ success: true, messageId: expect.any(String) });
+  expect(room.taskId).not.toBe(first.taskId);
+  expect(json(await cli(roomArgs))).toMatchObject({ taskId: room.taskId, messageId: room.messageId });
+});
+
 describe("openmausbot headless: team apply → run --wait job → export", () => {
   let model: string;
   let lead: any;
@@ -203,13 +222,51 @@ rooms:
     expect(bots.find((bot) => bot.name === "Marcus Lee")?.id).toBe(marcus.id);
     expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);
 
+    const withRoutine = join(dir, "launch-room-routine.yaml");
+    writeFileSync(withRoutine, `${readFileSync(next, "utf8")}routines:
+  - name: Weekly debrief
+    bot: Room Lead
+    schedule: { type: cron, expression: "45 8 * * 3", timeZone: Europe/Madrid }
+    prompt: Review launch feedback.
+`);
+    const appliedRoutine = await cli(["team", "apply", withRoutine]);
+    expect(appliedRoutine.code, appliedRoutine.stderr).toBe(0);
+    expect(appliedRoutine.stdout).toContain('routine "Weekly debrief" for "Room Lead": create (45 8 * * 3 Europe/Madrid, paused)');
+    expect((await cli(["team", "apply", withRoutine, "--check"])).code).toBe(0);
+
+    const exportedWithRoutine = join(dir, "exported-routine", "team.yaml");
+    mkdirSync(join(dir, "exported-routine"), { recursive: true });
+    const exp2 = await cli(["team", "export", "--team", "Launch Room", "--out", exportedWithRoutine, "--json"]);
+    expect(exp2.code, exp2.stderr).toBe(0);
+    expect(json(exp2)).toMatchObject({ ok: true, routines: 1 });
+    const check2 = await cli(["team", "apply", exportedWithRoutine, "--check"]);
+    expect(check2.code, `${check2.stdout}\n${check2.stderr}`).toBe(0);
+    expect(check2.stdout.trim()).toBe("No changes.");
+
+    const silentOnRoutines = await cli(["team", "apply", next, "--prune", "--check"]);
+    expect(silentOnRoutines.code, `${silentOnRoutines.stdout}\n${silentOnRoutines.stderr}`).toBe(0);
+    expect(silentOnRoutines.stdout).not.toContain("Weekly debrief");
+
+    const noRoutines = join(dir, "launch-room-no-routines.yaml");
+    writeFileSync(noRoutines, `${readFileSync(next, "utf8")}routines: []\n`);
+    const prunedRoutine = await cli(["team", "apply", noRoutines, "--prune"]);
+    expect(prunedRoutine.code, prunedRoutine.stderr).toBe(0);
+    expect(prunedRoutine.stdout).toContain('routine "Weekly debrief" for "Room Lead": delete (not in file)');
+    expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);
+
     const before = JSON.stringify(await botsNow());
+    const everyNative = join(dir, "every-native.yaml");
+    writeFileSync(everyNative, readFileSync(next, "utf8").replace('tools: { deny: ["mcp:mail:*"] }', 'tools: { deny: ["native:*"] }'));
+    const refused = await cli(["team", "apply", everyNative]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('bot "Priya": claudeAgent: this engine excludes native tools by name only');
+    expect(JSON.stringify(await botsNow())).toBe(before);
+
     const native = join(dir, "native.yaml");
     writeFileSync(native, readFileSync(next, "utf8").replace('tools: { deny: ["mcp:mail:*"] }', 'tools: { deny: ["native:Bash"] }'));
-    const refused = await cli(["team", "apply", native]);
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('bot "Priya": claudeAgent: native tool selection is not supported by this engine');
-    expect(JSON.stringify(await botsNow())).toBe(before);
+    const applied = await cli(["team", "apply", native]);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.stdout).toContain('bot "Priya": update tools changed');
   }, 120_000);
 
   it("stops a job whose teammate hangs when its time runs out, the teammate included", async () => {

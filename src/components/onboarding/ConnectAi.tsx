@@ -10,7 +10,9 @@ import { t } from "@/lib/i18n";
 import { engineDisplayName } from "@/lib/engine-name";
 import { modelgoOfferable } from "@/lib/modelgo-offer";
 import { aiChoices, aiWorks, firstAis, organisationSignIn, signInFollows } from "@/lib/onboarding";
-import { api, useStore, type InstanceInfo } from "@/state/store";
+import { claudeSignInWay } from "@/lib/claude-sign-in";
+import { api, type InstanceInfo } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { freeFallback } from "../../../shared/ai-ranking";
 import { OrganisationRow } from "./beats/OrganisationRow";
 import type { WelcomeAiNow } from "./welcome-ai";
@@ -49,7 +51,8 @@ function OtherWay({ instance, open, onToggle }: { instance: InstanceInfo; open: 
  * didn't answer says why, with Check again; OpenCode's free model is only a backup until the person picks it
  * (`onChoose`). */
 export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boolean; tested: WelcomeAiNow | null; onChoose?: (instanceId: string) => void }) {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config }), sameFields);
+  const dispatch = useStoreDispatch();
   const organisation = organisationSignIn(window.ogb, { hosted });
   const [failed, setFailed] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -63,7 +66,7 @@ export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boole
     try {
       const d = await api(fresh ? "/api/instances?fresh=1" : "/api/instances", { signal: AbortSignal.timeout(10_000) });
       if (request !== latestRequest.current) return;
-      dispatch({ type: "instances", instances: d.instances ?? [] });
+      dispatch({ type: "instances", instances: d.instances ?? [], claudeSignIn: claudeSignInWay(d.claudeSignIn) });
       setFailed(false);
     } catch {
       if (request === latestRequest.current) setFailed(true);

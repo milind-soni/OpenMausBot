@@ -1,10 +1,11 @@
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
-import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
+import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
+import { prepareWidgetPress, reopenCancelledPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -14,6 +15,15 @@ const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 describe("readRunReply", () => {
   it.each(["NOTHING NEW", "Nothing new.", "**NOTHING NEW**", "Checked 14 emails.\n\nNOTHING NEW", "  nothing new  "])("keeps %j quiet", (text) => {
     expect(readRunReply(text)).toEqual({ quiet: true });
+  });
+
+  it.each(['{"quiet": true}', '{"quiet":true}', 'Checked 3 feeds.\n{ "quiet": true }', '`{"quiet": true}`'])("keeps the JSON quiet answer %j quiet", (text) => {
+    expect(readRunReply(text)).toEqual({ quiet: true });
+  });
+
+  it("reports a JSON answer that is not only quiet", () => {
+    expect(readRunReply('{"quiet": false}')).toMatchObject({ quiet: false });
+    expect(readRunReply('{"quiet": true, "important": ["Acme"]}')).toMatchObject({ quiet: false });
   });
 
   it("reports anything else, including a sentence that only mentions nothing new", () => {
@@ -30,6 +40,15 @@ describe("readRunReply", () => {
     expect(readRunReply("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?")).toEqual({
       quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?",
     });
+  });
+});
+
+describe("routineRunPushLine", () => {
+  it("gives the person's line only to a run that fully succeeded and posts its own report", () => {
+    expect(routineRunPushLine({ pushLine: "Stock check done" })).toBe("Stock check done");
+    expect(routineRunPushLine({ pushLine: "Stock check done", partial: true })).toBeUndefined();
+    expect(routineRunPushLine({ pushLine: "Stock check done", deliver: "brief" })).toBeUndefined();
+    expect(routineRunPushLine({})).toBeUndefined();
   });
 });
 
@@ -87,6 +106,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const busy = new Set<string>();
   const notified: Array<{ kind: string; threadId: string; detail: string }> = [];
   const notifiedRuns: string[] = [];
+  const notifiedLines: (string | undefined)[] = [];
   const wrote: string[] = [];
   const routines = {
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
@@ -106,7 +126,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const create = () => createAutomationReports({
     store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
-    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); },
+    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
     ...(options.notes ? { notes: { has: (runId: string) => options.notes!.has(runId), take: (runId: string) => { const note = options.notes!.get(runId) ?? null; options.notes!.delete(runId); return note; } } } : {}),
   });
@@ -119,7 +139,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     store.patchTask(bot.id, threadId, { routineRunId: id });
     if (said !== null) store.appendMessage(threadId, { role: "bot", kind: "text", text: said, turnId: `turn-${id}`, turnTerminal: true });
     const run: RoutineRun = {
-      id, routineId: `routine-${name}`, routineName: name, target: "bot", botId: bot.id, runOn: "maus", scheduledFor: Date.now(),
+      id, routineId: `routine-${name}`, routineName: name, target: "bot", botId: bot.id, runOn: "maus", scheduledFor: Date.now() + serial,
       status: "completed", manual: false, triggerSource: "schedule", threadId, resultsThreadId: main, createdAt: Date.now(), ...extra,
     };
     runs.set(id, run);
@@ -130,7 +150,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, notifiedRuns, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -183,13 +203,182 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it("posts no second copy in the chat of a run that already posted its report into a room or another thread", () => {
+    const f = fixture();
+    const run = f.finished("Posted today's plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.added()).toEqual([]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    expect(f.notified).toEqual([]);
+    expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+    const next = f.finished("Nothing posted anywhere: here is the plan.", "Keep an eye on my day");
+    f.reports.runSettled(next, `turn-${next.id}`);
+    expect(f.lines().map((line) => line.text), "a later run that posted nowhere reports as before").toEqual(["Nothing posted anywhere: here is the plan."]);
+  });
+
+  it("still asks the person, and writes a report held behind a busy chat quietly, for a run that posted elsewhere", () => {
+    const f = fixture();
+    const asks = f.finished("Posted the plan in #family.\nNEEDS INPUT: Book the dentist?", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...asks });
+    f.runs.get(asks.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(asks.id)! }, `turn-${asks.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the plan in #family.\nBook the dentist?"]);
+    const done = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...done });
+    f.runs.get(done.id)!.status = "completed";
+    f.busy.add(f.main);
+    f.reports.runSettled({ ...f.runs.get(done.id)! }, `turn-${done.id}`);
+    expect(f.lines()).toHaveLength(1);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines(), "nothing new is written once the chat frees up").toHaveLength(1);
+    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet" });
+  });
+
+  it("ignores a post from a conversation that is not a running automation run", () => {
+    const f = fixture();
+    const run = f.finished("Acme replied about the order.");
+    f.reports.postedElsewhere({ ...run });
+    f.reports.postedElsewhere(null);
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Acme replied about the order."]);
+  });
+
+  it("marks only the run that made the post, not a newer run on the same conversation", () => {
+    const f = fixture();
+    const poster = f.finished("Posted the plan in #family.", "Keep an eye on my day", { status: "running" });
+    const caller = { ...poster };
+    f.runs.get(poster.id)!.status = "completed";
+    const newer = f.finished("Here is today's plan.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere(caller);
+    f.runs.get(newer.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(newer.id)! }, `turn-${newer.id}`);
+    expect(f.lines().map((line) => line.text), "the newer run posted nowhere, so it reports").toEqual(["Here is today's plan."]);
+  });
+
+  it("posts the run's own reply when a later room post was refused and it was told to say it in its reply", () => {
+    const f = fixture();
+    const run = f.finished("Posted the short plan in #family. The full detail: dentist at 4, groceries after.", "Keep an eye on my day", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.reports.postedElsewhere({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["Posted the short plan in #family. The full detail: dentist at 4, groceries after."]);
+  });
+
+  it("settles an older run's question in the chat once a later run of the same automation has nothing new", () => {
+    const f = fixture();
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const other = f.finished("NEEDS INPUT: Which folder?", "Drive tidy");
+    f.reports.runSettled(other, `turn-${other.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false], ["Which folder?", true]]);
+  });
+
+  it("writes an older question still held behind a busy chat without Needs you once a later run has nothing new", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false]]);
+    expect(f.notified.map((one) => one.kind)).not.toContain("question");
+  });
+
+  it("settles a question from a run scheduled for the same moment but started before the quiet run, and only that one", () => {
+    const f = fixture();
+    const at = Date.now() + 1000;
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor: at, startedAt: 1 });
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: at, startedAt: 2 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    const newer = f.finished("NEEDS INPUT: Which label?", "Inbox brief", { scheduledFor: at, startedAt: 4 });
+    f.reports.runSettled(newer, `turn-${newer.id}`);
+    const late = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: at, startedAt: 3 });
+    f.reports.runSettled(late, `turn-${late.id}`);
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false], ["Which label?", true]]);
+  });
+
+  it("keeps a held question asking when the later quiet run reports to another chat", () => {
+    const f = fixture();
+    const other = f.store.createTask(f.bot.id, "Reports", false)!.threadId;
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { resultsThreadId: other });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", true]]);
+  });
+
+  it("leaves the chat out of To review when a held question was settled before it was written", () => {
+    const f = fixture();
+    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+  });
+
+  it("still settles a held question after a restart when a later run had nothing new before it", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    const restarted = f.create();
+    f.busy.delete(f.main);
+    restarted.flush();
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false]]);
+    expect(f.notified.map((one) => one.kind)).not.toContain("question");
+  });
+
+  it("lists a question held behind a busy chat and writes it without Needs you once it is settled", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const done = f.finished("Acme replied.", "Drive tidy");
+    f.reports.runSettled(done, `turn-${done.id}`);
+    expect(f.reports.heldAsks()).toEqual([{ runId: asks.id, text: "Reconnect Gmail?" }]);
+    f.reports.settleHeld(asks.id);
+    expect(f.reports.heldAsks()).toEqual([]);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false], ["Acme replied.", false]]);
+  });
+
+  it("keeps a newer run's question when an older run of the same automation ends with nothing new", () => {
+    const f = fixture();
+    const older = f.finished("NOTHING NEW");
+    const newer = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(newer, `turn-${newer.id}`);
+    f.reports.runSettled(older, `turn-${older.id}`);
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", true]]);
+  });
+
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
     const f = fixture();
     const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a question puts the chat under To review").toBe(true);
-    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true }) })]);
+    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true, question: "Should I send it?" }) })]);
     expect(f.notified).toEqual([{ kind: "question", threadId: f.main, detail: "Inbox brief: Should I send it?" }]);
   });
 
@@ -447,6 +636,217 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).filter((message) => message.kind === "options")).toHaveLength(1);
   });
 
+  it("keeps an earlier run's card copy in step after a later run reuses its conversation", () => {
+    const f = fixture();
+    const first = f.finished(null, "Inbox brief", { status: "running" });
+    const card = { title: "Update skill \"notes\"?", subtitle: "Keeps notes short.", options: ["Update", "Deny"], requestId: "skill-1", tool: "stage_skill" };
+    const original = f.store.appendMessage(first.threadId!, { role: "bot", kind: "options", card });
+    const copy = f.store.messagesFor(f.main).find((message) => message.card?.requestId === "skill-1")!;
+    f.runs.get(first.id)!.status = "completed";
+    const later = f.finished(null, "Inbox brief", { status: "running", threadId: first.threadId });
+    f.store.patchTask(f.bot.id, first.threadId!, { routineRunId: later.id });
+    f.store.patchMessage(first.threadId!, original.id, { card: { ...card, answered: "allow" } });
+    const updated = f.store.messagesFor(f.main).find((message) => message.id === copy.id);
+    expect(updated?.card).toEqual({ ...card, answered: "allow" });
+    expect(updated?.automation).not.toHaveProperty("needsYou");
+  });
+
+  describe("widgets a run showed", () => {
+    const widget = (name = "Pick a time") => ({ v: 1 as const, root: { type: "Card", title: name, children: [{ type: "Button", label: "8 PM", onClickAction: { type: "time", payload: {} } }] } as never });
+    const show = (f: ReturnType<typeof fixture>, run: RoutineRun, title = "Pick a time", at?: number) =>
+      f.store.appendMessage(run.threadId!, { role: "bot", kind: "widget", text: title, widget: widget(title), ...(at === undefined ? {} : { at }) });
+
+    it("copies the card under the reply line, linked back to the original", () => {
+      const f = fixture();
+      const run = f.finished("Two new orders.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added().map((message) => [message.kind, message.text])).toEqual([["text", "Two new orders."], ["widget", "Pick a time"]]);
+      const copy = f.added()[1]!;
+      expect(copy).toMatchObject({ role: "bot", widget: original.widget, automation: { runId: run.id, copyOf: original.id, name: "Inbox brief" } });
+      expect(copy.automation?.needsYou).toBeUndefined();
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.added()[0]!.id });
+      expect(f.wrote).toEqual([f.main]);
+    });
+
+    it("reports a run that only showed a card with no empty text line", () => {
+      const f = fixture();
+      const run = f.finished(null);
+      show(f, run);
+      f.runs.get(run.id)!.status = "completed";
+      f.reports.runSettled(run);
+      expect(f.added().map((message) => message.kind)).toEqual(["widget"]);
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.added()[0]!.id });
+      expect(f.notified).toEqual([{ kind: "done", threadId: f.main, detail: "Inbox brief: Pick a time" }]);
+    });
+
+    it("leaves out a card an earlier run showed in a reused conversation", () => {
+      const f = fixture();
+      const run = f.finished("Fresh news.", "Inbox brief", { startedAt: Date.now() });
+      show(f, run, "Old card", Date.now() - 60_000);
+      show(f, run, "New card", Date.now() + 1);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added().map((message) => message.text)).toEqual(["Fresh news.", "New card"]);
+    });
+
+    it("posts nothing twice when a pending report is written again after a restart", () => {
+      const f = fixture();
+      const run = f.finished(null);
+      show(f, run);
+      f.reports.runSettled(run);
+      f.runs.get(run.id)!.report = { state: "pending" };
+      f.create().flush();
+      expect(f.added()).toHaveLength(1);
+      const texted = f.finished("Done.");
+      show(f, texted);
+      f.reports.runSettled(texted, `turn-${texted.id}`);
+      f.runs.get(texted.id)!.report = { state: "pending" };
+      f.create().flush();
+      expect(f.added().map((message) => message.kind)).toEqual(["widget", "text", "widget"]);
+    });
+
+    it("keeps an unpressed copy in step with the original, and leaves a pressed one alone", () => {
+      const f = fixture();
+      const run = f.finished("Done.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      const copyId = f.added()[1]!.id;
+      const copy = () => f.store.messagesFor(f.main).find((message) => message.id === copyId)!;
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(copy()).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+      const settled = { ref: "a", label: "8 PM", tone: "neutral", at: 1 } as never;
+      f.store.patchMessage(f.main, copyId, { widget: { ...copy().widget!, settled } });
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
+      expect(copy()).toMatchObject({ text: "Pick a day", widget: { settled: { label: "8 PM" } } });
+    });
+
+    function queuedWidgets() {
+      const f = fixture();
+      f.busy.add(f.main);
+      const first = f.finished("First report.");
+      f.reports.runSettled(first, `turn-${first.id}`);
+      const later = f.finished(null, "Inbox brief", { threadId: first.threadId });
+      f.store.patchTask(f.bot.id, later.threadId!, { routineRunId: later.id });
+      const original = show(f, later);
+      f.reports.runSettled(later, `turn-${later.id}`);
+      expect(f.added()).toHaveLength(0);
+      f.busy.delete(f.main);
+      f.reports.flush();
+
+      const copies = () => f.added().filter((message) => message.automation?.copyOf === original.id);
+      expect(copies().map((copy) => copy.automation?.runId)).toEqual([first.id, later.id]);
+      return { f, later, original, copies };
+    }
+
+    const confirmation = (label: string) => ({
+      v: 1 as const,
+      root: { type: "Card", id: "card", confirm: { label, action: { type: "pick", payload: { label } } } },
+    });
+
+    it("reopens only the copy answered by the cancelled source press", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const thread = later.threadId!;
+      f.store.patchMessage(thread, original.id, { widget: confirmation("Monday") });
+      const [, independent] = copies();
+      const local = prepareWidgetPress(f.store, f.main, { messageId: independent.id, ref: "confirm", rev: 1 }, "local");
+      const source = prepareWidgetPress(f.store, thread, { messageId: original.id, ref: "confirm" }, "source");
+      if (!local.ok || !source.ok) throw new Error("expected both presses to be accepted");
+      local.settle("other");
+      source.settle("queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual(["queued", "other"]);
+      reopenCancelledPress(f.store, thread, "queued");
+      expect(copies().map((row) => row.widget?.settled?.queueId)).toEqual([undefined, "other"]);
+      const [reopened] = copies();
+      expect(prepareWidgetPress(f.store, f.main, { messageId: reopened.id, ref: "confirm", rev: reopened.widget?.rev }, "again").ok).toBe(true);
+    });
+
+    it("does not settle replacement controls when an earlier press finishes", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Monday") });
+      const action = { messageId: copies()[0].id, ref: "confirm", rev: 1 };
+      const pending = prepareWidgetPress(f.store, f.main, action, "monday");
+      if (!pending.ok) throw new Error(pending.error);
+      expect(pending.settles).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: confirmation("Tuesday") });
+      pending.settle();
+      expect(copies()[0].widget?.settled).toBeUndefined();
+      expect(prepareWidgetPress(f.store, f.main, { ...action, rev: 2 }, "tuesday")).toMatchObject({ ok: true, label: "Tuesday" });
+    });
+
+    it("rejects a press on an older copy after independent edits reach the same revision", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      const [older] = copies();
+      const press = { messageId: older.id, ref: "pick", rev: 1 };
+      const choice = (label: string) => ({
+        v: 1 as const, rev: 1,
+        root: { type: "Card", id: "card", children: [{ type: "Button", id: "pick", label, onClickAction: { type: label, payload: {} } }] },
+      });
+      f.store.patchMessage(f.main, older.id, { widget: choice("Monday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined).ok).toBe(true);
+      f.store.patchMessage(later.threadId!, original.id, { widget: choice("Tuesday") });
+      expect(prepareWidgetPress(f.store, f.main, press, undefined)).toMatchObject({ ok: false, status: 409 });
+      expect(prepareWidgetPress(f.store, f.main, { ...press, rev: 2 }, undefined).ok).toBe(true);
+      expect(copies()[1].widget?.rev).toBe(1);
+    });
+
+    it.each([0, 1])("refreshes the other widget copy when writing copy %i fails", (index) => {
+      const { f, later, original, copies } = queuedWidgets();
+      const failedId = copies()[index]!.id;
+      const patch = f.store.patchMessage.bind(f.store);
+      const error = new Error("failed widget write");
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const writer = vi.spyOn(f.store, "patchMessage").mockImplementation((...args) => {
+        if (args[1] === failedId) throw error;
+        return patch(...args);
+      });
+      try {
+        f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+        expect(copies()[1 - index]).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+        expect(writer.mock.calls.filter(([thread]) => thread === f.main).map(([, id]) => id)).toEqual([copies()[1]!.id, copies()[0]!.id]);
+        expect(log).toHaveBeenCalledWith("store: change listener threw", error);
+      } finally {
+        writer.mockRestore();
+        log.mockRestore();
+      }
+    });
+
+    it("updates every unpressed copy of a widget when reports wait behind a busy chat", () => {
+      const { f, later, original, copies } = queuedWidgets();
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(copies().map((copy) => copy.text)).toEqual(["Pick a day", "Pick a day"]);
+
+      const pressed = copies()[0]!;
+      const settled = { ref: "a", label: "8 PM", tone: "submit", at: 1 } as const;
+      f.store.patchMessage(f.main, pressed.id, { widget: { ...pressed.widget!, settled } });
+      f.store.patchMessage(later.threadId!, original.id, { text: "Pick later", widget: { ...widget("Pick later"), rev: 2 } });
+      expect(copies()).toMatchObject([
+        { text: "Pick a day", widget: { rev: 1, settled } },
+        { text: "Pick later", widget: { rev: 2 } },
+      ]);
+    });
+
+    it("keeps an earlier run's copy in step after a later run reuses its conversation", () => {
+      const f = fixture();
+      const run = f.finished("Done.");
+      const original = show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      const copyId = f.added()[1]!.id;
+      const later = f.finished(null, "Inbox brief", { status: "running", threadId: run.threadId });
+      f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: later.id });
+      f.store.patchMessage(run.threadId!, original.id, { text: "Pick a day", widget: { ...widget("Pick a day"), rev: 1 } });
+      expect(f.store.messagesFor(f.main).find((message) => message.id === copyId)).toMatchObject({ text: "Pick a day", widget: { rev: 1 } });
+    });
+
+    it("keeps a run quiet that ends on NOTHING NEW even when it showed a card", () => {
+      const f = fixture();
+      const run = f.finished("NOTHING NEW");
+      show(f, run);
+      f.reports.runSettled(run, `turn-${run.id}`);
+      expect(f.added()).toEqual([]);
+      expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    });
+  });
+
   it("names a sign-in, connection or credential card the run waits on, and stops saying it needs the person once that card settles", () => {
     const f = fixture();
     const run = f.finished(null, "Dashboard check", { status: "running" });
@@ -529,6 +929,61 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it.each([
+    { kind: "signin", text: "Sign in", signIn: { url: "https://example.com", site: "example.com", place: "browser" } },
+    { kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-1" } },
+    { kind: "secret", secret: { target: "xaiApiKey", label: "xAI API key", description: "", placeholder: "", helpUrl: "", requestKey: "secret-1" } },
+  ] as const)("stops saying a copied $kind line needs the person when that card settles after the person took over", (waiting) => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", ...waiting } as Parameters<typeof f.store.appendMessage>[1]);
+    const [line] = f.lines();
+    expect(line?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    if (waiting.kind === "signin") f.store.patchMessage(run.threadId!, original.id, { signIn: { ...waiting.signIn, done: true } });
+    else if (waiting.kind === "connector") f.store.patchMessage(run.threadId!, original.id, { connector: { ...waiting.connector, status: "connected" } });
+    else f.store.patchMessage(run.threadId!, original.id, { secret: { ...waiting.secret, provided: true } });
+
+    expect(f.lines()).toHaveLength(1);
+    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+    expect(f.notified).toEqual([]);
+  });
+
+  it("keeps saying a copied sign-in line needs the person while that sign-in still waits after the takeover", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, reason: "the dashboard is behind a login" } });
+
+    expect(f.lines()[0]!.automation).toMatchObject({ needsYou: true });
+  });
+
+  it("clears a copied sign-in line whose sign-in settled while the server was down, on startup", () => {
+    const f = fixture();
+    const run = f.finished(null, "Dashboard check", { status: "waiting" });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+    const stillWaiting = f.store.appendMessage(run.threadId!, { role: "bot", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-2" } });
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    f.offline();
+    f.store.patchMessage(run.threadId!, original.id, { signIn: { ...signIn, done: true } });
+    f.online();
+    expect(f.lines().map((line) => line.automation?.needsYou)).toEqual([true, true]);
+
+    const restarted = f.create();
+    restarted.flush();
+
+    const [settledLine, waitingLine] = f.lines();
+    expect(settledLine!.automation?.copyOf).toBe(original.id);
+    expect(settledLine!.automation).not.toHaveProperty("needsYou");
+    expect(waitingLine!.automation).toMatchObject({ copyOf: stillWaiting.id, needsYou: true });
+    expect(f.notified).toEqual([]);
+  });
+
   it("reconciles only matching, already copied questions on startup", () => {
     const f = fixture();
     const run = f.finished(null, "Inbox brief", { status: "waiting" });
@@ -555,6 +1010,105 @@ describe("automation reports", () => {
     const patched = f.lines()[0];
     f.create().flush();
     expect(f.lines()[0]).toBe(patched);
+    expect(f.notified).toEqual([]);
+  });
+
+  it.each([
+    { answered: "allow" },
+    { answered: "deny" },
+    { answered: "unavailable", dismissed: true },
+    { expired: true },
+  ] as const)("settles a copied approval card and clears needsYou while running and after takeover: %j", (resolution) => {
+    for (const tookOver of [false, true]) {
+      const f = fixture();
+      const run = f.finished(null, "Inbox brief", { status: "waiting" });
+      const card = {
+        title: "Send on your behalf?",
+        subtitle: "Send email via Gmail",
+        options: ["Allow", "Deny"],
+        requestId: "approval-1",
+        tool: "mcp__composio__COMPOSIO_PROXY_EXECUTE",
+      };
+      const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
+      const [copy] = f.lines();
+      expect(copy?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
+      if (tookOver) f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+      f.store.patchTask(f.bot.id, f.main, { unread: false });
+
+      f.store.patchMessage(run.threadId!, original.id, { card: { ...card, ...resolution } });
+
+      expect(f.lines()).toEqual([expect.objectContaining({ id: copy!.id, card: { ...card, ...resolution } })]);
+      expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+      expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
+      expect(f.notified).toEqual([]);
+    }
+  });
+
+  it.each(["live", "restart"])("settles only matching skill copies after run history expires (%s)", (when) => {
+    const f = fixture();
+    const run = f.finished(null);
+    const threadId = run.threadId!;
+    const originals = ["allow", "deny", "waiting", "other-stage"].map((requestId) => f.store.appendMessage(threadId, {
+      role: "bot", kind: "options",
+      card: {
+        title: "Enable skill?", subtitle: "", options: ["Enable", "Deny"], tool: "create_skill", requestId,
+        skillRequest: { version: 1, requestId, botId: f.bot.id, threadId, stagedId: requestId, action: "create", name: requestId, gist: "", warnings: [], createdAt: 1 },
+      },
+    }));
+    expect(f.lines()).toHaveLength(4);
+    const mismatched = f.lines()[3]!;
+    f.store.patchMessage(f.main, mismatched.id, { card: { ...mismatched.card!, skillRequest: { ...mismatched.card!.skillRequest!, stagedId: "another" } } });
+    const other = f.store.createBot({ name: "Other" });
+    const first = f.lines()[0]!;
+    const foreign = f.store.appendMessage(other.threadId, { role: "bot", kind: "options", card: first.card, automation: first.automation });
+    f.runs.delete(run.id);
+    if (when === "restart") f.offline();
+    for (const original of originals) {
+      if (original.card!.requestId === "waiting") continue;
+      const deny = original.card!.requestId === "deny";
+      f.store.patchMessage(threadId, original.id, { card: { ...original.card!, answered: deny ? "deny" : "allow", dismissed: deny } });
+    }
+    if (when === "restart") {
+      expect(f.lines().every((message) => message.automation?.needsYou)).toBe(true);
+      f.online();
+      f.create().flush();
+    }
+
+    expect(f.lines().map((message) => message.card?.answered)).toEqual(["allow", "deny", undefined, undefined]);
+    expect(f.lines().map((message) => message.automation?.needsYou)).toEqual([undefined, undefined, true, true]);
+    expect(f.lines()[1]?.card?.dismissed).toBe(true);
+    expect(f.store.messagesFor(other.threadId).find((row) => row.id === foreign.id)?.automation?.needsYou).toBe(true);
+    expect(f.notified).toEqual([]);
+  });
+
+  it("reconciles copied approval cards whose original settled while the server was down, on startup", () => {
+    const f = fixture();
+    const run = f.finished(null, "Inbox brief", { status: "waiting" });
+    const card = {
+      title: "Send on your behalf?",
+      subtitle: "Send email via Gmail",
+      options: ["Allow", "Deny"],
+      requestId: "approval-1",
+      tool: "mcp__composio__COMPOSIO_PROXY_EXECUTE",
+    };
+    const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
+    const stillOpen = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { ...card, requestId: "approval-2" } });
+    const [copy, openCopy] = f.lines();
+    expect(openCopy?.automation?.copyOf).toBe(stillOpen.id);
+    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    f.offline();
+    const settled = { ...card, answered: "unavailable", dismissed: true };
+    f.store.patchMessage(run.threadId!, original.id, { card: settled });
+    f.online();
+    expect(f.lines()[0]?.card).toEqual(card);
+    expect(f.lines()[0]?.automation?.needsYou).toBe(true);
+
+    const restarted = f.create();
+    restarted.flush();
+
+    expect(f.lines()).toEqual([expect.objectContaining({ id: copy!.id, card: settled }), openCopy]);
+    expect(f.lines()[0]!.automation).not.toHaveProperty("needsYou");
+    expect(f.lines()[1]!.automation).toMatchObject({ copyOf: stillOpen.id, needsYou: true });
     expect(f.notified).toEqual([]);
   });
 
@@ -759,6 +1313,28 @@ describe("automation reports", () => {
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.messagesFor(other.threadId!).some((message) => message.automation)).toBe(false);
     expect(f.notified).toEqual([{ kind: "done", threadId: run.threadId, detail: "Acme replied." }]);
+  });
+
+  it.each([["Acme replied.", "Orders are in"], ["I drafted a reply.\nNEEDS INPUT: Send it?", undefined]])("keeps the person's phone line for a run with nothing to ask: %j", (reply, line) => {
+    const f = fixture();
+    const other = f.finished(null, "Other", { status: "running" });
+    const run = f.finished(reply, "Inbox brief", { resultsThreadId: other.threadId, pushLine: "Orders are in" });
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.notifiedLines).toEqual([line]);
+  });
+
+  it("leaves the person's phone line out for a question a later quiet run settled while it was held behind a busy chat", () => {
+    const f = fixture();
+    const scheduledFor = Date.now();
+    f.busy.add(f.main);
+    const asked = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor, pushLine: "Orders are in" });
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: scheduledFor + 60_000 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["done"]);
+    expect(f.notifiedLines).toEqual([undefined]);
   });
 
   it("sends the answer to a copied card only to a run of the same bot", () => {

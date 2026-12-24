@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { chatUserContent } from "./drivers/chat-images.ts";
-import { extractReplayImages, extractSteerImages, extractTurnImages, nativeClips, REPLAYED_IMAGE_NOTE, turnMedia, videoFramesWithin } from "./turn-images.ts";
+import { conversationImage, extractReplayImages, extractSteerImages, extractTurnImages, nativeClips, REPLAYED_IMAGE_NOTE, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { videoFrameImages } from "./turn-video.ts";
 
 vi.mock("./turn-video.ts", async (original) => {
@@ -210,6 +210,23 @@ describe("turn image admission", () => {
     expect(extractTurnImages(source, { attachmentsDir: root })).toEqual({ text: source, images: [], videos: [] });
   });
 
+  it("lets a bot read a stored image only when its conversation carries it", () => {
+    const root = store();
+    const orb = image(root, 0);
+    const elsewhere = image(root, 1);
+    const symlinked = join(root, `${IDS[2]}.png`);
+    symlinkSync(image(store("-target"), 3), symlinked);
+    const outside = image(store("-outside"), 4);
+    const carried = new Set([`${IDS[0]}.png`, `${IDS[2]}.png`, `${IDS[4]}.png`]);
+    const inConversation = (name: string) => carried.has(name);
+
+    expect(conversationImage(orb, inConversation, root)).toBe(orb);
+    // Another conversation's upload, a link with an upload's name, and a file outside the store.
+    expect(conversationImage(elsewhere, inConversation, root)).toBeNull();
+    expect(conversationImage(symlinked, inConversation, root)).toBeNull();
+    expect(conversationImage(outside, inConversation, root)).toBeNull();
+  });
+
   it("resolves a steer's texts one by one and keeps its images in order", () => {
     const root = store();
     const first = image(root, 0, ".png", 5);
@@ -228,6 +245,15 @@ describe("turn image admission", () => {
       ],
     });
     expect(extractSteerImages(["just text"], { attachmentsDir: root })).toEqual({ texts: ["just text"], images: [] });
+  });
+
+  it("refuses a steer that carries a video, on its own or beside a picture", () => {
+    const root = store();
+    const picture = `<attached-image path="${image(root, 0, ".png", 4)}" name="a.png" />`;
+    const clip = `<attached-file path="${video(root, 1, ".mp4", 8)}" name="clip.mp4" />`;
+    expect(extractSteerImages([clip], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([`${picture}\n\n${clip}`], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([picture, clip], { attachmentsDir: root })).toBeNull();
   });
 
   it("gives up on a steer whose images together would not fit one turn", () => {
@@ -350,9 +376,9 @@ describe("native video clips", () => {
     try {
       const earlier = png(root, `${IDS[0]}.png`, 5 * MiB);
       const transcript = [{ role: "user" as const, text: `earlier\n\n<attached-image path="${earlier.path}" name="e.png" />` }];
-      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([{ ...earlier, source: "replay" }]);
       expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([]);
-      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([{ ...earlier, source: "replay" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

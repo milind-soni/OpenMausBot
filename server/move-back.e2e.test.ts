@@ -208,3 +208,114 @@ it("a bot born on My Cloud arrives here held from its first write; a stopped fir
   expect(await move(fx.local, nova.id, { state: "returning", team: MY_CLOUD }), "the next try takes that line").toMatchObject({ status: 200, body: { movedTo: { back: true } } });
   expect((await fx.local("DELETE", `/api/bot-moves/${nova.id}`)).status).toBe(200);
 }, hostTimeout(120_000));
+
+// From here the app's own engine runs each move back (electron/place-move.mjs through main's wiring), started as this
+// computer's page starts it: "Move to this computer" on the line a bot that went to My Cloud left here.
+type PlaceView = { bot: { id: string }; to: { key: string }; from?: { key: string; name: string }; state: string; step: string; offHere?: { webhooks: string[]; tools: string[] } };
+const placeView = (id: string) => (fx.placeMove.views() as PlaceView[]).find((entry) => entry.bot.id === id) ?? null;
+const placeSettled = (id: string, states: string[]) => expect.poll(() => placeView(id)?.state ?? "gone", { timeout: 120_000, interval: 100 }).toSatisfy((state: string) => states.includes(state));
+const placeJournal = () => { try { return (JSON.parse(readFileSync(fx.placeJournalFile, "utf8")) as { moves: any[] }).moves; } catch { return []; } };
+async function where(id: string) {
+  const [here, there] = await Promise.all([botOn(fx.local, id), botOn(fx.onCloud, id)]);
+  return [live(here) ? "computer" : "", live(there) ? "cloud" : ""].filter(Boolean).join("+") || "none";
+}
+async function watching<T>(id: string, work: () => Promise<T>): Promise<string[]> {
+  const seen = new Set<string>();
+  let on = true;
+  const loop = (async () => { while (on) { seen.add(await where(id).catch(() => "?")); await new Promise((resolve) => setTimeout(resolve, 25)); } })();
+  try { await work(); return [...seen]; } finally { on = false; await loop; }
+}
+const quiet = (side: Side) => expect.poll(async () => ((await side("GET", "/api/bots")).body.bots as Array<{ busy?: boolean; activity?: string }>).every((bot) => !bot.busy && bot.activity !== "working"),
+  { timeout: 60_000, interval: 100 }).toBe(true);
+/** A bot of this computer moved to My Cloud by today's move of chosen bots, leaving its line here. */
+async function onMyCloud(name: string) {
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.`, mcpServers: [] })).status).toBe(200);
+  await fx.call("cloud-send:move-bots", "local", [bot.id]);
+  await expect.poll(async () => where(bot.id), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe("cloud");
+  await expect.poll(() => moves().moves.find((entry: any) => entry.bots?.some((one: { id: string }) => one.id === bot.id))?.phase, { timeout: 60_000, interval: 250 }).toBe("done");
+  return bot;
+}
+
+it("the app's engine moves a bot back from My Cloud: what it did there comes, webhooks and new command tools stay off, nothing of the person's comes, and it is live in one place at every step", async () => {
+  expect((await fx.local("POST", "/api/mcp/servers", { name: "dodo", command: "node", args: ["-e", "process.stdin.resume()"] })).status).toBe(201);
+  expect((await fx.local("PATCH", "/api/mcp/servers/dodo", { enabled: true })).status).toBe(200);
+  const ivy = await onMyCloud("Ivy");
+  await quiet(fx.onCloud);
+  expect((await fx.onCloud("PATCH", `/api/bots/${ivy.id}`, { title: "Night editor", mcpServers: ["dodo"] })).status).toBe(200);
+  const made = (await fx.onCloud("POST", "/api/routines", { name: "Night", prompt: "Edit.", botId: ivy.id, schedule: { type: "daily", time: "22:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 })).body;
+  const night = (made.routine ?? made).id as string;
+  const hooked = (await fx.onCloud("POST", "/api/webhooks", { name: "Drafts", prompt: "Edit it.", botId: ivy.id })).body;
+  const drafts = (hooked.webhook ?? hooked).id as string;
+  expect((await fx.onCloud("POST", "/api/logins", { site: "https://cloud-only.example.test", username: "person", password: "stays-on-my-cloud", bots: [ivy.id] })).status).toBeLessThan(300);
+
+  const state = await fx.call<any>("place-move:state", "local");
+  expect(state.sources).toContainEqual({ key: "cloud", name: "My Cloud", state: "ready" });
+  expect(await fx.call("place-move:facts", "local", ivy.id, "computer")).toMatchObject({ bot: { id: ivy.id }, to: { key: "computer" }, from: { key: "cloud", name: "My Cloud" }, webhooks: 1 });
+  const seen = await watching(ivy.id, async () => {
+    expect(await fx.call("place-move:start", "local", ivy.id, "computer")).toEqual({ started: true });
+    await placeSettled(ivy.id, ["done", "failed", "refused"]);
+  });
+  expect(placeView(ivy.id), fx.logs().slice(-3000)).toMatchObject({ state: "done", from: { key: "cloud" }, offHere: { webhooks: ["Drafts"], tools: ["dodo"] } });
+  expect(seen.filter((at) => at.includes("+")), "never live in two places").toEqual([]);
+  await liveOnlyOn(ivy.id, "computer");
+  const here = await botOn(fx.local, ivy.id) as Bot & { mcpServers?: string[] };
+  expect(here).toMatchObject({ title: "Night editor" });
+  expect(here.mcpServers ?? []).not.toContain("dodo");
+  expect((await routinesOn(fx.local)).find((routine) => routine.id === night)?.enabled, "routines run here now").toBe(true);
+  expect((await hooksOn(fx.local)).find((hook) => hook.id === drafts)?.enabled, "a webhook nobody can reach here stays off").toBe(false);
+  expect(JSON.stringify((await fx.local("GET", "/api/logins")).body), "a login made on My Cloud stays there").not.toContain("cloud-only.example.test");
+  const line = await botOn(fx.onCloud, ivy.id);
+  expect(line).toMatchObject({ hidden: true, movedTo: { state: "moved" } });
+  expect(line?.movedTo?.team.id).toMatch(/^computer-/u);
+  expect((await routinesOn(fx.onCloud)).find((routine) => routine.id === night)?.enabled, "kept on My Cloud, off").toBe(false);
+  await fx.call("place-move:seen", "local", ivy.id);
+
+  // And out again with today's move: My Cloud's line comes back to life, never a second bot there.
+  await fx.call("cloud-send:move-bots", "local", [ivy.id]);
+  await expect.poll(async () => where(ivy.id), { timeout: 120_000, interval: 250 }).toBe("cloud");
+  expect(((await fx.onCloud("GET", "/api/bots")).body.bots as Bot[]).filter((bot) => bot.id === ivy.id)).toHaveLength(1);
+}, hostTimeout(300_000));
+
+it.each(["switching", "teamDone"] as const)("coming back from My Cloud, the app killed at %s finishes forward after a restart, never live in two places", async (point) => {
+  const bot = await onMyCloud(`Kill-${point}`);
+  let killed = false;
+  fx.beforePlaceJournalWrite = (value) => {
+    const move = (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id);
+    if (killed || move?.[point] === true) { killed = true; throw new Error("killed"); }
+  };
+  const first = await watching(bot.id, async () => {
+    await fx.call("place-move:start", "local", bot.id, "computer");
+    await expect.poll(() => killed, { timeout: 120_000, interval: 25 }).toBe(true);
+  });
+  fx.beforePlaceJournalWrite = null;
+  expect(placeJournal().find((move) => move.bot.id === bot.id)?.[point], "the write the app died in never landed").not.toBe(true);
+  await fx.relaunch({ kill: true });
+  const second = await watching(bot.id, async () => { await fx.placeMove.kick(); await placeSettled(bot.id, ["done", "failed", "refused"]); });
+  expect(placeView(bot.id), fx.logs().slice(-2000)).toMatchObject({ state: "done" });
+  expect([...first, ...second].filter((at) => at.includes("+")), "never live in two places").toEqual([]);
+  await liveOnlyOn(bot.id, "computer");
+  await fx.call("place-move:seen", "local", bot.id);
+}, hostTimeout(300_000));
+
+it("coming back from My Cloud, cancelled after the final pass: My Cloud lets the bot go on, and this computer keeps its line", async () => {
+  const bot = await onMyCloud("Stayer");
+  let asked = false, answered: boolean | null = null;
+  fx.beforePlaceJournalWrite = (value) => {
+    const move = (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id);
+    if (asked || move?.phase !== "check") return;
+    asked = true;
+    setImmediate(() => { void fx.call<{ cancelled: boolean }>("place-move:cancel", "local", bot.id).then((said) => { answered = said.cancelled; }); });
+  };
+  const seen = await watching(bot.id, async () => {
+    await fx.call("place-move:start", "local", bot.id, "computer");
+    await expect.poll(() => placeView(bot.id) === null && answered !== null, { timeout: 120_000, interval: 25 }).toBe(true);
+  });
+  fx.beforePlaceJournalWrite = null;
+  expect(answered).toBe(true);
+  expect(seen.filter((at) => at.includes("+") || at === "computer"), "never live here").toEqual([]);
+  await liveOnlyOn(bot.id, "cloud");
+  expect((await fx.onCloud("GET", `/api/bot-moves/${bot.id}`)).body.movedTo, "no hold on My Cloud").toBeNull();
+  expect(await botOn(fx.local, bot.id)).toMatchObject({ hidden: true, movedTo: { state: "moved", team: MY_CLOUD } });
+}, hostTimeout(300_000));

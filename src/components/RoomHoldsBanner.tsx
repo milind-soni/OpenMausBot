@@ -1,10 +1,11 @@
 import { Pause } from "lucide-react";
+import { useStoreDispatch } from "@/state/store-select";
 
 import { t } from "@/lib/i18n";
-import { useStore, type Bot, type Group } from "@/state/store";
+import { type Bot, type Group } from "@/state/store";
 
 export function RoomHoldsBanner({ group, members }: { group: Group; members: Bot[] }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const held = members.filter((member) => group.holds?.[member.id]);
   if (!held.length) return null;
   return (

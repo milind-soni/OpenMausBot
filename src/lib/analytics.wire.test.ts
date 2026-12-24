@@ -103,6 +103,8 @@ it("sends events without any stored or current address, polls nothing, and sends
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   try {
     const analytics = await import("./analytics");
+    analytics.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
+    analytics.analyticsOnboardingPassed();
     await analytics.initAnalytics();
     analytics.track("app_snapshot", { bots: 3 });
     await minutes(11);
@@ -111,7 +113,7 @@ it("sends events without any stored or current address, polls nothing, and sends
     await vi.waitFor(async () => {
       const bodies = (await Promise.all(sent.map(({ body }) => bodyText(body)))).join("\n");
       expect(bodies).toContain("app_snapshot");
-      expect(bodies).toContain("app_active");
+      expect(bodies).toContain("app_opened");
     }, { timeout: 30_000, interval: 20 });
 
     const urls = sent.map(({ url }) => new URL(url));
@@ -119,7 +121,7 @@ it("sends events without any stored or current address, polls nothing, and sends
     expect(urls.map(({ origin, pathname }) => `${origin}${pathname}`).filter((url) => url !== "https://us.i.posthog.com/i/v0/e/")).toEqual([]);
     const bodies = await Promise.all(sent.map(({ body }) => bodyText(body)));
     expect(bodies.join("\n")).toContain("app_snapshot");
-    expect(bodies.join("\n")).toContain("app_active");
+    expect(bodies.join("\n")).not.toContain("app_active");
     expect(SECRETS.filter((secret) => bodies.some((body) => body.includes(secret)))).toEqual([]);
     const stored = JSON.parse(localStorage.getItem(STORED) ?? "{}") as Record<string, unknown>;
     for (const key of ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"]) expect(stored).not.toHaveProperty(key);

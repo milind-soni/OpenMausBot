@@ -47,13 +47,25 @@ export function TeamPhoneCard({ team, blocked }: { team: string; blocked?: strin
   const expired = offer ? offer.expiresAt <= now : false;
   useEffect(() => {
     if (!offer) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
+    const timer = setInterval(tick, 15_000);
+    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [offer]);
   useEffect(() => {
     if (!offer || expired) return;
-    const timer = setInterval(() => void loadPhones(), PHONE_ARRIVAL_POLL_MS);
-    return () => clearInterval(timer);
+    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") void loadPhones(); };
+    const timer = setInterval(tick, PHONE_ARRIVAL_POLL_MS);
+    const onVisibility = () => { if (document.visibilityState === "visible") void loadPhones(); };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [offer, expired]);
 
   async function create() {

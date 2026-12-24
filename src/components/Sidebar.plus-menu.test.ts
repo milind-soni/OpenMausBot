@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 
-const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, advanced: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -33,7 +34,7 @@ vi.mock("./DesktopCapabilities", async () => {
   return { useDesktopCapabilities: () => ({ capabilities: initialDesktopCapabilities() }), windowFramed: () => false };
 });
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: () => {} }));
+vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -41,6 +42,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 });
 
 import { Sidebar } from "./Sidebar";
+import { NewBotItems } from "./LivesOn";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 
 type Props = { children?: ReactNode; onClick?: () => void; role?: string; className?: string; [key: string]: unknown };
@@ -68,18 +70,36 @@ function openPlusMenu(admin: boolean | null, team = false, state: Record<string,
   render().find((node) => node.type === "button" && String(node.props["aria-label"]).startsWith("New"))!.props.onClick!();
   return render();
 }
+/** The menu's items in order; New bot (and New bot on…, with more than one place) is its own component. */
+const item = (node: ReactElement<Props>) => node.props.role === "menuitem" || node.type === NewBotItems;
+const itemWords = (node: ReactElement<Props>) => (node.type === NewBotItems ? "New bot" : words(node.props.children));
 function plusMenu(admin: boolean | null, team = false) {
-  return openPlusMenu(admin, team).filter((node) => node.props.role === "menuitem").map((node) => words(node.props.children));
+  return openPlusMenu(admin, team).filter(item).map(itemWords);
 }
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("the sidebar's + menu", () => {
   it("offers a new bot, a department, templates and Import… to someone who can make one, and while that isn't known yet", () => {
     for (const admin of [true, null]) expect(plusMenu(admin)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
   });
 
-  it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins", () => {
+  it("offers a team's User a new bot of their own, and departments, templates and Import… only to its admins in Advanced", () => {
     expect(plusMenu(false, true)).toEqual(["New bot", "New group chat"]);
-    expect(plusMenu(true, true)).toEqual(["New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    expect(plusMenu(true, true), "Simple keeps a team's + menu to bots and chats").toEqual(["New bot", "New group chat"]);
+    fixture.advanced = true;
+    try {
+      expect(plusMenu(false, true)).toEqual(["New chat", "New bot", "New group chat"]);
+      expect(plusMenu(true, true)).toEqual(["New chat", "New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    } finally { fixture.advanced = false; }
+  });
+
+  it("makes the new bot where the person is, as before", () => {
+    fixture.dispatch.mockClear();
+    (openPlusMenu(true).find((node) => node.type === NewBotItems)!.props.onNewBot as () => void)();
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "newBot" }]]);
   });
 
   it("offers neither to someone without the admin scope anywhere else, who keeps New group chat", () => {
@@ -93,7 +113,7 @@ describe("the sidebar's + menu with a long bot name (simple mode)", () => {
 
   it("keeps the right-anchored menu no wider than the sidebar, so it can't run off the left edge", () => {
     const menu = withLongBot().find((node) => node.props.role === "menu")!;
-    expect(menu.props.className).toContain("right-0");
+    expect(menu.props.className).toContain("end-0");
     expect(menu.props.className).toContain("md:max-w-[calc(min(var(--sidebar-width),var(--sidebar-max))_-_48px)]");
     // Below md the sidebar fills the window, so the menu is capped by the window instead.
     expect(menu.props.className).toMatch(/(^|\s)max-w-\[calc\(100vw_-_48px\)\]/);
@@ -128,8 +148,8 @@ describe("the sidebar's + menu with a room open", () => {
   const withRoom = (extra: Record<string, unknown> = {}) => openPlusMenu(true, false, { groups: [{ ...room, ...extra }], selectedId: "room", activeView: "chat" });
 
   it("offers a new thread in that room first, keeps New group chat, and starts it the way the room's own + does", () => {
-    const items = withRoom().filter((node) => node.props.role === "menuitem");
-    expect(items.map((node) => words(node.props.children))).toEqual(["New thread in Launch room", "New bot", "New group chat", "Add department", "Templates", "Import…"]);
+    const items = withRoom().filter(item);
+    expect(items.map(itemWords)).toEqual(["New thread in Launch room", "New bot", "New group chat", "Add department", "Templates", "Import…"]);
     fixture.dispatch.mockClear();
     items[0]!.props.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "newGroupTask", groupId: "room" }]]);

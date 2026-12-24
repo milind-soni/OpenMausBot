@@ -266,6 +266,7 @@ const WINDOWS_PROCESS_STARTED = "(Get-CimInstance Win32_Process -Filter ('Proces
 
 /** The images Chrome-family browsers run as, besides the configured Chrome's own: no other program on the list is ever stopped. */
 const CHROMIUM_IMAGE = /^(?:chrome|chromium|msedge|brave|chrome-headless-shell)\.exe$/i;
+const LAUNCHER_SHELL = /^(?:cmd|chrome-launcher-[0-9a-f]{12})\.exe$/;
 
 /** A Windows command line's arguments: spaces split them except inside double quotes, which may sit anywhere in one. */
 function windowsArgs(line: string): string[] {
@@ -298,14 +299,15 @@ async function releaseWindowsProfile(dir: string, binaryPath?: string, chromePat
   if (lockReleased(lock)) { heldWindowsProfiles.delete(dir); return; }
   // The Chrome kept last time still runs under the same daemon: every process is not listed again on each turn.
   const held = heldWindowsProfiles.get(dir);
-  if (held && processAlive(held.browser) && await imageOf(held.daemon) === held.image && (held.shell === undefined || await imageOf(held.shell) === "cmd.exe")) return;
+  if (held && processAlive(held.browser) && await imageOf(held.daemon) === held.image && (held.shell === undefined || LAUNCHER_SHELL.test(await imageOf(held.shell) ?? ""))) return;
   heldWindowsProfiles.delete(dir);
   const listing = await execText("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROFILE_BROWSERS], { OMB_BROWSER_PROFILE: dir }, 15_000);
   let rows: unknown;
   try { rows = JSON.parse(listing ?? ""); } catch { return; }
   const flag = `--user-data-dir=${dir}`.toLowerCase();
   const text = (value: unknown) => typeof value === "string" ? value : "";
-  const chromeImage = chromePath ? win32.basename(chromePath).toLowerCase() : undefined;
+  const named = chromePath ? win32.basename(chromePath).toLowerCase() : undefined;
+  const chromeImage = named && !LAUNCHER_SHELL.test(named) ? named : undefined;
   const isChrome = (name: string) => CHROMIUM_IMAGE.test(name) || name.toLowerCase() === chromeImage;
   // A parent started after its child holds a reused pid: the child's own parent is gone.
   const parentOf = (name: unknown, parentStarted: unknown, started: unknown) =>
@@ -322,7 +324,7 @@ async function releaseWindowsProfile(dir: string, binaryPath?: string, chromePat
     const daemon = parentOf(parent, parentStarted, started);
     // Rust's Command runs a .cmd launcher through cmd.exe, so that Chrome's daemon is the shell's parent. agent-browser 0.36
     // stops only its child on Windows: a Chrome whose shell it stopped is orphaned under a daemon that still runs.
-    if (daemon === "cmd.exe") {
+    if (LAUNCHER_SHELL.test(daemon)) {
       return [{ pid: pid as number, started: started as string, daemonPid: gppid as number, shell: ppid as number, daemon: Number.isInteger(gppid) ? parentOf(grandparent, grandparentStarted, parentStarted) : "" }];
     }
     return [{ pid: pid as number, started: started as string, daemonPid: ppid as number, daemon }];

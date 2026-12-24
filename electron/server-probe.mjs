@@ -47,7 +47,7 @@ function tailnetProblem(kind, platform, tailnet) {
 }
 
 /** Chromium's net errors (Electron 43 `session.fetch`) and Node's (undici) for the same causes. */
-function failureKind(error) {
+export function failureKind(error) {
   const text = `${error?.message ?? ""} ${error?.cause?.code ?? ""} ${error?.cause?.message ?? ""} ${error?.name ?? ""}`;
   if (/NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN|EAI_NONAME/i.test(text)) return "dns";
   if (/ERR_CERT|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|certificate/i.test(text)) return "certificate";
@@ -102,7 +102,9 @@ async function describe(origin, fetchImpl, timeoutMs) {
   if (!response.ok) return { ok: false, kind: "notMausBot" };
   const body = await response.json().catch(() => null);
   if (typeof body?.environmentId !== "string" || !body.environmentId) return { ok: false, kind: "notMausBot" };
-  return { ok: true, environmentId: body.environmentId, label: typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : new URL(origin).host,
+  // Asked signed out, an unnamed server says no name (never its host name): it goes by the address, marked `unnamed`.
+  const named = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : null;
+  return { ok: true, environmentId: body.environmentId, label: named ?? new URL(origin).host, ...(named ? {} : { unnamed: true }),
     version: typeof body.version === "string" ? body.version.slice(0, 32) : null };
 }
 
@@ -139,7 +141,7 @@ export async function probeServer({ address, code = "", fetch: fetchImpl, ownEnv
       continue;
     }
     if (loopback && found.environmentId === await ownEnvironmentId().catch(() => null)) return { outcome: "problem", problem: "loopback", host };
-    return { outcome: "found", origin, label: found.label, version: found.version, transport: serverTransport(origin), code: parsed.code, credential: parsed.credential };
+    return { outcome: "found", origin, label: found.label, ...(found.unnamed ? { unnamed: true } : {}), version: found.version, transport: serverTransport(origin), code: parsed.code, credential: parsed.credential };
   }
   return { outcome: "problem", ...failure };
 }

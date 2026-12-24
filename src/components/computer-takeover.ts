@@ -1,11 +1,23 @@
+import { z } from "zod";
+import { parseComputerHelp } from "@/lib/computer-control";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalizedPanelError } from "@/lib/computer-messages";
+import { safeHttpUrl } from "@/lib/app-links";
 import { serverFetch } from "@/lib/relay-server";
+
+export const computerControlSnapshotSchema = z.object({
+  held: z.boolean().optional().default(false),
+  helpReason: z.string().nullable().optional().default(null),
+  help: z.unknown().optional().transform(parseComputerHelp),
+  owned: z.boolean().optional(),
+  observed: z.boolean().optional(),
+}).passthrough();
 
 export interface TakeoverSnapshot {
   held: boolean;
   /** This view's lease holds the computer; absent from a plain take or release. */
   owned?: boolean;
+  observed?: boolean;
 }
 
 /** Another device's hand-back and this view's next take can arrive out of order; only a release that lasts ends a session. */
@@ -29,8 +41,6 @@ function forgetViewerLease(botId: string, lease: string): void {
     if (sessionStorage.getItem(viewerLeaseKey(botId)) === lease) sessionStorage.removeItem(viewerLeaseKey(botId));
   } catch { /* no storage: no record */ }
 }
-/** What the app's viewer window gives back when it closes: only a hold its open's take owned, by that take's lease, else nothing,
- * so no one else's hold goes. */
 export function viewerClosedRelease(botId: string): { action: "release"; controlLeaseId: string } | null {
   let lease: string | null = null;
   try {
@@ -72,7 +82,8 @@ export async function openProviderDesktop({ botId, title, request, join, current
     const take = await request("take", lease);
     if (!take.held) throw new LocalizedPanelError("computer.err.confirmControl");
     const mine = take.owned ? lease : null;
-    if (mine && window.ogb?.desktopViewer) recordViewerLease(botId, mine);
+    const cleanup = mine !== null || take.observed === true;
+    if (cleanup && window.ogb?.desktopViewer) recordViewerLease(botId, lease);
     if (!current()) throw changed();
     const { joinUrl } = await join(AbortSignal.timeout(JOIN_TIMEOUT_MS), mine);
     // A server reached over the network hands back its own viewer page as a path; the native viewer window
@@ -80,14 +91,18 @@ export async function openProviderDesktop({ botId, title, request, join, current
     const viewerUrl = typeof joinUrl === "string" && joinUrl ? new URL(joinUrl, location.href).toString() : null;
     if (!current()) throw changed();
     if (!viewerUrl) throw new LocalizedPanelError("computer.err.noDesktopLink");
+    // The link is the server's, and this is the one place every way out goes through: a viewer window, an
+    // external browser, our own tab. Only a web address may leave the app, whichever branch opens it.
+    const safe = safeHttpUrl(viewerUrl);
+    if (!safe) throw new LocalizedPanelError("computer.err.noDesktopLink");
     if (window.ogb?.desktopViewer) {
-      if (!(await window.ogb.desktopViewer.open(viewerUrl, title, botId))) throw new LocalizedPanelError("computer.err.openDesktop");
+      if (!(await window.ogb.desktopViewer.open(safe, title, botId))) throw new LocalizedPanelError("computer.err.openDesktop");
     } else if (fallbackTab) {
-      fallbackTab.location.replace(viewerUrl);
-      if (mine) releaseWhenClosed(fallbackTab, () => void request("release", mine).catch(() => {}));
+      fallbackTab.location.replace(safe);
+      if (cleanup) releaseWhenClosed(fallbackTab, () => void request("release", lease).catch(() => {}));
     } else if (window.ogb?.openExternal) {
-      if (!(await window.ogb.openExternal(viewerUrl))) throw new LocalizedPanelError("computer.err.openDesktopLink");
-    } else if (!window.open(viewerUrl, "_blank", "noopener")) {
+      if (!(await window.ogb.openExternal(safe))) throw new LocalizedPanelError("computer.err.openDesktopLink");
+    } else if (!window.open(safe, "_blank", "noopener")) {
       throw new LocalizedPanelError("computer.err.popupBlocked");
     }
   } catch (error) {
@@ -120,7 +135,7 @@ export function useComputerTakeover({ botId, session, held, request, viewerClose
   const [here, setHere] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [handingBack, setHandingBack] = useState(false);
-  const lease = useRef<{ id: string; viewerClose: string | null } | null>(null);
+  const lease = useRef<{ id: string; owner: boolean; viewerClose: string | null } | null>(null);
   const closeRef = useRef(viewerClose);
   closeRef.current = viewerClose;
 
@@ -142,7 +157,9 @@ export function useComputerTakeover({ botId, session, held, request, viewerClose
     const id = newLeaseId();
     const snap = await request("take", id);
     if (!snap.held) throw new LocalizedPanelError("computer.err.confirmControl");
-    lease.current = snap.owned ? { id, viewerClose: closeRef.current } : null;
+    lease.current = snap.owned || snap.observed
+      ? { id, owner: !!snap.owned, viewerClose: snap.owned ? closeRef.current : null }
+      : null;
     setHere(true);
     setExpanded(expand);
   }, [request]);
@@ -155,7 +172,7 @@ export function useComputerTakeover({ botId, session, held, request, viewerClose
     end();
     setHandingBack(true);
     try {
-      await request("release", mine?.id);
+      await request("release", mine?.owner ? mine.id : undefined);
     } finally {
       setHandingBack(false);
       if (close) post(close, {});

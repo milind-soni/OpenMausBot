@@ -5,12 +5,13 @@ import { useSyncExternalStore } from "react";
 import { accessFromVisibility, type BotAccess } from "../../shared/bot-access";
 import { botOwner } from "../../shared/bot-owner";
 import type { BotVisibility } from "../../shared/wire";
+import { isNewChatThread } from "./new-chat";
 import { onTeamChats, ownChatOf, ownChatStarted, teamChats, type TeamChats } from "./team-chats";
 
 export type TeamSide = "me" | "team";
 
 type SideTask = { threadId: string; private?: unknown; shared?: unknown; sharedChat?: unknown; unread?: boolean; routineRunId?: unknown; archivedAt?: unknown };
-type SharedBot = { yourAccess?: string; access?: BotAccess; visibility?: BotVisibility; createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } };
+type SharedBot = { yourAccess?: string; departmentShared?: boolean; section?: string; access?: BotAccess; visibility?: BotVisibility; createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } };
 type SideBot = SharedBot & { id: string; threadId: string; tasks?: SideTask[]; hidden?: boolean; messages?: unknown[] };
 type SideGroup = { id: string; unread?: boolean };
 
@@ -21,26 +22,36 @@ type SideGroup = { id: string; unread?: boolean };
  * "only you" over a composer whose words others can read.
  */
 export function sideOfThread(bot: Pick<SideBot, "tasks" | "defaultBot">, threadId: string): TeamSide {
-  if (bot.defaultBot?.person) return "me";
+  // A blank new chat becomes a conversation through the private new-conversation route at its first send.
+  if (bot.defaultBot?.person || isNewChatThread(threadId)) return "me";
   const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
   return task?.sharedChat !== true && (task?.private === true || (ownChatStarted(threadId) && task?.shared !== true)) ? "me" : "team";
 }
 
 /**
  * Whether anyone but whoever looks after the bot and the admins can use it, as far as this copy of it says. Someone who
- * can edit a bot is sent its sharing; anyone else who has the bot was given it, so it is shared with them.
+ * can edit a bot is sent its sharing; anyone else who has the bot was given it, so it is shared with them. A bot whose
+ * department has people is shared with them, whatever its own sharing says.
  */
 export function sharedWithOthers(bot: SharedBot): boolean {
   if (bot.defaultBot?.person) return false;
-  if (bot.yourAccess === "view" || bot.yourAccess === "chat") return true;
+  if (bot.yourAccess === "view" || bot.yourAccess === "chat" || bot.departmentShared === true) return true;
   const access = bot.access ?? accessFromVisibility(bot.visibility);
   const owner = botOwner(bot);
   return access.everyone !== "none" || Object.keys(access.people).some((entry) => entry !== owner);
 }
 
-/** The side a conversation is listed on. A bot nobody else can use is under "Just me" whole, its main chat included:
- * "Team" lists only what is shared with someone. What the conversation says of its readers stays `sideOfThread`'s. */
-export const listedSide = (bot: SharedBot & Pick<SideBot, "tasks">, threadId: string): TeamSide => (sharedWithOthers(bot) ? sideOfThread(bot, threadId) : "me");
+/** Whether the bot is the team's rather than one person's: shared with someone, or filed in a department, whose people it
+ * is for even before anyone is on the department's list. */
+export const teamsBot = (bot: SharedBot): boolean => sharedWithOthers(bot) || (!bot.defaultBot?.person && Boolean(bot.section?.trim()));
+
+/** Whether the bot is on the Team map: anywhere but a Team Cloud every bot is; on one the map is the team's, so a bot
+ * that is one person's (their own MausBot, one not shared or filed yet) stays under "Just me". */
+export const onTeamMap = (bot: SharedBot, teamCloud: boolean): boolean => !teamCloud || teamsBot(bot);
+
+/** The side a conversation is listed on. A bot that is one person's is under "Just me" whole, its main chat included:
+ * "Team" lists only the team's bots. What the conversation says of its readers stays `sideOfThread`'s. */
+export const listedSide = (bot: SharedBot & Pick<SideBot, "tasks">, threadId: string): TeamSide => (teamsBot(bot) ? sideOfThread(bot, threadId) : "me");
 
 /** The bot's shared chat, as the server names it; null for a bot that has none (a person's own MausBot). */
 export const teamThreadOf = (bot: Pick<SideBot, "tasks" | "defaultBot">): string | null =>
@@ -50,10 +61,10 @@ export const teamThreadOf = (bot: Pick<SideBot, "tasks" | "defaultBot">): string
 export const tasksOfSide = <T extends SideTask>(bot: SharedBot & { tasks?: T[] }, side: TeamSide): T[] =>
   (bot.tasks ?? []).filter((task) => listedSide(bot, task.threadId) === side);
 
-/** Whether the bot is listed on a side: under "Team" with its shared chat, when it is shared with someone; under
+/** Whether the bot is listed on a side: under "Team" with its shared chat, when it is the team's; under
  * "Just me" when the person can chat with it privately, or already has a conversation of their own with it. */
 export function botOnSide(bot: SideBot, team: TeamChats, side: TeamSide): boolean {
-  if (side === "team") return teamThreadOf(bot) !== null && sharedWithOthers(bot);
+  if (side === "team") return teamThreadOf(bot) !== null && teamsBot(bot);
   return Boolean(bot.defaultBot?.person) || bot.yourAccess !== "view" || ownChatOf(bot, team) !== null;
 }
 
@@ -146,5 +157,5 @@ export function useTeamSide(): { team: TeamChats | null; side: TeamSide } {
 
 /** The shared chat, when opening this bot should land on "Team": the side the sidebar shows. */
 export function teamThreadToOpen(bot: SideBot, team: TeamChats | null): string | null {
-  return team && teamSide(team) === "team" && sharedWithOthers(bot) ? teamThreadOf(bot) : null;
+  return team && teamSide(team) === "team" && teamsBot(bot) ? teamThreadOf(bot) : null;
 }
