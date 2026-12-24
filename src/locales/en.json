@@ -13114,6 +13114,7 @@
   "settings.ai.moreProviders": "More providers",
   "settings.ai.ready": "Ready",
   "settings.ai.notSetUp": "Not set up",
+  "settings.ai.noModels": "No models found · Check its key or service",
   "settings.ai.attention": "Needs attention",
   "settings.ai.hiddenStatus": "Hidden from every model list",
   "settings.ai.otherServices": "Other services",
