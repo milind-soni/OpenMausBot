@@ -6,7 +6,7 @@ import { ensureDirs, EVENTS_DIR, NATIVE_DIR } from "./config.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { appendNative, flushNativeLog } from "./drivers/native.ts";
 import { EventBus } from "./harness/bus.ts";
-import { bindThreadLogCapProvider, capThreadLog, currentThreadLogCap } from "./thread-log-rotation.ts";
+import { bindThreadLogCapProvider, capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "./thread-log-rotation.ts";
 import { readThreadEvents } from "./thread-events.ts";
 
 const THREAD = "t-rotate";
@@ -118,5 +118,21 @@ describe("thread log rotation", () => {
     expect(lines.length).toBeLessThan(12);
     expect(lines.at(-1)).toContain('"i":11');
     expect(readFileSync(file, "utf8")).not.toContain('"i":0,');
+  });
+
+  it("tracks appended bytes without redundant stat calls until the cap is crossed", () => {
+    const file = join(EVENTS_DIR, `${THREAD}-tracked.ndjson`);
+    const chunk = log(0);
+    writeFileSync(file, chunk);
+    forgetThreadLogSize(file);
+    capThreadLog(file, 400, Buffer.byteLength(chunk));
+    for (let i = 1; i < 12; i++) {
+      const next = log(i);
+      appendFileSync(file, next);
+      capThreadLog(file, 400, Buffer.byteLength(next));
+    }
+    expect(statSync(file).size).toBeLessThanOrEqual(400);
+    expect(readFileSync(file, "utf8")).toContain('"ev-11"');
+    forgetThreadLogSize(file);
   });
 });

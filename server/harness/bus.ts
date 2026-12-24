@@ -306,9 +306,10 @@ export class EventBus {
     if (warning) lines.unshift(JSON.stringify(redactSecrets(warning)));
     const file = join(EVENTS_DIR, `${threadId}.ndjson`);
     try {
-      await this.appendLog(file, lines.join("\n") + "\n", { mode: 0o600 });
+      const payload = lines.join("\n") + "\n";
+      await this.appendLog(file, payload, { mode: 0o600 });
       if (warning) this.pendingLogWarnings.delete(threadId);
-      capThreadLog(file, currentThreadLogCap());
+      capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
     } catch (error) {
       this.noteDiskFailure(events[0], error);
     } finally {

@@ -22,16 +22,41 @@ export function currentThreadLogCap(): number | null {
   }
 }
 
-export function capThreadLog(file: string, maxBytes: number | null): void {
+const knownSizes = new Map<string, number>();
+
+export function forgetThreadLogSize(file: string): void {
+  knownSizes.delete(file);
+}
+
+export function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): void {
   if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) return;
+  if (typeof appendedBytes === "number" && appendedBytes >= 0) {
+    const cached = knownSizes.get(file);
+    if (cached !== undefined) {
+      const estimated = cached + appendedBytes;
+      if (estimated <= maxBytes) {
+        knownSizes.set(file, estimated);
+        return;
+      }
+    }
+  }
   let size: number;
   try {
     size = statSync(file).size;
   } catch {
+    knownSizes.delete(file);
     return;
   }
-  if (size <= maxBytes) return;
+  if (size <= maxBytes) {
+    knownSizes.set(file, size);
+    return;
+  }
   trimToTail(file, Math.max(1, Math.floor(maxBytes / 2)));
+  try {
+    knownSizes.set(file, statSync(file).size);
+  } catch {
+    knownSizes.delete(file);
+  }
 }
 
 function trimToTail(file: string, keepBytes: number): void {
