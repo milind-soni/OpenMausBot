@@ -169,6 +169,18 @@ export function makeSkillRevisionId(
 export function openSkillsDb(dataDir: string): DatabaseSync {
   const file = skillsDbPath(dataDir);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  if (existsSync(file)) {
+    // Check user_version read-only before chmodSync or PRAGMA journal_mode = WAL so a newer release's
+    // database (including one in DELETE mode) is never mutated before throwing SkillsDbVersionError.
+    const probe = new DatabaseSync(file, { readOnly: true });
+    let existingVersion: number;
+    try {
+      existingVersion = Number((probe.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    } finally {
+      try { probe.close(); } catch {}
+    }
+    if (existingVersion > SKILLS_DB_VERSION) throw new SkillsDbVersionError(existingVersion);
+  }
   closeSync(openSync(file, "a", 0o600));
   try { chmodSync(file, 0o600); } catch {}
   const db = new DatabaseSync(file);

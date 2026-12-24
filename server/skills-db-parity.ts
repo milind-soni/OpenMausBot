@@ -11,6 +11,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { normalizeSkillScope, skillInScopeForBot } from "../shared/workspace-skills.ts";
 import { readDepartmentSkills } from "./department-skills.ts";
 import { skillFolderDigest } from "./skill-folder.ts";
+import { directoryEntryState, readReferenceFiles, skillReferencesSha256 } from "./skill-storage.ts";
 import {
   libraryChiefChoices,
   libraryGrantFor,
@@ -89,21 +90,53 @@ function sha256Buffer(bytes: Buffer): string {
 }
 
 function readPrivateManifestForDir(botId: string, dataDir: string): Record<string, SkillManifestEntry> {
-  const path = join(dataDir, "skill-state", botId, "skills.json");
-  if (!existsSync(path)) return Object.create(null);
-  return manifestFromFile(path) ?? Object.create(null);
+  const securePath = join(dataDir, "skill-state", botId, "skills.json");
+  if (existsSync(securePath)) return manifestFromFile(securePath) ?? Object.create(null);
+
+  // Read-only fallback matching server/skills.ts legacy manifest precedence without migrating or deleting files.
+  const skillsRoot = join(dataDir, "workspaces", botId, "skills");
+  if (directoryEntryState(skillsRoot) !== "directory") return Object.create(null);
+  const legacyPath = join(skillsRoot, "skills.json");
+  if (!existsSync(legacyPath) || !lstatSync(legacyPath).isFile()) return Object.create(null);
+  const legacy = manifestFromFile(legacyPath);
+  if (!legacy) return Object.create(null);
+  const coerced: Record<string, SkillManifestEntry> = Object.create(null);
+  for (const [name, entry] of Object.entries(legacy)) {
+    const { appliedStageId: _appliedStageId, storageRevision: _storageRevision, ...visible } = entry;
+    coerced[name] = { ...visible, enabled: false };
+  }
+  return coerced;
 }
 
 function privateSkillTargetForDir(botId: string, name: string, entry: SkillManifestEntry, dataDir: string): string {
   return skillTarget(join(dataDir, "workspaces", botId), name, entry);
 }
 
-function privateEntryIntact(directory: string, entry: SkillManifestEntry): boolean {
+function verifiedPrivateDirectory(botId: string, name: string, entry: SkillManifestEntry, dataDir: string): string | null {
+  const skillsRoot = join(dataDir, "workspaces", botId, "skills");
+  if (directoryEntryState(skillsRoot) !== "directory") return null;
+  if (entry.storageRevision) {
+    const revisions = join(skillsRoot, ".revisions");
+    if (directoryEntryState(revisions) !== "directory") return null;
+    const directory = join(revisions, entry.storageRevision);
+    return directoryEntryState(directory) === "directory" ? directory : null;
+  }
+  const directory = join(skillsRoot, name);
+  return directoryEntryState(directory) === "directory" ? directory : null;
+}
+
+function privateEntryIntact(botId: string, name: string, entry: SkillManifestEntry, dataDir: string): boolean {
   try {
+    const directory = verifiedPrivateDirectory(botId, name, entry, dataDir);
+    if (!directory) return false;
     const file = join(directory, "SKILL.md");
     if (!lstatSync(file).isFile()) return false;
     if (sha256Buffer(readFileSync(file)) !== entry.sha256) return false;
     if (entry.filesSha256 && skillFolderDigest(directory, entry.files ?? []) !== entry.filesSha256) return false;
+    if (entry.referencesSha256) {
+      const references = readReferenceFiles(directory);
+      if (references === null || skillReferencesSha256(references) !== entry.referencesSha256) return false;
+    }
     return true;
   } catch {
     return false;
@@ -208,8 +241,8 @@ export function syncSkillsDbFromJsonStores(
           const entry = manifest[name]!;
           const directory = privateSkillTargetForDir(bot.id, name, entry, dataDir);
           const resolvedFilePath = join(directory, "SKILL.md");
-          const intact = privateEntryIntact(directory, entry);
-          const filesSha256 = entry.filesSha256 ?? null;
+          const intact = privateEntryIntact(bot.id, name, entry, dataDir);
+          const filesSha256 = entry.filesSha256 ?? entry.referencesSha256 ?? null;
           const skillId = makeSkillDbId("private", name, bot.id);
           const revisionId = makeSkillRevisionId("private", entry.sha256, filesSha256, bot.id);
           const reviewState = privateReviewState(entry, intact);
@@ -364,8 +397,8 @@ export function resolveEffectiveBotSkillsFromJson(
   for (const name of Object.keys(manifest).sort()) {
     const entry = manifest[name]!;
     const directory = privateSkillTargetForDir(bot.id, name, entry, dataDir);
-    const intact = privateEntryIntact(directory, entry);
-    const filesSha256 = entry.filesSha256 ?? null;
+    const intact = privateEntryIntact(bot.id, name, entry, dataDir);
+    const filesSha256 = entry.filesSha256 ?? entry.referencesSha256 ?? null;
     seen.add(name);
     out.push({
       skillName: name,

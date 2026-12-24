@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ensureSections } from "./section-context.ts";
 import { setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillReviewState, installLibrarySkill, setLibraryChiefChoice, skillsLibraryRoot } from "./skill-library.ts";
+import { skillReferencesSha256 } from "./skill-storage.ts";
 import {
   SKILLS_DB,
   SKILLS_DB_FILES,
@@ -109,14 +111,16 @@ describe("openSkillsDb and lifecycle guards", () => {
         expect(statSync(skillsDbPath(dir)).mode & 0o777).toBe(0o600);
       }
       db.exec(`PRAGMA user_version = ${SKILLS_DB_VERSION + 2}`);
+      db.exec("PRAGMA journal_mode = DELETE");
     } finally {
       db.close();
     }
 
     expect(() => openSkillsDb(dir)).toThrow(SkillsDbVersionError);
-    const untouched = new DatabaseSync(skillsDbPath(dir));
+    const untouched = new DatabaseSync(skillsDbPath(dir), { readOnly: true });
     try {
       expect((untouched.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(SKILLS_DB_VERSION + 2);
+      expect(String((untouched.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toLowerCase()).toBe("delete");
     } finally {
       untouched.close();
     }
@@ -276,8 +280,9 @@ describe("skills.db stage (a) projection and per-bot execution parity", () => {
     const dir = makeTempDir();
     const libRoot = skillsLibraryRoot(dir);
 
+    ensureSections(["Ops", "Docs"]);
     installLibrarySkill({ name: "ops-runbook", instructions: skillMd("ops-runbook", "Ops runbook"), source: "local", reviewState: "approved", root: libRoot });
-    setLibrarySkillDepartments("ops-runbook", ["Ops"], libRoot);
+    expect("error" in setLibrarySkillDepartments("ops-runbook", ["Ops"], libRoot)).toBe(false);
 
     installLibrarySkill({ name: "global-style", instructions: skillMd("global-style", "Global style"), source: "local", reviewState: "approved", root: libRoot });
     setLibrarySkillEveryBot("global-style", true, libRoot);
@@ -314,6 +319,11 @@ describe("skills.db stage (a) projection and per-bot execution parity", () => {
 
     // Tampered library skill wins name precedence over workspace fallback and remains disabled.
     const opsResolved = resolveEffectiveBotSkillsFromJson(dir, bots[0]!);
+    expect(opsResolved.find((s) => s.skillName === "ops-runbook")).toMatchObject({
+      winningSource: "library",
+      effectiveEnabled: true,
+      reviewState: "approved",
+    });
     expect(opsResolved.find((s) => s.skillName === "tampered-lib")).toMatchObject({
       winningSource: "library",
       effectiveEnabled: false,
@@ -371,5 +381,104 @@ describe("skills.db stage (a) projection and per-bot execution parity", () => {
     const result = trySyncSkillsDbFromJsonStores(dir, []);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("newer than");
+  });
+
+  it("handles legacy private manifests (forced disabled, read-only), referencesSha256 tampering, and symlinked private directories", () => {
+    const dir = makeTempDir();
+    const libRoot = skillsLibraryRoot(dir);
+    installLibrarySkill({ name: "legacy-skill", instructions: skillMd("legacy-skill", "Library copy"), source: "local", reviewState: "approved", root: libRoot });
+    setLibrarySkillEveryBot("legacy-skill", true, libRoot);
+
+    // 1. Legacy workspaces/<bot>/skills/skills.json (no secure manifest): forced disabled and still shadows library without migrating.
+    const legacySkillsRoot = join(dir, "workspaces", "bot-legacy", "skills");
+    const legacySkillDir = join(legacySkillsRoot, "legacy-skill");
+    mkdirSync(legacySkillDir, { recursive: true, mode: 0o700 });
+    const legacyContent = skillMd("legacy-skill", "Legacy private copy");
+    writeFileSync(join(legacySkillDir, "SKILL.md"), legacyContent, { mode: 0o600 });
+    const legacyManifestPath = join(legacySkillsRoot, "skills.json");
+    writeFileSync(legacyManifestPath, `${JSON.stringify({
+      "legacy-skill": {
+        description: "Legacy private copy",
+        enabled: true,
+        source: "imported:local",
+        sha256: sha256(legacyContent),
+        importedAt: "2026-12-24T00:00:00.000Z",
+        warnings: [],
+        skippedFiles: [],
+      },
+    }, null, 2)}\n`, { mode: 0o600 });
+
+    // 2. Learned skill with referencesSha256 tampered on disk.
+    const learnedRefDir = join(dir, "workspaces", "bot-learned", "skills", "learned-ref");
+    mkdirSync(join(learnedRefDir, "references"), { recursive: true, mode: 0o700 });
+    const learnedMd = skillMd("learned-ref", "Learned ref skill");
+    writeFileSync(join(learnedRefDir, "SKILL.md"), learnedMd, { mode: 0o600 });
+    const expectedRefHash = skillReferencesSha256([{ path: "SKILL.md", content: learnedMd }, { path: "references/guide.md", content: "v1\n" }]);
+    writeFileSync(join(learnedRefDir, "references", "guide.md"), "tampered v2\n", { mode: 0o600 });
+    const learnedStateDir = join(dir, "skill-state", "bot-learned");
+    mkdirSync(learnedStateDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(learnedStateDir, "skills.json"), `${JSON.stringify({
+      "learned-ref": {
+        description: "Learned ref skill",
+        enabled: true,
+        source: "learned:conversation",
+        sha256: sha256(learnedMd),
+        referencesSha256: expectedRefHash,
+        importedAt: "2026-12-24T00:00:00.000Z",
+        warnings: [],
+        skippedFiles: [],
+      },
+    }, null, 2)}\n`, { mode: 0o600 });
+
+    // 3. Symlinked private skill directory on POSIX/Windows (junction/dir symlink).
+    const realExternal = join(dir, "outside-skill");
+    mkdirSync(realExternal, { recursive: true, mode: 0o700 });
+    const symContent = skillMd("sym-skill", "Symlinked skill");
+    writeFileSync(join(realExternal, "SKILL.md"), symContent, { mode: 0o600 });
+    const symSkillsRoot = join(dir, "workspaces", "bot-sym", "skills");
+    mkdirSync(symSkillsRoot, { recursive: true, mode: 0o700 });
+    symlinkSync(realExternal, join(symSkillsRoot, "sym-skill"), process.platform === "win32" ? "junction" : "dir");
+    const symStateDir = join(dir, "skill-state", "bot-sym");
+    mkdirSync(symStateDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(symStateDir, "skills.json"), `${JSON.stringify({
+      "sym-skill": {
+        description: "Symlinked skill",
+        enabled: true,
+        source: "imported:local",
+        sha256: sha256(symContent),
+        importedAt: "2026-12-24T00:00:00.000Z",
+        warnings: [],
+        skippedFiles: [],
+      },
+    }, null, 2)}\n`, { mode: 0o600 });
+
+    const bots: SkillsDbBotInput[] = [
+      { id: "bot-legacy", assignedSkills: [] },
+      { id: "bot-learned", assignedSkills: [] },
+      { id: "bot-sym", assignedSkills: [] },
+    ];
+    syncSkillsDbFromJsonStores(dir, bots);
+    expect(verifySkillsDbParity(dir, bots)).toEqual({ ok: true, botsChecked: 3, skillsCompared: 5, mismatches: [] });
+
+    // Legacy manifest stayed untouched on disk and shadowed approved library skill while forced disabled.
+    expect(existsSync(legacyManifestPath)).toBe(true);
+    expect(existsSync(join(dir, "skill-state", "bot-legacy", "skills.json"))).toBe(false);
+    expect(resolveEffectiveBotSkillsFromJson(dir, bots[0]!).find((s) => s.skillName === "legacy-skill")).toMatchObject({
+      winningSource: "private",
+      effectiveEnabled: false,
+      reviewState: "private-disabled",
+    });
+
+    // Tampered referencesSha256 and symlinked directory both resolve as tampered / disabled.
+    expect(resolveEffectiveBotSkillsFromJson(dir, bots[1]!).find((s) => s.skillName === "learned-ref")).toMatchObject({
+      winningSource: "private",
+      effectiveEnabled: false,
+      reviewState: "tampered",
+    });
+    expect(resolveEffectiveBotSkillsFromJson(dir, bots[2]!).find((s) => s.skillName === "sym-skill")).toMatchObject({
+      winningSource: "private",
+      effectiveEnabled: false,
+      reviewState: "tampered",
+    });
   });
 });
