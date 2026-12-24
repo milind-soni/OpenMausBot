@@ -142,6 +142,7 @@ describe("runScript", () => {
   });
 
   it("counts its limit from when its thread is running, so a slow thread start is not charged to the program", async () => {
+    // The start is held past the limit, and the limit leaves seconds for a loaded runner to run the program itself.
     vi.resetModules();
     vi.doMock("node:worker_threads", async (importOriginal) => {
       const real = await importOriginal<typeof import("node:worker_threads")>();
@@ -150,14 +151,14 @@ describe("runScript", () => {
         override postMessage(...args: Parameters<InstanceType<typeof real.Worker>["postMessage"]>): void {
           if (this.held) return super.postMessage(...args);
           this.held = true;
-          setTimeout(() => super.postMessage(...args), 1_500);
+          setTimeout(() => super.postMessage(...args), 5_500);
         }
       }
       return { ...real, Worker: SlowStart };
     });
     try {
       const { runScript: runSlow } = await import("./routine-script-runner.ts");
-      expect(await runSlow({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 1_000 }))
+      expect(await runSlow({ code: "return { state: 1 };", uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 5_000 }))
         .toEqual({ ok: true, state: 1 });
     } finally {
       vi.doUnmock("node:worker_threads");
