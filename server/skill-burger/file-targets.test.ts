@@ -63,6 +63,7 @@ it.skipIf(process.platform === "win32").each([
   { path: "README", operand: '"./README"', selected: "-selected README" },
   { path: "README", operand: "'README'", selected: "-selected README" },
   { path: "./README", operand: "README", command: "cp --" },
+  { path: "./reports/README", operand: "'reports/./README'", named: "README", prefix: "reports/" },
   { path: "./reports/README", operand: "'reports/README'", named: "README", prefix: "reports/" },
   { path: "[r]eports/README", operand: "'[r]eports/README'", named: "README", prefix: "[r]eports/" },
 ])("shares the saved file binding across ./ aliases ($path, $operand, $absolute, $selected, $command)", async ({ path, operand, absolute, selected = "selected README", command = "cp", named = path, prefix = "" }) => {

@@ -123,6 +123,9 @@ export function createSkillBurgerRuns(deps: {
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) {
+        if (workflowSkillListed(turn.botId, parsed.data.name, deps.root) !== false) {
+          return json(res, 422, { error: "The saved workflow could not be verified. Check the skill library before running it again." });
+        }
         // A script Skill Burger: a skill of this bot's whose references/script.md holds an approved program.
         const script = deps.scripts?.(turn.botId, parsed.data.name) ?? null;
         if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });

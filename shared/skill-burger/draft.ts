@@ -252,13 +252,14 @@ class Drafter {
   private shell(run: string, cwd?: string): string {
     const copy = SIMPLE_COPY.exec(run);
     if (!copy) return this.shellWords(run);
+    const copyPath = (path: string) => path.replace(/(^|\/)(?:\.\/)+/g, "$1");
     let bindsTarget = false;
     const render = (parts: FileTargetBindings[string]): string => `"${parts.map((part) => typeof part === "string" ? part.replace(/["\\$`]/g, "\\$&") : `$OMB_ARG_${part.$arg.toUpperCase()}`).join("")}"`;
     const operand = (word: string): string | null => {
       const raw = word.startsWith("'") ? word.slice(1, -1) : word.startsWith('"') ? word.slice(1, -1).replace(/\\(["\\$`])/g, "$1") : word;
       const quoted = word.startsWith("'") || word.startsWith('"');
       const target = (quoted || !/[*?[\]{}~]/.test(word)) && (!cwd || cwd === "." || cwd === "./")
-        ? this.steps.findLast((step) => step.kind === "file" && step.path.replace(/^(?:\.\/)+/, "") === raw.replace(/^(?:\.\/)+/, ""))
+        ? this.steps.findLast((step) => step.kind === "file" && copyPath(step.path) === copyPath(raw))
         : undefined;
       if (target?.kind === "file") {
         const parts = this.fileTargets[target.id];

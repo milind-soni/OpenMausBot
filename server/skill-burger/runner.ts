@@ -308,6 +308,9 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
       end(step, { state: caseOf(step) ? "not_taken" : "skipped" });
       continue;
     }
+    if (step.kind === "file" && (!step.path || step.path.length > 1_000)) {
+      return fail(step, "step_failed", "a file target must be between 1 and 1000 characters");
+    }
     if (step.kind === "decide") {
       const ruled = step.rules?.find((rule) => compare(valueAt(results[rule.$step]?.output, rule.path), rule.op, rule.value))?.case ?? (step.rules?.length ? step.otherwise : undefined);
       if (!ruled) return hand(step, "decide");
@@ -401,7 +404,6 @@ async function execute(step: WorkflowStep, args: Record<string, unknown>, result
     }
     case "file": {
       const path = step.path;
-      if (!path || path.length > 1_000) return { ok: false, error: "a file target must be between 1 and 1000 characters" };
       return exec.file({ path, content: asText(resolve(step.content, args, results)), signal });
     }
     default:
@@ -436,9 +438,8 @@ export async function startRun(input: { name: string; botId: string; threadId: s
   const defaults = Object.entries(input.workflow.args).filter(([name, arg]) => !Object.hasOwn(given, name) && arg.default !== undefined).map(([name, arg]) => ({ name, value: arg.default }));
   const args = runArgs(input.workflow, input.args);
   const workflow = { ...input.workflow, steps: input.workflow.steps.map((step) => step.kind === "file" ? { ...step, path: textOf(fileTargetParts(step, fileTargets), (ref) => resolve(ref, args, {})) } : step) };
-  // A pause can persist the entire workflow before the first file step runs.
   for (const step of workflow.steps) {
-    if (step.kind === "file" && (!step.path || step.path.length > 1_000)) {
+    if (step.kind === "file" && !step.when && (!step.path || step.path.length > 1_000)) {
       return { protocolVersion: 1, ok: false, run: randomUUID(), steps: [], error: { type: "step_failed", step: step.id, message: "a file target must be between 1 and 1000 characters" } };
     }
   }
