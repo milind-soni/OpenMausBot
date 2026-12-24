@@ -162,7 +162,10 @@ describe("what planLoad refuses before it reads", () => {
   });
 
   it("leaves a database connection string, which is not a path, alone", () => {
-    expect(planLoad({ source: "dbname=analytics sslrootcert=/etc/ssl/company.pem", kind: "postgres" })[0]!.kind).toBe("postgres");
+    const options = "dbname=analytics sslrootcert=/etc/ssl/company.pem";
+    expect(() => planLoad({ source: options, kind: "postgres" })).toThrow(/public network host/u);
+    expect(() => planLoad({ source: "host=localhost " + options, kind: "postgres" })).toThrow(/public network host/u);
+    expect(planLoad({ source: "host=db.example.com " + options, kind: "postgres" })[0]!.kind).toBe("postgres");
   });
 
   it("treats a scheme no branch serves as the local path it will become", () => {

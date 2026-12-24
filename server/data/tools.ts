@@ -422,12 +422,12 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const warnings: string[] = [];
   const databaseSource = kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source);
   const servedElsewhere = databaseSource || /^(?:https?|s3|gs|az|azure|r2|hf):\/\//i.test(source);
-  if ((servedElsewhere || kind === "url") && !hasPublicFetchHost(source, databaseSource)) {
-    throw fail("source_unsupported", "Choose a data source with an explicit, public network host.");
-  }
   const localForm = servedElsewhere ? null : localSource(source, cwd);
   if (localForm !== null && holdsSecret(localForm)) {
     throw fail("source_unsupported", "That file holds a secret, so Data does not read it.", { hint: "Load a copy without the secret, or ask the person for the data another way." });
+  }
+  if ((servedElsewhere || kind === "url") && !hasPublicFetchHost(source, databaseSource)) {
+    throw fail("source_unsupported", "Choose a data source with an explicit, public network host.");
   }
   const gsheet = /^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(source);
   if (kind === "gsheet" || (kind === "auto" && gsheet)) {
