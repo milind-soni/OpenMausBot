@@ -38,7 +38,6 @@ export interface ChiefNoticeDeps {
   /** Starts this thread's request again where it stopped: a continuation of the request the harness recorded, never a line
    * of the person's. Absent: a run stopped for memory with no Chief to retry it is only reported. */
   continueRequest?(botId: string, threadId: string, text: string, onDispatchError: (message: string) => void): Promise<unknown>;
-  /** Work the thread's failed run handed on is still running: its result resumes the thread, so nothing may start there. */
   reserveRetry?(botId: string, threadId: string, requestId: string): boolean;
   handedOffWorkPending?(threadId: string): boolean;
   /** A self-hosted server where turns wait for room: a run stopped for memory there is the server's shortage, as a start
@@ -120,7 +119,10 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   function retryForRoom(bot: BotRecord, threadId: string, report: (retry?: IncidentRetry) => void, text = MEMORY_RETRY_TEXT): boolean {
     const continueRequest = deps.continueRequest;
     if (!continueRequest || deps.handedOffWorkPending?.(threadId)) return false;
-    const asked = store.activePath(threadId).findLast((line) => line.role === "user")?.id ?? "";
+    const latestRequest = () => store.activePath(threadId).findLast((line) => line.role === "user");
+    const request = latestRequest();
+    const asked = request?.id ?? "";
+    if (!asked && text === TRANSIENT_RETRY_TEXT) return false;
     if (roomRetries.get(threadId) === asked || (asked && store.taskByThread(bot.id, threadId)?.incidentRetryFor === asked)) { report({ retried: true }); return true; }
     roomRetries.set(threadId, asked);
     if (roomRetries.size > 500) roomRetries.delete(roomRetries.keys().next().value!);
@@ -130,7 +132,8 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       if (pending.get(threadId) !== token) return;
       pending.delete(threadId);
       if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return;
-      if ((store.activePath(threadId).findLast(line => line.role === "user")?.id ?? "") !== asked) return;
+      const latest = latestRequest();
+      if (latest?.id !== request?.id || latest?.at !== request?.at) return;
       if (deps.threadBusy(bot.id, threadId) || deps.threadQueued?.(bot.id, threadId) || deps.handedOffWorkPending?.(threadId)) return;
       const dispatchFailed = (message: string) => report({ notRetried: `its retry could not start (${message})` });
       try {
