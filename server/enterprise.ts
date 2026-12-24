@@ -93,6 +93,9 @@ let lastChangeLog = Number.NEGATIVE_INFINITY;
 /** The last licence problem logged, so an hourly re-read of the same bad file logs it once. */
 let lastProblem: string | undefined;
 let rereading: Promise<unknown> = Promise.resolve();
+/** The licence in force whose copy (license.last-good) is not saved yet: each re-read tries again. A renewed licence is in
+ * no other file, so without the retry one full disk would lose it at a later restart. */
+let unsaved: string | null = null;
 
 export interface WorkspaceAccessOptions {
   sessions: SessionRegistry;
@@ -159,6 +162,7 @@ export function createWorkspaceAccess(options: Omit<WorkspaceAccessOptions, "ent
 function oss(notice?: string): EditionStatus {
   current = notice ? { edition: "oss", features: [], notice } : { edition: "oss", features: [] };
   held = null;
+  unsaved = null;
   acceptedProofs = new Set();
   return current;
 }
@@ -180,6 +184,7 @@ export async function loadEnterpriseLayer(
   tenantAllowance = undefined;
   stopRenewal();
   lastProblem = undefined;
+  unsaved = null;
   lastChangeLog = Number.NEGATIVE_INFINITY;
   const dirs = options.dir ? [options.dir] : enterpriseLayerDirs(options.env, options.serverRoot);
   const envKey = options.licenseKey ?? process.env.OMB_LICENSE_KEY;
@@ -270,6 +275,19 @@ export function licenseServerRefusal(licensed: string | undefined, own: string |
   return `the licence was issued for server ${licensed}, not this one`;
 }
 
+/** Saves the copy of the licence in force; false, and tried again at the next re-read, when that fails. */
+async function keepCopy(dataDir: string, key: string, log: (line: string) => void): Promise<boolean> {
+  unsaved = key;
+  try {
+    await writeLastGood(dataDir, key);
+    if (unsaved === key) unsaved = null;
+    return true;
+  } catch (error) {
+    note(`could not keep a copy of the licence: ${message(error)}`, log);
+    return false;
+  }
+}
+
 /** Every licence on offer (license.key, OMB_LICENSE_KEY, the kept copy), each verified by the layer; the one issued last
  * wins, and on a tie the file, then the environment. On a re-read (`keep`) a licence in force is never replaced by one
  * issued before it, nor dropped for a broken or missing file: it stays until its grace ends. */
@@ -315,14 +333,16 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
       layerWarned = held.proof;
       log(layer.warning);
     }
-    if (dataDir) await writeLastGood(dataDir, best.key).catch((error: unknown) => note(`could not keep a copy of the licence: ${message(error)}`, log));
+    if (dataDir) await keepCopy(dataDir, best.key, log);
     return current;
   }
   if (active) {
+    acceptedProofs = proofsOf();
+    // Only a save that failed is tried again: a copy deleted by hand, to remove the licence, is not put back.
+    if (dataDir && unsaved === held!.key && !await keepCopy(dataDir, unsaved, log)) return current;
     const why = file && issuedOrder(file.layer, held!.layer) < 0 ? `the licence in ${licenseFilePath(dataDir!)} was issued before the one in force`
       : problems[0] ?? `no licence in ${licenseFilePath(dataDir!)} any more`;
     note(`${why}; keeping the licence in force until it expires`, log);
-    acceptedProofs = proofsOf();
     return current;
   }
   if (!problems.length) return current;
