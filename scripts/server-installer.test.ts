@@ -695,8 +695,8 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(lstatSync(join(work, "null.json")).isSymbolicLink()).toBe(true);
 
     // No keys came out: an older keys file stays as it was, and it says how to issue new ones.
-    for (const tenant of [["--tenant", "north"], ["--tenant=north"]]) {
-      const none = wrapper(["platform", "rotate", "north-sales", ...tenant, "--out", "north.json", "--force"], { FAKE_NO_KEYS: "1" });
+    for (const args of [["north-sales", "--tenant", "north"], ["north-sales", "--tenant=north"], ["--tenant", "north", "north-sales"], ["--name", "My bot", "--tenant=north", "north-sales"]]) {
+      const none = wrapper(["platform", "rotate", ...args, "--out", "north.json", "--force"], { FAKE_NO_KEYS: "1" });
       expect(none.status).toBe(1);
       expect(none.stderr).toBe(`error: the new keys could not be saved to ${join(realpathSync(work), "north.json")}: none came out of the server's container\n`
         + `hint: issue new ones with: sudo ${home}/openmausbot platform rotate north-sales --tenant north --out FILE\n`);

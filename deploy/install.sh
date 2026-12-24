@@ -1173,14 +1173,17 @@ here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
 out=""
 force=""
 keys=""
-bot=BOT
+bot=""
 tenant=TENANT
 if [ "${1:-}" = platform ]; then
-  case "${3:-}" in "" | -*) ;; *) bot=$3 ;; esac
+  position=0
   case "${2:-}" in provision | install | rotate | recover) keys=yes ;; esac
   next=""
   for arg do
     shift
+    position=$((position + 1))
+    if [ "$position" -le 2 ]; then set -- "$@" "$arg"; continue; fi
+    if [ "$next" = value ]; then next=""; set -- "$@" "$arg"; continue; fi
     if [ "$next" = out ]; then out=$arg; next=""; set -- "$@" -; continue; fi
     if [ "$next" = tenant ]; then tenant=$arg; next=""; set -- "$@" "$arg"; continue; fi
     case "$arg" in
@@ -1190,9 +1193,13 @@ if [ "${1:-}" = platform ]; then
       --tenant=*) tenant=${arg#--tenant=} ;;
       --force) force=yes ;;
       --help | -h) keys="" ;;
+      --name | --model | --title | --instructions | --url | --token | --timeout | --config) next=value ;;
+      -*) ;;
+      *) if [ -z "$bot" ]; then bot=$arg; fi ;;
     esac
     set -- "$@" "$arg"
   done
+  bot=${bot:-BOT}
 fi
 refuse() { echo "error: $1" >&2; echo "hint: $2" >&2; exit 2; }
 if [ -n "$keys" ]; then
