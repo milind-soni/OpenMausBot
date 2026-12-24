@@ -1,7 +1,7 @@
 // Codex turns on the fake CLI, part 2; the fixture is server/testing/codex-driver-turns.ts.
 import { endpointCodexArgs, codexWebSearchRefused } from "./codex-endpoint-config.ts";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
