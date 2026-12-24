@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
@@ -16,12 +15,6 @@ import {
   openCodeTakesSystemPrompt,
   writeOpenCodeSessionSystem,
 } from "./opencode-system.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-
-interface ContextHook {
-  (name: string, callback: (event: { sessionID?: string; system?: unknown[] }) => void): Promise<{ dispose(): Promise<void> }>;
-}
 
 describe("OpenCode system prompt route", () => {
   it("takes the system prompt only on released OpenCode versions whose plugin route is verified", () => {
@@ -105,12 +98,7 @@ describe("OpenCode system prompt route", () => {
   it("appends the session's prompt as a system part for the model request", async () => {
     const directory = mkdtempSync(join(tmpdir(), "omb-opencode-plugin-"));
     try {
-      const plugin = await import(pathToFileURL(join(here, "opencode-system-prompt", "index.js")).href) as {
-        default: {
-          id: string;
-          setup(ctx: { options?: { directory?: string }; session: { hook: ContextHook } }): Promise<void>;
-        };
-      };
+      const plugin = await import("./opencode-system-prompt/index.js");
       expect(plugin.default.id).toBe("openmausbot.system-prompt");
       let listener: ((event: { sessionID?: string; system?: unknown[] }) => void) | undefined;
       await plugin.default.setup({
