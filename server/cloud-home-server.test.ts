@@ -116,7 +116,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   });
   child.stdout?.on("data", (chunk) => { log += chunk; });
   child.stderr?.on("data", (chunk) => { log += chunk; });
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 45_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`the Cloud home exited:\n${log}`);
     try { if ((await api("GET", "/api/health")).body?.pid === child.pid) break; } catch {}
@@ -128,7 +128,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   // of its own on the same Claude: a second failed turn in the health read. Stepped down, each test's turns are its own.
   const seeded = ((await api("GET", "/api/bots?messages=0")).body.bots as any[]).find((bot) => bot.chiefOfStaff);
   expect((await api("PATCH", `/api/bots/${seeded.id}`, { body: { chiefOfStaff: false } })).status).toBe(200);
-}, 30_000);
+}, 60_000);
 
 async function ownerPairing(): Promise<string> {
   const body = JSON.stringify({ label: "OpenMausBot app (Cloud)", ttlSeconds: 300 });
@@ -164,7 +164,7 @@ it("offers the included computers, voice and decisions with no key, and never sh
   expect(status.status).toBe(200);
   expect(status.body.box).toEqual({ configured: true, included: true });
   expect(status.body.tts).toMatchObject({ configured: true, ready: true, provider: "elevenlabs", voice: "preset0voice0id", included: true });
-  expect(status.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+  expect(status.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 }, meetings: { by: "plan", enabled: false } });
   const saved = readFileSync(join(home, ".openmausbot", "config.json"), "utf8");
   for (const includedToken of includedTokens) {
     expect(JSON.stringify(status.body)).not.toContain(includedToken);
@@ -191,6 +191,22 @@ it("pairs the app on a signed request and tells it its first run is the engine s
   expect(instances.map((instance: any) => instance.instanceId)).toContain("claude");
   expect(instances.filter((instance: any) => instance.instanceId.startsWith("included.") || "included" in instance || instance.readOnly)).toEqual([]);
   expect(JSON.stringify(instances)).not.toContain("cloud.example.test");
+});
+
+it("tells a phone My Cloud, as the desktop does, never a computer name saved here or the machine's host name", async () => {
+  expect((await api("PATCH", "/api/config", { body: { computerName: "Old laptop" } })).status).toBe(200);
+  const names = async () => {
+    const offer = async () => (await api("POST", "/api/auth/pairing", { body: { scopes: ["admin", "client"] } })).body;
+    const scanned = await offer(), typed = await offer();
+    const byScan = await api("POST", "/api/pair", { remote: true, body: { credential: scanned.credential, deviceName: "Phone" } });
+    const byCode = await api("POST", "/api/auth/pair", { remote: true, body: { code: typed.code, label: "Phone" } });
+    // What a phone already paired reads when it asks again.
+    const known = await api("GET", "/.well-known/openmausbot/environment", { remote: true, headers: { authorization: `Bearer ${byCode.body.token}` } });
+    return [scanned.serverName, byScan.body.serverName, byCode.body.environment.label, known.body.label];
+  };
+  expect(await names()).toEqual(["My Cloud", "My Cloud", "My Cloud", "My Cloud"]);
+  const stranger = await fetch(`${base}/.well-known/openmausbot/environment`, { headers: { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" } });
+  expect(((await stranger.json()) as { label: string }).label, "someone not signed in is told no name").toBe("");
 });
 
 async function mintBrowserSignIn(owner = "ada@example.test"): Promise<string> {

@@ -35,7 +35,6 @@ import {
   claimPhonePairingAttempt,
   closePhonePairingIfOwned,
   completePhonePairingAttempt,
-  companionPairingMode,
   companionPairingOpenFailure,
   companionStartFailure,
   derivePhoneSetupPhase,
@@ -1081,5 +1080,3 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
     </div>
   );
 }
-
-export { companionPairingMode };

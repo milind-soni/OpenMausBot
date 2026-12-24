@@ -15,6 +15,8 @@ import {
   writeDepartmentColor,
   SECTION_CONTEXT_MAX_BYTES,
   SECTION_CONTEXTS_FILE,
+  readNoteReview,
+  writeNoteReview,
 } from "./section-context.ts";
 
 describe("section context", () => {
@@ -32,6 +34,25 @@ describe("section context", () => {
     expect(readSectionContext("Work")).toEqual({ text: "# Work\n- Ship Friday", updatedAt: 101 });
     expect(readSectionContext("Personal")).toEqual({ text: "# Home\n- Book dentist", updatedAt: 202 });
     expect(readSectionContext("")).toBeNull();
+  });
+
+  it("keeps whether a team reviews bot notes through a rename, and not for a new team of the same name", () => {
+    ensureSections(["Dev"]);
+    expect(readNoteReview("Dev")).toBe(false);
+    expect(writeNoteReview("Dev", true)).toBe(true);
+    expect(readNoteReview("Dev")).toBe(true);
+    changeEmptySection("Dev", "Engineering");
+    expect(readNoteReview("Engineering")).toBe(true);
+    changeEmptySection("Engineering", null);
+    ensureSections(["Engineering"]);
+    expect(readNoteReview("Engineering")).toBe(false);
+  });
+
+  it("stores the note review setting for General too, and turns it off again", () => {
+    writeNoteReview("", true);
+    expect(readNoteReview("")).toBe(true);
+    writeNoteReview("", false);
+    expect(readNoteReview("")).toBe(false);
   });
 
   it("injects only the selected team brief under an explicit trust boundary", () => {

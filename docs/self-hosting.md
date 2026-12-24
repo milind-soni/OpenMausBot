@@ -775,8 +775,16 @@ The worked-out number is the smaller of two: the memory limit less a tenth
 (at least 320 MB), divided by 700 MB for an engine; and the process limit
 less a tenth (at least 32) and 40 for the server, divided by 60. A 4 GB
 container runs 5 turns at once, an 8 GB one 10; a process limit of 512 allows
-7, 1,024 allows 14, 4,096 allows 60. The desktop app never uses this setting,
-and a MausBot Cloud keeps its own rules.
+7, 1,024 allows 14, 4,096 allows 60. A MausBot Cloud keeps its own rules.
+
+**Desktop app.** Set `OMB_TURNS_MAX_RUNNING` to a positive whole number
+before launching the app to limit simultaneous turns across bots. Drivers
+that use the turn queue, including Claude, wait for a place even on a warm
+session or in a burst. A turn waiting on a hand-off gives up its place so
+the other bot can run even with a limit of one. These drivers skip starting
+engines ahead of a turn. Idle engines and browsers can still use memory.
+Desktop memory checks and idle settings stay the same. Unset, `auto`,
+`off`, zero and invalid values leave the limit off.
 
 On Kubernetes a pod's process limit (`podPidsLimit`) is set above the
 container, where the server cannot read it. The server then learns it from
@@ -1108,8 +1116,11 @@ computer stops for good, the rest goes, both sides are checked, and the server
 switches on what was on here, so no routine ever runs twice. The account area
 says how it goes, and after a day of failing it says the move needs you, with
 Try again. Afterwards the server is what the window opens, and this computer
-works for it by itself as it does for My Cloud: no access dialog, only the
-menu bar's item with Pause.
+works for it by itself as it does for My Cloud: no access dialog, only Pause.
+**Pause** is in the menu bar's or tray's MausBot item, and under the server's row
+in **Settings → This app → Your computers**; it stops every server and Cloud
+until you resume. **Resume** pressed on the server's own page asks first in a
+native window.
 
 Until then, a bot that asks for a teammate living in your other place says where
 that teammate lives and how to bring them together, instead of only that it
@@ -1772,8 +1783,11 @@ answers one. The safety floor is a short never-list that neither can answer:
 a recursive delete of the filesystem root, of the home directory or of a
 top-level system directory (`rm -rf /`, `rm -rf ~`, `rm -rf /etc`);
 formatting or overwriting a disk (`mkfs` on a device, `diskutil eraseDisk`,
-`dd of=/dev/sda`, a redirection into a disk device); and a fork bomb. Making
-a filesystem in an image file or on a loop device is not on it.
+`dd of=/dev/sda`, a redirection into a disk device); a fork bomb; and
+executing a downloaded script directly (`curl … | sh`, `wget -qO- … | bash`,
+`sh <(curl …)`, `irm … | iex`). Making a filesystem in an image file or on a
+loop device, or downloading a script to a file before inspecting it, is not on
+it.
 
 It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
 `config.json` (or through `PUT /api/config`), or start the server with

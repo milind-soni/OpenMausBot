@@ -97,6 +97,41 @@ Live calls are free for everyone, from the desktop app, a web browser or your ph
 
 **What an API-key Live call sends to OpenAI.** A Live call through the OpenAI API sends your voice to OpenAI, along with the chat's recent messages, the bot's answers and the details of any approval it asks for. The OpenAI key stays where you saved it: on your computer, or on My Cloud. The desktop says this where you choose Live and where you set it up; a phone says it once, before its first Live call, with **Start call** and **Cancel**. In detail: the chat's last eight text messages when the call starts (so "and the other one?" makes sense), every answer the bot gives on the call's chat (an answer to typed messages only while **Read replies to typed messages** is on, or when it also answers something you said), what a permission card asks (for example the command it wants to run), question options and proposal titles, the name of the app or credential a card waits for, the names of the bot's steps (never their arguments), and the bot's name, title and description.
 
+### Meetings in a room
+
+A call in a room is a meeting. Press the call button in the room's header. The meeting opens on a large stage, and a new thread named for the day, such as “Meeting · 18 Dec”, keeps the conversation.
+
+The stage shows you and the room's bots. A border follows whoever is speaking. **Captions** shows the words as you talk or a reply plays. Open **Transcript** to read earlier replies. **Minimize** keeps the call going in the meeting thread. Use **Expand meeting** to return with the same mute and caption settings.
+
+To take the floor while a bot speaks, start talking. The bot stops, and the team hears what you said and where you cut in. If it was only a cough, the bot carries on from the same place. This works in the desktop app on macOS 14 or later. Elsewhere the microphone pauses during playback, so choose **Interrupt**, or press Space when the stage has focus, and wait for the listening indicator. Both also work on a Mac. You can still click an answer while muted.
+
+Try these during a meeting.
+
+- Name a bot ("Theo, what's left on the footer?") and only Theo answers. Name two and both answer, one after the other.
+- Say "tell me one by one" and each bot answers in the room's order.
+- Ask “Is anything pending?” to hear from each available teammate in turn. Name a teammate to check only their work.
+- Ask “Any blockers?” to go through open questions one at a time. Say “option B”, “the second one”, or the choice itself, or click a choice. Ask “What do you recommend?” or say “Give me a moment” to keep the question open.
+- When you ask, the meeting checks question cards and can also find decisions in the latest written replies to work assigned in this room’s earlier meetings. The selected model reads excerpts from those replies. If a bot is still working or the check couldn't finish, ask again in a moment.
+- If the suggestions don't fit, say what you want instead. For example, “Don't prototype any of those. Send me a comparison in your chat.” You can add a detail to that decision even after the next bot starts. If the work is no longer needed, say so to close the question. Some questions require one of the listed choices.
+- Say “ask me later” or click **Leave open** to move on. The meeting won't read that question out again unless you ask for it. If you ask “Any blockers?” later, or in the room's next meeting, you get a short reminder of what is still open. Use **Change** to correct an answer or **Revisit** to return to a question. If Tango has started speaking, cut in and say “Actually, make that B for Rocket” to correct Rocket's earlier answer and come back to Tango. The meeting sends final answers to the original chats when you hang up. Permissions still need their usual review.
+- Give several assignments in one breath. Try “Maya, draft the page. Theo, check the API. Ravi, sit this one out.” Maya and Theo each get their own instructions. Ravi acknowledges without taking work.
+- If the meeting asks who should take a task, say the missing names in task order. Say “yes” to accept suggested owners, “swap” to switch a pair, or “no” to leave the work unassigned.
+- Greet the group to get one reply. If you pause mid-sentence, the meeting can wait for the rest of your thought. Keep talking while the team is thinking to add a detail.
+
+The meeting director uses the model selected for the room's lead or, if the lead is unavailable, the first available bot. It uses that model's configured effort or variant where supported. It receives meeting text, participants' roles, recent work and open items to decide who should respond. Changing the lead or model takes effect on the next line. Each bot uses its own selection to answer a direct consultation or start work after the meeting. A higher effort setting can take longer and use more of your plan's allowance.
+
+On a Mac, choose **Built-in Mac voices** to set up the room at once. Search by name or language code, use **Try** to hear each voice, then choose **Start meeting**. To change them later, open the room’s members and choose **Meeting voices**. The app checks microphone and speech access before opening the thread. If it opens System Settings, return to the app after allowing access. Meetings allow a 2.2-second pause unless you saved a different pause.
+
+If the director is unavailable, you can still name the bots you want to hear from. For an open question, Jev can choose a speaker once you turn on **Who answers in meetings** in **Settings → AI → Routing and extraction**. Use your own Jev key, or sign in to a paid MausBot Cloud Pro or Max plan, which includes it with no key. Meetings work without either. Jev receives the room name, bot names and roles, the current line and up to eight recent lines as text. The speaker label is “Host”. What you say may still contain personal information. A personal key connects directly to Jev. Included decisions go through Cloud. Turning off **Who answers in meetings** skips Jev for meetings.
+
+Bots keep answers short on a meeting. A long answer is read up to its first sentences, then the call says the rest is in the thread. A permission request is read out, and a clear "yes" or "no" after it decides it.
+
+When you give a bot work (“Theo, fix the footer”), the meeting saves it. After hang-up, each assignment starts in a new thread in that bot's own chat. While the meeting is on, bots do not post to other rooms or start other work.
+
+When the meeting ends, its thread keeps a record: how long it lasted, a card with each piece of work and an **Open** button for its thread, and, after four or more spoken lines, a short recap from the room's lead. A meeting where nothing was said keeps its thread with one line: "Nothing was said in this meeting."
+
+Hang up to end the meeting. If the meeting's window closes or loses its connection, the meeting ends after 90 seconds and the work it took starts. If you quit the app, this happens after you open it again. A room holds one meeting at a time; another window on the same room is told the meeting is going on elsewhere. Meetings run on This computer for now, not on a Cloud.
+
 ## Dictation
 
 On macOS, the composer microphone uses Apple's local speech recognition. On Windows and Linux it uses Fish Audio speech-to-text with the Fish Audio key you saved for voices. Click the microphone to start and click it again to stop. The clip is sent to Fish Audio when you stop, with the silence trimmed, and the text lands in the composer. The microphone is hidden until a Fish Audio key is saved. A server's page in a browser has no dictation.

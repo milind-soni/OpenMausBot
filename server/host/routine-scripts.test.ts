@@ -1,13 +1,15 @@
 import { simulateAutomation } from "../simulate-automation.ts";
 import { automationStatePath } from "../automation-storage.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CI_FAILURE_SCRIPT } from "../routine-script-api.ts";
 import { CHECK_BOOT_HOLD_MS } from "../routine-check-pacing.ts";
+import { setScriptsRefused, TEAM_CLOUD_SCRIPTS } from "../routine-script-place.ts";
 import type { ScriptTools } from "../routine-script.ts";
+import type { RoutineScriptJson } from "../../shared/routines.ts";
 import { RoutineManager, type RoutineInput, type RoutineRun } from "../routines.ts";
 import { createRoutineScripts, sentPrompt, withRoutineScripts } from "./routine-scripts.ts";
 import { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
@@ -16,7 +18,7 @@ import { WORKSPACE_BUSY_CODE } from "../../shared/workspace-backup.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { setScriptsRefused(null); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /** A CI status the fake app answers with, one per call. */
 type Ci = { id: number; conclusion: "success" | "failure" | null; run_attempt?: number; url: string };
@@ -57,10 +59,12 @@ function harness(options: { timeoutMs?: number } = {}) {
   } };
   const file = join(dir, "routines.json");
   const pause: { text: string | null } = { text: null };
+  const emitted: Record<string, unknown>[] = [];
   const make = () => new RoutineManager({
     file, now: () => now, botState: () => "ready", pausedText: () => pause.text,
     createTask: () => ({ threadId: `thread-${++thread}` }),
     startTurn: async (_botId, threadId, prompt) => { started.push({ threadId, prompt }); },
+    emit: (payload) => { emitted.push(payload); },
     checks,
   });
   let manager = make();
@@ -83,7 +87,7 @@ function harness(options: { timeoutMs?: number } = {}) {
     schedule: { type: "interval", everyMinutes: 5, anchorAt: now + 5 * MINUTE }, script: { code }, ...extra,
   });
   return {
-    get manager() { return manager; }, started, ci, calls, hold, pause, tick, settle, drain, create, file,
+    get manager() { return manager; }, started, ci, calls, hold, pause, tick, settle, drain, create, file, emitted,
     advance: (ms: number) => { now += ms; },
     now: () => now,
     restart: () => { manager = make(); },
@@ -617,6 +621,184 @@ describe("a routine's script on the scheduler", () => {
     expect(() => h.create("await tools.app('agents', 'trigger', {})")).toThrow(/cannot create, change, pause or delete routines/);
     expect(() => h.create("return;", { checks: ["mail"] })).toThrow();
     expect(() => h.create("return;", { schedule: { type: "limit_reset", engine: "claude", repeat: "once" } })).toThrow();
+  });
+});
+
+describe("a Run now with args of its own", () => {
+  /** What a refused call threw, or null when it went through. */
+  const refusal = (work: () => unknown) => { try { work(); return null; } catch (error) { return error as { status?: number; message?: string }; } };
+  const onDisk = (h: ReturnType<typeof harness>) => [h.file, automationStatePath(h.file)].filter((path) => existsSync(path)).map((path) => readFileSync(path, "utf8")).join("");
+  const TOOL = "await tools.app('github', 'GITHUB_X', {});";
+
+  it("gives the script this run's args, and leaves the saved script's args, hash and tools as they were", async () => {
+    const h = harness();
+    const code = "return { state: args };";
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const saved = structuredClone(h.manager.routineById(routine.id)!.script!);
+    const cases: Array<[RoutineScriptJson, unknown]> = [[{ env: "staging" }, { env: "staging" }], [null, null], [[1, 2], [1, 2]]];
+    for (const [args, seen] of cases) {
+      const run = h.manager.runNow(routine.id, undefined, args)!;
+      await h.tick();
+      expect(h.manager.runById(run.id)?.status).toBe("completed");
+      expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual(seen);
+    }
+    expect(h.manager.routineById(routine.id)?.script).toEqual(saved);
+    expect(onDisk(h)).not.toContain("scriptArgs");
+  });
+
+  it("wakes the AI with this run's args and leaves nothing of them in a frame, a row or the file", async () => {
+    const h = harness();
+    const code = "return { state: args, send: { prompt: 'look at ' + args.env } };";
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    expect(run).not.toHaveProperty("scriptArgs");
+    await h.tick();
+    expect(h.started.at(-1)!.prompt).toContain("look at staging");
+    expect(h.manager.runById(run.id)).toMatchObject({ status: "running", manual: true });
+    expect(JSON.stringify(h.emitted)).not.toContain("scriptArgs");
+    expect(JSON.stringify(h.manager.listRuns())).not.toContain("scriptArgs");
+    expect(onDisk(h)).not.toContain("scriptArgs");
+  });
+
+  it("refuses a second run of its own args while the routine is busy, and takes one again once it ends", async () => {
+    const h = harness();
+    let open!: () => void;
+    h.hold.wait = new Promise((resolve) => { open = resolve; });
+    const routine = h.create(CI_CHECK);
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    await h.tick();
+    await expect.poll(() => h.calls.length).toBe(1);
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "other" }))).toMatchObject({ status: 409 });
+    expect(h.manager.listRuns()).toHaveLength(1);
+    open(); await h.settle();
+    expect(h.manager.runById(run.id)?.status).toBe("completed");
+    const again = h.manager.runNow(routine.id, undefined, { env: "again" })!;
+    await h.tick();
+    expect(h.manager.runById(again.id)?.status).toBe("completed");
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it("refuses args of its own while any run of the routine is unfinished, a queued one included", async () => {
+    const h = harness();
+    const routine = h.create("return { state: args };");
+    h.manager.runNow(routine.id);
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "staging" }))).toMatchObject({ status: 409 });
+    await h.tick();
+    expect(h.manager.listRuns()).toHaveLength(1);
+  });
+
+  it("refuses args of its own for a routine without a script", async () => {
+    const h = harness();
+    const routine = h.create("", { script: undefined });
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "staging" }))).toMatchObject({ status: 400 });
+    await h.tick();
+    expect(h.manager.listRuns()).toHaveLength(0);
+  });
+
+  it("refuses args of its own where scripts are refused", () => {
+    const h = harness();
+    const routine = h.create("return { state: args };");
+    setScriptsRefused(TEAM_CLOUD_SCRIPTS);
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "staging" }))).toMatchObject({ status: 400, message: TEAM_CLOUD_SCRIPTS });
+    expect(h.manager.listRuns()).toHaveLength(0);
+  });
+
+  it("keeps the scheduled tick a run of its own args collides with, and runs it with the saved args", async () => {
+    const h = harness();
+    const code = `${TOOL} return { state: args };`;
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    await first(h);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ env: "saved" });
+    let open!: () => void;
+    h.hold.wait = new Promise((resolve) => { open = resolve; });
+    const manual = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    await h.tick();
+    await expect.poll(() => h.calls.length).toBe(2);
+    h.advance(5 * MINUTE);
+    const due = h.manager.routineById(routine.id)?.nextRunAt;
+    await h.tick();
+    expect(h.manager.routineById(routine.id)?.nextRunAt).toBe(due);
+    expect(h.calls).toHaveLength(2);
+    open(); await h.settle();
+    await h.tick(); await h.settle();
+    expect(h.manager.runById(manual.id)?.status).toBe("completed");
+    expect(h.calls).toHaveLength(3);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ env: "saved" });
+  });
+
+  it("does not run args of its own for a routine that changed after they were taken", async () => {
+    const h = harness();
+    const code = `${TOOL} return { state: args };`;
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    h.manager.update(routine.id, { script: { code, args: { env: "edited" } } });
+    await h.tick();
+    expect(h.manager.runById(run.id)).toMatchObject({ status: "failed", error: expect.stringContaining("changed") });
+    expect(h.calls).toEqual([]);
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    expect(onDisk(h)).not.toContain("scriptArgs");
+  });
+
+  it("fails a run of its own args whose script was removed, instead of starting an ordinary turn", async () => {
+    const h = harness();
+    const code = `${TOOL} return { state: args };`;
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    h.manager.update(routine.id, { script: undefined });
+    await h.tick();
+    expect(h.manager.runById(run.id)).toMatchObject({ status: "failed", error: expect.stringContaining("changed") });
+    expect(h.started).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+
+  it("fails a run of its own args that a restart cut off, without running it again or with the saved ones", async () => {
+    const h = harness();
+    let open!: () => void;
+    h.hold.wait = new Promise((resolve) => { open = resolve; });
+    const code = `${TOOL} return { state: args };`;
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    const run = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    await h.tick();
+    await expect.poll(() => h.calls.length).toBe(1);
+    h.manager.close();
+    open(); await h.drain();
+    expect(readFileSync(h.file, "utf8")).toContain("scriptArgsStarted");
+    h.restart();
+    await h.tick(); await h.drain();
+    expect(h.manager.runById(run.id)).toMatchObject({ status: "failed", error: expect.stringContaining("side effects may have happened") });
+    expect(h.calls).toHaveLength(1);
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    expect(onDisk(h)).not.toContain("scriptArgs");
+  });
+
+  it("refuses args of its own while the routine's script is parked for its next event", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return { state: 'waiting', resume: { types: ['approved'], key: '42', at: now + 60000 } }; return { state: event.type };", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "build", data: { key: "42" } });
+    await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeDefined();
+    const runs = h.manager.listRuns().length;
+    expect(refusal(() => h.manager.runNow(routine.id, undefined, { env: "staging" }))).toMatchObject({ status: 409 });
+    expect(h.manager.listRuns()).toHaveLength(runs);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeDefined();
+  });
+
+  it("keeps the scheduled tick waiting while a run of its own args has started the AI, and runs it with the saved args", async () => {
+    const h = harness();
+    const code = "return { state: args, send: { prompt: 'look at ' + args.env } };";
+    const routine = h.create(code, { script: { code, args: { env: "saved" } } });
+    h.advance(CHECK_BOOT_HOLD_MS + 5 * MINUTE);
+    const manual = h.manager.runNow(routine.id, undefined, { env: "staging" })!;
+    await expect.poll(() => h.manager.runById(manual.id)?.status).toBe("running");
+    expect(h.started).toHaveLength(1);
+    const due = h.manager.routineById(routine.id)?.nextRunAt;
+    await h.tick();
+    expect(h.manager.routineById(routine.id)?.nextRunAt).toBe(due);
+    expect(h.started).toHaveLength(1);
+    h.complete(h.manager.runById(manual.id)!);
+    await h.tick();
+    expect(h.started).toHaveLength(2);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ env: "saved" });
   });
 });
 

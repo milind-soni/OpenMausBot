@@ -88,6 +88,12 @@ export function speechBridge(config: ConfigStatus | null | undefined): SpeechBri
   return helper?.speechStart ? helperBridge(helper) : helper;
 }
 
+/** Whether this bridge is the desktop app's helper. */
+export function onHelper(bridge: SpeechBridge | Window["ogb"]): boolean {
+  const helper = globalThis.window?.ogb;
+  return Boolean(helper?.speechStart) && bridge === helperBridge(helper!);
+}
+
 /** The page's recorder hears a clip only at its end, so stopping the mic must finish it. */
 export const recordsClips = (bridge: SpeechBridge | Window["ogb"]) => bridge === fishSpeech || bridge === deepseekSpeech;
 

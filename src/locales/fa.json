@@ -2856,6 +2856,7 @@
   "settings.externalMemory.hindsight.needsKey": "برای روشن کردن، کلید Hindsight خود را در پایین اضافه کنید.",
   "voice.microphone.default": "پیش‌فرض سیستم",
   "keys.hindsight.label": "کلید Hindsight",
+  "decider.meetings.title": "چه کسی در جلسه‌ها پاسخ می‌دهد",
   "voice.microphone.fishUnsupported": "تماس‌های Fish Audio هنوز نمی‌توانند از میکروفون انتخاب‌شده استفاده کنند. در تنظیمات میکروفون را روی پیش‌فرض سیستم بگذارید و دوباره امتحان کنید.",
   "settings.externalMemory.hindsight.line": "حافظهٔ بلندمدت برای همهٔ بات‌ها. بات‌ها پیش از پاسخ به آن نگاه می‌کنند و هر گفتگو را به آن می‌افزایند.",
   "settings.externalMemory.hindsight.on": "برای همهٔ بات‌ها روشن است.",
@@ -2866,5 +2867,6 @@
   "settings.externalMemory.group": "حافظهٔ بیرونی",
   "settings.externalMemory.hindsight.switch": "استفاده از حافظهٔ Hindsight",
   "hindsightOffer.setUp": "راه‌اندازی",
-  "voice.microphone.help": "تماس‌ها و دیکته از این میکروفون می‌شنوند. تشخیص گفتار خودِ برنامهٔ دسکتاپ و میان‌بر صحبت فعلاً فقط از میکروفون پیش‌فرض سیستم استفاده می‌کنند."
+  "voice.microphone.help": "تماس‌ها و دیکته از این میکروفون می‌شنوند. تشخیص گفتار خودِ برنامهٔ دسکتاپ و میان‌بر صحبت فعلاً فقط از میکروفون پیش‌فرض سیستم استفاده می‌کنند.",
+  "voice.microphone.lost": "میکروفونی که انتخاب کردید جدا شد، بنابراین تماس صدای شما را نمی‌شنود. دوباره وصلش کنید یا در تنظیمات میکروفون دیگری انتخاب کنید و تماس را دوباره شروع کنید."
 }

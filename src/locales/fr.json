@@ -1,4 +1,5 @@
 {
+  "room.topics": "Sujets",
   "serverError.secret.conversationOwnerOnly": "Ce compte ne peut pas saisir ce secret. Connectez-vous avec le compte destinataire de la demande. Ne collez jamais de secrets dans le chat.",
   "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",
   "settings.voice.external": "{engine} (dossier lié)",
@@ -2398,6 +2399,8 @@
   "botAccess.phone.cap.location": "Position",
   "botAccess.phone.cap.home": "Maison",
   "botAccess.phone.cap.messages": "Messages",
+  "botAccess.phone.cap.alarms": "Alarmes",
+  "botAccess.phone.cap.shortcuts": "Raccourcis",
   "botAccess.teams.title": "Responsable aussi de",
   "botAccess.teams.description": "{name} peut déjà parler à tous les bots, dans n'importe quel département. Choisissez les autres départements dont il est aussi responsable en tant que chef de cabinet : il s'occupe de leurs bots, est informé de leurs problèmes et peut proposer des changements à leur configuration. Son propre département est toujours inclus.",
   "botAccess.teams.legend": "Départements dont {name} est responsable",
@@ -3287,7 +3290,6 @@
   "teamMemory.adding": "Ajout…",
   "teamMemory.also": "aussi",
   "teamMemory.close": "Fermer la mémoire du département",
-  "teamMemory.description": "Les personnes, lieux, décisions et termes que partagent tous les bots de ce département. Chaque proposition d'un bot attend la validation d'un admin avant d'être partagée. Vos propres ajouts sont partagés immédiatement. Vous pouvez tout modifier ou supprimer.",
   "teamMemory.detailLabel": "Détail",
   "teamMemory.detailPlaceholder": "Ce que chaque bot doit en savoir",
   "teamMemory.empty": "Rien de partagé pour l'instant. Examinez ce que proposent les bots à mesure qu'ils apprennent qui est qui et où se trouvent les choses, ou ajoutez-en vous-même ci-dessous.",
@@ -3975,6 +3977,7 @@
   "decider.introShort": "De petits modèles rapides qui trient et lisent pour vos bots.",
   "decider.provider.title": "Fournisseur",
   "decider.status.notSetUpShort": "Non configuré",
+  "decider.meetings.title": "Qui répond dans les réunions",
   "imageGen.introShort": "Les bots s'en servent quand vous demandez une image, et pour leurs avatars.",
   "keys.row.pasteKey": "Collez votre clé",
   "settings.ai.needsAccountOrKey": "Avec votre compte ou une clé",
@@ -5123,5 +5126,6 @@
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
   "approval.action.allowTurnHint": "Autorise cet outil jusqu’à la fin du tour en cours ; rien n’est enregistré",
-  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté."
+  "routines.event.botsOwnRuns": "Chacun de ces {count} bots l’exécute de son côté.",
+  "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel."
 }

@@ -52,9 +52,9 @@ export function feedThreadAction(action: Action, state: Pick<AppState, "config" 
 /** A room's thread opened from a page that then shows the room (`showRoom` selects it): with the feed, the room comes
  * first so the thread stays open beside it. */
 export function openRoomThreadThen(dispatch: (action: Action) => void, state: Pick<AppState, "config" | "groups">, groupId: string, threadId: string,
-  showRoom: (groupId: string) => void): void {
+  showRoom: (groupId: string) => void, onError?: () => void): void {
   if (!roomFeedShows(state.config, state.groups.find((group) => group.id === groupId))) {
-    dispatch({ type: "switchGroupTask", groupId, threadId });
+    dispatch({ type: "switchGroupTask", groupId, threadId, ...(onError ? { onError } : {}) });
     showRoom(groupId);
     return;
   }
