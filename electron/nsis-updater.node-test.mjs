@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { basename } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
@@ -151,6 +152,8 @@ test("Windows update: a shell launch after the restart hold expires cannot quit 
   assert.deepEqual(events, []);
   assert.equal(states.at(-1).status, "error");
   assert.equal(states.at(-1).retryable, false);
+  assert.equal(states.at(-1).messageKey, "native.update.restartDeferred");
+  assert.doesNotMatch(states.at(-1).message, /quit and reopen/i);
   coordinator.install();
   assert.equal(launches.length, 1);
 });
@@ -170,4 +173,29 @@ test("Windows update: a synchronous installer error still reaches the coordinato
   coordinator.install();
   assert.equal(states.at(-1).status, "error");
   assert.deepEqual(events, []);
+});
+
+test("the packaged NSIS check waits for exit without closing the app, even without --updated", () => {
+  const config = readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
+  assert.match(config, /^nsis:\n  include: build\/installer\.nsh$/m);
+  const script = readFileSync(new URL("../build/installer.nsh", import.meta.url), "utf8");
+  assert.match(script, /^!macro customCheckAppRunning$/m);
+  assert.match(script, /OpenProcess\(i 0x00100000,/);
+  assert.match(script, /WaitForSingleObject/);
+  assert.match(script, /SetErrorLevel 1\s+Quit/);
+  assert.doesNotMatch(script, /KILL_PROCESS|_CHECK_APP_RUNNING|TerminateProcess|taskkill|Stop-Process|WM_CLOSE|isUpdated/i);
+});
+
+test("a delayed elevated Windows installer cannot quit a reopened server", async t => {
+  const { coordinator, launches, states, events } = fixture(t, true);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  coordinator.install(601000);
+  t.mock.timers.tick(120000);
+  assert.doesNotMatch(states.at(-1).message ?? "", /quit and reopen/i);
+  t.mock.timers.tick(480000);
+  launches[0].succeed();
+  await tick();
+  await tick();
+  assert.deepEqual(events, []);
+  assert.equal(states.at(-1).messageKey, "native.update.restartDeferred");
 });

@@ -260,7 +260,7 @@ export function createUpdaterCoordinator(
         clearTimeout(operation.timer);
         installOperation = null;
         recoveryRequired = true;
-        setState({ status: "error", retryable: false, message: UPDATE_TEXT.slowRestart, messageCode: "slowRestart" });
+        setState({ status: "error", retryable: false, ...updateWords("native.update.restartDeferred") });
         return false;
       };
       if (!updater.quitAndInstallWhenReady) updater.quitAndInstall(true, true);
@@ -272,7 +272,8 @@ export function createUpdaterCoordinator(
       routeError(true, error);
       return;
     }
-    watchSlowRestart(operation);
+    // A held Windows launch can still be vetoed. Never ask for a manual quit while it is pending.
+    if (holdUntil === undefined || !updater.quitAndInstallWhenReady) watchSlowRestart(operation);
   }
 
   // quitAndInstall is void and cannot be canceled: a Retry here would arm another native quit callback.

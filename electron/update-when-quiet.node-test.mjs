@@ -316,3 +316,22 @@ test("quiet install passes the server's restart deadline and refuses expired or 
     assert.equal(w.until, deadline === until ? until : undefined);
   }
 });
+
+test("activity or a different download during the restart hold cancels a quiet install", async () => {
+  for (const change of ["typing", "download"]) {
+    let releases = 0;
+    const w = world({
+      hold: async () => {
+        if (change === "typing") w.typedAt = w.clock();
+        else w.target = "0.1.131";
+        return true;
+      },
+      release: async () => { releases++; },
+    });
+    assert.equal(await w.quiet.look(), false);
+    assert.deepEqual(w.installs, []);
+    assert.equal(w.record.read(), null);
+    w.quiet.failed();
+    assert.equal(releases, 1);
+  }
+});

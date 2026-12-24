@@ -107,6 +107,12 @@ export function createQuietInstall({ updater, signals, record, version, now = Da
       if (!hold) return false;
       holding = Boolean(signals.hold);
       try {
+        const current = updater.installable();
+        if (current?.version !== target.version || holds(current)) {
+          holding = false;
+          await signals.release?.().catch(() => {});
+          return false;
+        }
         record.write({ v: 1, from: version, to: target.version, tries: tries(target.version) + 1, at: now(), window: signals.shown() });
         log(`installing ${target.version} by itself at a quiet moment`);
         updater.install(typeof hold === "number" ? hold : undefined);
