@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
+import { createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
 const NOW = Date.parse("2026-10-19T10:00:00Z");
@@ -284,6 +284,36 @@ describe("LimitFailovers", () => {
       expect(notes).toHaveLength(3);
     } finally {
       errorSpy.mockRestore();
+    }
+  });
+
+  it("nextResetAt waits for extended model holds and scheduler wakes when they expire", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "omb-limit-failovers-"));
+      dirs.push(dir);
+      let now = NOW, modelUntil: number | null = NOW + 2 * HOUR, current = to;
+      vi.setSystemTime(now);
+      const failovers = new LimitFailovers({
+        file: join(dir, "limit-failovers.json"), now: () => now,
+        blockedUntil: () => null, modelHeld: () => modelUntil !== null && modelUntil > now,
+        modelHeldUntil: () => modelUntil,
+        threadModel: () => current,
+        switchBack: (failover) => { current = failover.from; return true; },
+        note: () => {}, engineName: (engine) => engine,
+      });
+      const schedule = createFailoverRestoreScheduler({ restoreReady: () => failovers.restoreReady(), nextResetAt: () => failovers.nextResetAt(), now: () => now });
+      failovers.record({ botId: "b", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+      expect(failovers.nextResetAt()).toBe(NOW + 2 * HOUR);
+      schedule();
+      now = NOW + HOUR + 1;
+      vi.advanceTimersByTime(HOUR + 1);
+      expect(current).toEqual(to);
+      now = NOW + 2 * HOUR;
+      vi.advanceTimersByTime(HOUR - 1);
+      expect(current).toEqual(from);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
