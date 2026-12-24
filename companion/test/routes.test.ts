@@ -1041,3 +1041,14 @@ describe("browser control", () => {
     expect(isBrowserControlAccess("GET", "/api/bots/b1/browser/live/extra")).toBe(false);
   });
 });
+
+it("limits paired speech to direct posts and the room audience and send routes", () => {
+  for (const [method, path] of [["POST", "/api/bots/a/point-destination"], ["POST", "/api/bots/a/speech"], ["GET", "/api/groups/r/speech"], ["POST", "/api/groups/r/speech"]]) {
+    expect(ask(method, path, false)?.status).toBe(401);
+    expect(allowed(method, path)).toBe(true);
+    expect(allowed(method, path + "/extra")).toBe(false);
+  }
+  expect(allowed("GET", "/api/bots/a/point-destination")).toBe(false);
+  expect(allowed("GET", "/api/bots/a/speech")).toBe(false);
+  expect(allowed("DELETE", "/api/groups/r/speech")).toBe(false);
+});

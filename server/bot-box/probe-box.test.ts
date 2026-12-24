@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resolveCopilotModels } from "../drivers/acp/copilot.ts";
 import { fetchDeepSeekCatalog } from "../drivers/acp/deepseek.ts";
 import { fetchHermesAcpModels } from "../drivers/acp/hermes.ts";
 import { discoverOpenCodeModels } from "../drivers/acp/opencode-go.ts";
@@ -62,6 +63,11 @@ describe.skipIf(!posix)("the server's own engine reads ask for the bot box", () 
     await fetchHermesAcpModels(cli("hermes"), env(), ["HERMES_KEY"]);
     await fetchDeepSeekCatalog(cli("dsh"), env(), dir, ["DEEPSEEK_API_KEY"]).catch(() => {});
     expect(asked.map((request) => [request.args.join(" "), request.allowEnv])).toEqual([["acp", ["HERMES_KEY"]], ["--profile acp", ["DEEPSEEK_API_KEY"]]]);
+  });
+
+  it("Copilot's catalog and sign-in read, as Copilot, so its own login on a server is not masked from it", async () => {
+    await resolveCopilotModels(env(), { cli: cli("copilot") }).catch(() => {});
+    expect(asked.map((request) => [request.args.join(" "), request.engine])).toEqual([["--acp --stdio", "copilotAgent"]]);
   });
 
   it("execCliBoxed answers as execCli does: output, a failing exit and a timeout", async () => {
