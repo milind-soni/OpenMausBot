@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { SetupCancelled } from "./cli-prompts.ts";
 import { describeMs, serveReadyTimeoutMs } from "./headless/args.ts";
-import { CRASH_EXIT_CODE, crashed } from "./restart.ts";
+import { CRASH_EXIT_CODE, PORT_IN_USE_EXIT_CODE, crashed } from "./restart.ts";
 import { DEFAULT_HTTPS_SERVE_PORTS, explainTailscaleFailure, tailnetListenFallback, tailscaleServe, type TailscaleStatus } from "./tailscale.ts";
 
 /** Bind-then-release probe for `serve`'s port negotiation: false when another
@@ -135,13 +135,6 @@ export async function launchServeChild(deps: ServeLaunchDeps): Promise<ServeLaun
   process.on("SIGINT", cancelStartup);
   process.on("SIGTERM", cancelStartup);
 
-  // The CLI negotiates ports for the child it launches, the same way the
-  // desktop parent owns port selection: probe a free pair, then pin the child
-  // to it (OMB_PORT_PINNED) so the ports the proxies and the readiness check
-  // target can never drift. A probe cannot hold the port, so a third party
-  // can still claim it before the child's own bind — that surfaces as a fast
-  // exit while the negotiated port is held, and the launch retries on the
-  // next free pair.
   let port = deps.requestedPort;
   let webhookPort = deps.requestedWebhookPort;
   let lastChild: ServeChildHandle | null = null;
@@ -167,6 +160,7 @@ export async function launchServeChild(deps: ServeLaunchDeps): Promise<ServeLaun
       env.OMB_PORT = String(port);
       env.OMB_WEBHOOK_PORT = String(webhookPort);
       env.OMB_PORT_PINNED = "1";
+      env.OMB_SERVE_CHILD = "1";
 
       let logFd: number | undefined;
       let child: ChildProcess;
@@ -245,10 +239,9 @@ export async function launchServeChild(deps: ServeLaunchDeps): Promise<ServeLaun
         if (await deps.serverUp(port, child.pid)) break;
       }
       if (exited !== null) {
-        // A dead child whose negotiated port is already held by someone else
-        // lost the probe→bind race; negotiate the next pair and relaunch.
-        if (!deps.stopping() && exited !== 0 && attempt + 1 < SERVE_LAUNCH_ATTEMPTS && !(await loopbackPortFree(port))) {
+        if (!deps.stopping() && exited === PORT_IN_USE_EXIT_CODE && attempt + 1 < SERVE_LAUNCH_ATTEMPTS) {
           log(`port ${port} was claimed while the server was starting; trying the next free port`);
+          port++;
           continue;
         }
         if (exited !== 0) log(`OpenMausBot could not start.${logPath ? ` Details: ${logPath}` : " See the output above."}`);

@@ -390,7 +390,7 @@ describe("the bars", () => {
 
     flushSync(() => serve([windows(100, 80, { blocked: true })]));
     hover(spot, "mouse");
-    await vi.waitFor(() => expect(document.querySelector("[data-usage-card]")).not.toBeNull());
+    await wait(HOVER_MS);
     const blocked = document.querySelector<HTMLElement>("[data-usage-card]")!;
     expect(blocked.querySelector('[data-usage-row="5-hour"]')?.textContent).toBe("5-hourAt its limit · resets 3:40 PM");
     expect(blocked.querySelector<HTMLElement>('[data-usage-row="5-hour"] [data-usage-track]')?.style.width).toBe("100%");
@@ -405,7 +405,7 @@ describe("the bars", () => {
 
     flushSync(() => serve([windows(100, 80, { blocked: true, held: true })]));
     hover(spot, "mouse");
-    await vi.waitFor(() => expect(document.querySelector("[data-usage-card]")).not.toBeNull());
+    await wait(HOVER_MS);
     const held = document.querySelector<HTMLElement>("[data-usage-card]")!;
     fixture.api.mockClear();
     fixture.api.mockImplementation(async () => ({ checkedAt: NOW, engines: [windows(100, 80)] }));

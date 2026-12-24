@@ -3,6 +3,7 @@ export const RESTART_EXIT_CODE = 75;
 /** The exit code a server uses after an error it could not survive (server/crash-guard.ts): it logged why and closed
  * cleanly, and its launcher starts it again after a pause. */
 export const CRASH_EXIT_CODE = 70;
+export const PORT_IN_USE_EXIT_CODE = 73;
 export const MAX_RESTARTS = 5;
 export const STABLE_RUN_MS = 60_000;
 /** The pause before each start after a crash in a row: a crash loop slows down, then stops at the last. */

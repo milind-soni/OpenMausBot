@@ -36,6 +36,28 @@ afterEach(async () => {
 });
 
 describe("bootServer", () => {
+  it("reports only pinned listener collisions and propagates async startup errors", async () => {
+    const port = await freePortBlock([0, 1, 2, 3]);
+    await holdPort(port);
+    const onPortConflict = vi.fn((): never => { throw new Error("pinned conflict"); });
+    const server = mainListener();
+    const failure = Object.assign(new Error("box startup failed"), { code: "EADDRINUSE" });
+    const onListening = vi.fn(async () => { throw failure; });
+    const deps = {
+      server, host: HOST, port, pinned: true, onListening, onPortConflict,
+      assignPort: () => {}, environmentId: ENVIRONMENT_ID,
+      sessions: {} as SessionRegistry, closeSessionStreams: () => {},
+      webhooks: {} as WebhookManager, webhookClaimRequest: () => () => {},
+    };
+    await expect(bootServer(deps)).rejects.toThrow("pinned conflict");
+    expect(onPortConflict).toHaveBeenCalledWith(port);
+    expect(onListening).not.toHaveBeenCalled();
+    await expect(bootServer({ ...deps, pinned: false, port: port + 1 })).rejects.toBe(failure);
+    expect(server.listening).toBe(false);
+    expect(onPortConflict).toHaveBeenCalledOnce();
+    expect(onListening).toHaveBeenCalledOnce();
+  });
+
   it("invokes the startup hook once after a failed first bind", async () => {
     const base = await freePortBlock([0, 1, 2]);
     await holdPort(base);

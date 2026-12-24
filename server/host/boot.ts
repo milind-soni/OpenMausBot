@@ -35,6 +35,7 @@ async function bindFirstFreePort(options: {
   const attempts = options.pinned ? 1 : PORT_FALLBACK_ATTEMPTS + 1;
   for (let offset = 0; offset < attempts; offset++) {
     const candidate = options.start + offset;
+    if (candidate > 65_535) break;
     if (candidate === options.exclude) continue;
     try {
       await options.bind(candidate);
@@ -84,7 +85,8 @@ export async function bootServer(options: {
     webhookIngressStatus: ServerBoot["webhookIngressStatus"];
   }) => void;
   /** Fires in the listen callback, the moment the socket accepts. */
-  onListening: () => void;
+  onListening: () => void | Promise<void>;
+  onPortConflict?: (port: number) => never;
   environmentId: string;
   sessions: SessionRegistry;
   closeSessionStreams: (sessionId: string) => void;
@@ -138,7 +140,6 @@ export async function bootServer(options: {
             }, 10_000) : null;
             workspaceAccessTimer?.unref();
             options.onBoundState?.({ sessionCookie, workspaceAccess, workspaceAccessTimer, webhookIngressStatus });
-            options.onListening();
             resolve();
           } catch (bootError) {
             reject(bootError);
@@ -147,6 +148,10 @@ export async function bootServer(options: {
         const onError = (listenError: Error) => {
           options.server.off("error", onError);
           options.server.off("listening", onListening);
+          if (options.pinned && isEaddrinuse(listenError) && options.onPortConflict) {
+            try { options.onPortConflict(candidatePort); } catch (error) { reject(error); }
+            return;
+          }
           reject(listenError);
         };
         options.server.once("error", onError);
@@ -156,6 +161,13 @@ export async function bootServer(options: {
   });
   if (port === null) {
     throw new Error(`could not find an available port after ${PORT_FALLBACK_ATTEMPTS + 1} attempts starting from ${options.port}`);
+  }
+  try {
+    await options.onListening();
+  } catch (error) {
+    if (workspaceAccessTimer) clearInterval(workspaceAccessTimer);
+    options.server.close();
+    throw error;
   }
   log(listenLine(options.host, port));
 

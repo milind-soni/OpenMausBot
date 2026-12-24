@@ -1,3 +1,4 @@
+import { PORT_IN_USE_EXIT_CODE } from "./restart.ts";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -148,6 +149,20 @@ describe("CLI startup lifecycle", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("OpenMausBot could not start"));
   });
 
+  it("does not retry unrelated startup failures even if another process takes the port", async () => {
+    const base = await freePortBlock([0, 1]);
+    options = { ...options, port: base };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 503 })));
+    mocks.spawn.mockImplementation(() => {
+      const child = childProcess();
+      if (mocks.spawn.mock.calls.length === 1) void holdPort(base).then(() => child.emit("exit", 1, null));
+      else queueMicrotask(() => child.emit("exit", 1, null));
+      return child;
+    });
+    expect(await runServe(options, vi.fn())).toBe(1);
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+  });
+
   it("negotiates the next free port pair when the requested ports are taken", async () => {
     const base = await freePortBlock([0, 1, 2, 3]);
     await holdPort(base);
@@ -177,9 +192,7 @@ describe("CLI startup lifecycle", () => {
     mocks.spawn.mockImplementation(() => {
       const child = childProcess();
       if (mocks.spawn.mock.calls.length === 1) {
-        // A third party claims the negotiated port in the probe→bind gap, so
-        // the pinned child exits like a real EADDRINUSE crash.
-        void holdPort(base).then(() => child.emit("exit", 1, null));
+        queueMicrotask(() => child.emit("exit", PORT_IN_USE_EXIT_CODE, null));
       }
       return child;
     });
@@ -386,7 +399,7 @@ describe("CLI startup lifecycle", () => {
       const child = childProcess();
       if (mocks.spawn.mock.calls.length === 1) {
         // The negotiated main port is stolen before the child binds.
-        void holdPort(base).then(() => child.emit("exit", 1, null));
+        void holdPort(base).then(() => child.emit("exit", PORT_IN_USE_EXIT_CODE, null));
       }
       return child;
     });
