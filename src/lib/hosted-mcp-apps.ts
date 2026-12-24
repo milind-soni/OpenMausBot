@@ -1,6 +1,7 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import adplugLogo from "@/assets/adplug/logo.png";
+import beatraLogo from "@/assets/beatra/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import klingAiLogo from "@/assets/kling-ai/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
@@ -170,6 +171,15 @@ export const HOSTED_MCP_APPS = [
     description: "klingAiCn.description",
     notice: "klingAiCn.notice",
     keywords: "kling klingai kling-ai-cn china kling 4.5 preview 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
+    id: "beatra",
+    label: "Beatra",
+    url: "https://mcp.beatra.ai/mcp/agents",
+    icon: { image: beatraLogo },
+    description: "beatra.description",
+    notice: "beatra.notice",
+    keywords: "beatra voice clone cloning voiceover narration text to speech tts podcast song music instrumental stems vocal remover sound effects transcribe image video talking avatar",
   },
   {
     id: "composio-connect",
