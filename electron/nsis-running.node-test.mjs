@@ -1,7 +1,7 @@
 // Optional Linux integration test with makensis and Wine. The fixture has no install payload or app data.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const wine = process.env.OMB_NSIS_TEST_WINE;
-test("setup exits instead of closing a live app, then proceeds once it has exited", {
+test("setup waits for the target executable and its hard links, but ignores another installation", {
   skip: process.platform !== "linux" || !wine,
   timeout: 150_000,
 }, t => {
@@ -36,12 +36,13 @@ ${body}`);
 !define APP_EXECUTABLE_FILENAME "OpenMausBot.exe"
 LangString appCannotBeClosed 1033 "Please close the app first."
 Section
+  StrCpy $INSTDIR "$EXEDIR\\target"
   !insertmacro CHECK_APP_RUNNING
   SetErrorLevel 0
 SectionEnd`);
   compile("OpenMausBot", String.raw`Section
   ClearErrors
-  ExecWait '"$EXEDIR\check-exit.exe" /S --updated' $0
+  ExecWait '"$EXEDIR\..\check-exit.exe" /S --updated' $0
   IfErrors failed
   FileOpen $1 "$EXEDIR\alive.txt" w
   FileWrite $1 "$0"
@@ -52,7 +53,20 @@ SectionEnd`);
   SetErrorLevel 2
 SectionEnd`);
   const run = name => execFileSync(wine, [join(dir, name + ".exe"), "/S"], { timeout: 60_000 });
-  run("OpenMausBot");
-  assert.equal(readFileSync(join(dir, "alive.txt"), "utf8"), "1");
+  const other = join(dir, "other install");
+  mkdirSync(other);
+  copyFileSync(join(dir, "OpenMausBot.exe"), join(other, "OpenMausBot.exe"));
+  const target = join(dir, "target");
+  mkdirSync(target);
+  copyFileSync(join(dir, "OpenMausBot.exe"), join(target, "OpenMausBot.exe"));
+  run("other install/OpenMausBot");
+  assert.equal(readFileSync(join(other, "alive.txt"), "utf8"), "0");
+  const alias = join(dir, "alias");
+  mkdirSync(alias);
+  linkSync(join(target, "OpenMausBot.exe"), join(alias, "OpenMausBot.exe"));
+  run("alias/OpenMausBot");
+  assert.equal(readFileSync(join(alias, "alive.txt"), "utf8"), "1");
+  run("target/OpenMausBot");
+  assert.equal(readFileSync(join(target, "alive.txt"), "utf8"), "1");
   run("check-exit");
 });

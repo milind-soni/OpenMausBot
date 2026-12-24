@@ -180,7 +180,9 @@ test("the packaged NSIS check waits for exit without closing the app, even witho
   assert.match(config, /^nsis:\n  include: build\/installer\.nsh$/m);
   const script = readFileSync(new URL("../build/installer.nsh", import.meta.url), "utf8");
   assert.match(script, /^!macro customCheckAppRunning$/m);
-  assert.match(script, /OpenProcess\(i 0x00100000,/);
+  assert.match(script, /OpenProcess\(i 0x00101000,/);
+  assert.match(script, /QueryFullProcessImageNameW/);
+  assert.match(script, /GetFileInformationByHandle/);
   assert.match(script, /WaitForSingleObject/);
   assert.match(script, /SetErrorLevel 1\s+Quit/);
   assert.doesNotMatch(script, /KILL_PROCESS|_CHECK_APP_RUNNING|TerminateProcess|taskkill|Stop-Process|WM_CLOSE|isUpdated/i);
