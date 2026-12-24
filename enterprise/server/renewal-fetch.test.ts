@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { makeTestTls, type TestTls } from "../../server/testing/test-tls.ts";
 import { postLicence, publicAddress, readAnswer, renewalUrl } from "./renewal-fetch.ts";
@@ -89,16 +89,23 @@ describe.skipIf(!makeTestTls)("over https", () => {
   it("allows a connected issuer the remaining response budget without replaying the request", async (context) => {
     if (!tls) return context.skip();
     seen.length = 0;
-    respond = (_req, res) => {
-      res.setHeader("content-type", "application/json");
-      setTimeout(() => res.end('{"status":"current"}'), 1_200);
-    };
-    const reply = await postLicence(base + "/x", LICENCE, {
-      ...local(), timeoutMs: 2_000,
-      resolve: async () => [{ address: "127.0.0.1", family: 4 }, { address: "127.0.0.2", family: 4 }],
-    });
-    expect(reply).toMatchObject({ kind: "answered", answer: { status: "current" } });
-    expect(seen).toHaveLength(1);
+    const received = new Promise<ServerResponse>((done) => { respond = (_req, res) => done(res); });
+    // The deadlines run on a clock only this test moves: a slow machine cannot use them up.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const asked = postLicence(base + "/x", LICENCE, {
+        ...local(), timeoutMs: 20_000,
+        resolve: async () => [{ address: "127.0.0.1", family: 4 }, { address: "127.0.0.2", family: 4 }],
+      });
+      const res = await received;
+      // Past the first address's half of the budget (10 seconds), short of the whole.
+      vi.advanceTimersByTime(15_000);
+      res.end('{"status":"current"}');
+      expect(await asked).toMatchObject({ kind: "answered", answer: { status: "current" } });
+      expect(seen).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("does not follow a redirect, to its own host or another", async (context) => {
     if (!tls) return context.skip();

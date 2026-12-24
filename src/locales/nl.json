@@ -1664,6 +1664,7 @@
   "settings.licence.source.file": "Uit een licentiebestand op deze server (license.key)",
   "settings.licence.source.env": "Uit OMB_LICENSE_KEY in het .env-bestand van de server",
   "settings.licence.source.lastGood": "Uit de kopie die deze server van zijn laatste licentie heeft bewaard",
+  "settings.licence.source.renewed": "Uit een automatische verlenging, opgeslagen op deze server (license.last-good)",
   "settings.licence.seats": "Plaatsen",
   "settings.licence.seatsUsed": "{used} van {seats} in gebruik",
   "settings.licence.seatsNoLimit": "{used} in gebruik, geen limiet",
