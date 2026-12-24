@@ -7,6 +7,8 @@ ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/docs/package.json ./apps/docs/package.json
 COPY cloudflare/control-plane/package.json ./cloudflare/control-plane/package.json
+# package.json's `prepare` runs during install: copy the hook before install, as the Dockerfile does.
+COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
 RUN pnpm install --frozen-lockfile
 COPY . .
 # The native modules the bundle cannot hold (DuckDB, resvg, 1Password), staged for the runtime stage.
