@@ -509,7 +509,9 @@ beside it, bot cron routines under `routines:`, and engine keys as
 prints `No changes.`. A key written into a soul, a brief, a skill or a routine
 prompt is taken out (`«redacted N chars»`), as the app's own team export takes
 it out, and the export says where; apply leaves a field with that
-mark as it is, so the secret stays only on the server.
+mark as it is, so the secret stays only on the server. A skill the bot lists
+whose details can no longer be read (404) is left out and named under
+`not exported:`; the rest of the team is still written.
 
 ### Example: Launch Room
 

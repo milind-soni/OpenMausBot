@@ -480,15 +480,23 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     if (bot.browser === false || bot.browserProfile) entry.browser = { enabled: bot.browser !== false, ...(bot.browserProfile ? { profile: bot.browserProfile } : {}) };
     if (!everyTool(bot.toolScope)) entry.tools = bot.toolScope;
     const listing: Rec[] = (await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills`)).skills ?? [];
-    if (listing.length) entry.skills = [];
+    const exportedSkills: Rec[] = [];
     for (const skill of listing) {
-      const text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      let text: string;
+      try {
+        text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status !== 404) throw error;
+        skipped.push(`skill "${skill.name}" for "${bot.name}": its details returned 404, so it is not exported in a team file`);
+        continue;
+      }
       const relativePath = skillFilePath(skillDirs[index]!, skill.name);
       mkdirSync(dirname(join(dir, relativePath)), { recursive: true });
       writeFileSync(join(dir, relativePath), text);
-      entry.skills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
+      exportedSkills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
       skills += 1;
     }
+    if (exportedSkills.length) entry.skills = exportedSkills;
     botEntries.push(entry);
   }
   const byId = new Map((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot.name]));
