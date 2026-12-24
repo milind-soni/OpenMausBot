@@ -158,6 +158,7 @@ one of its conversations.
 | `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
 | `connect [URL]` | Gets a token for a workspace elsewhere. |
 | `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
+| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
 

@@ -260,6 +260,13 @@ describe("the Automations list switch", () => {
 
   beforeEach(() => { fixture.state.routines = [routine]; });
 
+  it("shows the schedule without actions when some assigned bots are hidden", () => {
+    const [automation] = automationsFrom({ routines: [{ ...routine, readOnly: true }] as never, webhooks: [], runs: [] });
+    const panel = mount(createElement(AutomationPanel, { automation: automation!, sentence: "A schedule", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() }));
+    expect(panel.querySelector("h2")!.textContent).toBe(routine.name);
+    for (const label of ["Run now", "Pause", "Edit", "Delete"]) expect([...panel.querySelectorAll("button")].some((item) => item.textContent?.trim() === label)).toBe(false);
+  });
+
   it.each([
     ["a schedule", "Morning summary", "routine-1", "/api/routines/routine-1", (enabled: boolean) => ({ enabled }), (enabled: boolean) => ({ routine: { ...routine, enabled, nextRunAt: enabled ? now + 3_600_000 : null, updatedAt: now + (enabled ? 2 : 1) } })],
     ["another app's", "Sales form leads", "hook-1", "/api/webhooks/hook-1", (enabled: boolean) => ({ enabled, verificationPending: false }), (enabled: boolean) => ({ webhook: { ...webhook, enabled } })],
@@ -340,7 +347,39 @@ describe("the Automations list switch", () => {
     }
     const evening = { ...routine, id: "routine-2", name: "Evening digest" };
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
-    afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+    afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+
+    it("excludes read-only schedules from Pause all", () => {
+      fixture.state.routines = [{ ...routine, readOnly: true }, evening];
+      fixture.state.webhooks = [];
+      mountPage();
+      expect(container.querySelectorAll("[data-automation]")).toHaveLength(2);
+      expect(setAll()).toBeNull();
+    });
+
+    it.each(["during", "after"])("remembers a skipped schedule when access returns %s Resume all", async (when) => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      const access = (readOnly: boolean) => {
+        fixture.state.routines = [{ ...routine, enabled: false, readOnly }, ...(fixture.state.routines as unknown[]).slice(1)];
+        flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      };
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      access(true);
+      flushSync(() => setAll()!.click());
+      if (when === "during") access(false);
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      if (when === "after") {
+        await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+        access(false);
+      }
+      expect(writes().slice(3)).toHaveLength(2);
+      expect(setAll()!.textContent).toBe("Resume all");
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(writes().at(-1)).toEqual(["/api/routines/routine-1", true]));
+    });
 
     it("keeps the filtered list when a refresh returns an incomplete folder response", async () => {
       fixture.state.routines = [routine, evening];
@@ -403,6 +442,59 @@ describe("the Automations list switch", () => {
       await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
       expect(sorted(writes().slice(3))).toEqual([["/api/routines/routine-1", true], ["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
       expect(statuses()).toEqual({ "routine-1": "working", "routine-2": "working", "hook-1": "working" });
+    });
+
+    it("Undo leaves a schedule paused by hand in the automation panel", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      flushSync(() => row(routine.id).querySelector("button")!.click());
+      const panel = container.querySelector<HTMLElement>('aside[aria-label="Automation"]')!;
+      for (const label of ["Resume", "Pause"]) {
+        await vi.waitFor(() => expect(button(panel, label).disabled).toBe(false));
+        flushSync(() => button(panel, label).click());
+        await vi.waitFor(() => expect(statuses()[routine.id]).toBe(label === "Resume" ? "working" : "paused"));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()[routine.id]).toBe("paused");
+      expect(sorted(writes().slice(before))).toEqual([["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
+    });
+
+    it("Undo respects a manual pause even after leaving and returning to the same switch state", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Morning summary").disabled).toBe(false));
+        flushSync(() => toggle("Morning summary").click());
+        await vi.waitFor(() => expect(statuses()["routine-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()["routine-1"]).toBe("paused");
+      expect(setAll()!.textContent).toBe("Pause all");
+      expect(writes().slice(before)).toHaveLength(2);
+    });
+
+    it("Undo reports the schedule that became read-only and leaves it paused", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      fixture.state.routines = [{ ...routine, enabled: false, readOnly: true }, { ...evening, enabled: false }];
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(writes().slice(3)).toHaveLength(2);
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("Morning summary");
     });
 
     it("resumes only what it paused: one already paused stays off", async () => {
@@ -479,7 +571,8 @@ describe("the Automations list switch", () => {
       expect(setAll()!.textContent).toBe("Resume all");
     });
 
-    it("Undo still turns back on what Pause all paused after the list shown changed", async () => {
+    it.each([false, true])("Undo follows a filter change with storage blocked=%s", async (blocked) => {
+      if (blocked) vi.stubGlobal("sessionStorage", undefined);
       fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
       fixture.state.sections = ["Dev", "Social"];
       fixture.state.webhooks = [];
@@ -494,6 +587,30 @@ describe("the Automations list switch", () => {
       flushSync(() => pick("Social"));
       flushSync(() => undo()!.click());
       await vi.waitFor(() => expect(sorted(writes().slice(2))).toEqual([["/api/routines/dev-1", true], ["/api/routines/dev-2", true]]));
+    });
+
+    it("Undo leaves a schedule manually paused under another filter alone", async () => {
+      fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
+      fixture.state.sections = ["Dev", "Social"];
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, evening, { ...routine, id: "dev-1", name: "Dev check", botId: "bot-b" }, { ...routine, id: "dev-2", name: "Dev deploy", botId: "bot-b" }];
+      mountPage();
+      answerWrites();
+      const department = container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]')!;
+      const pick = (value: string) => { department.value = value; department.dispatchEvent(new Event("change", { bubbles: true })); };
+      flushSync(() => pick("Dev"));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 2 automations."));
+      flushSync(() => pick("all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Dev check").disabled).toBe(false));
+        flushSync(() => toggle("Dev check").click());
+        await vi.waitFor(() => expect(statuses()["dev-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(writes().slice(before)).toEqual([["/api/routines/dev-2", true]]));
+      expect(statuses()["dev-1"]).toBe("paused");
     });
 
     it("says a refusal below the list and keeps in the set only what it did turn off", async () => {

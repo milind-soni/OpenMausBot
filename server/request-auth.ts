@@ -1,17 +1,16 @@
 // Loopback requests (Host and Origin both loopback) or paired sessions (bearer, cookie, stream ticket); a session swaps the loopback rule for same-origin (CSRF) and a scope check.
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
-import { parseCookies, platformBearer } from "./request-credentials.ts";
+import { headerValue, parseCookies, platformBearer, secureTokenMatch } from "./request-credentials.ts";
 export { parseCookies } from "./request-credentials.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
-import { denyReason as companionDenial, isCompanionNotice } from "../companion/src/routes.ts";
+import { denyReason as companionDenial, isCompanionNotice, isNativeConsentRoute } from "../companion/src/routes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
 
@@ -31,6 +30,7 @@ export type RequestAuth =
     desktopViewer?: true;
   }
   | {
+    speechDevice?: string;
     kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[];
     /** Set only on a browser link ticket: the copy of MausBot the ticket was issued to. */
     installation?: string;
@@ -195,10 +195,6 @@ export function isAllowedOrigin(origin: string | undefined | null): boolean {
   } catch {
     return false;
   }
-}
-
-function headerValue(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
 }
 
 export function requestOrigin(req: IncomingMessage): string | null {
@@ -410,7 +406,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/job$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/ },
-  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
+  { methods: ["POST"], path: /^\/api\/speech\/devices\/(?:status|begin|finish|challenge|confirm)$/, memberOnly: true },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/(?:messages|speech|point-destination)$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
   // Suggested next lines for a conversation the caller reads and may write in, and whether they are on (routes/suggested-reply.ts).
@@ -478,6 +475,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/groups$/ },
   { methods: ["POST"], path: /^\/api\/groups\/(?:default|cross-department)$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/messages$/ },
+  { methods: ["GET", "POST"], path: /^\/api\/groups\/[\w-]+\/speech$/ },
   { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/owners$/ }, // names only, of people who see the thread
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/interrupt$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/members\/[\w-]+\/compact$/ },
@@ -647,6 +645,7 @@ export const MAUSBOT_ROUTES: ReadonlyArray<{ methods: readonly string[]; path: R
 /** A chat device's routes MausBot never reaches: each makes a code, a sign-in or a link of its own (its member code is only
  * ever for its own copy: routes/member-code.ts). */
 export const MAUSBOT_NEVER: readonly RegExp[] = [
+  /^\/api\/speech\/devices(?:\/|$)/,
   /^\/api\/team\/phone-pairing$/, /^\/api\/shared-computers(?:\/|$)/, /^\/api\/phones\/self(?:\/|$)/,
   // A bot's API key, and a sign-in that moves a bot in: credentials of their own that would outlive removing MausBot.
   /^\/api\/bots\/[\w-]+\/bot-api(?:\/|$)/, /^\/api\/team-move-in(?:\/|$)/,
@@ -822,13 +821,6 @@ function mutatingPublicRoute(method: string, path: string): boolean {
     path !== "/api/pair";
 }
 
-function secureTokenMatch(actual: string | undefined, expected: string): boolean {
-  if (!actual || !expected) return false;
-  const left = Buffer.from(actual);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
 /** Whether a public read (GET /.well-known/openmausbot/environment) comes from someone signed in here, by the same rules
  * resolveRequestAuth lets them in by: a live session (bearer, or a cookie on a same-origin request), this computer's
  * desktop app, a paired phone through the companion with its token, or a non-browser caller on this machine (the CLI,
@@ -915,10 +907,18 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
+    let speechDevice: string | undefined;
+    if (isNativeConsentRoute(method, path) && headerValue(req.headers.host) === "companion-relay.invalid") {
+      speechDevice = headerValue(req.headers["x-openmausbot-companion-device"]);
+      if (via !== "bearer" || !speechDevice || !/^[\w-]{1,128}$/.test(speechDevice) ||
+          !secureTokenMatch(headerValue(req.headers["x-openmausbot-companion-auth"]), options.companionMutationToken ?? "")) {
+        return deny(403, userError("serverError.auth.invalidCompanion"));
+      }
+    }
     // Redeeming a ticket does not renew: an unattended open stream or link must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
     const scopes: readonly Scope[] = session.installation ? ["client"] : session.scopes;
-    return { auth: { kind: "session", session, via, scopes, ...(installation ? { installation } : {}) }, status: 401, error: "" };
+    return { auth: { kind: "session", session, via, scopes, ...(speechDevice ? { speechDevice } : {}), ...(installation ? { installation } : {}) }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.

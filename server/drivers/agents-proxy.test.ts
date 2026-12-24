@@ -1812,7 +1812,7 @@ describe("agents-proxy MCP surface", () => {
       schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
       run_on: "maus",
       duration_minutes: 45,
-      timeout_minutes: 15,
+      timeout_minutes: 15, max_ai_runs_per_day: 48,
       continuity: true,
       run_on_startup: true,
     });
@@ -1826,7 +1826,7 @@ describe("agents-proxy MCP surface", () => {
         instructions: "Summarize today's priorities.",
         schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
         runOn: "maus",
-        timeoutMinutes: 15,
+        timeoutMinutes: 15, maxAiRunsPerDay: 48,
         continuity: true,
         runOnStartup: true,
       },
