@@ -235,6 +235,7 @@ describe("CI concurrency", () => {
     expect(named).toContain("src/locales/");
     expect(named).toContain("scripts/testing/file-size-ratchet.test.ts");
     expect(named).toContain("scripts/testing/source-coverage-map.test.ts");
+    expect(named).toContain("scripts/testing/dependency-advisories.test.ts");
     // Before the slow checks, so a failed guard reports within a minute: typecheck and the build wait for static.
     expect(steps.some((step) => step.run === "pnpm typecheck")).toBe(false);
     expect(workflow.jobs.build.needs).toBe("static");
