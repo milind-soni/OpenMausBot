@@ -10,7 +10,11 @@ import {
   type AttentionThread, type BotFace, type OpenThread,
 } from "../SidebarBotActivity";
 import { localizedTaskTitle } from "@/lib/task-title";
+import { MENU_ICON } from "../menu-recipe";
 import { formatUpdatedAt, threadRecency, threadUpdatedLabel } from "../SidebarThreadRow";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
+import { attentionThreadKey, useAttentionThreadRename } from "../thread-rename";
+import { renameMenuItem, useThreadRenameMenu } from "../ThreadContextMenu";
 
 /** Pinned conversations from every bot and room, most recently active first, so the label beside a row and the
  * order rows sit in agree. Upstream's cross-bot list orders by sidebar position instead. */
@@ -31,6 +35,16 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin, clas
   onUnpin(row: AttentionThread): void;
   className?: string;
 }) {
+  const rename = useAttentionThreadRename();
+  const list = useThreadRenameMenu(rows, {
+    keyOf: attentionThreadKey,
+    titleOf: (row) => localizedTaskTitle(row.task.title),
+    canRename: (row) => Boolean(rename?.canRename(row)),
+    itemsFor: (row, renamable, startRename) => [
+      ...(renamable ? [renameMenuItem(startRename)] : []),
+      { key: "unpin", label: t("sidebar.bot.unpin"), icon: <PinOff size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => onUnpin(row) },
+    ],
+  });
   if (!rows.length) return null;
   return (
     <section data-inbox-pinned aria-label={t("sidebar.pinnedThreads.title")} className={className}>
@@ -39,6 +53,7 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin, clas
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-secondary">{t("sidebar.pinnedThreads.title")}</span>
       </div>
       {rows.map((row) => {
+        const key = attentionThreadKey(row);
         const name = attentionOwnerName(row);
         const { Icon, colorClass, label: status, active } = attentionRowStatus(row.task);
         const at = threadRecency(row.task);
@@ -47,11 +62,19 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin, clas
         const title = localizedTaskTitle(row.task.title);
         const label = t("sidebar.pinnedThreads.item", { title, name: when ? `${meta} · ${when}` : meta });
         const open = isOpenThread(row, current);
+        if (list.renamingKey === key && rename) {
+          return (
+            <div key={key} className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink", open && openThreadRow)}>
+              <AttentionFace entry={row} faces={faces} Icon={active ? Icon : Pin} iconClass={active ? colorClass : "text-ink-tertiary"} />
+              <ThreadRenameField title={row.task.title} className="flex-1"
+                onDone={(next, refocus) => list.finishRename(row, next, refocus, (title) => rename.onRename(row, title))} />
+            </div>
+          );
+        }
         return (
-          <div key={`${row.kind}-${row.kind === "bot" ? row.botId : row.groupId}-${row.task.threadId}`} className="group/pinned flex w-full items-center">
-            <button type="button" aria-label={label} title={label} data-pinned-row
-              aria-current={open ? "page" : undefined} data-open-thread={open || undefined}
-              onClick={() => onOpen(row)}
+          <div key={key} className="group/pinned flex w-full items-center">
+            <button {...list.rowProps(row)} type="button" aria-label={label} title={label} data-pinned-row
+              aria-current={open ? "page" : undefined} data-open-thread={open || undefined} onClick={() => onOpen(row)}
               className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink hover:bg-menu-hover", open && openThreadRow)}>
               <AttentionFace entry={row} faces={faces} Icon={active ? Icon : Pin} iconClass={active ? colorClass : "text-ink-tertiary"} />
               <span className="min-w-0 flex-1">
@@ -69,6 +92,7 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin, clas
           </div>
         );
       })}
+      {list.menu}
     </section>
   );
 }

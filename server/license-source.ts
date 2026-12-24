@@ -1,9 +1,9 @@
 // Where the enterprise licence comes from: `<data>/license.key`, OMB_LICENSE_KEY, and `<data>/license.last-good` (the
 // last licence this server accepted, so a restart with a broken or missing file keeps a licence still in its paid period).
-// A pasted licence, one the MausBot connector refreshes, and one automatic renewal fetches (enterprise/server/renewal.ts) land
-// in license.key and take effect without a restart: on a
-// server install the file is checked once a minute (size, change time, inode; never its folder, where the databases
-// write constantly) and read every hour. Reading never throws or hangs; which licence wins is decided in enterprise.ts.
+// A pasted licence and one the MausBot connector refreshes land in license.key; one automatic renewal fetches
+// (enterprise/server/renewal.ts) is kept in license.last-good alone, and license.key stays as it was installed. All take
+// effect without a restart: on a server install license.key is checked once a minute (size, change time, inode; never its
+// folder, where the databases write constantly) and everything is read every hour. Reading never throws or hangs; which licence wins is decided in enterprise.ts.
 import { constants } from "node:fs";
 import { open, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";

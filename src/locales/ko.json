@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "다시 시작을 보류했습니다. 채팅이 끝난 뒤 앱을 다시 시작하고 다시 시도하세요.",
   "room.topics": "주제",
   "serverError.secret.conversationOwnerOnly": "이 계정으로는 이 비밀 정보를 입력할 수 없습니다. 요청을 받은 계정으로 로그인하세요. 채팅에 비밀 정보를 붙여넣지 마세요.",
   "native.voice.missing": "받아쓰기가 중지되었습니다. 설정에서 고급 모드를 켠 다음 음성 설정에서 다른 인식 엔진을 선택하세요.",
@@ -9808,6 +9809,7 @@
   "settings.licence.source.file": "이 서버에 저장된 라이선스 파일(license.key)에서 가져왔어요",
   "settings.licence.source.env": "서버의 .env 파일에 있는 OMB_LICENSE_KEY에서 가져왔어요",
   "settings.licence.source.lastGood": "이 서버가 마지막 라이선스를 보관해 둔 사본에서 가져왔어요",
+  "settings.licence.source.renewed": "자동 갱신으로 받아 이 서버에 저장한 라이선스(license.last-good)에서 가져왔어요",
   "settings.licence.seats": "좌석",
   "settings.licence.seatsUsed": "{seats}개 중 {used}개 사용 중",
   "settings.licence.seatsNoLimit": "{used}개 사용 중, 제한 없음",

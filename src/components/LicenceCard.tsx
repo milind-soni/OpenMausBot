@@ -33,7 +33,7 @@ function planName(state: LicenceState): string {
 function sourceLine(state: LicenceState): string {
   if (state.source === "file") return t(state.connected ? "settings.licence.source.connected" : "settings.licence.source.file");
   if (state.source === "env") return t("settings.licence.source.env");
-  return t("settings.licence.source.lastGood");
+  return t(state.renewed ? "settings.licence.source.renewed" : "settings.licence.source.lastGood");
 }
 
 const value = (text: string, tone?: "warning" | "danger") => (

@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",
   "native.voice.missing": "หยุดการป้อนตามคำบอกแล้ว เปิดโหมดขั้นสูงในการตั้งค่า จากนั้นเปิดการตั้งค่าเสียงเพื่อเลือกตัวรู้จำอื่น",
@@ -1412,6 +1413,7 @@
   "settings.licence.source.file": "จากไฟล์ใบอนุญาตที่บันทึกไว้บนเซิร์ฟเวอร์นี้ (license.key)",
   "settings.licence.source.env": "จาก OMB_LICENSE_KEY ในไฟล์ .env ของเซิร์ฟเวอร์",
   "settings.licence.source.lastGood": "จากสำเนาใบอนุญาตล่าสุดที่เซิร์ฟเวอร์นี้เก็บไว้",
+  "settings.licence.source.renewed": "จากการต่ออายุอัตโนมัติที่บันทึกไว้บนเซิร์ฟเวอร์นี้ (license.last-good)",
   "settings.licence.seats": "ที่นั่ง",
   "settings.licence.seatsUsed": "ใช้แล้ว {used} จาก {seats} ที่นั่ง",
   "settings.licence.seatsNoLimit": "กำลังใช้งาน {used} ที่นั่ง ไม่มีเพดาน",
