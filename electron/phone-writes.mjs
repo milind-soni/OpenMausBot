@@ -36,7 +36,7 @@ export const PHONE_KEYS = Object.freeze({
   "anthropic.key": { credential: "anthropicApiKey", with: { everyClaudeBot: "boolean" } },
   "openrouter.key": { credential: "openrouterApiKey" },
   "mistral.key": { credential: "mistralApiKey" },
-  "minimax.key": { credential: "minimaxApiKey", only: "harness" },
+  "minimax.key": { credential: "minimaxApiKey" },
   "cerebras.key": { credential: "cerebrasApiKey" },
   "groq.key": { credential: "groqApiKey" },
   "greenference.key": { credential: "greenferenceApiKey" },

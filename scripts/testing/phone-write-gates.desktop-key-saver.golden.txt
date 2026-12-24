@@ -25,6 +25,11 @@
 {"name":"mistralApiKey","value":" "}	{"mistral":{"key":" "}}
 {"name":"mistralApiKey","value":"https://llm.example.test/v1"}	{"mistral":{"key":"https://llm.example.test/v1"}}
 {"name":"mistralApiKey","value":"http://192.168.1.5/v1"}	{"mistral":{"key":"http://192.168.1.5/v1"}}
+{"name":"minimaxApiKey","value":"k"}	{"minimax":{"key":"k"}}
+{"name":"minimaxApiKey","value":""}	{"minimax":{"key":""}}
+{"name":"minimaxApiKey","value":" "}	{"minimax":{"key":" "}}
+{"name":"minimaxApiKey","value":"https://llm.example.test/v1"}	{"minimax":{"key":"https://llm.example.test/v1"}}
+{"name":"minimaxApiKey","value":"http://192.168.1.5/v1"}	{"minimax":{"key":"http://192.168.1.5/v1"}}
 {"name":"cerebrasApiKey","value":"k"}	{"cerebras":{"key":"k"}}
 {"name":"cerebrasApiKey","value":""}	{"cerebras":{"key":""}}
 {"name":"cerebrasApiKey","value":" "}	{"cerebras":{"key":" "}}

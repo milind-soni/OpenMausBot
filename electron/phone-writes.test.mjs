@@ -31,7 +31,7 @@ describe("the lists a paired phone is sent", () => {
     }
     expect(desktop).toContain("hindsight.key");
     expect(harness).not.toContain("hindsight.key");
-    expect(harness.filter((path) => !desktop.includes(path))).toEqual(["minimax.key"]);
+    expect(harness.filter((path) => !desktop.includes(path))).toEqual([]);
   });
 
   it("name every bot field the paired-device guard takes", () => {
