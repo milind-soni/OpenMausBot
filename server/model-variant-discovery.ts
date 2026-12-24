@@ -60,6 +60,7 @@ export function watchSelectedModelVariants(input: {
     pending.add(key);
     void instance.discoverModelVariants(selection.model)
       .then((merged) => {
+        if (stopped || input.registry.get(selection.instanceId) !== instance) return;
         if (merged) {
           failures.delete(key);
           clearRetry(key);

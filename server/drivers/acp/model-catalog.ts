@@ -99,6 +99,7 @@ export function acpModelCatalog(input: {
         current = null;
         models = input.fixed;
         accountModels = null;
+        confirmedAt = null;
         readFromEngine = false;
         problem = undefined;
       } else if (current?.cache !== cache) current = null;
