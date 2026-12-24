@@ -173,7 +173,11 @@ export class LimitFailovers {
     let restored = 0;
     const rows = this.rows;
     for (const row of rows) {
-      if (this.restore(row.botId, row.threadId, { recheck: false })) restored++;
+      try {
+        if (this.restore(row.botId, row.threadId, { recheck: false })) restored++;
+      } catch (error) {
+        console.error(`limit failover restore failed for ${row.threadId}`, error);
+      }
     }
     return restored;
   }
@@ -183,9 +187,9 @@ export class LimitFailovers {
     const now = this.deps.now?.() ?? Date.now();
     let earliest: number | null = null;
     for (const row of this.rows) {
-      if (row.why === "signed-out" || row.meter) continue;
-      const at = waitUntil(row);
-      if (at > now && (earliest === null || at < earliest)) earliest = at;
+      if (row.why === "signed-out") continue;
+      const at = row.meter ? row.resetsAt : waitUntil(row);
+      if (at !== null && at > now && (earliest === null || at < earliest)) earliest = at;
     }
     return earliest;
   }
