@@ -83,7 +83,7 @@ describe("SkillCollisionDialog", () => {
 
     expect(host.textContent).toContain("deploy-helper already exists");
     expect(host.textContent).toContain("Identical files");
-    expect(host.textContent).toContain("Assigned to: Ops");
+    expect(host.textContent).toContain("Assigned to Ops");
 
     const primary = host.querySelector<HTMLButtonElement>(".ui-button-primary")!;
     expect(primary.dataset.collisionAction).toBe("merge-scope");

@@ -30,6 +30,16 @@ const skillMd = (name: string, opts: { version?: string; body?: string } = {}) =
   `---\nname: ${name}\ndescription: Demo skill ${name}\n${opts.version ? `metadata:\n  version: "${opts.version}"\n` : ""}---\n\n${opts.body ?? "Follow steps."}\n`;
 
 describe("workspace-skills collision detection and resolution", () => {
+  it.each(["update", "merge-scope", "ask"] as const)("refuses duplicate names before writing for %s", (onCollision) => {
+    const dataDir = makeTempDir("omb-conflict-");
+    const bundles = ["1", "2"].map(version => ({
+      files: [{ path: "SKILL.md", content: skillMd("demo", { version }), executable: false }],
+      source: "Local folder", sourceKind: "local" as const,
+    }));
+    expect(importWorkspaceSkillBundles({ bundles, dataDir, onCollision, noneMessage: "No skills." })).toMatchObject({ ok: false, status: 422 });
+    expect(existsSync(workspaceSkillDir("demo", dataDir))).toBe(false);
+  });
+
   it("reports an identical conflict without creating -2 clones when onCollision is ask", () => {
     const dataDir = makeTempDir("omb-ws-col-identical-");
     const files = [

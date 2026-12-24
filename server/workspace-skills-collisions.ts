@@ -179,6 +179,7 @@ export function updateWorkspaceSkillFolder(
   const staged = join(skillsDir, `.stage-${name}-${randomUUID()}`);
   const backup = join(skillsDir, `.replace-${name}-${randomUUID()}`);
   let backedUp = false;
+  let installed = false;
 
   try {
     mkdirSync(skillsDir, { recursive: true, mode: 0o700 });
@@ -192,6 +193,7 @@ export function updateWorkspaceSkillFolder(
       backedUp = true;
     }
     renameSync(staged, dir);
+    installed = true;
 
     const nextEntry: WorkspaceEntry = {
       name,
@@ -210,17 +212,21 @@ export function updateWorkspaceSkillFolder(
       ...(input.plugin ? { plugin: input.plugin } : {}),
       warnings: prepared.warnings,
     };
+    const item = workspaceItemFromEntry(nextEntry, dataDir);
     index[name] = nextEntry;
     writeWorkspaceIndex(index, dataDir);
-    if (backedUp) rmSync(backup, { recursive: true, force: true });
-    return workspaceItemFromEntry(nextEntry, dataDir);
-  } catch (error) {
-    rmSync(staged, { recursive: true, force: true });
     if (backedUp) {
-      try {
-        if (entryExistsWithoutFollowing(dir)) rmSync(dir, { recursive: true, force: true });
-        if (entryExistsWithoutFollowing(backup)) renameSync(backup, dir);
-      } catch {}
+      try { rmSync(backup, { recursive: true, force: true }); }
+      catch { console.warn("Could not remove the previous skill folder after updating", name); }
+    }
+    return item;
+  } catch (error) {
+    try {
+      if (installed) renameSync(dir, staged);
+      if (backedUp) renameSync(backup, dir);
+      rmSync(staged, { recursive: true, force: true });
+    } catch {
+      return { error: "Could not finish restoring the previous skill folder. Check the workspace before retrying." };
     }
     return { error: `Could not update skill: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -247,6 +253,10 @@ export function importWorkspaceSkillBundles(input: {
     return { ok: false, status: 422, error: errors.join("; ") || input.noneMessage };
   }
 
+  if (policy === "update" || policy === "merge-scope" || policy === "ask") {
+    const names = preparedItems.map(({ prepared }) => prepared.parsed.name.toLowerCase());
+    if (new Set(names).size !== names.length) return { ok: false, status: 422, error: "Import one version of each skill at a time." };
+  }
   if (policy === "ask") {
     const conflicts = detectWorkspaceSkillConflicts(preparedItems.map((item) => item.prepared), dataDir);
     if (conflicts.length > 0) {
@@ -257,7 +267,7 @@ export function importWorkspaceSkillBundles(input: {
   const installed: WorkspaceSkillItem[] = [];
   for (const { bundle, prepared } of preparedItems) {
     const name = prepared.parsed.name;
-    const exists = Boolean(readWorkspaceIndex(dataDir)[name]);
+    const exists = Object.hasOwn(readWorkspaceIndex(dataDir), name);
     let result: WorkspaceSkillItem | { error: string };
     if (exists && policy === "merge-scope") {
       result = mergeWorkspaceSkillScope(name, input.scope ?? ALL_BOTS_SCOPE, dataDir);
