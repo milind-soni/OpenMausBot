@@ -133,6 +133,13 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 Hindsight is not an MCP server in MausBot. It uses Hindsight's HTTP API only, set
 up in **Settings → Features → External memory**: switch Hindsight on and paste a
 Hindsight Cloud key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect).
+
+For an unauthenticated Hindsight server on the same machine, remove the saved
+Hindsight key, set `OMB_HINDSIGHT_LOCAL_URL=http://127.0.0.1:8888` in the
+server environment, restart MausBot and enable Hindsight. Use your local port.
+Only loopback origins are accepted. An invalid value or a saved key disables
+this mode. Unset the variable and restart to use Cloud again.
+
 Every bot with memory on then gets its own bank, `mausbot-<bot id>` (or one
 shared bank, `mausbot_shared`, if you switch that on): MausBot recalls from it
 before a reply and adds each exchange to it afterwards. The bot also gets three

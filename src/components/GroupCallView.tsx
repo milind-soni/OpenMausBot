@@ -11,6 +11,7 @@ import type { Bot, Group } from "@/state/store";
 import { CallTargetButton, type CallButtonPlacement } from "./CallView";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
+import { MeetingJevTip } from "./MeetingDecisions";
 
 import { GroupCall } from "./lazy-views";
 import { turnsCallKey } from "./TurnsCallGuard";
@@ -104,6 +105,6 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 /** Shown only in the view of the meeting's thread: a room's feed and the thread beside it must not both run the call. */
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const onCall = useOnCall(), thread = useCallThread();
-  if (onCall !== group.id || thread !== group.threadId) return null;
+  if (onCall !== group.id || thread !== group.threadId) return <MeetingJevTip key={group.threadId} threadId={group.threadId} />;
   return <GroupCall key={turnsCallKey(group.id, group.threadId)} group={group} members={members} />;
 }
