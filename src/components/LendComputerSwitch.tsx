@@ -1,5 +1,6 @@
 // "Let <server>'s bots use this computer": one switch with one line under it, wherever a server of the person's own is
-// shown (src/lib/use-lend-computer.ts holds its state). A server it can't be lent to shows the one-line reason instead.
+// shown (src/lib/use-lend-computer.ts holds its state). A server it can't be lent to shows the one-line reason instead,
+// with Pause or Resume when the Cloud rules lend this computer there.
 import { useEffect, useState } from "react";
 import { DESKTOP_DOWNLOAD_URL } from "../../shared/computer-ask";
 import { productName } from "@/lib/brand";
@@ -23,7 +24,20 @@ export function LendComputerSwitch({ id, look = "row", onChoose, quietReasons = 
   const line = lendLine(view);
   if (!view.lendable) {
     if (quietReasons && (view.why === "cloud" || view.why === "team")) return null;
-    return <p data-lend-reason={view.why} className={cn("text-[12px] leading-4 text-ink-secondary", look === "panel" && "mt-3 text-center", className)}>{line}</p>;
+    const place = cn(look === "panel" && "mt-3 text-center", className);
+    const setting = look === "setting";
+    const small = setting ? "text-[13px] leading-[18px] text-ink-secondary" : "text-[12px] leading-4 text-ink-secondary";
+    const reason = <p data-lend-reason={view.why} className={cn(small, view.paused === undefined && place)}>{line}</p>;
+    if (view.paused === undefined || !lend.canPause) return view.paused === undefined ? reason : <div className={place}>{reason}</div>;
+    const paused = view.paused;
+    return <div data-lend-pause={paused ? "paused" : "lent"} className={cn("flex items-center gap-3", !setting && "rounded-lg bg-inset px-3 py-2", look === "panel" && "mt-3 text-left", className)}>
+      <div className="min-w-0 flex-1">
+        {reason}
+        {!paused && <p className={small}>{t("computerSharing.pauseHint")}</p>}
+        {lend.error && <div role="alert" className="text-[12px] leading-4 text-danger">{lend.error}</div>}
+      </div>
+      <button type="button" disabled={lend.busy} onClick={() => void lend.setPaused(!paused)} className="ui-button shrink-0">{t(paused ? "computerSharing.resume" : "computerSharing.pause")}</button>
+    </div>;
   }
   const title = t("lend.title", { name: view.name });
   const setting = look === "setting";

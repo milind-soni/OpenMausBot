@@ -33,6 +33,32 @@ describe("the committed file", () => {
     expect(validate(example), JSON.stringify(validate.errors)).toBe(true);
     expect(validate(withCards(tip({ kind: "survey" })))).toBe(false);
   });
+
+  it("the JSON Schema an editor reads refuses what the app refuses: a link that is not https, and a picture from outside the folder", () => {
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    (formats.default ?? formats)(ajv);
+    const validate = ajv.compile(JSON.parse(schemaText()));
+    const withImage = (url) => withCards({ ...structuredClone(example.cards[0]), image: { url, alt: { en: "A picture" } } });
+    // A card that opens a plain http page, or a page with a user name in it: the app skips both.
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "http://example.com" } } }))), "an http link").toBe(false);
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "https://user:pass@example.com" } } }))), "a link with credentials").toBe(false);
+    // The URL parser the app reads the link with lowercases the scheme, so an uppercase one is the same link.
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "HTTPS://example.com" } } }))), "an uppercase scheme").toBe(true);
+    // A picture from somewhere other than this repository's announcements folder.
+    expect(validate(withImage("https://example.com/picture.png")), "a picture from another host").toBe(false);
+    expect(validate(withImage("https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/docs/kit.png")), "a picture from another folder").toBe(false);
+    // A path the app refuses: an empty segment, or one that is `.` or `..`.
+    const folder = "https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/announcements/";
+    for (const path of ["a/_kit.png", "a/-kit.png", "a/.assets/kit.png", "a/.png"]) {
+      expect(validate(withImage(folder + path)), path).toBe(true);
+    }
+    for (const path of ["a/../kit.png", "a/./kit.png", "a//kit.png"]) {
+      expect(validate(withImage(folder + path)), `a picture at ${path}`).toBe(false);
+    }
+    // The one the app accepts.
+    expect(validate(withImage(folder + "kit.png")), "a picture in the folder").toBe(true);
+    expect(validate(withImage(folder + "a/kit.png")), "a picture in a subfolder").toBe(true);
+  });
 });
 
 describe("what the check refuses", () => {

@@ -2,12 +2,14 @@
 // not all arrived in five minutes (`requestTimeout`) with a 408 that has no body, and proxies in front of a hosted server
 // keep limits of their own. So a backup goes up in parts, each a short request, comes down in ranges a cut download
 // continues from, and is opened by a worker while the request that asked for it has long been answered.
-import { createReadStream, createWriteStream, existsSync, statfsSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, lstatSync, rmSync, statfsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
-import type { WorkspaceBackupSummary } from "../shared/workspace-backup.ts";
+import type { WorkspaceBackupPreviewProgress, WorkspaceBackupSummary } from "../shared/workspace-backup.ts";
 import { userErrorFields } from "./user-errors.ts";
 
 /** The most one part of an upload may carry: at the slowest pace a Team Cloud lets a body through (server/body-deadline.ts,
@@ -98,20 +100,45 @@ export function uploadPartOf(req: IncomingMessage, maxBytes: number): { offset: 
 
 /** `stageWorkspaceBackup` off the request thread: it decrypts, unpacks and hashes every file of the backup, which for a
  * large one would hold the server's only thread (and every other request) for minutes. */
-export async function stageWorkspaceBackupInWorker(dataDir: string, archivePath: string, options: { password: string; currentAppVersion?: string }): Promise<{ id: string; summary: WorkspaceBackupSummary }> {
+export async function stageWorkspaceBackupInWorker(
+  dataDir: string,
+  archivePath: string,
+  options: { password: string; currentAppVersion?: string; onProgress?: (progress: WorkspaceBackupPreviewProgress) => void; signal?: AbortSignal },
+): Promise<{ id: string; summary: WorkspaceBackupSummary }> {
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
+  const { onProgress, signal, ...workerOptions } = options;
+  const jobId = randomUUID();
+  let completed = false;
   const worker = new Worker(existsSync(source) ? source : new URL("./workspace-backup.worker.js", import.meta.url), {
-    workerData: { task: "stage", dataDir, archivePath, options }, execArgv: [],
+    workerData: { task: "stage", dataDir, archivePath, options: workerOptions, jobId }, execArgv: [],
   });
+  const stop = () => void worker.terminate();
   try {
-    return await new Promise((resolveStaged, reject) => {
-      const failed = () => reject(new Error("The backup worker stopped before completing. Try again."));
-      worker.once("message", (reply: { result?: { id: string; summary: WorkspaceBackupSummary }; error?: string } & ReturnType<typeof userErrorFields>) => {
-        if (reply.result) resolveStaged(reply.result);
-        else if (reply.error) reject(Object.assign(new Error(reply.error), userErrorFields(reply)));
+    const result = await new Promise<{ id: string; summary: WorkspaceBackupSummary }>((resolveStaged, reject) => {
+      let settled = false;
+      const done = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
+      const failed = () => done(() => reject(new Error("The backup worker stopped before completing. Try again.")));
+      worker.on("message", (reply: { progress?: WorkspaceBackupPreviewProgress; result?: { id: string; summary: WorkspaceBackupSummary }; error?: string } & ReturnType<typeof userErrorFields>) => {
+        if (reply.progress) { onProgress?.(reply.progress); return; }
+        if (reply.result) done(() => resolveStaged(reply.result!));
+        else if (reply.error) done(() => reject(Object.assign(new Error(reply.error), userErrorFields(reply))));
         else failed();
       });
       worker.once("error", failed); worker.once("exit", failed);
+      if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
     });
-  } finally { await worker.terminate(); }
+    completed = true;
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    await worker.terminate();
+    if (!completed) {
+      const orphaned = join(dataDir, ".backups", jobId);
+      try {
+        if (existsSync(orphaned) && lstatSync(orphaned).isDirectory() && !lstatSync(orphaned).isSymbolicLink()) {
+          rmSync(orphaned, { recursive: true, force: true });
+        }
+      } catch {}
+    }
+  }
 }

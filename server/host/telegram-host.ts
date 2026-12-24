@@ -10,14 +10,14 @@ import type { SessionRecord } from "../sessions.ts";
 import { owner, type TelegramViewer } from "../telegram-messages.ts";
 import type { TelegramMember, TelegramRoute } from "../telegram-store.ts";
 import { telegramVoice } from "../telegram-voice.ts";
-import { redactSecretsInText } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
 import { onSteeredQueueChange, queuedSteeredMessage } from "../steer-queue.ts";
 import { createTelegram } from "../telegram.ts";
 import { TelegramError } from "../telegram-api.ts";
 import { telegramStore } from "../telegram-store.ts";
-import { teamSlackLines, teamSlackPhase, teamSlackShared, type TeamSlackHostDeps } from "./team-slack-host.ts";
+import { teamSlackShared, type TeamSlackHostDeps } from "./team-slack-host.ts";
+import { telegramReply } from "./telegram-reply.ts";
 
 type LinkedPerson = Pick<TelegramMember, "session" | "person">;
 
@@ -130,19 +130,12 @@ export function createTelegramHost(deps: MessagingDeps & {
     },
     result(botId, threadId, id, pending) {
       if (!store.taskByThread(botId, threadId)) return { state: "ended" };
-      const path = store.activePath(threadId);
-      const phase = teamSlackPhase(path, id, {
+      return telegramReply(botId, store.activePath(threadId), id, {
         queued: queuedSteeredMessage(botId, threadId, id) !== null,
         busy: deps.busy(botId, threadId), handedOn: deps.handedOn(threadId),
-      });
-      if (phase === "unsettled") return { state: "unsettled" };
-      if (phase.state === "running") return { state: "working" };
-      if (phase.state === "waiting") return { state: "waiting" };
-      if (phase.state === "completed" && !phase.text) {
-        const lines = teamSlackLines(path, id);
-        if (lines && lines.request > lines.at && pending.some(item => item.id === path[lines.request]?.sendId)) return { state: "joined" };
-      }
-      return { state: "ended", text: phase.state === "completed" && phase.text ? redactSecretsInText(phase.text, botId) : undefined };
+        // Do not move a draft across interfaces before Check before done can replace it.
+        preview: !store.bot(botId)?.checkWork,
+      }, pending);
     },
   }, telegramStore(deps.dataDir));
 
