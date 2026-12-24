@@ -149,8 +149,12 @@ or `off`) and `refreshDetail` (the refusal's reason, or why it failed).
 session's `/api/edition` leaves out `expiresInDays`, `graceEndsAt` and the
 notice. From 30 days
 before it, the server logs a warning at startup and admins see a banner in
-Settings. After the expiry date the features keep working for a 14-day grace
-period (or the licence's shorter `graceDays`, see Automatic renewal), with the
+Settings. While a licence renews itself on time, neither appears. They come
+back when the issuer answers `blocked`, when it has nothing newer although the
+next payment was due (3 days before a paid licence expires, or when a trial
+expires), when no renewed licence has arrived a day after that for any other
+reason, or when the renewed licence can't be saved. After the expiry date the
+features keep working for a 14-day grace period (or the licence's shorter `graceDays`, see Automatic renewal), with the
 notice above and a banner saying until when; then they stop,
 without a restart. The key format and its signature check do not change: the
 layer simply accepts a key that expired less than the grace period ago.
