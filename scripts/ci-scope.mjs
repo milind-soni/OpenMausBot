@@ -608,7 +608,7 @@ export const SOURCE_GUARDS = [
   "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
 ];
 /** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
-export const SOURCE_GUARD_SKIP = SOURCE_GUARDS.map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
+export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, "scripts/testing/no-shell-spawn.test.ts"].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
 
 /** ci.yml's vitest matrix: every shard of every selected platform, and which e2e files that platform runs. A pull
  * request's (`lane` "pr") has fewer Windows shards, and leaves out the test files in `skip` (prDeferredE2e). */

@@ -838,7 +838,7 @@ describe("Antigravity driver over shared ACP", () => {
     expect(AntigravityDriver.install?.managed).toEqual({ label: "Install official Antigravity", downloadBytes: resolveAntigravityReleaseAsset()?.archiveBytes ?? 0, sizeUnknown: true });
     expect(antigravityPermissionMode(false)).toBe("default");
     expect(antigravityPermissionMode(false, "ask")).toBe("default");
-    expect(antigravityPermissionMode(false, "auto")).toBe("default");
+    expect(antigravityPermissionMode(false, "auto")).toBe("auto");
     expect(antigravityPermissionMode(false, "edits")).toBe("auto_edit");
     expect(antigravityPermissionMode(false, "full")).toBe("yolo");
     expect(antigravityPermissionMode(true)).toBe("yolo");
