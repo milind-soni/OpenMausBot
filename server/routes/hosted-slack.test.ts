@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function serve(deps: Partial<HostedSlackRouteDeps>): Promise<string> {
-  const routes = [createHostedSlackRoutes({ bot: (id) => BOTS[id], hostedReady: () => true, env: HOSTED, ...deps })];
+  const routes = [createHostedSlackRoutes({ bot: (id) => BOTS[id], hostedReady: () => true, env: HOSTED, sees: () => true, ...deps })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const handled = await dispatchRoutes(routes, {
@@ -66,6 +66,15 @@ describe("GET /api/bots/:id/slack-management through the route table", () => {
       headers: { "x-forwarded-host": "evil.example.test", origin: "https://evil.example.test" },
     });
     expect((await response.json() as { managementUrl?: string }).managementUrl).toBe("https://admin.example.test/slack?workspace=acme&bot=bot_123");
+  });
+
+  it("refuses a bot the caller cannot see exactly like a missing one", async () => {
+    const base = await serve({ sees: () => false });
+    for (const id of ["bot_123", "missing"]) {
+      const response = await fetch(`${base}/api/bots/${id}/slack-management`);
+      expect(response.status, id).toBe(404);
+      expect(await response.json()).toEqual({ error: "no such bot" });
+    }
   });
 
   it("refuses a missing or hidden bot", async () => {

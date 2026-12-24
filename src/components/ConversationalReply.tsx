@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { splitConversationalReply } from "../../shared/reply-style";
+import { splitConversationalReplyParts, type ReplyPart } from "../../shared/reply-style";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, type BubbleJoin } from "./chat-bubble";
 import { streamedReply } from "@/state/live-reply";
 
 export { isConversational } from "../../shared/reply-style";
 
 /** A reply that arrives while its thread is open plays its parts in; parts already shown never replay. */
-export function useReplySegments(show: boolean, text: string, at: number, openedAt: number, messageId: string): { segments: string[]; firstNew: number } {
-  const segments = useMemo(() => (show ? splitConversationalReply(text) : []), [show, text]);
+export function useReplySegments(show: boolean, text: string, at: number, openedAt: number, messageId: string): { segments: ReplyPart[]; firstNew: number } {
+  const segments = useMemo(() => (show ? splitConversationalReplyParts(text) : []), [show, text]);
   const streamed = streamedReply(messageId);
   const [fresh] = useState(() => at >= openedAt && !streamed);
   const shown = useRef(fresh ? 0 : segments.length);
@@ -27,10 +27,10 @@ export function useThreadOpenedAt(threadId: string): number {
 }
 
 export function ConversationalReply({ segments, firstNew, citation, renderSegment, simple = false, join }: {
-  segments: readonly string[];
+  segments: readonly ReplyPart[];
   firstNew: number;
   citation: { messageId: string; botId: string; threadId: string };
-  renderSegment: (segment: string) => ReactNode;
+  renderSegment: (segment: string, start: number) => ReactNode;
   /** Simple mode: each part is a full bot bubble, joined to its neighbours as one group. */
   simple?: boolean;
   /** Simple mode: whether the reply's first and last parts meet the bubbles around the message. */
@@ -52,7 +52,7 @@ export function ConversationalReply({ segments, firstNew, citation, renderSegmen
           )}
           style={index >= firstNew ? { animationDelay: `${(index - firstNew) * 120}ms` } : undefined}
         >
-          {renderSegment(segment)}
+          {renderSegment(segment.text, segment.start)}
         </div>
       ))}
     </div>

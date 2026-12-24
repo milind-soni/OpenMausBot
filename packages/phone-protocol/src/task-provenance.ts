@@ -8,8 +8,11 @@ export interface TaskOpenedBy {
    * result has been reported. */
   kind?: "pair" | "work";
   /** coordinate_bots opened it with thread "new" for one hand-off: it closes, and leaves the sidebar, once its result is
-   * back (server/host/finished-work.ts). start_thread never sets it. */
+   * back (server/host/finished-work.ts). start_thread sets it only for a helper. */
   oneShot?: true;
+  /** start_thread with helper (and report_back): a temporary helper of its own bot. Its thread stays folded under the
+   * sidebar's Helpers while it works, unless it is open or needs the person, and closes, like a one-shot hand-off, once its result is back. */
+  helper?: true;
   /** Epoch ms this thread closes at, set when the person stopped the work handed to it: a new message there before then
    * takes it off and keeps the thread open. Older servers ignore it. */
   closesAt?: number;
@@ -18,6 +21,9 @@ export interface TaskOpenedBy {
   /** The opener's own conversation this "work" thread was opened from.
    * Everything that conversation later sends this bot continues here. */
   threadId?: string;
+  /** start_thread: the opener's conversation this thread was opened from. Unlike `threadId` it grants nothing: the opener
+   * may not steer or continue the thread through it (own-threads.ts `steersOwn` reads `threadId` only). */
+  parentThreadId?: string;
   /** A parallel room job's thread: `threadId` is the room thread it came from, and the member must stay in that room. */
   roomLane?: true;
   /** Security invariant: harness-set only when the opening turn could use the owner's lent computer. */
@@ -43,4 +49,18 @@ export interface TaskCreation {
   origin?: ForkOrigin;
   /** Opaque receipt for a keyed conversation creation, scoped to the caller and owner. */
   creationKey?: string;
+  /** A side chat (`/side`, `/btw`): the conversation it was opened beside. Its history is `origin`'s, when that had any. */
+  sideOf?: string;
+  /** start_thread with context "clean": a subagent of its bot that loads only its message, without the bot's persona,
+   * memory, skills or any chat history. Set once at creation and kept, so every later turn stays clean. */
+  contextMode?: "clean";
+  /** Where the thread runs, when that is another machine of the bot's (bot link). Absent: here. */
+  machine?: ThreadMachine;
+}
+
+/** A linked machine as a thread names it: its identity as recorded when linked, its name now, and whether it is online. */
+export interface ThreadMachine {
+  id: string;
+  name: string;
+  online?: boolean;
 }

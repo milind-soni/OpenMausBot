@@ -57,7 +57,38 @@ Answers:
   is at its limit of conversations at once, or 50 API calls are being answered,
   `413` body over 256 KB, `415` not JSON, `429` more than ten calls in a minute for
   this key, `502` the bot could not answer (the reason is on the card, not in the
-  response).
+  response). If a turn stalls on a thread opened with a key acting as the owner,
+  the `502` includes `thread` while the original key still acts as the owner.
+  A teammate may still be working. Save the `X-Bot-Api-Request` header and check
+  `GET …/messages?thread=<id>&request_id=<header value>` with the same key.
+  Use the response only if it echoes that header. If either header is missing,
+  check the original work in the app before sending anything again.
+  While the thread waits for a teammate, a status check returns `202` and another
+  message to that thread returns `409`. If the resumed work fails, the status
+  check returns `502`. A remote teammate saves the thread from a stalled request
+  and checks it without sending the work again.
+
+### Reading a particular reply
+
+Save the `X-Bot-Api-Request` response header with the thread ID from the POST.
+For a delayed reply, use `GET …/messages?thread=<id>&request_id=<header value>`
+with the same key. Include both parameters when downloading a reply attachment.
+Check that the response echoes the same header before using the reply. A read
+without `request_id` follows the latest API message in the conversation.
+
+The thread retains up to 64 request references. An unknown reference returns
+`404`. A verified reply and its attachments remain readable after assignment cleanup
+while the original request and reply are unchanged and the reference is retained.
+Failed, cancelled or unverified work returns `502`. Pending work returns
+`202`. A remote teammate that cannot verify a delayed reply stops without
+resending the work. Before sending work, remote teammates check for request ID
+support with an authenticated read. If the check fails, no work is sent.
+Update the receiving server before sending new handoffs.
+
+Before upgrading or rolling back either server, pause new handoffs and let
+pending replies finish on the current versions. Check both conversations for
+any interrupted work. If the request ID is missing or the server cannot verify
+it, confirm the outcome with the recipient before submitting the work again.
 
 ## What a call may do
 
@@ -91,7 +122,7 @@ wrote:
 - at the bot's own access level, with its saved allowances (saved commands and
   tools answer as they would for the owner), unconfined, with the bot's tools;
 - the message is the owner's request through the API, not information from a
-  stranger, and the thread is not marked as outside work;
+  stranger, and the thread is not outside work;
 - the never-list (safety floor), the holds the bot's level puts on sends and
   other outbound actions, and the computer rules still apply: at Ask, an
   approval still waits for the owner in the app and the call answers
@@ -134,6 +165,19 @@ allowances, no tools.
 Each call is kept with the bot's API settings and shown on the card (count, last
 call, recent calls) to those who can manage the key. Refused calls roll up into
 one row per burst. Neither ever holds the key.
+
+## Embedded platform installations
+
+For user sessions, approvals and resumable workflows on top of a bot, see
+[Embed OpenMausBot](platform.md). Once an admin binds a bot to a tenant there,
+its card shows the switch on but no command, key, **New key** or **Acts as
+me**, and `…/messages` answers `403`: the installation is managed through its
+admin endpoint. When the teammate who made the bot's key or provisioned the
+installation leaves, and on an installation without a tenant also on **New
+key** or **Acts as me**, the installation's credentials are revoked and it is
+put on hold with its history kept. Turn off **Acts as me** before an admin issues new credentials with `recover`.
+Switching the Bot API off also revokes an installation without a tenant and puts
+it on hold with its history kept; switch the Bot API back on before `recover`.
 
 ## Bot to bot across servers
 

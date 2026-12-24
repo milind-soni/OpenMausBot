@@ -89,9 +89,19 @@ describe("ChatNotice", () => {
     expect(text).toContain('role="status"');
   });
 
-  it("shows in the room as well as the chat", () => {
-    for (const file of ["components/ChatView.tsx", "components/GroupView.tsx"]) {
-      expect(source(file)).toContain("<ChatNotice notice={state.notice} />");
-    }
+  it("shows in the room as well as the chat, scoped to the conversation's thread", () => {
+    expect(source("components/ChatView.tsx")).toContain("<ChatNotice notice={state.notice} threadId={bot.threadId} />");
+    expect(source("components/GroupView.tsx")).toContain("<ChatNotice notice={state.notice} threadId={group.threadId} />");
+    expect(source("components/room-feed/RoomFeedView.tsx")).toContain("<ChatNotice notice={notice} threadId={group.threadId} />");
+  });
+
+  it("keeps a thread-scoped notice out of another conversation", () => {
+    const scoped = { kind: "note" as const, botName: null, text: "for thread B", threadId: "thread-b" };
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped, threadId: "thread-a" }))).toBe("");
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped, threadId: "thread-b" }))).toContain("for thread B");
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped }))).toContain("for thread B");
+    expect(renderToStaticMarkup(createElement(ChatNotice, {
+      notice: { kind: "note", botName: null, text: "for any thread" }, threadId: "thread-a",
+    }))).toContain("for any thread");
   });
 });

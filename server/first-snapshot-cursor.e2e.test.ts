@@ -1,0 +1,39 @@
+// Real server: a snapshot read before the live events stream opens, and the stream resumed from the snapshot's cursor.
+import { expect, it } from "vitest";
+
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { openSse } from "./testing/sse.ts";
+
+it("gives the snapshot's cursor, and a stream opened from it carries what changed after the snapshot", async () => {
+  const fixture = await launchVerificationServer({ ...process.env });
+  const { url } = fixture.info;
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const result = await response.json() as any;
+    expect(response.ok, JSON.stringify(result)).toBe(true);
+    return result;
+  };
+  try {
+    const { bot } = await runControlOmb(["new-bot", "--name", "Maus", "--url", url]) as { bot: { id: string } };
+    const snapshot = await api("GET", "/api/bots?messages=200&tail=20");
+    expect(snapshot.cursor).toMatch(/^[\w-]+:\d+$/);
+    await api("POST", `/api/bots/${bot.id}/tasks`, { title: "After the snapshot" });
+
+    const resumed = await openSse(`${url}/api/events?frames=thread&since=${encodeURIComponent(snapshot.cursor)}`, { origin: url });
+    try {
+      expect((await resumed.until((frame) => frame.kind === "hello")).resumed).toBe(true);
+      const replayed = await resumed.until((frame) => frame.kind === "bot" && frame.bot.id === bot.id
+        && frame.bot.tasks?.some((task: any) => task.title === "After the snapshot"));
+      expect(replayed).toBeTruthy();
+    } finally { resumed.close(); }
+
+    const fresh = await api("GET", "/api/bots?messages=0");
+    const atNow = await openSse(`${url}/api/events?frames=thread&since=${encodeURIComponent(fresh.cursor)}`, { origin: url });
+    try {
+      const hello = await atNow.until((frame) => frame.kind === "hello");
+      expect(hello).toMatchObject({ resumed: true, cursor: fresh.cursor });
+    } finally { atNow.close(); }
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);

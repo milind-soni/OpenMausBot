@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLOUD_OUTSIDE_KEY, cloudShared, outsideDriven, type SharingEvidence } from "./cloud-sharing.ts";
+import { CLOUD_OUTSIDE_KEY, cloudShared, type SharingEvidence } from "./cloud-sharing.ts";
 
 const OWNER = "p_owner", NOBODY = "p_nobody", DEVICE = "p_device", PHONE = "p_phone", GUEST = "p_guest";
 const ownersOrNone = (key: string) => [OWNER, NOBODY, CLOUD_OUTSIDE_KEY, DEVICE].includes(key);
@@ -21,18 +21,5 @@ describe("whether anyone but the owner has used a Cloud home", () => {
     expect(cloudShared(evidence({}, { recorded: [GUEST] }))).toBe(true);
     expect(cloudShared(evidence({}, { seen: [GUEST] }))).toBe(true);
     expect(cloudShared(evidence({ unreadable: true }))).toBe(true);
-  });
-
-  it("calls a conversation outside-driven when a webhook started it, posted into it, or drove the work handed to it", () => {
-    const records = (overrides: Partial<Parameters<typeof outsideDriven>[1]> = {}) => ({
-      marked: (id: string) => id === "kept", webhookRun: (id: string) => id === "hook-run", webhookPosted: (id: string) => id === "updates", handedFrom: () => [] as string[], ...overrides,
-    });
-    expect(outsideDriven("chat", records())).toBe(false);
-    expect(outsideDriven("hook-run", records())).toBe(true);
-    expect(outsideDriven("updates", records())).toBe(true);
-    expect(outsideDriven("kept", records())).toBe(true);
-    expect(outsideDriven("teammate", records({ handedFrom: () => ["kept"] }))).toBe(true);
-    expect(outsideDriven("teammate", records({ handedFrom: () => ["chat", "hook-run"] }))).toBe(true);
-    expect(outsideDriven("teammate", records({ handedFrom: () => ["chat"] }))).toBe(false);
   });
 });

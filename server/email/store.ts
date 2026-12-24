@@ -90,6 +90,7 @@ export class EmailStore {
         // Never log an unreadable file's contents.
         if (!this.unreadableWarned) console.warn("Email: the saved mailboxes could not be opened; connect them again");
         this.unreadableWarned = true;
+        return EMPTY;
       }
     }
     this.cache = data;

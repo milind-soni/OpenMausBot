@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 
 const access = vi.hoisted(() => ({ admin: true, advanced: true }));
@@ -57,6 +58,10 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
 });
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("working folder through the rendered sidebar", () => {
   it("opens the dialog from the bot action menu and submits a new thread with its chosen path", () => {

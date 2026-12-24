@@ -84,6 +84,20 @@
       "owner": "milind-soni",
       "reason": "Failed under parallel load locally (Dec 4, 1 of 7 runs) and earlier under 5 workers; passes alone.",
       "since": "2026-12-04"
+    },
+    {
+      "file": "server/routine-script.test.ts",
+      "test": "what a run may reach > measures the process's growth where the runtime can't measure one thread, and says so once",
+      "owner": "milind-soni",
+      "reason": "Failed both attempts on ubuntu-latest shard 3/8 in run 48784311039 (Dec 11: no growth note where one was expected), and reported failing on Windows; pull request runs that hit it are re-run as flaky.",
+      "since": "2026-12-12"
+    },
+    {
+      "file": "server/grok-link.test.ts",
+      "test": "the MCP link on My Cloud > never takes back a link turned off here, handed over again or kept by a restored copy",
+      "owner": "milind-soni",
+      "reason": "Failed both attempts on ubuntu-latest shard 1/8 in run 48859904675 (Dec 11); pull request runs that hit it are re-run as flaky.",
+      "since": "2026-12-12"
     }
   ]
 }

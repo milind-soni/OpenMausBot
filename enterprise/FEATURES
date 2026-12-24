@@ -6,6 +6,8 @@ admin          Settings → Installations and optional hosted sign-in adapter   
 budgets        a monthly spend limit for the workspace, refusing turns at the cap  shipped
 #              (counts reported and estimated cost; one cap per workspace, not per bot)
 billing        sell prices per model; a billable column in Usage and its CSV      shipped
+tenants        platform tenants beyond the free one, up to the licence's number    shipped
+#              (a claim, `tenants: N`, not an id in `features`; one tenant is free)
 #
 # Keys may carry ids that are not shipped yet; unknown ids grant nothing, so a
 # key can be issued ahead of the feature landing. Add a line here in the same

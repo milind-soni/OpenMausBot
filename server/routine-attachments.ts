@@ -67,6 +67,23 @@ export function loadTimeoutMinutes(value: unknown): number | undefined {
   }
 }
 
+/** The most AI runs a routine's checks may start in any 24 hours: 1 to 1,440 (one a minute at most). */
+export function cleanMaxAiRunsPerDay(value: unknown): number | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440) {
+    throw new Error("AI runs per day must be a whole number from 1 to 1,440");
+  }
+  return value;
+}
+
+export function loadMaxAiRunsPerDay(value: unknown): number | undefined {
+  try {
+    return cleanMaxAiRunsPerDay(value);
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadAttachments(value: unknown): RoutineContextAttachment[] {
   try {
     return cleanAttachments(value);

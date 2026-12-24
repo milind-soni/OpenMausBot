@@ -22,3 +22,16 @@ export function chatLinkFromCommandLine(argv) {
   }
   return null;
 }
+
+/** To this computer's page, or to My Cloud's once it is home; another server's page is first left for that page. */
+export function sendToHomePage(win, channel, value, { pageOf, home, local, goHome, goLocal }) {
+  if (!win || win.isDestroyed() || pageOf(win).isLoadingMainFrame()) return false;
+  let shown = null;
+  try { shown = new URL(pageOf(win).getURL()).origin; } catch {}
+  if (home ? shown !== home : shown !== local()) {
+    if (home) goHome(); else goLocal();
+    return false;
+  }
+  pageOf(win).send(channel, value);
+  return true;
+}

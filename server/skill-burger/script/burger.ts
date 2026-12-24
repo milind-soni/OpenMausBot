@@ -199,4 +199,3 @@ export function createScriptBurgers(runs: ScriptRuns) {
     },
   };
 }
-export type ScriptBurgers = ReturnType<typeof createScriptBurgers>;

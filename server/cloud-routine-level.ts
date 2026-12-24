@@ -6,15 +6,15 @@ import { answeredByPerson, type ownerOnlyConversation } from "./cloud-lending.ts
 import type { asSchedule } from "./routine-requests.ts";
 
 type Card = Parameters<typeof ownerOnlyConversation>[0][number]["card"] & { routineRequest?: RoutineRequestCardData };
-type Line = Omit<Parameters<typeof ownerOnlyConversation>[0][number], "card"> & { card?: Card; webhookPost?: unknown };
+type Line = Omit<Parameters<typeof ownerOnlyConversation>[0][number], "card"> & { card?: Card };
 
-/** Who spoke: whoever opened it, every person's line and every card a person answered is the owner's, and nothing came
- * in by webhook. What bots posted there (receipts, routine reports) does not count. With `desktopLines`, a line with no
+/** Who spoke: whoever opened it, every person's line and every card a person answered is the owner's. What bots and
+ * webhooks posted there (receipts, routine reports, payloads) does not count. With `desktopLines`, a line with no
  * sender (a conversation copied from the owner's desktop) is the owner's too. */
 export function ownerSpokeOnly(thread: readonly Line[], starters: readonly (string | undefined)[], ownerPerson: (person: string | undefined) => boolean,
   cardAnswerer: (card: NonNullable<Card>) => string | undefined, desktopLines = false): boolean {
   const spoke = (line: Line) => line.role !== "user" || (!line.peerAsk && (line.sender?.id ? ownerPerson(line.sender.id) : desktopLines));
-  return starters.every((person) => person === undefined || ownerPerson(person)) && !thread.some((line) => line.webhookPost) &&
+  return starters.every((person) => person === undefined || ownerPerson(person)) &&
     thread.every((line) => spoke(line) && (!answeredByPerson(line.card) || ownerPerson(cardAnswerer(line.card!))));
 }
 
@@ -56,12 +56,12 @@ export function ownersRoutinesMadeInChat(input: OwnersRoutinesInput): Array<{ id
 }
 
 /** When a Cloud first becomes shared, the routines made while only its owner existed stay the owner's: those a bot made in a
- * conversation only the owner spoke in (copied desktop lines included) that no webhook drove. Any other is left to confinement. */
-export function routinesKeptAtSharing(input: OwnersRoutinesInput & { outsideThread(threadId: string): boolean }): string[] {
+ * conversation only the owner spoke in (copied desktop lines included) that no Bot API key wrote in. Any other is left to confinement. */
+export function routinesKeptAtSharing(input: OwnersRoutinesInput & { apiThread(threadId: string): boolean }): string[] {
   return input.routines.filter((routine) => {
     const writer = input.writer(routine.id);
     return (writer === undefined || writer === input.nobodyKey) && routine.sourceThreadId !== undefined &&
-      !input.outsideThread(routine.sourceThreadId) && madeInChat(routine, input, true) !== null;
+      !input.apiThread(routine.sourceThreadId) && madeInChat(routine, input, true) !== null;
   }).map((routine) => routine.id);
 }
 

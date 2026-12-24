@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { addressHere, answerConnection, KEY_PROVIDERS, launcherOf, listConnections, releaseConnection, runsHere, signInDigest } from "./cloud-connections.ts";
+import { addressHere, answerConnection, heldKeys, KEY_PROVIDERS, launcherOf, listConnections, releaseConnection, runsHere, signInDigest } from "./cloud-connections.ts";
 import type { AppConfig } from "./config.ts";
 import type { McpOAuthRecord } from "./mcp-oauth-store.ts";
 import type { StoredMcpServer } from "./mcp-registry.ts";
@@ -119,5 +119,16 @@ describe("what the private port hands over, and lets go of", () => {
     expect(releaseConnection("mcp:linear", moved, sources)).toEqual({ ok: true, release: { released: true } });
     expect(forgot).toEqual(["linear"]);
     expect(releaseConnection("key:openrouter", moved, sources)).toEqual({ ok: false, error: "Only a sign-in that moved is let go of." });
+  });
+});
+
+describe("the keys a server holds", () => {
+  it("names a key whose model address stays here, which its list of connections leaves out", () => {
+    const cfg = { xai: { key: "xai-fake", url: "http://192.168.1.20:8080/v1" }, openrouter: { key: "sk-or-fake" } } as unknown as AppConfig;
+    const listed = listConnections({ config: cfg, mcpAuth: () => "none" as never, composio: null }).map((item) => item.id);
+    expect(listed).toContain("key:openrouter");
+    expect(listed).not.toContain("key:xai");
+    expect(heldKeys(cfg).sort()).toEqual(["key:openrouter", "key:xai"]);
+    expect(heldKeys({} as AppConfig)).toEqual([]);
   });
 });

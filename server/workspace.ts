@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
-import { alwaysCore, isExpired, isMemoryDate, parseMemoryEntries, undatedLines, untilMark, withoutExpired, withoutSuperseded, type MemoryEntryLine } from "./memory-entries.ts";
+import { alwaysCore, isExpired, isMemoryDate, isRetired, parseMemoryEntries, undatedLines, untilMark, withoutExpired, withoutSuperseded, type MemoryEntryLine } from "./memory-entries.ts";
 import { parseTopicHeader, readTopicHead, renderTopicIndex } from "./memory-topics.ts";
 import { indexMemoryFile, indexedMemoryFiles, recallMemory, removeMemoryFile, type MemoryHit, type SearchMode } from "./message-db.ts";
 import { redactSecretsInText } from "./redact.ts";
@@ -124,6 +124,16 @@ function memoryFolderEntries(dir: string): string[] {
 function regularFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** On a Cloud home the workspace and its memory folder must be real folders, not links out of it. */
+function ownMemoryFolder(botId: string): boolean {
+  if (!regularMemoryFilesOnly) return true;
+  try {
+    return lstatSync(workspaceDir(botId)).isDirectory() && lstatSync(join(workspaceDir(botId), "memory")).isDirectory();
   } catch {
     return false;
   }
@@ -275,7 +285,8 @@ export interface MemoryUpdateOptions {
 }
 
 export type MemoryUpdateResult =
-  | { ok: true; truncated: boolean; entry?: string; moved: string[]; undated?: string[] }
+  /** `unstruck`: the archived entry a supersede saved over but could not strike, because it changed before the strike. */
+  | { ok: true; truncated: boolean; entry?: string; moved: string[]; undated?: string[]; unstruck?: string }
   | { ok: false; error: string; code: "invalid" | "conflict" };
 
 export function memoryDate(now: Date = new Date()): string {
@@ -326,6 +337,8 @@ function lineSpan(text: string, index: number, length: number): { start: number;
   return { start, end: newline === -1 ? text.length : newline };
 }
 
+export const MEMORY_MATCH_CONFLICT = "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage.";
+
 export type MemoryEdit = { ok: true; next: string; entry?: string } | { ok: false; error: string; code: "invalid" | "conflict" };
 
 function memoryUpdateProblem(update: MemoryUpdate): Extract<MemoryEdit, { ok: false }> | null {
@@ -364,7 +377,7 @@ export function editMemoryText(current: string, update: MemoryUpdate, opts: Memo
     const oldText = update.oldText!;
     const index = current.indexOf(oldText);
     if (index === -1 || current.indexOf(oldText, index + 1) !== -1) {
-      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory. Re-read MEMORY.md and retry with a current, unique passage." };
+      return { ok: false, code: "conflict", error: MEMORY_MATCH_CONFLICT };
     }
     const span = lineSpan(current, index, oldText.length);
     const line = current.slice(span.start, span.end);
@@ -413,16 +426,94 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const dir = ensureWorkspace(botId);
   // Not readMemoryFile's fallback: a failed read must never become an overwrite of old notes.
   const raw = readMemoryText(join(dir, "MEMORY.md"));
-  const edit = editMemoryText(isMemorySeed(raw) ? "" : raw, update, opts, botId);
+  const current = isMemorySeed(raw) ? "" : raw;
+  const today = memoryDate(opts.now);
+  const archived = update.action === "supersede" && !withoutSuperseded(withoutExpired(current, today).text).includes(update.oldText!)
+    ? archivedEntryNamed(botId, update.oldText!, today)
+    : null;
+  const edit = editMemoryText(current, archived ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
   if (!edit.ok) return edit;
   const { next, entry } = edit;
-  const today = memoryDate(opts.now);
   const room = makeRoom(next, today, entry);
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
+  // Struck only once the new value is saved: a failed write leaves both values, never neither.
+  const unstruck = archived && !strikeArchived(botId, archived, today) ? archived.entry.raw : undefined;
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
-  return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
+  return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}), ...(unstruck ? { unstruck } : {}) };
+}
+
+export interface ArchiveFile {
+  name: string;
+  /** Changes whenever the file's contents do: NTFS inode numbers overflow a double and FAT reports 0, so it also counts this process's writes. */
+  stamp: string;
+  /** False within a filesystem clock tick or two of its last change, when a second same-size edit can leave the same stamp: what was read then is not remembered. */
+  settled: boolean;
+  read: () => string | null;
+}
+
+/** The archive files that recall ranking and supersede read, oldest first. */
+export function archiveFiles(botId: string): ArchiveFile[] {
+  if (!ownMemoryFolder(botId)) return [];
+  try {
+    const path = join(workspaceDir(botId), "memory", ARCHIVE_TOPIC);
+    const stat = regularMemoryFilesOnly ? lstatSync(path, { bigint: true }) : statSync(path, { bigint: true });
+    if (!stat.isFile()) return [];
+    const stamp = `${topicWrites.get(botId) ?? 0}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}`;
+    const newest = Number((stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1_000_000n);
+    return [{ name: ARCHIVE_TOPIC, stamp, settled: Date.now() - newest > RACY_STAMP_MS, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
+  } catch {
+    return [];
+  }
+}
+
+interface ArchivedEntry {
+  file: ArchiveFile;
+  entry: MemoryEntryLine;
+  /** The whole entry as found, the lines under it included. */
+  span: string;
+}
+
+/** The one live archived entry whose text holds `oldText`; null when none or several do. */
+function archivedEntryNamed(botId: string, oldText: string, today: string): ArchivedEntry | null {
+  let found: ArchivedEntry | null = null;
+  for (const file of archiveFiles(botId)) {
+    const text = file.read();
+    if (text === null) continue;
+    const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+    for (const entry of parseMemoryEntries(text)) {
+      if (entry.struck || isExpired(entry, today) || isRetired(entry)) continue;
+      const span = lines.slice(entry.line, entry.end).join("\n");
+      if (!span.includes(oldText.replace(/\r\n/g, "\n"))) continue;
+      if (found) return null;
+      found = { file, entry, span };
+    }
+  }
+  return found;
+}
+
+/** False when the entry no longer reads as it did when supersede found it, lines under it included, or the archive could
+ * not be written: another process changed it meanwhile, or the file stayed locked. Writers in this process never
+ * interleave with it (nothing here awaits); an editor or a shell in another process can, so the archive is read again
+ * just before the write and the strike is given up rather than built on a stale copy. */
+function strikeArchived(botId: string, archived: ArchivedEntry, today: string): boolean {
+  try {
+    const text = archived.file.read();
+    if (text === null) return false;
+    const lines = text.split("\n");
+    const plain = lines.map((line) => line.replace(/\r$/, ""));
+    const same = parseMemoryEntries(text).filter((entry) => !entry.struck && plain.slice(entry.line, entry.end).join("\n") === archived.span);
+    if (same.length !== 1) return false;
+    const { entry } = archived;
+    const at = same[0]!.line;
+    lines[at] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
+    if (archived.file.read() !== text) return false;
+    writeMemoryTopic(botId, archived.file.name, lines.join("\n"));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
@@ -547,15 +638,27 @@ export function listMemoryTopics(botId: string): Array<{ name: string; bytes: nu
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const topicWrites = new Map<string, number>();
+/** FAT's clock moves in 2 s ticks, NTFS's in about 16 ms. */
+const RACY_STAMP_MS = 2_000;
+
+/** Every write to a bot's memory folder from this process calls this, so a cached reading of it is never reused. */
+export function noteTopicWrite(botId: string): void {
+  topicWrites.set(botId, (topicWrites.get(botId) ?? 0) + 1);
+}
+
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
+  // After ensureWorkspace: a new bot's memory folder does not exist yet, and that is not a link.
   ensureWorkspace(botId);
+  if (!ownMemoryFolder(botId)) throw new Error("the memory folder is a link");
   writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
+  noteTopicWrite(botId);
   indexWrittenMemoryFile(botId, `memory/${name}`);
 }
 
 export function readMemoryTopic(botId: string, name: string): string | null {
-  if (!isMemoryTopicName(name)) return null;
+  if (!isMemoryTopicName(name) || !ownMemoryFolder(botId)) return null;
   try {
     return readMemoryText(join(workspaceDir(botId), "memory", name));
   } catch {

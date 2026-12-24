@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_RESULTS_SCHEMA } from "../shared/data-surface.ts";
 import { createDataEngine } from "./data/engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
-import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, stageWorkspaceBackup } from "./workspace-backup.ts";
+import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, MAX_WORKSPACE_BACKUP_BYTES, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { ONE_STEP, releaseDataForBackup, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 
 const PASSWORD = "correct horse battery staple";
@@ -239,7 +239,7 @@ describe("a bot's Data tables in a full backup", () => {
 
 /** A backup as releases before this one made it (the same format): its SQLite databases copied raw, a WAL beside its
  * bursts database, and no Data tables. */
-function legacyBackup(source: string, out: string): string {
+async function legacyBackup(source: string, out: string): Promise<string> {
   const stage = directory();
   const entries: Array<{ path: string; type: "file" | "directory"; size: number; mode: number; sha256?: string }> = [];
   const walk = (from: string, prefix = "") => {
@@ -268,7 +268,7 @@ function legacyBackup(source: string, out: string): string {
   }));
   const tar = createRequire(import.meta.url)("tar") as typeof import("tar");
   const plain = join(out, "legacy.tar");
-  tar.c({ cwd: stage, portable: true, strict: true, sync: true, file: plain }, ["manifest.json", "data"]);
+  await tar.c({ cwd: stage, portable: true, strict: true, file: plain }, ["manifest.json", "data"]);
   const salt = randomBytes(16), iv = randomBytes(12);
   const header = Buffer.concat([Buffer.from("OMB-WORKSPACE-1\n"), salt, iv]);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(PASSWORD, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }), iv);
@@ -278,12 +278,18 @@ function legacyBackup(source: string, out: string): string {
   return path;
 }
 
-describe("the 10 GB limit", () => {
+describe("the 50 GB limit", () => {
+  it("is 50 GB, and the whole file stays under what one AES-256-GCM stream can encrypt", () => {
+    expect(MAX_WORKSPACE_BACKUP_BYTES).toBe(50 * 1024 ** 3);
+    // GCM's 32-bit block counter: at most 2^32 - 2 blocks of 16 bytes under one IV (NIST SP 800-38D).
+    expect(MAX_WORKSPACE_BACKUP_UPLOAD_BYTES).toBeLessThan((2 ** 32 - 2) * 16);
+  });
+
   it("says how much of it is Data tables when they are most of it", () => {
-    expect(tooLargeError(11 * 1024 ** 3, 3 * 1024 ** 3).message).toBe("The workspace exceeds the 10 GB backup limit.");
-    const data = tooLargeError(11 * 1024 ** 3, 7.4 * 1024 ** 3);
-    expect(data).toMatchObject({ errorKey: "serverError.backup.tooLargeData", errorParams: { size: "7.4 GB" } });
-    expect(data.message).toBe("This installation exceeds the 10 GB backup limit; 7.4 GB of it is bots' Data tables.");
+    expect(tooLargeError(51 * 1024 ** 3, 3 * 1024 ** 3).message).toBe("The workspace exceeds the 50 GB backup limit.");
+    const data = tooLargeError(51 * 1024 ** 3, 37.4 * 1024 ** 3);
+    expect(data).toMatchObject({ errorKey: "serverError.backup.tooLargeData", errorParams: { size: "37.4 GB" } });
+    expect(data.message).toBe("This installation exceeds the 50 GB backup limit; 37.4 GB of it is bots' Data tables.");
   });
 });
 
@@ -299,7 +305,7 @@ describe("backups older releases made", () => {
     mkdirSync(join(source, "bots", "b1"), { recursive: true });
     writeFileSync(join(source, "bots", "b1", "SOUL.md"), "Older soul.");
     writeFileSync(join(source, "notes.md"), "kept");
-    const backup = legacyBackup(source, directory());
+    const backup = await legacyBackup(source, directory());
     const target = directory();
     // The destination's own Data tables and live burst log: the restore replaces them, and keeps them in its safety copy.
     mkdirSync(join(target, "bots", "b1"), { recursive: true });
@@ -321,12 +327,12 @@ describe("backups older releases made", () => {
     writeFileSync(join(source, "bursts.db"), "not a database at all, but long enough to be read as a header by SQLite........");
     writeFileSync(join(source, "bursts.db-wal"), "nor a log");
     writeFileSync(join(source, "notes.md"), "kept");
-    const backup = legacyBackup(source, directory());
+    const backup = await legacyBackup(source, directory());
     const target = directory();
     writeFileSync(join(target, "notes.md"), "here");
     const staged = await stageWorkspaceBackup(target, backup, { password: PASSWORD });
     expect(() => commitPendingWorkspaceRestore(target, staged.id)).toThrow(expect.objectContaining({ errorKey: "serverError.backup.legacyBursts",
-      message: "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
+      message: "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
     expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("here");
   }, TIMEOUT_MS);
