@@ -737,10 +737,6 @@ function linuxWeights() {
   }
 }
 
-/** Security: `files` is expanded unquoted in ci.yml's vitest `run:` line, so every name in the matrix must be a plain
- * repository path: a changed test file's name is contributor input, and no shell metacharacter or space may reach it. */
-export const SAFE_VITEST_PATH = /^[A-Za-z0-9._/-]+$/;
-
 /** What ci.yml runs for a scope on an event whose suite covers `oses`: the
  * selected job ids and the vitest matrix. With `only` (prAffectedTests), Linux runs those files instead of every one,
  * and each test subset its scope selects beside them. */
@@ -748,11 +744,9 @@ export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = n
   const platforms = oses.filter((os) => checks.includes(os === "ubuntu-latest" ? "linux-tests" : "host-tests"));
   const linuxOnly = only && platforms.includes("ubuntu-latest");
   const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { lane, skip });
-  const linux = (part, names, shards, nodeTests) => {
-    if (names.some(file => !SAFE_VITEST_PATH.test(file) || file.startsWith("-"))) {
-      throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
-    }
-    const files = names;
+  const linux = (part, files, shards, nodeTests) => {
+    // ci.yml expands these contributor-controlled paths unquoted in a shell.
+    if (files.some(file => !/^(?!-)[A-Za-z0-9._/-]+$/.test(file))) throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
     for (let shard = 1; shard <= shards; shard++) {
       include.push({
         os: "ubuntu-latest", part: shards > 1 ? `${part} ${shard}/${shards}` : part, shard, shards,
