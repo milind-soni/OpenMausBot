@@ -107,7 +107,7 @@ export function createAntigravityUpdateStepsFilter(
       if (!plansEnabled()) {
         if (terminal) calls.delete(key!);
         else rememberCall(calls, key!, { mode: "raw", projected: false, header: merged });
-        return { ...merged, sessionUpdate: "tool_call" };
+        return { ...merged, sessionUpdate: terminal ? "tool_call_update" : "tool_call" };
       }
       const rawEntries = antigravityUpdateSteps(update.rawInput);
       const entries = rawEntries && planLine(rawEntries) !== null ? rawEntries : undefined;
@@ -118,7 +118,7 @@ export function createAntigravityUpdateStepsFilter(
       }
       if (!prior.projected && terminal) {
         calls.delete(key!);
-        return { ...merged, sessionUpdate: "tool_call" };
+        return { ...merged, sessionUpdate: "tool_call_update" };
       }
       if (terminal) calls.delete(key!);
       else rememberCall(calls, key!, { mode: "plan", projected: prior.projected, header: merged });

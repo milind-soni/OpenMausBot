@@ -152,6 +152,16 @@ describe("createAntigravityUpdateStepsFilter", () => {
     expect(filter(childCall, root)).toEqual(childCall);
   });
 
+  it.each([true, false])("keeps a hidden checklist completion as an update with plan lines %s", enabled => {
+    let plans = true;
+    const filter = createAntigravityUpdateStepsFilter(() => plans);
+    const call = { toolCallId: "hidden", title: "Run update_steps", kind: "other" };
+    expect(filter({ ...call, sessionUpdate: "tool_call", status: "pending" }, root)).toBeNull();
+    plans = enabled;
+    const done = { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: "completed" };
+    expect(filter(done, root)).toEqual({ ...call, ...done });
+  });
+
   it("passes raw Run update_steps through untouched when plan lines are disabled", () => {
     const filter = createAntigravityUpdateStepsFilter(() => false);
     const call = {
