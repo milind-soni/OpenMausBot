@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
+  PLUGIN_ABI_MESSAGE,
   PLUGIN_REQUIRED_MESSAGE,
   SYSTEM_DRIVER,
   isHyprlandSession,
@@ -758,9 +759,11 @@ async function inspectLinuxCuaDriver({
           : "Local control requires an active GNOME Wayland desktop session.",
       );
     }
-    // Checked again at every start: the plugin may have been disabled, or left stale by a Hyprland update.
-    if (compositor === "hyprland" && (await probePlugin({ env })) !== "active") {
-      return unavailable("linux-hyprland-plugin-required", PLUGIN_REQUIRED_MESSAGE, { compositor });
+    // Checked again at every start: the plugin may have been disabled, left stale, or be a build that crashes this Hyprland.
+    if (compositor === "hyprland") {
+      const plugin = await probePlugin({ env });
+      if (plugin === "abi-mismatch") return unavailable("linux-hyprland-plugin-abi", PLUGIN_ABI_MESSAGE, { compositor });
+      if (plugin !== "active") return unavailable("linux-hyprland-plugin-required", PLUGIN_REQUIRED_MESSAGE, { compositor });
     }
   } else if (session !== "x11") {
     return unavailable(

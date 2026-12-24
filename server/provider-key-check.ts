@@ -1,6 +1,8 @@
 // OpenRouter's catalog is public, so /key proves the key there; elsewhere /models proves only catalog access. Keys go only over TLS (or loopback).
 import { isIP } from "node:net";
 
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./drivers/openai-chat-fetch.ts";
+
 export type ProviderKeyKind = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta";
 
 export type ProviderKeyVerdict =
@@ -10,20 +12,34 @@ export type ProviderKeyVerdict =
 
 export const PROVIDER_KEY_KINDS: readonly ProviderKeyKind[] = ["anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta"];
 
-/** What a paired phone may write per provider: a key, never a URL (`openaiCompat` carries one, so it is absent). */
+/** What a paired phone may write per provider. DeepSeek and OpenCode keys are saved unchecked, as the desktop saves them. */
 const PHONE_KEY_FIELDS: Readonly<Record<string, Readonly<Record<string, "string" | "boolean">>>> = {
   anthropic: { key: "string", everyClaudeBot: "boolean" },
   ...Object.fromEntries(PROVIDER_KEY_KINDS.filter((kind) => kind !== "anthropic" && kind !== "openaiCompat").map((kind) => [kind, { key: "string" }])),
+  deepseek: { key: "string" },
+  opencodeGo: { apiKey: "string" },
+  openaiCompat: { key: "string", url: "string", model: "string" },
 };
 
-/** True when `body` sets only provider keys, so a paired phone's config write cannot widen into anything else. */
+/** An address a phone may name for a key: https only (as the phone sends it), so the computer reaches no plain-http
+ * service on its own network on a phone's word. */
+export function isPhoneProviderUrl(url: string): boolean {
+  return /^https:\/\/[^/\s@?#]+(?:\/[^\s?#]*)?$/i.test(url) && url.length <= 2048;
+}
+
+/** True when `body` sets only provider keys, so a paired phone's config write cannot widen into anything else. A phone
+ * names an OpenAI-compatible server's address only with the key that goes there, so a saved key never follows an address
+ * a phone chose. */
 export function isPhoneKeyPatch(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
   const entries = Object.entries(body);
   return entries.length > 0 && entries.every(([kind, entry]) => {
     const fields = Object.hasOwn(PHONE_KEY_FIELDS, kind) ? PHONE_KEY_FIELDS[kind] : undefined;
-    return fields !== undefined && typeof entry === "object" && entry !== null && !Array.isArray(entry) && Object.hasOwn(entry, "key")
-      && Object.entries(entry).every(([name, value]) => Object.hasOwn(fields, name) && typeof value === fields[name]);
+    const keyField = kind === "opencodeGo" ? "apiKey" : "key";
+    if (fields === undefined || typeof entry !== "object" || entry === null || Array.isArray(entry) || !Object.hasOwn(entry, keyField)) return false;
+    if (!Object.entries(entry).every(([name, value]) => Object.hasOwn(fields, name) && typeof value === fields[name])) return false;
+    const { url, key } = entry as { url?: string; key?: string };
+    return url === undefined || (Boolean(key?.trim()) && isPhoneProviderUrl(url));
   });
 }
 
@@ -115,7 +131,8 @@ export async function checkProviderKey(
     const response = await fetchImpl(url, { headers, signal: controller.signal, redirect: "manual" });
     if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", status: response.status };
     if (!response.ok) return { ok: false, reason: "unexpected", status: response.status };
-    const body: unknown = await response.json().catch(() => null);
+    // Security: a broken or hostile endpoint cannot make the check buffer an unbounded body before the size is known.
+    const body: unknown = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES).catch(() => null);
     if (!body || typeof body !== "object") return { ok: false, reason: "unexpected", status: response.status };
     if (authenticate) {
       const data = (body as { data?: unknown }).data;

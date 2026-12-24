@@ -112,8 +112,9 @@ export interface Docker {
   /** Waits for the container to exit and returns its exit code. */
   waitContainer(name: string, timeoutMs: number): Promise<number>;
   logs(name: string, tail: number): Promise<string>;
-  /** Runs `command` in the running container `name` as its own user, without a terminal or input; its exit code and output. */
-  exec(name: string, command: string[], timeoutMs: number): Promise<{ code: number; output: string }>;
+  /** Runs `command` in the running container `name` as its own user, without a terminal; its exit code and output.
+   * `env`, when given, is the environment the command runs with. */
+  exec(name: string, command: string[], timeoutMs: number, env?: Record<string, string>): Promise<{ code: number; output: string }>;
   volumeInspect(name: string): Promise<VolumeInfo | null>;
   createVolume(name: string, labels: Record<string, string>): Promise<void>;
   removeVolume(name: string): Promise<void>;
@@ -341,8 +342,8 @@ export class SocketDocker implements Docker {
     return response.status === 200 ? demuxLogs(response.body) : "";
   }
 
-  async exec(name: string, command: string[], timeoutMs: number): Promise<{ code: number; output: string }> {
-    const created = await this.json<{ Id: string }>("POST", `/containers/${encodeURIComponent(name)}/exec`, { body: { Cmd: command, AttachStdout: true, AttachStderr: true, Tty: false }, ok: [201] });
+  async exec(name: string, command: string[], timeoutMs: number, env?: Record<string, string>): Promise<{ code: number; output: string }> {
+    const created = await this.json<{ Id: string }>("POST", `/containers/${encodeURIComponent(name)}/exec`, { body: { Cmd: command, ...(env ? { Env: Object.entries(env).map(([key, value]) => `${key}=${value}`) } : {}), AttachStdout: true, AttachStderr: true, Tty: false }, ok: [201] });
     const id = created!.Id;
     // Without a terminal Docker frames the output like a log stream, and ends the answer when the command exits.
     const response = await this.call("POST", `/exec/${id}/start`, { body: { Detach: false, Tty: false }, timeoutMs });

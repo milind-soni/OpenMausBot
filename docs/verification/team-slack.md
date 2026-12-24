@@ -93,6 +93,29 @@ Not driven on a My Cloud: an approval reported as `waiting`, a final report sent
 session (a My Cloud revokes every session that is not its owner's at each boot). Those paths are the same code the
 Team Cloud's test drives.
 
+## Microsoft Teams
+
+Run the Cloud contract checks from the repository root.
+
+```sh
+pnpm exec vitest run server/team-slack.test.ts server/host/conversation-shares.test.ts server/cloud-team-msteams.e2e.test.ts server/cloud-personal-msteams.e2e.test.ts
+pnpm i18n:check
+```
+
+The end-to-end fixtures pair through the local Cloud, run a synthetic engine and verify signed v1 reports on
+loopback. They use disposable homes. No Microsoft account or running Admin is needed.
+
+1. Check that a named channel and a channel missing names have the expected titles and share marker.
+   Another member can see the channel conversation. The main chat stays unchanged.
+2. Check that a direct chat is private, a conversation cannot switch audiences and a private bot cannot
+   answer a channel. A malformed v2 body returns `invalid_message`. v1 still returns `bad_request`.
+3. On the personal fixture the owner can select every bot. A channel delivery fails. An unauthenticated
+   request stops at the HTTP gate. A separate client-only session passed to the host gets `not_a_member`.
+4. Check that the previous shares schema can parse a file containing ordinary, Slack and Teams shares together.
+
+These checks cover the Cloud contract. Cross-tenant delivery, delayed sends and message edits require a
+separate test of the Admin with two Microsoft tenants.
+
 ## What only a real Slack workspace and the real Admin prove
 
 That Slack delivers the events, that the Admin matches a Slack user to a member and opens their session, that its

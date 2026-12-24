@@ -33,7 +33,7 @@ export const HANDOFF_BYTES_PER_MESSAGE = FILE_MAX_BYTES;
 export const HANDOFF_FILES_PER_ASSIGNMENT = 20;
 export const HANDOFF_BYTES_PER_ASSIGNMENT = 2 * FILE_MAX_BYTES;
 /** Files and bytes one bot may pass to teammates in a UTC day; each receiving teammate counts, since each gets a copy. */
-export const HANDOFF_FILES_PER_DAY = 100;
+export const HANDOFF_FILES_PER_DAY = 1_000;
 export const HANDOFF_BYTES_PER_DAY = 5 * FILE_MAX_BYTES;
 /** Passed images a turn also gets as pictures, the way a person's upload arrives; the rest are read from their paths. */
 const IMAGES_SHOWN = 5;

@@ -192,7 +192,7 @@ describe("registering a phone", () => {
   it("keeps the token on this computer only (0600), registers it at the relay and never echoes it", async () => {
     const { push, relay } = harness();
     const answer = await push.register(PHONE, { platform: "apns", token: APNS, environment: "sandbox", pairing: "pair-tag-0001" });
-    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], updatedAt: clock } });
+    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, updatedAt: clock } });
     expect(JSON.stringify(answer)).not.toContain(APNS);
     expect(relay.calls).toEqual([{ path: "/v1/installations/self/push/register", body: { v: 1, platform: "apns", token: APNS, environment: "sandbox" }, authorization: `Bearer ${CREDENTIAL}` }]);
     const file = join(dataDir, PHONE_PUSH_FILE);
@@ -240,6 +240,7 @@ describe("registering a phone", () => {
     expect(registrationSchema.safeParse({ platform: "apns", token: APNS.toUpperCase() }).data).toEqual({ platform: "apns", token: APNS, environment: "production" });
     for (const platform of ["apns", "fcm"] as const) {
       expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, mutedBots: ["bot_1"] }).data?.mutedBots).toEqual(["bot_1"]);
+      expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, routineReports: false }).data?.routineReports).toBe(false);
     }
     for (const body of [
       { platform: "apns", token: FCM },
@@ -253,11 +254,67 @@ describe("registering a phone", () => {
       { platform: "fcm", token: FCM, botChannels: ["not a bot id"] },
       { platform: "apns", token: APNS, mutedBots: ["not a bot id"] },
       { platform: "fcm", token: FCM, mutedBots: Array.from({ length: 201 }, (_, index) => `bot_${index}`) },
+      { platform: "apns", token: APNS, routineReports: "off" },
     ]) expect(registrationSchema.safeParse(body).success, JSON.stringify(body)).toBe(false);
   });
 });
 
 describe("offering a notify frame", () => {
+  it("shows the line the person wrote for a routine after the bot's name, and only when its run finished", () => {
+    const title = (over: Parameters<typeof notification>[0]) => phonePushNotification(notification(over))?.title;
+    const usual = title({ kind: "done" });
+    expect(title({ kind: "done", pushLine: "Morning brief is ready" })).toBe("Scout: Morning brief is ready");
+    for (const pushLine of ["", "   ", "\n\t", "\uFEFF", "\u200B\u200D"]) expect(title({ kind: "done", pushLine }), JSON.stringify(pushLine)).toBe(usual);
+    for (const kind of ["approval", "question"] as const) expect(title({ kind, pushLine: "Morning brief is ready" })).toBe(title({ kind }));
+    expect(title({ kind: "done", pushLine: " Brief\r\nis\u2028ready " })).toBe("Scout: Brief is ready");
+    expect(title({ kind: "done", pushLine: "\u{1F426}".repeat(150) })).toBe(`Scout: ${"\u{1F426}".repeat(100)}`);
+  });
+
+  it("sends the relay the routine's line as the title and nothing else of the report", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    push.offer({ notification: notification({ kind: "done", routine: true, body: "Revenue fell 12%", pushLine: "Morning brief is ready" }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([FCM]);
+    expect(relay.sends()[0]!.body.notification).toMatchObject({ kind: "done", title: "Scout: Morning brief is ready" });
+    expect(relay.sends()[0]!.body.notification).not.toHaveProperty("pushLine");
+    expect(JSON.stringify(relay.sends())).not.toContain("Revenue");
+  });
+
+  it("sends no routine report to a phone that turned them off, while its chat replies and other phones still get theirs", async () => {
+    const { push, relay } = harness();
+    const routineReport = (threadId: string, seq: number) => push.offer({ notification: notification({ kind: "done", routine: true, threadId }), seq }, everyone);
+    expect((await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false })).device?.routineReports).toBe(false);
+    expect((await push.register(OTHER, { platform: "fcm", token: FCM })).device?.routineReports).toBe(true);
+    routineReport("th_routine", 1);
+    push.offer({ notification: notification({ kind: "done", threadId: "th_chat" }), seq: 2 }, everyone);
+    await push.flush();
+    const sent = () => relay.sends().map((call) => [call.body.token, (call.body.notification as { threadId: string }).threadId]);
+    expect(sent()).toEqual([[FCM, "th_routine"], [APNS, "th_chat"], [FCM, "th_chat"]]);
+    expect(relay.sends().every((call) => !("routine" in (call.body.notification as object)))).toBe(true);
+    const restarted = new PhonePush({ dataDir, access: () => ACCESS, enabled: () => true, live: () => false, room: () => undefined, fetchImpl: relay.fetchImpl, log: () => {} });
+    expect(restarted.answer(PHONE).device?.routineReports).toBe(false);
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    routineReport("th_routine_2", 3);
+    await push.flush();
+    expect(sent().slice(3)).toEqual([[FCM, "th_routine_2"], [APNS, "th_routine_2"]]);
+  });
+
+  it("drops a routine report still waiting for a retry once the phone turns routine reports off", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push("unreachable", "unreachable");
+    push.offer({ notification: notification({ kind: "done", routine: true, threadId: "th_routine" }), seq: 1 }, everyone);
+    push.offer({ notification: notification({ kind: "done", threadId: "th_chat" }), seq: 2 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(2);
+    await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false });
+    expect(push.pending()).toBe(1);
+    for (const wait of PUSH_RETRY_MS) await advance(push, wait);
+    expect(relay.sends().map((call) => (call.body.notification as { threadId: string }).threadId)).toEqual(["th_routine", "th_chat", "th_chat"]);
+  });
+
   it("sends no push for a bot muted on that phone, while its other bots and other phones still get theirs", async () => {
     const { push, relay } = harness();
     expect((await push.register(PHONE, { platform: "apns", token: APNS, mutedBots: ["bot_1", "bot_1"] })).device?.mutedBots).toEqual(["bot_1"]);

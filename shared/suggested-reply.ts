@@ -48,8 +48,8 @@ function interactive(row: SuggestionRow): boolean {
 }
 
 /** The person's last message and the bot's finished plain reply to it, or null when there is nothing to suggest after:
- * no reply yet, a card or choice to answer, an automated or another bot's ask, a stopped reply, or one too short to
- * answer ("Done."). */
+ * no reply yet, a card or choice to answer, an automated or another bot's ask, a stopped reply, or a statement too
+ * short to answer ("Done."). */
 export function lastExchange(rows: readonly SuggestionRow[]): LastExchange | null {
   const askAt = rows.findLastIndex((row) => row.role === "user" && row.kind === "text" && !row.aside);
   if (askAt < 0) return null;
@@ -59,7 +59,9 @@ export function lastExchange(rows: readonly SuggestionRow[]): LastExchange | nul
   if (!after.length || after.some((row) => row.role !== "bot" || interactive(row))) return null;
   const reply = after.findLast((row) => row.kind === "text");
   const text = reply?.text?.trim();
-  if (!reply || reply.stoppedBy || !text || text.length < TRIVIAL_CHARS || words(text) < TRIVIAL_WORDS) return null;
+  if (!reply || reply.stoppedBy || !text) return null;
+  // A short question ("Apples or oranges?") is where a quick answer helps most; only short statements are trivial.
+  if (!text.endsWith("?") && (text.length < TRIVIAL_CHARS || words(text) < TRIVIAL_WORDS)) return null;
   return { ask: ask.text.trim().slice(0, ASK_MAX), askId: ask.id, reply: text.length > REPLY_MAX ? `…${text.slice(-REPLY_MAX)}` : text, replyId: reply.id };
 }
 
@@ -77,4 +79,23 @@ export function cleanSuggestion(raw: string | null | undefined): string | null {
   if (!text || /^none\.?$/i.test(text) || /[:：]$/.test(text)) return null;
   if (text.length > SUGGESTION_MAX_CHARS || words(text) > SUGGESTION_MAX_WORDS + 2) return null;
   return text;
+}
+
+/** The most suggestions one request may ask for (the phones show up to three chips). */
+export const SUGGESTION_MAX_COUNT = 3;
+
+/** The model's answer as up to `count` different short lines, one per line it wrote; one is read exactly as `cleanSuggestion` reads it. */
+export function cleanSuggestions(raw: string | null | undefined, count: number): string[] {
+  if (count <= 1) {
+    const one = cleanSuggestion(raw);
+    return one ? [one] : [];
+  }
+  const kept = new Map<string, string>();
+  for (const line of (raw ?? "").split("\n")) {
+    if (/^\W*none\W*$/i.test(line)) break;
+    const text = cleanSuggestion(line);
+    if (text && !kept.has(text.toLowerCase())) kept.set(text.toLowerCase(), text);
+    if (kept.size >= count) break;
+  }
+  return [...kept.values()];
 }

@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 const origin = "http://127.0.0.1:48993", methods = ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer"];
 const bridgeMethods = [...methods, "connectHome", "connectHomeForPhone"];
@@ -36,7 +37,7 @@ test("production personal Cloud IPC guards exact local main frame and forwards n
     ensureCloudAccount: () => Object.fromEntries(methods.map(method => [method, (...args) => { calls.push([method, ...args]); return { status: "signed-out" }; }])),
     connectCloudHome: (...args) => { calls.push(["connectHome", ...args]); return { status: "connected" }; },
     accounts: { signOutActive: (...args) => { calls.push(["signOut", ...args]); return { status: "signed-out" }; } },
-  });
+  }); withPlacePage(context);
   vm.runInContext(source.slice(start, end), context);
   for (const method of bridgeMethods) {
     const handle = handlers.get(`cloud-account:${method}`);
@@ -59,7 +60,7 @@ test("a team's Cloud opens from the page by its id alone: the team comes from th
     localOnly: localOrigin.localOnly, workspaceSenderAllowed: environments.workspaceSenderAllowed, mainWindow: { webContents: contents },
     rendererOrigin: () => origin, environmentsState: { environments: [], activeId: "local" }, ensureCloudAccount: () => ({ state: () => state }),
     homeWindow: { cancel: () => cancelled.push(1) },
-    showHome: async options => { shown.push(JSON.parse(JSON.stringify(options))); } });
+    showHome: async options => { shown.push(JSON.parse(JSON.stringify(options))); } }); withPlacePage(context);
   vm.runInContext(source.slice(start, end), context);
   const open = handlers.get("cloud-account:openTeam"), page = { sender: contents, senderFrame: frame };
   await open(page, "team-acme");
@@ -93,7 +94,7 @@ test("main opens a checkout only for a plan the offer sells now and one of this 
     rendererOrigin: () => origin, environmentsState: { environments: [], activeId: "local" }, CHECKOUT_SOURCES, cloudOffersReady: async () => allowed,
     ensureCloudAccount: () => ({ offer: async () => offer, checkout: async (...args) => { calls.push(args); return { outcome: "opened", state: { status: "connected" } }; } }),
     connectCloudHome: () => ({ status: "connected" }),
-  });
+  }); withPlacePage(context);
   vm.runInContext(source.slice(start, end), context);
   const handle = handlers.get("cloud-account:checkout"), event = { sender: contents, senderFrame: frame };
   assert.deepEqual(await handle(event, "pro", "app_card"), { outcome: "opened", state: { status: "connected" } });
@@ -120,7 +121,7 @@ test("Cancel and Keep my plan from Settings carry only the survey's words, and o
     localOnly: localOrigin.localOnly, workspaceSenderAllowed: environments.workspaceSenderAllowed, mainWindow: { webContents: contents },
     rendererOrigin: () => origin, environmentsState: { environments: [], activeId: "local" },
     ensureCloudAccount: () => ({ cancelPlan: (...args) => { calls.push(["cancelPlan", ...args]); return { outcome: "cancelled" }; },
-      keepPlan: (...args) => { calls.push(["keepPlan", ...args]); return { outcome: "kept" }; } }) });
+      keepPlan: (...args) => { calls.push(["keepPlan", ...args]); return { outcome: "kept" }; } }) }); withPlacePage(context);
   vm.runInContext(source.slice(start, end), context);
   const page = { sender: contents, senderFrame: frame };
   await handlers.get("cloud-account:cancelPlan")(page, { answer: "setup" }, "https://evil.example.test");

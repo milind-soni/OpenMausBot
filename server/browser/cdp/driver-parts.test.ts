@@ -5,7 +5,7 @@ import { safeFileName } from "./downloads.ts";
 import { parseNetError, staleRefError } from "./errors.ts";
 import { humanChecksIn, reportableUrl } from "./health.ts";
 import { headedUserAgent, identityDifferences, identityFromProbe } from "./identity.ts";
-import { editingCommands, Keyboard, keyDescription, parseChord } from "./keyboard.ts";
+import { editingCommands, Keyboard, keyDescription, parseChord, viewerEditingCommands } from "./keyboard.ts";
 import { parseRef, RefCounter, RefTable } from "./refs.ts";
 import { pictureScale } from "./screencast.ts";
 import { parseSelector } from "./selectors.ts";
@@ -45,6 +45,17 @@ describe("keyboard", () => {
     expect(editingCommands("x", 4, true)).toEqual(["cut"]);
     expect(editingCommands("z", 4 | 8, true)).toEqual(["redo"]);
     expect(editingCommands("a", 4, false)).toEqual([]);
+  });
+
+  it("accepts only Command+A and Command+C as extra viewer shortcuts on non-Mac hosts", () => {
+    expect(viewerEditingCommands("a", 4, false)).toEqual(["selectAll"]);
+    expect(viewerEditingCommands("C", 4, false)).toEqual(["copy"]);
+    expect(viewerEditingCommands("c", 2, false)).toEqual(["copy"]);
+    expect(viewerEditingCommands("c", 4 | 8, false)).toEqual([]);
+    expect(viewerEditingCommands("a", 4 | 2, false)).toEqual([]);
+    expect(viewerEditingCommands("v", 4, false)).toEqual([]);
+    expect(viewerEditingCommands("x", 4, false)).toEqual([]);
+    expect(viewerEditingCommands("x", 4, true)).toEqual(["cut"]);
   });
 
   it("types shifted characters with Shift held, and characters the layout lacks as text", async () => {
@@ -176,13 +187,31 @@ describe("small rules", () => {
 
   it("truncates long download names at complete Unicode characters", () => {
     const name = safeFileName(`${"a".repeat(252)}🙂.txt`);
-    expect(name).toBe("a".repeat(252));
+    expect(name).toBe(`${"a".repeat(251)}.txt`);
     expect(Buffer.from(name, "utf8").toString("utf8")).toBe(name);
   });
 
-  it("removes trailing dots or spaces introduced by the byte limit", () => {
-    expect(safeFileName(`${"a".repeat(254)}.txt`)).toBe("a".repeat(254));
-    expect(safeFileName(`${"a".repeat(254)} remainder.txt`)).toBe("a".repeat(254));
+  it("reserves space for the extension and removes trailing spaces without one", () => {
+    expect(safeFileName(`${"a".repeat(254)}.txt`)).toBe(`${"a".repeat(251)}.txt`);
+    expect(safeFileName(`${"a".repeat(254)} remainder.txt`)).toBe(`${"a".repeat(251)}.txt`);
+    expect(safeFileName(`${"a".repeat(254)} remainder`)).toBe("a".repeat(254));
+  });
+
+  it.each([".pdf", ".xlsx", ".gz", ".文档"])("retains %s while shortening a Unicode download name", (extension) => {
+    const name = safeFileName(`${"报告🙂".repeat(60)}${extension}`);
+    expect(name.endsWith(extension)).toBe(true);
+    expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+    expect(Buffer.from(name).toString()).toBe(name);
+  });
+
+  it("bounds extensions that cannot fit beside a stem and reserved names exposed by truncation", () => {
+    for (const name of [`report.${"x".repeat(300)}`, `🙂.${"x".repeat(251)}`, `CONmore.${"x".repeat(251)}`]) {
+      const saved = safeFileName(name);
+      expect(Buffer.byteLength(saved)).toBeLessThanOrEqual(255);
+      expect(saved).not.toMatch(/^[.\s]|[.\s]$/);
+      expect(saved).not.toMatch(/^CON\./);
+      expect(Buffer.from(saved).toString()).toBe(saved);
+    }
   });
 
   it("reports addresses without their queries, and names human checks by their frames", () => {

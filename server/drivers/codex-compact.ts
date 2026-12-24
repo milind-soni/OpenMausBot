@@ -1,5 +1,6 @@
 import type { EngineCompactResult } from "../contracts.ts";
 import { noteCodexCompaction } from "./codex-instructions.ts";
+import { refreshCodexAccount } from "./codex-login.ts";
 import { codexConfigDigest, codexOutsideIdentity, type CodexConnection, type CodexLease, type CodexTurnLink, type KeptCodex, type codexWarmSessions } from "./codex-warm.ts";
 import { appendNative } from "./native.ts";
 
@@ -34,17 +35,19 @@ export interface CodexCompactDeps<Carried> {
   providerOf: (model: string | null | undefined) => string | null;
 }
 
-function changedOutside<Carried>(session: KeptCodex<Carried>): string | null {
+/** A kept process that renewed its own token rewrote auth.json: Codex is asked who that login is before it counts as a change. */
+async function changedOutside<Carried>(session: KeptCodex<Carried>): Promise<string | null> {
   let was: Record<string, unknown>;
   try { was = JSON.parse(session.contract); } catch { return "contract"; }
+  if (session.identity.ownLogin) await refreshCodexAccount(session.identity.cli, session.identity.env);
   const now = codexOutsideIdentity(session.identity);
   return (["config", "cli", "login"] as const).find((field) => was[field] !== now[field]) ?? null;
 }
 
 /** The engine's own compaction of a thread on the app-server a completed turn left running, in place: `thread/compact/start`
  * (codex-cli 0.171.0: the request returns `{}` at once, then the thread runs a turn of its own with a `contextCompaction` item
- * that reports no token usage). Nothing here starts a process: with no kept one on this session, or any doubt that the next
- * turn would resume it, the compaction does not run. */
+ * that reports no token usage). Nothing here starts an app-server for the thread (only Codex's account read, for a login file
+ * that changed): with no kept one on this session, or any doubt that the next turn would resume it, the compaction does not run. */
 export function codexCompactSession<Carried>(deps: CodexCompactDeps<Carried>) {
   return async (threadId: string, options: { session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }): Promise<EngineCompactResult> => {
     const fail = (reason: string): EngineCompactResult => ({ ok: false, reason });
@@ -102,14 +105,14 @@ export function codexCompactSession<Carried>(deps: CodexCompactDeps<Carried>) {
       connection.child.once("exit", exited);
 
       await race(lease.settled);
-      const changed = changedOutside(session);
+      const changed = await race(changedOutside(session));
       if (changed) throw new Refused(`the Codex ${changed} changed since its last turn`);
       if (session.provider !== deps.providerOf(options.model)) throw new Refused("the model's provider changed since its last turn");
       const read = await race(connection.ask("config/read", { cwd: session.cwd, includeLayers: false })) as { config?: unknown } | undefined;
       if (read?.config === undefined) throw new Refused("Codex could not confirm its configuration");
       if (codexConfigDigest(read.config) !== session.configDigest) throw new Refused("the Codex configuration changed since its last turn");
 
-      const changedWhileReading = changedOutside(session);
+      const changedWhileReading = await race(changedOutside(session));
       if (changedWhileReading) throw new Refused(`the Codex ${changedWhileReading} changed since its last turn`);
       if (options.selectionNow) {
         const now = options.selectionNow();

@@ -97,23 +97,34 @@ export class BotLogins {
     return [...this.store.sitesFor(bots), ...this.providers.flatMap((provider) => linkedSites(provider, bots))];
   }
 
+  /** Saved logins that can be filled, including ones with no Settings site row. */
+  hasAutofillLogins(botId: string): boolean {
+    if (this.sitesFor(botId).length > 0) return true;
+    return this.providers.some((provider) => provider.hasAutofillLogins?.() === true);
+  }
+
   /** Reads each linked manager's list again if it is older than the manager allows. */
   async fresh(): Promise<void> {
     await Promise.all(this.providers.map((provider) => provider.fresh()));
   }
 
   /** Secrets are read only when one is filled. */
-  async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
-    await this.fresh();
+  async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
+    await Promise.all(this.providers.map((provider) => provider.freshForFill?.() ?? provider.fresh()));
     const bots = this.cardBots(botId);
-    return [
+    const collect = () => [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
         bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
+    const found = collect();
+    if (found.length) return found;
+    // A login added to a manager since its last read is missing from the lists just walked: ask each for one more.
+    for (const provider of this.providers) await provider.refreshOnMiss?.();
+    return collect();
   }
 
   markUsed(id: string): void {
@@ -209,7 +220,11 @@ export class BotLogins {
           return true;
         },
         // Kept whole, even for an item not loaded here yet: it then opens no wider than the computer that chose it.
-        setItemGrants: (grants, keep) => this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants),
+        setItemGrants: (grants, keep) => {
+          const had = Object.keys(this.store.onePasswordItemGrants()).length + Object.keys(this.store.onePasswordGrants()).length;
+          this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants);
+          return had;
+        },
       },
       bitwarden: this.bitwarden ? bitwardenRoutes(this.store, this.bitwarden) : undefined,
       bitwardenSecrets: this.bitwardenSecrets ? bitwardenSecretsRoutes(this.store, this.bitwardenSecrets) : undefined,

@@ -74,6 +74,10 @@ describe("thread list footer", () => {
   it("shows the delete bar in select mode", () => {
     expect(footer(true, {})).toContain("0 selected");
   });
+  it("passes Archive to the select bar only where the list offers it", () => {
+    expect(footer(true, { onArchive: noop })).toContain("Archive 0");
+    expect(footer(true, {})).not.toContain("Archive");
+  });
 });
 
 describe("deleting in chunks", () => {

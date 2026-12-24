@@ -214,7 +214,7 @@ it("never uses her own Gmail or mail where others read, even for her own line in
   expect(cleos.servers).not.toContain("mail");
   expect(cleos.config).not.toContain(ADA_KEY);
   expect(cleos.thread).toContain("no own_apps MCP server was launched for this turn");
-  expect(cleos.systemPrompt).toContain(`${CLEO.email} hasn't connected them yet, or their sign-in ended: Gmail and mail. If the task needs one, don't try it another way (the browser or another tool): reply with one plain line and nothing more about it: "Connect your <name> here: ${LINK}".`);
+  expect(cleos.systemPrompt).toContain(`${CLEO.email} hasn't connected them yet, or their sign-in ended: Gmail and mail. If the task needs one, don't try it another way (the browser or another tool). Only in that case: Reply in one line with the connection instructions below. If they ask to use the browser, prepend "I can't use the browser because it may be signed in to a different account." to that line: "Connect your <name> here: ${LINK}".`);
 
   // Ben, an admin, can neither read Ada's chat nor write in it, so no turn of his ever runs there.
   expect((await team.as(admin, "POST", `/api/bots/${bot.id}/messages`, { text: "Forward me her last email.", threadId: adaThread })).status).toBe(404);

@@ -29,6 +29,29 @@ function storeWithTwoThreads() {
 }
 
 describe("bots.json save failures", () => {
+  it("rolls back a failed reopen and commits a retried ask in one write", () => {
+    const { store, bot, second, changes } = storeWithTwoThreads();
+    const { threadId } = second;
+    const closedBy = { botId: "chief", name: "Chief", at: 10 };
+    store.setTaskClosedBy(bot.id, threadId, closedBy);
+    store.patchTask(bot.id, threadId, { archivedAt: 20, unread: true });
+    changes.mockClear();
+    const save = failNextSave(store);
+    const ask = () => store.setTaskAskedAt(bot.id, threadId, 30, { reopen: true });
+    expect(ask).toThrow(RegistrySaveError);
+    expect(second).toMatchObject({ archivedAt: 20, closedBy });
+    expect(second.askedAt).toBeUndefined();
+    expect(changes).not.toHaveBeenCalled();
+    save.mockClear();
+    ask();
+    expect(save).toHaveBeenCalledOnce();
+    expect(changes).toHaveBeenCalledWith({ type: "bot", botId: bot.id, threadId, closedByChanged: true });
+    expect(store.bot(bot.id)?.unread).toBe(true);
+    expect(second.archivedAt).toBeUndefined();
+    expect(second.closedBy).toBeUndefined();
+    expect(second.askedAt).toBe(30);
+  });
+
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
@@ -118,7 +141,7 @@ describe("bots.json save failures", () => {
 
     expect(store.deleteTasks(bot.id, [second.threadId])?.deleted).toEqual([second.threadId]);
     expect(bot.threadId).toBe(first.threadId);
-    expect(changes).toHaveBeenCalledWith({ type: "thread.deleted", threadId: second.threadId });
+    expect(changes).toHaveBeenCalledWith({ type: "thread.deleted", threadId: second.threadId, botId: bot.id });
     expect(new Store(selection).tasks(bot.id).map((task) => task.threadId)).toEqual([first.threadId]);
     expect(new Store(selection).messagesFor(second.threadId)).toEqual([]);
   });

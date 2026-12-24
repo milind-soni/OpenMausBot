@@ -75,6 +75,19 @@ export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, toda
   return !entry.struck && entry.until !== null && entry.until < today;
 }
 
+/** Tidy retires an entry with an expired mark after its until mark, where a hand-written note may follow; or a line ends in
+ * the mark and other marks. One quoted in the middle of a fact is neither. */
+export function isRetired(entry: Pick<MemoryEntryLine, "raw">): boolean {
+  return / · until \d{4}-\d{2}-\d{2}(?: · (?:updated|confirmed) \d{4}-\d{2}-\d{2})* · expired \d{4}-\d{2}-\d{2}(?: · |$)/.test(entry.raw)
+    || / · expired \d{4}-\d{2}-\d{2}/.test(TRAILING_MARKS.exec(entry.raw)?.[0] ?? "");
+}
+
+/** When an entry last changed: its date, or a later updated or confirmed mark (replace keeps the first date). */
+export function lastChanged(entry: Pick<MemoryEntryLine, "raw" | "date">): string {
+  const marks = [...(TRAILING_MARKS.exec(entry.raw)?.[0] ?? "").matchAll(/ · (?:updated|confirmed) (\d{4}-\d{2}-\d{2})/g)].map((mark) => mark[1]!);
+  return [entry.date, ...marks].sort().at(-1)!;
+}
+
 export function withoutExpired(text: string, today: string): { text: string; hidden: number } {
   const expired = parseMemoryEntries(text).filter((e) => isExpired(e, today));
   if (!expired.length) return { text, hidden: 0 };

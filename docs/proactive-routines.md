@@ -121,8 +121,9 @@ there is no brief at all. Its row says
    mail it is) and Clef decides important, needs a reply, or skip, hearing the
    senders the person recently dismissed. Only important and needs-a-reply
    mail becomes rows; the why is built in plain code from what was read. The
-   helper models can't act, so no fence is needed. If they fail, the mail
-   waits for the next check. A full AI turn runs only for meeting prep, or when
+   helper models can't act, so no fence is needed. An email whose decision
+   fails waits for the next check, or goes to the AI run on Claude; the emails
+   they did sort are kept. A full AI turn runs only for meeting prep, or when
    the person presses Draft a reply. Without any helper model, the AI run sorts
    mail as above, on Claude only.
 4. **Deliver to the brief** (`deliver: "brief"`): results become brief rows,
