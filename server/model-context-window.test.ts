@@ -21,6 +21,12 @@ describe("model context window fallback", () => {
     expect(modelContextWindow("claude-opus-5-5-local")).toBe(200_000);
     expect(modelContextWindow("claude-opus-5-5garbage")).toBe(200_000);
     expect(modelContextWindow("omlx::claude-opus-5-5")).toBe(200_000);
+    expect(modelContextWindow("claude-opus-5-6")).toBe(1_000_000);
+    expect(modelContextWindow("claude-sonnet-5-6")).toBe(1_000_000);
+    expect(modelContextWindow("openrouter/anthropic/claude-opus-5.6")).toBe(1_000_000);
+    expect(modelContextWindow("anthropic.claude-sonnet-5-6")).toBe(1_000_000);
+    expect(modelContextWindow("claude-opus-5-60")).toBe(200_000);
+    expect(modelContextWindow("claude-sonnet-5-6-local")).toBe(200_000);
     expect(modelContextWindow("claude-opus-5[1m]")).toBe(1_000_000);
     expect(modelContextWindow("claude-fable-5-2")).toBe(1_000_000);
     expect(modelContextWindow("claude-fable-5.2")).toBe(1_000_000);

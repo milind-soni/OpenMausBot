@@ -16,6 +16,7 @@ import { cn } from "@/lib/cn";
 import { filterCustomModels } from "@/lib/custom-models";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, withoutArchivedThreads } from "@/lib/engine-rail";
 import { favoritesFirst, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
+import { splitHiddenModels, useHiddenModels } from "@/lib/hidden-models";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Typeahead } from "@/lib/menu-keys";
@@ -32,6 +33,7 @@ import { PlaceIcon } from "./LivesOn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { MENU_LABEL, MENU_ROW, MENU_TRAILING } from "./menu-recipe";
+import { HiddenModelRows } from "./HiddenModelRows";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
 import { effortLabel, SIMPLE_POPOVER_WIDTH } from "./ModelPicker";
 import { variantLabel, useRefocusAfterPick, variantChoices, variantPills } from "./model-picker-reasoning";
@@ -72,7 +74,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [railId, setRailId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const starred = useFavoriteModels();
+  const starred = useFavoriteModels(); const hidden = useHiddenModels();
   const width = advanced ? FULL_WIDTH : SIMPLE_POPOVER_WIDTH;
   const [placement, setPlacement] = useState<PickerPlacement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null), triggerRef = useRef<HTMLButtonElement>(null), menuRef = useRef<HTMLDivElement>(null);
@@ -208,9 +210,10 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const selectRail = (engine: InstanceInfo) => { setRailId(engine.instanceId); setQuery(""); setShowAll(false); };
   const options = modelChoices(rail, rail.models.options);
   const currentId = selection.instanceId === rail.instanceId ? options.find((option) => choiceIsSelected(option, selection))?.id : undefined;
-  const found = filterCustomModels(options, query);
-  const suggested = suggestedWithFavorites(options, rail.instanceId, rail.models.default, currentId, COMPACT_MODEL_COUNT, starred);
-  const listed = query ? favoritesFirst(found, rail.instanceId, starred) : showAll ? favoritesFirst(options, rail.instanceId, starred) : suggested;
+  const split = splitHiddenModels(options, rail.instanceId, hidden, selection.instanceId === rail.instanceId ? selection.model : undefined);
+  const found = filterCustomModels(split.visible, query);
+  const suggested = suggestedWithFavorites(split.visible, rail.instanceId, rail.models.default, currentId, COMPACT_MODEL_COUNT, starred);
+  const listed = query ? favoritesFirst(found, rail.instanceId, starred) : showAll ? favoritesFirst(split.visible, rail.instanceId, starred) : suggested;
   const fullPane = advanced && (
     <>
       {follows !== undefined && <FollowBotModelRow name={profile.name} follows={follows} onPick={() => { if (!busy && follows === false) write(botSelection); close(true); }}
@@ -225,16 +228,18 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
             </div>
             {accounts.length > 1 && <ClaudeAccountSelect accounts={accounts} selectedId={rail.instanceId} onSelect={selectRail} />}
           </div>
-          {options.length > COMPACT_MODEL_COUNT && <ModelSearch value={query} local={isClaudeAccount(rail) ? false : rail.access === "custom"} onChange={(value) => { setQuery(value); if (value) setShowAll(true); }} />}
+          {(query || split.visible.length > COMPACT_MODEL_COUNT) && <ModelSearch value={query} local={isClaudeAccount(rail) ? false : rail.access === "custom"} onChange={(value) => { setQuery(value); if (value) setShowAll(true); }} />}
           <div data-model-list className="flex min-h-[min(180px,30dvh)] flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-            <div className={MENU_LABEL}>{query ? t("model.results", { count: found.length }) : showAll ? t("model.allModels", { count: options.length }) : t("model.suggested")}</div>
+            <div className={MENU_LABEL}>{query ? t("model.results", { count: found.length }) : showAll ? t("model.allModels", { count: split.visible.length }) : t("model.suggested")}</div>
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
-            {listed.length === 0 && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
+            {listed.length === 0 && (query || split.hidden.length === 0) && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
+            <HiddenModelRows options={filterCustomModels(split.hidden, query)} render={(option) => <ModelRow key={option.id} option={option} current={false} defaultId={rail.models.default} instanceId={rail.instanceId}
+              onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />} />
             {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
-            {!query && options.length > suggested.length && (
+            {!query && split.visible.length > suggested.length && (
               <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: options.length })}</span>
+                <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: split.visible.length })}</span>
                 {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
               </button>
             )}
@@ -276,7 +281,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
         <span className="min-w-0 truncate" title={whose}>{whose}</span>
       </div>
       {fullPane || <SimpleModelList
-        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false, expandVariants: true })}
+        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false, expandVariants: true, hidden })}
         query={query} bot={profile} idPrefix={menuId} thinking={thinking}
         botModel={{ label: modelName(botEngine, botSelection.model, botSelection.variant), title: `${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}` }}
         onQuery={setQuery} onPick={pick} onPickCurrent={() => close(true)}
