@@ -65,7 +65,7 @@ describe("a table in a reply", () => {
     expect(fitsColumns({ wrap: true, virtual: false, minimums, available: needed - 1 })).toBe(false);
     const reports: Array<(entries: ResizeObserverEntry[]) => void> = [];
     vi.stubGlobal("ResizeObserver", class { constructor(callback: (entries: ResizeObserverEntry[]) => void) { reports.push(callback); } observe() {} disconnect() {} });
-    const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect", "value").mockImplementation(function (this: HTMLElement) {
+    const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const rect = new DOMRect();
       if (this.getAttribute("role") === "region") rect.width = 300;
       return rect;
@@ -96,7 +96,7 @@ describe("a table in a reply", () => {
     const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.getAttribute("role") === "region" ? 283 : 0;
     });
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect", "value").mockImplementation(function (this: HTMLElement) {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const box = new DOMRect();
       if (this.getAttribute("role") === "region") box.width = 300;
       return box;
