@@ -107,6 +107,7 @@ describe("sidebar previews", () => {
     expect(botPreview({ ...bot, chiefOfStaff: true } as Bot, [intro], [], false)).toBe("Hey! I'm Ada. I'm new here.");
     expect(botPreview(bot, [intro], [], false)).toBe("Hi! I'm Ada, your helper for everything here.");
     expect(botPreview({ ...bot, chiefOfStaff: true } as Bot, [intro], [], true), "Advanced mode's one-bubble intro").toBe("Hi, I'm Ada, your helper for everything here.");
+    expect(botPreview(bot, [{ ...intro, helperWords: { en: { intro: ["Hi from Acme.", "Pick a model."] } } }], [], false), "the operator's words").toBe("Hi from Acme.");
   });
 
   it("quotes the bot in a Simple group chat too", () => {
