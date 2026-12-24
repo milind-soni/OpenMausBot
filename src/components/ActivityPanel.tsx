@@ -23,7 +23,7 @@ import {
   type ChipTone,
 } from "@/lib/activity";
 import { listenLiveFrames } from "@/lib/live-events";
-import { useActivityFocus } from "@/lib/activity-focus";
+import { type ActivityFocus, useActivityFocus } from "@/lib/activity-focus";
 import { t } from "@/lib/i18n";
 import { serverFetch } from "@/lib/relay-server";
 
@@ -127,9 +127,14 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
   const list = useRef<HTMLDivElement>(null);
+  const revealedFocus = useRef<ActivityFocus | null>(null);
   const focused = (row: ActivityRow) => Boolean(focus?.turnId && row.turnId === focus.turnId && row.threadId === focus.threadId);
   useEffect(() => {
-    list.current?.querySelector("[data-activity-focused]")?.scrollIntoView({ block: "nearest" });
+    if (!focus || revealedFocus.current === focus) return;
+    const row = list.current?.querySelector("[data-activity-focused]");
+    if (!row) return;
+    revealedFocus.current = focus;
+    row.scrollIntoView({ block: "nearest" });
   }, [rows, focus]);
 
   const jump = (row: ActivityRow) => {
