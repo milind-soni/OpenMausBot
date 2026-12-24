@@ -645,30 +645,25 @@ describe.skipIf(process.platform === "win32")("Linux CUA opt-in and lifecycle", 
     await context.runtime.enable();
     expect(context.runtime.getConnection().status).toBe("ready");
 
-    healthTick();
-    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
+    await healthTick();
+    expect(healthProbe).toHaveBeenCalledTimes(1);
     expect(context.runtime.getConnection().status).toBe("ready");
 
     shouldFail = false;
-    healthTick();
-    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(2));
-    await Promise.resolve();
+    await healthTick();
+    expect(healthProbe).toHaveBeenCalledTimes(2);
     expect(context.runtime.getConnection().status).toBe("ready");
 
     shouldFail = true;
-    healthTick();
-    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(3));
-    await Promise.resolve();
+    await healthTick();
+    expect(healthProbe).toHaveBeenCalledTimes(3);
     expect(context.runtime.getConnection().status).toBe("ready");
 
-    healthTick();
-    await vi.waitFor(() => {
-      expect(context.runtime.getConnection()).toMatchObject({
-        mode: "unavailable",
-        status: "error",
-        reasonCode: "handshake-timeout",
-      });
+    await healthTick();
+    expect(context.runtime.getConnection()).toMatchObject({
+      mode: "unavailable",
+      status: "error",
+      reasonCode: "handshake-timeout",
     });
   });
 });

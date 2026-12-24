@@ -643,7 +643,7 @@ function createLinuxCuaRuntime({
     owned.healthTimer = setRecurring(() => {
       if (active !== owned || owned.stopping || owned.healthChecking) return;
       owned.healthChecking = true;
-      void healthProbe(owned.socketPath, { driverVersion: owned.driverVersion, compositor: owned.compositor })
+      return healthProbe(owned.socketPath, { driverVersion: owned.driverVersion, compositor: owned.compositor })
         .then(() => {
           owned.healthTimeouts = 0;
         })
