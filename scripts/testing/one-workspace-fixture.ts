@@ -298,7 +298,7 @@ export async function welcomed(fx: CloudSendFixture): Promise<void> {
 async function vite(cacheDir: string, port: number, host: string, plugin: (server: ViteDevServer) => void, proxy: Record<string, unknown>): Promise<ViteDevServer> {
   const server = await createViteServer({
     root: REPO_ROOT, cacheDir, logLevel: "warn", clearScreen: false,
-    server: { host, port, strictPort: true, proxy: proxy as never, hmr: { port: port + 1 } },
+    server: { host, port, strictPort: true, proxy: proxy as never, hmr: false },
     plugins: [{ name: "one-workspace-edge", configureServer: plugin }],
   });
   await server.listen();
@@ -656,6 +656,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let lending: ReturnType<typeof createComputerSharing> | null = null;
   if (profiles) {
     railRef = await TabWindow.open(cdp, preloadStandIn(ipcBase, localOrigin, "rail"));
+    for (const tab of [win, railRef]) await cdp.request("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId);
     await cdp.request("Emulation.setDeviceMetricsOverride", { width: 36, height: 800, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     await cdp.request("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }, railRef.sessionId);
     railHandlers = installCloudRail({

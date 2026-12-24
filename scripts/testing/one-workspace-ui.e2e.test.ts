@@ -359,6 +359,7 @@ const PAIR_FORM = "Boolean(document.querySelector('form input') && /pairing code
   it("removed from the team: after the next session check Acme is gone from the switcher, My Cloud opens, and one line says so", async () => {
     await world.home.show({ place: { team: "team-acme" } });
     await onTeamPage();
+    await until(() => bridgeState(), place => place.name === "Acme", 15_000, "Acme active in the desktop bridge");
     world.account.state.teams = [];
     await world.sync();
     await onCloudPage();
