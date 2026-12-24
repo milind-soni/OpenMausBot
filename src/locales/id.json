@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",
   "routines.eventSchedule": "Saat ada peristiwa",
   "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk memilih pengenal lain.",
   "settings.voice.external": "{engine} (folder tertaut)",
@@ -1691,6 +1692,7 @@
   "settings.licence.source.file": "Dari file lisensi yang disimpan di server ini (license.key)",
   "settings.licence.source.env": "Dari OMB_LICENSE_KEY di file .env server",
   "settings.licence.source.lastGood": "Dari salinan lisensi terakhir yang disimpan server ini",
+  "settings.licence.source.renewed": "Dari perpanjangan otomatis yang disimpan di server ini (license.last-good)",
   "settings.licence.seats": "Kursi",
   "settings.licence.seatsUsed": "{used} dari {seats} terpakai",
   "settings.licence.seatsNoLimit": "{used} terpakai, tanpa batas",
@@ -3883,9 +3885,6 @@
   "attach.downloading": "Mengunduh…",
   "attach.downloaded": "Diunduh",
   "attach.showInFolder": "Tampilkan di folder",
-  "attach.openInApp": "Buka di aplikasi bawaan",
-  "attach.openBlocked": "Jenis file ini tidak bisa dibuka dari sini. Gunakan Tampilkan di folder.",
-  "attach.openFailed": "Tidak bisa membuka file itu. Mungkin sudah dipindahkan atau dihapus.",
   "attach.showInFinder": "Tampilkan di Finder",
   "attach.copyPath": "Salin jalur lengkap",
   "attach.pathCopied": "Jalur disalin",

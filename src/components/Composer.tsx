@@ -98,7 +98,7 @@ import {
 } from "./ComposerQueuedMessages";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { departmentChoices, mentionChoicesForQuery, mentionQueryAt, teamDepartmentChoices } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
-import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
+import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs"; import { pasteLinkOverSelection } from "@/lib/paste-link";
 import {
   composerSlashTrigger,
   goalTextFromComposer,
@@ -679,6 +679,11 @@ export function Composer({
       return;
     }
     const pasted = e.clipboardData.getData("text/plain");
+    const writeAt = (next: string, at: number) => {
+      editText(next);
+      setCaret(at);
+      requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(at, at); });
+    };
     const reference = threadTokenFromPaste(pasted, threads, currentBotId);
     if (reference) {
       e.preventDefault();
@@ -686,15 +691,10 @@ export function Composer({
       const end = e.currentTarget.selectionEnd ?? start;
       const { lead, trail } = threadTokenSpacing(text, start, end);
       const token = lead + reference.token + trail;
-      editText(text.slice(0, start) + token + text.slice(end));
-      const at = start + token.length;
-      setCaret(at);
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.setSelectionRange(at, at);
-      });
+      writeAt(text.slice(0, start) + token + text.slice(end), start + token.length);
       return;
     }
+    if (pasteLinkOverSelection(e.currentTarget, pasted, writeAt)) { e.preventDefault(); return; }
     if (!isLongPaste(pasted)) return;
     e.preventDefault();
     const start = e.currentTarget.selectionStart;

@@ -41,8 +41,8 @@ const api = async (method: string, path: string, body?: unknown) => {
   expect(r.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
   return result;
 };
-async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
-  const end = Date.now() + 15_000;
+async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeoutMs = 15_000): Promise<T> {
+  const end = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (accept(value)) return value;
@@ -137,9 +137,9 @@ beforeAll(async () => {
     child.stdout!.on("data", () => {});
     child.stderr!.on("data", c => { stderr += c; });
     await until(async () => {
-      if (child.exitCode !== null) throw new Error(stderr);
-      try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-    }, Boolean);
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(stderr);
+      try { return (await fetch(base + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
+    }, Boolean, process.platform === "win32" ? 45_000 : 15_000);
     await stepDownSeededChief();
   };
   await startServer();
@@ -241,7 +241,7 @@ describe("scheduled Auto Local VM", () => {
     writeFileSync(path, JSON.stringify(cfg));
     await startServer();
   }
-  beforeAll(() => restartWithScreenshot(false));
+  beforeAll(() => restartWithScreenshot(false), 60_000);
   afterAll(() => restartWithScreenshot(true));
 
   it.each(["stopped", "missing", "start failed", "image busy"])("defers a scheduled Auto desktop when %s until the first command", async initial => {

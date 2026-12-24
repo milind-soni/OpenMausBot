@@ -70,6 +70,31 @@ it("stops a turn that keeps the person's message unread in a long tool call, and
   }
 }, hostTimeout(90_000));
 
+it("answers a message the engine read between two calls, when the second runs long and is stopped", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "omb-person-first-read-"));
+  const release = join(folder, "first.done");
+  const scout = await heldScout({ [QUESTION]: ANSWER }, [{ ...POLL, release }, { name: "Bash", input: { command: "npm test" }, hold: true }]);
+  try {
+    const sent = await scout.send({ text: QUESTION });
+    expect(sent.body.steered).toBe(true);
+    writeFileSync(release, "");
+    await expect.poll(async () => (await scout.transcript()).some((message) => message.role === "bot" && message.text === ANSWER),
+      { timeout: hostTimeout(30_000) }).toBe(true);
+    await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
+    const rows = await scout.transcript();
+    expect(rows.filter((message) => message.role === "user" && message.text === QUESTION)).toHaveLength(1);
+    expect(rows.filter((message) => message.role === "bot" && message.text === ANSWER)).toHaveLength(1);
+    const stops = rows.filter((message) => message.kind === "activity" && (message.tool?.name ?? "").startsWith("Stopped a step that had run for"));
+    expect(stops).toHaveLength(1);
+    const second = rows.findIndex((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("npm test"));
+    expect(second, "the second call is the one stopped").toBeGreaterThan(-1);
+    expect(second).toBeLessThan(rows.indexOf(stops[0]));
+  } finally {
+    await scout.close();
+    await removeTempDir(folder);
+  }
+}, hostTimeout(90_000));
+
 // A page from the person's browser rides with their words but does not make them less the person's own: queued while the
 // bot works, the line goes first; steered into a long tool call, it still stops that step; and a typed stop with only
 // the tab stops the work.
@@ -78,7 +103,7 @@ const PAGE = { ...TAB, text: "Blue kettle, 1.7 litres, in stock" };
 const PAGE_QUESTION = "Is this kettle a good price?";
 const PAGE_ANSWER = "It is a fair price for a 1.7 litre kettle.";
 
-async function heldScout(markers: Record<string, string>) {
+async function heldScout(markers: Record<string, string>, script: unknown[] = [POLL]) {
   const folder = mkdtempSync(join(tmpdir(), "omb-person-first-page-"));
   const calls = join(folder, "calls.json"), markerFile = join(folder, "markers.json");
   writeFileSync(markerFile, JSON.stringify(markers));
@@ -106,7 +131,7 @@ async function heldScout(markers: Record<string, string>) {
     const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages;
     const busy = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === bot.id)?.busy === true;
     const send = (body: Record<string, unknown>) => api("POST", `/api/bots/${bot.id}/messages`, { threadId, ...body });
-    writeFileSync(calls, JSON.stringify([POLL]));
+    writeFileSync(calls, JSON.stringify(script));
     expect((await send({ text: "Open the PR and watch CI" })).status).toBe(202);
     await expect.poll(async () => (await transcript()).some((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("gh run view 42")),
       { timeout: hostTimeout(20_000) }).toBe(true);

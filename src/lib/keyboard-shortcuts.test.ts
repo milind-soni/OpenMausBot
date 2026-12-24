@@ -215,6 +215,28 @@ describe("botCycleStep", () => {
       expect(viewHistoryStep(key({ metaKey: true, defaultPrevented: true }), true)).toBeNull();
       expect(viewHistoryStep(key({ metaKey: true, isComposing: true }), true)).toBeNull();
     });
+
+    it("consumes the shortcut without navigating while a modal dialog is open or focus is inside a dialog", () => {
+      vi.stubGlobal("Element", Target);
+      try {
+        for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+          const target = new Target(selector);
+          expect(viewHistoryStep(key({ metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ key: "]", metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ ctrlKey: true, target }), false)).toBe(0);
+        }
+        vi.stubGlobal("document", {
+          querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+        });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(0);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(0);
+        vi.stubGlobal("document", { querySelector: () => null });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(-1);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   describe("isDictationToggle", () => {

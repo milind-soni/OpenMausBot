@@ -433,6 +433,7 @@ describe("a routine's script on the scheduler", () => {
     await h.tick();
     expect(h.manager.runById(sent.id)).toMatchObject({ status: "running", manual: true });
     expect(h.started.at(-1)!.prompt).toContain("now");
+    expect(h.manager.routineById(routine.id)?.checkRunTimes).toBeUndefined();
   });
 
   it("never runs two of one routine's scripts at once, a Run now during a scheduled tick waiting its turn", async () => {

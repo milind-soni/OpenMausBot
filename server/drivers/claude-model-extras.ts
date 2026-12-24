@@ -9,6 +9,28 @@ export { currentEngineCatalog, withCliVersionGate } from "../model-manifest/mani
 const OFFICIAL_CLAUDE_ID = /^claude-[a-z0-9.-]+$/;
 const official = (id: string) => OFFICIAL_CLAUDE_ID.test(id.replace(/\[1m\]$/i, ""));
 
+/** OMB_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off"; unset, 1M for native Opus 5.6, the "Claude Opus 5.5 (1M)" pick
+ * (also as a gateway names it, after a slash or provider dot) and the bare "Claude Sonnet 5.5 (1M)" pick, else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
+export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): string | null {
+  const raw = (env.OMB_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
+  if (raw === "off") return null;
+  if (raw === "auto") return "auto";
+  const fallback = defaultCompactWindow(env, model), parsed = raw ? Number(raw) : fallback;
+  if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
+  return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
+}
+
+export function isolatesClaudeAccount(configDir: unknown, endpoint: boolean, bedrock: boolean): boolean {
+  return Boolean(typeof configDir === "string" && configDir.trim()) || endpoint || bedrock;
+}
+
+const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;
+export function defaultCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): number {
+  const id = model?.toLowerCase() ?? "";
+  const nativeOpus = id === "claude-opus-5-6" && !env.ANTHROPIC_BASE_URL;
+  return nativeOpus || ONE_M_PICK.test(id) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS;
+}
+
 function extrasFromUnknown(value: unknown): Array<{ id: string; label: string }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
