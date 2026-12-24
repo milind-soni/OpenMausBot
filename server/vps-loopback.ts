@@ -1,3 +1,4 @@
+import { request } from "node:http";
 import { createConnection, createServer, type AddressInfo } from "node:net";
 
 export function unusedLoopbackPort(): Promise<number> {
@@ -29,5 +30,26 @@ export function loopbackAnswers(port: number): Promise<boolean> {
     socket.once("connect", () => finish(true));
     socket.once("error", () => finish(false));
     socket.setTimeout(250, () => finish(false));
+  });
+}
+
+export function loopbackHttpAnswers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (answer: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(answer);
+    };
+    const req = request({ host: "127.0.0.1", port, path: "/vnc.html", method: "GET" }, (res) => {
+      res.destroy();
+      finish(res.statusCode !== undefined);
+    });
+    req.once("error", () => finish(false));
+    req.setTimeout(500, () => {
+      req.destroy();
+      finish(false);
+    });
+    req.end();
   });
 }
