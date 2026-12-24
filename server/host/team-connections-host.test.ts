@@ -416,7 +416,10 @@ describe("what the bot and the admins are told", () => {
     const missing = host.prompt("ada-chat", "g", { custom: {} });
     expect(missing).toContain("Each person connects these for themselves, and ada@acme.test hasn't connected them yet, or their sign-in ended: Gmail, Outlook and mail.");
     expect(missing).toContain("\"Connect your <name> here: https://cloud.example.test/cloud/team/team-acme-1\"");
-    expect(missing).toContain("don't try it another way (the browser or another tool)");
+    for (const prompt of [roomPrompt, missing]) {
+      expect(prompt).toContain("If the task needs one, don't try it another way (the browser or another tool). Only in that case: Reply in one line");
+      expect(prompt).not.toContain("(the browser or another tool). Reply in one line");
+    }
     expect(missing).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     const nobody = host.prompt("main-chat", "g", {});
     expect(nobody).toContain("Gmail, Outlook and mail are each person's own in Acme: they work for the person whose own message started the work");
