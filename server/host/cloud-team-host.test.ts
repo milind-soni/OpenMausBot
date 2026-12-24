@@ -390,3 +390,21 @@ describe("whose About me a self-hosted turn gets, by the person it acts for", ()
     expect(team.profilePersonFor("jo-chat", turn(rayKey)), "a team never asks this of the self-hosted rule").toBe("server");
   });
 });
+
+describe("room browser previews", () => {
+  const team = host({ id: "team-acme-1", name: "Acme" });
+  const sees = (id: string) => id === "room-chat";
+
+  it("only accepts a matching room and a currently visible thread", () => {
+    expect(team.roomBrowserAudience("launch", "room-chat", sees)).toBe("room:launch");
+    expect(team.roomBrowserAudience("elsewhere", "room-chat", sees)).toBeNull();
+    expect(team.roomBrowserAudience("launch", "room-chat", () => false)).toBeNull();
+  });
+
+  it("never substitutes a private, unknown or shared browser", () => {
+    for (const id of ["ada-chat", "main-chat", "unknown"]) {
+      expect(team.roomBrowserAudience("launch", id, () => true)).toBeNull();
+    }
+    expect(host(null).roomBrowserAudience("launch", "room-chat", sees)).toBeNull();
+  });
+});

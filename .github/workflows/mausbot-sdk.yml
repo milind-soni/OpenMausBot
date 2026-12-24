@@ -1,0 +1,341 @@
+name: SDK npm package
+
+# Builds, tests and proves @mausbot/sdk (packages/mausbot-sdk), then publishes it to npm.
+#
+# - Push a tag mausbot-sdk-v<version>, where <version> is packages/mausbot-sdk/package.json's version and the tagged
+#   commit is on main, to publish it. A prerelease (a version with a hyphen, like 0.2.0-rc.4) goes out under the
+#   dist-tag `next`; a plain version under `latest`, applied by npm itself so it never moves `latest` backwards. A
+#   version npm already has stops the run before anything is published.
+# - Run it by hand (Actions → SDK npm package → Run workflow) for a dry run: it does everything up to
+#   `npm publish --dry-run`. It publishes only when run on a mausbot-sdk-v* tag with "dry run" unticked, which is
+#   how to retry a tag whose push run failed at the publish step.
+# - A pull request that changes the package or the platform tests runs everything except the publish job.
+#
+# Jobs: `prove` builds and tests, `dry-run` checks the registry and runs npm's dry run, and `publish` really
+# publishes. Only `publish` holds `id-token: write`, and only it names the `npm-sdk` environment, which the owner
+# limits to mausbot-sdk-v* tags and approves by hand. npm trusts this workflow through the run's OIDC token, so no
+# npm token is stored anywhere. npm matches only the user, repository, workflow file and environment, not the ref,
+# so the environment (named in npm's trusted publisher too) is what keeps a copy of this file on a branch from
+# publishing. The one-time setup on GitHub and npmjs.com is in docs/releasing.md ("SDK package on npm"). The
+# trusted publisher names this file and the environment, so renaming either breaks publishing until npm is told.
+
+on:
+  push:
+    tags: ["mausbot-sdk-v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: prove and pack, never publish. Unticked, it publishes only when run on a mausbot-sdk-v* tag."
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - packages/mausbot-sdk/**
+      - server/platform/**
+      - server/platform.e2e.test.ts
+      - .github/workflows/mausbot-sdk.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mausbot-sdk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prove:
+    name: build, test, pack, install from the tarball
+    # The same Ubuntu as ci.yml's Linux test shards. On ubuntu-latest (26.04) a Cloud-role e2e fixture starts inside a
+    # real bubblewrap box, which those suites do not pass in yet (see the vitest job in ci.yml), and the Team Cloud case
+    # of server/platform.e2e.test.ts fails there with 403 where the shards pass it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      sha256: ${{ steps.tarball.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Check the version against the tag
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./packages/mausbot-sdk/package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::packages/mausbot-sdk/package.json has version '$version', which is not MAJOR.MINOR.PATCH[-PRERELEASE]"; exit 1; }
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "mausbot-sdk-v$version" ]] || {
+              echo "::error::tag $GITHUB_REF_NAME does not match packages/mausbot-sdk/package.json version $version (expected mausbot-sdk-v$version)"; exit 1; }
+          fi
+          echo "@mausbot/sdk $version"
+      # A release tag must point at reviewed code: a commit main already contains. The checkout is shallow, so ask
+      # GitHub to compare instead of walking history: "behind" or "identical" means main contains the commit.
+      - name: Check the tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main" ;;
+            *) echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main (compared with main: $status). Tag a commit on main."; exit 1 ;;
+          esac
+      # The SDK's tests are the server's platform tests: they drive a real in-process server through the SDK's source.
+      # Every file under server/platform/ runs, so a platform test added later is included without editing this.
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Test the SDK against the platform server
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for required in server/platform.e2e.test.ts server/platform/host.test.ts server/platform/admin.test.ts; do
+            test -f "$required" || { echo "::error::$required is missing: the SDK would be published untested"; exit 1; }
+          done
+          for file in server/platform.e2e.test.ts server/platform/*.test.ts; do
+            pnpm exec vitest run "$file"
+          done
+      - name: Build and pack
+        working-directory: packages/mausbot-sdk
+        run: |
+          set -euo pipefail
+          # Build dist/ from src/ with the repository's TypeScript, from clean so nothing stale ships. The build runs
+          # here rather than in prepack so its output cannot mix into the JSON below.
+          rm -rf dist
+          npm run build
+          mkdir -p "$RUNNER_TEMP/sdk"
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP/sdk" > "$RUNNER_TEMP/sdk/pack.json"
+          # Only what a client needs: the manifest, README, LICENSE, and compiled JavaScript with its type
+          # declarations. No sources, tests, source maps or build config.
+          node -e '
+            const [pack] = require(process.argv[1]);
+            const files = pack.files.map((file) => file.path).sort();
+            console.log(files.join("\n") + "\n" + pack.size + " bytes packed, " + pack.unpackedSize + " unpacked");
+            const allowed = /^(package\.json|README\.md|LICENSE|dist\/[\w-]+\.(js|d\.ts))$/;
+            const stray = files.filter((file) => !allowed.test(file));
+            if (stray.length) throw new Error("unexpected files in the tarball: " + stray.join(", "));
+            for (const file of ["package.json", "README.md", "LICENSE", "dist/index.js", "dist/index.d.ts"])
+              if (!files.includes(file)) throw new Error("the tarball is missing " + file);
+            for (const file of files.filter((name) => name.endsWith(".js")))
+              if (!files.includes(file.replace(/\.js$/, ".d.ts"))) throw new Error(file + " has no type declarations");
+          ' "$RUNNER_TEMP/sdk/pack.json"
+      - name: Install the tarball in a clean project and use it
+        run: |
+          set -euo pipefail
+          # Pin the consumer's tools to the repository's versions, then leave the checkout entirely.
+          typescript=$(node -p 'require("./package.json").devDependencies.typescript')
+          types_node=$(node -p 'require("./package.json").devDependencies["@types/node"]')
+          tarball=$(ls "$RUNNER_TEMP"/sdk/mausbot-sdk-*.tgz)
+          consumer=$(mktemp -d)
+          cd "$consumer"
+          echo '{ "name": "sdk-consumer", "private": true, "type": "module" }' > package.json
+          npm install --no-audit --no-fund --ignore-scripts "$tarball" "typescript@$typescript" "@types/node@$types_node"
+          test -z "$(find node_modules/@mausbot/sdk -name '*.ts' ! -name '*.d.ts')"
+
+          # ESM, the way the package is meant to be used. No server: a stand-in fetch answers.
+          cat > smoke.mjs <<'EOF'
+          import assert from "node:assert/strict";
+          import { MausBotError, createAdminClient, createMonitorClient, createPlatformClient, createSessionClient,
+            createTenantRouter, createWorkflowWorker, mcpAction } from "@mausbot/sdk";
+          for (const fn of [createAdminClient, createMonitorClient, createSessionClient, createTenantRouter, createWorkflowWorker, mcpAction])
+            assert.equal(typeof fn, "function");
+          const seen = [];
+          const fetch = async (url, init) => {
+            seen.push({ url, init });
+            return url.endsWith("/installation")
+              ? Response.json({ id: "installation-1", tenant: "tenant-a" })
+              : Response.json({ error: "not_found" }, { status: 404 });
+          };
+          const client = createPlatformClient({ endpoint: "https://platform.example/v1/", tenant: "tenant-a", token: "backend-key", fetch });
+          assert.deepEqual(await client.installation(), { id: "installation-1", tenant: "tenant-a" });
+          assert.equal(seen[0].url, "https://platform.example/v1/installation");
+          assert.equal(seen[0].init.headers.get("authorization"), "Bearer backend-key");
+          assert.equal(seen[0].init.headers.get("x-omb-tenant"), "tenant-a");
+          await assert.rejects(client.get("run-1"), (error) => error instanceof MausBotError && error.status === 404 && error.code === "not_found");
+          assert.throws(() => createPlatformClient({ endpoint: "http://platform.example", token: "backend-key", fetch }), TypeError);
+          console.log("ESM import and a stand-in call work");
+          EOF
+          node smoke.mjs
+
+          # The package is ESM only (its exports offer no require condition), as its README says: require() is refused
+          # and CommonJS code reaches it with import().
+          cat > smoke.cjs <<'EOF'
+          const assert = require("node:assert/strict");
+          assert.throws(() => require("@mausbot/sdk"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+          import("@mausbot/sdk").then((sdk) => {
+            assert.equal(typeof sdk.createPlatformClient, "function");
+            console.log("CommonJS dynamic import works");
+          });
+          EOF
+          node smoke.cjs
+
+          # A TypeScript consumer resolves the declarations through the package's exports.
+          cat > check.ts <<'EOF'
+          import { createPlatformClient, MausBotError, type Run } from "@mausbot/sdk";
+          const client = createPlatformClient({ endpoint: "https://platform.example", token: "backend-key" });
+          const run: Promise<Run> = client.get("run-1");
+          export { run, MausBotError };
+          EOF
+          echo '{ "compilerOptions": { "module": "NodeNext", "moduleResolution": "NodeNext", "target": "ES2022", "strict": true, "noEmit": true, "types": ["node"] }, "files": ["check.ts"] }' > tsconfig.json
+          npx --no-install tsc -p tsconfig.json
+          echo "TypeScript resolves the declarations"
+      - name: Record the tarball's checksum
+        id: tarball
+        run: |
+          set -euo pipefail
+          sum=$(sha256sum "$RUNNER_TEMP"/sdk/mausbot-sdk-*.tgz | cut -d' ' -f1)
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          echo "sha256 $sum"
+      - name: Keep the proven tarball
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mausbot-sdk-package
+          path: ${{ runner.temp }}/sdk/mausbot-sdk-*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  dry-run:
+    name: check the registry, npm dry run
+    needs: prove
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      dist_tag: ${{ steps.plan.outputs.dist_tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: mausbot-sdk-package
+          path: sdk
+      - name: Check the tarball is the one proved
+        env:
+          EXPECTED: ${{ needs.prove.outputs.sha256 }}
+        run: echo "$EXPECTED  $(ls sdk/mausbot-sdk-*.tgz)" | sha256sum -c
+      - name: Decide what to publish
+        id: plan
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          tarball=$(ls sdk/mausbot-sdk-*.tgz)
+          name=$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
+          version=$(tar -xzOf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          [[ "$name" == "@mausbot/sdk" ]] || { echo "::error::the tarball is $name, not @mausbot/sdk"; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::the tarball's version '$version' is not MAJOR.MINOR.PATCH[-PRERELEASE]"; exit 1; }
+          # CI publishes a prerelease under `next` and never points `latest` at one; moving `latest` by hand is the
+          # owner's choice (docs/releasing.md).
+          if [[ "$version" == *-* ]]; then dist_tag=next; else dist_tag=latest; fi
+          # Only a push or manual run on the tag of this exact version publishes, and a manual run only with dry run off.
+          publish=false
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" && "$GITHUB_REF" == "refs/tags/mausbot-sdk-v$version" && "$DRY_RUN" != "true" ]]; then
+            publish=true
+          fi
+          {
+            echo "version=$version"
+            echo "dist_tag=$dist_tag"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "@mausbot/sdk $version, dist-tag $dist_tag, publish=$publish"
+      - name: Check npm does not already have this version
+        id: registry
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PUBLISH: ${{ steps.plan.outputs.publish }}
+        run: |
+          set -euo pipefail
+          # npm refuses to publish over an existing version anyway; this says so plainly, before anything is sent.
+          status=$(curl -sS -o packument.json -w '%{http_code}' https://registry.npmjs.org/@mausbot%2fsdk)
+          case "$status" in
+            200)
+              if node -e 'process.exit(JSON.parse(require("fs").readFileSync("packument.json", "utf8")).versions?.[process.argv[1]] ? 0 : 1)' "$VERSION"; then
+                message="@mausbot/sdk@$VERSION is already on npm. Versions cannot be replaced: raise the version in packages/mausbot-sdk/package.json and tag that."
+                if [[ "$PUBLISH" == "true" ]]; then echo "::error::$message"; exit 1; fi
+                echo "::warning::$message"
+                echo "exists=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "@mausbot/sdk@$VERSION is not on npm yet"
+              fi
+              ;;
+            404)
+              message="@mausbot/sdk is not on npm at all yet. Its first version has to be published by hand before npm can trust this workflow: see docs/releasing.md, \"SDK package on npm\"."
+              if [[ "$PUBLISH" == "true" ]]; then echo "::error::$message"; exit 1; fi
+              echo "::notice::$message"
+              ;;
+            *)
+              echo "::error::the npm registry answered HTTP $status for @mausbot/sdk; not publishing blind"; exit 1
+              ;;
+          esac
+      # npm's dry run refuses a plain version the registry already has (it does not check prereleases), so a dry run of
+      # an unchanged main after a release would fail for no fault of its own; the step above has already said so.
+      # This job holds no OIDC token, so the dry run publishes nothing and authenticates as no one.
+      - name: Dry run
+        if: steps.registry.outputs.exists != 'true'
+        env:
+          DIST_TAG: ${{ steps.plan.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          tag=()
+          if [[ "$DIST_TAG" == next ]]; then tag=(--tag next); fi
+          npm publish "$PWD/$(ls sdk/mausbot-sdk-*.tgz)" --dry-run --access public ${tag[@]+"${tag[@]}"}
+
+  publish:
+    name: publish to npm
+    needs: [prove, dry-run]
+    if: needs.dry-run.outputs.publish == 'true' && vars.MAUSBOT_SDK_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The owner limits this environment to mausbot-sdk-v* tags and approves each run; npm's trusted publisher names it.
+    environment: npm-sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: mausbot-sdk-package
+          path: sdk
+      - name: Check the tarball is the one proved
+        env:
+          EXPECTED: ${{ needs.prove.outputs.sha256 }}
+        run: echo "$EXPECTED  $(ls sdk/mausbot-sdk-*.tgz)" | sha256sum -c
+      # Trusted publishing needs npm 11.5.1 or later; Node 24 ships a newer one.
+      - name: Check the npm version
+        run: |
+          set -euo pipefail
+          npm --version
+          node -e '
+            const [major, minor, patch] = process.argv[1].split(".").map(Number);
+            if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1))))
+              throw new Error("npm " + process.argv[1] + " is older than 11.5.1, which trusted publishing needs");
+          ' "$(npm --version)"
+      - name: Publish to npm
+        env:
+          VERSION: ${{ needs.dry-run.outputs.version }}
+          DIST_TAG: ${{ needs.dry-run.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          # The approval may have waited: check the tag and the registry once more right before sending.
+          [[ "$GITHUB_REF" == "refs/tags/mausbot-sdk-v$VERSION" ]] || { echo "::error::$GITHUB_REF is not the tag of $VERSION"; exit 1; }
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@mausbot%2fsdk/$VERSION")
+          case "$status" in
+            404) ;;
+            200) echo "::error::@mausbot/sdk@$VERSION is already on npm"; exit 1 ;;
+            *) echo "::error::npm registry lookup returned HTTP $status"; exit 1 ;;
+          esac
+          # A prerelease goes under `next`. A plain version gets no --tag: npm then applies `latest` itself, and
+          # refuses to move it back below a higher version already published.
+          tag=()
+          if [[ "$DIST_TAG" == next ]]; then tag=(--tag next); fi
+          npm publish "$PWD/$(ls sdk/mausbot-sdk-*.tgz)" --access public --provenance ${tag[@]+"${tag[@]}"}

@@ -117,6 +117,12 @@ describe("the Windows launcher that has no console", () => {
     const engine = ["--remote-debugging-port=0", "--window-size=1280,720", "--user-data-dir=C:\\Users\\Ada 100%\\profile\\", "--x=it's \"quoted\" %PATH% ^&|<>"];
     expect(spawnSync(path, [standIn, ...engine], { windowsHide: true }).status).toBe(7);
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([...engine, ...launcherFlags(flagged, "win32")]);
+    const flagsPath = join(folder, "profile folder", "chrome-launcher.args");
+    const packaged = { ...flagged, language: "de-DE" };
+    writeLauncher(path, packaged, "win32", flagsPath);
+    const env = { ...process.env, OMB_CHROME_LAUNCHER_ARGS: flagsPath };
+    expect(spawnSync(path, [standIn, ...engine], { windowsHide: true, env }).status).toBe(7);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([...engine, ...launcherFlags(packaged, "win32")]);
   }, 120_000);
 });
 

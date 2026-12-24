@@ -222,3 +222,11 @@ export function obsidianNoteUrl(rawUrl) {
   }
   return url.toString();
 }
+
+export function locationPermission(contents, page, current) {
+  return (sender, permission, origin, details) => Boolean(
+    sender === contents && permission === "geolocation" && details?.isMainFrame === true &&
+    details.requestingUrl === page && contents.getURL() === page &&
+    (origin === page || origin === "file://" || origin === "file:///") && current()
+  );
+}

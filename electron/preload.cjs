@@ -39,6 +39,10 @@ ipcRenderer.on("places-together:new-bot", () => {
 });
 ipcRenderer.on("places-together:new-bot-cancel", () => { pendingNewBotAt = null; });
 let pendingNotificationOpen = null;
+const notificationDenyListeners = new Set();
+ipcRenderer.on("desktop-notifications:deny", (_event, target) => {
+  for (const listener of notificationDenyListeners) listener(target);
+});
 const notificationOpenListeners = new Set();
 ipcRenderer.on("desktop-notifications:open", (_event, target) => {
   if (!notificationOpenListeners.size) {
@@ -391,9 +395,11 @@ const bridge = {
     input: (serial, payload) =>
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
+  meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),
+  ...(process.platform === "darwin" ? { speechTurn: (turn) => ipcRenderer.invoke("speech:turn", turn) } : {}),
   onSpeechTranscript: hear("speech:transcript"),
   onSpeechEnd: hear("speech:end"),
   talkShortcut: {
@@ -495,6 +501,7 @@ const bridge = {
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
+  openFileInApp: (filePath) => ipcRenderer.invoke("desktop:open-file", filePath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),
   // This app's own logs folder (server.log, desktop-crashes.log, updater.log); the page names no path.
   openLogsFolder: () => ipcRenderer.invoke("desktop:open-logs"),
@@ -834,6 +841,10 @@ const bridge = {
       ? ipcRenderer.invoke("lend:allow-screen", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to allow this.")),
     choose: id => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("lend:choose", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to choose this.")),
+    pause: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:pause", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to pause.")),
+    resume: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:resume", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to resume.")),
     wish: isLocalPage ? (address, on) => ipcRenderer.invoke("lend:wish", String(address ?? ""), on === true) : undefined,
   },
   confirm: message => ipcRenderer.invoke("dialog:confirm", message),
@@ -876,6 +887,10 @@ const bridge = {
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
+    onDeny: (cb) => {
+      notificationDenyListeners.add(cb);
+      return () => notificationDenyListeners.delete(cb);
+    },
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {

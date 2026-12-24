@@ -42,7 +42,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import type { CalendarCall, CalendarCallAttachment, CalendarCallInput } from "@/lib/calendar-calls";
-import { isDone } from "@/lib/automations";
+import { isDone } from "@/lib/automations"; import { ROUTINE_BOTS_MAX, routineBotList, routineBotsField, routineTakesSeveralBots } from "@/lib/routine-bots";
 import { cn } from "@/lib/cn";
 import {
   imageAttachmentFromFile,
@@ -64,7 +64,7 @@ import {
 import { limitResetWhen } from "@/lib/limit-resets";
 import { LimitResetFields, type LimitResetChoice } from "./routines/LimitResetFields"; import { RecentRunRow } from "./routines/RecentRunRow";
 import { DAY_NAMES, dayName, durationLabel, niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
-import { Select } from "./Select"; import { RoutineComputerChoice } from "./routines/RoutineComputerChoice"; import { RoutineCheckAccountsField } from "./routines/RoutineCheckAccounts";
+import { Select } from "./Select"; import { RoutineComputerChoice } from "./routines/RoutineComputerChoice"; import { RoutineCheckAccountsField } from "./routines/RoutineCheckAccounts"; import { RoutineMisfireField } from "./routines/RoutineMisfireField";
 import {
   type Routine,
   type RoutineContextAttachment,
@@ -75,7 +75,7 @@ import {
   type RoutineScheduleInput,
   type RoutineTarget,
 } from "@/lib/routines"; import { ROUTINE_GOAL_RUN_LIMIT_MINUTES, ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MINUTES } from "@/lib/routines";
-import { api, openBotThread, openThread, type Bot, type Group } from "@/state/store"; import { useStoreRef } from "@/state/store-ref";
+import { api, openBotThread, openThread, type Bot } from "@/state/store"; import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { RoutineScheduleNote } from "./RoutineScheduleNote";
 import { statusState } from "./routines/CalendarEventCard";
@@ -87,7 +87,6 @@ const INTERVAL_PRESETS = [5, 10, 15, 30, 60];
 const EVENT_DURATION_OPTIONS = Array.from({ length: 240 / CALENDAR_SLOT_MINUTES }, (_, index) => (index + 1) * CALENDAR_SLOT_MINUTES), RUN_LIMIT_OPTIONS = [...EVENT_DURATION_OPTIONS, 300, 360, 480, 720, ROUTINE_RUN_LIMIT_MAX_MINUTES];
 
 export type EventKind = "routine" | "call";
-export type RoutinesLayout = "day" | "week" | "list";
 type CalendarRecurrenceChoice = "none" | "daily" | "weekdays" | "weekly" | "custom";
 type RecurrenceChoice = CalendarRecurrenceChoice | "interval" | "limit_reset" | CronChoice;
 type IntervalDayChoice = "every-day" | "weekdays" | "custom";
@@ -296,7 +295,7 @@ export function EventEditor({
     existingRoutine?.timeoutMinutes ?? null,
   );
   const [intervalTimeoutDefaultApplied, setIntervalTimeoutDefaultApplied] = useState(Boolean(existingRoutine));
-  const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {});
+  const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {}); const [misfire, setMisfire] = useState<"skip" | "catch_up">(existingRoutine?.misfire ?? "catch_up"); const [catchUpMaxMinutes, setCatchUpMaxMinutes] = useState<number | null>(existingRoutine?.catchUpMaxMinutes ?? null);
   const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
   const [sameConversation, setSameConversation] = useState(existingRoutine ? existingRoutine.sameConversation === true : true);
   const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [pushLine, setPushLine] = useState(existingRoutine?.pushLine ?? ""); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
@@ -317,15 +316,15 @@ export function EventEditor({
   const [intervalEndDate, setIntervalEndDate] = useState(() => schedule.type === "interval" && schedule.endsAt != null
     ? toLocalDateInput(schedule.endsAt)
     : toLocalDateInput(addDays(startOfDay(Math.max(Date.now(), initialAt)), 7)));
-  const [botIds, setBotIds] = useState(lockedBotId ? [lockedBotId] : existingRoutine ? [existingRoutine.botId] : existingCall?.botIds ?? seed.botIds);
+  const [botIds, setBotIds] = useState(lockedBotId ? [lockedBotId] : existingRoutine ? routineBotList(existingRoutine) : existingCall?.botIds ?? seed.botIds);
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(seed.routine?.modelSelection ?? null);
   const [resultsThreadId, setResultsThreadId] = useState<string | null | undefined>(() => (existingRoutine ? existingRoutine.resultsThreadId : seed.resultsThreadId ?? resultsOfPlace(store.state(), botIds[0])) ?? null);
   const selectBots = (ids: string[]) => {
     if (ids[0] !== botIds[0]) { setResultsThreadId(resultsOfPlace(store.state(), ids[0]) ?? null); if (!existingRoutine) setModelSelection(null); }
-    setBotIds(ids);
+    setBotIds(kind === "routine" ? ids.slice(0, ROUTINE_BOTS_MAX) : ids);
   };
   const [routineTarget, setRoutineTarget] = useState<RoutineTarget>(existingRoutine?.target ?? seed.target ?? "bot");
-  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? seed.groupId ?? "");
+  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? seed.groupId ?? ""); const severalBots = kind === "routine" && !creatingBot && !lockedBotId && routineTakesSeveralBots(routineTarget, recurrence === "limit_reset", existingRoutine), chosenBots = kind === "routine" && !severalBots ? botIds.slice(0, 1) : botIds, keptBots = lockedBotId && existingRoutine ? routineBotList(existingRoutine) : chosenBots // A locked editor keeps the routine's other bots, so their limits still apply.
   const [runOn, setRunOn] = useState<RoutineRunOn>(existingRoutine?.runOn ?? defaultRunOn ?? "maus"); const [computer, setComputer] = useState<RoutineComputer | null>(existingRoutine?.computer ?? null);
   const [attachments, setAttachments] = useState<Array<RoutineContextAttachment | CalendarCallAttachment>>(
     existingRoutine && existingRoutine.target !== "bot" ? [] : existingRoutine?.attachments ?? existingCall?.attachments ?? [],
@@ -336,18 +335,18 @@ export function EventEditor({
   const [attachmentPendingCount, setAttachmentPendingCount] = useState(0);
   const attachmentPending = attachmentPendingCount > 0;
   const fileInput = useRef<HTMLInputElement>(null);
-  const modelEditable = !creatingBot && !existingRoutine?.botIds?.length;
+  const modelEditable = !creatingBot && keptBots.length < 2;
   const modelAllowed = kind === "routine" && routineTarget === "bot" && recurrence !== "limit_reset" && modelEditable;
   const convertingType = existingRoutine?.target === "bot" && existingRoutine.schedule.type !== "limit_reset" && (routineTarget !== "bot" || recurrence === "limit_reset");
   // Hiding the field does not mean the person chose default. Only a change to an incompatible routine type clears it.
   const selectedModel = modelAllowed ? modelSelection : modelEditable && convertingType ? null : existingRoutine?.modelSelection ?? null;
   const modelChanged = modelEditable && !sameRoutineModel(existingRoutine?.modelSelection, selectedModel);
-  const cloudReady = Boolean(state.config?.box.configured && botIds.length > 0 && botIds.every(id => boatCapableEngine(state.instances, (selectedModel ?? bots.find(bot => bot.id === id)?.modelSelection)?.instanceId)?.snapshot.state === "available"));
+  const cloudReady = Boolean(state.config?.box.configured && keptBots.length > 0 && keptBots.every(id => boatCapableEngine(state.instances, (selectedModel ?? bots.find(bot => bot.id === id)?.modelSelection)?.instanceId)?.snapshot.state === "available"));
   const rooms = state.groups.filter(roomCanRunGoal);
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
   const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage; const ownerBotId = isRoomMessage && selectedRoom && !roomMembers.some((bot) => bot.id === botIds[0]) ? preferredRoomLead(selectedRoom, state.bots, botIds[0])?.id ?? "" : botIds[0] ?? "";
-  const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset";
+  const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset" && keptBots.length < 2;
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
   const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
@@ -477,7 +476,7 @@ export function EventEditor({
           prompt: description,
           target: routineTarget,
           botId: isRoomMessage ? ownerBotId : lockedBotId ?? botIds[0] ?? "",
-          ...(routineTarget !== "bot" && existingRoutine?.botIds?.length ? { botIds: [] } : {}), ...(isRoomMessage && !existingRoutine && description === seed.description && seed.mentions?.length ? { mentions: seed.mentions } : {}),
+          ...(routineTarget === "bot" ? (lockedBotId ? {} : routineBotsField(chosenBots, existingRoutine)) : existingRoutine?.botIds?.length ? { botIds: [] } : {}), ...(isRoomMessage && !existingRoutine && description === seed.description && seed.mentions?.length ? { mentions: seed.mentions } : {}),
           groupId: routineTarget !== "bot" && groupId ? groupId : null,
           runOn: routineTarget !== "bot" ? "maus" : runOn,
           ...(modelChanged ? { modelSelection: selectedModel } : {}),
@@ -485,7 +484,7 @@ export function EventEditor({
           schedule: nextSchedule,
           durationMinutes,
           timeoutMinutes,
-          overlap, ...(existingRoutine?.checks ? { accounts: Object.keys(checkAccounts).length ? checkAccounts : null } : {}),
+          overlap, ...(existingRoutine?.checks ? { accounts: Object.keys(checkAccounts).length ? checkAccounts : null } : {}), misfire, ...(misfire === "catch_up" && catchUpMaxMinutes ? { catchUpMaxMinutes } : existingRoutine ? { catchUpMaxMinutes: null } : {}),
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           sameConversation: showSameConversation ? sameConversation
             : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
@@ -607,7 +606,7 @@ export function EventEditor({
                   <option value="weekly">{t("routines.schedule.weeklyOn", { day: dayName(new Date(at).getDay()) })}</option>
                   <option value="custom">{t("routines.repeat.selectedWeekdays")}</option>
                   {kind === "routine" && <><option value="monthly">{t("routines.repeat.monthly")}</option><option value="yearly">{t("routines.repeat.yearly")}</option><option value="cron">{t("routines.repeat.customCron")}</option></>}
-                  {kind === "routine" && <option value="limit_reset">{t("routines.limitReset.option")}</option>}
+                  {kind === "routine" && (keptBots.length < 2 || recurrence === "limit_reset") && <option value="limit_reset">{t("routines.limitReset.option")}</option>}
                 </Select>
               </div>
   );
@@ -780,7 +779,7 @@ export function EventEditor({
                         </Select>
                       </label>
                       <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">{t(overlap === "queue" ? "routines.overlapQueueHelp" : "routines.overlapSkipHelp")}</p>
-                    </div>}
+                    </div>}{recurrence !== "none" && recurrence !== "limit_reset" && <RoutineMisfireField misfire={misfire} catchUpMaxMinutes={catchUpMaxMinutes} onMisfire={setMisfire} onCatchUpMaxMinutes={setCatchUpMaxMinutes} />}
                     {recurrence !== "none" && <label className="mt-3 flex items-start gap-2 text-[12px] text-ink">
                       <input type="checkbox" aria-label={t("routines.runOnStartupLabel")} checked={runOnStartup} onChange={(event) => setRunOnStartup(event.target.checked)} className="mt-0.5 accent-accent" />
                       <span>
@@ -928,8 +927,8 @@ export function EventEditor({
                   <div className="mb-2 text-[13px] font-medium text-ink">{kind === "routine" ? (advanced ? t("routines.event.assignBot") : t("routines.editor.who")) : t("routines.event.addGuests")}</div>
                   {bots.length > 0 ? (
                 <>
-                  <BotPicker bots={bots} selected={botIds} multiple={kind === "call"} locked={Boolean(lockedBotId)} onChange={selectBots} />
-                  <div className="mt-2 text-[12px] text-ink-secondary">{kind === "routine" ? t("routines.event.botOwnsRuns") : t(selectedBots.length === 0 ? "routines.event.invitedNone" : selectedBots.length === 1 ? "routines.event.invitedOne" : "routines.event.invitedMany", { count: selectedBots.length })}</div>{kind === "routine" && <RoutineAudience team={state.config?.team} bot={selectedBots[0]} value={resultsThreadId} madeIn={existingRoutine?.sourceThreadId} />}
+                  <BotPicker bots={bots} selected={chosenBots} multiple={kind === "call" || severalBots} locked={Boolean(lockedBotId)} onChange={selectBots} />
+                  <div className="mt-2 text-[12px] text-ink-secondary">{kind === "routine" ? (chosenBots.length > 1 ? t("routines.event.botsOwnRuns", { count: chosenBots.length }) : t("routines.event.botOwnsRuns")) : t(selectedBots.length === 0 ? "routines.event.invitedNone" : selectedBots.length === 1 ? "routines.event.invitedOne" : "routines.event.invitedMany", { count: selectedBots.length })}</div>{kind === "routine" && <RoutineAudience team={state.config?.team} bot={selectedBots[0]} value={resultsThreadId} madeIn={existingRoutine?.sourceThreadId} />}
                 </>
               ) : (
                 <button type="button" onClick={() => { dispatch({ type: "newBot" }); onClose(); }} className="w-full rounded-xl border border-dashed border-accent/45 bg-accent/[0.06] px-4 py-4 text-left hover:bg-accent/10">
@@ -1380,53 +1379,6 @@ function DrawerField({ label, action, children }: { label: string; action?: Reac
       </div>
       {children}
     </section>
-  );
-}
-
-export function PausedList({
-  routines,
-  bots,
-  groups,
-  onClose,
-  onEdit,
-  onOpenRoom,
-}: {
-  routines: Routine[];
-  bots: Bot[];
-  groups: Group[];
-  onClose: () => void;
-  onEdit: (routine: Routine) => void;
-  onOpenRoom: (id: string) => void;
-}) {
-  const dispatch = useStoreDispatch();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useModalDialog(dialogRef, onClose);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("routines.paused.title")} tabIndex={-1} className="w-full max-w-[520px] rounded-2xl border border-hairline/60 bg-panel shadow-2xl">
-        <div className="flex items-center justify-between border-b border-hairline/40 px-5 py-4"><div><div className="text-[16px] font-semibold text-ink">{t("routines.paused.title")}</div><div className="mt-0.5 text-[12px] text-ink-secondary">{t("routines.paused.help")}</div></div><button onClick={onClose} className="rounded-full p-2 text-ink-secondary hover:bg-raised" aria-label={t("routines.paused.close")}><X size={17} /></button></div>
-        <div className="max-h-[55vh] space-y-1 overflow-y-auto p-3">
-          {routines.map((routine) => {
-            const bot = bots.find((candidate) => candidate.id === routine.botId);
-            const room = routine.target !== "bot"
-              ? groups.find((candidate) => candidate.id === routine.groupId)
-              : undefined;
-            return (
-              <div key={routine.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-raised/60">
-                {room ? <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent/12 text-accent"><UsersRound size={17} /></span> : bot && <BotAvatar bot={bot} state="sleeping" size={36} animated={false} />}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium text-ink">{routine.name}</div>
-                  <div className="mt-0.5 truncate text-[11px] text-ink-secondary">{room ? `${t(routine.target === "room-message" ? "routines.editor.roomMessage" : "routines.editor.teamGoal")} · ${room.name} · ` : ""}{scheduleLabel(routine.schedule)}</div>
-                </div>
-                {room && <button onClick={() => { onOpenRoom(room.id); onClose(); }} className="rounded-lg px-2 py-1.5 text-[11px] text-ink-secondary hover:bg-inset">{t("routines.group")}</button>}
-                <button onClick={() => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: true } })} className="rounded-lg bg-accent/15 px-2.5 py-1.5 text-[11px] font-medium text-accent">{t("routines.resume")}</button>
-                <button onClick={() => onEdit(routine)} className="rounded-lg px-2 py-1.5 text-[11px] text-ink-secondary hover:bg-inset">{t("routines.edit")}</button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
   );
 }
 

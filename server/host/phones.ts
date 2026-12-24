@@ -1,10 +1,12 @@
+import { desktopLocation } from "../phones/desktop-location.ts";
 // The owner's paired phones as bot tools, wired once by server/index.ts: the registry and the jobs a phone polls, which
 // sends came from a phone, whose turn may reach the phones, what a turn mounts and is told, and the /api/phones routes.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { cloudHomeLendingRefusal, createCloudRoutineAuthors, type CloudLendingRefusal, type CloudLendingTurn } from "../cloud-lending.ts";
+import { ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
+import { cloudHomeOwnTurnRefusal, cloudHomeLendingRefusal, createCloudRoutineAuthors, type CloudLendingRefusal, type CloudLendingTurn } from "../cloud-lending.ts";
 import { personKey } from "../person-key.ts";
 import type { PhoneBot, PhonePlace } from "../phones/access.ts";
 import { createPhoneHost } from "../phones/host.ts";
@@ -47,7 +49,7 @@ export interface PhonesDeps {
   /** The harness's record says this turn's work came from the user. */
   originIsUser(turn: Turn): boolean;
   /** The thread's latest direct request: the line it answers, a routine's trigger, where its work came from. */
-  request(threadId: string): { messageId?: string; automation?: unknown; origin?: { kind: string } } | undefined;
+  request(threadId: string): { generation?: string; kind?: string; personLine?: true; messageId?: string; automation?: unknown; origin?: { kind: string } } | undefined;
   /** Nudges the owner's open apps: a job is waiting for a phone. */
   nudge(frame: { kind: "device.job"; phone: string; id: string }): void;
   /** Mints the turn's device capability. */
@@ -111,7 +113,11 @@ export function createPhones(deps: PhonesDeps) {
   }
 
   function desktopRefusal(turn: Turn, counts: (session: ReturnType<PhonesDeps["sessions"]["list"]>[number]) => boolean): TurnOwnerRefusal | null {
-    const lending = desktopLendingTurn({ ...deps.cloudLendingTurn(turn), thread: store.messagesFor(turn.threadId) }, {
+    return cloudHomeLendingRefusal(desktopTurn(turn, counts));
+  }
+
+  function desktopTurn(turn: Turn, counts: (session: ReturnType<PhonesDeps["sessions"]["list"]>[number]) => boolean) {
+    return desktopLendingTurn({ ...deps.cloudLendingTurn(turn), thread: store.messagesFor(turn.threadId) }, {
       adminPersons: () => new Set(deps.sessions.list().filter(counts).map((session) => personKey(session))),
       originIsUser: () => deps.originIsUser(turn),
       ownerWrote: (id) => {
@@ -119,7 +125,29 @@ export function createPhones(deps: PhonesDeps) {
         return Boolean(routine && routineAuthors?.authored(routine.id, routine));
       },
     });
-    return cloudHomeLendingRefusal(lending);
+  }
+
+  function ownerAfterPeer(turn: Turn): boolean {
+    const { threadId, generation } = turn;
+    const request = deps.request(threadId);
+    if (!request?.personLine || request.kind !== "person" || request.generation !== generation || request.automation !== undefined
+      || !deps.originIsUser(turn) || store.groupByThread(threadId) || turnOwnerRefusal(turn) !== "someone-else") return false;
+    const lines = store.messagesFor(threadId);
+    const index = lines.findIndex(line => line.id === request.messageId);
+    const line = lines[index];
+    if (!line || line.role !== "user" || line.kind !== "text" || line.peerAsk || line.relayed || line.via || line.aside
+      || line.automated || line.steered || !line.sendId || !line.text) return false;
+    if (line.sender?.id ? !settingsSessionLine(threadId, line.sendId, line.text, line.sender.id)
+      : deps.cloudHome || !ownWindowLine(threadId, line)) return false;
+
+    const base = deps.cloudLendingTurn(turn);
+    if (base.botOpened || base.request?.messageId !== line.id) return false;
+    const judged = deps.cloudHome ? base : desktopTurn(turn, session => session.scopes.includes("admin"));
+    // Only earlier teammate lines may be omitted. Never drop card answers, outside reports or a new hand-off.
+    const peers = new Set(lines.slice(0, index).filter(prior => prior.role === "user" && prior.peerAsk?.botId
+      && !prior.sender && !prior.card && !prior.relayed && !prior.via && !prior.automated && !prior.webhookPost).map(prior => prior.id));
+    const thread = judged.thread.filter(message => !peers.has(message.id));
+    return peers.size > 0 && cloudHomeOwnTurnRefusal({ ...judged, thread }) === null;
   }
 
   const fromPhone = (auth: RequestAuth): boolean => {
@@ -128,6 +156,7 @@ export function createPhones(deps: PhonesDeps) {
   };
 
   const host = createPhoneHost({
+    desktopLocation: deps.shared || deps.cloudHome ? undefined : desktopLocation,
     registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
     inRoom: (threadId) => Boolean(store.groupByThread(threadId)),
     appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); },
@@ -152,6 +181,7 @@ export function createPhones(deps: PhonesDeps) {
     turnOwner,
     turnOwnerRefusal,
     turnOwnerRefusalWords,
+    ownerAfterPeer,
     /** Where the person is, from where the turn came from: the phone's send, the person at the computer, or nobody. */
     place(threadId: string, personAsked: boolean): PhonePlace {
       const request = deps.request(threadId);

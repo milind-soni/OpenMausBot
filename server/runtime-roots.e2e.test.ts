@@ -902,3 +902,32 @@ it("T12 a turn the watchdog stops after it posted a sign-in card fails as stalle
   expect(done.body).toEqual({ done: true, resumed: false });
   await answerStartsNothing(f, job);
 }, { fake: STALL_CLOCK }), hostTimeout(60_000));
+
+it.each([false, true])("reports the outcome of a stalled owner API turn after delegation (failure: %s)", (failure) => scenario(async f => {
+  const mira = (await f.cli("new-bot", "--name", "Mira", "--section", "Engineering")).bot;
+  const path = `/api/bots/${f.clive.id}`;
+  expect((await f.api("PATCH", path, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true })).status).toBe(200);
+  f.script(f.clive.id,
+    { key: "C1", match: [SETTLED, "EXPORT-RESULT"], ...(failure ? { failWith: "private runtime failure" } : { reply: "Export ready" }) },
+    { key: "C0", match: ["API-EXPORT"], steps: [{ arguments: { bot_ids: [mira.id], message: "Prepare the export" } }],
+      gateFile: f.gate("c0"), reply: "Never delivered" });
+  f.script(mira.id, { key: "M1", match: ["Prepare the export"], reply: "EXPORT-RESULT" });
+  const { url, key } = (await f.api("POST", path + "/bot-api", { enabled: true })).body;
+  expect((await f.api("POST", path + "/bot-api/acts-as-owner", { enabled: true })).status).toBe(200);
+  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+  const pending = fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ message: "API-EXPORT: have Mira prepare the export", wait: 100 }) });
+  await expect.poll(() => f.db().assignments.find((row: Row) => row.parentId)?.status, { timeout: 30_000 }).toBe("completed");
+  const marker = join(f.dataDir, "stall-turns");
+  writeFileSync(marker, "now");
+  const response = await pending.finally(() => rmSync(marker, { force: true }));
+  expect(response.status).toBe(502);
+  const thread = f.roots()[0].assignee.destination.threadId;
+  expect(await response.json()).toMatchObject({ thread, error: expect.stringMatching(/could not answer/) });
+  await expect.poll(async () => {
+    const read = await fetch(url + "?thread=" + thread, { headers, signal: AbortSignal.timeout(5_000) });
+    return { status: read.status, body: await read.json() };
+  }, { timeout: 20_000 }).toMatchObject(failure
+    ? { status: 502, body: { error: expect.stringMatching(/could not answer/) } }
+    : { status: 200, body: { thread, reply: expect.stringContaining("Export ready") } });
+  expect(f.db().assignments.filter((row: Row) => row.parentId)).toHaveLength(1);
+}, { fake: STALL_CLOCK }), hostTimeout(120_000));

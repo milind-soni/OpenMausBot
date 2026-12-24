@@ -267,6 +267,7 @@ export class BrowserService {
     };
     run.offs.push(browser.onPage((page) => adopt(page, "agent")));
     run.offs.push(browser.onPageClosed((page) => {
+      this.#holds.drop(profile.session, page.targetId);
       if (profile.tabs.remove(page.targetId)) profile.hub.tabsChanged();
     }));
     if (browser.downloads) run.offs.push(browser.downloads.onChange((download) => profile.hub.downloaded(download)));
@@ -344,6 +345,7 @@ export class BrowserService {
     if (profile.run !== run) return;
     for (const off of run.offs) off();
     profile.run = null;
+    this.#holds.drop(profile.session);
     profile.tabs.clear();
     this.#lastCookieSnapshot.delete(profile.key);
     if (run.closing) return;
@@ -385,7 +387,10 @@ export class BrowserService {
         }
         await opening?.catch(() => undefined);
       } finally {
-        if (profile.run === run) profile.run = null;
+        if (profile.run === run) {
+          this.#holds.drop(profile.session);
+          profile.run = null;
+        }
         profile.tabs.clear();
         if (reopened) profile.reopened = reopened;
         if (run || opening || erase) {
@@ -734,7 +739,7 @@ export class BrowserService {
   // Preview frames and fill_login.
 
   /** Never starts a browser, and never while a bot call, a person or a filled secret is on it. */
-  async previewFrame(session: string): Promise<{ png: string; format: "jpeg" }> {
+  async previewFrame(session: string, audience?: "room"): Promise<{ png: string; format: "jpeg" }> {
     const profile = this.#bySession(session);
     const tab = profile?.run ? profile.active() : null;
     if (!profile || !tab) throw new Error("the browser has no open page to picture");
@@ -744,9 +749,13 @@ export class BrowserService {
     if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
     return profile.control.agent(tab, async () => {
       if (tab.page.dialogs.pending) throw new Error("a dialog is open on the page");
-      if (await tab.page.secrets.present(tab.page.frames)) throw new Error("a filled secret is on the page");
-      const shot = await profile.hub.paused(tab, () => tab.page.screenshot({ format: "jpeg", quality: 80 }));
-      return { png: shot.data.toString("base64"), format: "jpeg" as const };
+      const capture = async () => {
+        if (await tab.page.secrets.present(tab.page.frames)) throw new Error("a filled secret is on the page");
+        const shot = await profile.hub.paused(tab, () => tab.page.screenshot({ format: "jpeg", quality: 80 }));
+        return { png: shot.data.toString("base64"), format: "jpeg" as const };
+      };
+      // fill_login types without arming page.secrets, so room viewers also wait out its hold.
+      return audience === "room" ? this.#holds.roomFrame(profile.session, capture) : capture();
     });
   }
 
@@ -757,9 +766,11 @@ export class BrowserService {
       await this.running(profile);
       return profile.control.agent(null, async () => {
         const tab = profile.active();
-        const filled = await fn();
-        if (filled.held) this.#holds.hold(profile.session, { ...filled.held, ...(tab ? { tab: tab.page.targetId } : {}) });
-        return filled;
+        return this.#holds.typing(profile.session, async () => {
+          const filled = await fn();
+          if (filled.held && (!tab || profile.tabs.byPage(tab.page))) this.#holds.hold(profile.session, { ...filled.held, ...(tab ? { tab: tab.page.targetId } : {}) });
+          return filled;
+        });
       });
     }, this.#options.laneWaitMs);
     if (outcome === null) throw new Error(LANE_BUSY);
@@ -769,17 +780,16 @@ export class BrowserService {
   /** fill_login's reads and typing, on the tab in front. */
   loginDeps(target: BrowserTarget): LoginBrowserInput {
     const profile = this.profile(target);
+    const original = profile.run ? profile.active() : null;
     const tab = () => {
-      const active = profile.run ? profile.active() : null;
-      if (!active) throw new Error("The browser has no page open.");
-      return active;
+      if (!original || profile.active() !== original) throw new Error("The login tab is no longer active.");
+      return original;
     };
     return {
       engine: async (args) => {
-        const active = profile.run ? profile.active() : null;
-        if (!active) return null;
-        if (args[0] === "get" && args[1] === "url") return { url: active.page.url() };
-        if (args[0] === "eval" && typeof args[1] === "string") return { result: await active.page.evaluate(args[1]) };
+        if (!original) return null;
+        if (args[0] === "get" && args[1] === "url") return { url: original.page.url() };
+        if (args[0] === "eval" && typeof args[1] === "string") return { result: await original.page.evaluate(args[1]) };
         return null;
       },
       frames: () => loginFrames(tab().page),

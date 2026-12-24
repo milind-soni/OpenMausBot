@@ -73,7 +73,7 @@ describe("voice routes", () => {
 });
 
 describe("transcribe route", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   const withKey = { tts: { fishKey: "fish-key" } } as AppConfig;
   const upload = (bytes: Buffer, type = "audio/wav") =>
     Object.assign(Readable.from([bytes]), { headers: { "content-type": type, "content-length": String(bytes.byteLength) } }) as never;
@@ -137,6 +137,35 @@ describe("transcribe route", () => {
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearWith: "elevenlabs", hearLanguage: "" } } as AppConfig, upload(Buffer.from("RIFF")));
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearLanguage: "es" } } as AppConfig, upload(Buffer.from("RIFF")));
     expect(languages).toEqual([null, null]);
+  });
+
+  it("asks Scribe to leave out filler words only when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push((init.body as FormData).get("no_verbatim"));
+      return new Response(JSON.stringify({ text: "hi" }), { status: 200 });
+    }));
+    const cfg = { tts: { key: "el-own" } } as AppConfig;
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", undefined);
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "0");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    expect(sent).toEqual([null, null, "true"]);
+  });
+
+  it("sends Fish Audio nothing extra when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const fields: string[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      fields.push([...(init.body as FormData).keys()]);
+      return new Response(JSON.stringify({ text: "from fish" }), { status: 200 });
+    }));
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    expect(fields[1]).toEqual(fields[0]);
+    expect(fields[1]).not.toContain("no_verbatim");
   });
 
   it("keeps Fish Audio when ElevenLabs was picked but no own ElevenLabs key is saved", async () => {

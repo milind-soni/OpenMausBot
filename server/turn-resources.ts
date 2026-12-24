@@ -1,6 +1,7 @@
 export type TurnOwner = {
   threadId: string;
   generation: string;
+  routine?: boolean;
   /** Already reported: Claude settles the follow-up interrupt as exit_before_result, which must not read as a second failure. */
   lazyClaimFailureReported?: boolean;
   computerParkedOn?: string;

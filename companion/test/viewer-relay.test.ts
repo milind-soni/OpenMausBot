@@ -1,9 +1,10 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { createConnection, type Socket } from "node:net";
+import { createConnection, Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createE2EOrigin } from "../src/e2e/origin.ts";
 import { CompanionViewerRelay, type ControlCheck } from "../src/viewer-relay.ts";
 
 const servers: Server[] = [];
@@ -300,6 +301,32 @@ describe("VPS companion viewer relay", () => {
     await vi.waitFor(() => expect(response).toContain("viewer-ready"));
     client.write("four");
     await vi.waitFor(() => expect(vm.received()).toBe("one,two,three,four"));
+  });
+
+  it("closes the viewer's socket when a phone that stopped reading cancels its encrypted stream", async () => {
+    const { relay, sessionPath, upstream } = await viewerFixture();
+    const device = { id: "device-1", cloudDesktopAccess: true };
+    const origin = createE2EOrigin(() => {}, (req, socket, head) => relay.handleUpgrade(req, socket, head, device));
+    const stream = await origin.connect({ peer: { kind: "device", id: "device-1" }, route: "relay" });
+    sockets.push(stream);
+    stream.write(
+      `GET ${sessionPath}/websockify HTTP/1.1\r\nHost: phone\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+        + "Sec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    );
+    const viewer = await upstream;
+    await once(stream, "data");
+    stream.pause();
+    // How much the system buffers for `viewer` differs by platform, so wait for the relay itself to stop reading.
+    const paused = vi.spyOn(Socket.prototype, "pause");
+    try {
+      viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
+      const { localPort } = viewer as Socket;
+      await vi.waitFor(() => expect(paused.mock.contexts.some((socket) => (socket as Socket).remotePort === localPort)).toBe(true));
+    } finally {
+      paused.mockRestore();
+    }
+    stream.destroy();
+    await vi.waitFor(() => expect(viewer.destroyed).toBe(true));
   });
 
   it("pins HTTP and WebSocket traffic to the session, device, and loopback viewer", async () => {
