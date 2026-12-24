@@ -1,6 +1,7 @@
 import { userErrorThrown } from "./user-errors.ts";
 import { z } from "zod";
 import { profilePatchSchema, fitsOnOneLine } from "./bot-profile.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
@@ -100,6 +101,8 @@ export const botRoutineTemplateSchema = z.object({
   durationMinutes: z.number().int().min(5).max(240).optional(),
   timeoutMinutes: z.number().min(1).max(1440).nullable().optional(),
   overlap: z.enum(["skip", "queue"]).optional(),
+  misfire: z.enum(["skip", "catch_up"]).optional(),
+  catchUpMaxMinutes: z.number().int().min(5).max(10_080).optional(),
   attachments: z.array(z.object({
     id: z.string().min(1).max(200), kind: z.enum(["file", "image"]),
     name: z.string().min(1).max(255), path: z.string().min(1).max(4096), size: z.number().nonnegative(),
@@ -116,7 +119,7 @@ export const botSkillTemplateSchema = z.object({
 }).strict();
 
 export const newBotDefaultsSchema = z.object({
-  profile: botDefaultsProfileSchema.default({}),
+  profile: botDefaultsProfileSchema.refine(profile => profile.modelSelection?.effort !== "persistent").default({}),
   memory: z.record(z.string().regex(/^(?:MEMORY\.md|memory\/[a-zA-Z0-9_-]+\.md)$/),
     z.string().refine(value => Buffer.byteLength(value, "utf8") <= 262_144, "Memory file exceeds 256 KiB"))
     .refine(value => Object.keys(value).length <= 100, "At most 100 memory files").default({}),
@@ -127,8 +130,14 @@ export const newBotDefaultsSchema = z.object({
 
 export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
 export type BotDefaultsProfile = NewBotDefaults["profile"];
-export type BotRoutineTemplate = NewBotDefaults["routines"][number];
-export type BotSkillTemplate = NewBotDefaults["skills"][number];
+
+export function withTemplateModel(saved: unknown, selection: z.infer<typeof botDefaultModelSchema>) {
+  const defaults = newBotDefaultsSchema.parse(saved);
+  return newBotDefaultsSchema.parse({
+    ...defaults,
+    profile: { ...defaults.profile, modelSelection: templateModel(selection) },
+  });
+}
 
 /** The first thing wrong, as one sentence: a field's own message, else which field is not valid. */
 function settingsError(error: z.ZodError): Error {

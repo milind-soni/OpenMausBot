@@ -40,7 +40,7 @@ import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts"
 import { PRESTART_IDLE_MS } from "./session-idle.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 export { parsePiCatalog } from "./pi-catalog.ts";
-export { applyPiLocalCatalog, ensurePiInjectModel, fetchPiModels, PI_EFFORT_LEVELS, piThinkingLevel, preferPiInjectRows, splitPiModel, updatePiModelCatalog } from "./pi-models.ts";
+export { applyPiLocalCatalog, ensurePiInjectModel, fetchPiModels, piThinkingLevel, preferPiInjectRows, splitPiModel, updatePiModelCatalog } from "./pi-models.ts";
 
 const DRIVER_KIND = PI_DRIVER_KIND;
 /** How long to wait after a finished turn_end for agent_end, which some runtimes never send. */

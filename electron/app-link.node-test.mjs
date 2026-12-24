@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { appLink, appLinkFromCommandLine, launcherLink, parseAppLink, validAppId } from "./app-link.mjs";
+import { appLink, launcherLink, parseAppLink, validAppId } from "./app-link.mjs";
 import { createAppLaunches } from "./app-launches.mjs";
 import { chatLinkFrom, chatLinkFromCommandLine } from "./chat-link.mjs";
 
@@ -17,8 +17,6 @@ test("one parser for a saved app's link: the store's id shape, an optional slash
     `https://example.com/app/${ID}`, `openmausbot://app/${ID}`.padEnd(300, "/"), 7, null]) assert.equal(parseAppLink(link), null, String(link));
   assert.throws(() => appLink("../x"));
   assert.equal(validAppId(ID), true);
-  assert.deepEqual(appLinkFromCommandLine(["/Applications/OpenMausBot.app", "--flag", launcherLink(ID)]), { id: ID, window: true });
-  assert.equal(appLinkFromCommandLine(["exe"]), null);
 });
 
 test("an in-app app link is the page's; a launcher's is not a chat link at all", () => {

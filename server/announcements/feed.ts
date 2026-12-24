@@ -6,14 +6,13 @@ import bundledFeedJson from "../../announcements/announcements.json" with { type
 import { ANNOUNCEMENTS_URL, liveCards, parseAnnouncementFeed, type AnnouncementCard, type AnnouncementFeed } from "../../shared/announcements.ts";
 import { DATA_DIR } from "../config.ts";
 import {
-  ANNOUNCEMENTS_DISABLE_ENV, REMOTE_FILE_FETCH_TIMEOUT_MS, REMOTE_FILE_FIRST_WAIT_MS, REMOTE_FILE_RETRY_MS, REMOTE_FILE_TTL_MS, RemoteJsonFile,
+  ANNOUNCEMENTS_DISABLE_ENV, REMOTE_FILE_FIRST_WAIT_MS, REMOTE_FILE_RETRY_MS, REMOTE_FILE_TTL_MS, RemoteJsonFile,
   type RemoteFileOptions,
 } from "./remote-file.ts";
 
 export { ANNOUNCEMENTS_DISABLE_ENV };
 export const ANNOUNCEMENTS_TTL_MS = REMOTE_FILE_TTL_MS;
 export const ANNOUNCEMENTS_RETRY_MS = REMOTE_FILE_RETRY_MS;
-export const ANNOUNCEMENTS_FETCH_TIMEOUT_MS = REMOTE_FILE_FETCH_TIMEOUT_MS;
 export const ANNOUNCEMENTS_MAX_BYTES = 64 * 1024;
 export const ANNOUNCEMENTS_FIRST_WAIT_MS = REMOTE_FILE_FIRST_WAIT_MS;
 

@@ -16,12 +16,13 @@ import { configBackupRefusal, configSaveRefusal, readConfigFile, writeConfigBack
 import { defaultBotThreads, MAX_CONCURRENT_BOT_THREADS } from "./bot-thread-limits.ts";
 import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
-import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
+import { templateModel } from "../shared/new-bot-defaults.ts";
+import { withTemplateModel, newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
-import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
+import { EFFORT_LEVELS, GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
 import { isModelVariant, type InstanceConfigMap, type McpServerSpec, type ModelSelection } from "./contracts.ts";
 import { API_KEY_FLEET, DEFAULT_FLEET, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, CLAUDE_API_INSTANCE, PRODUCT_FLEET_ADDITIONS, withChatGptPlanDefaults } from "./instance-fleets.ts";
-export { CLAUDE_API_INSTANCE, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, XAI_API_INSTANCE } from "./instance-fleets.ts";
+export { CLAUDE_API_INSTANCE } from "./instance-fleets.ts";
 import { DEFAULT_WINDOW_MINUTES, MAX_WINDOW_MINUTES } from "./cache-keepwarm.ts";
 import { PROVIDER_ICON_PRESETS, providerIconError } from "../shared/provider-icon.ts";
 import { helperStoredShape, ONE_OFF_MODEL_ID, type HelperConfig } from "./side-jobs.ts";
@@ -35,11 +36,10 @@ import { deciderConfigSchema, deciderPatchSchema, type DeciderConfig } from "./d
 import { applyOpenAiCompatHeaderDefaults, openAiCompatConfigHeadersSchema, type OpenAICompatCustomHeadersConfig } from "./drivers/openai-compat-headers.ts";
 import { fishKeyFromLiveKey, liveConfigSchema, liveConfigWithEnv, liveSettingEnv, type LiveConfig } from "./live-config.ts";
 import { ttsConfigSchema, type TtsConfig } from "./tts/config.ts";
-export { FISH_TTS_MODELS, type FishTtsModel } from "./tts/config.ts";
 import { browserEngineConfigSchema, browserEnginePatchSchema, browserProfileSchema, isValidCdpTarget, legacyBrowserProfileSchema, type BrowserEngineConfig, type BrowserProfile } from "./browser/config.ts";
 export type { BrowserProfile } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { usageCapsSchema, type UsageCapsConfig } from "./usage-caps-config.ts";
-import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts";
+import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts";
 export * from "./local-vm-settings.ts";
 export * from "./vps-config.ts";
 
@@ -261,7 +261,7 @@ const threadsConfigSchema = z.object({
 }).strict();
 const newBotsConfigSchema = z.object({
   /** Effort for a new bot whose model selection names none. */
-  effort: z.enum(EFFORT_LEVELS).optional(),
+  effort: z.enum(GLOBAL_EFFORT_LEVELS).optional(),
 }).strict();
 const newBotsPatchSchema = z.object({
   effort: newBotsConfigSchema.shape.effort.nullable(),
@@ -277,7 +277,7 @@ const appConfigSchema = z.object({
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
   signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
-  automaticRecovery: automaticRecoverySchema.optional(),
+  automaticRecovery: automaticRecoverySchema.optional(), postTurnHook: postTurnHookSchema.optional(),
   cacheKeepWarm: cacheKeepWarmSchema.optional(),
   newBotDefaults: newBotDefaultsSchema.optional(),
   newBots: newBotsConfigSchema.optional(),
@@ -288,7 +288,7 @@ const appConfigSchema = z.object({
     phone: z.enum(["ios", "android"]).optional(),
   }).optional(),
   mistral: z.object({ key: secretText }).optional(), minimax: z.object({ key: secretText }).optional(),
-  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(),
+  cerebras: z.object({ key: secretText }).optional(), treg: z.object({ key: secretText }).optional(), postiz: z.object({ key: secretText, url: optionalText }).optional(), hindsight: z.object({ enabled: z.boolean().optional(), key: secretText, replaceMemory: z.boolean().optional(), bank: z.enum(["perBot", "shared"]).optional() }).optional(),
   groq: z.object({ key: secretText, url: optionalText }).optional(),
   greenference: z.object({ key: secretText }).optional(), modelgo: z.object({ key: secretText }).optional(),
   meta: z.object({ key: secretText, url: optionalText }).optional(),
@@ -386,16 +386,16 @@ const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
   }).optional(),
 });
 const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers: true, cliStartup: true, customDomain: true })
-  .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), decider: deciderPatchSchema.optional(), ...configSwitchesPatchShape }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
+  .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), decider: deciderPatchSchema.optional(), postTurnHook: postTurnHookSchema.nullable().optional(), ...configSwitchesPatchShape }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
-export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls"> {
+export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls" | "attachmentsMaxBytes"> {
   customDomain?: string;
   signIn?: { admins?: string[]; members?: string[] };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
   defaultModelSelection?: ModelSelection;
   /** Off by default; one backup attempt only before any work starts. */
-  automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
+  automaticRecovery?: { enabled: boolean; backup?: ModelSelection }; postTurnHook?: { url: string; timeoutMs?: number };
   cacheKeepWarm?: { enabled: boolean; windowMinutes?: number };
   /** UI creation template. Saving it never mutates a bot or grants access. */
   newBotDefaults?: NewBotDefaults;
@@ -409,7 +409,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   language?: string; computerName?: string;
   xai?: { key?: string; url?: string };
   mistral?: { key?: string }; minimax?: { key?: string };
-  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string };
+  cerebras?: { key?: string }; treg?: { key?: string }; /** Postiz: an organisation API key and the server it belongs to (blank: Postiz Cloud). */ postiz?: { key?: string; url?: string }; /** Hindsight Cloud as every bot's outside memory: on only with `enabled` and a key. `replaceMemory` (off by default) uses it instead of each bot's built-in memory; `bank` picks one bank per bot (`perBot`, the default) or one for all bots (`shared`). */ hindsight?: { enabled?: boolean; key?: string; replaceMemory?: boolean; bank?: "perBot" | "shared" };
   groq?: { key?: string; url?: string };
   greenference?: { key?: string }; modelgo?: { key?: string };
   meta?: { key?: string; url?: string };
@@ -684,7 +684,7 @@ export function loadConfig(): AppConfig {
     ["deepseek", "OMB_DEEPSEEK_API_KEY"], ["greenference", "OMB_GREENFERENCE_API_KEY"], ["modelgo", "OMB_MODELGO_API_KEY"], ["xai", "XAI_API_KEY"]] as const) {
     cfg[name] = { ...cfg[name], ...(process.env[env] !== undefined ? { key: process.env[env] } : {}) };
   }
-  if (process.env.OMB_TREG_KEY !== undefined) cfg.treg = { ...cfg.treg, key: process.env.OMB_TREG_KEY }; if (process.env.OMB_POSTIZ_API_KEY !== undefined) cfg.postiz = { ...cfg.postiz, key: process.env.OMB_POSTIZ_API_KEY };
+  if (process.env.OMB_TREG_KEY !== undefined) cfg.treg = { ...cfg.treg, key: process.env.OMB_TREG_KEY }; if (process.env.OMB_POSTIZ_API_KEY !== undefined) cfg.postiz = { ...cfg.postiz, key: process.env.OMB_POSTIZ_API_KEY }; if (process.env.OMB_HINDSIGHT_API_KEY !== undefined) cfg.hindsight = { ...cfg.hindsight, key: process.env.OMB_HINDSIGHT_API_KEY };
   // Never ANTHROPIC_API_KEY: an operator's stray variable must not move every Claude bot onto API billing.
   cfg.anthropic = { ...cfg.anthropic };
   if (process.env.OMB_ANTHROPIC_API_KEY !== undefined) cfg.anthropic.key = process.env.OMB_ANTHROPIC_API_KEY;
@@ -734,11 +734,11 @@ export function cacheUntilConfigChanges<T>(derive: (config: AppConfig) => T): ()
 }
 
 /** Keeps process.env in step with a saved credential ("" drops the var), because loadConfig() prefers env. */
-export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">> & { imageGen?: ImageGenCredentialPatch }): void {
+export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine" | "postTurnHook">> & { imageGen?: ImageGenCredentialPatch }): void {
   const secrets: Array<[value: string | undefined, name: string]> = [
     [patch.xai?.key, "XAI_API_KEY"],
     [patch.mistral?.key, "MISTRAL_API_KEY"], [patch.minimax?.key, "OMB_MINIMAX_API_KEY"],
-    [patch.cerebras?.key, "CEREBRAS_API_KEY"], [patch.treg?.key, "OMB_TREG_KEY"], [patch.postiz?.key, "OMB_POSTIZ_API_KEY"],
+    [patch.cerebras?.key, "CEREBRAS_API_KEY"], [patch.treg?.key, "OMB_TREG_KEY"], [patch.postiz?.key, "OMB_POSTIZ_API_KEY"], [patch.hindsight?.key, "OMB_HINDSIGHT_API_KEY"],
     [patch.groq?.key, "OMB_GROQ_API_KEY"],
     [patch.greenference?.key, "OMB_GREENFERENCE_API_KEY"], [patch.modelgo?.key, "OMB_MODELGO_API_KEY"],
     [patch.meta?.key, "OMB_META_API_KEY"],
@@ -780,8 +780,8 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
   }
 }
 
-import { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripCredentialEnv, stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV, onWorkspaceServer } from "./credential-env.ts";
-export { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, CONTROL_PLANE_ENV_PREFIX, stripControlPlaneEnv, stripCredentialEnv, stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV };
+import { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, stripControlPlaneEnv, stripCredentialEnv, stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV, onWorkspaceServer } from "./credential-env.ts";
+export { WORKSPACE_CREDENTIAL_ENV, CONTROL_PLANE_ENV, stripControlPlaneEnv, stripCredentialEnv, stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, OPENCODE_PROVIDER_ENV };
 
 export const OPENCODE_PROVIDER_KEY_LIMIT = 20;
 const OPENCODE_PROVIDER_KEY_NAME = /^[A-Z][A-Z0-9_]{0,59}_(?:API_KEY|KEY|TOKEN)$/;
@@ -840,19 +840,19 @@ export function onConfigSaved(listener: (before: JsonObject, after: JsonObject) 
 /** Secrets are never echoed back; callers report configured-or-not only. */
 type SaveSectionOverrides = Pick<ConfigPatch, "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">;
 export function saveConfig(
-  patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
+  patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides | "postTurnHook">> & SaveSectionOverrides & { postTurnHook?: AppConfig["postTurnHook"] | null },
   options: { replaceInstances?: boolean } = {},
 ): void {
   const p = join(DATA_DIR, "config.json");
   const read = readConfigFile(p);
   if (read.state === "unreadable" || read.state === "invalid") throw configSaveRefusal(read, p);
   const disk: JsonObject = read.state === "ok" ? read.value : {};
-  const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional() }).parse(patch);
+  const checkedPatch = appConfigSchema.partial().extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), postTurnHook: postTurnHookSchema.nullable().optional() }).parse(patch);
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
-  for (const key of ["xai", "anthropic", "mistral", "minimax", "cerebras", "treg", "postiz", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "videoGen", "live", "profile", "rooms", "mcp", "threads", "threadTitles", "context", "memory", "localVm", "vpsIdle", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor", "privacy"] as const) {
+  for (const key of ["xai", "anthropic", "mistral", "minimax", "cerebras", "treg", "postiz", "hindsight", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "videoGen", "live", "profile", "rooms", "mcp", "threads", "burst", "threadTitles", "context", "memory", "localVm", "vpsIdle", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor", "privacy"] as const) {
     const section = checkedPatch[key];
     if (!section) continue;
     const current = jsonObjectSchema.safeParse(disk[key]);
@@ -867,26 +867,24 @@ export function saveConfig(
   keepImageModels();
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps, disk.vps);
   // vpsServers is kept even when empty: the running config is updated by Object.assign, which cannot drop a key.
-  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
+  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
   if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
   // Replace the section so clearing a backup cannot revive the old selection.
-  if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
+  if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery; if (checkedPatch.postTurnHook === null) delete disk.postTurnHook; else if (checkedPatch.postTurnHook !== undefined) disk.postTurnHook = checkedPatch.postTurnHook;
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
     disk.defaultModelSelection = checkedPatch.defaultModelSelection;
-    if (disk.newBotDefaults) {
-      const previousDefaults = newBotDefaultsSchema.parse(disk.newBotDefaults);
-      disk.newBotDefaults = newBotDefaultsSchema.parse({
-        ...previousDefaults,
-        profile: { ...previousDefaults.profile, modelSelection: checkedPatch.defaultModelSelection },
-      });
-    }
+    if (disk.newBotDefaults) disk.newBotDefaults = withTemplateModel(disk.newBotDefaults, checkedPatch.defaultModelSelection);
   }
   if (checkedPatch.newBotDefaults !== undefined) {
     disk.newBotDefaults = checkedPatch.newBotDefaults;
     if (checkedPatch.newBotDefaults.profile.modelSelection) {
-      disk.defaultModelSelection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const selection = checkedPatch.newBotDefaults.profile.modelSelection;
+      const global = defaultModelSelectionSchema.safeParse(disk.defaultModelSelection);
+      if (global.data?.effort !== "persistent" || !isDeepStrictEqual(templateModel(global.data), selection)) {
+        disk.defaultModelSelection = selection;
+      }
     } else {
       delete disk.defaultModelSelection;
     }

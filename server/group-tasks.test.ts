@@ -117,6 +117,7 @@ describe("channel tasks", () => {
     const rename = async (from: typeof chief) => {
       let status = 0;
       const route = createInternalThreadRoutes({
+    roomFeedsBot: () => true,
         store, coordinator: {} as never, from, fromThreadId: threadId, ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({ title: "Launch plan · waiting on design" }),
       });

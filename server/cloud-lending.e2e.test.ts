@@ -610,12 +610,19 @@ it("paused, the PC still hears a bot that needs it: one card in the chat, the ap
   const pcHome = realpathSync(mkdtempSync(join(tmpdir(), "omb-asks-home-")));
   rmSync(join(home, "desktop-profile"), { recursive: true, force: true });
   const prompts: string[] = [];
+  let pausedReported = false;
   connector = createComputerSharing({
     file: join(home, "desktop-profile", "computer-sharing.json"), environments: () => [env], myCloud: () => env, ownClouds: () => [env], cuaConnection: async () => null, enabled: async () => false,
     cloud: () => ({ status: "connected", accountId: "acct_fixture", origin: base }), home: pcHome,
     screen: () => ({ ready: true, lent: true, reason: null, fix: null }),
     prompt: async (_env: unknown, ask: { id: string }) => { prompts.push(ask.id); return null; },
-    fetch: (url: string, init: RequestInit) => fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } }),
+    fetch: async (url: string, init: RequestInit) => {
+      const response = await fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } });
+      if (response.ok && url.endsWith("/api/shared-computers/asks") && typeof init.body === "string" && JSON.parse(init.body).paused === true) {
+        pausedReported = true;
+      }
+      return response;
+    },
     linkHeaders: () => ({ authorization: `Bearer ${owner}`, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" }),
   });
   const lending = connector;
@@ -624,6 +631,8 @@ it("paused, the PC still hears a bot that needs it: one card in the chat, the ap
   await expect.poll(async () => (await lentNow()).computers[0]?.scopes.screen, { timeout: 8000 }).toBe(true);
   lending.pause();
   await expect.poll(async () => (await lentNow()).computers.length, { timeout: 5000 }).toBe(0);
+
+  await expect.poll(() => pausedReported, { timeout: hostTimeout(45_000) }).toBe(true);
 
   const bot = (await api("POST", "/api/bots", { token: owner, body: { name: "Asker", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } } })).body.bot;
   const call = await proxyFor(async () => {

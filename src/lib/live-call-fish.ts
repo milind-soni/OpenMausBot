@@ -1,7 +1,9 @@
 // A Fish Audio or Gemini Live call: the provider's session holds the microphone and the agent's audio; the harness hears
 // the call only through what this relays to POST /api/live/relay, and the bot's replies come back the same way.
-import type { AgentSessionCallbacks } from "@fishaudio/agent-client";
+import type { AgentSession as SdkSession, AgentSessionCallbacks } from "@fishaudio/agent-client";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken } from "../../shared/wire";
+import { t } from "./i18n";
+import { chosenMicrophone, openMicrophone } from "./microphone";
 
 /** The client tool the Fish agent calls to delegate; set up on the agent as a client tool with `expects_response`. */
 export const FISH_DELEGATE_TOOL = "delegate";
@@ -32,6 +34,12 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
   earsOnly?: boolean;
   clientTools: Record<string, (params: Record<string, unknown>, context: { callId: string }) => Promise<unknown>>;
   clientToolTimeoutMs: number;
+  /** Aborted when the call is hung up, which may be before the session has started. */
+  signal?: AbortSignal;
+  /** Whether the person has muted the call so far, for a microphone handed over during startup. */
+  muted?: () => boolean;
+  /** Follows the person's mute choices while the chosen microphone is being handed over; returns a stop function. */
+  watchMuted?: (listener: (muted: boolean) => void) => () => void;
   callbacks: {
     onConnect(event: { sessionId: string }): void;
     onDisconnect(event: { reason: string }): void;
@@ -46,10 +54,65 @@ export interface FishSessionOptions<S extends RelaySession = LiveFishSessionToke
 export type FishSessionStarter<S extends RelaySession = LiveFishSessionToken> = (options: FishSessionOptions<S>) => Promise<FishAgentSession>;
 
 /** Loaded on the first Fish call only. */
-export const startFishAgentSession: FishSessionStarter = async ({ callbacks, ...options }) => {
+export const startFishAgentSession: FishSessionStarter = async ({ callbacks, signal, muted, watchMuted, ...options }) => {
   const { AgentSession } = await import("@fishaudio/agent-client");
-  return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
+  if (!chosenMicrophone()) return AgentSession.start({ ...options, callbacks: fishCallbacks(callbacks) });
+  const { LocalAudioTrack } = await import("livekit-client");
+  // The SDK asks for its microphone only as a preference and, when that one is unplugged mid-call, moves to the
+  // computer's default. The call opens exactly the chosen one itself; a track it hands over is muted when it ends,
+  // never replaced.
+  const stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
+  const track = stream.getAudioTracks()[0];
+  const notifyLost = () => callbacks.onNotice?.(t("voice.microphone.lost"));
+  track?.addEventListener("ended", notifyLost, { once: true });
+  if (track?.readyState === "ended") notifyLost();
+  const release = () => {
+    track?.removeEventListener("ended", notifyLost);
+    for (const each of stream.getTracks()) each.stop();
+  };
+  // A hang-up during startup releases the microphone at once; the call ends whatever session still arrives.
+  signal?.addEventListener("abort", release, { once: true });
+  if (signal?.aborted) release();
+  let session: SdkSession | undefined;
+  try {
+    if (!signal?.aborted) session = await AgentSession.start({ ...options, microphone: false, callbacks: fishCallbacks(callbacks) });
+    const room = session?.getRoom();
+    if (session && !signal?.aborted) {
+      if (!track || !room) throw new Error("Fish Audio session has no microphone to publish");
+      // LiveKit enables a raw track when it wraps it for publishing, so the call publishes its own wrapper, muted
+      // before publishing when the person has muted, and following their choices until publishing finishes.
+      const local = new LocalAudioTrack(track, undefined, true);
+      const unwatch = watchMuted?.((isMuted) => void (isMuted ? local.mute() : local.unmute()).catch(() => undefined));
+      try {
+        if (muted?.()) await local.mute();
+        if (!signal?.aborted) await room.localParticipant.publishTrack(local, { source: MICROPHONE_SOURCE });
+        while (!signal?.aborted) {
+          const requested = Boolean(muted?.());
+          await session.setMicMuted(requested);
+          if (requested === Boolean(muted?.())) break;
+        }
+      } finally {
+        unwatch?.();
+      }
+    }
+  } catch (error) {
+    release();
+    await session?.end().catch(() => undefined);
+    throw error;
+  }
+  const live = session;
+  return {
+    sendUserMessage: (text, sendOptions) => live?.sendUserMessage(text, sendOptions),
+    setMicMuted: async (isMuted) => live?.setMicMuted(isMuted),
+    end: async () => {
+      release();
+      await live?.end();
+    },
+  };
 };
+
+type FishRoom = NonNullable<ReturnType<SdkSession["getRoom"]>>;
+const MICROPHONE_SOURCE = "microphone" as NonNullable<Parameters<FishRoom["localParticipant"]["publishTrack"]>[1]>["source"];
 
 /** `@fishaudio/agent-client` 1.0.0 rejects the whole session on a callback key that is not one of its events. */
 export function fishCallbacks(callbacks: FishSessionOptions["callbacks"]): Partial<AgentSessionCallbacks> {
@@ -94,6 +157,11 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   private readonly startedAt: number;
   private session: FishAgentSession | null = null;
   private closed = false;
+  private muted = false;
+  private readonly muteWatchers = new Set<(muted: boolean) => void>();
+  /** The person muted or unmuted before the session joined, so the session gets their latest choice once it does. */
+  private mutedBeforeJoin = false;
+  private readonly hangUp = new AbortController();
   private outbox: LiveFishRelayEvent[] = [];
   /** How many events the relay has taken; a retried batch carries its first one's number, so none is applied twice. */
   private delivered = 0;
@@ -120,6 +188,12 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
       ...(this.transport.verbatim ? { earsOnly: true } : {}),
       clientTools: { [FISH_DELEGATE_TOOL]: (_params, context) => this.delegate(context.callId) },
       clientToolTimeoutMs: CLIENT_TOOL_TIMEOUT_MS,
+      signal: this.hangUp.signal,
+      muted: () => this.muted,
+      watchMuted: (listener) => {
+        this.muteWatchers.add(listener);
+        return () => this.muteWatchers.delete(listener);
+      },
       callbacks: {
         onConnect: () => {
           this.relay({ type: "connected" });
@@ -142,6 +216,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
       return;
     }
     this.session = session;
+    if (this.mutedBeforeJoin) void session.setMicMuted(this.muted).catch(() => undefined);
     void this.pollLoop();
   }
 
@@ -151,6 +226,9 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   }
 
   setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (!this.session) this.mutedBeforeJoin = true;
+    for (const watcher of this.muteWatchers) watcher(muted);
     void this.session?.setMicMuted(muted).catch(() => undefined);
   }
 
@@ -158,6 +236,7 @@ export class FishCall<S extends RelaySession = LiveFishSessionToken> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.hangUp.abort();
     if (this.holdTimer) clearTimeout(this.holdTimer);
     this.holdTimer = null;
     this.held = [];

@@ -20,7 +20,7 @@ export function outsideRoomNote(room: AddressedRoom | undefined, via: SentVia): 
 }
 
 /** `language`: the sender's conversation's, where the row is shown. */
-export function sentRow(input: { sender: Who; recipient: Who; threadId: string; title?: string; reason?: string; doneWhen?: string; room?: AddressedRoom; via: SentVia; turnId?: string;
+export function sentRow(input: { sender: Who; recipient: Who; threadId: string; title?: string; reason?: string; doneWhen?: string; room?: AddressedRoom; via: SentVia; turnId?: string; requestMessageId?: string;
   language?: string; /** The files passed with it, shown as chips. */ attachments?: Message["attachments"] }): Omit<Message, "id" | "at"> {
   const { sender, recipient, threadId, room, via, language } = input;
   const outside = room && via === "direct" ? room : undefined;
@@ -37,6 +37,7 @@ export function sentRow(input: { sender: Who; recipient: Who; threadId: string; 
       ok: true, ...(input.reason ? { output: input.reason } : {}),
     },
     ...(input.doneWhen ? { doneWhen: input.doneWhen } : {}),
+    ...(via === "direct" && !room && input.turnId && input.requestMessageId ? { requestMessageId: input.requestMessageId } : {}),
     ...(room && via === "room" ? {} : { spawn: input.turnId ? { turnId: input.turnId } : {} }),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(outside ? { sentDirectly: { name: recipient.name, ...(outside.here ? {} : { room: outside.name }) } } : {}),

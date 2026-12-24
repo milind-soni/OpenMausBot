@@ -7,6 +7,13 @@ import "./server-line-packs.ts";
 const bot = { id: "bot-1", name: "Scout", threadId: "thread-1" };
 
 describe("buildNotification", () => {
+  it("only carries a denial for an approval in the card's own thread", () => {
+    const denial = { threadId: bot.threadId, requestId: "req", messageId: "card" };
+    expect(buildNotification("approval", bot, bot.threadId, "Run a command", { denial })?.denial).toEqual(denial);
+    expect(buildNotification("approval", bot, "other", "Run a command", { denial })?.denial).toBeUndefined();
+    expect(buildNotification("question", bot, bot.threadId, "Which?", { denial })?.denial).toBeUndefined();
+  });
+
   it("words a room banner with the room's name", () => {
     expect(buildNotification("question", bot, "thread-1", "Which file?", { group: { id: "g1", name: "Launch" } })?.title)
       .toBe("Scout in Launch has a question");

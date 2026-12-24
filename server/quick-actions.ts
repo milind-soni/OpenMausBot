@@ -210,5 +210,3 @@ export function createQuickActions(deps: QuickActionsDeps) {
     },
   };
 }
-
-export type QuickActions = ReturnType<typeof createQuickActions>;

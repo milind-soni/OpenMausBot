@@ -21,5 +21,18 @@ export function taggedAnswerRow(
     ...(requestMessageId ? { requestMessageId } : {}) } : null;
 }
 
-/** The line the chat's own bot reads when it is told the people it tagged: their answer is already in the chat. */
-export const TAGGED_ANSWER_PROMPT = " When you ask a tagged teammate a question with consult, its answer shows in this chat under its own name: do not repeat it; add only what it left out, or nothing.";
+/** The teammate a person's request line replies to, in a one-to-one chat: replying to its message tags it. */
+export function repliedTeammate(thread: readonly Pick<Message, "id" | "role" | "replyToId" | "from">[], requestMessageId: string | undefined, botId: string): string | undefined {
+  const line = requestMessageId ? thread.find((one) => one.id === requestMessageId) : undefined;
+  const target = line?.role === "user" && line.replyToId ? thread.find((one) => one.id === line.replyToId) : undefined;
+  return target?.role === "bot" && target.from && target.from.botId !== botId ? target.from.botId : undefined;
+}
+
+/** The Mentions section naming the teammates a person tagged. `oneToOne`: the person's own one-to-one chat, at the top of
+ * the conversation. `direct`: the person let those teammates answer there themselves (`tagAnswers` on the send). */
+export function taggedSection(named: string, oneToOne: boolean, direct: boolean): string {
+  if (oneToOne && direct) {
+    return `The user is asking these existing teammates directly: ${named}. Ask each one with coordinate_bots in consult mode, passing the user's message and only the few lines of this chat it depends on, never the whole chat; do not substitute native helper agents for these bots. Do not answer the question yourself: each answer shows in this chat under that teammate's own name. Afterwards add nothing, unless a teammate left out something the user asked for.`;
+  }
+  return `The user named these existing teammates: ${named}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.${oneToOne ? " When you ask a tagged teammate a question with consult, its answer shows in this chat under its own name: do not repeat it; add only what it left out, or nothing." : ""}`;
+}

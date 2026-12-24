@@ -56,6 +56,8 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   ipcMain.handle("speech:finish", localOnly("speech:finish", (event) => {
     if (nativeSpeech) (voice ?? speech).finish(windowOf(event.sender));
   }));
+  ipcMain.handle("speech:turn", localOnly("speech:turn", (event, turn) =>
+    appleSpeech ? (voice ?? speech).turn(windowOf(event.sender), turn) : false));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
     enabled: typeof change?.enabled === "boolean" ? change.enabled : undefined,

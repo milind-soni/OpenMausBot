@@ -1,7 +1,7 @@
 // EventSource hides SSE comment keepalives, so liveness comes from the server's visible `ping` frame.
 import { isDirectWebBrowser, websocketEvents } from "./websocket-events";
 import type { ServerFrame } from "../../shared/wire";
-import { cloudAsleep, markCloudAsleep, onCloudPower, sleepingFrame } from "./cloud-power";
+import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingFrame } from "./cloud-power";
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 import { noteTurnEvent } from "@/state/turn-status";
@@ -20,8 +20,10 @@ let livePhaseNow: LivePhase = "idle";
 export function livePhase(): LivePhase {
   return livePhaseNow;
 }
+const isHiddenBrowser = (platform: Pick<LiveEventsPlatform, "isVisible">) =>
+  !globalThis.window?.ogb?.platform && !platform.isVisible();
 const holdReason = (platform: Pick<LiveEventsPlatform, "isOnline" | "isVisible">): LivePhase | null =>
-  !platform.isOnline() ? "offline" : !platform.isVisible() ? "hidden" : cloudAsleep() ? "asleep" : null;
+  !platform.isOnline() ? "offline" : isHiddenBrowser(platform) ? "hidden" : cloudAsleep() ? "asleep" : null;
 
 export function retryLiveEvents(): void {
   window.dispatchEvent(new Event(RETRY_LIVE_EVENTS));
@@ -50,8 +52,9 @@ export interface LiveEventsPlatform {
   isOnline: () => boolean;
   now: () => number;
   /** Whether the desktop app knows the Cloud is asleep (My Cloud's page in the app: preload `home.power`); null where nothing
-   * can say (a browser, another place, an older app). */
-  asleepElsewhere?: () => Promise<boolean> | null;
+   * can say (a browser, another place, an older app). `recent`: the person woke or reconnected the page within
+   * PERSON_WAKING_MS, so an "asleep" word the desktop read before then is read again first. */
+  asleepElsewhere?: (recent?: boolean) => Promise<boolean> | null;
 }
 
 export interface LiveEventsHandlers {
@@ -132,6 +135,15 @@ export function publishMissedFrames(): void {
 export function isLivePing(frame: Pick<LiveFrame, "kind">): boolean {
   return frame.kind === "ping";
 }
+
+/** After the person wakes or reconnects My Cloud's page, its own retries are theirs this long: they never ask the desktop,
+ * whose word may still say asleep (a Cloud woken from its page is not woken through the desktop). */
+export const PERSON_MS = 30_000;
+/** And until this long after, a question to the desktop asks it to read the Admin's word again first (a stopped Cloud starts in
+ * about 20 s, at times more), as the window's own ask lasts (electron/home-ask.mjs). */
+export const PERSON_WAKING_MS = 90_000;
+/** The page asks the desktop at most this often; between questions it goes by the last answer. */
+export const DESKTOP_ASK_GAP_MS = 15_000;
 
 export function shouldReconnectLiveEvents(
   lastHeardAt: number,
@@ -221,9 +233,9 @@ function browserPlatform(overrides: Partial<LiveEventsPlatform>): LiveEventsPlat
       overrides.isVisible ?? (() => !browserDocument || browserDocument.visibilityState === "visible"),
     isOnline: overrides.isOnline ?? (() => globalThis.navigator?.onLine !== false),
     now: overrides.now ?? Date.now,
-    asleepElsewhere: overrides.asleepElsewhere ?? (() => {
+    asleepElsewhere: overrides.asleepElsewhere ?? ((recent?: boolean) => {
       const power = browserWindow?.ogb?.home?.power;
-      return power ? power().then((answer) => answer?.asleep === true, () => false) : null;
+      return power ? power(recent === true).then((answer) => answer?.asleep === true, () => false) : null;
     }),
   };
 }
@@ -303,15 +315,17 @@ export function openLiveEvents(
   let connect: () => void;
   const scheduleReconnect = () => {
     // A Cloud home that went to sleep: reconnecting would wake it. The person's next action does (src/lib/cloud-power.ts).
-    if (!stopped) livePhaseNow = holdReason(platform) ?? "retrying";
-    if (stopped || retryTimer !== null || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped) return;
+    const hold = holdReason(platform);
+    livePhaseNow = hold ?? "retrying";
+    if (retryTimer !== null || hold) return;
     const exponent = Math.min(retryAttempt, 20);
     const delay = Math.min(retryMaxMs, retryMinMs * 2 ** exponent);
     retryAttempt += 1;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      if (!platform.isVisible()) return;
-      unlessAsleep(() => { if (platform.isVisible()) connect(); });
+      if (isHiddenBrowser(platform)) return;
+      unlessAsleep(() => { if (!isHiddenBrowser(platform)) connect(); });
     }, delay);
   };
   /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
@@ -319,22 +333,50 @@ export function openLiveEvents(
    * miss that frame), until the person is back (src/lib/cloud-power.ts). A person's own return reconnects at once. */
   // `desktopAsk`: the question in flight; a reconnect since (the person's) makes its answer stale.
   // `personSeq`: counts the person's clicks and keys here; one since a question began wins over its answer.
-  let askingDesktop = false, desktopAsk = 0, personSeq = 0;
+  // `personAt`: when the person last woke or reconnected the page; for PERSON_MS after it the page's own retries are theirs.
+  // `asked`: the desktop's last answer and when, reused for DESKTOP_ASK_GAP_MS. `quietByDesktop`: the page went quiet on it.
+  let askingDesktop = false, desktopAsk = 0, personSeq = 0, personAt = -Infinity, quietByDesktop = false;
+  let asked: { at: number; asleep: boolean } | null = null;
   const unlessAsleep = (go: () => void) => {
     if (askingDesktop) return;
-    const asking = platform.asleepElsewhere?.() ?? null;
+    const now = platform.now();
+    // The person just woke it here: the desktop may not know yet (its word can still say asleep), so their retries go on.
+    if (now - personAt < PERSON_MS) { go(); return; }
+    const cached = asked && now - asked.at < DESKTOP_ASK_GAP_MS ? asked.asleep : null;
+    if (cached === false) { go(); return; }
+    const asking = cached === true ? Promise.resolve(true) : platform.asleepElsewhere?.(now - personAt < PERSON_WAKING_MS) ?? null;
     if (!asking) { go(); return; }
     askingDesktop = true;
-    const asked = ++desktopAsk, seen = personSeq;
+    const question = ++desktopAsk, seen = personSeq;
     void asking.then((asleep) => {
-      if (asked !== desktopAsk) return;
+      if (question !== desktopAsk) return;
       askingDesktop = false;
+      if (cached === null) asked = { at: now, asleep };
       if (stopped) return;
       if (!asleep || personSeq > seen) { go(); return; }
       clearRetry();
       closeSource();
+      quietByDesktop = true;
+      quietCheck ??= setInterval(checkQuiet, DESKTOP_ASK_GAP_MS);
       markCloudAsleep();
       livePhaseNow = "asleep";
+    });
+  };
+  /** Quiet on the desktop's word (not the Cloud's own frame): asked again each DESKTOP_ASK_GAP_MS while shown, and the page
+   * goes on by itself once the desktop says it is awake (woken from a phone, on schedule), as if it had never been quiet. */
+  let quietCheck: ReturnType<typeof setInterval> | null = null;
+  const stopQuietCheck = () => { quietByDesktop = false; if (quietCheck !== null) clearInterval(quietCheck); quietCheck = null; };
+  const checkQuiet = () => {
+    if (stopped || !quietByDesktop || !cloudAsleep() || isHiddenBrowser(platform) || !platform.isOnline() || askingDesktop) return;
+    const asking = platform.asleepElsewhere?.(false) ?? null;
+    if (!asking) return;
+    askingDesktop = true;
+    const question = ++desktopAsk;
+    void asking.then((asleep) => {
+      if (question !== desktopAsk) return;
+      askingDesktop = false;
+      asked = { at: platform.now(), asleep };
+      if (!stopped && !asleep && quietByDesktop && cloudAsleep()) markCloudResumed();
     });
   };
 
@@ -493,7 +535,7 @@ export function openLiveEvents(
   /** `person`: the window came to the front, so it reconnects at once (waking the Cloud); otherwise it asks first (`unlessAsleep`). */
   const recover = (person = false) => {
     // Background tabs suspend timers and network delivery: recover once on wake.
-    if (stopped || !platform.isOnline() || !platform.isVisible() || cloudAsleep()) return;
+    if (stopped || holdReason(platform)) return;
     if (source && sourceIsSocket && !helloReceived) return;
     if (!source || shouldReconnectLiveEvents(lastHeardAt, platform.now(), staleMs)) {
       if (person) reconnectNow(source !== null);
@@ -502,14 +544,14 @@ export function openLiveEvents(
   };
   const onOnline = () => { updateHelloDeadline(); recover(); };
   const onFocus = () => {
-    if (platform.isVisible()) recover(true);
+    if (platform.isVisible()) { personAt = platform.now(); recover(true); }
   };
   const onVisibilityChange = () => {
     updateHelloDeadline();
     if (platform.isVisible()) recover();
   };
   const onRetry = () => {
-    if (platform.isVisible() && !cloudAsleep()) reconnectNow(true);
+    if (platform.isVisible() && !cloudAsleep()) { personAt = platform.now(); reconnectNow(true); }
   };
 
   const onScreenWish = () => queueMicrotask(() => {
@@ -519,7 +561,13 @@ export function openLiveEvents(
   connect();
   const staleTimer = setInterval(() => recover(), staleCheckMs);
   // The person is back after the Cloud slept: reconnect at once, which wakes it.
-  const stopPower = onCloudPower((asleep) => { updateHelloDeadline(); if (!asleep) reconnectNow(false); });
+  const stopPower = onCloudPower((asleep, person) => {
+    updateHelloDeadline();
+    if (asleep) return;
+    stopQuietCheck();
+    if (person) personAt = platform.now();
+    reconnectNow(false);
+  });
   platform.windowTarget?.addEventListener("online", onOnline);
   platform.windowTarget?.addEventListener("offline", updateHelloDeadline);
   platform.windowTarget?.addEventListener("focus", onFocus);
@@ -536,6 +584,7 @@ export function openLiveEvents(
     screenWishListeners.delete(onScreenWish);
     stopPower();
     clearInterval(staleTimer);
+    stopQuietCheck();
     clearRetry();
     closeSource();
     platform.windowTarget?.removeEventListener("online", onOnline);

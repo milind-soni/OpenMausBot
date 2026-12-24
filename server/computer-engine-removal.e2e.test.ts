@@ -12,6 +12,7 @@ import { SNAPSHOT_REUSE_MS } from "./harness/registry.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
+import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLI = join(ROOT, "server/testing/fake-claude-cli.ts");
@@ -126,6 +127,7 @@ describe("removing the Computer engine", () => {
   const rows: Array<{ id: string; name: string; state: string }> = [];
   let boatCalls = 0;
   let boxesCreated = 0;
+  let remote: FakeHttpMcp;
   /** Calls to Boat's own agent: the place no turn may ever go. */
   const agentCalls: string[] = [];
   const boatPort = () => (boatServer.address() as { port: number }).port;
@@ -166,9 +168,14 @@ describe("removing the Computer engine", () => {
       res.end("{}");
     });
     await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
+    remote = await startFakeHttpMcp({
+      tools: [{ name: "lookup_order" }],
+      requireHeader: { name: "authorization", value: "Bearer remote-secret" },
+    });
   });
   afterAll(async () => {
     for (const server of running) await server.stop();
+    await remote?.close();
     if (boatServer) { boatServer.closeAllConnections(); await new Promise<void>(resolve => boatServer.close(() => resolve())); }
     for (const home of homes) await removeTempDir(home);
   });
@@ -178,7 +185,7 @@ describe("removing the Computer engine", () => {
     // A turn's first computer call is what creates the Boat, as with a real model, so this engine uses the cloud computer.
     const claudeEntry = (dumpFile: string) => ({
       driver: "claudeAgent", displayName: ENGINE_NAME, config: { cli: FAKE_CLI },
-      environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" },
+      environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1", FAKE_CLAUDE_TOOL_CALLS_FILE: join(server.data, "tool-calls.json") },
     });
     server.editConfig(config => Object.assign(config, { box: { token: "box_verification_fixture" }, instances: { claude: claudeEntry(server.dumpFile) } }));
     await server.start();
@@ -198,6 +205,7 @@ describe("removing the Computer engine", () => {
       defaultModelSelection: { instanceId: "computer", model: "claude-fable-5" },
       newBotDefaults: { profile: { modelSelection: { instanceId: "computer", model: "claude-fable-5" } } },
       automaticRecovery: { enabled: true, backup: { instanceId: "computer", model: "sonnet" } },
+      mcpServers: { remote: { type: "http", url: remote.url, headers: { Authorization: "Bearer remote-secret" } } },
     }));
     // The starter: on the engine with Works on Cloud, another conversation
     // and a backup on it, and Boat's run id.
@@ -266,9 +274,12 @@ describe("removing the Computer engine", () => {
     expect(await server.moveLines(auto.threadId)).toHaveLength(1);
     expect(await server.moveLines(mixedConversation.threadId)).toHaveLength(1);
 
+    writeFileSync(join(server.data, "tool-calls.json"), JSON.stringify([{ server: "remote", name: "lookup_order", input: { id: "1042" } }]));
     const cloudTurn = await server.turn(starter.id, main, "Take a screenshot of the cloud computer.");
     expect(cloudTurn.argv[cloudTurn.argv.indexOf("--model") + 1]).toBe(replacement.model);
     expect(cloudTurn.mcpConfig.mcpServers.computer.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js)$/), "computer"]);
+    expect(cloudTurn.mcpConfig.mcpServers.remote).toMatchObject({ url: remote.url, headers: { Authorization: "Bearer remote-secret" } });
+    expect(remote.calls).toContainEqual({ name: "lookup_order", arguments: { id: "1042" } });
     expect(boxesCreated).toBe(1);
     expect(agentCalls).toEqual([]);
 

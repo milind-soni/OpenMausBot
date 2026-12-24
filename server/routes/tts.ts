@@ -1,6 +1,8 @@
 // The voice routes: whether a voice is ready, the provider's voices (searched, or one pasted by ID or link), adding an
 // ElevenLabs Voice Library voice to My Voices, speaking a line, and hearing speech. Scopes are keyed by path in server/request-auth.ts.
+import type { RequestAuth } from "../request-auth.ts";
 import type { AppConfig } from "../config.ts";
+import { readWav } from "../tts/deepseek.ts";
 import { hearing } from "../tts/hearing.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { voiceFailure } from "../tts/errors.ts";
@@ -12,11 +14,12 @@ import { PASS, type RouteHandler } from "./table.ts";
 export { TRANSCRIBE_MAX_BYTES } from "../tts/hearing.ts";
 
 export interface TtsRouteDeps {
+  canTranscribeMemo?(auth: RequestAuth): boolean;
   config(): AppConfig;
 }
 
 export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
-  return async ({ req, res, url, path, method, json, readBody }) => {
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (!path.startsWith("/api/tts/")) return PASS;
     const cfg = deps.config();
     if (method === "POST" && path === "/api/tts/prepare") {
@@ -81,10 +84,15 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
         res.off("close", cancel);
       }
     }
-    if (method === "POST" && path === "/api/tts/transcribe") {
+    const memo = path === "/api/tts/voice-memo" && (method === "GET" || method === "POST");
+    if (memo || (method === "POST" && path === "/api/tts/transcribe")) {
+      if (memo && !deps.canTranscribeMemo?.(auth)) {
+        req.resume();
+        return json(res, 403, userError("serverError.auth.desktopOrPaired"));
+      }
       const rawType = req.headers["content-type"];
       const mime = (Array.isArray(rawType) ? rawType[0] : rawType)?.split(";")[0]?.trim().toLowerCase();
-      if (mime !== "audio/wav") {
+      if (method === "POST" && mime !== "audio/wav") {
         req.resume();
         return json(res, 400, { error: "content-type must be audio/wav" });
       }
@@ -94,6 +102,14 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
         return json(res, 409, userError(provider.error));
       }
       const { maxBytes } = provider;
+      if (memo && method === "GET") {
+        res.setHeader("cache-control", "no-store");
+        return json(res, 200, { provider: provider.name, maxBytes });
+      }
+      if (memo && url.searchParams.get("provider") !== provider.name) {
+        req.resume();
+        return json(res, 409, { error: "provider_changed" });
+      }
       const declared = Number(req.headers["content-length"] ?? 0);
       if (declared > maxBytes) {
         req.resume();
@@ -111,6 +127,14 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
         req.on("error", reject);
       });
       if (!audio) return json(res, 413, { error: `audio exceeds ${maxBytes} bytes` });
+      if (memo) {
+        if (!deps.canTranscribeMemo?.(auth)) return json(res, 403, userError("serverError.auth.sessionExpired"));
+        if (!provider.stillSelected(deps.config())) {
+          return json(res, 409, { error: "provider_changed" });
+        }
+        const wav = readWav(audio);
+        if (!wav || wav.format !== 1 || wav.bitsPerSample !== 16) return json(res, 400, { error: "invalid_pcm_wav" });
+      }
       const controller = new AbortController();
       const cancel = () => { if (!res.writableEnded) controller.abort(); };
       res.on("close", cancel);

@@ -229,6 +229,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   const runRefusal = (run: { webhookId?: string; eventSource?: string }) => (run.eventSource === "app" && run.webhookId ? manager.runRefusal(run.webhookId) : null);
   return {
     manager,
+    catalog,
     routes,
     internalRoutes,
     submit,

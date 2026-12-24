@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,7 +71,7 @@ const roomOutcome = (groupId: string) => until(() => readHandoffs(join(fixtureHo
   Boolean);
 
 beforeAll(async () => {
-  fixtureHome = mkdtempSync(join(tmpdir(), "omb-group-vm-"));
+  fixtureHome = realpathSync(mkdtempSync(join(tmpdir(), "omb-group-vm-")));
   stateFile = join(fixtureHome, "vm.json");
   dumpFile = join(fixtureHome, "dump.json");
   finishFile = join(fixtureHome, "finish");
@@ -230,6 +230,136 @@ describe("Local VM stop and resume", () => {
     await api("DELETE", `/api/bots/${bot.id}`);
     await api("PATCH", "/api/config", { localVm: { mode: "shared", maxInstances: 2 } });
   });
+});
+
+describe("scheduled Auto Local VM", () => {
+  async function restartWithScreenshot(enabled: boolean) {
+    await waitForExit(child, { signal: "SIGTERM" });
+    const path = join(fixtureHome, "data", "config.json");
+    const cfg = JSON.parse(readFileSync(path, "utf8"));
+    cfg.instances.claude.environment.FAKE_CLAUDE_USES_CLOUD_COMPUTER = enabled ? "1" : "0";
+    writeFileSync(path, JSON.stringify(cfg));
+    await startServer();
+  }
+  beforeAll(() => restartWithScreenshot(false));
+  afterAll(() => restartWithScreenshot(true));
+
+  it.each(["stopped", "missing", "start failed", "image busy"])("defers a scheduled Auto desktop when %s until the first command", async initial => {
+    for (const path of [dumpFile, finishFile]) rmSync(path, { force: true });
+    const { bot } = await api("POST", "/api/bots", { name: "Scheduled Auto", useDefaults: false, settings: { browser: false } });
+    const stopped = initial !== "missing";
+    rmSync(stateFile + ".booting", { force: true });
+    vmState({ booting: initial === "stopped", failStart: initial === "start failed", containers: stopped ? ["shared"] : [], stopped: stopped ? ["shared"] : [] });
+    const actions = () => JSON.parse(readFileSync(stateFile, "utf8")).actions ?? [];
+    let routineId: string | undefined;
+    try {
+      const { routine } = await api("POST", "/api/routines", { name: "Auto fixture", prompt: "Return a summary.",
+        botId: bot.id, runOn: "maus", schedule: { type: "once", at: Date.now() + 1_000 } });
+      routineId = routine.id;
+      const run = async () => (await api("GET", "/api/routines")).runs.find((row: any) => row.routineId === routineId);
+      const started = await until(run, row => Boolean(row?.threadId));
+      expect(started).toMatchObject({ triggerSource: "schedule", manual: false });
+      const mounted: any = await dump();
+      expect(computer(mounted)).toBeTruthy();
+      expect(actions()).toEqual([]);
+      const token = mounted.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const label = `Fixture ${initial}`;
+      await api("POST", "/api/vault/secrets", { name: label, value: "inert-placeholder", bots: [bot.id] });
+      const file = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
+        body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label, reason: "Fixture only", delivery: "file" }) });
+      expect(file.status).toBe(200);
+      const result = await file.json() as { text: string };
+      const path = result.text.match(/to the file (.+?)\. Read/)?.[1];
+      if (!path) throw new Error("Missing file path in credential response");
+      expect(readFileSync(path, "utf8") === "inert-placeholder").toBe(true);
+      expect(actions()).toEqual([]);
+      expect(mounted.cwd.startsWith(fixtureHome)).toBe(true);
+      const report = join(mounted.cwd, "host-report.txt");
+      writeFileSync(report, "scheduled report");
+      const attach = (path: string) => fetch(base + "/api/internal/attach-file", { method: "POST", headers, body: JSON.stringify({ path }) });
+      const outside = join(fixtureHome, "outside.txt");
+      writeFileSync(outside, "unrelated");
+      expect((await attach(outside)).status).toBe(403);
+      const host = await attach(report);
+      expect(host.status, await host.text()).toBe(200);
+      const encoded = join(mounted.cwd, "host report #2.txt");
+      writeFileSync(encoded, "another report");
+      expect((await attach(pathToFileURL(encoded).href)).status).toBe(200);
+      expect((await attach(pathToFileURL(outside).href)).status).toBe(403);
+      expect(actions()).toEqual([]);
+      if (initial === "image busy") {
+        rmSync(stateFile + ".pull", { force: true });
+        vmState({ containers: ["shared"], holdPull: true });
+        const pulling = api("POST", "/api/local-computer/pull", {});
+        try {
+          await until(() => existsSync(stateFile + ".pull"), Boolean);
+          expect((await check(computer(mounted))).blockedReason).toContain("wait for setup to finish");
+        } finally {
+          vmState({ containers: ["shared"] });
+          await pulling;
+        }
+        const { bot: next } = await api("POST", "/api/bots", { name: "Second desktop user" });
+        try {
+          rmSync(dumpFile, { force: true });
+          await api("PATCH", `/api/bots/${next.id}`, { computer: "vm" });
+          await api("POST", `/api/bots/${next.id}/messages`, { text: "Use the desktop" });
+          expect((await check(computer(await dump()))).held).toBe(false);
+          expect((await attach(report)).status).toBe(200);
+        } finally {
+          await api("POST", `/api/bots/${next.id}/interrupt`, {});
+          await idle(next.id);
+          await api("DELETE", `/api/bots/${next.id}`);
+        }
+        writeFileSync(finishFile, "finish");
+        await until(run, row => row?.status === "completed");
+        return;
+      }
+      if (initial === "start failed") {
+        const exec = () => fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command: "pwd" }) });
+        expect((await exec()).status).toBe(409);
+        expect((await attach(report)).status).toBe(200);
+        expect((await attach(outside)).status).toBe(403);
+        expect((await exec()).status).toBe(409);
+        writeFileSync(finishFile, "finish");
+        await until(run, row => row?.status === "completed");
+        return;
+      }
+      for (const command of ["pwd", "whoami"]) {
+        const pending = fetch(base + "/api/internal/vm-exec", { method: "POST", headers, body: JSON.stringify({ command }) });
+        if (initial === "stopped" && command === "pwd") {
+          await until(() => existsSync(stateFile + ".booting"), Boolean);
+          const joining = check(computer(mounted));
+          const second = label + " second";
+          await api("POST", "/api/vault/secrets", { name: second, value: "inert-second", bots: [bot.id] });
+          const delivery = await fetch(base + "/api/internal/request-credential", { method: "POST", headers,
+            body: JSON.stringify({ fromBotId: bot.id, fromThreadId: started.threadId, label: second, reason: "Fixture only", delivery: "file" }) });
+          vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), booting: false });
+          expect((await joining).held).toBe(false);
+          const result = await delivery.json() as { text: string };
+          const during = result.text.match(/to the file (.+?)\. Read/)?.[1];
+          expect(during && existsSync(during)).toBe(true);
+        }
+        const response = await pending;
+        expect(response.status, await response.text()).toBe(200);
+        expect(JSON.parse(readFileSync(stateFile + ".exec", "utf8"))).toMatchObject({ target: { key: "shared" }, command });
+        expect(actions()).toEqual([{ action: stopped ? "start" : "run", target: "shared" }]);
+      }
+      const { target } = JSON.parse(readFileSync(stateFile + ".exec", "utf8"));
+      expect(target.workspaceDir.startsWith(fixtureHome)).toBe(true);
+      mkdirSync(target.workspaceDir, { recursive: true });
+      writeFileSync(join(target.workspaceDir, "guest-report.txt"), "guest report");
+      expect((await attach("/home/cua/workspace/guest-report.txt")).status).toBe(200);
+      expect(existsSync(path)).toBe(true);
+      writeFileSync(finishFile, "finish");
+      await until(run, row => row?.status === "completed");
+    } finally {
+      writeFileSync(finishFile, "finish");
+      await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle(bot.id);
+      if (routineId) await api("DELETE", `/api/routines/${routineId}`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  }, 30_000);
 });
 
 describe("scheduled Local VM readiness", () => {

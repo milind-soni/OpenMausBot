@@ -1,7 +1,7 @@
 // The grant key binds approval to the instance, the exact MCP server/tool and that server's config, so editing the server invalidates it.
 import { createHash } from "node:crypto";
 
-import { effectiveToolName, isOutboundTool } from "../shared/outbound.ts";
+import { effectiveToolName, isOutboundMcpTool } from "../shared/outbound.ts";
 
 /** The app's own bridges: their launch carries a token for one turn, so a grant names the bridge instead. */
 const BUILTIN_SERVERS: ReadonlySet<string> = new Set(["composio", "own_apps", "agents", "browser", "data", "device", "email", "icloudcalendar", "dweb"]);
@@ -33,8 +33,10 @@ export function providerMcpTool(name: string): ProviderMcpTool | null {
   return { server: parts[1], tool: parts.slice(2).join("__") };
 }
 
-/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>").
- * A flattened name is resolved only when exactly one of `servers` and the built-in bridges fits it. */
+/** The MCP tool a request names, including a generic ACP ask that names it only in its summary ("Run mcp_<server>_<tool>")
+ * or reports the flattened name directly. A flattened name is resolved only when exactly one of `servers` and the
+ * built-in bridges fits it: `servers` must name everything the turn could mount — member-personal and lent servers
+ * included, which the grant list omits — or a report could be attributed to the shorter prefix it only shares. */
 export function providerRequestTool(
   name: string,
   summary: string | undefined,
@@ -43,7 +45,7 @@ export function providerRequestTool(
   const parsed = providerMcpTool(name);
   if (parsed) return parsed;
   const flattened = effectiveToolName(name, summary);
-  if (flattened === name || !flattened.startsWith("mcp_")) return null;
+  if (!flattened.startsWith("mcp_")) return null;
   const rest = flattened.slice("mcp_".length);
   const matches = [...new Set([...Object.keys(servers), ...BUILTIN_SERVERS])].filter((candidate) =>
     candidate.length > 0 && rest.length > candidate.length + 1 && rest.startsWith(`${candidate}_`));
@@ -52,16 +54,16 @@ export function providerRequestTool(
   return { server, tool: rest.slice(server.length + 1) };
 }
 
-/** The durable key a tool's own `mcp__<server>__<tool>` name gets, for an ask whose name had to be resolved from its
- * summary; null for a send, a computer or phone tool, or no server config. */
+/** The durable key a resolved tool's `<server>/<tool>` identity gets; null for a send, a computer or phone tool,
+ * or no server config. Outbound status is decided on the resolved pair, never the flat report: its own tokens start
+ * with the server's second `_`-part, which can pass for a read verb and hide a send — and rebuilding an
+ * `mcp__<server>__<tool>` string would re-split a `__` inside the server name into the action. */
 export function providerResolvedToolAllowKey(
   providerInstanceId: string,
   parsed: ProviderMcpTool | null,
-  name: string,
   serverConfig: unknown,
-  summary?: string,
 ): string | null {
-  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundTool(name, summary)) return null;
+  if (!parsed || !providerInstanceId || serverConfig === undefined || isOutboundMcpTool(parsed.server, parsed.tool)) return null;
   if (CONTROLS_A_DEVICE.has(parsed.server) || CONTROL_TOOLS.has(`${parsed.server}:${parsed.tool}`)) return null;
   const fingerprint = createHash("sha256").update(JSON.stringify(serverConfig)).digest("hex").slice(0, 16);
   return `provider-tool:${providerInstanceId}:${parsed.server}:${parsed.tool}:${fingerprint}`;
@@ -73,7 +75,7 @@ export function providerToolAllowKey(
   name: string,
   serverConfig: unknown,
 ): string | null {
-  return providerResolvedToolAllowKey(providerInstanceId, providerMcpTool(name), name, serverConfig);
+  return providerResolvedToolAllowKey(providerInstanceId, providerMcpTool(name), serverConfig);
 }
 
 /** Whether `key` is saved for this turn: in the thread's own list, or in its bot's, which Settings → Access shows. A
