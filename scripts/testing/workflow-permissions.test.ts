@@ -10,6 +10,7 @@
 //     the project has agreed to at once;
 //   - a job that writes to a scope must actually be one the project has already agreed this repository needs;
 //   - `id-token: write` belongs to the job that publishes, and to no other.
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -203,9 +204,25 @@ describe("what a workflow may do with the token", () => {
     for (const key of APPROVED_OIDC_JOBS) expect(OIDC_ENVIRONMENTS[key], `${key} holds id-token: write, so it must name a GitHub environment`).toBeDefined();
   });
 
-  it("the npm tracker package's publish job checks the tagged commit is on main", () => {
-    const document = parse(textOf("npm-package.yml")) as { jobs?: Record<string, { steps?: Array<{ name?: string; run?: string }> }> } | null;
-    const steps = document?.jobs?.["pack-and-prove"]?.steps ?? [];
-    expect(steps.some((step) => /compare\/main\.\.\.\$GITHUB_SHA|is on main/.test(step.run ?? ""))).toBe(true);
+  it.skipIf(process.platform === "win32").each([
+    ["behind", true], ["identical", true], ["ahead", false], ["diverged", false], ["unknown", false], ["api-error", false],
+  ] as const)("the package tag guard enforces the main comparison for %s", (status, allowed) => {
+    const workflow = parse(textOf("npm-package.yml"));
+    const pack = workflow.jobs["pack-and-prove"];
+    const guard = pack.steps.find((step: { name: string }) => step.name === "Check the tagged commit is on main");
+    expect(workflow.jobs["publish-npm"].needs).toBe("pack-and-prove");
+    expect(guard.if).toBe("startsWith(github.ref, 'refs/tags/')");
+    expect(guard["continue-on-error"]).toBeUndefined();
+    const stub = `gh() {
+      [[ "$*" == "api repos/fixture/repo/compare/main...abc123 --jq .status" ]] || exit 2
+      [[ "$STATUS" != api-error ]] || exit 3
+      echo "$STATUS"
+    }`;
+    const result = spawnSync("bash", ["-c", stub + "\n" + guard.run], {
+      env: { GITHUB_SHA: "abc123", GITHUB_REPOSITORY: "fixture/repo", GITHUB_REF_NAME: "v1", STATUS: status },
+      encoding: "utf8",
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(allowed ? 0 : status === "api-error" ? 3 : 1);
   });
 });
