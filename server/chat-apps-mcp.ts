@@ -331,7 +331,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
     const fallback = payload.blocked !== undefined && (result.isError === undefined || result.isError === false);
     const audio = fallback
       ? saveMcpAudio(result.content, input)
-        ?? (spec && !blockedReason(name, threadId) ? await linkedMcpAudio(result.content, (uri) => connections.request(name, spec, "resources/read", { uri }, AbortSignal.timeout(RPC_OTHER_MS), extensionFor(name, spec))) : undefined)
+        ?? (spec && !blockedReason(name, bot.threadId) ? await linkedMcpAudio(result.content, (uri) => connections.request(name, spec, "resources/read", { uri }, AbortSignal.timeout(RPC_OTHER_MS), extensionFor(name, spec))) : undefined)
       : undefined;
     const message = store.appendMessage(threadId, audio
       ? { ...row, kind: "text", attachments: [audio] }

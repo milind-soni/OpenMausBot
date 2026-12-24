@@ -271,6 +271,14 @@ describe("recordMcpAppCall", () => {
     return { audioEnv, reads };
   };
 
+  it.each(["file:///private/a.mp3", "https://example.test/a.mp3", "data:audio/mpeg,hello"])("leaves %s unread on fallback", async (uri) => {
+    const { audioEnv, reads } = linked();
+    const { record, rows } = setup({ servers: { board: { ...board({ FAKE_APP_MIME: "text/html", ...audioEnv }), enabled: true } } });
+    await record(withAudio({ ...LINK, uri }), ROOM);
+    expect(reads()).toBe(0);
+    expect(rows(ROOM)[0]?.kind).toBe("app");
+  });
+
   it("reads a linked MP3 once and keeps it playable when the app row cannot load", async () => {
     const { audioEnv, reads } = linked();
     const { record, rows } = setup({ servers: { board: { ...board({ FAKE_APP_MIME: "text/html", ...audioEnv }), enabled: true } } });
