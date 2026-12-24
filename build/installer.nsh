@@ -1,8 +1,13 @@
 ; Use the volume and file index, since junctions and hard links can give
 ; one executable different paths. An unknown identity must never clear a match.
-!macro ombFileId path result
-  System::Call 'kernel32::CreateFileW(w "${path}", i 0, i 7, p 0, i 3, i 0, p 0) p.R0'
-  StrCmp $R0 -1 omb_wait
+!macro ombFileId path result missing
+  System::Call 'kernel32::CreateFileW(w "${path}", i 0, i 7, p 0, i 3, i 0, p 0) p.R0 ?e'
+  Pop $R2
+  ${If} $R0 == -1
+    ; ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND
+    StrCmp $R2 2 ${missing}
+    StrCmp $R2 3 ${missing} omb_wait
+  ${EndIf}
   System::Call 'kernel32::GetFileInformationByHandle(p R0, p R1) i.R2'
   System::Call 'kernel32::CloseHandle(p R0)'
   StrCmp $R2 0 omb_wait
@@ -11,12 +16,45 @@
   StrCpy ${result} "$R2:$R3:$R4"
 !macroend
 
+!macro ombCheckDirectory directory next
+  StrCmp ${directory} "" ${next}
+  StrCmp $4 "${directory}\${APP_EXECUTABLE_FILENAME}" omb_wait
+  !insertmacro ombFileId "${directory}\${APP_EXECUTABLE_FILENAME}" $9 ${next}
+  StrCmp $8 $9 omb_wait
+!macroend
+
+; Mirror installUtil.nsh's fallback for older registrations without InstallLocation.
+!macro ombRegisteredDirectory root result
+  ReadRegStr ${result} ${root} "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} ${result} == ""
+    ReadRegStr ${result} ${root} "${UNINSTALL_REGISTRY_KEY}" UninstallString
+    !ifdef UNINSTALL_REGISTRY_KEY_2
+      ${If} ${result} == ""
+        ReadRegStr ${result} ${root} "${UNINSTALL_REGISTRY_KEY_2}" UninstallString
+      ${EndIf}
+    !endif
+    !insertmacro GetInQuotes ${result} "${result}"
+    ${If} ${result} != ""
+      Push ${result}
+      Call GetFileParent
+      Pop ${result}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; The app alone decides whether it can quit while its server holds new chats.
 ; This replaces electron-builder's process check in setup and uninstall, including
 ; a shell launch without command-line flags. Never send a close request.
 !macro customCheckAppRunning
   System::Store S
   omb_check:
+    !ifndef BUILD_UNINSTALLER
+      !insertmacro ombRegisteredDirectory SHELL_CONTEXT $R5
+      StrCpy $R6 ""
+      ${If} $installMode == "all"
+        !insertmacro ombRegisteredDirectory HKCU $R6
+      ${EndIf}
+    !endif
     System::Call 'kernel32::GetTickCount() i.r6'
     ; PROCESSENTRY32W in electron-builder's 32-bit Unicode NSIS process.
     ; Reserve another 52 bytes for BY_HANDLE_FILE_INFORMATION.
@@ -56,10 +94,15 @@
   omb_open:
     System::Call 'kernel32::QueryFullProcessImageNameW(p r7, i 0, w .r4, *i ${NSIS_MAX_STRLEN}) i.r2'
     StrCmp $2 0 omb_wait
-    StrCmp $4 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" omb_wait
-    !insertmacro ombFileId "$4" $8
-    !insertmacro ombFileId "$INSTDIR\${APP_EXECUTABLE_FILENAME}" $9
-    StrCmp $8 $9 omb_wait
+    !insertmacro ombFileId "$4" $8 omb_wait
+    !insertmacro ombCheckDirectory $INSTDIR omb_registered
+  omb_registered:
+    !ifndef BUILD_UNINSTALLER
+      !insertmacro ombCheckDirectory $R5 omb_user
+    omb_user:
+      !insertmacro ombCheckDirectory $R6 omb_unrelated
+    omb_unrelated:
+    !endif
     System::Call 'kernel32::CloseHandle(p r7)'
     Goto omb_next
 

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const wine = process.env.OMB_NSIS_TEST_WINE;
 test("setup waits for the target executable and its hard links, but ignores another installation", {
   skip: process.platform !== "linux" || !wine,
-  timeout: 150_000,
+  timeout: 240_000,
 }, t => {
   const dir = mkdtempSync(join(tmpdir(), "omb-installer-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -29,14 +29,24 @@ OutFile "${name}.exe"
 ${body}`);
     execFileSync("makensis", ["-WX", "-V2", file], { cwd: dir, timeout: 15_000, encoding: "utf8" });
   };
+  const util = readFileSync(join(templates, "installUtil.nsh"), "utf8");
+  const registryHelpers = util.slice(util.indexOf("Function GetInQuotes"), util.indexOf("Var /GLOBAL isTryToKeepShortcuts"));
   compile("check-exit", `!addincludedir "${templates}"
 !include "${script}"
 !include "LogicLib.nsh"
 !include "allowOnlyOneInstallerInstance.nsh"
 !define APP_EXECUTABLE_FILENAME "OpenMausBot.exe"
+!define INSTALL_REGISTRY_KEY "Software\\OMB-NSIS-test-${process.pid}"
+!define UNINSTALL_REGISTRY_KEY "\${INSTALL_REGISTRY_KEY}"
+Var installMode
+${registryHelpers}
 LangString appCannotBeClosed 1033 "Please close the app first."
 Section
+  StrCpy $installMode "CurrentUser"
   StrCpy $INSTDIR "$EXEDIR\\target"
+  IfFileExists "$EXEDIR\\registered" 0 check
+  WriteRegStr HKCU "\${INSTALL_REGISTRY_KEY}" InstallLocation "$EXEDIR\\other install"
+  check:
   !insertmacro CHECK_APP_RUNNING
   SetErrorLevel 0
 SectionEnd`);
@@ -44,6 +54,7 @@ SectionEnd`);
   ClearErrors
   ExecWait '"$EXEDIR\..\check-exit.exe" /S --updated' $0
   IfErrors failed
+  DeleteRegKey HKCU "Software\OMB-NSIS-test-${process.pid}"
   FileOpen $1 "$EXEDIR\alive.txt" w
   FileWrite $1 "$0"
   FileClose $1
@@ -61,6 +72,14 @@ SectionEnd`);
   copyFileSync(join(dir, "OpenMausBot.exe"), join(target, "OpenMausBot.exe"));
   run("other install/OpenMausBot");
   assert.equal(readFileSync(join(other, "alive.txt"), "utf8"), "0");
+  writeFileSync(join(dir, "registered"), "");
+  run("other install/OpenMausBot");
+  assert.equal(readFileSync(join(other, "alive.txt"), "utf8"), "1", "registered installation");
+  rmSync(join(dir, "registered"));
+  rmSync(join(target, "OpenMausBot.exe"));
+  run("other install/OpenMausBot");
+  assert.equal(readFileSync(join(other, "alive.txt"), "utf8"), "0", "first install");
+  copyFileSync(join(dir, "OpenMausBot.exe"), join(target, "OpenMausBot.exe"));
   const alias = join(dir, "alias");
   mkdirSync(alias);
   linkSync(join(target, "OpenMausBot.exe"), join(alias, "OpenMausBot.exe"));

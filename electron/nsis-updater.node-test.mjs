@@ -183,7 +183,23 @@ test("the packaged NSIS check waits for exit without closing the app, even witho
   assert.match(script, /OpenProcess\(i 0x00101000,/);
   assert.match(script, /QueryFullProcessImageNameW/);
   assert.match(script, /GetFileInformationByHandle/);
-  assert.match(script, /WaitForSingleObject/);
+  const instructions = script.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith(";"));
+  const wait = instructions.findIndex(line => line.includes("WaitForSingleObject"));
+  assert.ok(wait >= 0);
+  assert.match(instructions[wait], /i\.r2'$/);
+  assert.match(instructions[wait + 1], /CloseHandle\(p r7\)/);
+  const destination = label => {
+    const index = instructions.indexOf(label + ":");
+    assert.ok(index >= 0, "missing branch target " + label);
+    return instructions[index + 1];
+  };
+  const [compare, result, success, exited, failed] = instructions[wait + 2].split(/\s+/);
+  assert.deepEqual([compare, result, success], ["StrCmp", "$2", "0"]);
+  assert.match(destination(exited), /CreateToolhelp32Snapshot/);
+  assert.equal(destination(failed), "System::Free $0");
+  assert.deepEqual(instructions.filter(line => line.includes("omb_clear")), [
+    "StrCmp $5 18 omb_clear omb_close", "omb_clear:",
+  ]);
   assert.match(script, /SetErrorLevel 1\s+Quit/);
   assert.doesNotMatch(script, /KILL_PROCESS|_CHECK_APP_RUNNING|TerminateProcess|taskkill|Stop-Process|WM_CLOSE|isUpdated/i);
 });
