@@ -1,5 +1,7 @@
 // The microphone and speaker of a Gemini or ElevenLabs Live call: both take 16 kHz 16-bit PCM; Gemini answers with 24 kHz
 // 16-bit PCM, ElevenLabs at the rate its agent is set up for.
+import { openMicrophone } from "./microphone";
+
 const MIC_RATE = 16_000;
 const SPEAKER_RATE = 24_000;
 /** About 100 ms of microphone audio per message. */
@@ -80,7 +82,7 @@ export function browserGeminiAudio(speakerRate = SPEAKER_RATE): GeminiAudio {
   const audio: GeminiAudio = {
     onIdle: null,
     async startMic(onChunk) {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
       if (!context) return void stream.getTracks().forEach((track) => track.stop());
       await context.resume().catch(() => undefined);
       const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));

@@ -1,8 +1,8 @@
 // The exact shapes the drivers write (ACP `env: [{name,value}]` and claude's mcpServers object), so a shape change breaks the test, not the secret.
 import { describe, expect, it } from "vitest";
 
-import { holdsCredential } from "../shared/redact.ts";
-import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecrets, scrubHeldSecrets, setHeldSecretMates } from "./redact.ts";
+import { holdsCredential, redactSecretsInPrefix } from "../shared/redact.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, heldSecretSources, redactSecrets, scrubHeldSecrets, setHeldSecretMates } from "./redact.ts";
 import { baseBotId } from "./audience.ts";
 import { HeldSecrets } from "./vault-store.ts";
 
@@ -152,6 +152,19 @@ describe("redactSecrets", () => {
 import { redactSecretsInText } from "./redact.ts";
 
 describe("redactSecretsInText", () => {
+  it("masks embedded platform keys at their minted length and leaves identifiers that only start like one", () => {
+    // 32 random bytes in base64url, as server/bot-api.ts and server/platform/host.ts mint them.
+    const body = "Ab-Cd_" + "E".repeat(37);
+    for (const prefix of ["omp_", "oms_", "omw_", "ommon_"]) {
+      const out = redactSecretsInText(`Authorization: Bearer ${prefix}${body} sent`);
+      expect(out).not.toContain(body);
+      expect(out).toContain("sent");
+    }
+    const ordinary = "call omp_set_max_active_levels(2); and omp_get_supported_active_levels() with oms_" + "a".repeat(44) + " and omw_short_name";
+    expect(redactSecretsInText(ordinary)).toBe(ordinary);
+    const botApi = "bak_" + "Q".repeat(20);
+    expect(redactSecretsInText(`key ${botApi}`)).not.toContain(botApi);
+  });
   it("masks known key prefixes wherever they appear", () => {
     // Assembled at runtime, so no token-shaped literal sits in the source for GitHub's push protection to flag.
     const alpha = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -363,6 +376,117 @@ describe("scrubHeldSecrets", () => {
       removeMates();
       removeScrubber();
     }
+  });
+});
+
+describe("scrubHeldSecrets with a custom word that overlaps another sign-in's credential", () => {
+  // Registered as the server does: the Vault first, then a sign-in scrubber that replaces its token exactly.
+  const TOKEN = "fake-telegram-bot-token-0123456789";
+  const OVERLAP = "telegram-bot-token-01";
+  const withScrubbers = (words: string[], check: () => void) => {
+    const held = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => words });
+    const removeVault = held.attach();
+    const removeSignIn = addHeldSecretScrubber((text) => text.split(TOKEN).join("[redacted]"));
+    try { check(); } finally { removeSignIn(); removeVault(); }
+  };
+
+  it("masks the whole credential, so no part of it is left readable", () => {
+    withScrubbers([OVERLAP], () => {
+      expect(scrubHeldSecrets(`token ${TOKEN} sent`)).toBe("token [redacted] sent");
+    });
+  });
+
+  it("still masks the word where no credential holds it", () => {
+    withScrubbers([OVERLAP], () => {
+      expect(scrubHeldSecrets(`note ${OVERLAP} and ${TOKEN}`)).toBe(`note ${HELD_SECRET_MASK} and [redacted]`);
+    });
+  });
+});
+
+describe("a custom word that overlaps a token the built-in patterns mask", () => {
+  // The word sits inside the key, so masking it first would split the key before its pattern could see it whole.
+  const KEY = `sk-${"abcdefghijklmnop"}-0123456789ABCDEF`;
+  const WORD = "mnop-0123456789AB";
+  const withWord = (check: () => void) => {
+    const removeVault = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => [WORD] }).attach();
+    try { check(); } finally { removeVault(); }
+  };
+
+  it("masks the whole key in text", () => {
+    withWord(() => {
+      const out = redactSecretsInText(`key ${KEY} sent`);
+      expect(out).not.toContain("sk-abcdefghijkl");
+      expect(out).not.toContain("CDEF");
+    });
+  });
+
+  it("masks the whole key in a text prefix", () => {
+    withWord(() => {
+      const out = redactSecretsInPrefix(`key ${KEY} sent`);
+      expect(out).not.toContain("sk-abcdefghijkl");
+      expect(out).not.toContain("CDEF");
+    });
+  });
+
+  it("still masks the word where no pattern covers it", () => {
+    withWord(() => {
+      expect(redactSecretsInText(`note ${WORD} only`)).toBe(`note ${HELD_SECRET_MASK} only`);
+      expect(redactSecretsInPrefix(`note ${WORD} only`)).toBe(`note ${HELD_SECRET_MASK} only`);
+    });
+  });
+});
+
+describe("custom words and the bots sharing a browser", () => {
+  const WORD = "launch-codename-zeta";
+  const TOKEN = "mock-held-credential-0001";
+  // A source shaped like the store: a word is kept for the bots it names, with no bot id it is all of them.
+  const source = {
+    version: 0,
+    secretValuesFor: (botId?: string) => (botId === "bot-a" || botId === "bot-b" || !botId ? [TOKEN] : []),
+    wordValuesFor: (botId?: string) => (!botId || botId === "bot-a" ? [WORD] : []),
+  };
+  const withPeers = (check: () => void) => {
+    const removeVault = new HeldSecrets(source).attach();
+    const removeMates = setHeldSecretMates((botId) => (botId === "bot-a" ? ["bot-b"] : botId === "bot-b" ? ["bot-a"] : []));
+    try { check(); } finally { removeMates(); removeVault(); }
+  };
+
+  it("masks a word for the bot it names and for unattributed text, not for a peer", () => {
+    withPeers(() => {
+      expect(scrubHeldSecrets(`see ${WORD}`, "bot-a")).toBe(`see ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`see ${WORD}`)).toBe(`see ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`see ${WORD}`, "bot-b")).toBe(`see ${WORD}`);
+    });
+  });
+
+  it("keeps masking a held credential for a peer", () => {
+    withPeers(() => {
+      expect(scrubHeldSecrets(`pw ${TOKEN}`, "bot-a")).toBe(`pw ${HELD_SECRET_MASK}`);
+      expect(scrubHeldSecrets(`pw ${TOKEN}`, "bot-b")).toBe(`pw ${HELD_SECRET_MASK}`);
+    });
+  });
+});
+
+describe("heldSecretSources", () => {
+  it("lists each described scrubber with its live count, never an empty or undescribed one", () => {
+    const held = ["mock-mail-pass-1", "mock-mail-pass-2"];
+    let tokens = 0;
+    const removeEmail = addHeldSecretScrubber((text) => text, { source: "email", count: () => held.length });
+    const removeTelegram = addHeldSecretScrubber((text) => text, { source: "telegram", count: () => tokens });
+    const removeBare = addHeldSecretScrubber((text) => text);
+    try {
+      expect(heldSecretSources()).toEqual([{ source: "email", count: 2 }]);
+      held.pop();
+      tokens = 1;
+      expect(heldSecretSources()).toEqual([{ source: "email", count: 1 }, { source: "telegram", count: 1 }]);
+      removeEmail();
+      expect(heldSecretSources()).toEqual([{ source: "telegram", count: 1 }]);
+    } finally {
+      removeEmail();
+      removeTelegram();
+      removeBare();
+    }
+    expect(heldSecretSources()).toEqual([]);
   });
 });
 

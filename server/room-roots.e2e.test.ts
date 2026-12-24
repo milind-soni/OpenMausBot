@@ -593,6 +593,28 @@ it("R8 answers a direct bot @mention again for a bot that already spoke, up to s
   expect(nothingLive(f)).toEqual([]);
 }), hostTimeout(120_000));
 
+it("R8 shares twelve automatic replies across branches of one message", () => scenario(async (f) => {
+  const members = [f.clive.id];
+  for (const [left, right] of [["Mira", "Bee"], ["Scout", "Aster"], ["Otto", "Quinn"]] as const) {
+    for (const [name, peer] of [[left, right], [right, left]]) {
+      const bot = await f.bot(name, "Engineering");
+      members.push(bot.id);
+      f.script(bot.id, { key: name, match: ["R8E"], repeat: true, reply: `R8E: @${peer} please check.` });
+    }
+  }
+  const room = await f.room("Engineering", members, { kind: "member", botId: f.clive.id });
+  f.script(f.clive.id, { key: "lead", match: ["R8E"], repeat: true, reply: "R8E: @Mira @Scout @Otto please review." });
+  await f.post(room, "R8E: check the totals.");
+  await f.final(room.threadId, "R8E: @Mira");
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 90_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(13);
+  await f.post(room, "R8E: check the next totals.");
+  await expect.poll(() => f.turns().length, { timeout: 60_000 }).toBeGreaterThan(13);
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 60_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(26);
+  expect(nothingLive(f)).toEqual([]);
+}), hostTimeout(150_000));
+
 it("R8 does not run a bot twice for one reply when a nested mention already woke it", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const bee = await f.bot("Bee", "Engineering");

@@ -6,6 +6,8 @@ export interface WorkspaceBusyProbe {
   providerSignIn: boolean;
   browserEngineInstall: boolean;
   routinesTicking: boolean;
+  /** A script is running: a routine's check or an event's code, saved when it ends. */
+  routinesChecking: boolean;
   calendarCallsTicking: boolean;
   botWaitsTicking: boolean;
   checkBacksTicking: boolean;
@@ -35,7 +37,7 @@ export function workspaceBusyReasons(probe: WorkspaceBusyProbe): WorkspaceBusyRe
   if (probe.teamComputerInUse) reasons.push({ kind: "teamComputer" });
   if (probe.providerSignIn) reasons.push({ kind: "signIn" });
   // Schedules ticking, installs, computers starting or stopping, engines being replaced: over in moments.
-  if (probe.providerFleetReloading || probe.browserEngineInstall || probe.routinesTicking || probe.calendarCallsTicking ||
+  if (probe.providerFleetReloading || probe.browserEngineInstall || probe.routinesTicking || probe.routinesChecking || probe.calendarCallsTicking ||
     probe.botWaitsTicking || probe.checkBacksTicking || probe.teamBoardTicking || probe.localVmImageBusy || probe.localVmProvisionBusy ||
     probe.localVmModeChangeBusy || probe.localVmLifecycleBusy > 0 || probe.boatLifecycleBusy > 0 || probe.computerPreviews > 0 ||
     probe.orphanBoatLifecycleBusy > 0 || probe.computerProviderConfigTransitions > 0) reasons.push({ kind: "background" });

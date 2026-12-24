@@ -12,9 +12,10 @@ import { augmentedPath } from "../../env-path.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
+import { compareVersions, versionOf } from "./profile.ts";
 import { chromeHost, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
-import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
+import { browserLanguage, browserTimeZone, buildWindowsLauncher, checkWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherFlagsPath, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir } from "../memory-cgroup.ts";
 
 type Ready = { kind: "ready"; chrome: FoundChrome; identity: ChromeIdentity; product: string; fingerprint: string; launcher?: LauncherSettings };
@@ -36,8 +37,6 @@ const SOURCES: Record<FoundChrome["source"], string> = {
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_048_576);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-
-export { chromeFingerprint };
 
 /** A data dir on a volume mounted noexec cannot run the launcher; finding that out before the engine needs it keeps the
  * engine's own browser instead of a browser that never starts. A check that only ran out of time still ran: a noexec
@@ -77,9 +76,11 @@ export interface ChromeLauncherOptions {
 
 export class ChromeLauncher implements BrowserLaunch {
   private readonly windowless: string | null;
+  private readonly packagedFlags?: string;
   private unbuildable = false;
   private given: string | null = null;
   private state: State = { kind: "idle" };
+  private readonly pendingIdentities = new Map<string, Promise<CalibratedIdentity>>();
   private preparing: Promise<void> | null = null;
   private screen: Promise<Screen> | null = null;
   private readonly options: Required<Pick<ChromeLauncherOptions, "dataDir" | "env" | "platform" | "readyWaitMs">> & ChromeLauncherOptions;
@@ -95,7 +96,12 @@ export class ChromeLauncher implements BrowserLaunch {
     this.language = options.language;
     this.host = options.host ?? chromeHost({ dataDir: options.dataDir, env, platform, arch: options.arch });
     this.sidecars = options.sidecars ?? new IdentitySidecars();
-    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(options.dataDir) : null;
+    const resources = env.OMB_DESKTOP_PACKAGED === "1" ? env.OMB_RESOURCES_PATH : undefined;
+    this.windowless = platform === "win32" && options.wrapper !== false ? windowsLauncherPath(resources || options.dataDir) : null;
+    if (this.windowless && resources) {
+      this.packagedFlags = windowsLauncherFlagsPath(options.dataDir);
+      this.unbuildable = !existsSync(this.windowless);
+    }
   }
 
   /** The executable agent-browser is given; the same path for every browser this data dir starts. */
@@ -109,7 +115,7 @@ export class ChromeLauncher implements BrowserLaunch {
     this.box = box;
     if (this.state.kind === "ready" && this.state.launcher) {
       const launcher = { ...this.state.launcher, ...this.boxed() };
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...this.state, launcher };
     }
   }
@@ -150,7 +156,10 @@ export class ChromeLauncher implements BrowserLaunch {
     void this.prepare();
     this.followTimeZone();
     this.followLanguage();
-    return { AGENT_BROWSER_EXECUTABLE_PATH: this.path, AGENT_BROWSER_HIDE_SCROLLBARS: "0" };
+    return {
+      AGENT_BROWSER_EXECUTABLE_PATH: this.path, AGENT_BROWSER_HIDE_SCROLLBARS: "0",
+      ...(this.packagedFlags && this.path === this.windowless ? { OMB_CHROME_LAUNCHER_ARGS: this.packagedFlags } : {}),
+    };
   }
 
   /** The owner's app can give a Cloud its time zone at any time (server/time-zone.ts): the next Chrome this starts tells
@@ -162,7 +171,7 @@ export class ChromeLauncher implements BrowserLaunch {
     if (timeZone === state.launcher.timeZone) return;
     const launcher = { ...state.launcher, timeZone };
     try {
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...state, launcher };
       this.log(`browser: the next browser started tells time in ${timeZone ?? "the system's zone"}`);
     } catch (error) {
@@ -177,7 +186,7 @@ export class ChromeLauncher implements BrowserLaunch {
     if (language === state.launcher.language) return;
     const launcher = { ...state.launcher, language };
     try {
-      writeLauncher(this.path, launcher, this.options.platform);
+      writeLauncher(this.path, launcher, this.options.platform, this.packagedFlags);
       this.state = { ...state, launcher };
       this.log(`browser: the next browser started uses ${language ?? "the system's language"}`);
     } catch (error) {
@@ -213,12 +222,7 @@ export class ChromeLauncher implements BrowserLaunch {
       if (this.windowless && this.uses(spec, this.windowless)) throw new Error("Getting the browser ready. Try again in a moment.");
       return;
     }
-    let timer: NodeJS.Timeout | undefined;
-    const done = await Promise.race([
-      this.prepare().then(() => true),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.options.readyWaitMs); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const done = await within(this.prepare().then(() => true), this.options.readyWaitMs);
     if (!done) {
       const state = this.state;
       throw new Error(state.kind === "downloading"
@@ -267,7 +271,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private launcherMissing(state: State): boolean {
-    return state.kind === "ready" && state.launcher !== undefined && !launcherFiles(this.path, this.options.platform).every((file) => existsSync(file));
+    return state.kind === "ready" && state.launcher !== undefined && !launcherFiles(this.path, this.options.platform, this.packagedFlags).every((file) => existsSync(file));
   }
 
   private fingerprintOr(state: Ready): string {
@@ -275,6 +279,15 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private async prepareFor(plan: Exclude<ChromePlan, { kind: "legacy" }>): Promise<Ready> {
+    // A separate application keeps the Dock from activating the bot's profile when Chrome starts second.
+    if (this.options.wrapper === false && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64") {
+      try {
+        return await this.prepareFor({ kind: "download", pin: plan.fallback });
+      } catch (error) {
+        this.log(`browser: separate Chrome for Testing unavailable (${message(error)}); using installed Chrome`);
+        plan = { ...plan, fallback: null };
+      }
+    }
     let chrome = plan.kind === "download" ? await this.download(plan.pin) : plan.chrome;
     let identity: CalibratedIdentity;
     try {
@@ -306,16 +319,18 @@ export class ChromeLauncher implements BrowserLaunch {
         ...this.boxed(),
         ...(platform === "linux" && browserCgroupDir(env[BROWSER_CGROUP_ENV]) ? { memoryGroup: browserCgroupDir(env[BROWSER_CGROUP_ENV])! } : {}),
       };
-      if (this.windowless) {
-        await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless).catch((error: unknown) => {
-          this.log(`browser: the windowless launcher could not be built (${message(error)}); Chrome starts through cmd.exe`);
-        });
-        if (!existsSync(this.windowless)) {
+      if (this.windowless && !this.unbuildable) {
+        try {
+          if (this.packagedFlags) await (this.options.checkLauncher ?? checkWindowsLauncher)(this.windowless, env);
+          else if (!existsSync(this.windowless)) await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless);
+        } catch (error) {
           this.unbuildable = true;
-          if (this.given === this.windowless) this.given = null;
+          this.log(`browser: the windowless launcher is unavailable (${message(error)}); Chrome starts through cmd.exe`);
         }
+        if (!existsSync(this.windowless)) this.unbuildable = true;
+        if (this.unbuildable && this.given === this.windowless) this.given = null;
       }
-      writeLauncher(this.path, launcher, platform);
+      writeLauncher(this.path, launcher, platform, this.packagedFlags);
       if (platform !== "win32") await (this.options.checkLauncher ?? runsLauncher)(this.path, this.chromeEnv());
     }
     return { kind: "ready", chrome, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, fingerprint: chromeFingerprint(chrome.path), ...(launcher ? { launcher } : {}) };
@@ -331,7 +346,15 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   /** Read once per binary version and kept, since starting a browser to read it takes about a second. */
-  private async identityOf(chrome: FoundChrome): Promise<CalibratedIdentity> {
+  private identityOf(chrome: FoundChrome): Promise<CalibratedIdentity> {
+    const pending = this.pendingIdentities.get(chrome.path);
+    if (pending) return pending;
+    const read = this.readIdentity(chrome).finally(() => { this.pendingIdentities.delete(chrome.path); });
+    this.pendingIdentities.set(chrome.path, read);
+    return read;
+  }
+
+  private async readIdentity(chrome: FoundChrome): Promise<CalibratedIdentity> {
     const env = this.chromeEnv();
     const injected = this.options.calibrate;
     const calibrate = injected
@@ -346,15 +369,17 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   /** The Chrome and its identity for OpenMausBot's own driver: found or downloaded once, and read once per version. */
-  async binary(): Promise<{ path: string; identity: ChromeIdentity; product: string; source: FoundChrome["source"] }> {
+  async binary(profileVersion?: string | null): Promise<{ path: string; identity: ChromeIdentity; product: string; source: FoundChrome["source"] }> {
     const plan = this.plan();
     if (plan.kind === "legacy") throw new Error(`no Chrome to run here (${plan.reason})`);
-    let timer: NodeJS.Timeout | undefined;
-    const done = await Promise.race([
-      this.prepare().then(() => true),
-      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), this.options.readyWaitMs); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const budget = this.options.readyWaitMs;
+    const separate = this.options.wrapper === false && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64";
+    const deadline = performance.now() + budget;
+    if (separate && plan.fallback && profileVersion && compareVersions(plan.fallback.version, profileVersion) < 0) {
+      return this.installedBinary(plan.chrome, deadline);
+    }
+    const done = await within(this.prepare().then(() => true), separate ? budget / 2 : budget);
+    if (!done && separate) return this.installedBinary(plan.chrome, deadline);
     const state = this.state;
     if (!done) {
       throw new Error(state.kind === "downloading"
@@ -363,7 +388,17 @@ export class ChromeLauncher implements BrowserLaunch {
     }
     if (state.kind === "failed") throw new Error(`Chrome could not be started (${state.reason}).`, { cause: state.cause });
     if (state.kind !== "ready") throw new Error("Chrome is not ready yet. Try again in a moment.");
+    if (profileVersion && state.chrome.source === "downloaded" && plan.kind === "chrome" && plan.fallback?.platform === "mac-arm64"
+      && compareVersions(versionOf(state.product), profileVersion) < 0) {
+      return this.installedBinary(plan.chrome, deadline);
+    }
     return { path: state.chrome.path, identity: state.identity, product: state.product, source: state.chrome.source };
+  }
+
+  private async installedBinary(chrome: FoundChrome, deadline: number) {
+    const identity = await within(this.identityOf(chrome), deadline - performance.now());
+    if (!identity) throw new Error("Getting the browser ready. Try again in a moment.");
+    return { path: chrome.path, identity: { userAgent: identity.userAgent, userAgentMetadata: identity.userAgentMetadata }, product: identity.product, source: chrome.source };
   }
 
   private managedEngine(): ChromeEngine | null {
@@ -391,3 +426,15 @@ function product(chrome: FoundChrome, identity?: ChromeIdentity): string {
 
 // Linux discovery looks where agent-browser does: it is started with the augmented PATH.
 export const chromeLauncher = new ChromeLauncher({ dataDir: DATA_DIR, host: chromeHost({ dataDir: DATA_DIR, enginePath: augmentedPath }) });
+
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); timer.unref?.(); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

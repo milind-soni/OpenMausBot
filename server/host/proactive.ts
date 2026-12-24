@@ -33,7 +33,7 @@ import { mainChief, proactiveOwner } from "./proactive-owner.ts";
 import { createRoutineChecks, type AccountsHere } from "./routine-checks.ts";
 import type { ValueKind } from "./value-ledger.ts";
 
-export { WATCH_INSTRUCTIONS, WATCH_NAME } from "./default-watch.ts";
+export { WATCH_NAME } from "./default-watch.ts";
 export const WATCH_FILE = "watch.json";
 /** The engines whose every tool use outside a run's allowlist reaches OpenMausBot's answerer and is refused there. */
 const FENCED_ENGINES = new Set(["claudeAgent"]);

@@ -38,6 +38,8 @@ export interface SignInRecord {
 export interface SignInDocument<R extends SignInRecord = SignInRecord> {
   servers: Record<string, R>;
   spentRefresh: Record<string, string>;
+  /** When each spent refresh token went out, when the store keeps the time. */
+  spentAt?: Record<string, number>;
 }
 
 export interface SignInParsers<R extends SignInRecord> {
@@ -138,11 +140,22 @@ const markFor = (sealedMark: string | undefined, plainMark: string | undefined, 
   // Either side's mark that names the refresh token kept is the one that guards it.
   [sealedMark, plainMark].find((mark) => mark !== undefined && mark === refresh) ?? sealedMark ?? plainMark;
 
+/** When the mark that guards the refresh token kept went out: a time means nothing beside another mark, and both files
+ * can name the same mark, so the later send is the one that says how recently it was presented. */
+const timeFor = <R extends SignInRecord>(sealedDoc: SignInDocument<R> | null, plain: SignInDocument<R>, name: string, mark: string): number | undefined => {
+  const times = [
+    sealedDoc?.spentRefresh[name] === mark ? sealedDoc.spentAt?.[name] : undefined,
+    plain.spentRefresh[name] === mark ? plain.spentAt?.[name] : undefined,
+  ].filter((at): at is number => at !== undefined);
+  return times.length ? Math.max(...times) : undefined;
+};
+
 /** The sealed record stays unless the plain one is demonstrably newer: it holds tokens the sealed one lacks, or tokens
- * that expire later. The spent mark kept is the one that guards the refresh token kept. */
+ * that expire later. The spent mark kept is the one that guards the refresh token kept, with the time it went out. */
 export function mergeSignIns<R extends SignInRecord>(sealedDoc: SignInDocument<R> | null, plain: SignInDocument<R>): SignInDocument<R> {
   const servers: Record<string, R> = { ...sealedDoc?.servers };
   const spentRefresh = { ...sealedDoc?.spentRefresh };
+  const spentAt: Record<string, number> = {};
   for (const [name, record] of Object.entries(plain.servers)) {
     const held = servers[name];
     const newer = !held || (record.tokens !== undefined && (held.tokens === undefined
@@ -151,9 +164,12 @@ export function mergeSignIns<R extends SignInRecord>(sealedDoc: SignInDocument<R
   }
   for (const name of new Set([...Object.keys(spentRefresh), ...Object.keys(plain.spentRefresh)])) {
     const mark = markFor(spentRefresh[name], plain.spentRefresh[name], servers[name]?.tokens?.refresh);
-    if (mark !== undefined) spentRefresh[name] = mark;
+    if (mark === undefined) continue;
+    spentRefresh[name] = mark;
+    const at = timeFor(sealedDoc, plain, name, mark);
+    if (at !== undefined) spentAt[name] = at;
   }
-  return { servers, spentRefresh };
+  return { servers, spentRefresh, ...(Object.keys(spentAt).length ? { spentAt } : {}) };
 }
 
 let toldPlainLeft = false;
@@ -280,7 +296,7 @@ function sealedBacking<R extends SignInRecord>(file: string, key: Buffer, parser
     } catch {
       raw = undefined;
     }
-    const { servers: rawServers, spentRefresh: rawSpent } = Object(raw) as Record<string, unknown>;
+    const { servers: rawServers, spentRefresh: rawSpent, spentAt: rawSentAt } = Object(raw) as Record<string, unknown>;
     const servers: Record<string, R> = {};
     let lost = rawServers !== undefined && (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers));
     for (const [name, value] of Object.entries(lost ? {} : rawServers ?? {})) {
@@ -290,6 +306,8 @@ function sealedBacking<R extends SignInRecord>(file: string, key: Buffer, parser
     }
     const spentRefresh = Object.fromEntries(Object.entries(rawSpent && typeof rawSpent === "object" && !Array.isArray(rawSpent) ? rawSpent : {})
       .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0));
+    const spentAt = Object.fromEntries(Object.entries(rawSentAt && typeof rawSentAt === "object" && !Array.isArray(rawSentAt) ? rawSentAt : {})
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       plainUnparsed = true;
     } else if (before?.migrated === digest) {
@@ -297,7 +315,7 @@ function sealedBacking<R extends SignInRecord>(file: string, key: Buffer, parser
       plainUnparsed = lost;
       removePlain();
     } else {
-      const merged = mergeSignIns(before ? parsers.document(before.store) : null, { servers, spentRefresh });
+      const merged = mergeSignIns(before ? parsers.document(before.store) : null, { servers, spentRefresh, spentAt });
       migrated = digest;
       write(merged);
       const after = find();

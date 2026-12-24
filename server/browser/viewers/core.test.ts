@@ -294,11 +294,33 @@ describe("a viewer's screencast", () => {
     expect(page().screencasts.size).toBe(1);
   });
 
+  it("sends a held-away viewer no more live frames, still acknowledging what its session already streamed", async () => {
+    const { watch, chrome, page } = await setup();
+    const held = await watch({ size: { width: 1400, height: 900 } });
+    const away = await watch({ owner: "other-person", size: { width: 1000, height: 700 } });
+    const awaySessionId = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)!.sessionId!;
+    await held.viewer.input({ type: "takeControl" });
+    await until(() => chrome().sentTo(page()), (sent) => sent.filter((each) => each.method === "Page.stopScreencast").length >= 2);
+    const framesBefore = away.outputs.filter((output) => output.type === "frame").length;
+    const acksBefore = chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length;
+    // Chromium may keep streaming frames the stop did not yet cover: put a cast back on the held-away session.
+    page().screencasts.set(awaySessionId, { params: {}, acked: 0, sent: 0 });
+    chrome().paint(page());
+    await sleep(50);
+    expect(away.outputs.filter((output) => output.type === "frame").length).toBe(framesBefore);
+    expect(chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length).toBeGreaterThan(acksBefore);
+    await held.viewer.input({ type: "releaseControl" });
+    await until(() => away.outputs.filter((output) => output.type === "frame").length, (seen) => seen > framesBefore);
+  });
+
   it("drops to half size at quality 50 while the person scrolls, then sends a sharp still once it settles", async () => {
     const { watch, chrome, page } = await setup();
     const { viewer, outputs } = await watch();
     await viewer.input({ type: "takeControl" });
     const stillsBefore = outputs.filter((output) => output.type === "frame" && output.still).length;
+    // watch() already started the screencast (and its first start sends an explicit stop while #casting is false):
+    // only the commands added by the scroll itself count for the tier-change assertions.
+    const sentBeforeScroll = chrome().sent.length;
     await viewer.input({ type: "wheel", x: 100, y: 100, deltaX: 0, deltaY: 300 });
     for (let i = 0; i < 4; i++) {
       chrome().paint(page());
@@ -306,6 +328,8 @@ describe("a viewer's screencast", () => {
     }
     const restarts = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").map((sent) => sent.params);
     expect(restarts).toContainEqual(expect.objectContaining({ quality: 50, maxWidth: 1600, maxHeight: 1000 }));
+    // The tier change reconfigures the running screencast in place: no stop leaves a gap the person sees as a jerk.
+    expect(chrome().sent.slice(sentBeforeScroll).filter((sent) => sent.method === "Page.stopScreencast").length).toBe(0);
     await sleep(SETTLE_MS + 100);
     expect(chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)?.params).toMatchObject({ quality: 70, maxWidth: 3200 });
     expect(outputs.filter((output) => output.type === "frame" && output.still).length).toBe(stillsBefore + 1);

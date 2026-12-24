@@ -33,6 +33,7 @@ it("fills every probe field from the state the quiet check read", () => {
     providerSignIn: "Boolean(providerAuthSessions.active)",
     browserEngineInstall: "Boolean(browserEngineInstall)",
     routinesTicking: "Boolean(routines?.isTicking)",
+    routinesChecking: "Boolean(routines?.isChecking)",
     calendarCallsTicking: "Boolean(calendarCalls?.isTicking)",
     botWaitsTicking: "Boolean(botWaits.isTicking)",
     checkBacksTicking: "Boolean(checkBacks.isTicking)",

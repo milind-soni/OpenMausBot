@@ -775,8 +775,16 @@ The worked-out number is the smaller of two: the memory limit less a tenth
 (at least 320 MB), divided by 700 MB for an engine; and the process limit
 less a tenth (at least 32) and 40 for the server, divided by 60. A 4 GB
 container runs 5 turns at once, an 8 GB one 10; a process limit of 512 allows
-7, 1,024 allows 14, 4,096 allows 60. The desktop app never uses this setting,
-and a MausBot Cloud keeps its own rules.
+7, 1,024 allows 14, 4,096 allows 60. A MausBot Cloud keeps its own rules.
+
+**Desktop app.** Set `OMB_TURNS_MAX_RUNNING` to a positive whole number
+before launching the app to limit simultaneous turns across bots. Drivers
+that use the turn queue, including Claude, wait for a place even on a warm
+session or in a burst. A turn waiting on a hand-off gives up its place so
+the other bot can run even with a limit of one. These drivers skip starting
+engines ahead of a turn. Idle engines and browsers can still use memory.
+Desktop memory checks and idle settings stay the same. Unset, `auto`,
+`off`, zero and invalid values leave the limit off.
 
 On Kubernetes a pod's process limit (`podPidsLimit`) is set above the
 container, where the server cannot read it. The server then learns it from
@@ -1108,8 +1116,11 @@ computer stops for good, the rest goes, both sides are checked, and the server
 switches on what was on here, so no routine ever runs twice. The account area
 says how it goes, and after a day of failing it says the move needs you, with
 Try again. Afterwards the server is what the window opens, and this computer
-works for it by itself as it does for My Cloud: no access dialog, only the
-menu bar's item with Pause.
+works for it by itself as it does for My Cloud: no access dialog, only Pause.
+**Pause** is in the menu bar's or tray's MausBot item, and under the server's row
+in **Settings → This app → Your computers**; it stops every server and Cloud
+until you resume. **Resume** pressed on the server's own page asks first in a
+native window.
 
 Until then, a bot that asks for a teammate living in your other place says where
 that teammate lives and how to bring them together, instead of only that it
@@ -1486,11 +1497,23 @@ your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 ## Attachment storage
 
 Files people attach, and pictures a bot shows inline, live in the
-`attachments` folder of the data directory. Nothing there is deleted, since
-old messages still point at it, so the server stops taking new files once the
-folder holds 512 MB. A team fills that sooner: set
-`OMB_ATTACHMENTS_MAX_BYTES` in the server's environment and restart, for
-example `OMB_ATTACHMENTS_MAX_BYTES=4294967296` for 4 GB.
+`attachments` folder of the data directory. The default limit on a self-hosted
+server is 4 GiB. If an upload would exceed the limit, the server refuses it
+and keeps the files that older messages reference.
+
+To change the limit, set `OMB_ATTACHMENTS_MAX_BYTES` in the server's
+environment to a positive whole number of bytes and restart the server.
+For example, `OMB_ATTACHMENTS_MAX_BYTES=8589934592` sets an 8 GiB limit.
+Leave disk space for the message database and other files on the same volume.
+Settings includes retained originals in storage usage, but they do not count
+toward the upload limit. Lowering the limit does not free disk space.
+
+The owner or an admin can also choose a limit, from 1 GB to 64 GB, under
+Settings → Data → Storage → Attachment storage limit. It applies to the next
+upload without a restart and is saved in `config.json` as
+`attachmentsMaxBytes` (a whole number from 268435456 to 1099511627776 bytes, or 256 MiB to 1 TiB). When
+`OMB_ATTACHMENTS_MAX_BYTES` is set it wins, and the picker shows that value
+without letting it change.
 
 One file can be up to 100 MB, whether a person sends it or a bot attaches it;
 that setting does not change it. It matches Cloudflare's upload ceiling, so a
@@ -1760,8 +1783,11 @@ answers one. The safety floor is a short never-list that neither can answer:
 a recursive delete of the filesystem root, of the home directory or of a
 top-level system directory (`rm -rf /`, `rm -rf ~`, `rm -rf /etc`);
 formatting or overwriting a disk (`mkfs` on a device, `diskutil eraseDisk`,
-`dd of=/dev/sda`, a redirection into a disk device); and a fork bomb. Making
-a filesystem in an image file or on a loop device is not on it.
+`dd of=/dev/sda`, a redirection into a disk device); a fork bomb; and
+executing a downloaded script directly (`curl … | sh`, `wget -qO- … | bash`,
+`sh <(curl …)`, `irm … | iex`). Making a filesystem in an image file or on a
+loop device, or downloading a script to a file before inspecting it, is not on
+it.
 
 It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
 `config.json` (or through `PUT /api/config`), or start the server with
@@ -2275,7 +2301,7 @@ macOS).
 | Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
 | Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). On Windows run `openmausbot doctor --data` explicitly to inspect read grants. With `--fix`, the owner, current account, SYSTEM and local administrators retain access and deny rules are preserved. Startup skips Windows ACL checks. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
 | Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
 

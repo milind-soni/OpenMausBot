@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { preload } from "./fixtures/home-preload.mjs";
 
 import { cloudPlanSnapshot } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
@@ -452,16 +453,16 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   const sync = (event) => { listeners.get("home:page")(event); return event.returnValue; };
   assert.equal(sync({ ...page }), true);
   assert.equal(sync({ sender: {}, senderFrame: frame }), false);
-  assert.throws(() => handlers.get("home:state")(page), /only available/);
-  assert.throws(() => handlers.get("home:retry")(page), /only available/);
+  assert.throws(() => handlers.get("home:state")(page), /only available/); assert.throws(() => handlers.get("home:retry")(page), /only available/);
   await handlers.get("home:repair")(page);
-  w.url = `${LOCAL}${HOME_SCREEN_PATH}`;
+  assert.deepEqual(await handlers.get("home:power")(page), { asleep: false }); // My Cloud's page asks whether My Cloud sleeps before reconnecting by itself; no other page may.
+  w.url = `${LOCAL}${HOME_SCREEN_PATH}`; assert.throws(() => handlers.get("home:power")(page), /only available/);
   assert.deepEqual(handlers.get("home:state")(page), { screen: "opening" });
   // Only Try again's press, as the preload says it, is a press: never any other value a page sends.
   const asked = [], retry = w.home.retry;
   w.home.retry = (input) => { asked.push(input?.pressed ?? false); return retry(input); };
-  for (const pressed of [true, "true", 1, undefined]) { w.url = `${LOCAL}${HOME_SCREEN_PATH}`; await handlers.get("home:retry")(page, pressed); }
-  assert.deepEqual(asked, [true, false, false, false]);
+  for (const pressed of [true, "true", 1, undefined, "focus"]) { w.url = `${LOCAL}${HOME_SCREEN_PATH}`; await handlers.get("home:retry")(page, pressed); }
+  assert.deepEqual(asked, [true, false, false, false, false]);
   assert.equal(w.freshens, 1, "only a press reads the sign-in again first (when its last read began a minute ago)");
   w.home.retry = retry; w.url = `${LOCAL}${HOME_SCREEN_PATH}`;
   assert.throws(() => handlers.get("home:repair")(page), /only available/);
@@ -472,21 +473,6 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   await handlers.get("home:sign-in")({ ...page, cloudPage: "cloud" });
   assert.deepEqual(w.signIns, ["begin", "reopen"], "the sign-in the first click opened in the browser opens again");
 });
-
-const PRELOAD = readFileSync(new URL("./preload.cjs", import.meta.url), "utf8");
-function preload(origin, { home = false, ownHome = false, activation = false, pairedElsewhere = false } = {}) {
-  let bridge; const invoked = [], synced = [], listeners = new Map();
-  vm.runInNewContext(PRELOAD, {
-    process: { platform: "darwin", argv: [`--omb-local-origin=${LOCAL}`, ...(pairedElsewhere ? ["--openmausbot-remote-client"] : ["--omb-company-desktop=1"])] },
-    location: { origin }, navigator: { userActivation: { isActive: activation } }, TextEncoder, localStorage: { getItem: () => null },
-    queueMicrotask,
-    require: () => ({ webUtils: {}, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
-      ipcRenderer: { on: (channel, listener) => listeners.set(channel, listener), removeListener() {}, send() {}, sendSync: (channel) => { synced.push(channel); return channel === "home:page" ? home : channel === "own-home:page" ? ownHome : null; },
-        invoke: (...args) => { invoked.push(args); return Promise.resolve(); } } }),
-  });
-  const tell = (channel, ...args) => listeners.get(channel)?.({}, ...args);
-  return { bridge, invoked, synced, tell };
-}
 
 test("My Cloud's page in the app is the Cloud's own page, never a remote client: only a desktop paired to another computer is one", () => {
   assert.equal(preload(CLOUD, { home: true }).bridge.remoteClient, undefined, "a Cloud's own page isn't told it is remote at all");

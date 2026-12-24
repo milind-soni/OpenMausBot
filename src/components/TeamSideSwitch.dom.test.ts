@@ -19,6 +19,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 vi.mock("@/lib/use-media-query", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/use-media-query")>(), useMediaQuery: () => true }));
 
 const { initialState } = await import("@/state/store");
+const { newChatBot } = await import("@/state/new-chat");
 const { setTeamChats } = await import("@/state/team-chats");
 const { savedTeamSide, setTeamSide, teamSide, teamSideView } = await import("@/state/team-side");
 const { botShowsUnread } = await import("@/lib/bot-unread");
@@ -219,6 +220,22 @@ describe("the switch follows the conversation by the message box", () => {
     box(acme({ bots: [made, MINE] }), { bot: made });
     expect(checked()).toBe("me");
     expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("leaves a blank new chat on screen under Just me, and moves the switch to it from Team", () => {
+    const own = bot({ threadId: "ada-own" });
+    draw(acme({ bots: [own, MINE] }), createElement(FollowConversationSide, { bot: own }));
+    fixture.dispatch.mockClear();
+    const open = { session: 1, botId: "scout", held: [] };
+    draw(acme({ bots: [own, MINE], newChat: open }), createElement(FollowConversationSide, { bot: newChatBot(own, open) }));
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(teamSide()).toBe("me");
+    setTeamSide("team");
+    const shared = bot();
+    draw(acme({ bots: [shared, MINE] }), createElement(FollowConversationSide, { bot: shared }));
+    draw(acme({ bots: [shared, MINE], newChat: open }), createElement(FollowConversationSide, { bot: newChatBot(shared, open) }));
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(teamSide()).toBe("me");
   });
 
   it("after a reload with Just me chosen, goes to the person's own chat with the bot and never saves Team from what the page showed first", () => {

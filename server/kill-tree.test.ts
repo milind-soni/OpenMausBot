@@ -5,6 +5,7 @@ import type { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { captureCliTree, killCliTree, spawnCli } from "./procs.ts";
+import { captureWindowsChildren } from "./windows-cli-tree.ts";
 
 const IDLE = "setInterval(() => {}, 1000)";
 const STUBBORN = `process.on('SIGTERM', () => {}); console.log(process.pid); ${IDLE}`;
@@ -324,3 +325,26 @@ describe("killCliTree", () => {
     }
   });
 });
+
+it.runIf(process.platform === "win32")("stops a captured worker after its parent exits without touching a sibling CLI", async () => {
+  const unrelated = spawnCli(process.execPath, ["-e", IDLE], { stdio: ["pipe", "pipe", "pipe"] });
+  const parent = spawnCli(process.execPath, ["-e", `
+    // Node puts a non-detached child in a job that ends it with its parent; a native CLI's worker outlives its parent.
+    const worker = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 25000)"], { stdio: "ignore", detached: true });
+    console.log(worker.pid);
+    process.stdin.once("data", () => process.exit(0));
+  `], { stdio: ["pipe", "pipe", "pipe"] });
+  try {
+    const pid = await reportedPid(parent.stdout);
+    await captureWindowsChildren(parent);
+    const closed = once(parent, "close");
+    parent.stdin.write("interrupt\n");
+    await closed;
+    expect(alive(pid)).toBe(true);
+    await expect(killCliTree(parent, 10000)).resolves.toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(alive(unrelated.pid!)).toBe(true);
+  } finally {
+    await Promise.all([killCliTree(parent), killCliTree(unrelated)]);
+  }
+}, 30000);

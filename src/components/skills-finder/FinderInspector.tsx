@@ -185,7 +185,7 @@ export function FinderInspector({
             {locationLabel && locationLabel !== skill.source ? `${locationLabel} · ${skill.source}` : skill.source}
           </div>
         </div>
-        {skill.origin !== "computer" && (
+        {skill.origin !== "computer" && skill.origin !== "library" && (
           <Switch
             checked={enabledHere}
             aria-label={t(enabledHere ? "skills.library.disable" : "skills.library.enable", { skill: skill.name })}

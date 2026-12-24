@@ -31,11 +31,11 @@ export function sidebarBotActivityTasks(bot: Bot, queued: Record<string, unknown
 
 /** A routine run's thread stays out of the thread tree, but gets an activity row while it runs, so the person can open it and watch. */
 export function runningRoutineRun(task: Task): boolean {
-  return Boolean(task.routineRunId) && !isArchived(task) && (task.busy === true || task.activity === "working");
+  return Boolean(task.routineRunId) && !isArchived(task) && (task.busy === true || task.activity === "working" || task.activity === "parked.computer");
 }
 
 export function runningRoutineRuns(bot: Bot): Array<Task & { queued: boolean }> {
-  return orderedThreadList((bot.tasks ?? []).filter(runningRoutineRun).map((task) => ({ ...task, queued: false })));
+  return orderedThreadList((bot.tasks ?? []).filter(runningRoutineRun).map((task) => ({ ...task, busy: true, queued: false })));
 }
 
 /** `visible` is the bot's shown conversation: when it ended on an error (a turn that failed, or an engine that could not

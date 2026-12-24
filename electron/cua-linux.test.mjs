@@ -638,6 +638,18 @@ describe.skipIf(process.platform === "win32")("Omarchy (Hyprland) local control"
     expect(context.run.mock.calls.every(([command]) => command === context.systemBinary)).toBe(true);
   });
 
+  it("does not start a driver when the installed plugin would crash this Hyprland", async () => {
+    const context = omarchy({ plugin: "abi-mismatch" });
+    await expect(context.inspect()).resolves.toMatchObject({
+      status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-abi",
+      compositor: "hyprland",
+      message: expect.stringContaining("CWindow::getPID()"),
+    });
+    expect(context.run).not.toHaveBeenCalled();
+    expect(context.discoverSystemDriver).not.toHaveBeenCalled();
+  });
+
   it("gives plain plugin guidance and runs nothing when the plugin is off", async () => {
     const context = omarchy({ plugin: "inactive" });
     await expect(context.inspect()).resolves.toMatchObject({

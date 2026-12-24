@@ -189,7 +189,9 @@ it("loads, queries, shows, pages, renders and exports through the real server", 
       const parquet = await call("data_export", { table: "sales", format: "parquet" });
       expect(parquet.isError, parquet.text).toBe(false);
       const files = new Map([["/sales.csv", readFileSync(csv)], ["/sales.parquet", readFileSync(parquet.data.path)], ["/sales.xlsx", readFileSync(workbook.data.path)]]);
+      let hits = 0;
       const source = createServer((request, response) => {
+        hits += 1;
         const bytes = files.get(request.url ?? "");
         if (!bytes) { response.writeHead(404).end(); return; }
         const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
@@ -204,11 +206,15 @@ it("loads, queries, shows, pages, renders and exports through the real server", 
       await new Promise<void>((resolve) => source.listen(0, "127.0.0.1", resolve));
       try {
         const address = source.address() as { port: number };
+        // This server stands in for a site the reader fetches itself, and its address is this machine, so a source that
+        // names it is refused before anything is fetched (tools.ts refuseForbiddenFetch). The remote readers this block
+        // used to exercise are no longer reachable from a bot's turn; a public address still loads.
         for (const format of ["csv", "parquet", "xlsx"]) {
           const remote = await call("data_load", { source: `http://127.0.0.1:${address.port}/sales.${format}`, name: `remote_${format}` });
-          expect(remote.isError, remote.text).toBe(false);
-          expect(remote.data.tables[0]).toMatchObject({ name: `remote_${format}`, rowCount: 300 });
+          expect(remote.isError, remote.text).toBe(true);
+          expect(remote.data.code, remote.text).toBe("source_unsupported");
         }
+        expect(hits).toBe(0);
       } finally {
         source.closeAllConnections();
         await new Promise<void>((resolve, reject) => source.close((error) => error ? reject(error) : resolve()));
@@ -218,7 +224,7 @@ it("loads, queries, shows, pages, renders and exports through the real server", 
         fixtureUrl: url, logPath, freshExtensionCache: true,
         excelExport: { bytes: workbook.data.bytes, rowCount: workbook.data.rowCount },
         excelImportInNewInstance: { rowCount: reloaded.data.tables[0].rowCount },
-        remoteLoads: ["csv", "parquet", "xlsx"].map((format) => ({ format, rowCount: 300 })),
+        loopbackLoadsRefused: ["csv", "parquet", "xlsx"],
       }, null, 2));
       console.info(`Data extension evidence: ${evidencePath}`);
     }

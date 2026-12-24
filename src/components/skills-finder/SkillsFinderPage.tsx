@@ -240,7 +240,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
       : undefined;
 
   const isEnabledHere = useCallback((skill: WorkspaceSkillItem) => {
-    if (botContextId && (skill.origin === "workspace" || skill.origin === "linked")) {
+    if (botContextId && (skill.origin === "workspace" || skill.origin === "linked" || skill.origin === "library")) {
       return skill.enabled && !skill.botOff.includes(botContextId);
     }
     return skill.enabled;
@@ -286,7 +286,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   };
 
   const toggleSkill = async (skill: WorkspaceSkillItem) => {
-    if (skill.origin === "computer") return;
+    if (skill.origin === "computer" || skill.origin === "library") return;
     const nextEnabled = !isEnabledHere(skill);
     try {
       if (botContextId && (skill.origin === "workspace" || skill.origin === "linked")) {

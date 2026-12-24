@@ -92,6 +92,55 @@ function windows() {
 }
 
 describe("the Chrome launcher", () => {
+  it("uses a separate Mac app for compatible local profiles without switching newer ones", async () => {
+    const machine = mac();
+    const install = vi.fn(async ({ dataDir, pin }: Parameters<typeof installChromeForTesting>[0]) => {
+      const path = chromeForTestingExecutable(dataDir, pin);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "#!/bin/sh\n", { mode: 0o755 });
+      return path;
+    });
+    const chrome = launcher(machine, { wrapper: false, install, calibrate: async (path) => identity(path === machine.chrome ? "155" : "153") });
+    expect(await chrome.binary()).toMatchObject({ source: "downloaded", product: "Chrome/153.0.1.2" });
+    expect(await chrome.binary("154.0")).toMatchObject({ path: machine.chrome, product: "Chrome/155.0.1.2" });
+    expect((await chrome.binary("153.0.1.2")).source).toBe("downloaded");
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses installed Chrome when the separate download stalls", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 200, calibrate: async () => identity("155") });
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("bounds and shares installed Chrome calibration for newer profiles", async () => {
+    const machine = mac();
+    const install = vi.fn(() => new Promise<string>(() => {}));
+    const calibrate = vi.fn(() => new Promise<never>(() => {}));
+    const chrome = launcher(machine, { wrapper: false, install, readyWaitMs: 50, calibrate });
+    await Promise.all([1, 2].map(() => expect(chrome.binary("154.0")).rejects.toThrow("Getting the browser ready")));
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("leaves Intel and explicitly selected Mac browsers alone", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("unexpected download"); });
+    const intel = launcher(machine, { wrapper: false, install, host: { ...machine.host, arch: "x64" } });
+    expect((await intel.binary()).source).toBe("installed");
+    const named = launcher(machine, { wrapper: false, install, host: { ...machine.host, env: { OMB_CHROME_PATH: machine.chrome } } });
+    expect((await named.binary()).source).toBe("named");
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("keeps installed Chrome if the separate Mac app cannot be downloaded", async () => {
+    const machine = mac();
+    const install = vi.fn(async () => { throw new Error("offline"); });
+    expect((await launcher(machine, { wrapper: false, install }).binary()).path).toBe(machine.chrome);
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
   it("gives agent-browser a launcher for the installed Google Chrome, with the identity read from that binary", async () => {
     const machine = mac();
     const calibrate = vi.fn(async () => identity("155"));
@@ -402,6 +451,53 @@ describe("the Chrome launcher", () => {
     expect(attached.ensure).toHaveBeenCalledOnce();
     chrome.stopped("bot-1");
     expect(attached.forget).toHaveBeenCalledWith("bot-1");
+  });
+
+  it("builds the Windows launcher from source when unpackaged Electron supplies a resources path", async () => {
+    const machine = windows();
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: join(machine.dataDir, "resources"), OMB_DESKTOP_PACKAGED: "0" } });
+    await chrome.prepare();
+    expect(machine.built).toHaveBeenCalledExactlyOnceWith(machine.windowless);
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+  });
+
+  it("runs the packaged Windows launcher in place and keeps settings in the data folder", async () => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "Program Files", "resources");
+    const path = windowsLauncherPath(resources);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "fixture");
+    const checkLauncher = vi.fn(async () => {});
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher });
+    const flags = join(machine.dataDir, "browser", "chrome-launcher.args");
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: path, OMB_CHROME_LAUNCHER_ARGS: flags });
+    await chrome.ready(headless(path));
+    expect(checkLauncher).toHaveBeenCalledOnce();
+    expect(readFileSync(flags, "utf8").split("\r\n")[0]).toBe(machine.exe);
+    expect(existsSync(machine.windowless)).toBe(false);
+    expect(existsSync(join(dirname(path), "chrome-launcher.args"))).toBe(false);
+    rmSync(flags);
+    await chrome.ready(headless(path));
+    expect(existsSync(flags)).toBe(true);
+    rmSync(path);
+    await expect(chrome.ready(headless(path))).rejects.toThrow("Getting the browser ready");
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(machine.built).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "blocked"])("uses the batch fallback for a %s packaged launcher without compiling", async failure => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "resources");
+    const path = windowsLauncherPath(resources);
+    if (failure === "blocked") {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "fixture");
+    }
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher: async () => { throw new Error("blocked"); } });
+    await chrome.prepare();
+    expect(machine.built).not.toHaveBeenCalled();
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(machine.exe);
   });
 
   it("starts Chrome on Windows through a launcher that has no console, built before a bot needs it, with the same flags", async () => {

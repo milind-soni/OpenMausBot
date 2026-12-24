@@ -75,6 +75,11 @@ export function isTransientEntityNotFound(text: string, status?: number | null):
     && !PERMANENT_ENDPOINT_NOT_FOUND.test(text);
 }
 
+/** OpenAI Responses API rejects resumed encrypted reasoning items that the current model or backend cannot decrypt:
+ * "The encrypted content for item rs_... could not be verified. Reason: Encrypted content could not be decrypted or parsed." */
+export const INVALID_ENCRYPTED_CONTENT =
+  /\binvalid_encrypted_content\b|encrypted content[^\n]{0,120}could not be (?:verified|decrypted)/i;
+
 const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: TerminalReason }> = [
   {
     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
@@ -87,7 +92,8 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: T
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
   { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },
-  { pattern: /\b400\b|\b422\b|\binvalid request\b|\bmalformed\b/i, reason: "invalid_request" },
+  { pattern: INVALID_ENCRYPTED_CONTENT, reason: "invalid_request" },
+  { pattern: /\b400\b|\b422\b|\binvalid request\b|\binvalid_request_error\b|\bmalformed\b/i, reason: "invalid_request" },
   { pattern: STATUS_404, reason: "not_found" },
   { pattern: /\bno such thread\b|\bthread gone\b/i, reason: "not_found" },
   // A turn the user stopped must never come back as an auto-retry.

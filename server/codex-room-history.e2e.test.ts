@@ -50,12 +50,14 @@ beforeAll(async () => {
   mkdirSync(dataDir);
   callLog = join(home, "codex-calls.jsonl");
   compactOnFile = join(home, "compact-on-next-turn");
+  const browser = join(home, "agent-browser");
+  writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' '{"success":true,"data":{"sessions":[]}}'\n`, { mode: 0o755 });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ instances: {
-    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
+    codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_USER_AGENT: "codex_cli_rs/0.177.4", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_COMPACT_ON_FILE: compactOnFile }, config: { cli: fake, fullAuto: false } },
   } }));
   child = spawn(process.execPath, [join(root, "server", "index.ts")], {
     cwd: root,
-    env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, CODEX_HOME: join(home, ".codex"), OMB_PORT: String(port), OMB_ROOM_SESSIONS: "" },
+    env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, CODEX_HOME: join(home, ".codex"), OMB_PORT: String(port), OMB_ROOM_SESSIONS: "", OMB_AGENT_BROWSER_PATH: browser },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr!.on("data", (data) => { stderr += data; });
@@ -174,4 +176,126 @@ it("reuses a warm ephemeral room session and rebuilds cold or compacted sessions
   const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages;
   expect(messages.filter((message: any) => message.kind === "activity").map((message: any) => message.tool?.name ?? ""))
     .not.toContainEqual(expect.stringContaining("could not reopen"));
+}, 90_000);
+
+it("reuses a Codex room for skill updates but starts fresh for profile, rule and team memory changes", async () => {
+  const created = (await api("POST", "/api/bots", { section: "Shared" })).body.bot;
+  expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
+  expect((await api("PATCH", "/api/config", { context: { roomSessions: true } })).status).toBe(200);
+  expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "alpha-room-skill", description: "First skill", source: "test", text: "---\nname: alpha-room-skill\ndescription: First skill\n---\n\nFollow alpha-room-skill.\n", enabled: true })).status).toBe(201);
+  const { group } = (await api("POST", "/api/groups", {
+    name: "Skills room", memberIds: [created.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+  })).body;
+  let answerCount = 0;
+  const send = async (text: string) => {
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId })).status).toBe(202);
+    answerCount += 1;
+    await until(async () => {
+      const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages as Array<{ kind?: string; text?: string }>;
+      const state = ((await api("GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean }>).find((item) => item.id === created.id);
+      const replies = messages.filter((message) => message.kind === "text" && message.text === "done from fake codex").length;
+      return !state?.busy && replies === answerCount;
+    }, text);
+  };
+
+  const before = calls().length;
+  await send("first skills message ROOM_SKILL_ALPHA");
+  const first = calls().slice(before);
+  const firstStart = first.find((call) => call.method === "thread/start")!;
+  const firstTurn = first.find((call) => call.method === "turn/start")!;
+  expect(firstStart.params.developerInstructions).not.toContain("alpha-room-skill");
+  expect(firstTurn.params.additionalContext.skills.value).toContain("alpha-room-skill");
+  expect(turnText(firstTurn)).toContain("ROOM_SKILL_ALPHA");
+
+  expect((await api("DELETE", `/api/bots/${created.id}/skills/alpha-room-skill`)).status).toBe(200);
+  expect((await api("POST", `/api/bots/${created.id}/skill-template`, { name: "beta-room-skill", description: "Second skill", source: "test", text: "---\nname: beta-room-skill\ndescription: Second skill\n---\n\nFollow beta-room-skill.\n", enabled: true })).status).toBe(201);
+
+  const after = calls().length;
+  writeFileSync(compactOnFile, "compact");
+  try {
+    await send("second skills message ROOM_SKILL_BETA");
+  } finally {
+    rmSync(compactOnFile);
+  }
+  const second = calls().slice(after);
+  expect(second.filter((call) => call.method === "thread/start")).toEqual([]);
+  expect(second.filter((call) => call.method === "thread/resume")).toEqual([]);
+  const secondTurn = second.find((call) => call.method === "turn/start")!;
+  expect(secondTurn.pid).toBe(firstTurn.pid);
+  expect(secondTurn.params.threadId).toBe(firstTurn.params.threadId);
+  expect(turnText(secondTurn)).toContain("ROOM_SKILL_BETA");
+  expect(turnText(secondTurn)).not.toContain("ROOM_SKILL_ALPHA");
+  expect(secondTurn.params.additionalContext.skills).toMatchObject({ kind: "application", value: expect.stringContaining("beta-room-skill") });
+  expect(secondTurn.params.additionalContext.skills.value).not.toContain("alpha-room-skill");
+  expect(second.some((call) => call.method === "thread/inject_items")).toBe(false);
+  await send("rebuild after compaction");
+  expect((await api("DELETE", `/api/bots/${created.id}/skills/beta-room-skill`)).status).toBe(200);
+  const beforeRemoval = calls().length;
+  await send("without skills");
+  const removal = calls().slice(beforeRemoval);
+  expect(removal.some((call) => call.method === "thread/start")).toBe(false);
+  expect(removal.find((call) => call.method === "turn/start")!.params.additionalContext.skills.value).not.toContain("beta-room-skill");
+
+  expect((await api("PATCH", "/api/config", { profile: { aboutMe: "ROOM_NEW_PROFILE" } })).status).toBe(200);
+  const beforeProfile = calls().length;
+  await send("new profile");
+  const profileStart = calls().slice(beforeProfile).find((call) => call.method === "thread/start")!;
+  expect(profileStart.params.developerInstructions).toContain("ROOM_NEW_PROFILE");
+
+  expect((await api("PATCH", `/api/bots/${created.id}`, { soul: "ROOM_RULE_V1" })).status).toBe(200);
+  await send("apply standing rule");
+  expect((await api("PATCH", `/api/bots/${created.id}`, { soul: "ROOM_RULE_V2" })).status).toBe(200);
+  const beforeRule = calls().length;
+  await send("replace standing rule");
+  const ruleStart = calls().slice(beforeRule).find((call) => call.method === "thread/start")!;
+  expect(ruleStart.params.developerInstructions).toContain("ROOM_RULE_V2");
+  expect(ruleStart.params.developerInstructions).not.toContain("ROOM_RULE_V1");
+
+  const added = await api("POST", "/api/team-memory?section=Shared", { kind: "decision", name: "Colour", detail: "ROOM_FORGOTTEN_COLOUR", key: "project/colour" });
+  expect(added.status).toBe(201);
+  const [note] = added.body.entries;
+  const beforeNote = calls().length;
+  await send("use team memory");
+  const withNote = calls().slice(beforeNote).find((call) => call.method === "thread/start")!;
+  expect(withNote.params.developerInstructions).toContain("ROOM_FORGOTTEN_COLOUR");
+
+  expect((await api("DELETE", `/api/team-memory/${note.id}?section=Shared&revision=${note.revision}`)).status).toBe(200);
+  const beforeForget = calls().length;
+  await send("after removal");
+  const afterForget = calls().slice(beforeForget).find((call) => call.method === "thread/start")!;
+  expect(afterForget.params.developerInstructions).not.toContain("ROOM_FORGOTTEN_COLOUR");
+}, 90_000);
+
+it("drops saved login metadata when a warm room loses access to a login", async () => {
+  expect((await api("PATCH", "/api/config", { features: { browser: true }, context: { roomSessions: true } })).status).toBe(200);
+  const created = (await api("POST", "/api/bots")).body.bot;
+  expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "codex", model: "fake-model" } })).status).toBe(200);
+  const { group } = (await api("POST", "/api/groups", {
+    name: "Browser room", memberIds: [created.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+  })).body;
+  let count = 0;
+  const send = async (text: string) => {
+    expect((await api("POST", `/api/groups/${group.id}/messages`, { text, threadId: group.threadId })).status).toBe(202);
+    count++;
+    await until(async () => {
+      const messages = (await api("GET", `/api/threads/${group.threadId}/messages`)).body.messages as Array<{ text?: string }>;
+      const bots = (await api("GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean }>;
+      return !bots.find((bot) => bot.id === created.id)?.busy && messages.filter((message) => message.text === "done from fake codex").length === count;
+    }, text);
+  };
+  expect((await api("PATCH", `/api/bots/${created.id}`, { computer: "browser", browser: true })).status).toBe(200);
+  const login = await api("POST", "/api/logins", { site: "example.com", username: "room-test-user", password: "fixture-only", bots: [created.id] });
+  expect(login.status).toBe(201);
+  const beforeLogin = calls().length;
+  await send("with saved login");
+  expect(calls().slice(beforeLogin).find((call) => call.method === "thread/start")!.params.developerInstructions).toContain("room-test-user");
+  await send("same login");
+  expect(calls().slice(beforeLogin).filter((call) => call.method === "thread/start")).toHaveLength(1);
+  expect((await api("DELETE", `/api/logins/${login.body.login.id}`)).status).toBe(200);
+  const beforeWithdrawal = calls().length;
+  await send("after login removal");
+  const fresh = calls().slice(beforeWithdrawal).find((call) => call.method === "thread/start")!;
+  expect(fresh.params.developerInstructions).not.toContain("room-test-user");
 }, 90_000);

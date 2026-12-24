@@ -1,21 +1,24 @@
 import { useMemo, useState } from "react";
 import { useStoreSelector } from "@/state/store-select";
-import { CheckCircle2, ChevronDown } from "lucide-react";
+import { CheckCircle2, ChevronDown, Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { hiddenFromSidebar } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
 import { threadRowCloser } from "@/lib/room-thread-close";
 import { localizedTaskTitle } from "@/lib/task-title";
-import type { AppState, Bot, Group } from "@/state/store";
+import { activityStepLabel } from "@/lib/live-activity";
+import { useMinuteTick } from "@/lib/minute-tick";
+import { lastNonReceipt } from "@/lib/receipts";
+import { visibleMessages, type AppState, type Bot, type Group, type Task } from "@/state/store";
 import type { ThreadTarget } from "@/state/thread-navigation";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
-import { attentionRowStatus, roomThreadActivity } from "./SidebarBotActivity";
+import { attentionRowStatus, roomThreadActivity, runningRoutineRuns } from "./SidebarBotActivity";
 import { SidebarFold } from "./SidebarFold";
 import { SectionChevron } from "./SidebarSectionHeader";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { threadStatus } from "./inbox/thread-filter";
-import { isArchived, threadRecency } from "./SidebarThreadRow";
+import { formatUpdatedAt, isArchived, threadRecency, threadUpdatedLabel } from "./SidebarThreadRow";
 
 const LIST_ID = "sidebar-recent-list";
 const RECENT_ROWS = 6;
@@ -35,10 +38,12 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
   const queued = useStoreSelector((state) => state.pendingQueued);
   const [expanded, setExpanded] = useState(true);
   const [showAll, setShowAll] = useState(false);
-  const entries = useMemo(() => {
+  const now = useMinuteTick();
+  const { entries, runs } = useMemo(() => {
     const runThreads = new Set(routineRuns?.map((run) => run.threadId));
-    const botEntries = bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && bot.id !== welcoming && !hiddenFromSidebar(bot, viewerEmail))
-      .flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.title, createdAt: 0, updatedAt: owner.messages.at(-1)?.at,
+    const visibleBots = bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && bot.id !== welcoming && !hiddenFromSidebar(bot, viewerEmail));
+    const runs = visibleBots.flatMap((owner) => runningRoutineRuns(owner).map((task) => ({ owner, task })));
+    const botEntries = visibleBots.flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.title, createdAt: 0, updatedAt: owner.messages.at(-1)?.at,
         busy: owner.busy, activity: owner.activity, waitingForTeammates: owner.waitingForTeammates }])
         .filter((task) => !task.routineRunId).map((task) => ({ owner, task })));
     const roomEntries = groups.flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.name, createdAt: owner.createdAt, updatedAt: owner.messages.at(-1)?.at }])
@@ -48,14 +53,14 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
       .map((entry) => ({ ...entry, at: entry.task.lastThreadOrderAt ?? threadRecency(entry.task) }))
       .sort((a, b) => b.at - a.at);
     const rows = sorted.map(({ owner, task }) => {
-      const live = { ...task, queued: Boolean(queued[task.threadId]?.length) };
+      const live: Task & { queued: boolean } = { ...task, queued: Boolean(queued[task.threadId]?.length) };
       return { owner, task: live, status: threadStatus(live) };
     });
     const working = rows.filter(({ status }) => status === "working");
     const rest = rows.filter(({ status }) => status !== "working");
-    return [...working, ...rest].slice(0, Math.max(RECENT_ROWS, working.length));
+    return { entries: [...working, ...rest].slice(0, Math.max(RECENT_ROWS, working.length)), runs };
   }, [bots, groups, routineRuns, viewerEmail, welcoming, queued]);
-  if (!entries.length) return null;
+  if (!entries.length && !runs.length) return null;
 
   const label = t("sidebar.section.recentConversations");
   const fold = entries.length > PREVIEW_ROWS + 1 && entries.slice(PREVIEW_ROWS).every(({ owner, task, status }) =>
@@ -77,16 +82,42 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
           const { Icon, colorClass, label } = status === "finished"
             ? { Icon: CheckCircle2, colorClass: "text-ink-tertiary", label: t("inbox.filter.finished") }
             : attentionRowStatus(task);
+          const active = status !== "finished";
+          const last = status === "working" && owner.threadId === task.threadId && "modelSelection" in owner && !owner.switchingTo
+            ? lastNonReceipt(visibleMessages(owner)) : undefined;
+          const started = task.turnStartedAt ?? 0;
+          const currentStep = (task.busy || task.activity === "working") && !task.handoff && (last?.at ?? 0) >= started;
+          const activity = currentStep && last?.kind === "activity" && last.tool && last.tool.ok === undefined && !last.comm
+            ? activityStepLabel({ name: last.tool.name }) : label;
+          const at = Math.max(task.updatedAt ?? 0, last?.at ?? 0, started);
+          const stamp = active && at > 0 && Number.isFinite(new Date(at).getTime()) ? formatUpdatedAt(at) : "";
           return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
-            aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${label}`}
+            aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${activity}${stamp ? " · " + stamp : ""}`}
             onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })} {...readAheadIntent(owner.id, task.threadId)}
             className={cn(ROW_CLASS, current && rowSelectedSurface)}>
             <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
-            <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
-            <span className="sr-only">{label}</span>
-            <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
+            <span className={cn("min-w-0 flex-1", active && "py-1")}>
+              <span className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
+                <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
+              </span>
+              {active ? <span className="flex items-center gap-2 text-[12px] leading-4 text-ink-secondary">
+                <span className="flex-1 truncate">{activity}</span>
+                {stamp && <time dateTime={new Date(at).toISOString()} title={stamp}>{threadUpdatedLabel(at, now)}</time>}
+              </span> : <span className="sr-only">{label}</span>}
+            </span>
           </button>;
         })}
+        {runs.map(({ owner, task }) => (
+          <button key={task.threadId} type="button" data-sidebar-recent-run={task.threadId}
+            className={cn(ROW_CLASS, "text-ink-secondary")}
+            onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}>
+            <span className="grid w-8 shrink-0 place-items-center"><Zap size={14} aria-hidden="true" /></span>
+            <span className="shrink-0">{t("chat.automation.openRun")}</span>
+            <span className="min-w-0 flex-1 truncate">{localizedTaskTitle(task.title)}</span>
+            <span className="max-w-[35%] truncate">{owner.name}</span>
+          </button>
+        ))}
         {fold && <button type="button" className={cn(ROW_CLASS, "text-ink-secondary hover:text-ink")} aria-expanded={showAll} aria-controls={LIST_ID} onClick={() => setShowAll(!showAll)}>
           <span className="grid w-8 shrink-0 place-items-center"><ChevronDown size={14} aria-hidden="true" className={showAll ? "rotate-180" : undefined} /></span>
           {showAll ? t("attach.showLess") : t("attach.showMore", { count: entries.length - PREVIEW_ROWS })}

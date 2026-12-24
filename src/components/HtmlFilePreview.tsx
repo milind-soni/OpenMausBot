@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Code2, Download, ExternalLink, Eye, LoaderCircle, RotateCcw } from "lucide-react";
 import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
@@ -247,6 +247,8 @@ function HtmlFileContent({ path, shownPath, name, message, fill }: { path: strin
 /** A dialog's file view has a fixed height; the pane beside the chat gives its view the room under the toolbar. */
 export const previewHeight = (fill = false) => fill ? "min-h-0 flex-1" : "h-[72dvh]";
 
+export const FilePreviewLead = createContext<HTMLElement | null>(null);
+
 export function HtmlPreviewFrame({ source, name, fill }: { source: string; name: string; fill?: boolean }) {
   return <iframe sandbox="" referrerPolicy="no-referrer" srcDoc={htmlPreviewDocument(source)} title={t("html.frameTitle", { name })} className={cn(previewHeight(fill), "w-full rounded-lg border border-hairline/40 bg-white")} />;
 }
@@ -290,18 +292,23 @@ const readBytes = (response: Response, signal: AbortSignal) => readResponseBytes
 function OfficeFileContent({ kind, path, shownPath, name, message, fill }: { kind: "word" | "sheet"; path: string; shownPath: string; name: string; message: MessageAttachmentContext; fill: boolean }) {
   const file = usePreviewFile(path, message, readBytes);
   const save = useLocalFileSave(path, name, message);
+  const [lead, setLead] = useState<HTMLDivElement | null>(null);
   const status = previewStatus(file, shownPath, { refused: "markdown.refused", failed: "word.loadFailed", loading: "markdown.loading" });
   if (status || file.value === null) return status;
   return <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
-    <div className="flex items-center justify-end gap-1">
-      <button type="button" className="table-action" aria-label={t("html.reload")} title={t("html.reload")} onClick={file.retry}><RotateCcw size={14} /></button>
-      <button type="button" className="table-action" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(file.allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
+    <div className={cn("flex items-center gap-1", kind === "sheet" && "justify-end")}>
+      {kind === "word" && <div ref={setLead} className="flex min-w-0 items-center gap-1" />}
+      {kind === "word" && <span className="min-w-0 flex-1" />}
+      <button type="button" className="table-action shrink-0" aria-label={t("html.reload")} title={t("html.reload")} onClick={file.retry}><RotateCcw size={14} /></button>
+      <button type="button" className="table-action shrink-0" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(file.allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
     </div>
     {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
     <MarkdownPreviewBoundary>
       <Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}>
         <CommentableFile enabled={fill} message={message} copy={path} shownPath={shownPath}>
-          {kind === "word" ? <WordViewer data={file.value} name={name} fill={fill} /> : <SpreadsheetViewer data={file.value} name={name} />}
+          {kind === "word"
+            ? <FilePreviewLead.Provider value={lead}><WordViewer data={file.value} name={name} fill={fill} /></FilePreviewLead.Provider>
+            : <SpreadsheetViewer data={file.value} name={name} />}
         </CommentableFile>
       </Suspense>
     </MarkdownPreviewBoundary>

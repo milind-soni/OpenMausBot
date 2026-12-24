@@ -146,7 +146,10 @@ it("never presents a refresh token it already sent, so a rotating server does no
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
-it("keeps the spent refresh mark when an oversized 200 refresh answer is discarded", async () => {
+it("ends the sign-in rather than sending again a refresh token an oversized 200 may have replaced", async () => {
+  // The reply cannot be read here, but the server did answer: one that replaces its refresh token has rotated it already,
+  // and presenting the old one again is the replay that revokes a grant. A server that keeps its token (the person's own
+  // Google app) is asked again with it instead, in mcp-oauth-google-refresh.test.ts.
   const first = manager.accessToken("docs", resource);
   const request = await nextRequest();
   expect(request.form.get("refresh_token")).toBe("old-refresh");
@@ -156,10 +159,10 @@ it("keeps the spent refresh mark when an oversized 200 refresh answer is discard
     pad: "x".repeat(256 * 1024 + 128),
   });
   expect(await first).toBeNull();
-  expect(requests).toHaveLength(0);
+  expect(manager.authState("docs", resource), "the sign-in is not ended over a reply it could not read").not.toBe("needs-sign-in");
 
   expect(await manager.accessToken("docs", resource)).toBeNull();
-  expect(requests).toHaveLength(0);
+  expect(requests, "the token it may have replaced is not sent again").toHaveLength(0);
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
@@ -186,6 +189,7 @@ it("does not return an access token that expired while waiting on an oversized 2
   reply(request, 200, { access_token: "new-access", pad: "x".repeat(256 * 1024 + 128) });
   expect(await pending).toBeNull();
   expect(await manager.accessToken("docs", resource)).toBeNull();
+  // Nothing usable came back and the token may have been replaced: it is not sent again, and the sign-in ends instead.
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 

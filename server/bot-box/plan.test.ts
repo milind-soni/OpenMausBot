@@ -429,3 +429,18 @@ linuxBox("the box plan", () => {
     expect(argvPaths(["-p", "--mcp-config", "/tmp/a/mcp.json", "--additional-mcp-config", "@/tmp/copilot/mcp.json", "--settings=/tmp/b/s.json", "/", "relative/file", "--model", "x"])).toEqual(["/tmp/a/mcp.json", "/tmp/copilot/mcp.json", "/tmp/b/s.json"]);
   });
 });
+
+linuxBox("a file a connected app saved for a conversation (app-file-save.ts)", () => {
+  const saved = join(dataDir, "task-workspaces", "bot-a", "thread-1", "inbox", "apps", "google-drive", "google-drive-0a1b2c3d.pdf");
+  const box = (request: Partial<BoxRequest>) => planBox(setup(), { command: "/usr/local/bin/claude", args: [], env: { PATH: "/usr/bin", HOME: home }, ...request });
+
+  it("is readable in that conversation's box, from its own folder and from a project folder", () => {
+    expect(visibleInBox(turn(), saved)).toBe("rw");
+    expect(visibleInBox(box({ cwd: "/srv/project", botId: "bot-a", conversationFolder: join(dataDir, "task-workspaces", "bot-a", "thread-1") }), saved)).toBe("rw");
+  });
+
+  it("is in no other conversation's box, nor another bot's", () => {
+    expect(visibleInBox(box({ cwd: join(dataDir, "task-workspaces", "bot-a", "thread-2") }), saved)).toBe("none");
+    expect(visibleInBox(box({ cwd: join(dataDir, "task-workspaces", "bot-b", "thread-1") }), saved)).toBe("none");
+  });
+});

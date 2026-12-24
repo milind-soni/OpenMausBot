@@ -510,6 +510,9 @@ describe("clean-up", () => {
     const { own, vm } = await delivered(files);
     writeFileSync(join(folderOf("ben", "t-ben"), "made-by-ben.txt"), "kept");
     mkdirSync(join(folderOf("ben", "t-other"), "inbox", "ana", "zz"), { recursive: true });
+    // A file a connected app gave the conversation (server/app-file-save.ts) goes with its inbox.
+    mkdirSync(join(folderOf("ben", "t-ben"), "inbox", "apps", "google-drive"), { recursive: true });
+    writeFileSync(join(folderOf("ben", "t-ben"), "inbox", "apps", "google-drive", "google-drive-0a1b2c3d.pdf"), "%PDF");
     changed!({ type: "thread.deleted", threadId: "t-ben" });
     expect(existsSync(own)).toBe(false);
     expect(existsSync(vm)).toBe(false);

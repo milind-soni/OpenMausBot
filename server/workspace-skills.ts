@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_MAX, SKILL_VERSION_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -27,13 +27,14 @@ import {
   writeSkillFolder,
   type SkillFolderFile,
 } from "./skill-folder.ts";
+import { librarySkillDirectory, readSkillLibraryIndex, skillsLibraryRoot } from "./skill-library.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { skillUsageFor } from "./skill-usage.ts";
 import { listSkills, readSkillFile, scanSkillText, type SkillListing } from "./skills.ts";
 import { ownSkillFiles } from "./skill-side-files.ts";
 import { buildScriptSkillMd, ensureSkillFrontmatter, slugifySkillName } from "./workspace-skills-archive.ts";
+import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
-  computerLocationSpecs,
   listRelativeFiles,
   readFolderFilesFromDisk,
   scanComputerLocations,
@@ -41,7 +42,7 @@ import {
   type ScannedDiskSkill,
 } from "./workspace-skills-scan.ts";
 
-export { computerLocationSpecs, readFolderFilesFromDisk, scanComputerLocations };
+export { scanComputerLocations };
 
 const scopeSchema = z.object({
   allBots: z.boolean().default(true),
@@ -53,6 +54,7 @@ const scopeSchema = z.object({
 const workspaceEntrySchema = z.object({
   name: z.string(),
   description: z.string(),
+  version: z.string().min(1).max(SKILL_VERSION_MAX).optional(),
   source: z.string(),
   sourceKind: z.enum(["claudeCode", "hermes", "codex", "openclaw", "agents", "cursor", "github", "local", "created", "linked", "bot"]).default("local"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -93,6 +95,7 @@ export interface WorkspaceBotSummary {
   name: string;
   section?: string;
   hidden?: boolean;
+  assignedSkills?: readonly string[];
 }
 
 export function workspaceSkillsRoot(dataDir: string = DATA_DIR): string {
@@ -252,6 +255,7 @@ export function listWorkspaceSkillsSnapshot(
   const wsItems = Object.values(wsIndex)
     .map((entry) => workspaceItemFromEntry(entry, dataDir, usage[entry.name]))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const libraryItems = librarySnapshotItems(bots, dataDir, usage);
 
   const botItems: WorkspaceSkillItem[] = [];
   for (const bot of bots) {
@@ -285,7 +289,7 @@ export function listWorkspaceSkillsSnapshot(
     : { locations: [], skills: [] };
 
   return {
-    skills: [...wsItems, ...botItems, ...linked.skills, ...computer.skills],
+    skills: [...wsItems, ...libraryItems, ...botItems, ...linked.skills, ...computer.skills],
     computerLocations: computer.locations,
     linkedFolders: linked.folders,
     ...(options.devices ? { devices: options.devices } : {}),
@@ -308,14 +312,12 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const replaced = replaceSkillFrontmatterName(text, nextName);
+  if (replaced !== null) return replaced;
+  const fm = SKILL_FRONTMATTER.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
-  const fields = fm[1]!;
-  if (/^[ \t]*name[ \t]*:/m.test(fields)) {
-    const updated = fields.replace(/^([ \t]*name[ \t]*:[ \t]*)([^\r\n]*)/m, `$1${nextName}`);
-    return `${text.slice(0, fm.index)}---\n${updated}\n---${text.slice(fm.index + fm[0].length)}`;
-  }
-  return `${text.slice(0, fm.index)}---\nname: ${nextName}\n${fields}\n---${text.slice(fm.index + fm[0].length)}`;
+  const eol = fm[1]!.endsWith("\r\n") ? "\r\n" : "\n";
+  return `${fm[1]}name: ${nextName}${eol}${fm[2]}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {
@@ -384,6 +386,7 @@ export function installWorkspaceSkillFolder(input: {
     const entry: WorkspaceEntry = {
       name,
       description: prepared.parsed.description,
+      ...(prepared.parsed.version ? { version: prepared.parsed.version } : {}),
       source: input.source,
       sourceKind: input.sourceKind,
       sha256: sha256Hex(skillMd),
@@ -570,6 +573,12 @@ export function readSkillItemFile(
     const full = join(workspaceSkillDir(name, dataDir), rel);
     return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
   }
+  if (id.startsWith("library:")) {
+    const name = id.slice(8);
+    if (!isSkillName(name)) return null;
+    const full = join(librarySkillDirectory(skillsLibraryRoot(dataDir), name), rel);
+    return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
+  }
   if (id.startsWith("bot:")) {
     const [, botId, name] = id.split(":");
     if (!botId || !name || !isSkillName(name)) return null;
@@ -621,6 +630,8 @@ export function writeWorkspaceSkillFile(
     if ("error" in parsed) return parsed;
     writeFileAtomic(join(dir, "SKILL.md"), normalized, { mode: 0o600 });
     entry.description = parsed.description;
+    if (parsed.version) entry.version = parsed.version;
+    else delete entry.version;
     entry.sha256 = sha256Hex(normalized);
     entry.warnings = scanSkillText(normalized);
   } else {
@@ -694,6 +705,15 @@ export function copyExternalSkillToWorkspace(
     folderPath = item.diskPath;
     sourceLabel = item.source;
     sourceKind = item.sourceKind;
+  } else if (sourceId.startsWith("library:")) {
+    const name = sourceId.slice(8);
+    if (!isSkillName(name)) return { error: "Invalid library skill." };
+    const root = skillsLibraryRoot(dataDir);
+    const entry = readSkillLibraryIndex(root)[name];
+    if (!entry) return { error: "That library skill was not found." };
+    folderPath = librarySkillDirectory(root, name);
+    sourceLabel = entry.source;
+    sourceKind = entry.github ? "github" : "local";
   } else if (sourceId.startsWith("linked:")) {
     const linked = scanLinkedFolderItems(dataDir);
     const disk = linked.diskById.get(sourceId);

@@ -106,6 +106,13 @@ describe("the / menu in the composer", () => {
     expect(labels()).toEqual([]);
   });
 
+  it("suggests a skill from a word later in its hyphenated name", () => {
+    fill("/release");
+    expect(labels()).toEqual(["/fork-release"]);
+    fill("/help");
+    expect(labels()).toEqual([]);
+  });
+
   it("opens the current conversation's context reading without sending a message", () => {
     const withUsage = { ...bot, tasks: [{ ...bot.tasks![0]!, usage: { turns: 1, input: 0, output: 0, costUsd: null, context: { tokens: 25_000, window: 100_000 } } }] };
     flushSync(() => root.render(createElement(Composer, { bot: withUsage })));
@@ -179,7 +186,7 @@ describe("the / menu in the composer", () => {
     const blankDraft = `bot:${bot.id}:${blank}`;
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, threadId: blank } })));
     fill("/", 1, blankDraft);
-    expect(labels()).toEqual(["/goal", "/setup", "/swarm", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/swarm", "/chat", "/fork-release", "/standup"]);
     const input = fill("/fork", 5, blankDraft);
     press(input, "Escape");
     expect(options()).toEqual([]);

@@ -66,6 +66,8 @@ export interface AcpTurnSteering {
   replies?: unknown[];
   /** A steer prompt that failed after it was reported as steered. */
   failure?: unknown;
+  /** Every steer prompt that failed, in the order they failed. */
+  failures?: unknown[];
   /** True once a steer was dispatched and not conclusively refused. */
   steered?: boolean;
 }
@@ -195,7 +197,7 @@ export function acpPromptSteering(running: () => boolean, send: (text: string, i
       steering.steered = true;
       const sent = send(guidance, images).then(
         (reply) => { steering.replies!.push(reply); },
-        (error) => { steering.failure ??= error; },
+        (error) => { steering.failure ??= error; (steering.failures ??= []).push(error); },
       ).finally(() => pending.delete(sent));
       pending.add(sent);
       return "steered";

@@ -543,7 +543,7 @@ export function FinderCanvas(props: CanvasProps) {
                           {location.kind === "bot" || location.kind === "device" ? scopeLabel(skill) : skill.source}
                         </span>
                         <div className="flex justify-end" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-                          {skill.origin !== "computer" && (
+                          {skill.origin !== "computer" && skill.origin !== "library" && (
                             <Switch
                               checked={enabled}
                               aria-label={t(enabled ? "skills.library.disable" : "skills.library.enable", { skill: skill.name })}

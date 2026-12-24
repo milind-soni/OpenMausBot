@@ -8,6 +8,8 @@ import { VaultStore } from "../vault-store.ts";
 import type { OnePasswordLogins } from "../onepassword.ts";
 
 import type { Surface } from "../../shared/wire.ts";
+import { CODE_FROM_PERSON } from "../browser/extension/fill-login.ts";
+import { CODE_FROM_INBOX } from "../login-fill.ts";
 import type { BotRecord } from "../store.ts";
 import { createFillLoginTurn, type FillLoginTurnDeps } from "./fill-login-turn.ts";
 
@@ -211,5 +213,14 @@ describe("fill_login in a turn whose browser is the person's Chrome through Maus
     const { fill } = harness({ at: "browser", claim: () => false, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
     expect((await fill(bot, turn, undefined, undefined)).text).toContain("Another conversation is using this browser");
     expect(chromeFill).not.toHaveBeenCalled();
+  });
+
+  it("falls back to asking the person when no card is shown, since MausBot refuses a code the bot types there", async () => {
+    const chromeFill = vi.fn(async () => ({ ok: false, text: "This page asks for a one-time code.", wantsMailbox: true }));
+    const mailCodes = { find: async () => ({ kind: "skip" as const }), offerConnect: async () => ({ shown: false }) };
+    const { fill } = harness({ at: "browser", mailCodes, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(answer.text, "MausBot refuses a code the bot types in the person's Chrome").not.toContain(CODE_FROM_INBOX);
+    expect(answer).toEqual({ ok: false, text: `This page asks for a one-time code. ${CODE_FROM_PERSON}` });
   });
 });

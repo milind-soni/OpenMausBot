@@ -12,6 +12,7 @@ import {
   shouldOpenKeyboardShortcuts,
   shortcutKeysForPlatform,
   shortcutDescription,
+  viewHistoryStep,
 } from "./keyboard-shortcuts";
 import { setLocale } from "./i18n";
 
@@ -190,6 +191,52 @@ describe("botCycleStep", () => {
   it("ignores other keys", () => {
     expect(botCycleStep({ key: "+" })).toBeNull();
     expect(botCycleStep({ key: "1" })).toBeNull();
+  });
+
+  describe("viewHistoryStep", () => {
+    const key = (init: Partial<KeyboardEvent>) => ({
+      key: "[", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false, ...init,
+    });
+
+    it("is ⌘[ / ⌘] on macOS and Ctrl+[ / Ctrl+] elsewhere", () => {
+      expect(viewHistoryStep(key({ metaKey: true }), true)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", metaKey: true }), true)).toBe(1);
+      expect(viewHistoryStep(key({ ctrlKey: true }), false)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", ctrlKey: true }), false)).toBe(1);
+    });
+
+    it("leaves ⌘⇧[ (switch bot), other modifiers, other keys and handled keys alone", () => {
+      expect(viewHistoryStep(key({ metaKey: true, shiftKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ ctrlKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true }), false)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, altKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({}), true)).toBeNull();
+      expect(viewHistoryStep(key({ key: "p", metaKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, defaultPrevented: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, isComposing: true }), true)).toBeNull();
+    });
+
+    it("consumes the shortcut without navigating while a modal dialog is open or focus is inside a dialog", () => {
+      vi.stubGlobal("Element", Target);
+      try {
+        for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+          const target = new Target(selector);
+          expect(viewHistoryStep(key({ metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ key: "]", metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ ctrlKey: true, target }), false)).toBe(0);
+        }
+        vi.stubGlobal("document", {
+          querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+        });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(0);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(0);
+        vi.stubGlobal("document", { querySelector: () => null });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(-1);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   describe("isDictationToggle", () => {

@@ -3849,6 +3849,21 @@ describe("run on startup", () => {
     expect(booted.listRuns()).toHaveLength(1);
   });
 
+  it("records a skipped offline occurrence separately from the startup run", async () => {
+    const h = harness(start);
+    const routine = h.manager.create(daily({ runOnStartup: true, misfire: "skip" }));
+    h.setNow(routine.nextRunAt! + 60 * 60_000);
+    const booted = new RoutineManager(h.options);
+    booted.start();
+    try {
+      await expect.poll(() => h.started.length).toBe(1);
+      expect(h.triggerSources).toEqual(["startup"]);
+      expect(booted.listRuns()).toContainEqual(expect.objectContaining({ status: "missed", scheduledFor: routine.nextRunAt }));
+    } finally {
+      booted.stop();
+    }
+  });
+
   it("does not double a routine the scheduler is already catching up", async () => {
     const h = harness(start);
     const routine = h.manager.create(daily({ runOnStartup: true }));
