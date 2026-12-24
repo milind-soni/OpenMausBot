@@ -9,6 +9,12 @@ vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
 }));
+// The selector reads the same fixture, so a component can still be called as a plain function below.
+vi.mock("@/state/store-select", async (original) => ({
+  ...await original<typeof import("@/state/store-select")>(),
+  useStoreSelector: <T,>(select: (state: { config: ConfigStatus | null }) => T) => select({ config: fixture.config }),
+  useStoreDispatch: () => fixture.dispatch,
+}));
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 
 import { Transcript } from "./GroupView";

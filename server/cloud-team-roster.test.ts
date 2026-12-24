@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startTeamRoster, TEAM_ROSTER_ADMIN_PATH, teamRosterSignature } from "./cloud-team-roster.ts";
+import { sessionMember } from "./routes/team-phone.ts";
 import { SessionRegistry } from "./sessions.ts";
 
 const HOUR = 60 * 60_000, MINUTE = 60_000;
@@ -25,10 +26,10 @@ function browserSession(member: { email: string; role: "owner" | "admin" | "memb
   if (!paired.ok) throw new Error(paired.error);
   return paired.token;
 }
-/** A code the member made from that session, redeemed by their phone. */
+/** A code the member made from that session ("Open on your phone", server/routes/team-phone.ts), redeemed by their phone. */
 function phoneSession(token: string) {
-  const session = registry.authenticate(token)!;
-  const { code } = registry.openPairing({ scopes: ["client"], member: { email: session.email!, role: session.teamRole! }, memberCheckedAt: session.createdAt });
+  const owner = sessionMember(registry.authenticate(token)!)!;
+  const { code } = registry.openPairing({ scopes: ["client"], member: owner.member, memberCheckedAt: owner.checkedAt });
   const paired = registry.exchange({ code, label: "Ada's phone", source: "p" });
   if (!paired.ok) throw new Error(paired.error);
   return paired.token;
@@ -75,6 +76,22 @@ describe("a Team Cloud's roster check", () => {
     clock = started + HOUR + 10 * MINUTE;
     expect(registry.authenticate(browser), "past the first hour, kept by the Admin's word").not.toBeNull();
     expect(registry.authenticate(phone)).not.toBeNull();
+  });
+
+  it("a phone code made from a browser the Admin kept signed in past its first hour opens a phone that stays signed in", async () => {
+    const browser = browserSession(), started = clock;
+    const { check } = admin({ [ADA.email]: "member" });
+    for (let minute = 30; minute <= 120; minute += 30) {
+      clock = started + minute * MINUTE;
+      registry.authenticate(browser);
+      await check();
+    }
+    const phone = phoneSession(browser);
+    expect(registry.authenticate(phone), "the phone's first request after pairing").not.toBeNull();
+    clock += 30 * MINUTE;
+    expect(registry.authenticate(phone), "within the hour of the Admin's last check").not.toBeNull();
+    clock += 31 * MINUTE;
+    expect(registry.authenticate(phone), "past the hour, with no check since").toBeNull();
   });
 
   it("one person, two sessions, one left idle (a shared computer): the idle one ends within the hour of its last use, the one in use is kept", async () => {
@@ -149,6 +166,52 @@ describe("a Team Cloud's roster check", () => {
       clock = opened + HOUR;
       expect(registry.authenticate(browser)).toBeNull();
     }
+  });
+
+  it("cancels an oversized roster stream at the limit and reads JSON behind a UTF-8 BOM", async () => {
+    const browser = browserSession(), started = clock;
+    clock = started + 5 * MINUTE;
+    registry.authenticate(browser);
+
+    const logs: string[] = [];
+    let chunkedCancelled = false;
+    let pulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+        if (pulled >= 10) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    });
+    const checkChunked = startTeamRoster({
+      machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: registry,
+      now: () => clock, log: (line) => logs.push(line), setTimer: () => ({}), clearTimer: () => {},
+      fetchImpl: (async () => new Response(hugeStream, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch,
+    });
+    await checkChunked.check();
+    expect(chunkedCancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    expect(logs).toContain("team roster: the Admin's answer can't be read");
+    expect(registry.authenticate(browser)?.expiresAt).toBe(started + HOUR);
+
+    clock = started + 30 * MINUTE;
+    registry.authenticate(browser);
+    const jsonBytes = new TextEncoder().encode(JSON.stringify({ members: { [ADA.email]: "member" } }));
+    const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...jsonBytes]);
+    const checkBom = startTeamRoster({
+      machineId: "cm-home", adminOrigin: ADMIN, secret: SECRET, sessions: registry,
+      now: () => clock, log: (line) => logs.push(line), setTimer: () => ({}), clearTimer: () => {},
+      fetchImpl: (async () => new Response(bomBytes, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch,
+    });
+    await checkBom.check();
+    expect(registry.authenticate(browser)?.expiresAt).toBe(started + 30 * MINUTE + HOUR);
   });
 });
 

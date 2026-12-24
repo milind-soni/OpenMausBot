@@ -7,6 +7,7 @@ import { connectBitwardenSecrets, disconnectBitwardenSecrets, refreshBitwardenSe
 import { Select } from "./Select";
 import { SETTINGS_INPUT, SettingsField } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
+import { ConnectPromises, useKeptOn, ConnectStep, ConnectSteps, HowThisWorks, OpenInBrowser, webAddress } from "./VaultConnectSteps";
 
 // Security: the access token is typed here once and never comes back; the form forgets it once sent.
 
@@ -20,6 +21,7 @@ export function BitwardenSecretsConnection({ status, disabled, team, onChange }:
   team: boolean;
   onChange: (status: BitwardenSecretsStatus) => Promise<void>;
 }) {
+  const kept = useKeptOn();
   const [open, setOpen] = useState(false);
   const [server, setServer] = useState<string>(BITWARDEN_SERVERS[0]);
   const [ownServer, setOwnServer] = useState("");
@@ -68,26 +70,36 @@ export function BitwardenSecretsConnection({ status, disabled, team, onChange }:
               {busy === "connect" && <Loader2 size={13} className="animate-spin" />}{t("settings.vault.bitwardenSecrets.connect")}
             </button>
           </>}>
-          <form id="bitwarden-secrets-connect" className="flex flex-col gap-3" onSubmit={connect}>
-            <p className="text-[13px] leading-[18px] text-ink-secondary" data-bitwarden-secrets-guide>{t("settings.vault.bitwardenSecrets.guide")}</p>
-            <SettingsField label={t("settings.vault.bitwarden.server")}>
-              <Select name="bitwardenSecretsServer" value={server} onChange={(event) => setServer(event.target.value)} disabled={busy !== null}>
-                <option value={BITWARDEN_SERVERS[0]}>bitwarden.com</option>
-                <option value={BITWARDEN_SERVERS[1]}>bitwarden.eu</option>
-                <option value={SELF_HOSTED}>{t("settings.vault.bitwarden.selfHosted")}</option>
-              </Select>
-            </SettingsField>
-            {server === SELF_HOSTED && (
-              <SettingsField label={t("settings.vault.bitwarden.address")}>
-                <input name="bitwardenSecretsServerUrl" type="url" autoComplete="off" spellCheck={false} placeholder="https://vault.example.com" maxLength={2048}
-                  value={ownServer} onChange={(event) => setOwnServer(event.target.value)} disabled={busy !== null} className={SETTINGS_INPUT} />
-              </SettingsField>
-            )}
-            <SettingsField label={t("settings.vault.bitwardenSecrets.token")} hint={t("settings.vault.bitwardenSecrets.note")}>
-              <input name="bitwardenSecretsToken" type="password" autoComplete="off" spellCheck={false} maxLength={1024} value={accessToken}
-                onChange={(event) => setAccessToken(event.target.value)} disabled={busy !== null} className={SETTINGS_INPUT} />
-            </SettingsField>
-            {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+          <form id="bitwarden-secrets-connect" className="flex flex-col gap-4" onSubmit={connect}>
+            <ConnectPromises lines={[t("settings.vault.connect.bitwarden.readOnly"), t("settings.vault.connect.secrets.reach"), kept("settings.vault.connect.secrets.keptHere", "settings.vault.connect.secrets.kept")]} />
+            <ConnectSteps>
+              <ConnectStep number={1} title={t("settings.vault.connect.secrets.make")} line={t("settings.vault.connect.secrets.makeLine")}>
+                <SettingsField label={t("settings.vault.bitwarden.server")}>
+                  <Select name="bitwardenSecretsServer" value={server} onChange={(event) => setServer(event.target.value)} disabled={busy !== null}>
+                    <option value={BITWARDEN_SERVERS[0]}>bitwarden.com</option>
+                    <option value={BITWARDEN_SERVERS[1]}>bitwarden.eu</option>
+                    <option value={SELF_HOSTED}>{t("settings.vault.bitwarden.selfHosted")}</option>
+                  </Select>
+                </SettingsField>
+                {server === SELF_HOSTED && (
+                  <SettingsField label={t("settings.vault.bitwarden.address")}>
+                    <input name="bitwardenSecretsServerUrl" type="url" autoComplete="off" spellCheck={false} placeholder="https://vault.example.com" maxLength={2048}
+                      value={ownServer} onChange={(event) => setOwnServer(event.target.value)} disabled={busy !== null} className={SETTINGS_INPUT} />
+                  </SettingsField>
+                )}
+                <OpenInBrowser label={t("settings.vault.connect.bitwarden.open")} url={serverUrl} disabled={!webAddress(serverUrl)} />
+              </ConnectStep>
+              <ConnectStep number={2} title={t("settings.vault.connect.secrets.paste")}>
+                <input name="bitwardenSecretsToken" type="password" autoComplete="off" spellCheck={false} maxLength={1024} value={accessToken} aria-label={t("settings.vault.bitwardenSecrets.token")}
+                  onChange={(event) => setAccessToken(event.target.value)} disabled={busy !== null} className={SETTINGS_INPUT} />
+                {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+              </ConnectStep>
+            </ConnectSteps>
+            <HowThisWorks>
+              <p data-bitwarden-secrets-guide>{t("settings.vault.bitwardenSecrets.guide")}</p>
+              <p>{t("settings.vault.bitwardenSecrets.note")}</p>
+              {team && <p>{t("settings.vault.bitwardenSecrets.team")}</p>}
+            </HowThisWorks>
           </form>
         </SettingsDialog>
       )}

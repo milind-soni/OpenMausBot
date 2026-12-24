@@ -4,29 +4,33 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
+import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
 import { IMAGE_COMPLEXITIES, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
-import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { GLOBAL_EFFORT_LEVELS } from "../../shared/wire.ts";
 import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
+import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
+import { deciderConfigSchema } from "../decider/config.ts";
 import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
-/** Security: what a bot or card reads of a section never carries a key, token, secret or password field. */
+/** Security: what a bot or card reads of a section never carries a key, token, secret or password field.
+ * connectorTools is keyed by app names and holds only tool names. */
 const visible = (value: unknown): unknown => (value && typeof value === "object" && !Array.isArray(value)
-  ? Object.fromEntries(Object.entries(value).filter(([field]) => !/key|token|secret|password/i.test(field)).map(([field, inner]) => [field, visible(inner)]))
+  ? Object.fromEntries(Object.entries(value).filter(([field]) => !/key|token|secret|password/i.test(field)).map(([field, inner]) => [field, field === "connectorTools" ? inner : visible(inner)]))
   : value);
 const fields = (value: object) => Object.entries(value).map(([field, inner]) => `${field} ${display(inner) || "cleared"}`).join(", ");
 const quoted = (text: string) => `"${text.length > 160 ? `${text.slice(0, 160)}…` : text}"`;
 const nonEmpty = <T extends z.ZodType<object>>(schema: T) => schema.refine((value) => Object.keys(value).length > 0, "name at least one field");
-type BrowserProfileChange = { id?: string; name: string; browser?: "chrome" };
+type BrowserProfileChange = { id?: string; name: string; browser?: "chrome" | "mausbot" };
 const imageSlot = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: z.string().trim().max(200).optional() }).strict();
 
 export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
   const cfg = deps.cfg;
   /** A setting saved with PUT /api/config; `says` is the applied card's line, else it shows before → after. */
   const section = <V,>(spec: { id: string; label: string; help: string; where: Where; synonyms: string[]; value: z.ZodType<V>; allowed: string;
-    current(): unknown; patch(value: V): Record<string, unknown>; says?(value: V): string; read?(): string }) => writable({
+    current(value?: V): unknown; patch(value: V): Record<string, unknown>; says?(value: V): string; read?(): string }) => writable({
     id: spec.id, label: spec.label, help: spec.help, where: spec.where, synonyms: spec.synonyms, value: spec.value, allowed: spec.allowed,
     current: spec.current, read: spec.read ?? (() => display(visible(spec.current()))), write: (value: V) => deps.saveConfig(spec.patch(value)),
     ...(spec.says ? { describe: (value: V) => ({ change: spec.says!(value) }) } : {}),
@@ -36,7 +40,12 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     current: () => { const set = (cfg().features as Record<string, unknown> | undefined)?.[field]; return onUnlessFalse ? set !== false : set === true; },
     patch: (on: boolean) => ({ features: { [field]: on } }), says: (on: boolean) => (on ? yes : no),
   });
-  const libraryList = async () => ((await deps.read("skills", "/api/skills-library"))?.skills ?? []) as Array<{ name: string; enabled: boolean; everyBot: boolean }>;
+  const libraryList = async () => ((await deps.read("skills", "/api/skills-library"))?.skills ?? []) as Array<{ name: string; enabled: boolean; everyBot: boolean; departments?: string[] }>;
+  const libraryChangeSchema = z.object({
+    name: z.string().regex(/^[a-z0-9-]{1,64}$/), enabled: z.boolean().optional(), everyBot: z.boolean().optional(),
+    departments: z.array(z.string().min(1).max(60)).max(200).optional(),
+  }).strict().refine((value) => [value.enabled, value.everyBot, value.departments].filter((one) => one !== undefined).length === 1, "send one of enabled, everyBot or departments");
+  type LibraryChange = z.infer<typeof libraryChangeSchema>;
   /** The bots a Starter Cloud's limit counts that are awake now, as POST /api/starter/awake takes them. */
   const awakeNow = () => { const paused = deps.paused(); return deps.bots().filter((bot) => botsTowardLimit([bot]) === 1 && !bot.chiefOfStaff && !paused.includes(bot.id)).map((bot) => bot.id); };
   const botName = (id: string) => deps.bots().find((bot) => bot.id === id)?.name;
@@ -52,9 +61,15 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Jev, OpenRouter or the person's custom endpoint). Its keys, and a custom endpoint's address, are set only in Settings.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: a custom endpoint's address is where its key goes, so only the person sets it.
-      value: nonEmpty(withoutKeys(F.decider.unwrap().omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true }).strict())),
-      allowed: '{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?},"workersAiAccountId"?, addresses?}',
-      current: () => cfg().decider ?? {}, patch: (decider) => ({ decider }),
+      value: nonEmpty(withoutKeys(deciderConfigSchema.omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true }).strict())),
+      allowed: `{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?,"meetingRouting"?},"timeouts"?:{"roomRoutingMs"?,"turnEffortMs"?},"workersAiAccountId"?, addresses?}. Each timeout is a whole number from ${MIN_DECIDER_TIMEOUT_MS} to ${MAX_DECIDER_TIMEOUT_MS} milliseconds.`,
+      current: (change) => {
+        const decider = cfg().decider ?? {};
+        if (!change?.timeouts) return decider;
+        const restore = { timeouts: decider.timeouts ?? {}, replaceTimeouts: true };
+        return Object.keys(change).length === 1 ? restore : { ...decider, ...restore };
+      },
+      patch: (decider) => ({ decider }),
       says: (decider) => `Decision and extraction: ${fields(decider)}. Decisions send conversation text to the chosen provider, off this computer`,
     }),
     section({
@@ -85,7 +100,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     }),
     section({
       id: "bots.newBotEffort", label: "Effort for new bots", help: "The reasoning effort a new bot starts with when its model names none; null uses the engine's own.", where: "new-bots",
-      synonyms: ["effort", "reasoning", "new bots", "thinking"], value: z.enum(EFFORT_LEVELS).nullable(), allowed: `${EFFORT_LEVELS.join(", ")}, or null`,
+      synonyms: ["effort", "reasoning", "new bots", "thinking"], value: z.enum(GLOBAL_EFFORT_LEVELS).nullable(), allowed: `${GLOBAL_EFFORT_LEVELS.join(", ")}, or null`,
       current: () => cfg().newBots?.effort ?? null, patch: (effort) => ({ newBots: { effort } }),
     }),
     section({
@@ -99,6 +114,22 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       synonyms: ["keep warm", "cache", "prompt cache"], value: F.cacheKeepWarm.unwrap(), allowed: '{"enabled":true|false,"windowMinutes"?:15-1440}',
       current: () => cfg().cacheKeepWarm ?? { enabled: false }, patch: (cacheKeepWarm) => ({ cacheKeepWarm }),
       says: ({ enabled, windowMinutes }) => (enabled ? `Keep prompt caches warm for ${windowMinutes ?? DEFAULT_WINDOW_MINUTES} minutes after each turn (spends tokens)` : "Stop keeping prompt caches warm"),
+    }),
+    section({
+      id: "bots.teammateSkills", label: "Lead bot can change teammates' skills",
+      help: "Whether a lead bot (Chief of Staff) may turn its teammates' skills on or off: apply (as the bot's approval level allows, the default), ask (always ask the person first on a card, at every approval level) or off (never).",
+      where: "teammate-skills", synonyms: ["lead bot", "chief", "chief of staff", "teammates' skills", "teammate skills", "approve skill changes", "other bots' skills"],
+      value: z.enum(TEAMMATE_SKILLS_MODES), allowed: "apply, ask or off",
+      current: () => teammateSkillsMode(cfg().teammateSkills), patch: (teammateSkills) => ({ teammateSkills }),
+      says: (mode) => (mode === "apply" ? "Let a lead bot change its teammates' skills as its approval level allows" : mode === "ask" ? "Ask you on a card before a lead bot changes its teammates' skills" : "Stop lead bots changing their teammates' skills"),
+    }),
+    section({
+      id: "bots.maxTurnToolCalls", label: "Tool calls per turn",
+      help: `Most tool calls a bot may make in one turn on OpenAI-compatible engines (API keys and endpoints such as xAI, Mistral, Groq or a custom endpoint); a turn that reaches it stops and says so. Default ${DEFAULT_MAX_TURN_TOOL_CALLS}. It has no row in Settings; config.json holds it as maxTurnToolCalls.`,
+      where: "limits", synonyms: ["tool calls", "tool call limit", "tool cap", "steps per turn", "max tool calls"],
+      value: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable(), allowed: `${MIN_MAX_TURN_TOOL_CALLS} to ${MAX_MAX_TURN_TOOL_CALLS}, or null for the default (${DEFAULT_MAX_TURN_TOOL_CALLS})`,
+      current: () => (cfg().maxTurnToolCalls === undefined ? null : maxTurnToolCalls(cfg().maxTurnToolCalls)), read: () => String(maxTurnToolCalls(cfg().maxTurnToolCalls)), patch: (limit) => ({ maxTurnToolCalls: limit }),
+      says: (limit) => `Let a bot on an OpenAI-compatible engine make up to ${limit ?? DEFAULT_MAX_TURN_TOOL_CALLS} tool calls in one turn`,
     }),
     feature("bots.skillAuthoring", "Bots write their own skills", "Bots may draft skills for your review.", "early", ["skills", "write skills", "early", "experimental"], "skillAuthoring", true,
       "Let bots draft skills for your review", "Stop bots drafting skills"),
@@ -143,6 +174,12 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       synonyms: ["browser engine", "chrome", "new browser", "agent-browser"], value: z.enum(["agent-browser", "chrome"]), allowed: "agent-browser or chrome",
       current: () => cfg().browserEngine?.engine ?? "agent-browser", patch: (engine) => ({ browserEngine: { engine } }),
     }),
+    section({
+      id: "desktops.browserIdleTimeout", label: "Close unused browsers after", help: "Minutes before an unused built-in browser closes; 0 keeps browsers open (a Cloud home keeps its own default).", where: "browser",
+      synonyms: ["idle timeout", "keep signed in", "browser idle", "never close", "cookies", "login"], value: z.number().int().min(0).max(60).nullable(), allowed: "0 (never), 1 to 60 minutes, or null to restore default",
+      current: () => cfg().browserEngine?.idleTimeoutMinutes ?? null, patch: (idleTimeoutMinutes) => ({ browserEngine: { idleTimeoutMinutes } }),
+      says: (minutes) => (minutes === null ? "Restore the default unused browser close timeout" : minutes === 0 ? "Keep unused built-in browsers open" : `Close unused built-in browsers after ${minutes} minute${minutes === 1 ? "" : "s"}`),
+    }),
     feature("desktops.savedSteps", "Saved steps", "Bots may repeat saved browser steps without AI.", "saved-steps", ["saved steps", "repeat", "without ai"], "savedSteps", true,
       "Let bots repeat saved steps without AI", "Turn off saved steps"),
     section({
@@ -157,21 +194,21 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     writable({
       id: "desktops.browserProfiles", label: "Browser profiles", help: "Named browser profiles bots use, each keeping its own logins. Send the full list; leave out id for a new one. Removing one deletes its logins, so only the user does that.",
       where: "browser", synonyms: ["browser profiles", "profiles", "my chrome", "logins"],
-      value: z.array(z.object({ id: z.string().regex(/^[a-z0-9-]{1,80}$/).optional(), name: z.string().trim().min(1).max(40), browser: z.literal("chrome").optional() }).strict()).max(20),
-      allowed: '[{"id"?,"name","browser"?:"chrome"}]; "chrome" uses your own running Chrome',
+      value: z.array(z.object({ id: z.string().regex(/^[a-z0-9-]{1,80}$/).optional(), name: z.string().trim().min(1).max(40), browser: z.enum(["chrome", "mausbot"]).optional() }).strict()).max(20),
+      allowed: '[{"id"?,"name","browser"?:"chrome"|"mausbot"}]; "chrome" uses your own running Chrome, "mausbot" uses it through MausBot',
       current: () => (cfg().browserProfiles ?? []).map(({ id, name, browser }) => ({ id, name, ...(browser ? { browser } : {}) })),
-      read: () => (cfg().browserProfiles ?? []).map((profile) => `${profile.id}: ${profile.name}${profile.browser ? " (your Chrome)" : ""}`).join("; "),
+      read: () => (cfg().browserProfiles ?? []).map((profile) => `${profile.id}: ${profile.name}${profile.browser === "mausbot" ? " (your Chrome, through MausBot)" : profile.browser ? " (your Chrome)" : ""}`).join("; "),
       describe: (next: BrowserProfileChange[]) => {
         const current = cfg().browserProfiles ?? [];
         const gone = current.find((profile) => !next.some((wanted) => wanted.id === profile.id));
         if (gone) return { refusal: `Removing the browser profile "${gone.name}" deletes its saved logins, so only the user does that, in Settings → Desktops & browser. Send every current profile.` };
         const unknown = next.find((wanted) => wanted.id && !current.some((profile) => profile.id === wanted.id));
         if (unknown) return { refusal: `No browser profile has the id ${unknown.id}. Leave out id for a new profile.` };
-        const where = (profile: BrowserProfileChange) => (profile.browser ? "your own running Chrome, with its logins" : "the built-in browser");
+        const where = (profile: BrowserProfileChange) => (profile.browser === "mausbot" ? "your own Chrome through MausBot, with its logins" : profile.browser ? "your own running Chrome, with its logins" : "the built-in browser");
         const lines = next.flatMap((wanted) => {
           const before = current.find((profile) => profile.id === wanted.id);
           if (!before) return [`add the profile "${wanted.name}" on ${where(wanted)}`];
-          return [...(before.name !== wanted.name ? [`rename "${before.name}" to "${wanted.name}"`] : []), ...(Boolean(before.browser) !== Boolean(wanted.browser) ? [`move "${wanted.name}" to ${where(wanted)}`] : [])];
+          return [...(before.name !== wanted.name ? [`rename "${before.name}" to "${wanted.name}"`] : []), ...((before.browser ?? null) !== (wanted.browser ?? null) ? [`move "${wanted.name}" to ${where(wanted)}`] : [])];
         });
         return lines.length ? { change: `Browser profiles: ${lines.join("; ")}` } : { refusal: "That list is the same as the current one." };
       },
@@ -188,16 +225,23 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       write: (awake: string[]) => deps.call("starterAwake", "POST", "/api/starter/awake", { awake }),
     }),
     writable({
-      id: "skills.library", label: "Skills library", help: "Turn a library skill on or off, or give it to every bot. Library skills are listed in Settings.", where: "skills",
-      synonyms: ["skills", "skill library", "library", "every bot skill"],
-      value: z.object({ name: z.string().regex(/^[a-z0-9-]{1,64}$/), enabled: z.boolean().optional(), everyBot: z.boolean().optional() }).strict().refine((value) => (value.enabled === undefined) !== (value.everyBot === undefined), "send enabled or everyBot, one of them"),
-      allowed: '{"name","enabled":true|false} or {"name","everyBot":true|false}', read: () => "",
-      current: async ({ name, enabled }: { name: string; enabled?: boolean }) => {
+      id: "skills.library", label: "Skills library", help: "Turn a library skill on or off, or give it to every bot or to whole departments. Library skills are listed in Settings.", where: "skills",
+      synonyms: ["skills", "skill library", "library", "every bot skill", "department skill"],
+      value: libraryChangeSchema,
+      allowed: '{"name","enabled":true|false}, {"name","everyBot":true|false} or {"name","departments":[department names]}', read: () => "",
+      current: async ({ name, enabled, everyBot }: LibraryChange) => {
         const skill = (await libraryList()).find((one) => one.name === name);
-        return skill ? (enabled !== undefined ? { name, enabled: skill.enabled } : { name, everyBot: skill.everyBot }) : undefined;
+        if (!skill) return undefined;
+        if (enabled !== undefined) return { name, enabled: skill.enabled };
+        return everyBot !== undefined ? { name, everyBot: skill.everyBot } : { name, departments: skill.departments ?? [] };
       },
-      describe: ({ name, enabled, everyBot }: { name: string; enabled?: boolean; everyBot?: boolean }) => ({ change: enabled !== undefined ? `${enabled ? "Turn on" : "Turn off"} the library skill ${name}` : `${everyBot ? "Give" : "Stop giving"} the library skill ${name} to every bot` }),
-      write: ({ name, ...change }: { name: string; enabled?: boolean; everyBot?: boolean }) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
+      describe: ({ name, enabled, everyBot, departments }: LibraryChange) => ({
+        change: enabled !== undefined ? `${enabled ? "Turn on" : "Turn off"} the library skill ${name}`
+          : everyBot !== undefined ? `${everyBot ? "Give" : "Stop giving"} the library skill ${name} to every bot`
+          : departments?.length ? `Give the library skill ${name} to every bot in ${departments.join(", ")}`
+          : `Stop giving the library skill ${name} to any department`,
+      }),
+      write: ({ name, ...change }: LibraryChange) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
     }),
     writable({
       id: "bots.skills", label: "A bot's library skills", help: "Which library skills one bot uses. Send the full list.", where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],

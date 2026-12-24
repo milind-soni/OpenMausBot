@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime, BrowserSpawnSpec } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import type { FillLoginDeps } from "../login-fill.ts";
+import type { LoginBrowserInput } from "../login-fill.ts";
 import { LocalBackend, type Backend } from "./backends.ts";
 import { sandboxDisabled } from "./chrome/host-setup.ts";
 import type { HostKind } from "./chrome/flags.ts";
@@ -24,7 +24,9 @@ import type { PaneBackend } from "./pane/backend.ts";
 import type { CookieSink } from "./cookies/importer.ts";
 import { cdpSink } from "./cookies/sinks.ts";
 import type { Download } from "./cdp/downloads.ts";
+import { isScriptCall, runBrowserScript, withScriptTool } from "./script-tool.ts";
 import { BrowserService, type BrowserTarget } from "./service.ts";
+import { extensionTarget, type ExtensionEngine } from "./extension/engine.ts";
 import { LiveV1 } from "./viewers/live-v1.ts";
 import { StreamV2, type StreamRequest } from "./viewers/stream-v2.ts";
 
@@ -53,6 +55,7 @@ export interface ChromeEngineOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   egressPort(key: string): Promise<number>;
+  releaseEgress?(key: string, options?: { forget?: boolean }): Promise<void> | void;
   idleMs(): number;
   held?(session: string): boolean;
   egressNotice(key: string): string | null;
@@ -108,8 +111,8 @@ export class ChromeEngine {
       dataDir: options.dataDir,
       host: options.host,
       platform,
-      binary: async () => {
-        const binary = await this.launcher.binary();
+      binary: async (profileVersion) => {
+        const binary = await this.launcher.binary(profileVersion);
         return { path: binary.path, identity: { ...binary.identity, product: binary.product } };
       },
       screen: () => (screen ??= displayScreen(options.host, { platform, env })),
@@ -136,6 +139,7 @@ export class ChromeEngine {
       idleMs: options.idleMs,
       held: options.held,
       egressNotice: options.egressNotice,
+      ...(options.releaseEgress ? { releaseEgress: options.releaseEgress } : {}),
       ...(options.log ? { log: options.log } : {}),
     });
     this.live = new LiveV1({ service: this.service, target: (session) => this.target(session) });
@@ -236,7 +240,7 @@ export class ChromeEngine {
   }
 
   /** fill_login's reads and typing on the new engine. */
-  loginDeps(session: string): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click"> | null {
+  loginDeps(session: string): LoginBrowserInput | null {
     const target = this.target(session);
     return target ? this.service.loginDeps(target) : null;
   }
@@ -258,11 +262,13 @@ export interface RuntimeRouterOptions {
   /** A tool call's answer as the bot gets it, from either engine. */
   annotate?(spec: BrowserSpawnSpec, result: unknown): unknown;
   /** The annotated answer, last, for what only the session's host knows about it. */
-  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown): unknown;
+  afterCall?(session: string, spec: BrowserSpawnSpec, result: unknown, params: unknown): unknown;
   /** Where a page action that failed is counted; the server's own log when unset. */
   inputLog?: BrowserInputLog;
   /** A tool call that failed or threw, awaited before its answer: the session's host may check where its browser runs. */
   failedCall?(session: string, spec: BrowserSpawnSpec): Promise<void>;
+  /** The person's own Chrome through MausBot: its sessions run there, outside the egress gate and this server's room. */
+  extension?: Pick<ExtensionEngine, "agentRpc">;
 }
 
 const resultText = (result: unknown): string => {
@@ -285,9 +291,11 @@ export class RuntimeRouter {
   readonly #afterCall: RuntimeRouterOptions["afterCall"];
   readonly #log: BrowserInputLog;
   readonly #failedCall: RuntimeRouterOptions["failedCall"];
+  readonly #extension: RuntimeRouterOptions["extension"];
 
   constructor(old: BrowserRuntime, chrome: ChromeEngine, options: RuntimeRouterOptions = {}) {
     this.#failedCall = options.failedCall;
+    this.#extension = options.extension;
     this.#log = options.inputLog ?? browserInputLog;
     this.#old = old;
     this.#chrome = chrome;
@@ -300,7 +308,21 @@ export class RuntimeRouter {
   }
 
   async agentRpc(session: string, spec: BrowserSpawnSpec, method: "tools/list" | "tools/call", params: unknown, beforeDispatch?: () => void, ctx?: StepContext): Promise<unknown> {
+    if (extensionTarget(session, spec)) {
+      if (!this.#extension) return { isError: true, content: [{ type: "text", text: "Bots here can't use the person's Chrome." }] };
+      const result = await this.#extension.agentRpc(session, method, params, beforeDispatch, ctx);
+      const action = method === "tools/call" ? pageAction((params as { name?: unknown } | null)?.name) : null;
+      if (action && (result as { isError?: unknown } | null)?.isError === true) {
+        this.#log.record({ who: "bot", reason: botReason(resultText(result)), what: action, engine: "extension", transport: "tools", session });
+      }
+      return result;
+    }
     const target = chromeTarget(session, spec);
+    // A script's steps come back through here one by one, each an ordinary call with this call's own gates, lane and
+    // answer; the script itself holds nothing, so a step never waits behind it.
+    if (method === "tools/call" && isScriptCall(params)) {
+      return runBrowserScript(params, { chrome: target !== null, call: (name, args) => this.agentRpc(session, spec, "tools/call", { name, arguments: args }, beforeDispatch, ctx) });
+    }
     const action = method === "tools/call" ? pageAction((params as { name?: unknown } | null)?.name) : null;
     const failed = (reason: BotReason) => {
       if (action) this.#log.record({ who: "bot", reason, what: action, engine: target ? "chrome" : "agent-browser", transport: "tools", session });
@@ -324,7 +346,7 @@ export class RuntimeRouter {
     } : beforeDispatch;
     let result: unknown;
     try {
-      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
+      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch, ctx?.botId) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
     } catch (error) {
       if (error instanceof ClaimRefused) return refuse(error.message);
       const reason = botReason(error instanceof Error ? error.message : "");
@@ -332,17 +354,18 @@ export class RuntimeRouter {
       if (method === "tools/call") await this.#failedCall?.(session, spec).catch(() => undefined);
       throw error;
     }
-    if (method !== "tools/call") return result;
+    if (method !== "tools/call") return withScriptTool(result, target !== null);
     if ((result as { isError?: unknown } | null)?.isError === true) {
       failed(botReason(resultText(result)));
       await this.#failedCall?.(session, spec).catch(() => undefined);
     }
     const annotated = this.#annotate ? this.#annotate(spec, result) : result;
-    return this.#afterCall ? this.#afterCall(session, spec, annotated) : annotated;
+    return this.#afterCall ? this.#afterCall(session, spec, annotated, params) : annotated;
   }
 
-  previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }): Promise<T | { png: string; format: "jpeg" }> {
-    return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session) : this.#old.previewFrame(session, capture);
+  previewFrame<T>(session: string, capture: () => Promise<T>, spec: { command: string; args?: readonly string[] }, audience?: "room"): Promise<T | { png: string; format: "jpeg" }> {
+    if (extensionTarget(session, spec)) return Promise.reject(new Error("The person's Chrome has no preview here."));
+    return chromeTarget(session, spec) ? this.#chrome.service.previewFrame(session, audience) : this.#old.previewFrame(session, capture, audience);
   }
 
   withSecretInput<T extends { ok: boolean; text: string; held?: { url: string; ms: number } }>(session: string, spec: Spec, fn: () => Promise<T>, ctx?: StepContext): Promise<T> {
@@ -368,12 +391,13 @@ export class RuntimeRouter {
 
   /** The new engine closes its own idle browsers. */
   closeIfIdle(session: string, idleMs: number, spec?: Spec & { args?: readonly string[] }): Promise<boolean> {
-    if (chromeTarget(session, spec)) return Promise.resolve(false);
+    if (chromeTarget(session, spec) || extensionTarget(session, spec)) return Promise.resolve(false);
     return this.#old.closeIfIdle(session, idleMs, spec ? { command: spec.command, args: spec.args ?? [], env: spec.env } : undefined);
   }
 
   /** Closes a session's browser now unless a call, an agent or a person is using it. */
   closeUnused(session: string, spec: Spec & { args?: readonly string[] }): Promise<boolean> {
+    if (extensionTarget(session, spec)) return Promise.resolve(false);
     if (chromeTarget(session, spec)) return this.#chrome.service.closeUnused(session);
     return this.#old.closeIfIdle(session, 1, { command: spec.command, args: spec.args ?? [], env: spec.env });
   }

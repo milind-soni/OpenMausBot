@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SmilePlus } from "lucide-react";
 import { REACTIONS, type Reaction } from "../../shared/reactions";
-import { ACTION_ICON, messageActionClass } from "@/components/MessageActions";
+import { ACTION_ICON, menuRoom, messageActionClass } from "@/components/MessageActions";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { useCanWriteIn, useReactor } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
@@ -81,7 +81,17 @@ export function ReactAction({ threadId, message }: { threadId: string; message: 
     if (!open) return;
     const box = rowRef.current?.getBoundingClientRect();
     const button = buttonRef.current?.getBoundingClientRect();
-    if (box && button) setEnd(button.left + box.width > window.innerWidth - 8 && button.right - box.width >= 8);
+    if (box && button) {
+      const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
+      const room = menuRoom(rootRef.current);
+      const fitsRight = button.left + box.width <= room.right - 8;
+      const fitsLeft = button.right - box.width >= room.left + 8;
+      const fitsStart = rtl ? fitsLeft : fitsRight;
+      const fitsEnd = rtl ? fitsRight : fitsLeft;
+      const startRoom = rtl ? button.right - room.left : room.right - button.left;
+      const endRoom = rtl ? room.right - button.left : button.right - room.left;
+      setEnd(!fitsStart && (fitsEnd || (startRoom < box.width && endRoom > startRoom)));
+    }
     const choices = [...(rowRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
     (choices.find((choice) => choice.getAttribute("aria-pressed") === "true") ?? choices[0])?.focus();
   }, [open]);
@@ -130,8 +140,10 @@ export function ReactAction({ threadId, message }: { threadId: string; message: 
           role="toolbar" data-look="popover"
           aria-label={t("chat.reactions")}
           onKeyDown={onKey}
+          // Safari doesn't focus a pressed button, so the press would blur the focused choice and close the row before its click.
+          onMouseDown={(event) => event.preventDefault()}
           className={cn(
-            "popover-surface absolute bottom-full z-40 mb-1 flex animate-pop-in items-center gap-0.5 rounded-full border border-hairline/50 bg-menu p-1 shadow-2xl shadow-black/40",
+            "popover-surface absolute bottom-full z-40 mb-1 flex animate-menu-in items-center gap-0.5 rounded-full border border-hairline/50 bg-menu p-1 shadow-2xl shadow-black/40",
             end ? "end-0" : "start-0",
           )}
         >
@@ -186,7 +198,7 @@ function Chips({ threadId, message, bots = [], align = "start", canReact = true 
         const label = t("chat.reaction.chip", { reaction: labelOf(emoji), people: people.join(", ") });
         const chip = cn(
           "flex items-center gap-1 rounded-full border px-2 py-0.5 text-[13px] leading-5",
-          fresh && "animate-pop-in",
+          fresh && "animate-menu-in",
           mine === emoji ? "border-accent/50 bg-accent/15" : "border-hairline/40 bg-panel",
         );
         const face = (

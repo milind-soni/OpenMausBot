@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useWebPanels } from "@/lib/web-panel-preferences";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { WebPanel } from "@/lib/web-panels";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import { useWindowPlace } from "./WindowPlaceTitle";
@@ -36,7 +36,8 @@ export function FrameBarPinnedPages() {
   const panels = useWebPanels();
   // Main names the place after this page mounts: until it does, the bar has no place name to keep clear of.
   const place = useWindowPlace();
-  const { state, dispatch } = useStore();
+  const activeId = useStoreSelector((state) => (state.activeView === "web-panel" ? state.webPanelId : undefined));
+  const dispatch = useStoreDispatch();
   const wrapRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [roomy, setRoomy] = useState(false);
@@ -67,7 +68,6 @@ export function FrameBarPinnedPages() {
   }, [panels, place]);
 
   if (!panels.length) return null;
-  const activeId = state.activeView === "web-panel" ? state.webPanelId : undefined;
   const open = (id: string) => dispatch({ type: "showWebPanel", id });
   const items: SidebarMenuItem[] = panels.map((panel) => ({
     key: panel.id,

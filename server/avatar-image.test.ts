@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
 import {
   avatarGenerationStateMatches,
   avatarGenerationPrompt,
@@ -44,7 +45,7 @@ describe("avatar image generation", () => {
     expect(initial).toEqual({ avatarUrl: "/api/attachments/old.webp", avatarCrop: "circle" });
   });
 
-  it("uses one low-quality square GPT Image 2 request and decodes WebP bytes", async () => {
+  it("uses one low-quality square request on the default OpenAI model and decodes WebP bytes", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse(WEBP));
 
     const result = await generateAvatarImage(OPENAI, BOT, "blue robot", fetchMock);
@@ -54,7 +55,7 @@ describe("avatar image generation", () => {
     expect(url).toBe("https://api.openai.com/v1/images/generations");
     expect(init?.headers).toMatchObject({ authorization: "Bearer sk-image" });
     expect(JSON.parse(String(init?.body))).toEqual({
-      model: "gpt-image-2",
+      model: IMAGE_DEFAULT_MODELS.openai,
       prompt: avatarGenerationPrompt(BOT, "blue robot"),
       size: "1024x1024",
       quality: "low",
@@ -118,15 +119,17 @@ describe("avatar image generation", () => {
 
   it("reports the legacy OpenAI default and only the selected provider's readiness", () => {
     expect(avatarImageStatus({})).toEqual({
-      provider: "openai", configured: false, model: "gpt-image-2", customUrl: "", customModel: "",
-      primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null, ready: false, maxPerTurn: 4,
+      provider: "openai", configured: false, model: IMAGE_DEFAULT_MODELS.openai, customUrl: "", customModel: "",
+      primary: { provider: "openai", model: IMAGE_DEFAULT_MODELS.openai, configured: false }, fallback: null, ready: false, auto: true, maxPerTurn: 4,
       openaiConfigured: false, xaiConfigured: false, customKeyConfigured: false, geminiConfigured: false, openrouterConfigured: false,
+      connections: { openai: false, gemini: false, openrouter: false, xai: false, modelgo: false },
     });
     expect(avatarImageStatus({ imageGen: { key: "k", primary: { provider: "gemini" }, fallback: { provider: "openai" } } })).toMatchObject({
-      primary: { provider: "gemini", configured: false }, fallback: { provider: "openai", configured: true }, ready: true,
+      primary: { provider: "gemini", configured: false }, fallback: { provider: "openai", configured: true }, ready: true, auto: false,
     });
     expect(avatarImageStatus(OPENAI).configured).toBe(true);
-    expect(avatarImageStatus({ xai: { key: "xai-secret" } }).configured).toBe(false);
+    expect(avatarImageStatus({ xai: { key: "xai-secret" } })).toMatchObject({ provider: "xai", configured: true, connections: { xai: true, openai: false } });
+    expect(avatarImageStatus({ openai: { key: "sk-chat" } })).toMatchObject({ provider: "openai", configured: true, openaiConfigured: false, connections: { openai: true } });
     expect(avatarImageStatus({ imageGen: { provider: "xai", key: "openai-secret" } }).configured).toBe(false);
     expect(avatarImageStatus({ ...ALL_KEYS, imageGen: { ...ALL_KEYS.imageGen, provider: "xai" } })).toMatchObject({
       provider: "xai", configured: true, model: "grok-imagine-image-2.0",

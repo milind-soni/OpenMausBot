@@ -77,6 +77,8 @@ export interface OverviewFacts {
   cloudHome?: boolean;
   connectedApps: { configured: boolean; authoritative: boolean; services: string[] };
   sectionPeers: number;
+  /** Set while a department rule limits this bot: the bots it still reaches in other departments, and who it goes through. */
+  departmentRule?: { reach: "chiefs" | "closed"; across: string[]; through: string | null };
   timeZone: string;
   recent: Array<{ at: number; summary: string }>;
 }
@@ -121,6 +123,7 @@ function schedulePhrase(schedule: OverviewFacts["routines"][number]["schedule"],
     if (minutes % 60 === 0) return `Every ${minutes / 60} hours`;
     return `Every ${Math.floor(minutes / 60)} hour${Math.floor(minutes / 60) === 1 ? "" : "s"} ${minutes % 60} minutes`;
   }
+  if (schedule.type === "event") return "On event";
   const days = schedule.weekdays;
   const at = ` at ${clockTime(schedule.time)}`;
   if (days.length === 7) return `Every day${at}`;
@@ -244,7 +247,12 @@ function reachesLines(facts: OverviewFacts): string[] {
   }
   if (facts.browserEnabled && facts.engine?.browserMcp && facts.bot.browser !== false && facts.bot.computer !== "off") lines.push("Has the built-in browser.");
   const peers = facts.sectionPeers;
-  if (facts.engine?.agentsMcp && peers > 0) lines.push(peers === 1 ? "Can talk to the other bot." : `Can talk to all ${peers} other bots, in any department.`);
+  const rule = facts.departmentRule;
+  if (facts.engine?.agentsMcp && rule) {
+    if (rule.across.length > 0) lines.push(`Works with its department, and across departments with: ${rule.across.join(", ")}.`);
+    else if (rule.reach === "chiefs" && rule.through) lines.push(`Works with its department; other departments through ${rule.through}.`);
+    else lines.push("Works only with its department.");
+  } else if (facts.engine?.agentsMcp && peers > 0) lines.push(peers === 1 ? "Can talk to the other bot." : `Can talk to all ${peers} other bots, in any department.`);
   if (facts.bot.chiefOfStaff) lines.push("Coordinates its department as Chief of Staff.");
   if (facts.bot.chiefOfStaff && facts.allDepartments) lines.push("In charge of every department, including new ones.");
   else if (facts.bot.chiefOfStaff && facts.bot.managedSections?.length) {

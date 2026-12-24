@@ -28,6 +28,10 @@ export const CLAUDE_CONTEXT_CONTROL_MIN_VERSION: ClaudeCliVersion = CLAUDE_FLAG_
  * tool's result, one written during the last model call only after the turn's `result`. */
 export const CLAUDE_REPLAY_FLOOR: ClaudeCliVersion = [2, 1, 282];
 
+/** The first CLI to keep a tool marked `anthropic/alwaysLoad: false` behind its ToolSearch (agents-claude-defer.ts):
+ * an older one sends every agents tool whole on every request. */
+export const CLAUDE_TOOL_DEFER_FLOOR: ClaudeCliVersion = [2, 1, 285];
+
 /** `claude --version` prints "2.1.232 (Claude Code)". */
 export function parseClaudeCliVersion(stdout: string | null | undefined): ClaudeCliVersion | null {
   return parseVersionTriple(stdout ?? "");
@@ -37,9 +41,21 @@ export function claudeCliSupports(version: ClaudeCliVersion | null, flag: keyof 
   return version === null || versionAtLeast(version, CLAUDE_FLAG_FLOORS[flag]);
 }
 
-export function claudeCliUpdate(version: string | null, cli: string): ProviderSnapshot["update"] | undefined {
+/** `toolSearch` is false when the person turned Claude Code's tool search off: every tool then loads on any CLI. */
+export function claudeCliUpdate(version: string | null, cli: string, toolSearch = true): ProviderSnapshot["update"] | undefined {
   const parsed = parseClaudeCliVersion(version);
-  if (!parsed || versionAtLeast(parsed, CLAUDE_CONTEXT_CONTROL_MIN_VERSION)) return undefined;
+  if (!parsed || versionAtLeast(parsed, CLAUDE_TOOL_DEFER_FLOOR)) return undefined;
+  const command = cli === "claude" ? "claude update" : `${cli} update`;
+  if (versionAtLeast(parsed, CLAUDE_CONTEXT_CONTROL_MIN_VERSION)) {
+    if (!toolSearch) return undefined;
+    return {
+      title: "Update Claude Code for smaller turns",
+      message:
+        `Claude Code ${parsed.join(".")} predates ${CLAUDE_TOOL_DEFER_FLOOR.join(".")}, so every Claude turn sends all of ` +
+        "OpenMausBot's tools in full instead of loading rarely used ones on demand. Update it, then refresh Engines.",
+      command,
+    };
+  }
   const floor = CLAUDE_CONTEXT_CONTROL_MIN_VERSION.join(".");
   const missing = (Object.keys(CLAUDE_FLAG_FLOORS) as (keyof typeof CLAUDE_FLAG_FLOORS)[])
     .filter((flag) => !claudeCliSupports(parsed, flag));
@@ -53,6 +69,6 @@ export function claudeCliUpdate(version: string | null, cli: string): ProviderSn
     message:
       `Claude Code ${parsed.join(".")} predates ${floor}, so bots run without ${missing.join(", ")}: ` +
       `${effects.join("; ")}. Update it, then refresh Engines.`,
-    command: cli === "claude" ? "claude update" : `${cli} update`,
+    command,
   };
 }

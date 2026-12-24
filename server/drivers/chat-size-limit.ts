@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prefixBytes } from "../context-rebuild.ts";
 import type { ChatContentPart } from "./chat-images.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
@@ -9,6 +10,11 @@ import { RETRY_MAX_ATTEMPTS } from "./retry.ts";
 const TOO_LARGE = /\b(?:request entity|payload|request) too large\b/i;
 /** OpenAI's context_length_exceeded, and llama.cpp server's exceed_context_size_error (seen on b12532, streamed or not). */
 const CONTEXT_REFUSALS: ReadonlySet<unknown> = new Set(["context_length_exceeded", "exceed_context_size_error"]);
+/** Strata's chat-completions refusal is a plain 400 whose counts live in the message text
+ * ("request exceeds the context window: prompt (N tokens) leaves no room to answer in the context (M); …"). */
+const STRATA_CONTEXT_WINDOW = /request exceeds the context window/i;
+const STRATA_PROMPT_TOKENS = /prompt \((\d+) tokens\)/;
+const STRATA_CONTEXT_TOKENS = /in the context \((\d+)\)/;
 
 const WINDOW_FILLED_BY_RESEND = 0.8;
 
@@ -20,28 +26,48 @@ function bodyError(body: string): Record<string, unknown> | undefined {
   }
 }
 
+const bodyMessage = (body: string): string => {
+  const message = bodyError(body)?.message;
+  return typeof message === "string" ? message : "";
+};
+
 export function refusesRequestSize(status: number, body: string): boolean {
   if (status === 413 || TOO_LARGE.test(body)) return true;
   if (status !== 400) return false;
   const error = bodyError(body);
-  return error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type);
+  if (error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type)) return true;
+  // Strata: same 400, but the type is the generic one and only the message names the window.
+  return error?.type === "invalid_request_error" && STRATA_CONTEXT_WINDOW.test(bodyMessage(body));
 }
 
-/** The share of a refused request that fits the window its provider counted (llama.cpp's n_ctx of n_prompt_tokens). */
+/** The window a refused request was counted against: llama.cpp's n_ctx, its context per slot; Strata's message text. */
+export function refusedWindow(body: string): number | undefined {
+  const field = bodyError(body)?.n_ctx;
+  if (typeof field === "number" && Number.isSafeInteger(field) && field > 0) return field;
+  const text = STRATA_CONTEXT_TOKENS.exec(bodyMessage(body))?.[1];
+  const window = text === undefined ? undefined : Number(text);
+  return typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : undefined;
+}
+
+/** The share of a refused request that fits the window its provider counted (llama.cpp's n_ctx of n_prompt_tokens;
+ * Strata's message counts). */
 export function shareThatFits(body: string): number | undefined {
-  const error = bodyError(body);
-  const window = error?.n_ctx, prompt = error?.n_prompt_tokens;
-  if (typeof window !== "number" || typeof prompt !== "number" || window <= 0 || prompt < window) return undefined;
+  const window = refusedWindow(body), field = bodyError(body)?.n_prompt_tokens;
+  const match = typeof field === "number" ? undefined : STRATA_PROMPT_TOKENS.exec(bodyMessage(body));
+  const prompt = typeof field === "number" ? field : match?.[1] === undefined ? undefined : Number(match[1]);
+  if (window === undefined || typeof prompt !== "number" || prompt < window) return undefined;
   return window / prompt * WINDOW_FILLED_BY_RESEND;
 }
 
 export class RequestTooLargeError extends Error {
   readonly bytes: number;
   readonly fits: number | undefined;
-  constructor(message: string, bytes: number, fits?: number) {
+  readonly window: number | undefined;
+  constructor(message: string, bytes: number, fits?: number, window?: number) {
     super(message);
     this.bytes = bytes;
     this.fits = fits;
+    this.window = window;
   }
 }
 
@@ -59,6 +85,31 @@ const omittedBefore = (message: OpenAIChatMessage): number | undefined => {
   const count = message.role === "assistant" && typeof message.content === "string" ? OMITTED_HISTORY.exec(message.content)?.[1] : undefined;
   return count === undefined ? undefined : Number(count);
 };
+/** A cut of an append-only text prompt; no omitted text or second copy of the wire history is retained. */
+export interface TextHistoryTrim { key: string; messages: number; digest: string; dropped: number }
+
+const textHistoryDigest = (messages: readonly OpenAIChatMessage[]) => createHash("sha256").update(JSON.stringify(messages)).digest("base64url");
+const textHistory = (messages: readonly OpenAIChatMessage[]) => messages.every((message, index) =>
+  (message.role === "user" || message.role === "assistant" || (index === 0 && message.role === "system")) && typeof message.content === "string" &&
+  Object.keys(message).every((key) => key === "role" || key === "content") && omittedBefore(message) === undefined);
+const textHistoryStart = (messages: readonly OpenAIChatMessage[]) => messages[0]?.role === "system" ? 1 : 0;
+
+export function rememberTextHistoryTrim(before: readonly OpenAIChatMessage[], after: readonly OpenAIChatMessage[], key: string): TextHistoryTrim | undefined {
+  if (!textHistory(before)) return undefined;
+  const start = textHistoryStart(before), dropped = before.length - after.length + 1;
+  const marker = after[start];
+  if (dropped <= 0 || dropped >= before.length - start || (start && after[0] !== before[0]) || !marker || omittedBefore(marker) !== dropped ||
+    !after.slice(start + 1).every((message, index) => message === before[start + dropped + index])) return undefined;
+  return { key, messages: before.length, digest: textHistoryDigest(before), dropped };
+}
+
+export function reuseTextHistoryTrim(messages: readonly OpenAIChatMessage[], previous: TextHistoryTrim | undefined, key: string): OpenAIChatMessage[] | undefined {
+  if (!previous || previous.key !== key || previous.messages >= messages.length || !textHistory(messages) ||
+    textHistoryDigest(messages.slice(0, previous.messages)) !== previous.digest) return undefined;
+  const start = textHistoryStart(messages);
+  return [...messages.slice(0, start), { role: "assistant", content: omittedHistory(previous.dropped) }, ...messages.slice(start + previous.dropped)];
+}
+
 const LONG_TOOL_OUTPUT_BYTES = 4_000;
 const SHORT_TOOL_OUTPUT_BYTES = 1_000;
 
@@ -97,12 +148,14 @@ const shortenedToolOutput = (message: OpenAIChatMessage) =>
 const omittedToolOutput = (message: OpenAIChatMessage) => withToolOutput(message, () => TOOL_OUTPUT_OMITTED);
 
 /** Aims at `fits` of `refusedBytes`, half when the provider did not say: earlier history goes before this turn's own
- * older tool output, and the newest round is kept whole. Null when nothing else could shrink. */
+ * older tool output, and the newest round is kept whole. `newestLast` shortens the newest round's output, which the
+ * model has not read yet, only once nothing else is left. Null when nothing else could shrink. */
 export function smallerResend(
   messages: readonly OpenAIChatMessage[],
   request: OpenAIChatMessage,
   refusedBytes: number,
   fits = 0.5,
+  { newestLast = false }: { newestLast?: boolean } = {},
 ): { messages: OpenAIChatMessage[]; before: RequestSize; after: RequestSize } | null {
   const requestAt = messages.indexOf(request);
   if (requestAt < 0) throw new Error("the turn's request is not among the messages to resend");
@@ -118,15 +171,24 @@ export function smallerResend(
     sizes[index] = size;
     out[index] = next;
   };
+  // A tool result goes with the call it answers: OpenAI and Groq refuse a request that has one without the other.
+  const dropWithResults = (index: number) => {
+    replace(index, null);
+    for (let next = index + 1; next < requestAt && messages[next]!.role === "tool"; next++) replace(next, null);
+  };
   const shrinkable = messages.flatMap((message, index) => index === requestAt || message.role === "system" ? [] : [index]);
   const latestCalls = messages.findLastIndex((message) => message.role === "assistant" && Boolean(message.tool_calls?.length));
+  const longOutputs = shrinkable.filter((index) => index > requestAt && messages[index]!.role === "tool" && sizes[index]! > LONG_TOOL_OUTPUT_BYTES);
+  const unread = newestLast ? longOutputs.filter((index) => index > latestCalls) : [];
+  const shorten = (index: number) => () => replace(index, shortenedToolOutput(out[index]!));
   const steps = [
     ...shrinkable.filter((index) => imagesIn(messages[index]!)).map((index) => () => replace(index, withoutImages(out[index]!))),
-    ...shrinkable.filter((index) => index > requestAt && messages[index]!.role === "tool" && sizes[index]! > LONG_TOOL_OUTPUT_BYTES)
-      .map((index) => () => replace(index, shortenedToolOutput(out[index]!))),
-    ...shrinkable.filter((index) => index < requestAt && omittedBefore(messages[index]!) === undefined).map((index) => () => replace(index, null)),
+    ...longOutputs.filter((index) => !unread.includes(index)).map(shorten),
+    ...shrinkable.filter((index) => index < requestAt && messages[index]!.role !== "tool" && omittedBefore(messages[index]!) === undefined)
+      .map((index) => () => dropWithResults(index)),
     ...shrinkable.filter((index) => index > requestAt && index < latestCalls && messages[index]!.role === "tool"
       && sizes[index]! > bytesOf(omittedToolOutput(messages[index]!))).map((index) => () => replace(index, omittedToolOutput(out[index]!))),
+    ...unread.map(shorten),
   ];
   let taken = 0;
   for (; taken < steps.length && total > target; taken++) steps[taken]!();

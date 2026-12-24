@@ -5,10 +5,11 @@ import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_pro
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { browserProcessesRunning, browserProcessTree, orphanedBrowsers, releaseBrowserProfile, stopBrowserProcesses } from "./browser-processes.ts";
+import { windowsLauncherPath } from "./browser/chrome/wrapper.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 // The real tools, except where a test stands in for Windows' tasklist and taskkill.
@@ -387,7 +388,7 @@ describe("a browser on Windows", () => {
     }
   });
 
-  it("keeps a daemon's own Chrome that the launcher batch file runs under cmd.exe, and stops it once that shell or daemon is gone", async () => {
+  it.each(["cmd.exe", basename(windowsLauncherPath("data"))])("keeps a daemon's own Chrome that its launcher runs under %s, and stops it once that shell or daemon is gone", async (shellImage) => {
     const root = mkdtempSync(join(tmpdir(), "omb-win-launcher-"));
     homes.push(root);
     const dir = join(root, "Kept Profile");
@@ -406,12 +407,12 @@ describe("a browser on Windows", () => {
       else if (file === "powershell.exe") {
         stdout = JSON.stringify([{
           ProcessId: browser, ParentProcessId: 4100, CommandLine: `"C:\\Chrome\\chrome.exe" "--user-data-dir=${dir}" --remote-debugging-port=0`,
-          Name: "chrome.exe", Started: started, ParentName: shellRuns ? "cmd.exe" : null, ParentStarted: shellRuns ? "2026-11-03T08:59:59.5000000Z" : null,
+          Name: "chrome.exe", Started: started, ParentName: shellRuns ? shellImage : null, ParentStarted: shellRuns ? "2026-11-03T08:59:59.5000000Z" : null,
           GrandparentId: daemonRuns ? 4000 : null, GrandparentName: daemonRuns ? "agent-browser.exe" : null,
           GrandparentStarted: daemonRuns ? daemonStarted : null,
         }]);
       } else if (file === "tasklist") {
-        const image = daemonRuns && args[1] === "PID eq 4000" ? "agent-browser.exe" : shellRuns && args[1] === "PID eq 4100" ? "cmd.exe" : null;
+        const image = daemonRuns && args[1] === "PID eq 4000" ? "agent-browser.exe" : shellRuns && args[1] === "PID eq 4100" ? shellImage : null;
         stdout = image ? `"${image}","${args[1].slice(7)}","Console","1","12,345 K"\r\n` : "INFO: No tasks are running which match the specified criteria.\r\n";
       } else if (file === "taskkill") rmSync(join(dir, "lockfile"), { recursive: true, force: true });
       queueMicrotask(() => done(null, stdout));
@@ -419,7 +420,7 @@ describe("a browser on Windows", () => {
     }) as unknown as typeof execFile);
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     const engine = "C:\\OpenMausBot\\resources\\browser-engine\\agent-browser.exe";
-    const launcher = "C:\\Users\\me\\AppData\\Roaming\\openmausbot\\browser\\chrome-launcher.cmd";
+    const launcher = `C:\\Users\\me\\AppData\\Roaming\\openmausbot\\browser\\${shellImage === "cmd.exe" ? "chrome-launcher.cmd" : shellImage}`;
     const killed = () => commands.filter(([file]) => file === "taskkill");
     await releaseBrowserProfile(dir, engine, launcher);
     expect(killed(), "a live daemon's Chrome is never stopped").toEqual([]);

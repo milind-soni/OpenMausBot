@@ -1,12 +1,6 @@
 export const TURN_ENDED_REFUSAL = "This bot turn has already ended (it finished or was stopped), so this call was refused. " +
   "Anything the call started before the turn ended may still have run.";
 
-/** Admission failures that can resume once a slot frees; never matched on error wording. */
-export function isTurnAdmissionBlocked(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error &&
-    (error.code === "thread_busy" || error.code === "thread_limit");
-}
-
 /** An adapter may publish its process only after sendTurn resolves, so a Stop during that await can be a no-op: re-check and interrupt again. */
 export async function guardTurnDispatch<T>(
   started: Promise<T>,
@@ -23,13 +17,16 @@ export async function guardTurnDispatch<T>(
 export class RetiredTurnRegistry {
   readonly #turnIds = new Set<string>();
   readonly #limit: number;
+  readonly #onRetire?: (turnId: string) => void;
 
-  constructor(limit = 4_096) {
+  constructor(limit = 4_096, onRetire?: (turnId: string) => void) {
     this.#limit = limit;
+    this.#onRetire = onRetire;
   }
 
   retire(turnId: string): void {
     this.#turnIds.add(turnId);
+    this.#onRetire?.(turnId);
     while (this.#turnIds.size > this.#limit) {
       const oldest = this.#turnIds.values().next().value;
       if (oldest === undefined) break;

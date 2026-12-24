@@ -29,7 +29,7 @@ const card: AnnouncementCard = { id: "phone-app-2026-11", kind: "product", title
 const markRead = vi.fn();
 const found = (facts: HistoryFacts, extra: Partial<Announcements> = {}): Announcements => ({
   items: announcementHistory({ facts, cards: [card], feedUpdatedAt: null, now: NOW }), unread: false, markRead,
-  person: { record: undefined, desktopSeen: [] }, writer: { team: false, saved: vi.fn() }, viewer: { hosted: false, canSave: true }, account: null, cloudBridge: false, branded: false, ...extra,
+  person: { record: undefined, desktopSeen: [] }, writer: { team: false, saved: vi.fn() }, viewer: { hosted: false, canSave: true }, account: null, cloudBridge: false, branded: false, organization: false, ...extra,
 });
 
 let host: HTMLDivElement, root: Root | null = null;
@@ -54,7 +54,7 @@ describe("Announcements", () => {
     await open();
     expect(document.querySelector("h1")?.textContent).toBe("Announcements");
     expect(rows().map(row => row.dataset.announcementItem)).toEqual([card.id, TEAMS_NOTICE, "modelgo-offer-2026-11", "grok-move-2026-11", "whats-new-2026-11",
-      "boat-credit-2026-11", "product-hunt-launch-2026-10", "cloud-trial-intro-v1"]);
+      "product-hunt-launch-2026-10", "cloud-trial-intro-v1"]);
     const teams = rows()[1]!;
     expect(teams.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-17T00:00:00.000Z");
     expect(teams.textContent).toContain("Nov 17, 2026");
@@ -63,8 +63,6 @@ describe("Announcements", () => {
     const hunt = rows().find(row => row.dataset.announcementItem === "product-hunt-launch-2026-10")!;
     expect(hunt.querySelector("[data-announcement-ended]")?.textContent).toBe("Ended");
     expect(hunt.querySelector("button"), "no button to an offer that is over").toBeNull();
-    const boat = rows().find(row => row.dataset.announcementItem === "boat-credit-2026-11")!;
-    expect([...boat.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Get Boat", "I bought it: claim my $50"]);
     expect(rows().find(row => row.dataset.announcementItem === "whats-new-2026-11")?.textContent, "the earlier What's new reopens only when it has something for this account")
       .not.toContain("Show again");
   });
@@ -79,6 +77,29 @@ describe("Announcements", () => {
     expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card" });
     await click(row(card.id).querySelector("button"));
     expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
+  });
+
+  it("the Cloud intro's button says Start free trial only while a plan for one person has a trial; otherwise, or unknown, Compare plans", async () => {
+    const button = () => rows().find(row => row.dataset.announcementItem === "cloud-trial-intro-v1")!.querySelector("button")!.textContent;
+    const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+    const plans = [{ tier: "pro", label: "Pro", amount: 4900 }];
+    const withOffer = async (offer: unknown) => {
+      if (root) { await act(async () => root?.unmount()); root = null; }
+      (window as { ogb?: unknown }).ogb = { cloudAccount: { offer: vi.fn(async () => offer) } };
+      f.found = found(desktop, { cloudBridge: true });
+      await open();
+    };
+    f.found = found(desktop);
+    await open();
+    expect(button(), "no offer read").toBe("Compare plans");
+    await withOffer({ plans: [...plans, team], recommended: "pro" });
+    expect(button(), "only Team has a trial").toBe("Compare plans");
+    await withOffer(null);
+    expect(button(), "the Admin out of reach").toBe("Compare plans");
+    await withOffer({ plans: [{ ...plans[0], trialDays: 7 }, team], recommended: "pro" });
+    expect(button()).toBe("Start free trial");
+    await click(rows().find(row => row.dataset.announcementItem === "cloud-trial-intro-v1")!.querySelector("button"));
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card" });
   });
 
   it("opening it clears the red dot; with no dot there is nothing to write", async () => {

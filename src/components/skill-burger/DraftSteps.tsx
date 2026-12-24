@@ -8,6 +8,8 @@ import { useState, type KeyboardEvent } from "react";
 import { composedFor, dependents, type DraftStepView, type DraftView } from "../../../shared/skill-burger/draft-view";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
+import { actionText, computerText } from "./computer-line";
 import { LayerIcon } from "./SkillBurger";
 
 export type InputChoices = Record<string, { name?: string; value?: string }>;
@@ -22,6 +24,7 @@ function names(list: readonly string[]): string {
 
 /** A step's line in the person's language where the words are ours. */
 export function draftLine(step: DraftStepView): string {
+  if (step.kind === "computer" && step.actions?.length) return computerText(step.actions[0]!, step.actions.length);
   if (step.kind === "delegate" && step.who?.length) return t("skillBurger.layer.ask", { who: names(step.who.map((one) => one.name)) });
   if (step.label === "Review what came back and report") return t("skillBurger.layer.review");
   return step.label;
@@ -44,7 +47,10 @@ export function DraftInputs({ inputs, choices, onChange, disabled }: {
           const name = chosen.name ?? input.name;
           const value = chosen.value ?? input.value;
           if (open === input.name && !disabled) {
-            const keys = (event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); setOpen(null); } };
+            const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+              if (imeComposing(event.nativeEvent)) return;
+              if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); setOpen(null); }
+            };
             return (
               <li key={input.name} className="flex w-full min-w-0 flex-col gap-1">
                 <input dir="ltr" aria-label={t("skillBurger.draft.inputName")} value={name} maxLength={40} className={cn(FIELD, "font-mono")}
@@ -74,6 +80,11 @@ function Detail({ step }: { step: DraftStepView }) {
   return (
     <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 ps-[26px] text-[12px] text-ink-secondary" data-burger-detail>
       {step.detail && <code className="block max-h-16 overflow-hidden whitespace-pre-wrap break-all font-mono text-[11px] text-ink-secondary">{step.detail}</code>}
+      {step.actions?.length ? (
+        <ol className="flex flex-col gap-0.5" data-burger-actions>
+          {step.actions.map((action, index) => <li key={index} className="min-w-0 truncate">{actionText(action)}</li>)}
+        </ol>
+      ) : null}
       {step.asked?.length ? (
         <div className="flex flex-col gap-1">
           <span className={QUIET}>{t("skillBurger.draft.asked")}</span>

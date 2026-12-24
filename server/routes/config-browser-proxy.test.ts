@@ -30,6 +30,27 @@ describe("Team Cloud browser proxy configuration", () => {
   });
 });
 
+describe("browser profile removal with an unreadable bot roster", () => {
+  it("refuses to remove a profile while bots.json could not be read", async () => {
+    const replies: Array<{ status: number; body: unknown }> = [];
+    const route = createConfigRoutes({
+      cfg: { browserProfiles: [{ id: "p-work", name: "Work" }] },
+      store: { bots: [], botsUnreadable: true, patchBot: () => null, clearVoiceSelections: () => {} },
+      hostedModels: false,
+      providerConfigBusy: { get: () => false, set: () => {} },
+    } as unknown as ConfigRouteDeps);
+    await route({
+      req: { headers: {} }, res: {}, url: new URL("http://host/api/config"), path: "/api/config", method: "PATCH",
+      auth: { kind: "loopback", scopes: ["admin"] },
+      json: (_res: unknown, status: number, body: unknown) => { replies.push({ status, body }); },
+      readBody: async () => ({ browserProfiles: [] }),
+    } as unknown as Parameters<typeof route>[0]);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.status).toBe(409);
+    expect((replies[0]!.body as { error: string }).error).toMatch(/bot list could not be read/);
+  });
+});
+
 describe("local desktop browser proxy configuration", () => {
   it("saves a socks5 address, reports that it is saved, and does not echo the address", async () => {
     const fixture = await launchVerificationServer();

@@ -7,10 +7,36 @@ thread stands. A person sees an item exactly when they can see its room thread.
 It is on every Team Cloud, with no switch; anywhere else the routes below answer 404 and the bots have no board tools.
 An older `config.json` that still has `features.teamBoard` loads as before, and the key is dropped.
 
-People never see the word "board". A person asks a bot in a room to split work up (or hands it a goal with clear
-separate parts); the bot calls `board_add`, which opens one room thread per piece, and the server hands each ready piece
-to a free bot of the room and starts that bot's turn in the piece's thread; the bot settles it with its board tools.
-There is no Board page and nothing to fill in. Repeating items come later.
+## Team work in Inbox
+
+Open **Inbox**. **All** shows your updates, **My work** takes you to your assignments and reviews,
+and **Team** shows shared work in the groups you can see. Use the Recent menu to find decisions, finished results
+and work that needs attention. Search also lets you filter by group. A member can open the thread
+from its work details and return to the details from the thread status. Administrators can reassign stalled items,
+review results and open team management. Group visibility still applies.
+
+Choose **New work** or **Share with team…** on a text message. Select the destination and edit the excerpt before
+sending. The new thread starts with that text or the title. The app does not copy the source transcript, sender,
+file attachments or private thread identifier. A decision is settled immediately and starts no bot. A named
+people-only group is open to the whole team and stays bot-free.
+
+Assign work to a person or a group bot. Open **More options** to set a title or due date, wait for another item in that group or require approval. A person can accept the work and deliver text, an HTTPS link or an existing Team file. The file stays in
+Team files with its existing audience. The link checks size and modification time on download and approval. It is
+not a saved copy. Moving or changing the file may require another submission.
+
+When someone submits work for review, open it in **My work**. Choose **Approve** or **Request changes**.
+Only **Send feedback** sends the requested edits. Open the group name to see the conversation and expand
+**Work details** to see earlier versions. The requester or an administrator can review a delivery.
+Feedback goes back to the original person or bot in the same work thread. Only approval releases dependent work.
+The result, earlier deliveries and feedback stay on the item. Closing the chat does not approve a delivery.
+
+**AI catch-up** prepares an editable request from one group's last day or week. It samples up to 20 work updates
+and 12 messages from each of eight recent unarchived threads, excluding people-only lines. The text is bounded to
+18,000 characters plus the instructions. Sending creates a shared work thread for the chosen group bot and uses
+a normal bot turn. Other groups and direct messages are outside the selection.
+
+A room bot can also split a request with separate parts using `board_add`, opening one thread per piece. The server
+hands each ready piece to a free bot of the room and starts a turn in that thread.
 
 ## What people see
 
@@ -19,7 +45,8 @@ beside the feed (`src/lib/room-work.ts`):
 
 | State | Status |
 |---|---|
-| `waiting`, `ready` | Up next |
+| `waiting` | Waiting for the first visible outstanding item, or Blocked by a failed or cancelled item. Hidden dependencies stay unnamed. |
+| `ready` | Up next, or the person or department it needs |
 | `working` | *Bot* working (on the row only while no turn runs: the row's own line says a bot is working while one does) |
 | `needs_person` | Needs you, when the viewer was asked or nobody in particular was; else Needs *name* |
 | `done` | Done |
@@ -68,10 +95,11 @@ A room holds at most 200 items that are not settled.
   last need is done; a failed or cancelled need readies nothing.
 - `ready` → `working`: the server gives it to a bot (see Dispatch).
 - `working` → `done`, `failed`, `needs_person` (the bot asked someone) or back to `ready` (released, or the turn ended
-  without settling it). `needs_person` → `working` when the person replies, `ready` when a person releases it, or
-  `cancelled`.
+  without settling it). `needs_person` → `working` when the person replies or the bot picks its question back up
+  (`resume`), `ready` when a person or the bot releases it, or `cancelled`.
 - A person may cancel any open item, mark any open item done, release one waiting on a person, and reopen a settled
-  one (its tries start again from 0, and it waits again if a need is not done). A bot may cancel an open item it made.
+  one (its tries start again from 0, and it waits again if a need is not done). A bot may cancel an open item it made,
+  and withdraw its own question (`resume` or `release`).
 - An item that is removed, or whose thread or room is deleted, stops being needed: what waited only on it is ready.
 
 Every other move is refused with 409 `board_bad_move`. The rules are `server/board/state.ts`.
@@ -121,14 +149,22 @@ cannot reach them.
 - `board_update` `{ item?, move?, text?, person?, minutes?, labels? }`: the item of this thread unless `item` is given.
   `done` and `failed` take `text` as the result; `ask` posts `text` as the bot's line in the thread and puts it in the
   inbox of `person` (a teammate's name or email), else of the person who made the item, and keeps their name on the item; `later` takes `minutes` (1 to
-  1,440) and `text` as the note; `release` hands it back to ready. `labels` replaces them. Only the bot holding an item
-  may settle, ask about or set it aside.
+  1,440) and `text` as the note; `release` hands it back to ready, and `resume` takes the bot's own question back to
+  working; both let the holder withdraw a question it no longer needs. `labels` replaces them. Only the bot holding an
+  item may settle, ask about, set it aside or withdraw its question.
 
 ## Routes
 
 For every member and admin who is signed in (`server/routes/board.ts`). Writing needs what writing in the room needs:
 chat access to each of its bots.
 
+- GET /api/board/people?groupId= returns eligible people who can post in that room.
+- On POST /api/board/items send forEmail or forBotId with review (boolean) for a handoff, plus optional dueAt in
+  epoch milliseconds. Set decision to true for a settled decision without an assignee.
+- For handoffs PATCH /api/board/items/:threadId takes action (accept, submit, approve, return, assign, cancel or
+  reopen) and expectedAt matching the item's updatedAt. A stale update returns 409. Submit and return take result
+  text. Submit may also reference a Team file by path, size and modifiedAt. The generic edit and delete operations
+  below are for ordinary items only.
 - `GET /api/board[?groupId=]` → `{ items, you }`, the ones the caller can see, oldest first; `you` is the caller's
   person key, as `question.person` names whoever was asked.
 - `POST /api/board/items` `{ groupId, title, text?, needs?, labels?, forBotId?, threadId? }` → 201 `{ item }`. Without

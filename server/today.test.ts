@@ -31,6 +31,7 @@ function world() {
   const engines: Array<TodaySources["engines"][number]> = [];
   const sources = (): TodaySources => ({
     bots: store.bots, groups: store.groups, engines, parked,
+    activePath: (threadId) => store.activePath(threadId),
     routines: { listRoutines: () => routineList, listRuns: () => runs },
   });
   const say = (threadId: string, message: Omit<Message, "id" | "at"> & { at: number }) => store.appendMessage(threadId, message);
@@ -234,6 +235,15 @@ describe("needs you", () => {
     ]);
   });
 
+  it("drops a broken two-word app (Zoho Mail) once a later call to it worked", () => {
+    const w = world();
+    const zoho = (slug: string) => JSON.stringify({ tools: [{ tool_slug: slug, arguments: {} }] });
+    w.tool(w.atlas.threadId, at(11), "COMPOSIO_MULTI_EXECUTE_TOOL", false, { input: zoho("ZOHO_MAIL_LIST_EMAILS"), output: "Error: {\"successful\":false,\"error\":\"401 Unauthorized: reconnect Zoho Mail\"}" });
+    expect(kinds(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou)).toEqual([["connection", "Zohomail"]]);
+    w.tool(w.atlas.threadId, at(12), "COMPOSIO_MULTI_EXECUTE_TOOL", true, { input: zoho("ZOHO_MAIL_LIST_FOLDERS") });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+  });
+
   it.each(["Send the draft", ""])("codes approval titles without changing the English for %j", (title) => {
     const w = world();
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12), card: { title, subtitle: "", options: ["Allow", "Deny"], requestType: "permission", requestId: "permission" } });
@@ -286,6 +296,29 @@ describe("needs you", () => {
     ]);
   });
 
+  it("drops a room question the person answered by tagging the bot, and a closed group task's parked work", () => {
+    const w = world();
+    const room = w.store.createGroup("Launch", [w.atlas.id]);
+    const asked = w.say(room.threadId, {
+      role: "bot", kind: "options", at: at(12, 3), from: { botId: w.atlas.id, name: w.atlas.name, color: w.atlas.color },
+      card: { title: "Which price?", subtitle: "", options: ["$10", "$20"], requestType: "question", requestId: "room-q" },
+    });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([
+      { kind: "question", id: asked.id, at: at(12, 3), botId: w.atlas.id, threadId: room.threadId, text: "Which price?" },
+    ]);
+    w.say(room.threadId, { role: "user", kind: "text", text: "@Atlas use $10", at: at(12, 4) });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+
+    const closedRoom = w.store.createGroup("Closed launch", [w.atlas.id]);
+    w.say(closedRoom.threadId, {
+      role: "bot", kind: "options", at: at(12, 5), from: { botId: w.atlas.id, name: w.atlas.name, color: w.atlas.color },
+      card: { title: "Which date?", subtitle: "", options: ["Today", "Tomorrow"], requestType: "question", requestId: "closed-room-q" },
+    });
+    w.store.patchGroupTask(closedRoom.id, closedRoom.threadId, { closed: { at: at(12, 6), by: { kind: "bot", id: w.atlas.id, name: w.atlas.name } } });
+    w.parked.push({ id: "room-parked", botId: w.atlas.id, threadId: closedRoom.threadId, question: "Which date?", createdAt: at(12, 5) });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+  });
+
   it("lists a run's question once, where its copy can be answered, not in the run's own conversation too", () => {
     const w = blocked();
     const card = { title: "Which list should I send the newsletter to?", subtitle: "", options: ["Customers", "Everyone"], requestType: "question" as const, requestId: "q1" };
@@ -301,5 +334,27 @@ describe("needs you", () => {
     expect(member.needsYou.map((item) => item.kind)).toEqual(["question", "question", "question"]);
     w.fail(w.atlas.threadId, NOW - 8 * 24 * HOUR, TRIAL_CREDIT_REFUSED.ended);
     expect(kinds(todayReport(w.sources(), ADMIN, NOW - HOUR, NOW).needsYou)).toContainEqual(["out-of-credit", "used_up"]);
+  });
+  it("says when an automation waiting on a question refuses new webhook events, naming the automation and the question", () => {
+    const w = world();
+    const task = w.store.createTask(w.atlas.id, "Order sync", false)!;
+    const card = { title: "Which warehouse?", subtitle: "", options: ["North", "South"], requestType: "question" as const, requestId: "q-wh" };
+    const asked = w.say(task.threadId, { role: "bot", kind: "options", at: at(12, 3), card });
+    w.runs.push({ id: "run-wh", routineId: "r-wh", routineName: "Order sync", botId: w.atlas.id, status: "waiting", manual: false,
+      threadId: task.threadId, scheduledFor: at(12), startedAt: at(12), webhookId: "wh1" });
+    const attempts = [{ webhookId: "wh1", receivedAt: at(11), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." }];
+    const report = () => todayReport({ ...w.sources(), webhooks: { listAttempts: () => attempts } }, ADMIN, MIDNIGHT, NOW).needsYou;
+    const plain = { kind: "question", id: asked.id, at: at(12, 3), botId: w.atlas.id, threadId: task.threadId, text: "Which warehouse?" };
+    expect(report()).toEqual([plain]);
+
+    attempts.push({ webhookId: "wh1", receivedAt: at(12, 30), statusCode: 429, reason: "Webhook rate limit exceeded" }, { webhookId: "wh2", receivedAt: at(12, 30), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." });
+    expect(report()).toEqual([plain]);
+
+    attempts.push({ webhookId: "wh1", receivedAt: at(12, 40), statusCode: 429, reason: "This webhook already has 3 unfinished tasks (its limit is 3)." });
+    expect(report()).toEqual([{ ...plain, text: "Order sync refuses new events until you answer: Which warehouse?",
+      textCode: "chat.notice.eventsRefused", textParams: { name: "Order sync", question: "Which warehouse?" } }]);
+
+    w.runs[0] = { ...w.runs[0]!, status: "running" };
+    expect(report()).toEqual([plain]);
   });
 });

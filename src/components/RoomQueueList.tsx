@@ -1,15 +1,16 @@
 import { t } from "@/lib/i18n";
 import { busyPlaceOf, roomQueueLabel, roomThreadQueue } from "@/lib/room-threads";
 import type { RoomQueueEntry } from "../../shared/wire";
-import { useStore, type Bot, type Group, type Message } from "@/state/store";
+import type { Bot, Group, Message } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 
 const nameIn = (members: Bot[]) => (botId: string) => members.find((member) => member.id === botId)?.name;
 
 export function RoomQueueList({ group, members }: { group: Group; members: Bot[] }) {
-  const { state } = useStore();
   const queued = roomThreadQueue(group, group.threadId);
+  const { groups, bots } = useStoreSelector((state) => (queued.length ? { groups: state.groups, bots: state.bots } : { groups: undefined, bots: undefined }), sameFields);
   if (!queued.length) return null;
-  const nameOf = nameIn(members), placeOf = busyPlaceOf(state.groups, state.bots);
+  const nameOf = nameIn(members), placeOf = busyPlaceOf(groups ?? [], bots ?? []);
   return (
     <ul data-testid="room-queue" className="flex flex-col gap-0.5 pl-12 text-[13px] text-ink-secondary">
       {queued.map((entry) => (

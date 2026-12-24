@@ -3,7 +3,8 @@
 // A key is `omb1.<claims>.<signature>`: base64url JSON claims, Ed25519-signed
 // by an OpenMausBot signing key. The public keys are baked in below, so one
 // build serves every customer — the key, not the code, decides the feature
-// set. Verification is offline; nothing phones home.
+// set. Verification is offline. A licence that carries a `refresh` address is
+// renewed from there (renewal.ts); nothing else phones home.
 import { createPrivateKey, createPublicKey, sign, verify, type JsonWebKeyInput } from "node:crypto";
 import { z } from "zod";
 
@@ -21,6 +22,8 @@ import { z } from "zod";
 export const LICENSE_PUBLIC_KEYS: readonly string[] = [
   // Hand-issued enterprise keys.
   "6CHdwwJzxKJFimRkC79eQ5FR__bX2WaU2BBGNGPQTQU",
+  // Server plan licences, signed by the Cloud Admin (from December 2026).
+  "WTqCAKqMs_Uu7TvFNuXqVSpisPpSHUjlv0GvufIzhP8",
 ];
 
 /** The claims a licence may carry. An issuer (the cloud Admin's included) must validate with exactly this schema before
@@ -49,13 +52,49 @@ export const claimsSchema = z.object({
   /** When the key was issued, in epoch milliseconds: orders two keys issued the same day, so a seat change made today
    * cannot be undone by putting back this morning's key. */
   iat: z.number().int().nonnegative().optional(),
+  /** How many tenants may have an embedded platform installation on the server (more bots for a tenant already there are
+   * always allowed). Unlike the claims above, a malformed value does not refuse the licence: anything but a whole number
+   * of at least 1 reads as absent, and a licence without it allows one tenant, as no licence does. */
+  tenants: z.number().int().positive().optional().catch(undefined),
+  /** How many days after `expires` the licensed features keep working, 0 to 14. Core applies it only where automatic renewal
+   * runs and has been heard from (server/enterprise.ts, graceDaysInForce); elsewhere the grace stays 14 days. A malformed value
+   * reads as absent, which never shortens the grace. */
+  graceDays: z.number().int().min(0).max(14).optional().catch(undefined),
+  /** Where this server may ask for the subscription's newest licence (renewal.ts): an https address. A malformed value reads as
+   * absent, and then nothing is ever asked. */
+  refresh: z.string().max(512).refine(isRefreshUrl).optional().catch(undefined),
 });
+
+/** An https URL written as the URL parser writes it, with no user, password or fragment: what `refresh` may hold. */
+export function isRefreshUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && url.href === value;
+  } catch { return false; }
+}
 
 export type LicenseClaims = z.infer<typeof claimsSchema>;
 
+/** What an issuer signs: the claims above, with `tenants`, `graceDays` and `refresh` checked strictly instead of dropped. */
+const issuedSchema = claimsSchema.extend({
+  tenants: z.number().int().positive().optional(),
+  graceDays: z.number().int().min(0).max(14).optional(),
+  refresh: z.string().max(512).refine(isRefreshUrl, "refresh must be an https URL").optional(),
+});
+
+/** Whether a key carries a `tenants` claim that is read as absent because it is malformed, so the operator can be told.
+ * For a key verifyLicenseKey accepted. */
+export function tenantsClaimMalformed(key: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(Buffer.from(key.trim().split(".")[1] ?? "", "base64url").toString("utf8"));
+    const value: unknown = raw && typeof raw === "object" ? Reflect.get(raw, "tenants") : undefined;
+    return value !== undefined && !issuedSchema.shape.tenants.safeParse(value).success;
+  } catch { return false; }
+}
+
 /** The claims as a server will read them, or an error naming the first problem: what an issuer checks before it signs. */
 export function validateClaims(claims: unknown): LicenseClaims {
-  const result = claimsSchema.safeParse(claims);
+  const result = issuedSchema.safeParse(claims);
   if (!result.success) throw new Error(`licence claims are malformed (${result.error.issues[0]?.path.join(".") || "claims"}: ${result.error.issues[0]?.message ?? "invalid"})`);
   return result.data;
 }
@@ -108,7 +147,7 @@ export function verifyLicenseKey(
 
 /** Issue a key; the private JWK never enters the repo. */
 export function issueLicenseKey(claims: LicenseClaims, privateJwk: JsonWebKeyInput["key"]): string {
-  const claimsPart = Buffer.from(JSON.stringify(claimsSchema.parse(claims)), "utf8").toString("base64url");
+  const claimsPart = Buffer.from(JSON.stringify(issuedSchema.parse(claims)), "utf8").toString("base64url");
   const signature = sign(null, Buffer.from(claimsPart, "utf8"), createPrivateKey({ key: privateJwk, format: "jwk" }));
   return `${PREFIX}.${claimsPart}.${signature.toString("base64url")}`;
 }

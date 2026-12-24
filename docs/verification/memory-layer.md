@@ -9,11 +9,15 @@ is off, and every memory write is a journaled, undoable row. See [the memory gui
 
 ```sh
 pnpm exec vitest run server/memory-layer.e2e.test.ts
+pnpm exec vitest run server/recall-memory-layers.e2e.test.ts
+pnpm exec vitest run server/memory-evidence-repeat.e2e.test.ts server/memory-capture-calls.test.ts server/memory-fact-checks.test.ts
 pnpm exec vitest run server/reply-behaviour.e2e.test.ts
 pnpm exec vitest run server/memory-forget.test.ts server/drivers/agents-call.test.ts
 pnpm exec vitest run server/memory-capture-restart.e2e.test.ts
 pnpm exec vitest run server/thread-memory.e2e.test.ts server/thread-notes.test.ts
 pnpm exec vitest run server/spend-cap-api.test.ts
+pnpm exec vitest run server/team-memory-search-cost.test.ts server/team-memory.test.ts server/team-memory-integrity.e2e.test.ts
+node scripts/bench-team-memory-search.ts
 pnpm exec vitest run server/memory-entries.test.ts server/recall.test.ts server/memory-upkeep.test.ts server/workspace.test.ts
 pnpm exec vitest run server/side-jobs.test.ts server/helper-model.e2e.test.ts
 pnpm exec vitest run src/components/bot-settings/MemorySection.test.ts src/lib/memory.test.ts server/drivers/agents-catalog-wire.test.ts
@@ -29,12 +33,14 @@ Evidence covers:
 
 - A topic file is listed with its title and aliases, and found by an alias the text never uses.
 - A fact said in one chat is recalled in a new chat, named by its source.
+- In a Team Cloud, a private turn receives both the person's and the team's matching topic when their files share the same name. The isolated HTTP-provider fixture checks the actual request: each passage appears once, another member's notes stay out, and the team's shared conversation receives only the team's note.
 - An entry past its until date leaves the prompt; one without a date stays.
 - A new bot has upkeep on; switched off, nothing is captured and **Tidy up now** is refused.
 - A rejected settings update does not discard a queued capture or change the upkeep switch.
 - Upkeep on: core facts are appended as dated, `(noticed)` entries with their until date; detail is filed into a topic file created with a title and aliases; all journaled as upkeep.
 - `Balance is -10` captured twice is kept once; `Balance is 10` is a different fact.
 - A fact about the person reaches About me on its own as a dated, attributed line in the prompt; Remove takes it out and a second Remove is refused.
+- A quote first used in a question or hypothetical can still support a later statement in the same message. The isolated Codex fixture verifies the resulting memory file, capture journal and About me entry; repeated questions alone produce none of them.
 - The tidy-up archives the expired entry and strikes the contradicted one, reports it, and Undo restores the file.
 - A routine run is not captured as a person's conversation and never adds owner facts to About me.
 - A turn still waiting for the quiet spell when the server stops is saved as ids only, read back from the transcript after a restart, and captured then (POSIX: a Windows SIGTERM skips the shutdown hooks).

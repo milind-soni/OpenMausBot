@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription } from "./mentions";
+import { departmentChoices, mentionChoicesForQuery, mentionClassName, mentionQueryAt, mentionRanges, mentionRowDescription, teamDepartmentChoices } from "./mentions";
+
+describe("ranking what the @ list offers", () => {
+  it("puts a name that starts with the query before one that only contains it", () => {
+    const pool = [{ name: "Sales" }, { name: "Legal" }, { name: "Leo Okafor" }, { name: "Ana Leclerc" }];
+    expect(mentionChoicesForQuery(pool, "Le").map((one) => one.name)).toEqual(["Legal", "Leo Okafor", "Ana Leclerc", "Sales"]);
+    expect(mentionChoicesForQuery(pool, "Leo")[0]?.name).toBe("Leo Okafor");
+  });
+
+  it("counts a department's bots, not its people", () => {
+    const bots = [{ name: "Quoter", section: "Sales" }, { name: "Closer", section: "Sales" }, { name: "Scout", section: "Sales" }, { name: "Gone", section: "Sales", hidden: true }];
+    expect(teamDepartmentChoices(bots, { Sales: [{}, {}] })).toEqual([{ id: "team:Sales", name: "Sales", team: { count: 3 } }]);
+  });
+});
 
 const peers = [{ name: "Atlas" }, { name: "New Bot" }, { name: "New Bot 2" }, { name: "調査担当" }, { name: "Hidden", hidden: true }];
 const matches = (text: string, everyone = false) => mentionRanges(text, peers, everyone).map(({ start, end }) => text.slice(start, end));
@@ -45,9 +58,23 @@ describe("mention display ranges", () => {
     expect(matches("**@Atlas** (@New Bot 2) 【@調査担当】")).toEqual(["@Atlas", "@New Bot 2", "@調査担当"]);
     expect(matches("user@Atlas /@Atlas")).toEqual([]);
   });
+  it("lists a room's departments only when it has more than one", () => {
+    const maya = { name: "Maya", section: "Research" };
+    const theo = { name: "Theo", section: "Research" };
+    const solo = { name: "Solo" };
+    expect(departmentChoices([maya, theo])).toEqual([]);
+    expect(departmentChoices([maya, theo, solo])).toEqual([
+      { id: "team:Research", name: "Research", team: { count: 2 } },
+      { id: "team:General", name: "General", team: { count: 1 } },
+    ]);
+  });
   it("only decorates everyone in channels and rejects longer words", () => {
     expect(matches("@everyone @Everyone! @everyone_else @everyone2", true)).toEqual(["@everyone", "@Everyone"]);
     expect(matches("@everyone")).toEqual([]);
+  });
+  it("decorates @all in channels like @everyone", () => {
+    expect(matches("@all @All! @allow @all_else", true)).toEqual(["@all", "@All"]);
+    expect(matches("@all")).toEqual([]);
   });
   it("rejects Unicode letters, numbers, combining marks and underscores after names", () => {
     expect(matches("@調査担当者 @everyone調査 @Atlasé @Atlas２ @Atlas𐐀 @Atlas𝟙 @Atlas\u0301 @Atlas_else", true)).toEqual([]);
@@ -107,6 +134,17 @@ describe("a teammate's tag in display ranges", () => {
       expect(mentionRanges(text, list).map(({ person }) => person ?? false)).toEqual([true]);
     }
   });
+  it("keeps a teammate's longer name whole when it starts with @all", () => {
+    const list = [...peers, { name: "All Hands", person: true as const }];
+    const tags = (text: string) => mentionRanges(text, list, true).map(({ start, end, person }) => [text.slice(start, end), person ?? false]);
+    expect(tags("@All Hands please")).toEqual([["@All Hands", true]]);
+    expect(tags("@all please")).toEqual([["@all", false]]);
+  });
+  it("keeps the viewer's own longer name whole when it starts with @all", () => {
+    const tags = (text: string) => mentionRanges(text, peers, true, { profileName: "All Hands" }).map(({ start, end, you }) => [text.slice(start, end), you ?? false]);
+    expect(tags("@All Hands please")).toEqual([["@All Hands", true]]);
+    expect(tags("@all please")).toEqual([["@all", false]]);
+  });
   it("does not let a teammate's name take the viewer's own tag away", () => {
     expect(mentionRanges("@Sam", [{ name: "Sam", person: true }], false, { profileName: "Sam" })).toEqual([{ start: 0, end: 4, you: true }]);
   });
@@ -138,8 +176,7 @@ describe("mention row description", () => {
     expect(mentionRowDescription({ kind: "bot", title: "  " })).toBe("");
   });
 
-  it("counts the bots @everyone reaches", () => {
-    expect(mentionRowDescription({ kind: "everyone", count: 1 })).toBe("1 bot in this chat");
-    expect(mentionRowDescription({ kind: "everyone", count: 6 })).toBe("6 bots in this chat");
+  it("says what @everyone does in a room", () => {
+    expect(mentionRowDescription({ kind: "everyone" })).toBe("Notify everyone in this room");
   });
 });

@@ -32,12 +32,15 @@ export interface AppTriggerSkipped {
 }
 
 export interface AppTrigger {
+  automationId?: string;
   id: string;
   name: string;
   prompt: string;
   botId: string;
   runOn: RoutineRunOn;
   enabled: boolean;
+  /** A guided recipe stays off until its first test event is delivered. */
+  verificationPending?: boolean;
   /** Composio toolkit slug, e.g. `gmail`. */
   app: string;
   appName: string;
@@ -55,6 +58,8 @@ export interface AppTrigger {
   problem?: AppTriggerProblem;
   sourceThreadId?: string;
   /** Each run continues this automation's previous run conversation instead of starting a new one. */
+  preferredThreadId?: string;
+  lastReportedThreadId?: string;
   sameConversation?: boolean;
   /** Events that started a run or joined one. */
   received: number;
@@ -113,6 +118,7 @@ export interface AppEventCatalog {
 }
 
 export interface AppTriggerDefinition {
+  automationId?: string;
   name: string;
   instructions: string;
   app: string;

@@ -4,14 +4,15 @@ import { cloudEngineChoices, useCloudEngineChoices } from "@/components/CloudEng
 import { useCloudPlanSnapshot } from "@/components/CloudTrialNotice";
 import { engineReady } from "@/components/EngineLibrary";
 import { EngineCheckLine, type EngineLiveCheck } from "@/components/EngineLiveCheck";
-import { EngineSetup } from "@/components/EngineSetup";
+import { EngineSetup, needsSignIn } from "@/components/EngineSetup";
 import { usd } from "@/lib/cloud-plan";
 import { welcomeCredit } from "@/lib/cloud-welcome";
 import { cn } from "@/lib/cn";
 import { connectAiStep, ConnectAiPlaceContext, useConnectAiSteps } from "@/lib/connect-ai-events";
 import { t } from "@/lib/i18n";
 import { firstAis, signInFollows } from "@/lib/onboarding";
-import { useStore, type Bot, type InstanceInfo } from "@/state/store";
+import type { Bot, InstanceInfo } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { CARD, CARD_IDLE, CardIcon, Footer, PRIMARY, QUIET, SECONDARY, StepHeading } from "./parts";
 
 /** Connecting an AI: an AI that already works when the step opens (one signed in here, or the plan's credit) is used as
@@ -95,8 +96,9 @@ function useCheckSteps(checks: Record<string, EngineLiveCheck>, instances: reado
 /** "folders": in the app on a Cloud of the person's own, this computer is lent to it by itself; from a browser or on a
  * Team Cloud, the desktop app shares folders through Files. */
 export function WelcomeFiles({ name, headingRef, onFinish }: { name: string; headingRef: Ref<HTMLHeadingElement>; onFinish: () => void }) {
-  const { state, dispatch } = useStore();
-  const lent = Boolean(window.ogb?.cloudPlan) && !state.config?.team;
+  const hasTeam = useStoreSelector((s) => Boolean(s.config?.team));
+  const dispatch = useStoreDispatch();
+  const lent = Boolean(window.ogb?.cloudPlan) && !hasTeam;
   const card = (id: string, icon: typeof Plug, title: string, body: string, action?: { label: string; run: () => void }) =>
     <div data-welcome-files={id} className={cn(CARD, CARD_IDLE)}>
       <CardIcon icon={icon} />
@@ -118,28 +120,54 @@ export function WelcomeFiles({ name, headingRef, onFinish }: { name: string; hea
   </section>;
 }
 
-export function WelcomeDone({ name, bot, team = false, headingRef, onSayHi, onJob, invite = null }: {
+/** An AI that can answer here: the trial's credit only while it lasts. */
+function answers(instance: InstanceInfo): boolean {
+  return engineReady(instance) && (instance.trialCredit === undefined || instance.trialCredit === "active");
+}
+
+/** Why no bot here can answer yet: "none", no AI here can; "sign-in", a bot people see runs on an AI that is signed out
+ * here, whatever else is ready. null while the AIs are not listed yet. */
+export function aiWanted(instances: readonly InstanceInfo[], bots: readonly Pick<Bot, "hidden" | "modelSelection">[]): "none" | "sign-in" | null {
+  if (!instances.length) return null;
+  if (!instances.some(answers)) return "none";
+  const signedOut = bots.some((bot) => {
+    const engine = bot.hidden ? undefined : instances.find((instance) => instance.instanceId === bot.modelSelection?.instanceId);
+    return Boolean(engine && !engine.readOnly && needsSignIn(engine));
+  });
+  return signedOut ? "sign-in" : null;
+}
+
+export function WelcomeDone({ name, bot, team = false, headingRef, onSayHi, onJob, invite = null, onConnectAi = null }: {
   name: string; bot: Bot | null; headingRef: Ref<HTMLHeadingElement>; onSayHi: () => void; onJob: () => void;
   /** A Team Cloud: its first bot is named, never called anyone's Chief of Staff. */
   team?: boolean;
   /** The team's People page on MausBot Cloud, its invite box open, for its Owner: the last step is bringing people in. */
   invite?: string | null;
+  /** No bot can answer yet (aiWanted): the step says the Cloud is set up, not ready, and leads to connecting an AI. */
+  onConnectAi?: (() => void) | null;
 }) {
-  return <section aria-labelledby="cloud-welcome-step" data-welcome-step="done" className="flex flex-col items-start gap-4">
+  return <section aria-labelledby="cloud-welcome-step" data-welcome-step="done" data-welcome-ai-wanted={onConnectAi ? "" : undefined} className="flex flex-col items-start gap-4">
     <span aria-hidden="true" className="check-in flex size-[42px] items-center justify-center rounded-full bg-success">
       <Check size={22} strokeWidth={2.5} />
     </span>
-    <StepHeading headingRef={headingRef} title={t("cloudWelcome.done.title", { name })} sub={t("cloudWelcome.done.body")} />
+    {onConnectAi
+      ? <StepHeading headingRef={headingRef} title={t("cloudWelcome.done.setUpTitle", { name })} sub={t("cloudWelcome.done.connectBody")} />
+      : <StepHeading headingRef={headingRef} title={t("cloudWelcome.done.title", { name })} sub={t("cloudWelcome.done.body")} />}
     {invite && <div data-welcome-invite className="flex w-full max-w-[520px] flex-col items-start gap-2 rounded-2xl border border-hairline/50 bg-card/50 p-4">
       <p className="text-[14px] font-medium text-ink">{t("cloudWelcome.invite.title", { name })}</p>
       <p className="text-[13px] leading-relaxed text-ink-secondary">{t("cloudWelcome.invite.bodySeats", { name })}</p>
       <a href={invite} target="_blank" rel="noreferrer" className={SECONDARY}>{t("cloudWelcome.invite.action")}</a>
     </div>}
-    <Footer>
-      <button type="button" className={PRIMARY} onClick={onSayHi}>
-        {bot && (team || !bot.chiefOfStaff) ? t("cloudWelcome.done.bot", { name: bot.name }) : t("cloudWelcome.done.chief")}
-      </button>
-      {bot && <button type="button" className={SECONDARY} onClick={onJob}>{t("cloudSetup.job.action")}</button>}
-    </Footer>
+    {onConnectAi
+      ? <Footer>
+        <button type="button" data-welcome-connect-ai="" className={PRIMARY} onClick={onConnectAi}>{t("cloudSetup.engine.action")}</button>
+        <button type="button" className={SECONDARY} onClick={onSayHi}>{t("common.done")}</button>
+      </Footer>
+      : <Footer>
+        <button type="button" className={PRIMARY} onClick={onSayHi}>
+          {bot && (team || !bot.chiefOfStaff) ? t("cloudWelcome.done.bot", { name: bot.name }) : t("cloudWelcome.done.chief")}
+        </button>
+        {bot && <button type="button" className={SECONDARY} onClick={onJob}>{t("cloudSetup.job.action")}</button>}
+      </Footer>}
   </section>;
 }

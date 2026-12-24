@@ -7,12 +7,16 @@ import type { ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { chatNotice, noticeFailure } from "./chat-notices.ts";
 import { newEventId, newId, TurnAuthenticationRefusedError, TurnNotStartedError, TurnUsageLimitRefusedError, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "./contracts.ts";
-import { readCgroupMemory } from "./process-limits.ts";
+import { MemoryPressureWatch, readHostMemory, type HostMemory, type MemoryPressureReport } from "./memory-pressure.ts";
+import { roomWaitCode, type RoomWaitCode } from "../shared/room-wait.ts";
 import { namesOwnCause, shortageCode, type ShortageCode } from "./process-shortage.ts";
 import {
   BROWSER_TASKS, ENGINE_TASKS, engineTasks, gateHost, linuxTreeUse, processBudget, SESSION_TASKS, turnsSetting, turnsUnder, type GateHost, type ProcessBudget, type TreeUse,
   type TurnsSetting,
 } from "./process-room.ts";
+import { quietWatch, type TurnWatch } from "./turn-watch.ts";
+
+export { readHostMemory, type HostMemory };
 
 const MB = 1024 * 1024;
 const PAGE_BYTES = 4096;
@@ -40,7 +44,8 @@ export const FIRST_FRAME_MS = 90_000;
 /** A silent engine's tree is read this long apart: less CPU than IDLE_CPU_MS between two reads and no child running is idle. */
 const FRAME_SAMPLE_MS = 5_000, FRAME_RECHECK_MS = 15_000, IDLE_CPU_MS = 50, FRAME_WATCH_MS = 10 * 60_000;
 const TICK_MS = 2_000, RELIEF_COOLDOWN_MS = 15_000, NOTICE_REPEAT_MS = 10 * 60_000, STOP_GRACE_MS = 5_000;
-/** How long a bot's turn lets a person's own work go first. Past this it takes its place by arrival, so it is never starved. */
+/** How long a bot's turn lets a person's own work go first. Past this it takes its place by arrival, so it is never starved
+ * (under a Cloud's own limit on turns it keeps giving way: a person's own turn is never held behind bot work there). */
 export const BOT_TURN_GIVES_WAY_MS = 5 * 60_000;
 /** A minute counts as stalled on memory when every task that could run waited on memory this much of ten seconds (the
  * kernel's `full avg10`, in percent). */
@@ -54,44 +59,13 @@ const THRASH_PERCENT = 40;
 const BUSY_STOP_GAP_MS = 2 * RELIEF_COOLDOWN_MS;
 const MINUTE_MS = 60_000, DAY_MINUTES = 24 * 60;
 /** Engines that run each thread's turns in processes of their own. */
-export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokAgent", "geminiAgent", "kimiAgent",
-  "droidAgent", "cursorAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
+export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokBuild", "grokAgent", "geminiAgent", "kimiAgent",
+  "droidAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "minimaxCodeAgent", "qoderAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
 
 /** Chat-runtime engines (openai-chat.ts) have no process of their own, but each turn starts its MCP servers, each a Node process. */
 export const CHAT_RUNTIME_KINDS: ReadonlySet<string> = new Set(["openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo"]);
 
-export interface HostMemory {
-  totalBytes: number; availableBytes: number; swapFreeBytes: number; oomKills: number | null; fullStall10: number | null;
-  /** "host": `fullStall10` is the whole machine's, read for a cgroup that has no stall of its own (cgroup v1), not this
-   * server's. Absent: its own. */
-  stallScope?: "host";
-}
-
 const procText = (path: string) => readFileSync(path, "utf8");
-
-/** /proc/meminfo, the kernel's OOM kill count and memory stall; null where there is no /proc (not Linux). /proc/meminfo is
- * the whole machine's even inside a container, so under a cgroup limit below the machine's memory the limit, what counts
- * against it and the cgroup's own OOM kills and stall are what is reported, and swap, which the limit may not allow, is not
- * counted on. */
-export function readHostMemory(read: (path: string) => string = procText): HostMemory | null {
-  const host = readMachineMemory(read);
-  if (!host) return null;
-  const cgroup = readCgroupMemory((path) => { try { return read(path); } catch { return null; } });
-  if (!cgroup || cgroup.limitBytes >= host.totalBytes) return host;
-  return { totalBytes: cgroup.limitBytes, availableBytes: Math.max(0, Math.min(host.availableBytes, cgroup.limitBytes - cgroup.usedBytes)), swapFreeBytes: 0,
-    oomKills: cgroup.oomKills ?? host.oomKills, fullStall10: cgroup.fullStall10 ?? host.fullStall10, ...(cgroup.fullStall10 === null && host.fullStall10 !== null ? { stallScope: "host" as const } : {}) };
-}
-
-function readMachineMemory(read: (path: string) => string): HostMemory | null {
-  let meminfo: string;
-  try { meminfo = read("/proc/meminfo"); } catch { return null; }
-  const field = (name: string) => { const found = new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(meminfo); return found ? Number(found[1]) * 1024 : null; };
-  const totalBytes = field("MemTotal"), availableBytes = field("MemAvailable");
-  if (totalBytes === null || availableBytes === null) return null;
-  const number = (path: string, pattern: RegExp) => { try { const found = pattern.exec(read(path)); return found ? Number(found[1]) : null; } catch { return null; } };
-  return { totalBytes, availableBytes, swapFreeBytes: field("SwapFree") ?? 0,
-    oomKills: number("/proc/vmstat", /^oom_kill (\d+)$/m), fullStall10: number("/proc/pressure/memory", /^full avg10=([\d.]+)/m) };
-}
 
 /** A process's proportional set size: each page it shares counts as its share among the processes sharing it. Null where
  * /proc/<pid>/smaps_rollup can't be read (a kernel before 4.14, another user's process). */
@@ -216,6 +190,9 @@ export interface EngineCap {
   waitsOnOthers(threadId: string): boolean;
   /** Whether a lane of its own runs this thread (a burst's): it neither takes a place under this limit nor waits for one. */
   laneOwned?(threadId: string): boolean;
+  /** A Cloud's own limit is in force (host/cloud-turn-cap.ts): a lane's turns take places like any other, work that is not a
+   * person's own holds all the places but one, and a person's own turn goes ahead of it however long it has waited. */
+  strict?(): boolean;
 }
 
 /** An engine process and the threads whose sessions it runs: one, or several when the driver shares processes. */
@@ -224,6 +201,8 @@ interface Waiter { wake: () => void; threadId: string; since: number }
 
 export interface EngineMemoryOptions {
   enabled: boolean;
+  /** An explicit limit on desktop turns, independent of memory and process admission. */
+  desktopTurns?: number;
   /** A self-hosted server also holds turns to a number of its own and to its container's pids limit; a Cloud home, the
    * default, keeps to memory and its plan. */
   host?: Exclude<GateHost, null>;
@@ -242,6 +221,8 @@ export interface EngineMemoryOptions {
 
 export class EngineMemory {
   readonly enabled: boolean;
+  readonly gatesTurns: boolean;
+  private readonly desktopTurns: number | undefined;
   private readonly read: () => HostMemory | null;
   private readonly groups: () => Map<number, number>;
   private readonly now: () => number;
@@ -287,14 +268,20 @@ export class EngineMemory {
   private ordered: { at: number; generation: number; list: Waiter[] } | null = null;
   private waits: EngineWaits | null = null;
   private cap: EngineCap | null = null;
+  private watch: TurnWatch | null = null;
+  private readonly tell: (say: () => void) => void;
   private readonly server: boolean;
   private readonly turns: TurnsSetting;
   private readonly processes: ProcessBudget | null;
   private serverTurns: { at: number; most: number | undefined } | null = null;
   private idleSweep: (() => void) | null = null;
+  /** Memory pressure, watched only: it never holds an engine here (memory-pressure.ts). */
+  private readonly pressureWatch: MemoryPressureWatch;
 
   constructor(options: EngineMemoryOptions) {
     this.enabled = options.enabled;
+    this.desktopTurns = options.desktopTurns;
+    this.gatesTurns = this.enabled || this.desktopTurns !== undefined;
     this.server = options.host === "server";
     this.turns = options.turns ?? "auto";
     this.processes = this.server ? options.processes ?? processBudget : null;
@@ -306,6 +293,8 @@ export class EngineMemory {
     this.tree = options.tree ?? ((pid) => linuxTreeUse(pid));
     this.log = options.log ?? ((line) => console.warn(`memory: ${line}`));
     this.tickMs = options.tickMs ?? TICK_MS;
+    this.tell = quietWatch((line) => this.log(line), this.now);
+    this.pressureWatch = new MemoryPressureWatch({ now: () => this.now(), log: (line) => this.log(line) });
   }
 
   useBrowsers(browsers: EngineBrowsers): void { this.browsers = browsers; }
@@ -316,12 +305,13 @@ export class EngineMemory {
   useWaits(waits: EngineWaits): void { this.waits = waits; }
 
   useCap(cap: EngineCap): void { this.cap = cap; }
+  useTurnWatch(watch: TurnWatch): void { this.watch = watch; }
 
   /** A self-hosted server where turns wait for room (not a Cloud home, not the desktop app). */
   selfHosted(): boolean { return this.enabled && this.server; }
 
   /** Whether every turn here waits for a place under a limit on turns, not only one that starts an engine. */
-  limited(): boolean { return this.enabled && this.most() !== undefined; }
+  limited(): boolean { return this.gatesTurns && this.most() !== undefined; }
 
   /** The most turns at once: the plan's, and on a self-hosted server the operator's number, or else what its memory and
    * its pids limit hold at an engine's usual size. */
@@ -331,7 +321,7 @@ export class EngineMemory {
   }
 
   private serverMost(): number | undefined {
-    if (!this.server) return undefined;
+    if (!this.server) return this.desktopTurns;
     if (typeof this.turns === "number") return this.turns;
     const at = this.now();
     if (this.serverTurns && at - this.serverTurns.at < SERVER_TURNS_FOR_MS && at >= this.serverTurns.at) return this.serverTurns.most;
@@ -344,12 +334,13 @@ export class EngineMemory {
 
   /** The plan's limit when it is what this thread's turn must wait for now; undefined when there is a place. */
   private capped(threadId: string): number | undefined {
-    const most = this.most();
-    if (most === undefined || this.cap?.laneOwned?.(threadId)) return undefined;
-    let running = 0;
+    const most = this.most(), strict = this.cap?.strict?.() === true, lane = (other: string) => this.desktopTurns === undefined && !strict && this.cap?.laneOwned?.(other) === true;
+    if (most === undefined || lane(threadId)) return undefined;
+    let running = 0, bots = 0;
+    const own = strict && this.personsOwn(threadId);
     for (const other of new Set([...this.active, ...this.reserved.keys()])) {
-      if (other === threadId || this.cap?.waitsOnOthers(other) || this.cap?.laneOwned?.(other)) continue;
-      if (++running >= most) return most;
+      if (other === threadId || this.cap?.waitsOnOthers(other) || lane(other)) continue;
+      if (++running >= most || (strict && !own && !this.personsOwn(other) && ++bots >= most - 1)) return most;
     }
     return undefined;
   }
@@ -357,13 +348,15 @@ export class EngineMemory {
   /** Whether a lane may start one more turn: nobody's own work is waiting, and under a plan's limit the whole machine, the
    * lane's own turns counted, has a place. Linear in the turns running and the ones waiting. */
   laneHasRoom(): boolean {
-    if (!this.enabled) return true;
+    if (!this.gatesTurns) return true;
     if (this.queue.some((waiter) => this.personsOwn(waiter.threadId))) return false;
     const most = this.most();
     if (most === undefined) return true;
-    let running = 0;
+    let running = 0, bots = 0;
+    const strict = this.cap?.strict?.() === true;
     for (const other of new Set([...this.active, ...this.reserved.keys()])) {
-      if (!this.cap?.waitsOnOthers(other) && ++running >= most) return false;
+      if (this.cap?.waitsOnOthers(other)) continue;
+      if (++running >= most || (strict && !this.personsOwn(other) && ++bots >= most - 1)) return false;
     }
     return true;
   }
@@ -448,9 +441,10 @@ export class EngineMemory {
 
   /** A turn starts with nothing from an earlier one: what stopped or starved that turn's engine is not this one's cause. */
   turnStarted(threadId: string): void {
-    if (!this.enabled) return;
+    if (!this.gatesTurns) return;
     this.active.add(threadId);
     this.forget(threadId);
+    this.tell(() => this.watch?.started(threadId, this.personsOwn(threadId)));
   }
 
   private forget(threadId: string): void {
@@ -466,12 +460,13 @@ export class EngineMemory {
   }
 
   turnEnded(threadId: string): void {
-    if (!this.enabled) return;
+    if (!this.gatesTurns) return;
     this.active.delete(threadId);
     this.reserved.delete(threadId);
     this.pressure.delete(threadId);
     this.forget(threadId);
     this.expecting.delete(threadId);
+    this.tell(() => this.watch?.ended(threadId));
     this.wake();
   }
 
@@ -507,7 +502,7 @@ export class EngineMemory {
   counts(): { running: number; queued: number; longestWaitMs: number; most: number | null; queuedEver: number; starvedEver: number } {
     const at = this.now();
     return { running: this.active.size, queued: this.waitingSince.size, longestWaitMs: Math.max(0, ...[...this.waitingSince.values()].map((since) => at - since)),
-      most: this.enabled ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
+      most: this.gatesTurns ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
   }
 
   /** Tasks running on engines here now, or about to (admitted, not yet started); `also` counts one more thread. */
@@ -524,6 +519,7 @@ export class EngineMemory {
   }
 
   private busyThreads(): Set<string> {
+    if (this.desktopTurns !== undefined) return new Set(this.active);
     const threads = new Set(this.reserved.keys());
     for (const engine of this.engines.values()) if (!engine.stopping) for (const threadId of this.working(engine)) threads.add(threadId);
     return threads;
@@ -533,9 +529,9 @@ export class EngineMemory {
    * for `turn` once the plan's limit has a place for its turn; `notify` tells the person when it has to wait. False when
    * aborted. A thread joining a process counts on it at once, so that process is never stopped as idle to make room for its
    * own new session. `tasks`: what a new process of this engine holds against the pids limit. */
-  async admit(threadId: string, abort: AbortSignal, notify: (text: string) => void, start: "process" | "session" | "turn" = "process",
+  async admit(threadId: string, abort: AbortSignal, notify: (text: string, began?: RoomWaitCode) => void, start: "process" | "session" | "turn" = "process",
     joining?: number, tasks = ENGINE_TASKS): Promise<boolean> {
-    if (!this.enabled) return true;
+    if (!this.gatesTurns || (!this.enabled && start !== "turn")) return true;
     if (joining !== undefined) this.engines.get(joining)?.threads.add(threadId);
     const waiter: Waiter = { wake: () => {}, threadId, since: this.now() };
     this.queue.push(waiter);
@@ -549,6 +545,7 @@ export class EngineMemory {
           if (start === "turn") { this.active.add(threadId); return true; }
           const room = this.room(start, threadId, tasks);
           if (room === "admit") {
+            if (this.pressureWatch.holding() && (this.othersBusy(threadId) > 0 || this.idle() !== null)) this.pressureWatch.wouldHaveWaited();
             this.reserved.set(threadId, { at: this.now(), start, tasks, browser: this.browserStarts(threadId) });
             this.arm();
             return true;
@@ -557,7 +554,8 @@ export class EngineMemory {
         }
         if (announced === null || this.now() - announced >= NOTICE_REPEAT_MS) {
           const others = this.othersBusy(threadId), first = announced === null, ahead = this.order().indexOf(waiter);
-          const limit = this.capped(threadId), wait = { running: others, ahead, ...(limit === undefined ? {} : { limit }), ...(this.server ? { server: true } : {}) };
+          const limit = this.desktopTurns ?? this.capped(threadId);
+          const wait = { running: others, ahead, ...(limit === undefined ? {} : { limit }), ...(this.server || this.desktopTurns !== undefined ? { server: true } : {}) };
           if (first) {
             this.waitingSince.set(waiter, this.now());
             this.queuedEver += 1;
@@ -565,7 +563,7 @@ export class EngineMemory {
             this.waits?.began(threadId, wait);
             if (this.waitingSince.size === 1) this.waits?.changed();
           }
-          notify(this.waits?.text(threadId, { first, ...wait }) ?? (first ? memoryWaitText(others) : memoryStillWaitingText(others)));
+          notify(this.waits?.text(threadId, { first, ...wait }) ?? (first ? memoryWaitText(others) : memoryStillWaitingText(others)), first ? roomWaitCode(wait) : undefined);
           announced = this.now();
         }
         await new Promise<void>((resolve) => {
@@ -613,6 +611,11 @@ export class EngineMemory {
   dayPressure(): RoomReport { return this.ledger.read(this.now(), this.waitingSince.values()); }
   /** The last day's pressure and the counts since start (`boot`), as the health report carries them. */
   roomReport(): RoomReport & { boot: BootPressure } { return { ...this.dayPressure(), boot: this.ledger.boot() }; }
+  /** Memory pressure now and since start, from a fresh reading, with the idle engines kept: numbers only. */
+  pressureReport(): MemoryPressureReport & { idleEngines: number } {
+    this.pressureWatch.look(this.read());
+    return { ...this.pressureWatch.report(), idleEngines: [...this.engines.values()].filter((engine) => !engine.stopping && !this.working(engine).length).length };
+  }
 
   /** Every couple of seconds while an engine or a bot's browser runs: notes short memory against the running turns, and
    * makes room before the machine runs out: an idle engine first (and, thrashing, the unused browsers with it), then the
@@ -624,6 +627,7 @@ export class EngineMemory {
     const memory = this.read();
     if (!memory) return;
     if ((memory.fullStall10 ?? 0) >= STALL_PERCENT) this.ledger.note(this.now(), "stalled");
+    this.pressureWatch.look(memory);
     // The kernel's OOM killer just stopped something (a bot's process: oom-score.ts): its memory comes back first.
     if (this.kernelKilled(memory.oomKills)) return;
     const free = this.free(memory), count = this.busy();
@@ -750,6 +754,7 @@ export class EngineMemory {
   private room(start: "process" | "session", threadId: string, tasks: number): "admit" | "wait" | Engine {
     const memory = this.read();
     if (!memory) return this.crowded(start, threadId, 0, false, tasks) ? this.idle() ?? (this.othersBusy(threadId) === 0 ? "admit" : "wait") : "admit";
+    this.pressureWatch.look(memory);
     const groups = this.groups(), at = this.now();
     const live = [...this.engines.entries()].filter(([, engine]) => !engine.stopping);
     const measured = live.filter(([, engine]) => at - engine.startedAt >= SETTLED_MS).map(([pid]) => groups.get(pid)).filter((bytes) => bytes !== undefined);
@@ -848,15 +853,16 @@ export class EngineMemory {
   private order(): Waiter[] {
     const at = this.now();
     if (this.ordered?.at === at && this.ordered.generation === this.generation) return this.ordered.list;
-    const holding: Waiter[] = [], first: Waiter[] = [], rest: Waiter[] = [];
+    const holding: Waiter[] = [], first: Waiter[] = [], rest: Waiter[] = [], ages = this.cap?.strict?.() !== true;
     // A turn that already has its place under a limit on turns, and now waits for its engine's room, goes ahead of the
     // turns still waiting for a place: behind them it would hold its place for good, and they would wait on it.
-    for (const waiter of this.queue) (this.active.has(waiter.threadId) ? holding : this.personsOwn(waiter.threadId) || at - waiter.since >= BOT_TURN_GIVES_WAY_MS ? first : rest).push(waiter);
+    for (const waiter of this.queue) (this.active.has(waiter.threadId) ? holding : this.personsOwn(waiter.threadId) || (ages && at - waiter.since >= BOT_TURN_GIVES_WAY_MS) ? first : rest).push(waiter);
     this.ordered = { at, generation: this.generation, list: [...holding, ...first, ...rest] };
     return this.ordered.list;
   }
 
-  private wake(): void {
+  /** Every waiter looks again now: a turn ended, an engine went, or the limit on turns changed. */
+  wake(): void {
     this.generation++;
     for (const waiter of this.queue) waiter.wake();
   }
@@ -868,32 +874,35 @@ export class EngineMemory {
   }
 }
 
-const HOST = gateHost();
-export const engineMemory = new EngineMemory({ enabled: HOST !== null, host: HOST ?? "cloud", turns: turnsSetting(process.env.OMB_TURNS_MAX_RUNNING) });
+export function engineMemoryOptions(env: NodeJS.ProcessEnv, platform = process.platform, log: (line: string) => void = console.warn): EngineMemoryOptions {
+  const host = gateHost(env, platform), turns = turnsSetting(env.OMB_TURNS_MAX_RUNNING);
+  if (host === null && env.OMB_DESKTOP_PARENT === "1" && env.OMB_TURNS_MAX_RUNNING !== undefined) {
+    const limit = typeof turns === "number" && Number.isSafeInteger(turns) && turns > 0 ? turns : undefined;
+    log(`desktop: OMB_TURNS_MAX_RUNNING ${limit === undefined ? "inactive" : `limits turns to ${limit} at once`}`);
+    if (limit !== undefined) return { enabled: false, desktopTurns: limit };
+  }
+  return { enabled: host !== null, host: host ?? "cloud", turns };
+}
+export const engineMemory = new EngineMemory(engineMemoryOptions(process.env));
 
-/** Engines that keep a session over stdout and answer first (stream-json's init, JSON-RPC's initialize); every driver
- * that admits its own engines (ACP) does too. */
 const SESSION_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
-/**
- * One engine's adapter on a Cloud home: a turn that needs a new engine process waits for memory first (saying so in the
- * chat, and again every ten minutes, which also keeps both stall checks from firing), and a turn whose engine was stopped
- * for memory fails with that reason. The instance is changed in place: its `models` may be a getter a copy would freeze.
- */
 export function withEngineMemory(instance: ProviderInstance, memory: EngineMemory = engineMemory): ProviderInstance {
-  if (!memory.enabled || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
-  const adapter = instance.adapter;
+  if (!memory.gatesTurns || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
+  const adapter = instance.adapter, turnsOnly = !memory.enabled;
   const listeners = new Set<RuntimeEventListener>();
-  const waiting = new Map<string, AbortController>();
+  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean; interrupted?: boolean };
+  const owners = new Map<string, Owner>();
+  const displaced = new Set<string>();
   const tasks = engineTasks(instance.driverKind);
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
     ({ eventId: newEventId(), provider: instance.driverKind, threadId, createdAt: new Date().toISOString(), ...fields }) as RuntimeEvent;
-  adapter.onEvent((item) => {
-    if (item.type !== "turn.completed") return;
-    // Once every listener has seen this event: they read the stop while it is delivered.
-    queueMicrotask(() => { explained.delete(item.threadId); memory.turnEnded(item.threadId); });
-  });
+  const finish = (threadId: string, owner: Owner | undefined) => {
+    if (owners.get(threadId) !== owner) return;
+    owner?.controller?.abort(); owners.delete(threadId);
+    explained.delete(threadId); memory.turnEnded(threadId);
+  };
   const present = (item: RuntimeEvent): RuntimeEvent[] => {
     const stopped = memory.stopFailure(item.threadId, item.type === "runtime.error" ? item.message.slice(0, 200) : undefined,
       item.type === "turn.completed" && item.stopReason === "interrupted");
@@ -908,57 +917,80 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     }
     return [item];
   };
+  adapter.onEvent((item) => {
+    const owner = owners.get(item.threadId);
+    const key = turnsOnly && displaced.size ? JSON.stringify([item.threadId, item.turnId]) : "";
+    const stale = item.type === "turn.completed" ? displaced.delete(key) : displaced.has(key);
+    const awaitingDispatch = turnsOnly && owner?.controller !== undefined;
+    if (!stale && !awaitingDispatch && item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    const shown = present(item);
+    if (!stale && !awaitingDispatch && item.type === "turn.completed" && (!item.turnId || !owner?.turnId || owner.turnId === item.turnId)) {
+      if (owner) { owner.terminal = true; owner.controller?.abort(); }
+      queueMicrotask(() => finish(item.threadId, owner));
+    }
+    for (const listener of listeners) for (const output of shown) listener(output);
+  });
   (instance as { adapter: ProviderAdapter }).adapter = {
     ...adapter,
-    // Admission counts the engines turns start: none starts ahead of one here.
     prestart: undefined,
     onEvent: (listener) => {
       listeners.add(listener);
-      const off = adapter.onEvent((item) => { for (const shown of present(item)) listener(shown); });
-      return () => { listeners.delete(listener); off(); };
+      return () => { listeners.delete(listener); };
     },
     sendTurn: async (input) => {
       const { threadId } = input;
+      const previous = owners.get(threadId);
+      // A duplicate must not release a live turn's place. After an interrupt Claude can accept the next send
+      // while the old result is in flight. That result belongs to the previous turn, even before the new one starts.
+      if (turnsOnly && previous && !previous.terminal && !previous.interrupted && (previous.turnId === undefined || adapter.hasSession(threadId))) throw new Error("a turn is already running on this thread");
+      if (turnsOnly && previous?.turnId && !previous.terminal) displaced.add(JSON.stringify([threadId, previous.turnId]));
+      if (previous) finish(threadId, previous);
+      const owner: Owner = { terminal: false }; owners.set(threadId, owner);
+      const current = () => owners.get(threadId) === owner && !owner.terminal;
+      const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), turnsOnly ? "stopped while waiting for a turn" : "stopped while waiting for memory");
       const admit = async (start: "process" | "session" | "turn", joining?: number) => {
+        if (!current()) throw cancelled();
         const controller = new AbortController();
-        waiting.get(threadId)?.abort();
-        waiting.set(threadId, controller);
+        owner.controller?.abort(); owner.controller = controller;
         try {
-          const admitted = await memory.admit(threadId, controller.signal, (message) => {
-            for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
+          const admitted = await memory.admit(threadId, controller.signal, (message, began) => {
+            for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message, ...(began ? { text: { key: began } } : {}) }));
           }, start, joining, tasks);
-          if (!admitted) throw new TurnNotStartedError(newId(), "stopped while waiting for memory");
+          if (!admitted || !current()) throw cancelled();
         } finally {
-          if (waiting.get(threadId) === controller) waiting.delete(threadId);
+          if (!turnsOnly && owner.controller === controller) delete owner.controller;
         }
       };
-      const driverAdmits = adapter.capabilities.engineAdmission === true, limited = memory.limited();
-      if (limited) await admit("turn");
+      const driverAdmits = memory.enabled && adapter.capabilities.engineAdmission === true;
       try {
-        if (!driverAdmits && !memory.hasEngine(threadId)) await admit("process");
-      } catch (error) {
-        if (limited) memory.turnEnded(threadId);
-        throw error;
-      }
-      memory.turnStarted(threadId);
-      if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
-      try {
-        return await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        if (memory.limited()) await admit("turn");
+        if (memory.enabled && !driverAdmits && !memory.hasEngine(threadId)) await admit("process");
+        if (turnsOnly) {
+          if (!current() || owner.controller?.signal.aborted) throw cancelled();
+          delete owner.controller;
+        }
+        memory.turnStarted(threadId);
+        if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
+        const result = await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        if (current()) owner.turnId ??= result.turnId;
+        return result;
       } catch (error) {
         // A start the server had no room for names that, never the engine's own words: no backup AI is tried for it. A refusal
         // that names its own cause (a usage limit, a sign-in) stays what it is.
         if (error instanceof TurnNotStartedError && !(error instanceof TurnUsageLimitRefusedError || error instanceof TurnAuthenticationRefusedError)
           && memory.stoppedForRoom(threadId) && !namesOwnCause(error.message)) error.message = memory.stopFailure(threadId)?.message ?? error.message;
-        memory.turnEnded(threadId);
+        finish(threadId, owner);
         throw error;
       }
     },
     interruptTurn: async (threadId, turnId) => {
-      waiting.get(threadId)?.abort();
+      const owner = owners.get(threadId);
+      if (owner && (turnId === undefined || owner.turnId === undefined || owner.turnId === turnId)) { owner.interrupted = true; owner.controller?.abort(); }
       return adapter.interruptTurn(threadId, turnId);
     },
     stopAll: async () => {
-      for (const controller of waiting.values()) controller.abort();
+      displaced.clear();
+      for (const owner of owners.values()) owner.controller?.abort();
       return adapter.stopAll();
     },
   };

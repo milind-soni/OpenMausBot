@@ -1,3 +1,7 @@
+import { MAIN_THREAD_TITLE } from "../shared/wire.ts";
+import { UNTITLED_THREAD } from "./task-record.ts";
+import { UNTITLED_TASK } from "./thread-title.ts";
+
 interface MainThreadCandidate {
   threadId: string;
   createdAt: number;
@@ -23,10 +27,13 @@ export function wasOldestThread(tasks: readonly MainThreadCandidate[], threadId:
 
 const open = (task: MainThreadCandidate) => !task.routineRunId && task.archivedAt === undefined;
 
-/** A bot's main thread, where it opens to with threads hidden and where its routines and briefs report: the one saved as
- * its choice (while it is open), else the oldest open conversation a person started, else the oldest open one. */
+/** A saved main stays put while open. Without a saved id, callers that need a stable default
+ * prefer the oldest open conversation a person started. */
 export function mainThread(tasks: readonly MainThreadCandidate[], chosenId?: string): string | undefined {
-  if (chosenId && tasks.some((task) => task.threadId === chosenId && open(task))) return chosenId;
+  if (chosenId) {
+    if (tasks.some((task) => task.threadId === chosenId && open(task))) return chosenId;
+    return mainThreadToKeep(tasks) ?? oldestThread(tasks);
+  }
   return oldestThread(tasks.filter((task) => !task.openedBy && open(task))) ?? oldestThread(tasks);
 }
 
@@ -38,13 +45,11 @@ export function mainThreadChoicePatch(tasks: readonly MainThreadCandidate[], cho
   return chosen && open(chosen) ? { mainThreadChoice: chosen.threadId, mainThreadKept: undefined } : null;
 }
 
-/** The thread to save as a bot's choice so its main thread stays put: nothing while the saved one is open. A bot that
- * never had one keeps the thread it showed until now: the open one a person last wrote in, else the selected one, else
- * the oldest open one. One whose saved thread was archived or deleted moves to the oldest open conversation a person
- * started, else the oldest open one, and reopening the old one moves nothing. */
+/** Clearing, archiving or deleting the main thread uses the same replacement.
+ * Keeping that replacement means reopening the old main does not take it back. */
 export function mainThreadToKeep(tasks: readonly MainThreadCandidate[], chosenId?: string, selectedId?: string): string | undefined {
   const live = tasks.filter(open);
-  if (chosenId) return live.some((task) => task.threadId === chosenId) ? undefined : oldestThread(live.filter((task) => !task.openedBy)) ?? oldestThread(live);
+  if (chosenId && live.some((task) => task.threadId === chosenId)) return undefined;
   const asked = live.reduce<MainThreadCandidate | undefined>(
     (latest, task) => ((task.askedAt ?? -1) > (latest?.askedAt ?? -1) ? task : latest), undefined,
   );
@@ -58,4 +63,18 @@ export function memoryHomeThread(tasks: readonly MainThreadCandidate[], chosenId
   const conversations = tasks.filter((task) => !task.routineRunId);
   if (chosenId && conversations.some((task) => task.threadId === chosenId && task.archivedAt === undefined)) return chosenId;
   return conversations.reduce<MainThreadCandidate | undefined>((oldest, task) => (!oldest || task.createdAt < oldest.createdAt ? task : oldest), undefined)?.threadId;
+}
+
+interface TitledThread {
+  threadId: string;
+  title: string;
+  titleMode?: "automatic" | "manual";
+  titleFromFirstMessage?: true;
+}
+
+/** Clients see the main thread as MAIN_THREAD_TITLE until a person names it, never its first message or a generated title.
+ * A title from before titleMode existed counts as a person's unless it is the factory one or came from the first message. */
+export function withMainThreadTitle<T extends TitledThread>(tasks: T[], mainThreadId: string | undefined): T[] {
+  const automatic = (task: T) => task.titleMode === "automatic" || (task.titleMode === undefined && (task.titleFromFirstMessage === true || task.title === UNTITLED_THREAD || task.title === UNTITLED_TASK));
+  return tasks.map((task) => (task.threadId === mainThreadId && automatic(task) ? { ...task, title: MAIN_THREAD_TITLE } : task));
 }

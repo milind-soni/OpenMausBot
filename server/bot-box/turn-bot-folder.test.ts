@@ -2,11 +2,12 @@
 // must still have the bot's own folder (workspaces/<bot>, where the server saves a request_credential file) and its
 // conversation folder (task-workspaces/<bot>/<thread>, handed-off files), and never another bot's. bubblewrap is a
 // stand-in that runs nothing; the plan is what a real one is given.
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { attachmentsForBox } from "../box-attachments.ts";
 import { DATA_DIR } from "../config.ts";
 import { runInTurn } from "../crash-guard.ts";
 import { boxedSpawn, sharedBoxScope } from "../procs.ts";
@@ -96,11 +97,36 @@ describe.skipIf(process.platform === "win32")("a turn's box in a configured proj
     expect(visibleInBox(room, workspaceDir(BOT))).toBe("none");
   });
 
-  it("never lets two bots' turns in one project folder share an engine process", () => {
+  it("shows a project upload read-only to the sending conversation, not another in the same folder", () => {
+    const uploads = join(DATA_DIR, "attachments"), upload = join(uploads, "abc123.bin");
+    mkdirSync(uploads, { recursive: true });
+    const bytes = Buffer.from("<OFX><STMTTRN></STMTTRN></OFX>\r\n");
+    writeFileSync(upload, bytes);
+    const shown = join(boxUploadsDir(DATA_DIR, BOT, turn.threadId), "abc123.bin");
+    const text = `<attached-file path="${upload}" name="statement.ofx" />`;
+    expect(attachmentsForBox(text, project)).toBe(text);
+    expect(attachmentsForBox(text, join(DATA_DIR, "workspaces"), turn)).toBe(text);
+    expect(attachmentsForBox(text, workspaceDir(OTHER), turn)).toBe(text);
+    expect(attachmentsForBox(text, join(DATA_DIR, "task-workspaces", BOT), turn)).toBe(text);
+    expect(attachmentsForBox(text, project, turn)).toBe(`<attached-file path="${shown}" name="statement.ofx" />`);
+    expect(readFileSync(shown)).toEqual(bytes);
+    for (const botThreads of [false, true]) {
+      const mine = runInTurn(turn, () => spawnIn(project, { botThreads }));
+      const other = runInTurn({ botId: BOT, threadId: "t2" }, () => spawnIn(project, { botThreads }));
+      expect(visibleInBox(mine, shown)).toBe("ro");
+      expect(visibleInBox(other, shown)).toBe("none");
+      expect(visibleInBox(mine, upload)).toBe("none");
+    }
+  });
+
+  it("shares a project engine process only within the same bot and conversation", () => {
     const mine = runInTurn(turn, () => sharedBoxScope(project));
     const theirs = runInTurn({ botId: OTHER, threadId: "t2" }, () => sharedBoxScope(project));
     expect(mine).not.toBe(theirs);
-    expect(runInTurn({ botId: BOT, threadId: "t3" }, () => sharedBoxScope(project))).toBe(mine);
+    expect(runInTurn({ botId: BOT, threadId: "t3" }, () => sharedBoxScope(project))).not.toBe(mine);
+    expect(runInTurn(turn, () => sharedBoxScope(project))).toBe(mine);
+    const nested = join(project, "task-workspaces", "team", "example");
+    expect(runInTurn(turn, () => sharedBoxScope(nested))).not.toBe(runInTurn({ botId: BOT, threadId: "t3" }, () => sharedBoxScope(nested)));
   });
 
   it("gives a turn in its bot's own folder (a room's) its own conversation's uploads read-only, and keeps conversations' processes apart", () => {

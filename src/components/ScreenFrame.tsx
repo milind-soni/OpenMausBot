@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { ZoomIn } from "lucide-react";
 
-import { AttachmentPreviewDialog, type MessageAttachmentContext, type PreviewImage } from "@/components/AttachmentPreview";
+import { LazyAttachmentPreviewDialog, type MessageAttachmentContext, type PreviewImage } from "@/components/AttachmentPreview";
+import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
+
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
 
 export function screenFramePreview(message: MessageAttachmentContext, mime = "image/png"): PreviewImage {
   const src = `/api/threads/${encodeURIComponent(message.threadId)}/messages/${encodeURIComponent(message.messageId)}/image`;
@@ -16,30 +19,38 @@ export function screenFramePreview(message: MessageAttachmentContext, mime = "im
 }
 
 export function ScreenFrame({ threadId, message }: { threadId: string; message: Message }) {
-  const [open, setOpen] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
+  const transcriptQueue = useTranscriptImageQueue();
   if (!message.hasImage && !message.png) return null;
   const image = screenFramePreview({ threadId, messageId: message.id }, message.mime);
+  const label = t("computer.screenOf", { name: productName() });
+  const queue = resolvePreviewQueue(transcriptQueue, {
+    messageId: message.id,
+    kind: "screen",
+    matchKey: message.id,
+    image,
+  });
   return (
     <div className="flex justify-start">
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        aria-label={t("attach.previewAria", { name: image.name })}
-        className="group/image relative w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] overflow-hidden rounded-2xl border border-hairline/40 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        onClick={() => setDialogQueue(queue)}
+        aria-label={t("attach.previewAria", { name: label })}
+        aria-haspopup="dialog"
+        className="inline-flex min-w-0 max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] items-center gap-2 rounded-xl border border-hairline bg-card p-1.5 pr-3 text-left text-[13px] text-ink-secondary hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
       >
         <img
           src={image.src}
-          alt={image.name}
-          className="block max-w-full transition duration-200 group-hover/image:scale-[1.015]"
+          alt=""
+          loading="lazy"
+          width={48}
+          height={32}
+          className="h-8 w-12 shrink-0 rounded-md bg-control object-contain"
         />
-        <span
-          aria-hidden
-          className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100"
-        >
-          <ZoomIn size={13} />
-        </span>
+        <span className="truncate">{label}</span>
+        <ZoomIn aria-hidden size={15} className="shrink-0" />
       </button>
-      {open && <AttachmentPreviewDialog image={image} onClose={() => setOpen(false)} />}
+      {dialogQueue && <LazyAttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? image} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </div>
   );
 }

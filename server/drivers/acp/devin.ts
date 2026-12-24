@@ -119,7 +119,7 @@ const SUPPORT: AcpSupport = {
     command: {
       darwin: "curl -fsSL https://cli.devin.ai/install.sh | bash",
       linux: "curl -fsSL https://cli.devin.ai/install.sh | bash",
-      win32: "irm https://static.devin.ai/cli/setup.ps1 | iex",
+      win32: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://static.devin.ai/cli/setup.ps1 | iex\"",
     },
     docsUrl: "https://docs.devin.ai/cli",
     signInCommand: SIGN_IN,
@@ -129,6 +129,9 @@ const SUPPORT: AcpSupport = {
   resolveModels: (env, config) => resolveDevinModels(env, config),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
+  // The Devin CLI keeps the MCP connections it opened first, so a bearer that changed with the turn is answered
+  // "unauthorized" on every agents tool until the process is replaced.
+  restartOnMcpChange: true,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
   modelVariants: true,
   pickAuthMethod: devinAuthMethod,

@@ -3,12 +3,14 @@ import type { Bot, InstanceInfo } from "@/state/store";
 
 export function instanceSupportsLocalComputer(
   instances: InstanceInfo[],
-  bot: Pick<Bot, "modelSelection">,
+  bot: Pick<Bot, "modelSelection" | "approvalMode">,
 ): boolean {
   const capabilities = instances.find(
     (instance) => instance.instanceId === bot.modelSelection.instanceId,
   )?.capabilities;
-  return capabilities?.localComputerMcp === true || capabilities?.computerMcp === true;
+  const local = capabilities?.localComputerMcp;
+  if (local !== undefined) return local === true || (local === "full-access" && bot.approvalMode === "full");
+  return capabilities?.computerMcp === true;
 }
 
 export function pageOnRemoteServer(capabilities: DesktopCapabilities): boolean {
@@ -47,6 +49,7 @@ export function localComputerDisabledReason({
         : "computer.problem.localWaylandBlocked");
     }
     if (capabilities.localComputer.reasonCode === "wayland-compositor-unsupported") return t("computer.problem.localWaylandDesktop");
+    if (capabilities.localComputer.reasonCode === "linux-hyprland-plugin-abi") return t("computer.problem.localHyprlandPluginAbi");
     if (capabilities.localComputer.reasonCode === "linux-hyprland-plugin-required") return t("computer.problem.localHyprlandPlugin");
     if (!capabilities.localComputer.enabled) return t("computer.problem.localTurnOn");
     return capabilities.localComputer.message ?? t("computer.problem.localNotReady");
@@ -164,18 +167,4 @@ export function persistedComputerSelectionMatches({
 }): boolean {
   return persistedBot.computer === computer
     && (persistedBot.cloudBackend ?? "box") === cloudBackend;
-}
-
-export function autoSelectsLocalComputer({
-  platform,
-  computer,
-  capabilitiesReady,
-  localSelectable,
-}: {
-  platform: DesktopCapabilities["host"]["platform"];
-  computer: Bot["computer"];
-  capabilitiesReady: boolean;
-  localSelectable: boolean;
-}): boolean {
-  return platform !== "linux" && computer !== "cloud" && capabilitiesReady && localSelectable;
 }

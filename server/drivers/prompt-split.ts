@@ -42,6 +42,7 @@ export function withContextNote(note: string, text: string): string {
 export interface PromptSplitReceipt {
   stable: string;
   volatile: string;
+  roster?: string;
   turnsSinceFull?: number;
   lastUsed?: number;
   peakUsed?: number;
@@ -62,11 +63,12 @@ export function readPromptSplitReceipt(scope: string, key: string): PromptSplitR
   try {
     const raw = JSON.parse(readFileSync(receiptPath(scope, key), "utf8")) as unknown;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const record = raw as { stable?: unknown; volatile?: unknown; turnsSinceFull?: unknown; lastUsed?: unknown; peakUsed?: unknown };
+      const record = raw as { stable?: unknown; volatile?: unknown; roster?: unknown; turnsSinceFull?: unknown; lastUsed?: unknown; peakUsed?: unknown };
       if (typeof record.stable === "string" && typeof record.volatile === "string") {
         return {
           stable: record.stable,
           volatile: record.volatile,
+          ...(typeof record.roster === "string" ? { roster: record.roster } : {}),
           ...(typeof record.turnsSinceFull === "number" ? { turnsSinceFull: record.turnsSinceFull } : {}),
           ...(typeof record.lastUsed === "number" && record.lastUsed > 0 ? { lastUsed: record.lastUsed } : {}),
           ...(typeof record.peakUsed === "number" && record.peakUsed > 0 ? { peakUsed: record.peakUsed } : {}),
@@ -83,9 +85,11 @@ export function writePromptSplitReceipt(scope: string, key: string, receipt: Pro
 }
 
 export function deletePromptSplitReceipt(scope: string, key: string): void {
-  try {
-    rmSync(receiptPath(scope, key));
-  } catch {}
+  try { removePromptSplitReceipt(scope, key); } catch {}
+}
+
+export function removePromptSplitReceipt(scope: string, key: string): void {
+  rmSync(receiptPath(scope, key), { force: true });
 }
 
 interface SplitTurn {
@@ -148,16 +152,26 @@ export function splitSessionPrompt(
 }
 
 /** splitSessionPrompt for an agent that holds the stable half as its session's system prompt: what the turn carries is
- * the volatile half's note alone, the whole volatile half wherever splitSessionPrompt would send the full prompt. */
+ * the volatile half's note alone, the whole volatile half wherever splitSessionPrompt would send the full prompt.
+ * `roster`: the team roster, kept out of the session's system prompt and sent as a note when it changes or with a full
+ * prompt. */
 export function splitSessionNote(
   stable: string,
   volatile: string,
   previous: PromptSplitReceipt | null,
   perTurnVolatile = false,
   reAnchorAfterTurns = 0,
+  roster?: string,
 ): { note: string; receipt: PromptSplitReceipt } {
-  const { note, receipt } = splitTurn(stable, volatile, previous, perTurnVolatile, reAnchorAfterTurns);
-  return { note, receipt };
+  const turn = splitTurn(stable, volatile, previous, perTurnVolatile, reAnchorAfterTurns);
+  if (roster === undefined) return { note: turn.note, receipt: { ...turn.receipt, ...(previous?.roster === undefined ? {} : { roster: previous.roster }) } };
+  const rosterDigest = digest(roster);
+  const hadRoster = previous?.roster !== undefined && previous.roster !== EMPTY_FINGERPRINT;
+  const rosterNote = turn.full || previous?.roster !== rosterDigest
+    ? rosterContextNote(roster, hadRoster)
+    : "";
+  const note = [turn.note, rosterNote].filter(Boolean).join("\n\n");
+  return { note, receipt: { ...turn.receipt, roster: rosterDigest } };
 }
 
 /** The stable half a per-thread process is keyed on: without the team roster (`systemRoster`), which a warm process takes
@@ -167,10 +181,22 @@ export function keyedStable(turn: Pick<SendTurnInput, "systemStable" | "systemRo
   return stable !== undefined && roster ? stable.replace(roster, "") : stable;
 }
 
+export const ROSTER_CONTEXT_NOTE_PREFIX =
+  "The team roster changed since this session started. It replaces the roster in your instructions:";
+
+export const ROSTER_CONTEXT_CLEARED_NOTE =
+  "The team roster in your instructions is out of date: it has no members now.";
+
+export function rosterContextNote(roster: string, hadRoster: boolean): string {
+  const text = roster.trim();
+  if (text) return `${ROSTER_CONTEXT_NOTE_PREFIX}\n\n${text}`;
+  return hadRoster ? ROSTER_CONTEXT_CLEARED_NOTE : "";
+}
+
 /** The team roster as it is now, before `text`, when it differs from what the process last had (`had`). */
 export function withRosterNote(text: string, roster: string, had: string): string {
   if (roster === had) return text;
-  const note = `<system-reminder>\n${roster.trim() ? `The team roster changed since this session started. It replaces the roster in your instructions:\n\n${roster.trim()}` : "The team roster in your instructions is out of date: it has no members now."}\n</system-reminder>`;
+  const note = `<system-reminder>\n${roster.trim() ? `${ROSTER_CONTEXT_NOTE_PREFIX}\n\n${roster.trim()}` : ROSTER_CONTEXT_CLEARED_NOTE}\n</system-reminder>`;
   return text ? `${note}\n\n${text}` : note;
 }
 

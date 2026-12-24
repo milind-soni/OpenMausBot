@@ -3,7 +3,7 @@ import { track } from "@/lib/analytics";
 import {
   AI_TEST_REASON, allow, CONNECT_AI_PLACE, CONNECT_AI_STEP, engineForDriver, type ConnectAiPlace, type ConnectAiStep,
 } from "@/lib/analytics-allowlist";
-import { useStore } from "@/state/store";
+import { useOptionalStoreRef } from "@/state/store-ref";
 
 /** Which first-run flow a Connect an AI control sits in. Outside one (Settings, the engine library) it is null and nothing
  * is sent. */
@@ -48,6 +48,6 @@ export function useDialogOpened(place: ConnectAiPlace | null): void {
 /** A sign-in to an AI starting inside a first-run flow; elsewhere it sends nothing. */
 export function useSignInStarted(instanceId: string) {
   const step = useConnectAiSteps(useConnectAiPlace());
-  const instances = useStore().state?.instances;
-  return () => step("sign_in_started", { driverKind: instances?.find((instance) => instance.instanceId === instanceId)?.driverKind ?? "" });
+  const store = useOptionalStoreRef();
+  return () => step("sign_in_started", { driverKind: store?.state().instances?.find((instance) => instance.instanceId === instanceId)?.driverKind ?? "" });
 }

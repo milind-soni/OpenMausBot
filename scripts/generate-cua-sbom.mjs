@@ -27,17 +27,17 @@ if (
   );
 }
 
-const SOURCE_COMMIT = "bd0e299c67dec6397b3d41a259452b2ea13a1cd5";
+const SOURCE_COMMIT = "4d37ba81f116c42285254bfcd6c8bc0c784ec8e2";
 const SOURCE_ROOT = `https://github.com/trycua/cua/tree/${SOURCE_COMMIT}/libs/cua-driver/rust`;
-const RELEASE_VERSION = "0.41.3";
+const RELEASE_VERSION = "0.63.3";
 const ARCHIVE_SHA256 =
-  "a00a7bc4a648adbcbc93bfbf5a058daf71ce8838ee172e33b197aaf649ecee14";
+  "b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78";
 const DRIVER_SHA256 =
-  "83030028e7c9e3f4d753b3b27025135d44eb8d52f562cce0aaaf95777bc1b41f";
+  "093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7";
 const CURSOR_THEME_SHA256 =
-  "d39efb960d207e7328d7a9dd48e3b6565f74be073f9c2ca8dcba86a4d0f28312";
+  "d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf";
 const CARGO_LOCK_SHA256 =
-  "02ee8ebd8415e097036870a7fd39ba379c5e0d212a116715ca0660e83116f447";
+  "e08b5e11ca901174a50b1f02fe3c8df2ad44d7bb89f399b28e9ce72008e68973";
 const INTER_LICENSE_SHA256 =
   "ecfea75d8a36217d19528567070745a516072ffe907c9fffecbab92eb3b6fc59";
 const INTER_FONT_SHA256 =
@@ -47,17 +47,20 @@ const INTER_COMMIT = "66647c0bbbe41a850d79d9c76fb13add3378940f";
 const REGISTRY_SOURCE_PREFIX =
   "registry+https://github.com/rust-lang/crates.io-index";
 
-const EXPECTED_DRIVER_REGISTRY_COUNT = 376;
+const EXPECTED_DRIVER_REGISTRY_COUNT = 383;
 const EXPECTED_CURSOR_THEME_REGISTRY_COUNT = 239;
-const EXPECTED_REGISTRY_UNION_COUNT = 381;
-// cua-telemetry lives in the separate libs/cua workspace and carries that
-// workspace's version; every other Cua package is versioned with the driver.
-const TELEMETRY_VERSION = "0.12.1";
+const EXPECTED_REGISTRY_UNION_COUNT = 388;
+// cua-agent-setup, cua-home and cua-telemetry live in the separate libs/cua
+// workspace and carry that workspace's version; every other Cua package is
+// versioned with the driver.
+const CUA_WORKSPACE_VERSION = "0.31.1";
+const CUA_WORKSPACE_PACKAGES = Object.freeze(["cua-agent-setup", "cua-home", "cua-telemetry"]);
 const EXPECTED_DRIVER_LOCAL = Object.freeze([
+  `cua-agent-setup@${CUA_WORKSPACE_VERSION}`,
   `cua-driver@${RELEASE_VERSION}`,
-  `cua-telemetry@${TELEMETRY_VERSION}`,
+  `cua-home@${CUA_WORKSPACE_VERSION}`,
+  `cua-telemetry@${CUA_WORKSPACE_VERSION}`,
   `cursor-overlay@${RELEASE_VERSION}`,
-  `pip-preview@${RELEASE_VERSION}`,
   `platform-linux@${RELEASE_VERSION}`,
 ]);
 const EXPECTED_CURSOR_THEME_LOCAL = Object.freeze([
@@ -79,6 +82,24 @@ const EXPECTED_MPL_COMPONENTS = Object.freeze([
   "uniffi_meta@0.31.0",
   "uniffi_pipeline@0.31.0",
 ]);
+// Crates whose declared license understates what they ship, clarified in
+// about.toml for that crate alone. wayland-protocols-plasma declares MIT but
+// compiles bindings from the KDE protocol definitions it bundles: 17 of its 29
+// are LGPL-2.1-or-later, plasma_window_management (the one the driver uses)
+// among them. The LGPL text is that crate's own
+// plasma-wayland-protocols/COPYING.LIB.
+const CLARIFIED_LICENSES = Object.freeze({
+  "wayland-protocols-plasma@0.3.12": Object.freeze({
+    declared: "MIT",
+    expression: "MIT AND LGPL-2.1-or-later",
+    repository: "https://github.com/smithay/wayland-rs",
+  }),
+});
+const EXPECTED_LGPL_COMPONENTS = Object.freeze([
+  "wayland-protocols-plasma@0.3.12",
+]);
+const LGPL_TEXT_SHA256 =
+  "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861";
 // Every Cua path package in the two shipped graphs (`cargo tree -e normal,build`
 // for the release target), including publish = false crates that cargo-about
 // leaves out of its local roots.
@@ -91,7 +112,6 @@ const TRYCUA_COMPONENTS = Object.freeze(
     "cua-driver-sdk",
     "cursor-overlay",
     "cursor-theme-cli",
-    "pip-preview",
     "platform-linux",
   ]
     .map((name) =>
@@ -102,14 +122,16 @@ const TRYCUA_COMPONENTS = Object.freeze(
       }),
     )
     .concat(
-      Object.freeze({
-        name: "cua-telemetry",
-        version: TELEMETRY_VERSION,
-        url: `https://github.com/trycua/cua/tree/${SOURCE_COMMIT}/libs/cua/crates/cua-telemetry`,
-      }),
+      CUA_WORKSPACE_PACKAGES.map((name) =>
+        Object.freeze({
+          name,
+          version: CUA_WORKSPACE_VERSION,
+          url: `https://github.com/trycua/cua/tree/${SOURCE_COMMIT}/libs/cua/crates/${name}`,
+        }),
+      ),
     ),
 );
-const TRYCUA_COUNT_WORD = "ten";
+const TRYCUA_COUNT_WORD = "eleven";
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -255,6 +277,22 @@ function normalizeLicense(expression, label) {
   return expression.replaceAll("/", " OR ").replace(/\s+/g, " ").trim();
 }
 
+/** The license expression the records state: the declared one, or the
+ * reviewed clarification for a crate in CLARIFIED_LICENSES. */
+function shippedLicense(pkg) {
+  const key = packageKey(pkg);
+  const clarified = CLARIFIED_LICENSES[key];
+  if (!clarified) return normalizeLicense(pkg.license ?? pkg.resolvedLicense, key);
+  if (
+    pkg.license !== clarified.declared ||
+    pkg.resolvedLicense !== clarified.expression ||
+    pkg.repository !== clarified.repository
+  ) {
+    throw new Error(`${key} no longer matches its reviewed license clarification`);
+  }
+  return clarified.expression;
+}
+
 function cargoReference(name, version) {
   return `pkg:cargo/${encodeURIComponent(name)}@${encodeURIComponent(version)}`;
 }
@@ -274,7 +312,7 @@ function registryComponent(pkg, cargoLockPackages) {
     purl: cargoReference(pkg.name, pkg.version),
     hashes: [{ alg: "SHA-256", content: locked.checksum }],
     licenses: [
-      { expression: normalizeLicense(pkg.license ?? pkg.resolvedLicense, key) },
+      { expression: shippedLicense(pkg) },
     ],
     ...(pkg.description ? { description: pkg.description } : {}),
     externalReferences: [
@@ -287,6 +325,9 @@ function registryComponent(pkg, cargoLockPackages) {
     properties: [
       { name: "openmausbot:cargo:package-id", value: pkg.id },
       { name: "openmausbot:cargo:crate-sha256", value: locked.checksum },
+      ...(CLARIFIED_LICENSES[key]
+        ? [{ name: "openmausbot:cargo:declared-license", value: CLARIFIED_LICENSES[key].declared }]
+        : []),
     ],
   };
 }
@@ -340,6 +381,7 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
   const records = new Map();
   const registryCoverage = new Set();
   const mplComponents = new Set();
+  const lgplComponents = new Set();
 
   for (const report of reports) {
     for (const license of report.licenses) {
@@ -362,6 +404,12 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
         record.usedBy.set(pkg.id, pkg);
         registryCoverage.add(pkg.id);
         if (license.id === "MPL-2.0") mplComponents.add(packageKey(pkg));
+        if (license.id.includes("LGPL")) {
+          if (sha256(license.text) !== LGPL_TEXT_SHA256) {
+            throw new Error(`${packageKey(pkg)} LGPL text differs from the reviewed COPYING.LIB`);
+          }
+          lgplComponents.add(packageKey(pkg));
+        }
       }
       records.set(recordKey, record);
     }
@@ -375,6 +423,11 @@ function mergeLicenseRecords(reports, selectedRegistry, interLicenseText) {
     mplComponents,
     EXPECTED_MPL_COMPONENTS,
     "MPL-2.0 component set",
+  );
+  assertExactSet(
+    lgplComponents,
+    EXPECTED_LGPL_COMPONENTS,
+    "LGPL component set",
   );
 
   records.set("inter-ofl-1.1", {
@@ -445,7 +498,7 @@ function renderLicenseHtml(records, registryPackages) {
     .sort((left, right) => packageKey(left).localeCompare(packageKey(right)))
     .map(
       (pkg) =>
-        `<tr data-package-id="${escapeHtml(pkg.id)}"><td><a href="${escapeHtml(componentLink(pkg))}">${escapeHtml(pkg.name)}</a></td><td>${escapeHtml(pkg.version)}</td><td><code>${escapeHtml(normalizeLicense(pkg.license ?? pkg.resolvedLicense, packageKey(pkg)))}</code></td></tr>`,
+        `<tr data-package-id="${escapeHtml(pkg.id)}"><td><a href="${escapeHtml(componentLink(pkg))}">${escapeHtml(pkg.name)}</a></td><td>${escapeHtml(pkg.version)}</td><td><code>${escapeHtml(shippedLicense(pkg))}</code></td></tr>`,
     )
     .join("\n");
   let previousId;
@@ -662,7 +715,7 @@ const registryRows = [...registryPackages.values()]
   .sort((left, right) => packageKey(left).localeCompare(packageKey(right)))
   .map((pkg) => {
     const checksum = cargoLockPackages.get(packageKey(pkg)).checksum;
-    return `| ${pkg.name.replaceAll("|", "\\|")} | ${pkg.version} | ${normalizeLicense(pkg.license ?? pkg.resolvedLicense, packageKey(pkg)).replaceAll("|", "\\|")} | \`${checksum}\` |`;
+    return `| ${pkg.name.replaceAll("|", "\\|")} | ${pkg.version} | ${shippedLicense(pkg).replaceAll("|", "\\|")} | \`${checksum}\` |`;
   });
 const trycuaRows = TRYCUA_COMPONENTS.map(
   ({ name, version }) => `| ${name} | ${version} | MIT |`,
@@ -677,6 +730,16 @@ const mplSourceRows = EXPECTED_MPL_COMPONENTS.map((component) => {
       `Cargo.lock has no checksum for MPL component ${component}`,
     );
   return `- [${component} source](https://crates.io/api/v1/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}/download) — crate SHA-256 \`${checksum}\`;`;
+});
+const lgplRows = EXPECTED_LGPL_COMPONENTS.map((component) => {
+  const separator = component.lastIndexOf("@");
+  const name = component.slice(0, separator);
+  const version = component.slice(separator + 1);
+  const checksum = cargoLockPackages.get(component)?.checksum;
+  if (!checksum)
+    throw new Error(`Cargo.lock has no checksum for LGPL component ${component}`);
+  const { declared, repository } = CLARIFIED_LICENSES[component];
+  return `\`${name}\` ${version} is declared ${declared} by the crate, but it compiles Rust bindings from the KDE Plasma Wayland protocol definitions it bundles. The one the driver uses, \`plasma_window_management\`, and 16 others are LGPL-2.1-or-later, so the records state \`${CLARIFIED_LICENSES[component].expression}\`. The LGPL-2.1 text is the crate's own \`plasma-wayland-protocols/COPYING.LIB\` (SHA-256 \`${LGPL_TEXT_SHA256}\`), reproduced in \`THIRD_PARTY_LICENSES.html\`. Source: [${component}](https://crates.io/api/v1/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}/download) (crate SHA-256 \`${checksum}\`), repository ${repository}.`;
 });
 const notices = `# Cua Driver ${RELEASE_VERSION} third-party notices
 
@@ -697,6 +760,10 @@ The shipped build graph contains exactly the following MPL-2.0 components. Their
 ${mplSourceRows.join("\n")}
 
 The complete MPL-2.0 text and package copyright notices appear in \`THIRD_PARTY_LICENSES.html\`. These files remain under their original licenses; OpenMausBot's and Cua's MIT licenses do not replace them.
+
+## LGPL-2.1-or-later protocol definitions
+
+${lgplRows.join("\n")}
 
 ## Scope and method
 

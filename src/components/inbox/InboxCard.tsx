@@ -1,8 +1,9 @@
+import { useSharedClock } from "@/lib/shared-clock";
 // On a Team Cloud, in the person's inbox chat: one card that keeps what waits on them in view. It sits under the newest
 // line that needed them and updates in place: how many need them and how many are news, the newest few that need them
 // with their answers right there (the line it sits under answers on its own card), and the way into the whole inbox.
 // With nothing open it shrinks to one line.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, CornerUpLeft, Inbox } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { cn } from "@/lib/cn";
@@ -62,11 +63,7 @@ function Answers({ row, view }: { row: InboxRow; view: InboxView }) {
 
 export function InboxCard({ view }: { view: InboxView }) {
   const { run } = useInboxActions(view);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useSharedClock(60_000);
   const counts = tabCounts(view);
   const rows = rowsIn(view, "needs-you").slice(0, CARD_ROWS);
   const openRow = (row: InboxRow) => openInbox({ reading: row.id });

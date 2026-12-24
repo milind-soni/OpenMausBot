@@ -8,6 +8,7 @@ import { launchVerificationServer, runControlOmb, verificationServerEnvironment 
 import { request } from "../scripts/mcp-server.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readRegistry } from "./testing/registry.ts";
+import { serverLine } from "./server-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readUsage } from "./usage-ledger.ts";
 
@@ -179,6 +180,8 @@ it("automatically folds old exchanges while keeping the two latest and the incom
   expect(prompt).toContain("SECOND_EXCHANGE keep verbatim");
   expect(prompt).toContain("THIRD_EXCHANGE correction -5 != 5");
   expect(prompt).toContain("INCOMING do not summarize this request");
+  expect(prompt).toContain("was compacted and is continuing in a fresh engine session");
+  expect(prompt).not.toContain("switched this bot over to you");
   expect(f.turns().at(-1).resumed).toBe(false);
   await expect.poll(f.summarizing, { message: "the status line says it is summarizing, then stops saying it" }).toEqual([true, false]);
 }), 70_000);
@@ -209,14 +212,16 @@ it("Stop cancels a stalled summary without writing a late record or starting an 
 }, true), 60_000);
 
 it.each([
-  { native: undefined, tokens: 190_000, compactions: 1 },
-  { native: "100000", tokens: 95_000, compactions: 1 },
-  { native: "off", tokens: 190_000, compactions: 0 },
-  { native: "auto", tokens: 190_000, compactions: 0 },
-])("respects the selected account's native compaction setting ($native)", ({ native, tokens, compactions }) => fixture(async f => {
+  { native: undefined, tokens: 190_000, compactions: 1, model: "claude-sonnet-4-6[1m]" },
+  { native: "100000", tokens: 95_000, compactions: 1, model: "claude-sonnet-4-6[1m]" },
+  { native: "off", tokens: 190_000, compactions: 0, model: "claude-sonnet-4-6[1m]" },
+  { native: "auto", tokens: 190_000, compactions: 0, model: "claude-sonnet-4-6[1m]" },
+  { native: "400000", tokens: 222_317, compactions: 0, model: "claude-opus-5-6" },
+  { native: "400000", tokens: 222_317, compactions: 0, model: "claude-haiku-5-5" },
+])("respects the selected account's native compaction setting ($native) on $model", ({ native, tokens, compactions, model }) => fixture(async f => {
   if (native !== undefined) await claudeEnvironment(f, { OMB_CLAUDE_AUTOCOMPACT: native });
   await f.api(`/api/bots/${f.bot.id}/tasks/${f.thread}`, {
-    modelSelection: { instanceId: "claude", model: "claude-sonnet-4-6[1m]" },
+    modelSelection: { instanceId: "claude", model },
   }, "PATCH");
   for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction", "INCOMING follow-up"]) await f.send(text);
   expect(f.task().usage.context).toMatchObject({ tokens, window: 1_000_000 });
@@ -226,7 +231,10 @@ it.each([
   else expect(launch.argv[launch.argv.indexOf("--autocompact") + 1]).toBe(native ?? "200000");
   if (compactions) {
     await f.send("NEXT keep the native headroom after the first fold");
-    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(2);
+    // The fake reports the same reading every turn, so the first harness fold never shrank the context it measured:
+    // refolding would thrash, and the guard says so once instead of folding again.
+    expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(1);
+    expect((await f.messages()).some(m => m.kind === "activity" && m.tool?.name === serverLine(undefined, "server.compaction.thrashing"))).toBe(true);
     expect(f.turns().at(-1).resumed).toBe(false);
   }
 }, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }), 90_000);
@@ -314,7 +322,7 @@ async function codexSetup(fakeEnv: NodeJS.ProcessEnv) {
     const cursor = () => task().resumeCursors.codex as string;
     const longConversation = async () => {
       for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction"]) await send(text);
-      await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_000, window: 272_000 });
+      await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_003, window: 272_000 });
       await expect.poll(() => cursor()).toMatch(/^codex-thread-/);
       expect(await folds()).toHaveLength(0);
     };
@@ -366,10 +374,14 @@ const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup
   await f.send("FOURTH after compaction");
   const next = f.turnTexts().at(-1)!;
   expect(f.calls("thread/start")).toHaveLength(1);
-  expect(next).toEqual({ pid, thread: session, text: "FOURTH after compaction" });
+  // Codex's compaction summarizes the turns that carried OpenMausBot's context note, so the next turn sends it again once,
+  // ahead of the message, on the same process and thread. Nothing of the conversation itself is resent or folded.
+  expect(next).toMatchObject({ pid, thread: session });
+  expect(next.text).toMatch(/^Context from OpenMausBot updated since this conversation started;[\s\S]*\n\nFOURTH after compaction$/);
+  expect(next.text).not.toContain("FIRST");
   expect(await f.folds()).toHaveLength(0);
   expect(f.cursor()).toBe(session);
-  await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_000 });
+  await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_003 });
 };
 
 const foldedToNewThread = async (f: Awaited<ReturnType<typeof codexSetup>>, oldSession: string, requests = 0) => {
@@ -485,7 +497,7 @@ it("writes nothing, and folds nothing, when the effort the thread holds was set 
   expect(f.calls("thread/compact/start")).toHaveLength(1);
   expect(await f.engineRows()).toHaveLength(0);
   expect(await f.folds()).toHaveLength(0);
-  expect(f.task().usage.context).toMatchObject({ tokens: 270_000 });
+  expect(f.task().usage.context).toMatchObject({ tokens: 270_003 });
   expect(f.cursor()).toBe(session);
   await expect.poll(() => f.usageRows().length).toBe(4);
 }), 90_000);

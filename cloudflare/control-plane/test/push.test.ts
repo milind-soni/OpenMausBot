@@ -19,6 +19,39 @@ const TOKEN_B = "b2".repeat(32);
 
 type TestWorker = ReturnType<typeof createWorker>;
 
+const RAW_STATEMENT = Symbol("raw-statement");
+function countD1Trips(baseEnv: Env): { env: Env; getTrips: () => number; reset: () => void } {
+  let trips = 0;
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === RAW_STATEMENT) return target;
+      if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+      if (property === "first" || property === "all" || property === "run" || property === "raw") {
+        return (...args: unknown[]) => {
+          trips += 1;
+          return (target[property] as (...rest: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const db = new Proxy(baseEnv.DB, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrap(target.prepare(sql));
+      if (property === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          trips += 1;
+          return target.batch(statements.map((each) => (each as unknown as Record<symbol, D1PreparedStatement>)[RAW_STATEMENT] ?? each));
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { env: { ...baseEnv, DB: db } as Env, getTrips: () => trips, reset: () => { trips = 0; } };
+}
+
 interface ApnsCall {
   url: string;
   headers: Record<string, string>;
@@ -155,6 +188,18 @@ describe("phone push relay", () => {
 
     expect((await send(worker, testEnv, mine.credential)).status).toBe(202);
     expect(apns.calls).toHaveLength(1);
+  });
+
+  it("enforces both send rate limits in one D1 round trip (4 total for a push send)", async () => {
+    const key = await apnsKey();
+    const testEnv = await pushEnv(key.privateKeyPem);
+    const apns = fakeApns();
+    const worker = createWorker(fetch, apns.fetch);
+    const { credential } = await installation(worker, testEnv, "push-trips@example.test");
+    expect((await register(worker, testEnv, credential)).status).toBe(200);
+    const counted = countD1Trips(testEnv);
+    expect((await send(worker, counted.env, credential)).status).toBe(202);
+    expect(counted.getTrips()).toBe(4);
   });
 
   it("signs an ES256 provider token and sends a content-free alert", async () => {

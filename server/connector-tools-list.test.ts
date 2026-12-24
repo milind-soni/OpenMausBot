@@ -230,3 +230,115 @@ describe("paginated tools/list fallback", () => {
     }
   });
 });
+
+describe("bounded tools/list cache", () => {
+  it("evicts the oldest backend once the cache exceeds its cap", async () => {
+    const req = (id: string) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+    const ok = (id: string, name: string) => Response.json({ jsonrpc: "2.0", id, result: { tools: [{ name }] } });
+    await withToolsListFallback("evict-oldest-0", req("seed-0"), async () => ok("seed-0", "tool-0"));
+    for (let i = 1; i <= 130; i++) {
+      await withToolsListFallback(`evict-oldest-${i}`, req(`seed-${i}`), async () => ok(`seed-${i}`, `tool-${i}`));
+    }
+    const oldest = await withToolsListFallback("evict-oldest-0", req("retry-0"), async () => new Response(null, { status: 503 }));
+    expect(oldest.status).toBe(503);
+    const newest = await withToolsListFallback("evict-oldest-130", req("retry-130"), async () => new Response(null, { status: 503 }));
+    expect(newest.status).toBe(200);
+    expect(await newest.json()).toEqual({ jsonrpc: "2.0", id: "retry-130", result: { tools: [{ name: "tool-130" }] } });
+  });
+
+  it("keeps a long list's first pages past the page cap, so a fallback walk can still start", async () => {
+    const backend = "many-pages";
+    const page = (id: string, cursor?: string) => ({ jsonrpc: "2.0", id, method: "tools/list", params: cursor === undefined ? {} : { cursor } });
+    const reply = (id: string, name: string, nextCursor?: string) => Response.json({ jsonrpc: "2.0", id, result: { tools: [{ name }], nextCursor } });
+    const down = async () => new Response(null, { status: 503 });
+    await withToolsListFallback(backend, page("first"), async () => reply("first", "tool-0", "c1"));
+    for (let i = 1; i <= 20; i++) await withToolsListFallback(backend, page(`p${i}`, `c${i}`), async () => reply(`p${i}`, `tool-${i}`, `c${i + 1}`));
+    expect(await (await withToolsListFallback(backend, page("retry-first"), down)).json()).toMatchObject({ result: { tools: [{ name: "tool-0" }] } });
+    expect(await (await withToolsListFallback(backend, page("retry-15", "c15"), down)).json()).toMatchObject({ result: { tools: [{ name: "tool-15" }] } });
+    expect((await withToolsListFallback(backend, page("retry-16", "c16"), down)).status).toBe(503);
+  });
+});
+
+describe("transient tools/list failures", () => {
+  const request = (id: string, cursor?: string) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/list",
+    ...(cursor === undefined ? {} : { params: { cursor } }),
+  });
+  const ok = (id: string, name: string, nextCursor?: string) =>
+    Response.json({ jsonrpc: "2.0", id, result: { tools: [{ name }], ...(nextCursor === undefined ? {} : { nextCursor }) } });
+
+  it("retries a network failure and a 502 before caching the successful list", async () => {
+    const backend = "transient-first-list";
+    let calls = 0;
+    const response = await withToolsListFallback(backend, request("first"), async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("fetch failed");
+      if (calls === 2) return new Response("bad gateway", { status: 502 });
+      return ok("first", "read_notes");
+    }, { sleep: async () => {} });
+    expect(calls).toBe(3);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: "first", result: { tools: [{ name: "read_notes" }] } });
+
+    const fallback = await withToolsListFallback(backend, request("later"), async () => new Response(null, { status: 503 }), { sleep: async () => {} });
+    expect(await fallback.json()).toEqual({ jsonrpc: "2.0", id: "later", result: { tools: [{ name: "read_notes" }] } });
+  });
+
+  it("bounds retries and then serves the matching cached page", async () => {
+    const backend = "bounded-transient-list";
+    await withToolsListFallback(backend, request("seed"), async () => ok("seed", "read_notes"));
+    let calls = 0;
+    const fallback = await withToolsListFallback(backend, request("retry"), async () => {
+      calls += 1;
+      return new Response(null, { status: 503 });
+    }, { sleep: async () => {} });
+    expect(calls).toBe(3);
+    expect(await fallback.json()).toEqual({ jsonrpc: "2.0", id: "retry", result: { tools: [{ name: "read_notes" }] } });
+  });
+
+  it("does not retry or mask a deterministic refusal with a cached list", async () => {
+    const backend = "deterministic-list-refusal";
+    await withToolsListFallback(backend, request("seed"), async () => ok("seed", "read_notes"));
+    let calls = 0;
+    const refused = await withToolsListFallback(backend, request("retry"), async () => {
+      calls += 1;
+      return new Response("forbidden", { status: 403 });
+    }, { sleep: async () => {} });
+    expect(calls).toBe(1);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toBe("forbidden");
+
+    const unavailable = await withToolsListFallback(backend, request("later"), async () => new Response(null, { status: 503 }), { sleep: async () => {} });
+    expect(await unavailable.json()).toMatchObject({ id: "later", result: { tools: [{ name: "read_notes" }] } });
+  });
+
+  it("retries the same continuation cursor without substituting another page", async () => {
+    const backend = "transient-continuation-page";
+    await withToolsListFallback(backend, request("seed"), async () => ok("seed", "read_notes", "second"));
+    let calls = 0;
+    const second = await withToolsListFallback(backend, request("second", "second"), async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("fetch failed");
+      return ok("second", "write_notes");
+    }, { sleep: async () => {} });
+    expect(calls).toBe(2);
+    expect(await second.json()).toEqual({ jsonrpc: "2.0", id: "second", result: { tools: [{ name: "write_notes" }] } });
+
+    const fallback = await withToolsListFallback(backend, request("again", "second"), async () => new Response(null, { status: 502 }), { sleep: async () => {} });
+    expect(await fallback.json()).toEqual({ jsonrpc: "2.0", id: "again", result: { tools: [{ name: "write_notes" }] } });
+  });
+
+  it("stops retrying when the caller aborts", async () => {
+    const backend = "aborted-transient-list";
+    const controller = new AbortController();
+    let calls = 0;
+    const failed = await withToolsListFallback(backend, request("first"), async () => {
+      calls += 1;
+      controller.abort();
+      return new Response(null, { status: 503 });
+    }, { signal: controller.signal, sleep: async () => {} });
+    expect(calls).toBe(1);
+    expect(failed.status).toBe(503);
+  });
+});

@@ -23,6 +23,12 @@ const files: SignInFiles = {
   isDirectory: (path) => { try { return statSync(path).isDirectory(); } catch { return false; } },
 };
 
+export function serverOnlyHomePaths(home: string, dataDir: string, fs: SignInFiles = files): string[] {
+  const realHome = fs.realpath(home) ?? resolve(home), realData = fs.realpath(dataDir) ?? resolve(dataDir);
+  return SERVER_ONLY_HOME_FOLDERS.map((name) => fs.realpath(join(realHome, name)))
+    .filter((path): path is string => path !== null && under(path, realHome) && !under(path, realData) && fs.isDirectory(path));
+}
+
 /** Only paths that exist now: bubblewrap makes a missing mount target, which in a read-write HOME would leave an empty
  * sign-in file on the server's own disk. Real paths, so a link into HOME is masked where it points; returned under HOME
  * as the box has it. */
@@ -55,7 +61,7 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
     aliases.add(alias);
     if (!ownFiles.has(real) && !masked.includes(real)) masked.push(real);
   }
-  const hidden = SERVER_ONLY_HOME_FOLDERS.map((name) => fs.realpath(join(home, name))).filter((path): path is string => path !== null && inHome(path) && fs.isDirectory(path));
+  const hidden = serverOnlyHomePaths(home, dataDir, fs);
   // Security: every folder between HOME and a sign-in, and between HOME and each name it is reached by, is a mount point
   // too, so a bot cannot rename one away and leave the file at a path the next box does not mask.
   const folders = new Set<string>();

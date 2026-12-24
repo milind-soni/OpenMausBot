@@ -1,4 +1,4 @@
-import { openExternalLink } from "./app-links";
+import { openExternalLink, safeHttpUrl } from "./app-links";
 
 export interface PendingAuthorization {
   url: string;
@@ -39,8 +39,10 @@ export function reserveConnectionPage() {
         return !cancelled;
       }
       if (!page || page.closed) return false;
+      const target = safeHttpUrl(url);
+      if (!target) return false;
       try {
-        page.location.replace(url);
+        page.location.replace(target);
         navigated = true;
         return true;
       } catch {

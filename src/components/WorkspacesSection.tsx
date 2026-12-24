@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, RefreshCw } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatUsd, hasFiniteCost } from "@/lib/usage";
@@ -34,7 +35,7 @@ export function WorkspacesTable({ fleet, onAct, busy }: { fleet: FleetView; onAc
   if (fleet.workspaces.length === 0) return <div className="text-[13px] text-ink-secondary">{t("workspaces.empty", { domain: fleet.domain })}</div>;
   return (
     <div className="flex flex-col">
-      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-5 border-b border-hairline/40 pb-2 text-[12px] font-medium uppercase tracking-wide text-ink-secondary">
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-5 border-b border-hairline/40 pb-2 text-[12px] font-medium text-ink-secondary">
         <span>{t("workspaces.colWorkspace")}</span>
         <span className="text-right">{t("workspaces.colState")}</span>
         <span className="text-right">{t("workspaces.colMonth")}</span>
@@ -175,7 +176,7 @@ function UsersForm({ slug, onDone }: { slug: string; onDone: (log: string[]) => 
 }
 
 export function WorkspacesSection({ load = fetchFleet }: { load?: () => Promise<FleetView> }) {
-  const { state } = useStore();
+  const available = useStoreSelector((s) => workspacesAvailable(s.config));
   const [fleet, setFleet] = useState<FleetView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -242,7 +243,7 @@ export function WorkspacesSection({ load = fetchFleet }: { load?: () => Promise<
     }
   };
 
-  if (!workspacesAvailable(state.config)) return null;
+  if (!available) return null;
   return (
     <div className="flex flex-col gap-5">
       <Card title={t("workspaces.title")} subtitle={t("workspaces.subtitle")}>

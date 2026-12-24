@@ -1,4 +1,6 @@
 import { EffortRow, ModelPicker } from "../ModelPicker";
+import { PlacedModelPill } from "../PlacedModelPill";
+import { isPlaceId } from "@/lib/place-chat";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { type Bot, type InstanceInfo } from "@/state/store";
@@ -6,20 +8,23 @@ import { useBotEditor } from "./BotEditorContext";
 import { ProposalStatus } from "./ProposalStatus";
 import { CheckWorkSetting } from "./CheckWorkSetting";
 import { ThreadModelsLine } from "../ThreadModelsLine";
+import { modelName } from "@/lib/simple-model-menu";
 import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 import { BackupReasoning } from "../BackupReasoning";
 import { backupNote } from "@/lib/engine-rail";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { MAX_CONCURRENT_BOT_THREADS } from "../../../shared/bot-threads";
+import { allowsImageInput } from "../../../shared/image-input";
 
-export function ModelSection({ bot }: { bot: Bot }) {
+export function ModelSection({ bot, defaultsMode = false }: { bot: Bot; defaultsMode?: boolean }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const { draft } = useBotEditor();
   const modelVariants = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.modelVariants;
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-xl bg-card p-4">
-        <ModelPicker
+        {isPlaceId(bot.id) ? <PlacedModelPill bot={bot} /> : <ModelPicker
           bot={bot}
           contained
           label={
@@ -31,12 +36,19 @@ export function ModelSection({ bot }: { bot: Bot }) {
               <ProposalStatus bot={bot} kind="chief" />
             </div>
           }
-        />
+        />}
         {!draft && <ThreadModelsLine bot={bot} className="mt-3" />}
+        {!draft && bot.newThreadModel && (
+          <div data-new-thread-model className="mt-3 text-[13px] text-ink-secondary">
+            {t("model.section.newThreads", { model: modelName(state.instances.find((instance) => instance.instanceId === bot.newThreadModel!.instanceId),
+              bot.newThreadModel.model, bot.newThreadModel.variant) })}
+          </div>
+        )}
         {!draft && <div className="mt-3 text-[13px] text-ink-secondary">{t("model.section.installationDefault")}</div>}
       </div>
 
       <EffortRow
+        allowPersistent={!defaultsMode}
         bot={bot}
         className="rounded-xl bg-card p-4"
         label={
@@ -50,12 +62,69 @@ export function ModelSection({ bot }: { bot: Bot }) {
           </div>
         }
       />
+      {!draft && <ImageModelRow bot={bot} />}
       {!draft && <CheckWorkSetting bot={bot} />}
       {!draft && <FallbackChain bot={bot} onChange={(fallback) => dispatch({ type: "updateBot", botId: bot.id, patch: { fallback } })} />}
-      {!draft && state.config?.cacheKeepWarm && (
+      {!draft && !isPlaceId(bot.id) && state.config?.cacheKeepWarm && (
         <KeepWarmRow bot={bot} workspaceOn={state.config.cacheKeepWarm.enabled}
           onChange={(cacheKeepWarm) => dispatch({ type: "updateBot", botId: bot.id, patch: { cacheKeepWarm } })} />
       )}
+      {!draft && state.config?.threads && state.config.cloudStarter !== true && (
+        <ThreadLimitRow bot={bot} settings={state.config.threads.maxConcurrentPerBot}
+          onChange={(maxThreads) => dispatch({ type: "updateBot", botId: bot.id, patch: { maxThreads } })} />
+      )}
+    </div>
+  );
+}
+
+export function ImageModelRow({ bot }: { bot: Bot }) {
+  const { instances } = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
+  const usable = instances
+    .filter((instance) => instance.capabilities?.images === true && instance.capabilities?.nativeImageInput === true)
+    .map((instance) => ({ instance, options: instance.models.options.filter(allowsImageInput) }))
+    .filter(({ options }) => options.length > 0);
+  const saved = bot.imageModelSelection;
+  const value = saved ? `${saved.instanceId}\u0000${saved.model}` : "";
+  const savedUsable = !saved || usable.some(({ instance, options }) => instance.instanceId === saved.instanceId && options.some((model) => model.id === saved.model));
+  const choose = (next: string) => {
+    if (!next) return void dispatch({ type: "updateBot", botId: bot.id, patch: { imageModelSelection: null } });
+    const [instanceId, model] = next.split("\u0000");
+    if (instanceId && model) dispatch({ type: "updateBot", botId: bot.id, patch: { imageModelSelection: { instanceId, model } } });
+  };
+  return (
+    <div className="rounded-xl bg-card p-4" data-image-model>
+      <label htmlFor="bot-image-model" className="text-[15px] font-medium text-ink">{t("model.imageRoute.title")}</label>
+      <div className="mt-0.5 text-[13px] text-ink-secondary">{t("model.imageRoute.help")}</div>
+      <Select id="bot-image-model" className="mt-3 max-w-full" value={value} onChange={(event) => choose(event.target.value)}>
+        <option value="">{t("model.imageRoute.same")}</option>
+        {saved && !savedUsable && (
+          <option value={value} disabled>
+            {t("model.imageRoute.unavailable", { model: modelName(instances.find((instance) => instance.instanceId === saved.instanceId), saved.model, saved.variant) })}
+          </option>
+        )}
+        {usable.map(({ instance, options }) => (
+          <optgroup key={instance.instanceId} label={instance.displayName || instance.driverKind}>
+            {options.map((option) => (
+              <option key={option.id} value={`${instance.instanceId}\u0000${option.id}`}>{option.label || option.id}</option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+      {usable.length === 0 && <p className="mt-2 text-[13px] text-ink-secondary">{t("model.imageRoute.none")}</p>}
+    </div>
+  );
+}
+
+export function ThreadLimitRow({ bot, settings, onChange }: { bot: Bot; settings: number; onChange: (value: number | null) => void }) {
+  return (
+    <div className="rounded-xl bg-card p-4" data-thread-limit>
+      <label htmlFor="bot-thread-limit" className="text-[15px] font-medium text-ink">{t("settings.threads.title")}</label>
+      <div className="mt-0.5 text-[13px] text-ink-secondary">{t("settings.threads.short")}</div>
+      <Select className="mt-3 max-w-full" id="bot-thread-limit" value={bot.maxThreads ? String(bot.maxThreads) : ""}
+        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}>
+        <option value="">{t("bot.threads.follow", { count: settings })}</option>
+        {Array.from({ length: MAX_CONCURRENT_BOT_THREADS }, (_, i) => i + 1).map((limit) => <option key={limit} value={limit}>{limit}</option>)}
+      </Select>
     </div>
   );
 }

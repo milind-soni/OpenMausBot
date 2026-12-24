@@ -31,17 +31,20 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     if (server) servers.push({ name, command: server.command, args: server.args, env: server.env ?? {} });
   };
   add("agents", turn.integrations?.agents);
-  add("composio", turn.integrations?.composio);
-  add(OWN_APPS_SERVER, turn.integrations?.composioOwn);
   add("browser", turn.integrations?.browser);
   add("data", turn.integrations?.data);
   add("email", turn.integrations?.email);
+  add("icloudcalendar", turn.integrations?.icloudcalendar);
   add("device", turn.integrations?.device);
-  // Cua connections expose Cua Driver's own MCP server; a cloud turn runs on its boat, so none is mounted.
+  // Cua connections expose Cua Driver's own MCP server; a cloud computer's tools are a harness proxy on this server.
   add("computer", turn.integrations?.localComputer);
-  // User servers after the built-ins: a residual name collision keeps the built-in.
+  // The person's own servers before the connected-apps aggregation: an engine lists tools in mount order, so a dedicated
+  // server's tools come ahead of composio's pack, and a tool budget's remainder reaches them first. A residual name
+  // collision still keeps the built-in, the aggregation included.
   for (const [name, server] of Object.entries(turn.integrations?.custom ?? {})) {
-    if (servers.some((existing) => existing.name === name)) continue;
+    if (servers.some((existing) => existing.name === name)
+      || (name === "composio" && turn.integrations?.composio)
+      || (name === OWN_APPS_SERVER && turn.integrations?.composioOwn)) continue;
     const apps = appMountFor(name, turn);
     if (apps && !("url" in server)) observedCommands.set(name, apps);
     const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}) })
@@ -51,6 +54,9 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     if (!stdio) continue;
     servers.push({ name, command: stdio.command, args: stdio.args ?? [], env: stdio.env ?? {} });
   }
+  // Composio and own apps after the person's servers: the fallback when no dedicated server covers a call.
+  add("composio", turn.integrations?.composio);
+  add(OWN_APPS_SERVER, turn.integrations?.composioOwn);
   const profiled = (server: TurnStdioMcpServer) =>
     schemaProfile ? { ...server, env: { ...server.env, [TOOL_SCHEMA_PROFILE_ENV]: schemaProfile } } : server;
   const fitted = turn.toolScope === undefined ? servers.map(profiled) : servers.filter((server) => canUseMcpServer(turn.toolScope, server.name)).map((server) => {
@@ -86,7 +92,31 @@ type NameValue = Array<{ name: string; value: string }>;
 export type AcpMcpServer = { name: string; command: string; args: string[]; env: NameValue }
   | { type: "http"; name: string; url: string; headers: NameValue };
 
-const HARNESS_KINDS = ["browser", "computer", "data", "email", "device"] as const;
+/** The bearer the turn's "agents" server carries (stdio env or HTTP header); null when the turn mounts none. Behind a
+ * tool-selection gate (mcp-gate-config.ts) it rides in the gate's upstream, kept as JSON in the gate's own env. */
+export function agentsBearerOf(servers: AcpMcpServer[]): string | null {
+  const agents = servers.find((server) => server.name === "agents");
+  if (!agents) return null;
+  if (!("command" in agents)) return agents.headers.find(({ name }) => name.toLowerCase() === "authorization")?.value ?? null;
+  return stdioBearer(Object.fromEntries(agents.env.map(({ name, value }) => [name, value])), 2);
+}
+
+function stdioBearer(env: Record<string, unknown>, depth: number): string | null {
+  if (typeof env.OMB_COMMS_TOKEN === "string") return env.OMB_COMMS_TOKEN;
+  if (depth === 0) return null;
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value !== "string" || !(name === "OMB_GATE_UPSTREAM" || name.startsWith("OMB_GATE_CONFIG_"))) continue;
+    try {
+      const parsed = JSON.parse(value) as Record<string, unknown>;
+      const inner = name === "OMB_GATE_UPSTREAM" ? parsed.env : parsed;
+      const found = inner && typeof inner === "object" ? stdioBearer(inner as Record<string, unknown>, depth - 1) : null;
+      if (found !== null) return found;
+    } catch { /* not a gate's JSON */ }
+  }
+  return null;
+}
+
+const HARNESS_KINDS = ["browser", "computer", "data", "email", "device", "icloudcalendar"] as const;
 
 /** OpenMausBot's own server behind a stdio proxy, as its HTTP endpoint on this server; null for any other server (the
  * person's, or one wrapped in a tool-selection gate). */

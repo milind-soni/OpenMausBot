@@ -175,7 +175,8 @@ export class RoomTurnDeadline {
     if (this.stopLooking === null) return at;
     const gapMs = at - this.lookedAt;
     this.lookedAt = at;
-    if (gapMs <= SUSPENDED_LOOKS * ROOM_TURN_CLOCK_LOOK_MS) return at;
+    if (gapMs >= 0 && gapMs <= SUSPENDED_LOOKS * ROOM_TURN_CLOCK_LOOK_MS) return at;
+    // A backwards wall-clock correction moves both anchors too, preserving the idle time already observed.
     this.progressAt = Math.min(at, this.progressAt + gapMs);
     if (this.openWaits > 0) this.heldAt = Math.min(at, this.heldAt + gapMs);
     return at;

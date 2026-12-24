@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { InstanceInfo, ModelSelection } from "@/state/store";
-import { choiceIsSelected, modelChoices, withTypedModels } from "./model-choices";
+import { choiceIsSelected, modelChoices, modelSelectionForPick, withTypedModels } from "./model-choices";
 import { offeredEffortLevels } from "../../shared/wire";
 import { simpleModelMenu } from "./simple-model-menu";
 
@@ -14,20 +14,53 @@ const antigravity = {
   instanceId: "google",
   driverKind: "antigravityAgent",
   displayName: "Google Gemini (Antigravity)",
-  snapshot: { state: "available", version: "1.4.3" },
-  models: { default: "gemini-3.8-flash", options: [{
-    id: "gemini-3.8-flash", label: "Gemini 3.8 Flash",
+  snapshot: { state: "available", version: "1.5.26" },
+  capabilities: { modelVariants: true },
+  models: { default: "gemini-4-neon", options: [{
+    id: "gemini-4-neon", label: "Gemini 4 Neon",
+    variants: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "Extra" }],
+  }, {
+    id: "gemini-4-carbon", label: "Gemini 4 Carbon",
     variants: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }],
   }] },
 } as InstanceInfo;
 
-describe("Antigravity model choices", () => {
-  it("presents each advertised thinking level as a selectable model row", () => {
+describe("picking an Antigravity model", () => {
+  it("keeps the thinking level the conversation already has on the same model, and starts another model without one", () => {
+    const onNeon = { instanceId: "google", model: "gemini-4-neon", variant: "high" };
+    expect(modelSelectionForPick(onNeon, antigravity, "gemini-4-neon")).toEqual(onNeon);
+    expect(modelSelectionForPick(onNeon, antigravity, "gemini-4-carbon")).toEqual({ instanceId: "google", model: "gemini-4-carbon" });
+    expect(modelSelectionForPick({ instanceId: "claude", model: "opus", effort: "high" }, antigravity, "gemini-4-neon"))
+      .toEqual({ instanceId: "google", model: "gemini-4-neon" });
+  });
+});
+
+describe("Antigravity model rows for a menu with no reasoning row", () => {
+  it("gives each thinking level its own row, and marks the row the selection names", () => {
     const choices = modelChoices(antigravity, antigravity.models.options);
     expect(choices.map((choice) => choice.label)).toEqual([
-      "Gemini 3.8 Flash · Low", "Gemini 3.8 Flash · Medium", "Gemini 3.8 Flash · High",
+      "Gemini 4 Neon · Low", "Gemini 4 Neon · Medium", "Gemini 4 Neon · High", "Gemini 4 Neon · Extra",
+      "Gemini 4 Carbon · Low", "Gemini 4 Carbon · Medium", "Gemini 4 Carbon · High",
     ]);
-    expect(choiceIsSelected(choices[1]!, { instanceId: "google", model: "gemini-3.8-flash", variant: "medium" })).toBe(true);
+    const selection = { instanceId: "google", model: "gemini-4-neon" };
+    expect(choices.map((choice) => choiceIsSelected(choice, { ...selection, variant: "medium" })))
+      .toEqual([false, true, false, false, false, false, false]);
+    expect(choices.map((choice) => choiceIsSelected(choice, selection))).toEqual(choices.map(() => false));
+  });
+
+  it("leaves another engine's models alone, and matches a row when the saved selection has a level", () => {
+    const zcode: InstanceInfo = {
+      instanceId: "zcode", driverKind: "customAcp", displayName: "ZCode",
+      snapshot: { state: "available" }, capabilities: { modelVariants: true },
+      models: { default: "glm-5.3", options: [{
+        id: "glm-5.3", label: "GLM-5.3", variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }],
+      }] },
+    };
+    const choices = modelChoices(zcode, zcode.models.options);
+    expect(choices).toHaveLength(1);
+    const selection = { instanceId: "zcode", model: "glm-5.3", variant: "high" };
+    expect(choiceIsSelected(choices[0]!, selection)).toBe(true);
+    expect(choiceIsSelected(choices[0]!, { ...selection, model: "glm-5.3-flash" })).toBe(false);
   });
 });
 

@@ -66,7 +66,12 @@ test("a server's answer is kept only in the shape main relies on", () => {
     { key: "evil", kind: "bot", parts: {} },
     { key: "bot:x", kind: "spaceship", parts: {} },
   ] });
-  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" } }]);
+  // What it could not read is kept as such, never as "My Cloud has none": the item read in part, and the kind of the one it dropped.
+  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" }, garbled: true }]);
+  assert.deepEqual(parsed.unread, ["bot"]);
+  const long = `login:ex.test|${"u".repeat(500)}|app.ex3.test`;
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: long, kind: "login", label: "app.ex3.test", parts: { saved: "abc" } }] }).items.map((item) => item.key), [long], "a username of 500 characters is read");
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: `login:ex.test|${"u".repeat(1100)}`, kind: "login", parts: {} }] }), { v: 1, appVersion: null, items: [], unread: ["login"] });
   assert.equal(parseSendSummary({ v: 2, items: [] }), null);
   assert.equal(parseSendSummary(null), null);
 });
@@ -76,10 +81,10 @@ test("a bot's fields reach My Cloud without Custom approval", () => {
   const body = botPatch(ember, ["soul", "access", "team", "model"]);
   assert.deepEqual(body, { soul: "Be brief.", alwaysAllow: ["Bash(ls)"], section: "Ops", modelSelection: { instanceId: "claude", model: "m" }, requireAvailableModel: true });
   assert.ok(!Object.values(BOT_PARTS).flat().includes("cwd"), "a working folder is this computer's");
-  assert.deepEqual(parseSendState({ auto: false, clouds: { "javascript:alert(1)": {}, [CLOUD]: { off: { a: "you", b: "nonsense" }, created: { "bot:x": true, "login:y": true }, creating: { "bot:z": true, "skill:q": true }, release: [{ id: "mcp:a", digest: "d" }, { id: 3 }],
-    verified: { "t-1": { newest: "m9", rows: 9, there: 9 }, "t-2": { newest: 3 }, "bad id": { newest: "m", rows: 1, there: 1 } }, stamped: { "t-1": true, "t-2": "yes" } } } }),
-    { v: 1, clouds: { [CLOUD]: { sent: {}, off: { a: "you" }, dismissed: "", last: null, whole: null, arrived: { bots: 0, updatedBots: 0, skills: 0, logins: 0, settings: 0, onePassword: false, chats: { conversations: 0, messages: 0 } },
-      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, on: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true } } } },
+  assert.deepEqual(parseSendState({ auto: false, clouds: { "javascript:alert(1)": {}, [CLOUD]: { off: { a: "you", b: "nonsense" }, theirs: { "bot:x": ["soul"], "bot:y": ["soul", 3], "bot:z": "soul" }, brought: { "bot:x": true, "login:y": true, "bot:w": "yes" }, created: { "bot:x": true, "login:y": true }, creating: { "bot:z": true, "skill:q": true }, release: [{ id: "mcp:a", digest: "d" }, { id: 3 }],
+    verified: { "t-1": { newest: "m9", rows: 9, there: 9 }, "t-2": { newest: 3 }, "bad id": { newest: "m", rows: 1, there: 1 } }, stamped: { "t-1": true, "t-2": "yes" }, moved: "soon" } } }),
+    { v: 1, clouds: { [CLOUD]: { sent: {}, theirs: { "bot:x": ["soul"] }, off: { a: "you" }, dismissed: "", last: null, whole: null, arrived: { bots: 0, updatedBots: 0, skills: 0, logins: 0, settings: 0, onePassword: false, chats: { conversations: 0, messages: 0 } },
+      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, brought: { "bot:x": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, moved: 0, on: {}, proof: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true }, settings: {}, twins: {} } } },
     "nothing is kept of the switch that once sent by itself");
 });
 
@@ -164,7 +169,8 @@ test("a send adds a bot with its own id over one session, says what My Cloud ref
   const send = createCloudSend(sides.deps);
   const outcome = await send.send();
   assert.deepEqual(outcome.result.failed, [{ key: "bot:ember", kind: "bot", label: "ember", error: "this workspace is limited to 50 bots" }]);
-  assert.deepEqual(sides.calls, ["GET /api/cloud-send", "POST /api/bots", "GET /api/cloud-send", "logout"]);
+  // A bot My Cloud's summary lacks is looked up in its list of bots before it is taken for one to make.
+  assert.deepEqual(sides.calls, ["GET /api/cloud-send", "GET /api/bots?messages=0", "POST /api/bots", "GET /api/cloud-send", "GET /api/bots?messages=0", "logout"]);
   assert.equal(send.snapshot().last.result.failed.length, 1);
 
   const asleep = fakeSides({ localItems: [bot("ember", { soul: "s" })] });
@@ -198,6 +204,24 @@ test("an owner session is made only at the person's own Cloud, and nothing is se
   await session.call("GET", "/api/cloud-send");
   await session.close();
   assert.deepEqual(fetched.map(([url, auth]) => [url.replace(CLOUD, ""), auth]), [["/api/auth/pair", null], ["/api/cloud-send", "Bearer omb_sess_fake"], ["/api/auth/logout", "Bearer omb_sess_fake"]]);
+});
+
+test("a download given its own signal stops with it, and still within its time", async () => {
+  const signals = [], dispatchers = [];
+  const fetchImpl = async (url, init) => { signals.push(init.signal); dispatchers.push(init.dispatcher ?? null); return new Response(JSON.stringify({ token: "omb_sess_fake" }), { status: 200 }); };
+  const session = await openOwnerSession({ origin: CLOUD, grant: async () => ({ origin: CLOUD, code: "C" }) }, fetchImpl);
+  const stop = new AbortController();
+  await session.fetch("/api/workspace-backup/download/a", { timeoutMs: 3_600_000, signal: stop.signal });
+  assert.equal(signals.at(-1).aborted, false);
+  stop.abort(new Error("stalled"));
+  assert.equal(signals.at(-1).aborted, true, "the caller's signal stops it");
+  assert.equal(typeof dispatchers.at(-1)?.dispatch, "function", "and fetch's own 5-minute waits don't");
+  await session.call("GET", "/api/cloud-send/manifest");
+  assert.equal(dispatchers.at(-1), null, "a request of the usual length keeps fetch's own");
+  await session.fetch("/api/workspace-backup/download/b", { timeoutMs: 1, signal: new AbortController().signal });
+  const timed = signals.at(-1);
+  await new Promise((resolve) => { if (timed.aborted) resolve(); else timed.addEventListener("abort", resolve, { once: true }); });
+  assert.equal(timed.reason?.name, "TimeoutError", "and its time still ends it");
 });
 
 test("either page asks only for the move's line, its Try again and closing it; nothing else of a send is left", async () => {
@@ -245,7 +269,7 @@ function preload({ remote = false, activation = false } = {}) {
 }
 
 test("the bridge: either page gets only the move's line and the switch that keeps this computer's bots here; its Try again, moving a bot into a team, and turning that switch go only from the person's click on My Cloud's page", async () => {
-  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveEverything", "botMoveRetry", "openMyCloud", "keepHere", "setKeepHere", "onNotice"];
+  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];
   const local = preload();
   assert.equal(local.bridge.cloudSend, undefined);
   assert.equal(local.bridge.cloudLogins, undefined);
@@ -716,4 +740,162 @@ test("closing the move's done line closes the move's own send result with it, so
     assert.equal(after.move, undefined);
     assert.equal(after.last.seen, true, "the move's own result is not said again after the done line");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("refused bot settings stay pending in the next comparison while accepted parts advance their baseline", async () => {
+  const cloudParts = { soul: "old", title: "t1" };
+  let refuseSoul = true;
+  const store = stored();
+  store.write({ v: 1, clouds: { [CLOUD]: { sent: { "bot:ember": { soul: ["old", "old"], title: ["t1", "t1"] } } } } });
+  const localItem = bot("ember", { soul: "new", title: "t2" });
+  const cloudSummary = () => summary([bot("ember", { ...cloudParts })]);
+  const reply = (status, body) => ({ status, ok: status < 400, body });
+  const patched = [];
+  const session = {
+    call: async (method, route, body) => {
+      if (route === "/api/cloud-send" || route.startsWith("/api/cloud-send?item=")) return reply(200, cloudSummary());
+      if (method === "PATCH" && route === "/api/bots/ember") {
+        patched.push(body);
+        if (refuseSoul && "soul" in body) return reply(503, { error: "busy" });
+        if ("soul" in body) cloudParts.soul = "new";
+        if ("title" in body) cloudParts.title = "t2";
+        return reply(200, {});
+      }
+      return reply(200, {});
+    },
+    upload: async () => reply(201, {}),
+    close: async () => {},
+  };
+  const json = (value) => new Response(JSON.stringify(value), { status: 200 });
+  const send = createCloudSend({
+    local: async (route) => {
+      if (route === "/api/cloud-send") return json(summary([localItem]));
+      if (route === "/api/bots?messages=0") return json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "New soul", title: "New title" }] });
+      return new Response("{}", { status: 404 });
+    },
+    cloud: { origin: () => CLOUD, asleep: () => false, read: async () => json(cloudSummary()), open: async () => session },
+    handoff: async () => ({}),
+    store,
+  });
+
+  const before = await send.compare();
+  assert.deepEqual(before.rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "to-update", parts: ["soul", "title"] });
+
+  const partial = await send.send();
+  assert.deepEqual(partial.result.updatedBots, ["Ember"]);
+  assert.deepEqual(partial.result.notes, [{ kind: "settings", bot: "Ember" }]);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { soul: ["old", "old"], title: ["t2", "t2"] });
+
+  const afterPartial = await send.compare();
+  assert.deepEqual(afterPartial.rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "to-update", parts: ["soul"] });
+
+  // When every pending part is refused, nothing advances and the part remains pending.
+  patched.length = 0;
+  const allRefused = await send.send();
+  assert.deepEqual(allRefused.result.updatedBots, []);
+  assert.deepEqual(allRefused.result.notes, [{ kind: "settings", bot: "Ember" }]);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { soul: ["old", "old"], title: ["t2", "t2"] });
+  assert.deepEqual((await send.compare()).rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "to-update", parts: ["soul"] });
+
+  // Once My Cloud accepts the retry, the baseline advances and the next comparison is synchronized.
+  refuseSoul = false;
+  patched.length = 0;
+  const retried = await send.send();
+  assert.deepEqual(retried.result.updatedBots, ["Ember"]);
+  assert.deepEqual(retried.result.notes, []);
+  assert.deepEqual(patched, [{ soul: "New soul" }]);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { soul: ["new", "new"], title: ["t2", "t2"] });
+  assert.deepEqual((await send.compare()).rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "on-both" });
+});
+
+test("refused settings when adding a new bot stay pending until My Cloud accepts them", async () => {
+  let cloudItem = null;
+  let refuseSoul = true;
+  const store = stored();
+  const localItem = bot("ember", { name: "n1", soul: "new", title: "t2" });
+  const cloudSummary = () => summary(cloudItem ? [{ ...cloudItem, parts: { ...cloudItem.parts } }] : []);
+  const reply = (status, body) => ({ status, ok: status < 400, body });
+  const session = {
+    call: async (method, route, body) => {
+      if (route === "/api/cloud-send" || route.startsWith("/api/cloud-send?item=")) return reply(200, cloudSummary());
+      if (method === "POST" && route === "/api/bots") {
+        cloudItem = bot("ember", { name: "n1", soul: "starter", title: "-" });
+        return reply(201, { bot: { id: "ember" } });
+      }
+      if (method === "PATCH" && route === "/api/bots/ember") {
+        if (refuseSoul && "soul" in body) return reply(503, { error: "busy" });
+        if ("soul" in body) cloudItem.parts.soul = "new";
+        if ("title" in body) cloudItem.parts.title = "t2";
+        return reply(200, {});
+      }
+      return reply(200, {});
+    },
+    upload: async () => reply(201, {}),
+    close: async () => {},
+  };
+  const json = (value) => new Response(JSON.stringify(value), { status: 200 });
+  const send = createCloudSend({
+    local: async (route) => {
+      if (route === "/api/cloud-send") return json(summary([localItem]));
+      if (route === "/api/bots?messages=0") return json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "New soul", title: "New title" }] });
+      if (route === "/api/bots/ember/memory") return json({ topics: [] });
+      if (route.startsWith("/api/bots/ember/memory/file")) return json({ exists: false, text: "" });
+      return new Response("{}", { status: 404 });
+    },
+    cloud: { origin: () => CLOUD, asleep: () => false, read: async () => json(cloudSummary()), open: async () => session },
+    handoff: async () => ({}),
+    store,
+  });
+
+  const first = await send.send();
+  assert.deepEqual(first.result.bots, ["Ember"]);
+  assert.deepEqual(first.result.notes, [{ kind: "settings", bot: "Ember" }]);
+  assert.equal(store.value.clouds[CLOUD].created["bot:ember"], true);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { name: ["n1", "n1"], title: ["t2", "t2"] });
+  assert.deepEqual((await send.compare()).rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "to-update", parts: ["soul"] });
+
+  refuseSoul = false;
+  const second = await send.send();
+  assert.deepEqual(second.result.updatedBots, ["Ember"]);
+  assert.equal(store.value.clouds[CLOUD].created["bot:ember"], undefined);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { name: ["n1", "n1"], title: ["t2", "t2"], soul: ["new", "new"] });
+  assert.deepEqual((await send.compare()).rows[0], { key: "bot:ember", kind: "bot", label: "ember", id: "ember", state: "on-both" });
+});
+
+test("a setting My Cloud refuses outright is recorded as sent, so it is not resent until it changes here", async () => {
+  const cloudParts = { soul: "old", title: "t1" };
+  const store = stored();
+  store.write({ v: 1, clouds: { [CLOUD]: { sent: { "bot:ember": { soul: ["old", "old"], title: ["t1", "t1"] } } } } });
+  const cloudSummary = () => summary([bot("ember", { ...cloudParts })]);
+  const reply = (status, body) => ({ status, ok: status < 400, body });
+  const session = {
+    call: async (method, route, body) => {
+      if (route === "/api/cloud-send" || route.startsWith("/api/cloud-send?item=")) return reply(200, cloudSummary());
+      if (method === "PATCH" && route === "/api/bots/ember") {
+        if ("soul" in body) return reply(400, { error: "not taken here" });
+        if ("title" in body) cloudParts.title = "t2";
+        return reply(200, {});
+      }
+      return reply(200, {});
+    },
+    upload: async () => reply(201, {}),
+    close: async () => {},
+  };
+  const json = (value) => new Response(JSON.stringify(value), { status: 200 });
+  const send = createCloudSend({
+    local: async (route) => {
+      if (route === "/api/cloud-send") return json(summary([bot("ember", { soul: "new", title: "t2" })]));
+      if (route === "/api/bots?messages=0") return json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "New soul", title: "New title" }] });
+      return new Response("{}", { status: 404 });
+    },
+    cloud: { origin: () => CLOUD, asleep: () => false, read: async () => json(cloudSummary()), open: async () => session },
+    handoff: async () => ({}),
+    store,
+  });
+
+  const sent = await send.send();
+  assert.deepEqual(sent.result.updatedBots, ["Ember"]);
+  assert.deepEqual(sent.result.notes, [{ kind: "settings", bot: "Ember" }]);
+  assert.deepEqual(store.value.clouds[CLOUD].sent["bot:ember"], { soul: ["new", "old"], title: ["t2", "t2"] });
+  assert.equal((await send.compare()).rows[0].state, "on-both");
 });

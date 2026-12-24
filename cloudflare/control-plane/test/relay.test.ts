@@ -22,6 +22,39 @@ function relayEnv(extra: Record<string, string> = {}): Env {
   return { ...env, RELAY_TOKEN_SIGNING_KEY: b64u(seed), RELAY_ROLLOUT_PERCENT: "100", ...extra } as unknown as Env;
 }
 
+const RAW_STATEMENT = Symbol("raw-statement");
+function countD1Trips(baseEnv: Env): { env: Env; getTrips: () => number; reset: () => void } {
+  let trips = 0;
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => new Proxy(statement, {
+    get(target, property) {
+      if (property === RAW_STATEMENT) return target;
+      if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+      if (property === "first" || property === "all" || property === "run" || property === "raw") {
+        return (...args: unknown[]) => {
+          trips += 1;
+          return (target[property] as (...rest: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const db = new Proxy(baseEnv.DB, {
+    get(target, property) {
+      if (property === "prepare") return (sql: string) => wrap(target.prepare(sql));
+      if (property === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          trips += 1;
+          return target.batch(statements.map((each) => (each as unknown as Record<symbol, D1PreparedStatement>)[RAW_STATEMENT] ?? each));
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { env: { ...baseEnv, DB: db } as Env, getTrips: () => trips, reset: () => { trips = 0; } };
+}
+
 async function call(testEnv: Env, path: string, options: { body?: unknown; token?: string; method?: string; via?: TestWorker } = {}) {
   const headers = new Headers();
   if (options.token) headers.set("authorization", `Bearer ${options.token}`);
@@ -114,6 +147,16 @@ describe("relay host tokens", () => {
     expect(first.expiresAt).toBe((claims.exp as number) * 1000);
     expect(first.refreshAfter).toBe(((claims.iat as number) + 3600) * 1000);
     expect(first.nodes).toEqual(await orderNodes(fromB64u(first.hostId), { nodes: ["relay1.openmausbot.com", "relay2.openmausbot.com"], americasNodes: new Set() }, null));
+  });
+
+  it("issues a steady-state token refresh in 3 D1 round trips", async () => {
+    const { credential } = await installation("trips@example.test");
+    const counted = countD1Trips(relayEnv());
+    // First call assigns relay_host_id; second call is the steady-state hourly refresh.
+    expect((await ask(counted.env, credential)).status).toBe(200);
+    counted.reset();
+    expect((await ask(counted.env, credential)).status).toBe(200);
+    expect(counted.getTrips()).toBe(3);
   });
 
   it("admit by rollout bucket, or by name, and never a blocked installation", async () => {

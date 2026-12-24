@@ -17,10 +17,12 @@ it("previews, runs only on Run, and writes one merged result", async () => {
     const planPath = join(session.info.dataDir, "room-plan.json");
     writeFileSync(planPath, JSON.stringify({
       [bot.id]: { script: [
-        { key: "MERGE", match: ["The burst you ran"], reply: "MERGED: Acme, Globex and Initech." },
+        { key: "MERGE", match: ["The swarm you ran"], reply: "MERGED: Acme, Globex and Initech." },
         ...PARTS.map((name) => ({ key: `PART-${name}`, match: [`This part: ${name}`], reply: `${name} was founded in 1990.` })),
-        { key: "SLASH", match: ["The person used /burst for this request", "SLASH-JOB"], steps: [{ tool: "burst", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
-        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "burst", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
+        { key: "SLASH", match: ["The person used /swarm for this request", "SLASH-JOB"], steps: [{ tool: "swarm", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
+        // /burst and the burst tool are the earlier names: a person or an engine session may still use them.
+        { key: "ALIAS", match: ["The person used /swarm for this request", "ALIAS-JOB"], steps: [{ tool: "burst", arguments: { task: "Alias task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
+        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "swarm", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
       ] },
     }));
     const evidence = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
@@ -53,10 +55,14 @@ it("previews, runs only on Run, and writes one merged result", async () => {
     const inbox = await api("/api/inbox", undefined, "GET");
     expect(JSON.stringify(inbox)).toContain("MERGED: Acme, Globex and Initech.");
 
-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst SLASH-JOB: two parts");
+    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/swarm SLASH-JOB: two parts");
     await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(2);
     expect((await cards())[1]).toMatchObject({ phase: "preview", total: 2, task: "Slash task" });
-    expect((await lines()).some((message) => message.role === "user" && message.text === "/burst SLASH-JOB: two parts")).toBe(true);
+    expect((await lines()).some((message) => message.role === "user" && message.text === "/swarm SLASH-JOB: two parts")).toBe(true);
+
+    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst ALIAS-JOB: two parts");
+    await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(3);
+    expect((await cards())[2]).toMatchObject({ phase: "preview", total: 2, task: "Alias task" });
   } finally {
     await session.close();
   }

@@ -6,9 +6,12 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  APPIMAGE_URL,
   HAND_OFF_PACKAGE_TYPES,
+  foreignPackageMessage,
   linuxPackageType,
   packageInstallCommand,
+  packageManagerFor,
   shellQuote,
   stagedInstallFile,
 } from "./package-install-command.mjs";
@@ -29,6 +32,33 @@ test("every hand-off package type has a command", () => {
     assert.match(packageInstallCommand(packageType, "/tmp/pkg"), /^sudo \S+/);
   }
   assert.throws(() => packageInstallCommand("snap", "/tmp/pkg"), /No install command/);
+});
+
+test("the manager is read from this host's PATH, not from the package's marker", () => {
+  const host = (...files) => (file) => files.includes(file);
+  const arch = { env: { PATH: "/usr/local/bin:/usr/bin" }, exists: host("/usr/bin/pacman") };
+  assert.equal(packageManagerFor("deb", arch), null);
+  assert.equal(packageManagerFor("pacman", arch), "pacman");
+  assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/zypper") }), "zypper");
+  assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/dnf") }), "dnf");
+  assert.equal(packageManagerFor("rpm", { env: { PATH: "/usr/bin" }, exists: host("/usr/bin/rpm") }), "rpm", "the hand-off's own last resort");
+  // An AppImage needs none, and an empty PATH has nothing.
+  assert.equal(packageManagerFor("AppImage", arch), null);
+  assert.equal(packageManagerFor("deb", { env: { PATH: "" }, exists: () => true }), null);
+  assert.equal(packageManagerFor("toString", arch), null, "inherited names are not package types");
+});
+
+test("a host that cannot install the downloaded package is told so, with the AppImage to use instead", () => {
+  const arch = { env: { PATH: "/usr/local/bin:/usr/bin" }, exists: (file) => file.endsWith("/pacman") };
+  assert.match(foreignPackageMessage("deb", arch), /has no apt-get, so it cannot install a deb package/);
+  assert.ok(foreignPackageMessage("deb", arch).includes(APPIMAGE_URL), "the notice carries the portable build");
+  assert.match(foreignPackageMessage("rpm", arch), /has no dnf, yum, zypper/);
+  assert.equal(
+    foreignPackageMessage("deb", { env: { PATH: "/usr/bin" }, exists: (file) => file.endsWith("/apt-get") }),
+    null,
+    "a host that can install it gets the ordinary hand-off",
+  );
+  assert.equal(foreignPackageMessage("AppImage", arch), null, "an AppImage replaces itself with no package manager");
 });
 
 test("inherited Object names are not install commands", () => {

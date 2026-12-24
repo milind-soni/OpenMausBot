@@ -13,19 +13,9 @@ import {
 
 export {
   canonicalJson,
-  downgradeToV1,
-  PACKAGE_MAX_BYTES,
-  PACKAGE_VERSION,
-  PackageFormatError,
-  packageKeys,
-  packageScanFindings,
-  packageSecretFindings,
-  packageSummary,
   parsePackageDocument,
-  redactPackageSecrets,
   upgradeV1,
   type PackageDocument,
-  type PackageTrust,
 } from "../shared/package-format.ts";
 
 export const BOT_PACKAGE_MAX_SKILLS = PACKAGE_V1_MAX_SKILLS;

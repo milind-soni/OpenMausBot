@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineCompactResult, ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { CodexDriver } from "./codex.ts";
+import { CODEX_CHATGPT_INSTRUCTION_LIMIT } from "./codex-instructions.ts";
 import { flushNativeLog } from "./native.ts";
 import { NATIVE_DIR } from "../config.ts";
 
@@ -49,8 +50,8 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
   };
   const calls = (method?: string): Array<{ pid: number; method: string; params: any }> =>
     (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []).filter((call) => !method || call.method === method);
-  const runTurn = async (threadId: string, text: string, resumeCursor?: string) => {
-    const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: MODEL, ...(resumeCursor ? { resumeCursor } : {}) });
+  const runTurn = async (threadId: string, text: string, resumeCursor?: string, extra: Record<string, unknown> = {}) => {
+    const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: MODEL, ...(resumeCursor ? { resumeCursor } : {}), ...extra });
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     const started = recorder.events.find((event) => event.type === "session.started" && event.turnId === turnId) as { sessionId: string } | undefined;
     return { done, session: started!.sessionId, events: recorder.events.filter((event) => event.turnId === turnId) };
@@ -62,6 +63,11 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     flushNativeLog(threadId);
     return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.source === "codex.session").map((entry) => entry.msg);
+  };
+  const decisions = (threadId: string) => {
+    flushNativeLog(threadId);
+    return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      .filter((entry) => entry.source === "codex.instructions").map((entry) => entry.msg);
   };
   const kept = async (environment: Record<string, string> = {}, options: { cli?: string } = {}) => {
     await create(environment, options);
@@ -111,6 +117,54 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(calls("thread/start")).toHaveLength(1);
     expect(calls("thread/resume")).toHaveLength(0);
     expect(second.events.find((event) => event.type === "session.started")).toMatchObject({ sessionId: session });
+  });
+
+  it("resets accumulated developer instruction counts on compaction so later rule edits do not trip instruction overflow", async () => {
+    const baseRules = "x".repeat(40_000);
+    await create();
+    const threadId = "t-compact-instructions";
+    const first = await runTurn(threadId, "one", undefined, { systemStable: baseRules, systemVolatile: "Memory: keep quiet." });
+    const session = first.session!;
+    const edited = await runTurn(threadId, "two", session, { systemStable: `${baseRules}!`, systemVolatile: "Memory: keep quiet.", recoveryText: "History\nUser: two" });
+    expect(edited.done).toMatchObject({ ok: true });
+    expect(calls("thread/inject_items")).toHaveLength(1);
+    const pid = pidOf();
+    await until(() => calls("config/read").filter((call) => call.pid === pid).length >= 3, "the kept process's configuration re-read");
+
+    await expect(compact(threadId, session)).resolves.toEqual({ ok: true, usage: null, model: MODEL });
+
+    const after = await runTurn(threadId, "three", session, { systemStable: `${baseRules}!!`, systemVolatile: "Memory: keep quiet.", recoveryText: "History\nUser: three" });
+    expect(after.done).toMatchObject({ ok: true });
+    expect(after.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
+    expect(after.events.filter((event) => event.type === "runtime.notice")).toEqual([]);
+    expect(calls("thread/start")).toHaveLength(1);
+    const lastTurnInput = calls("turn/start").at(-1)?.params?.input as Array<{ text?: string }> | undefined;
+    expect(lastTurnInput?.[0]?.text).toContain("Memory: keep quiet.");
+  });
+
+  it("lets a ChatGPT-signed-in thread carry instruction updates past the provider cap, and still resets an API-key thread", async () => {
+    const persona = "x".repeat(60_000);
+    const editTwice = async (threadId: string) => {
+      const first = await runTurn(threadId, "one", undefined, { systemStable: persona, systemVolatile: "" });
+      return runTurn(threadId, "two", first.session, { systemStable: `${persona}!`, systemVolatile: "", recoveryText: "History\nUser: two" });
+    };
+    await create();
+    const signedIn = await editTwice("t-chatgpt-budget");
+    expect(signedIn.done).toMatchObject({ ok: true });
+    expect(signedIn.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
+    expect(calls("thread/inject_items")).toHaveLength(1);
+    expect(calls("thread/start")).toHaveLength(1);
+    expect(decisions("t-chatgpt-budget").at(-1)).toMatchObject({ instructions: "inject", limit: CODEX_CHATGPT_INSTRUCTION_LIMIT });
+    expect(closes("t-chatgpt-budget")).toEqual([]);
+    await instance.dispose();
+
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "synthetic-key" }));
+    rmSync(log, { force: true });
+    await create();
+    const apiKey = await editTwice("t-apikey-budget");
+    expect(apiKey.done).toMatchObject({ ok: true });
+    expect(apiKey.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "instruction_overflow" }]);
+    expect(calls("thread/inject_items")).toHaveLength(0);
   });
 
   it("confirms the configuration on the connection itself, after the re-read the last turn started, and before it asks to compact", async () => {

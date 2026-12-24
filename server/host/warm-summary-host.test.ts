@@ -20,8 +20,8 @@ describe("what a summary keeps", () => {
   it("keeps the person's last two messages and everything since word for word, and hands the session the rest", () => {
     const messages = [line("user", "first ask"), line("bot", "first answer"), activity("Bash"), line("user", "second ask"),
       line("bot", "second answer"), line("user", "third ask, port 9001 not 9000"), line("bot", "third answer")];
-    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", ids: ["x"] });
-    expect(state).toEqual({ session: "fork-1", config: "cfg", through: messages[1]!.id, ids: [] });
+    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", model: "gw::model-a", ids: ["x"] });
+    expect(state).toEqual({ session: "fork-1", config: "cfg", model: "gw::model-a", through: messages[1]!.id, ids: [] });
     expect(exchanges).toBe(2);
   });
 
@@ -355,6 +355,14 @@ describe("warm summaries for a Claude conversation", () => {
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
     expect(f.fold).toHaveBeenCalledWith({ threadId: "t1", botId: "b1", instanceId: "claude" }, expect.any(AbortSignal));
+  });
+
+  it("notes a fold that found nothing to summarize as skipped, not failed", async () => {
+    const f = setup({}, { native: false });
+    f.fold.mockResolvedValueOnce(false);
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.host.state("t1")?.last?.outcome).toBe("skipped: the conversation does not need a summary yet");
   });
 
   it("keeps the conversation's process alive while the person has it open, and starts a summary the next turn needs", async () => {

@@ -1,4 +1,4 @@
-import { FileText, Loader2, Repeat2 } from "lucide-react";
+import { FileText, Laptop, Loader2, Repeat2 } from "lucide-react";
 import { showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -21,7 +21,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
   /** The server cannot read its saved routines. */
   unreadable?: boolean;
   onOpen: (routine: Routine) => void;
-  onLogs: (routine: Routine) => void;
+  onLogs?: (routine: Routine) => void;
   onToggle?: (routine: Routine) => void;
 }) {
   const sorted = [...routines].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name));
@@ -34,10 +34,10 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
       const latest = latestRoutineRun(routine.id, runs);
       const said = latest && (latest.attention ? "attention" : latest.error ? "error" : latest.output ? "output" : null);
       const bot = bots?.find((candidate) => candidate.id === routine.botId);
-      const switched = onToggle !== undefined && !routineFinished(routine);
+      const switched = onToggle !== undefined && !routine.readOnly && !routineFinished(routine);
       return <article key={routine.id} className="rounded-xl border border-hairline/40 bg-card p-3.5" aria-label={routine.name}>
         <div className="flex items-start gap-2">
-          <button type="button" onClick={() => onOpen(routine)} className="min-w-0 flex-1 text-left hover:text-accent">
+          <button type="button" disabled={routine.readOnly} onClick={() => onOpen(routine)} className="min-w-0 flex-1 text-left hover:text-accent">
             <span className="block truncate text-[13px] font-semibold text-ink">{routine.name}</span>
             <span className="mt-1 block text-[12px] leading-relaxed text-ink-secondary">{bot && `${bot.name} · `}{scheduleLabel(routine.schedule)}</span>
           </button>
@@ -50,12 +50,13 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
           <div className="min-w-0 text-[12px]">
             {latest ? <><span className={routineRunTone(latest)}>{t("routines.latestRun", { status: routineRunLabel(latest) })}</span><span className="block text-[11px] text-ink-secondary">{routineDateTime(latest.finishedAt ?? latest.startedAt ?? latest.scheduledFor)}</span></> : <span className="text-ink-secondary">{t("routines.neverRun")}</span>}
           </div>
-          <button type="button" onClick={() => onLogs(routine)} aria-label={t("routines.logsFor", { name: routine.name })} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink"><FileText size={12} />{t("routines.logs")}</button>
+          {onLogs && <button type="button" onClick={() => onLogs(routine)} aria-label={t("routines.logsFor", { name: routine.name })} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink"><FileText size={12} />{t("routines.logs")}</button>}
         </div>
         {latest && said && <p className={cn("mt-2 line-clamp-2 whitespace-pre-wrap text-[12px] leading-relaxed", latest.error ? "text-danger" : "text-ink-secondary")}>{routineRunText(latest, said)}</p>}
         {!!routine.failureStreak && <p className="mt-2 text-[12px] text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</p>}
         {!!routine.noStartStreak && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-no-start="">{t("routines.noStartStreak", { count: routine.noStartStreak })}</p>}
         {routine.weekRuns && <p className="mt-2 text-[12px] text-ink-secondary">{t(routine.weekRuns.total === 1 ? "routines.weekRunsOne" : "routines.weekRuns", routine.weekRuns)}</p>}
+        {routine.useLentComputer && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary" data-routine-lent=""><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.card")}</p>}
         {routine.warning && <p className="mt-2 text-[12px] leading-relaxed text-warning">{routine.warning}</p>}
         {routine.enabled && pausedBots?.includes(routine.botId) && !heldBots?.includes(routine.botId) && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-bot-paused="">
           {t("routines.botPausedRuns")}{" "}

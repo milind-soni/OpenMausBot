@@ -71,6 +71,17 @@ describe("a failed turn one setting fixes", () => {
     expect(member).toContain("Ask the owner to raise the spend limit.");
   });
 
+  it.each([
+    "Stream ended without turnEnded — connection likely dropped mid-stream",
+    "Error: RetriableError: Stream ended without turnEnded — connection likely dropped mid-stream",
+    "Internal error: Stream ended without turnEnded — connection likely dropped mid-stream (session/prompt)",
+  ])("guides the person to continue in the same chat, beside Retry, after %s", (cause) => {
+    const html = show(failedTurnTool(cause));
+    expect(html).toContain("Check what already ran, then send a follow-up in this chat with only the work that remains.");
+    expect(html).toContain(cause);
+    expect(buttons(html).some((label) => label.includes("Retry"))).toBe(true);
+  });
+
   it("adds nothing to a failure no setting fixes, or for a bot it does not know", () => {
     expect(show(failedTurnTool("the process running this turn's AI ended — the turn was stopped"))).not.toContain("data-failed-turn-fix");
     fixture.bots = [];

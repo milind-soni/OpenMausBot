@@ -116,6 +116,20 @@ inspect() { docker inspect -f "$1" "$2" 2>/dev/null; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
 published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep "^$REPO@" | head -n 1; }
 # The released version an image is labelled with; nothing for a build of main, whose label is the branch.
+# The bots' sandbox (deploy/install.sh): an image that has it says OMB_SERVER_IMAGE=1 (OMB_IMAGE=server in builds from
+# before the rename), as the installer's image_has_sandbox reads it; scripts/server-installer.test.ts holds them equal.
+image_has_sandbox() {
+  case "$(docker image inspect -f '{{json .Config.Env}}' "$1" 2>/dev/null || true)" in
+    *'"OMB_SERVER_IMAGE=1"'* | *'"OMB_IMAGE=server"'*) return 0 ;;
+  esac
+  return 1
+}
+# An install the installer set up with the sandbox: its Compose files include compose.box.yaml, which runs the server
+# under the host's sandbox profiles and requires the sandbox.
+install_has_sandbox() {
+  case ":${COMPOSE_FILE:-$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -n 1)}:" in *:compose.box.yaml:*) return 0 ;; esac
+  return 1
+}
 image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; }
 if [ -n "$UNIT" ]; then
   # The unit's name is its container's: openmausbot.container runs openmausbot.service, container openmausbot.
@@ -386,6 +400,19 @@ pin_image() { # writes OMB_IMAGE=<ref> into .env, keeping every other line and t
   if [ -f .env ]; then cp -p .env "$tmp" && grep -v '^OMB_IMAGE=' .env >"$tmp"; else : >"$tmp" && chmod 600 "$tmp"; fi
   printf 'OMB_IMAGE=%s\n' "$1" >>"$tmp" && mv "$tmp" .env
 }
+# SECURITY: a version without the bots' sandbox, put back by a rollback, ignores compose.box.yaml's OMB_BOT_BOX=required
+# and would run every bot unconfined under its profiles (made for the sandbox, so looser than Docker's own). The rollback
+# takes compose.box.yaml out of .env's COMPOSE_FILE then, and says so; the installer run again puts it back.
+drop_sandbox_settings() {
+  local files kept tmp="$DIR/.env.update.tmp"
+  install_has_sandbox && ! image_has_sandbox "$J_previous_id" || return 0
+  files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1)
+  kept=$(printf '%s\n' "$files" | tr ':' '\n' | { grep -vx 'compose.box.yaml' || true; } | paste -sd: -)
+  cp -p .env "$tmp" && { grep -v '^COMPOSE_FILE=' .env || true; } >"$tmp" || return 1
+  if [ -n "$kept" ]; then printf 'COMPOSE_FILE=%s\n' "$kept" >>"$tmp"; fi
+  mv "$tmp" .env
+  say "$(old_name) has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox."
+}
 keep_env() {
   rm -f "$STATE/env.before" "$STATE/env.absent" "$STATE/compose.yaml.before" "$STATE/Caddyfile.before"
   if [ -f .env ]; then cp -p .env "$STATE/env.before" && chmod 600 "$STATE/env.before"; else : >"$STATE/env.absent"; fi
@@ -412,6 +439,28 @@ move_installer_layout() {
   cp -p compose.yaml "$STATE/compose.yaml.before" && cp -p Caddyfile "$STATE/Caddyfile.before" || return 1
   installer_compose >compose.yaml.update.tmp && mv compose.yaml.update.tmp compose.yaml &&
     installer_caddyfile >Caddyfile.update.tmp && mv Caddyfile.update.tmp Caddyfile
+}
+# The 404 for the platform admin route is a second wall: the server refuses that route through any proxy anyway. So a
+# Caddyfile with no single bare `handle {` to put it before (one edited by hand), or one Caddy refuses with it (checked
+# in a one-off Caddy container, `--no-deps` so the server stays down), is left as it was, and the update goes on.
+protect_platform_admin() {
+  rm -f "$STATE/Caddyfile.before"
+  cp -p Caddyfile Caddyfile.update.tmp && installer_caddyfile | awk '
+    NR == FNR {
+      if (/^[[:space:]]*@platform_admin /) copying = 1
+      if (copying) rule = rule $0 ORS
+      if (copying && /^[[:space:]]*}/) copying = 0
+      next
+    }
+    /^[[:space:]]*handle[[:space:]]*[{][[:space:]]*$/ { print rule; matches++ }
+    { print }
+    END { if (matches != 1 || !rule) exit 1 }
+  ' - Caddyfile >Caddyfile.update.tmp &&
+    compose run --rm --no-deps -T -v "$PWD/Caddyfile.update.tmp:/etc/caddy/Caddyfile.update:ro" caddy \
+      caddy validate --config /etc/caddy/Caddyfile.update --adapter caddyfile </dev/null >>"$LOG" 2>&1 &&
+    cp -p Caddyfile "$STATE/Caddyfile.before" && mv Caddyfile.update.tmp Caddyfile && return 0
+  rm -f Caddyfile.update.tmp "$STATE/Caddyfile.before"
+  return 1
 }
 installer_compose() {
   cat <<'COMPOSE'
@@ -451,6 +500,8 @@ services:
       OMB_PHONE_RELAY:
       # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
       OMB_LICENSE_KEY:
+      # Raises the most bots one workspace holds from 100, up to 10000, when .env sets it.
+      OMB_MAX_WORKSPACE_BOTS:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s
@@ -496,6 +547,14 @@ installer_caddyfile() {
 	# through unchanged: the receiver routes on /hooks/<id>.
 	handle /hooks/* {
 		reverse_proxy unix//run/openmausbot/hooks.sock
+	}
+
+	# The embedded platform's admin route provisions tenants: never from the
+	# internet. The server refuses it through any proxy too unless
+	# OMB_PLATFORM_ADMIN_ORIGIN names an admin origin this edge does not serve.
+	@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$
+	handle @platform_admin {
+		respond 404
 	}
 
 	handle {
@@ -655,6 +714,7 @@ roll_back() { # why, exit code when the old version is back
   fi
   if ! docker volume inspect "$J_backup" >/dev/null 2>&1; then
     restore_env
+    drop_sandbox_settings
     pin_previous
     compose up -d --no-build >>"$LOG" 2>&1
     rm -f "$JOURNAL" "$LAST"
@@ -668,6 +728,7 @@ roll_back() { # why, exit code when the old version is back
     exit 2
   fi
   restore_env
+  drop_sandbox_settings
   pin_previous
   compose up -d --no-build >>"$LOG" 2>&1
   if [ "$(inspect '{{.Image}}' "$(container)")" != "$J_previous_id" ]; then
@@ -938,6 +999,12 @@ if [ "$J_target_id" = "$J_previous_id" ]; then
   say "This server already runs $(new_name). Nothing to do."
   exit 0
 fi
+# SECURITY: an image without the sandbox ignores OMB_BOT_BOX=required, and under compose.box.yaml's profiles (made for the
+# sandbox, so looser than Docker's own) it would run every bot unconfined. --allow-older does not lift this.
+if install_has_sandbox && ! image_has_sandbox "$J_target_id"; then
+  abandon
+  refuse "This install runs its bots in the sandbox, and $(new_name) has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again."
+fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
   abandon
   say "$(older_reason)"
@@ -988,9 +1055,12 @@ phase swap
 rm -f "$LAST"
 drop_older_copies
 say "Starting $(new_name)…"
+refresh_edge=no
 if old_installer_layout; then
   if move_installer_layout; then say "Caddy moves to its own container, so HTTPS stays up whenever the server restarts on its own."
   else roll_back "The installer's compose.yaml and Caddyfile could not be rewritten (see $LOG)." 1; fi
+elif [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && [ -f Caddyfile ] && ! grep -qF 'handle @platform_admin' Caddyfile; then
+  if protect_platform_admin; then refresh_edge=yes; fi
 fi
 pin_image "$J_target"
 # Where Caddy waits for a healthy server (a Compose file from before Caddy had its own container), `up` itself waits,
@@ -1000,6 +1070,9 @@ if ! compose up -d --no-build >>"$LOG" 2>&1 && [ "$(inspect '{{.Image}}' "$(cont
   roll_back "$STORE could not start $(new_name) (see $LOG)." 1
 fi
 
+if [ "$refresh_edge" = yes ]; then
+  compose up -d --no-build --no-deps --force-recreate caddy >>"$LOG" 2>&1 || roll_back "Could not reload Caddy (see $LOG)." 1
+fi
 phase wait
 say "Waiting for it to answer and to be able to start bots…"
 if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then

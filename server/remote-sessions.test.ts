@@ -1,10 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { request } from "node:http";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 
 import { PAIRING_LOCKOUT } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -111,11 +113,44 @@ const header = (headers: Record<string, string | string[] | undefined>, name: st
   return Array.isArray(v) ? v.join("\n") : (v ?? "");
 };
 
+async function refusedFeed(headers: Record<string, string>): Promise<number> {
+  const ws = new WebSocket(`${BASE}/api/events`, { headers });
+  try {
+    const result = await Promise.race([
+      once(ws, "unexpected-response").then(([, res]) => { res.resume(); return res.statusCode as number; }),
+      once(ws, "open").then(() => { throw new Error("unexpectedly subscribed"); }),
+    ]);
+    return result;
+  } finally { ws.on("error", () => {}); ws.terminate(); }
+}
 async function pairingCode(scopes?: string[]): Promise<{ code: string; credential: string; url: string | null; inviteUrl: string | null; serverName: string; hint: string | null }> {
   const opened = await call("/api/auth/pairing", { method: "POST", body: JSON.stringify(scopes ? { scopes } : {}) });
   expect(opened.status).toBe(200);
   return opened.body;
 }
+
+it("admits only a same-origin paired browser to the event socket", async () => {
+  const source = "10.0.0.88";
+  const origin = `http://${REMOTE_HOST}`;
+  const opened = await pairingCode(["client"]);
+  const paired = await call("/api/auth/pair", { method: "POST", headers: remote(source), body: JSON.stringify({ code: opened.code, cookie: true }) });
+  expect(paired.status).toBe(200);
+  const cookie = header(paired.headers, "set-cookie").split(";")[0]!;
+  expect(await refusedFeed(remote(source, { origin }))).toBe(403);
+  expect(await refusedFeed({ origin: BASE })).toBe(401);
+  expect(await refusedFeed({})).toBe(403);
+  expect(await refusedFeed(remote(source, { cookie }))).toBe(403);
+  expect(await refusedFeed(remote(source, { cookie, origin: "https://another.example" }))).toBe(403);
+  const ws = new WebSocket(`${BASE}/api/events`, { headers: remote(source, { cookie, origin }) });
+  try {
+    const message = once(ws, "message");
+    const ended = once(ws, "close");
+    const [first] = await message;
+    expect(JSON.parse(first.toString()).frame.kind).toBe("hello");
+    ws.send("not a command channel");
+    await ended;
+  } finally { ws.terminate(); }
+});
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "omb-remote-test-"));
@@ -134,6 +169,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -179,12 +215,14 @@ describe("before pairing", () => {
     expect(child.exitCode).toBeNull();
   });
 
-  it("describes itself to anyone, but serves nothing else off-machine", async () => {
+  it("describes itself to anyone, without its OS, but serves nothing else off-machine", async () => {
     const descriptor = await call("/.well-known/openmausbot/environment", { headers: remote("10.0.0.1") });
     expect(descriptor.status).toBe(200);
+    expect(descriptor.headers["cache-control"]).toBe("private, no-store");
     expect(descriptor.body.environmentId).toMatch(/^[0-9a-f-]{36}$/);
     expect(descriptor.body.label).toBe("cab mini");
     expect(descriptor.body.version).toBe("9.9.9-test");
+    expect(descriptor.body).not.toHaveProperty("platform");
     // Exact, so a new pre-pairing field has to be added here on purpose.
     expect(descriptor.body.capabilities).toEqual({
       remoteSessions: true,
@@ -195,6 +233,14 @@ describe("before pairing", () => {
       jobs: true,
       // A server nobody else signs in to can be its owner's bots' home: it takes their move once they pair.
       move: 1,
+      // And it holds and takes one bot moving between that owner's places.
+      botMove: 1,
+      // The same server takes the link its owner's other places make to it, several at once.
+      botLink: 3,
+      // Its owner's app can have it link My Cloud itself.
+      botLinkDial: 1,
+      // And its owner can let their other places run commands on it.
+      botLinkCommands: 1,
     });
     const refused = await call("/api/bots", { headers: remote("10.0.0.1") });
     expect(refused.status).toBe(403);
@@ -209,6 +255,7 @@ describe("before pairing", () => {
 
   it("keeps the owner's loopback path untouched", async () => {
     expect((await call("/api/bots")).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment")).body).toMatchObject({ label: "cab mini", version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session");
     expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"] });
     const ticket = await call("/api/auth/stream-ticket", { method: "POST" });
@@ -287,6 +334,7 @@ describe("pairing", () => {
 
     const bearer = remote("10.0.0.3", { authorization: `Bearer ${paired.body.token}` });
     expect((await call("/api/bots", { headers: bearer })).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment", { headers: bearer })).body).toMatchObject({ version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session", { headers: bearer });
     expect(me.body).toMatchObject({ kind: "session", via: "bearer", label: "Safari on Mac", scopes: ["admin", "client"] });
 

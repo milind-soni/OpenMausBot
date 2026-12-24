@@ -9,7 +9,7 @@ import type { WireGroup } from "../shared/wire.ts";
 type Message = { role: string; kind: string; text?: string; tool?: { name?: string; ok?: boolean }; from?: { botId: string } };
 
 describe.skipIf(process.platform === "win32")("parallel room threads", () => {
-  it("runs threads side by side, stops one thread alone, and queues a shared bot thread by thread", async () => {
+  it("runs threads side by side, stops one thread alone, and runs one bot in several threads at once", async () => {
     const gateDir = mkdtempSync(join(tmpdir(), "omb-parallel-threads-"));
     const gate = join(gateDir, "finish.gate");
     const fixture = await launchVerificationServer({
@@ -51,25 +51,27 @@ describe.skipIf(process.platform === "win32")("parallel room threads", () => {
       await expect.poll(async () => (await task(solo.id, soloFirst))?.busyBotId, POLL).toBe(xena.id);
       await send(solo.id, soloSecond, "Second thread work");
       await send(solo.id, soloThird, "Third thread work");
-      for (const threadId of [soloSecond, soloThird]) {
-        await expect.poll(async () => (await messages(threadId)).some((message) =>
-          message.kind === "activity" && message.tool?.name?.includes("is finishing another conversation")), POLL).toBe(true);
-        expect((await task(solo.id, threadId))?.working).toBe(true);
-      }
-      expect((await room(solo.id)).tasks?.filter((item) => item.busyBotId === xena.id).map((item) => item.threadId)).toEqual([soloFirst]);
+      // One bot works in all three threads at once: none waits for another.
+      await expect.poll(async () => (await room(solo.id)).tasks?.filter((item) => item.busyBotId === xena.id).map((item) => item.threadId).sort(), POLL)
+        .toEqual([soloFirst, soloSecond, soloThird].sort());
+
+      await api("POST", `/api/groups/${solo.id}/interrupt`, { threadId: soloThird });
+      await expect.poll(async () => (await task(solo.id, soloThird))?.working, POLL).toBe(false);
+      expect(await task(solo.id, soloFirst)).toMatchObject({ working: true, busyBotId: xena.id });
+      expect(await task(solo.id, soloSecond)).toMatchObject({ working: true, busyBotId: xena.id });
 
       writeFileSync(gate, "finish");
-      for (const threadId of [soloFirst, soloSecond, soloThird]) {
+      for (const threadId of [soloFirst, soloSecond]) {
         // on failure, name what the thread holds instead (a skip, a stale chip)
         await expect.poll(() => replied(threadId, xena.id), POLL).toBe(true).catch(async (error) => {
           throw new Error(`${threadId}: ${JSON.stringify((await messages(threadId)).map((m) => [m.role, m.kind, m.text?.slice(0, 80), m.tool?.name]))}\n${error}`);
         });
       }
       await expect.poll(async () => (await room(solo.id)).tasks?.some((item) => item.working || item.busyBotId), POLL).toBe(false);
-      for (const threadId of [soloSecond, soloThird]) {
+      await expect.poll(async () => (await fleet()).bots.find((bot) => bot.id === xena.id)?.busy, POLL).toBe(false);
+      for (const threadId of [soloFirst, soloSecond, soloThird]) {
         const transcript = await messages(threadId);
-        expect(transcript.filter((message) => message.kind === "activity" && /skipped/.test(message.tool?.name ?? ""))).toEqual([]);
-        expect(transcript.find((message) => message.tool?.name?.includes("is finishing another conversation"))?.tool?.ok).toBe(true);
+        expect(transcript.filter((message) => message.kind === "activity" && /skipped|is finishing another conversation/.test(message.tool?.name ?? ""))).toEqual([]);
       }
 
       rmSync(gate);

@@ -7,7 +7,9 @@ import type { WelcomeViewer } from "@/lib/onboarding";
 
 /** The Team plan's checkout on the Cloud website, tagged for this popup on the Cloud's funnel. */
 export const TEAMS_SOURCE = "app_whats_new_teams";
-export const startTeamsUrl = (staging = false) => startTeamUrl(staging).replace(/src=[^&]*/, `src=${TEAMS_SOURCE}`);
+export const startTeamsUrl = (staging = false) => startTeamUrl(staging, TEAMS_SOURCE);
+/** The account menu's Create a team, on the Cloud's funnel. */
+export const TEAM_MENU_SOURCE = "app_team_menu";
 
 /** What the Teams popup offers this person: on a Team Cloud, its Owner and Admins invite people from the team's People
  * page and its members are only told, as is a desktop whose Cloud sign-in is already in a team; everyone else starts a
@@ -34,6 +36,24 @@ export function teamsAction({ team, viewer, account, canAddCloud }: {
   const audience = account === null ? null : whatsNewAudience(account);
   if (audience === "team") return { kind: "got-it" };
   return { kind: "start", inApp: canAddCloud && audience === "own", url: startTeamsUrl(account?.staging === true) };
+}
+
+/** The account menu's Create a team, for someone with no team: what What's new's Team slide starts (Add a Cloud in the app
+ * for a plan of one's own, else the website's Team checkout), wherever that slide may show. Null where it may not. */
+export function createTeamAction({ team, account, canAddCloud, branded, organization, promotions, remote }: {
+  team: boolean;
+  account: CloudAccountState | null;
+  canAddCloud: boolean;
+  branded: boolean;
+  /** An organization runs this desktop; null while that is read. */
+  organization: boolean | null;
+  promotions: boolean;
+  remote: boolean;
+}): { inApp: true; source: typeof TEAM_MENU_SOURCE } | { inApp: false; url: string } | null {
+  if (team || branded || organization !== false || !promotions || remote) return null;
+  const action = teamsAction({ team: null, viewer: null, account, canAddCloud });
+  if (action.kind !== "start") return null;
+  return action.inApp ? { inApp: true, source: TEAM_MENU_SOURCE } : { inApp: false, url: startTeamUrl(account?.staging === true, TEAM_MENU_SOURCE) };
 }
 
 export type TeamsStep = "seen" | "invite" | "start_team" | "see_team_plans" | "got_it" | "not_now" | "close";

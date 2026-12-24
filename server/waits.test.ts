@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +34,7 @@ function harness(options: Partial<WaitManagerOptions> = {}) {
     pageDelayMs: 0,
     pageGate: null as Promise<void> | null,
     busy: new Map<string, boolean>(),
+    threads: new Map<string, boolean>(),
     alive: true,
     postOk: true,
     posts: [] as WaitNotice[],
@@ -78,6 +79,7 @@ function harness(options: Partial<WaitManagerOptions> = {}) {
       },
       sourceAlive: () => h.alive,
       botBusy: (id) => h.busy.get(id),
+      watchedThreadBusy: (_watcher, threadId) => h.threads.get(threadId),
       post: h.post,
       followUp: h.followUp,
       showCard: h.showCard,
@@ -107,7 +109,7 @@ describe("WaitManager", () => {
       method: "POST", path: "/api/internal/waits", res: {} as never, json,
       botId: "bot-1", threadId: "t-1",
       readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
-      sourceRefusal: () => null, continuationAllowed, hostRefusal: () => null, guest: () => false, peer: () => null,
+      sourceRefusal: () => null, continuationAllowed, hostRefusal: () => null, guest: () => false, peer: () => null, thread: () => null,
     });
     try {
       await expect.poll(() => h.pageInFlight).toBe(1);
@@ -133,7 +135,7 @@ describe("WaitManager", () => {
       method: "POST", path: "/api/internal/waits", res: {} as never, json,
       botId: "bot-1", threadId: "t-1",
       readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
-      sourceRefusal: () => null, continuationAllowed: () => continuation, hostRefusal: () => null, guest: () => false, peer: () => null,
+      sourceRefusal: () => null, continuationAllowed: () => continuation, hostRefusal: () => null, guest: () => false, peer: () => null, thread: () => null,
     });
     expect(json).toHaveBeenCalledWith(expect.anything(), 200, { text: expect.stringContaining("Carry out follow_up now in this turn: Run tests.") });
     expect(h.manager.list("bot-1")).toEqual([]);
@@ -195,6 +197,38 @@ describe("WaitManager", () => {
     if (process.platform !== "win32") expect(statSync(h.file).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps whose turn set a wait across a restart, read as the wait is stored, and takes nothing a record did not hold", async () => {
+    const h = harness();
+    let reached = false;
+    const setBy = () => (reached ? undefined : "owner" as const);
+    const owners = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the report", condition: { kind: "file_exists", path: "/r.txt" }, followUp: "Read it.", setBy });
+    expect(owners).toMatchObject({ state: "created", wait: { setBy: "owner" } });
+    reached = true;
+    const late = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the build", condition: { kind: "file_exists", path: "/b.txt" }, followUp: "Read it.", setBy });
+    const plain = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the tests", condition: { kind: "file_exists", path: "/t.txt" }, followUp: "Read it." });
+    for (const made of [late, plain]) expect(made.state === "created" && "setBy" in made.wait).toBe(false);
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.waits[1].setBy = "admin";
+    writeFileSync(h.file, JSON.stringify(saved));
+    expect(h.reload().list("bot-1").map((wait) => wait.setBy)).toEqual(["owner", undefined, undefined]);
+    h.stamp = { size: 1, mtimeMs: 1 };
+    h.advance(5_000);
+    await h.manager.tick();
+    expect(h.followUp.mock.calls.map(([wait]) => wait.setBy)).toEqual(["owner", undefined, undefined]);
+  });
+
+  it("keeps that the turn which set a wait could use the lent computer across a restart, and nothing else", async () => {
+    const h = harness();
+    const lent = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the deploy", condition: { kind: "file_exists", path: "/d.txt" }, followUp: "Read it.", lends: () => true });
+    expect(lent).toMatchObject({ state: "created", wait: { lends: true } });
+    const unlent = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the docs", condition: { kind: "file_exists", path: "/e.txt" }, followUp: "Read it.", lends: () => false });
+    expect(unlent.state === "created" && "lends" in unlent.wait).toBe(false);
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.waits[1].lends = "yes";
+    writeFileSync(h.file, JSON.stringify(saved));
+    expect(h.reload().list("bot-1").map((wait) => wait.lends)).toEqual([true, undefined]);
+  });
+
   it("creates nothing when the condition is already true", async () => {
     const h = harness();
     h.stamp = { size: 1, mtimeMs: 1 };
@@ -235,7 +269,7 @@ describe("WaitManager", () => {
   it("refuses a program wait where this computer can't list its programs, and keeps one whose later listing fails", async () => {
     const h = harness();
     const processes = vi.fn(async (): Promise<ProcessEntry[]> => { throw new Error("spawn ps ENOENT"); });
-    h.manager = new WaitManager({ file: h.file, now: h.now, probes: { processes }, sourceAlive: () => true, botBusy: () => false, post: h.post, followUp: h.followUp, showCard: h.showCard, settleCard: h.settleCard });
+    h.manager = new WaitManager({ file: h.file, now: h.now, probes: { processes }, sourceAlive: () => true, botBusy: () => false, watchedThreadBusy: () => undefined, post: h.post, followUp: h.followUp, showCard: h.showCard, settleCard: h.settleCard });
     expect(await h.create({ kind: "process_gone", process: "make" })).toEqual({ state: "refused", status: 400, error: "This computer can't list its programs, so a program wait can't work here. Wait for a file or a page instead." });
     expect(h.manager.owners()).toEqual([]);
     processes.mockResolvedValueOnce([{ pid: 1, name: "make" }]);
@@ -266,6 +300,31 @@ describe("WaitManager", () => {
     expect(h.showCard).toHaveBeenCalledTimes(1);
   });
 
+  it("stores no wait when its card could not be written, so a failed call leaves nothing behind", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    // A message database that refuses the append: the tool call fails, and the model will ask again.
+    h.showCard.mockImplementation(() => { throw new Error("disk full"); });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("disk full");
+    expect(h.manager.list("bot-1")).toEqual([]);
+    expect(h.reload().owners()).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("reports the card's own error when taking the wait back out also fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    h.showCard.mockImplementation(() => { throw new Error("card append failed"); });
+    // The first save stores the wait; the cleanup save fails too, as a full disk would.
+    let saves = 0;
+    vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementation(() => {
+      saves += 1;
+      if (saves === 2) throw new Error("cleanup save failed");
+    });
+    await expect(h.create({ kind: "file_exists", path: "/r.txt" }, { followUp: "Summarise it." })).rejects.toThrow("card append failed");
+    error.mockRestore();
+  });
+
   it("fires once: one line, one follow-up, the card settled, and the wait gone", async () => {
     const h = harness();
     await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
@@ -287,7 +346,8 @@ describe("WaitManager", () => {
     const storedAtFollowUp: number[] = [];
     h.followUp.mockImplementation(() => { storedAtFollowUp.push(JSON.parse(readFileSync(h.file, "utf8")).waits.length); });
     const reloaded = h.reload(); h.postOk = true; await reloaded.tick();
-    expect(storedAtFollowUp).toEqual([0]);
+    // The wait goes once its follow-up has started, not before: a refused enqueue has to leave something to retry.
+    expect(storedAtFollowUp).toEqual([1]);
     expect(h.post).toHaveBeenCalledTimes(2);
     expect(h.posts).toHaveLength(1);
     expect(h.followUp).toHaveBeenCalledTimes(1);
@@ -442,6 +502,47 @@ describe("WaitManager", () => {
     expect(h.posts).toEqual([{ status: "fired", text: "Coder's review: done. Coder finished." }]);
   });
 
+  it("says at once that a thread with nothing running is idle already, and sets nothing up", async () => {
+    const h = harness();
+    h.threads.set("t-2", false);
+    expect(await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" }))
+      .toEqual({ state: "already", text: "#Release notes is idle already. Nothing was set up: tell the person now." });
+    expect(h.manager.owners()).toEqual([]);
+  });
+
+  it("waits for a busy thread to settle, across a restart, and says so in the asked chat", async () => {
+    const h = harness();
+    h.threads.set("t-2", true);
+    const created = await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" });
+    expect(created).toMatchObject({ state: "created", wait: { condition: { kind: "thread_idle", threadId: "t-2", title: "Release notes" } } });
+    expect(waitList(h.manager.list("bot-1"))).toContain("· the notes · until #Release notes is idle ·");
+    h.advance(5_000); await h.manager.tick(); expect(h.posts).toEqual([]);
+    h.reload();
+    h.threads.set("t-2", false); h.advance(5_000); await h.manager.tick();
+    expect(h.posts).toEqual([{ status: "fired", text: "the notes: done. #Release notes finished." }]);
+    expect(h.manager.owners()).toEqual([]);
+  });
+
+  it("asks about the watched thread as the bot and chat that wait", async () => {
+    const watchedThreadBusy = vi.fn(() => true);
+    const h = harness({ watchedThreadBusy });
+    await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { botId: "bot-7", threadId: "t-9" });
+    h.advance(5_000); await h.manager.tick();
+    expect(watchedThreadBusy.mock.calls).toEqual([[{ botId: "bot-7", threadId: "t-9" }, "t-2"], [{ botId: "bot-7", threadId: "t-9" }, "t-2"]]);
+  });
+
+  it("stops with a line when the thread it waits for is archived, deleted or out of reach, and refuses one already gone", async () => {
+    const h = harness();
+    h.threads.set("t-2", true);
+    await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" });
+    h.threads.delete("t-2"); h.advance(5_000); await h.manager.tick();
+    expect(h.posts).toEqual([{ status: "stopped", text: "Stopped waiting for the notes: #Release notes was archived or deleted, or is out of reach." }]);
+    expect(h.manager.owners()).toEqual([]);
+    expect(await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" })).toEqual({
+      state: "refused", status: 400, error: "#Release notes was archived or deleted, or is out of reach. Use a thread id from list_threads.",
+    });
+  });
+
   it("stops with a line when the bot it waits for is deleted", async () => {
     const h = harness();
     h.busy.set("coder", false);
@@ -506,6 +607,7 @@ describe("WaitManager", () => {
     expect(describeCondition({ kind: "url_missing", url: "https://x.test/", text: "beta" })).toBe("https://x.test/ no longer says “beta”");
     expect(describeCondition({ kind: "process_gone", process: "make" })).toBe("make has stopped");
     expect(describeCondition({ kind: "bot_idle", botId: "c", botName: "Coder", sawBusy: false })).toBe("Coder finishes its work");
+    expect(describeCondition({ kind: "thread_idle", threadId: "t-2", title: "Release notes" })).toBe("#Release notes is idle");
     const wait: WaitRecord = { id: "w1", botId: "b", threadId: "t", label: "L", condition: { kind: "file_exists", path: "/p" }, followUp: "Go", createdAt: 0, expiresAt: 3_600_000, nextCheckAt: 0, errors: 0 };
     expect(waitList([wait])).toBe("- w1 · L · until /p exists · made 1970-01-01T00:00:00.000Z · stops 1970-01-01T01:00:00.000Z · follow_up: Go");
   });
@@ -586,6 +688,55 @@ describe("WaitManager", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(error).toHaveBeenCalledWith("wait tick failed", expect.objectContaining({ message: "disk full" }));
     h.manager.stop();
+    error.mockRestore();
+  });
+});
+
+describe("a fired wait whose follow-up cannot start", () => {
+  it("keeps the fired result and retries it without asking the condition again", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
+    // A refused enqueue: the bot is paused, at its cap, or its run was closed.
+    h.followUp.mockImplementation(() => { throw new Error("this bot is paused"); });
+    h.stamp = { size: 1, mtimeMs: 1 };
+    h.advance(5_000);
+    await h.manager.tick();
+    expect(h.posts.map((notice) => notice.text)).toEqual(["the report: done. /r.txt is there now."]);
+    // `list` hides an ended wait; `all` is where a fired one waits for its follow-up.
+    expect(h.manager.all()).toHaveLength(1);
+    expect(h.manager.all()[0]!.followUpRetryAt).toBeGreaterThan(h.now());
+    // The file goes away while the follow-up is still owed: the work was already decided, so it still runs.
+    h.stamp = null;
+    h.followUp.mockImplementation(() => undefined);
+    h.advance(60_000);
+    await h.manager.tick();
+    expect(h.followUp).toHaveBeenCalledTimes(2);
+    expect(h.manager.all()).toEqual([]);
+    error.mockRestore();
+  });
+
+  it("says the work did not run, in a notice of its own, once the retries are spent", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = harness();
+    // The host posts one notice per wait id and status, so a second "fired" notice would never reach the chat.
+    const seen = new Set<string>();
+    h.post.mockImplementation((wait: WaitRecord, notice: WaitNotice) => {
+      const key = `${wait.id}:${notice.status}`;
+      if (!seen.has(key)) { seen.add(key); h.posts.push(notice); }
+      return true;
+    });
+    await h.create({ kind: "file_exists", path: "/r.txt" }, { label: "the report", followUp: "Summarise it." });
+    h.followUp.mockImplementation(() => { throw new Error("this bot is paused"); });
+    h.stamp = { size: 1, mtimeMs: 1 };
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      h.advance(60_000);
+      await h.manager.tick();
+    }
+    expect(h.posts.map((notice) => notice.status)).toEqual(["fired", "stopped"]);
+    expect(h.posts[1]!.text).toContain("its follow-up could not be started");
+    expect(h.followUp).toHaveBeenCalledTimes(5);
+    expect(h.manager.all()).toEqual([]);
     error.mockRestore();
   });
 });

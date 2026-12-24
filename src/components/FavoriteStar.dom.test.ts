@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest } from "@/lib/favorite-models";
 import { modelMenuKey } from "./model-menu-keys";
-import { FavoriteStar } from "./SimpleModelMenu";
+import { FavoriteStar } from "./FavoriteStar";
 
 let host: HTMLDivElement;
 let root: Root;

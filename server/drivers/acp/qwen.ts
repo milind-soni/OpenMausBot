@@ -7,6 +7,7 @@ import type { ModelCatalog } from "../../contracts.ts";
 import { qualifiedModelLabel } from "../../contracts.ts";
 import { harnessHome } from "../../env-path.ts";
 import { parseQwenLogLine } from "./quiet-status.ts";
+import { guardQwenStdio } from "./stdio-write-guard.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 
@@ -17,7 +18,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 type QwenRoute = { id: string; model: string; label: string; provider: string; protocol: string; baseUrl?: string; envKey?: string };
-const PROTOCOLS = new Set(["openai", "anthropic", "gemini", "vertex-ai"]);
+// Qwen's own subscription auth type: routes the CLI resolves against subscription_credentials.json, no envKey.
+const PROTOCOLS = new Set(["openai", "anthropic", "gemini", "vertex-ai", "qwen-subscription"]);
 
 function readQwenRoutes(env: Record<string, string | undefined>): QwenRoute[] {
   let settings: unknown;
@@ -197,12 +199,14 @@ export function qwenDebugLogPath(env: Record<string, string | undefined>, sessio
 }
 
 /** Qwen Code's approval ladder (qwen --help, 0.24): `--approval-mode default` asks, `auto-edit` approves
- * edits, `auto` runs Qwen's LLM classifier, `--yolo` approves everything. Ask sends nothing, for older CLIs. */
+ * edits, `auto` runs Qwen's LLM classifier, `--yolo` approves everything. Ask sends `default` explicitly:
+ * Qwen Code 0.24+ with no flag and no `tools.approvalMode` setting starts in `auto`, where actions its
+ * classifier allows never raise a request. */
 export function qwenApprovalArgs(fullAuto: boolean, approvalMode: string | undefined): string[] {
   if (fullAuto) return ["--yolo"];
   if (approvalMode === "auto") return ["--approval-mode", "auto"];
   if (approvalMode === "edits") return ["--approval-mode", "auto-edit"];
-  return [];
+  return ["--approval-mode", "default"];
 }
 
 const support: AcpSupport = {
@@ -235,6 +239,7 @@ const support: AcpSupport = {
   // Qwen says nothing over ACP while it retries or compresses, but its debug log does.
   transformEnv: (env) => {
     if (env.QWEN_DEBUG_LOG_FILE === undefined) env.QWEN_DEBUG_LOG_FILE = "1";
+    guardQwenStdio(env);
   },
   statusLog: { path: qwenDebugLogPath, parse: parseQwenLogLine },
 };

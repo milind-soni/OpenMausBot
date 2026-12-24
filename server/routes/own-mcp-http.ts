@@ -9,8 +9,9 @@ import { agentsMcp } from "../drivers/agents-mcp.ts";
 import { AGENTS_MCP_ENV } from "../drivers/agents-mcp-env.ts";
 import type { Json } from "../drivers/agents-client.ts";
 import { failure, harnessMcpRequest, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, parseHarnessMcpKind, type RpcId } from "../harness-mcp-request.ts";
+import { subscribeHeartbeat } from "../sse-fanout.ts";
 import { parseToolLimit, TOOL_LIMIT_HEADER } from "../tool-count-limit.ts";
-import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
+import { PASS, type RouteContext, type RouteHandler } from "./pass.ts";
 
 import { AGENTS_ENV_HEADER, OWN_MCP_HTTP_PATH, TOOL_SHARE_HEADER } from "./own-mcp-http-path.ts";
 
@@ -112,15 +113,18 @@ export function createOwnMcpHttpRoutes(options: { keepaliveMs?: number; maxPendi
 async function stream(res: ServerResponse, frames: Frame[], run: (frame: Frame) => Promise<unknown>, capped: (frame: Frame, reply: unknown) => unknown, keepaliveMs: number): Promise<void> {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive" });
   res.flushHeaders();
-  const keepalive = setInterval(() => { if (!res.writableEnded) res.write(": keepalive\n\n"); }, keepaliveMs);
-  res.on("close", () => clearInterval(keepalive));
+  const stopKeepalive = subscribeHeartbeat(keepaliveMs, () => {
+    if (!res.writableEnded && !res.destroyed) res.write(": keepalive\n\n");
+  });
+  res.once("close", stopKeepalive);
   try {
     await Promise.all(frames.map(async (frame) => {
       const reply = capped(frame, await run(frame));
       if (reply !== undefined && !res.writableEnded) res.write(`event: message\ndata: ${JSON.stringify(reply)}\n\n`);
     }));
   } finally {
-    clearInterval(keepalive);
+    stopKeepalive();
+    res.off("close", stopKeepalive);
     res.end();
   }
 }

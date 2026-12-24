@@ -1,4 +1,5 @@
 // Security: secrets are write-only; GET /api/config returns configured flags and, for admins, the last four characters.
+import { forgetConnectedApps } from "@/lib/connected-apps";
 import { api, type ConfigStatus } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { keyTestResult } from "@/lib/product-events";
@@ -21,9 +22,10 @@ export function desktopStore(slot: DesktopSlot | null | undefined) {
  * home stays outside every bot's box. */
 export function saveKey(target: KeyTarget, value: string, firstKey: boolean): Promise<ConfigStatus> {
   const store = desktopStore(target.slot);
-  return store
+  const saved = store
     ? store(value, target.storeOptions?.(value, firstKey))
     : api("/api/config", { method: "PUT", body: JSON.stringify(target.patch(value, firstKey)) });
+  return target.slot === "composioApiKey" ? saved.then((status) => { forgetConnectedApps(); return status; }) : saved;
 }
 
 export function saveCredential(id: KeyId, value: string, firstKey: boolean): Promise<ConfigStatus> {

@@ -1,6 +1,5 @@
 // Real server and the repository's fake Claude: what a stream gets when one thread of a bot changes.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { storedThread } from "./testing/registry.ts";
 import { expect, it, vi } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -54,7 +53,7 @@ it("sends a thread's change alone to a stream that asked for it, the whole bot t
     expect(botFrames(whole).at(-1).bot.tasks).toEqual(now.tasks);
 
     // The turn's bookkeeping reaches bots.json a moment later, in one piece.
-    const saved = () => (JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")) as any[])[0].tasks.find((task: any) => task.threadId === threadId);
+    const saved = () => storedThread(dataDir, bot.id, threadId);
     await vi.waitFor(() => expect(saved()).toMatchObject({ usage: { turns: 1 }, unread: true }), { timeout: 5_000, interval: 50 });
     expect(Object.keys(saved().resumeCursors)).toHaveLength(1);
 

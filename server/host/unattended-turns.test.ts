@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { parseConfigPatch } from "../config.ts";
@@ -179,5 +179,42 @@ describe("a turn a person's own message started", () => {
     expect(personDriven({ personLine: true, origin: { kind: "outside" } })).toBe(true);
     expect(personDriven({ origin: { kind: "outside" } })).toBe(false);
     expect(personDriven(undefined)).toBe(false);
+  });
+});
+
+describe("unattended turn sweep timer", () => {
+  it("starts no interval while idle, arms on the first active turn, and disarms once no turns remain", () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const turns = createUnattendedTurns({
+        settings: () => ({ enabled: false, steerAt: 5 }),
+        unattended: () => true,
+        append: () => {},
+        live: () => true,
+        waiting: () => false,
+        canSteer: () => false,
+        steer: () => Promise.resolve("refused"),
+        interrupt: () => Promise.resolve(),
+        log: () => {},
+      });
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+
+      turns.onEvent({ eventId: "e1", provider: "fake", threadId: "t1", createdAt: "2026-11-16T00:00:00.000Z", turnId: "turn-1", type: "turn.started" });
+      turns.onEvent({ eventId: "e2", provider: "fake", threadId: "t2", createdAt: "2026-11-16T00:00:00.000Z", turnId: "turn-2", type: "turn.started" });
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      turns.onEvent({ eventId: "e3", provider: "fake", threadId: "t1", createdAt: "2026-11-16T00:00:00.000Z", turnId: "turn-1", type: "turn.completed", ok: true });
+      expect(clearIntervalSpy).not.toHaveBeenCalled();
+
+      turns.settle("t2");
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+      turns.close();
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

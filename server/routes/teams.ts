@@ -20,7 +20,7 @@ import { createTeamBackup, importTeamBackup } from "../team-backup.ts";
 import { fetchGithubTeam, fetchLibraryTeam, fetchTeamCatalog } from "../team-library.ts";
 import { withCatalogPictures } from "../team-library-pictures.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface TeamRouteDeps {
@@ -143,6 +143,10 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       return outcome.ok ? json(res, 201, { skill: outcome.value }) : json(res, outcome.status, { error: outcome.error, code: outcome.code });
     }
     if (method === "POST" && path === "/api/teams/import") {
+      // Security: a paired phone adds a template from the library as new bots only: no folder, room or visibility choice, no backup restore.
+      if (fromPairedDevice(req, auth) && [...url.searchParams.keys()].some((key) => key !== "mode" || url.searchParams.get("mode") !== "add")) {
+        return json(res, 403, { error: "Choose a folder or restore a backup on your computer." });
+      }
       // Additive-only: a manifest is untrusted, so every member becomes a NEW bot and none can name an existing bot or room.
       const importMode = url.searchParams.get("mode") ?? "add";
       if (importMode === "replace") {
@@ -178,6 +182,7 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       }
       const body = await readBody(req, MAX_TEAM_BACKUP_BYTES);
       if (body?.format === "openmaus.backup") {
+        if (fromPairedDevice(req, auth)) return json(res, 403, { error: "Restore a backup on your computer." });
         if (importMode !== "add") return json(res, 400, { error: "Import backups alongside your existing bots; project mode is only for templates" });
         try {
           const imported = importTeamBackup(store, routines!, body, await defaultSelection(), { visibility: importVisibility, ...teamCreator(auth) });

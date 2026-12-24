@@ -18,6 +18,8 @@ describe("the server's bundle of the language packs", () => {
     expect(code).toContain("An das MausBot-Team gesendet");
     expect(code).toContain("Sent to the MausBot team");
     expect(code).not.toContain("notice.openFailed");
-    expect(code.length).toBeLessThan(1_000_000);
+    // About 60 KB of server lines per language (19 packs plus English), 1.2 MB in all. A pack that leaked in whole adds
+    // 0.4 MB (German's screens) to 1 MB (English's), so it still goes past this.
+    expect(code.length).toBeLessThan(1_400_000);
   });
 });

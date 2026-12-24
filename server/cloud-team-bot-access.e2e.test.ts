@@ -6,6 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { sessionCookieName } from "./request-auth.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OLIVE = { email: "olive@acme.test", role: "owner" as const };
@@ -54,7 +55,7 @@ async function listen(who: string) {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink" }, onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ olive: OLIVE, ada: ADA, bob: BOB, cara: CARA, dan: DAN, eve: EVE })) {
     const paired = await team.pair(member);
@@ -95,6 +96,40 @@ afterAll(async () => {
 });
 
 describe("a team bot shared with a level per person", () => {
+  it("binds direct speech to the confirming session and requires chat access", async () => {
+    const path = `/api/bots/${mirror.id}/speech`;
+    const call = { threadId: mirror.threadId, callId: "direct_call_12345678" };
+    const speech = (who: string, extra = {}) => as(who, "POST", path, { ...call, ...extra });
+    expect((await speech("bob")).status).toBe(403);
+    const snapshot = await speech("cara");
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.body.people).toEqual(expect.arrayContaining([expect.objectContaining({ email: BOB.email })]));
+    const line = { audience: snapshot.body.audience, text: "Hello", sendId: "direct_line_12345678" };
+    expect((await speech("ada", line)).status).toBe(409);
+    expect((await speech("bob", line)).status).toBe(403);
+    expect((await speech("cara", line)).status).toBe(403);
+    await until(idle);
+  });
+
+  it("checks chat access and refuses remote speech into the hosted room feed", async () => {
+    const path = `/api/groups/${room}/speech`;
+    const descriptor = await fetch(team.base + "/.well-known/openmausbot/environment", { headers: fx.edge });
+    const { environmentId } = await descriptor.json() as { environmentId: string };
+    const name = sessionCookieName(Number(new URL(team.base).port), environmentId);
+    const speech = (who: string, line?: object) => fetch(team.base + path, {
+      method: line ? "POST" : "GET", redirect: "error",
+      headers: { origin: team.base, "x-forwarded-for": fx.edge["x-forwarded-for"], cookie: `${name}=${token[who]}`, "content-type": "application/json" },
+      body: line ? JSON.stringify(line) : undefined,
+    });
+    expect((await speech("bob")).status).toBe(403);
+    expect((await speech("cara")).status).toBe(400);
+    const target = { threadId: roomThread, meetingId: "meeting-fake" };
+    expect((await speech("cara", target)).status).toBe(409);
+    const line = { ...target, audience: "a".repeat(64), text: "Hello both" };
+    expect((await speech("bob", line)).status).toBe(403);
+    expect((await speech("cara", line)).status).toBe(409);
+  });
+
   it("lists the bot with each person's own level, its sharing only to those who can edit it, and not at all for Eve", async () => {
     expect((await botOf("bob", payroll.id))).toMatchObject({ yourAccess: "view" });
     expect((await botOf("cara", payroll.id))).toMatchObject({ yourAccess: "chat" });

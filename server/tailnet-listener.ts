@@ -5,10 +5,14 @@ import { isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
-import { bareAddress, inTailscaleRange, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
+import { bareAddress, inTailscaleRange, isNodeName, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
 
-/** `addresses: "interface"` follows whatever Tailscale's own interface carries. */
-export type TailnetShareConfig = { name: string; served: string } | { name: string; addresses: string[] | "interface" };
+/** `addresses: "interface"` follows whatever Tailscale's own interface carries. `customDomain` marks a Headscale / custom MagicDNS suffix.
+ * A share served on a port other than 443 may also listen on the interface, so `http://<name>:<port>` addresses reach this
+ * server too. */
+export type TailnetShareConfig =
+  | { name: string; served: string; addresses?: string[] | "interface"; customDomain?: boolean }
+  | { name: string; addresses: string[] | "interface"; customDomain?: boolean };
 
 export interface TailnetShareState {
   origin: string | null;
@@ -32,28 +36,48 @@ function servedOrigin(name: string, value: unknown): string | null {
 }
 
 /** Fails closed: anything malformed is no share at all, and an address must be Tailscale's. `standIn` is a test rig's own
- * address playing a tailnet one, where CI has no Tailscale. */
-export function readTailnetShare(input: unknown, standIn = process.env.OMB_TEST_TAILNET_STAND_IN): TailnetShareConfig | null {
+ * address playing a tailnet one, where CI has no Tailscale. Pass `allowCustomDomain: true` (or `customDomain: true` in
+ * `input` when opted in) for Headscale / custom MagicDNS suffixes. */
+export function readTailnetShare(
+  input: unknown,
+  standIn = process.env.OMB_TEST_TAILNET_STAND_IN,
+  options: { allowCustomDomain?: boolean } = {},
+): TailnetShareConfig | null {
   if (!input || typeof input !== "object") return null;
   const raw = input as Record<string, unknown>;
   const name = typeof raw.name === "string" ? raw.name.trim().toLowerCase().replace(/\.$/, "") : "";
-  if (!isTailnetName(name)) return null;
+  const customDomain = options.allowCustomDomain === true && !isTailnetName(name) && isNodeName(name);
+  if (!isTailnetName(name) && !customDomain) return null;
+  const domainTag = customDomain ? { customDomain: true as const } : {};
   if (raw.served !== undefined) {
     const served = servedOrigin(name, raw.served);
-    return served ? { name, served } : null;
+    if (!served) return null;
+    const alsoListen = raw.addresses === "interface" && new URL(served).port !== "" ? { addresses: "interface" as const } : {};
+    return { name, served, ...alsoListen, ...domainTag };
   }
-  if (raw.addresses === undefined || raw.addresses === "interface") return { name, addresses: "interface" };
+  if (raw.addresses === undefined || raw.addresses === "interface") return { name, addresses: "interface", ...domainTag };
   if (!Array.isArray(raw.addresses) || raw.addresses.length === 0 || raw.addresses.length > 8) return null;
   const addresses = raw.addresses.map((address) => bareAddress(String(address)));
-  return addresses.every((address) => isIP(address) !== 0 && (inTailscaleRange(address) || address === standIn)) ? { name, addresses: [...new Set(addresses)] } : null;
+  return addresses.every((address) => isIP(address) !== 0 && (inTailscaleRange(address) || address === standIn))
+    ? { name, addresses: [...new Set(addresses)], ...domainTag }
+    : null;
 }
 
 /** `OMB_TAILNET_NAME`, set by `openmausbot serve --tailscale`, follows Tailscale's interface. With `OMB_TAILNET_SERVED`
- * (the HTTPS origin `tailscale serve` gives it) nothing is bound; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses. */
+ * (the HTTPS origin `tailscale serve` gives it) nothing is bound on 443, and on another port (8443, 10000) the interface is
+ * listened on too; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses.
+ * Set `OMB_TAILNET_CUSTOM_DOMAIN=1` to allow Headscale / custom MagicDNS suffixes. */
 export function tailnetShareFromEnv(env: NodeJS.ProcessEnv): TailnetShareConfig | null {
   if (!env.OMB_TAILNET_NAME) return null;
   const addresses = env.OMB_TAILNET_ADDRESSES?.split(",").map((part) => part.trim()).filter(Boolean);
-  return readTailnetShare({ name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...(addresses?.length ? { addresses } : {}) });
+  const allowCustomDomain = env.OMB_TAILNET_CUSTOM_DOMAIN === "1" || env.OMB_TAILNET_CUSTOM_DOMAIN === "true";
+  // readTailnetShare keeps `addresses: "interface"` beside a served origin only when that origin has a port of its own.
+  const listen = addresses?.length ? { addresses } : env.OMB_TAILNET_SERVED ? { addresses: "interface" } : {};
+  return readTailnetShare(
+    { name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...listen },
+    env.OMB_TEST_TAILNET_STAND_IN ?? process.env.OMB_TEST_TAILNET_STAND_IN,
+    { allowCustomDomain },
+  );
 }
 
 /**
@@ -74,6 +98,8 @@ type Handle = (req: IncomingMessage, res: ServerResponse) => Promise<unknown>;
 
 export interface TailnetShareOptions {
   port: number;
+  /** The existing primary server's live address, for reusing its listener. */
+  primaryAddress?: () => ReturnType<Server["address"]>;
   handle: Handle;
   /** WebSocket upgrades through the same handler. */
   attach: (server: Server, handle: Handle) => void;
@@ -87,9 +113,13 @@ export function createTailnetShare(options: TailnetShareOptions) {
   let started = false;
   let desired: TailnetShareConfig | null = null;
   let listeners = new Map<string, Server>();
+  let covered: string[] = [];
+  const listening = () => [...covered, ...listeners.keys()];
   const connections = new WeakMap<Server, Set<Socket>>();
   let allowed: ReadonlySet<string> = new Set();
   let error: string | null = null;
+  /** The last error written to the log: the follow loop re-binds every 15 s, so the same failure is logged once. */
+  let loggedError: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let applying = Promise.resolve();
   let tellParent: ((answer: object) => void) | null = null;
@@ -128,7 +158,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
     const held = new Set<Socket>();
     connections.set(server, held);
     server.on("connection", (socket) => {
-      if (!tailnetPeerAllowed(socket.remoteAddress, [...listeners.keys()])) return void socket.destroy();
+      if (!tailnetPeerAllowed(socket.remoteAddress, listening())) return void socket.destroy();
       held.add(socket);
       socket.once("close", () => held.delete(socket));
     });
@@ -143,16 +173,22 @@ export function createTailnetShare(options: TailnetShareOptions) {
   }
 
   async function bind(config: TailnetShareConfig | null): Promise<void> {
-    const wanted = config && "addresses" in config ? (config.addresses === "interface" ? tailnetInterfaceAddresses(interfaces()) : config.addresses) : [];
+    const primary = options.primaryAddress?.();
+    const wildcard = primary && typeof primary === "object" && primary.port === options.port && primary.address === "0.0.0.0";
+    const currentInterfaces: ReturnType<typeof networkInterfaces> = config && "addresses" in config && (config.addresses === "interface" || wildcard) ? interfaces() : {};
+    const wanted = config && "addresses" in config && config.addresses ? (config.addresses === "interface" ? tailnetInterfaceAddresses(currentInterfaces) : config.addresses) : [];
+    const local = Object.values(currentInterfaces).flatMap((entries) => (entries ?? []).map((entry) => bareAddress(entry.address)));
+    covered = primary && typeof primary === "object" && primary.port === options.port
+      ? wanted.filter((address) => primary.address === address || (wildcard && isIP(address) === 4 && local.includes(address))) : [];
     for (const [address, server] of listeners) {
-      if (!wanted.includes(address)) {
+      if (!wanted.includes(address) || covered.includes(address)) {
         listeners.delete(address);
         await close(server);
       }
     }
     const failures: string[] = [];
     for (const address of wanted) {
-      if (listeners.has(address)) continue;
+      if (listeners.has(address) || covered.includes(address)) continue;
       try {
         listeners.set(address, await open(address));
         log(`tailnet: listening on ${address.includes(":") ? `[${address}]` : address}:${options.port} for ${config!.name}`);
@@ -160,11 +196,14 @@ export function createTailnetShare(options: TailnetShareOptions) {
         failures.push(`${address}: ${(failure as NodeJS.ErrnoException).code ?? (failure as Error).message}`);
       }
     }
-    allowed = config ? tailnetHosts({ name: config.name, addresses: [...listeners.keys()], port: options.port }) : new Set();
-    error = config && "addresses" in config && listeners.size === 0
+    allowed = config
+      ? tailnetHosts({ name: config.name, addresses: listening(), port: options.port, allowCustomDomain: config.customDomain === true })
+      : new Set();
+    error = config && "addresses" in config && listening().length === 0
       ? failures.length ? `could not listen on the tailnet (${failures.join("; ")})` : "Tailscale's interface has no address on this computer"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;
-    if (error) log(`tailnet: ${error}`);
+    if (error && error !== loggedError) log(`tailnet: ${error}`);
+    loggedError = error;
   }
 
   function follow(config: TailnetShareConfig | null) {
@@ -196,10 +235,10 @@ export function createTailnetShare(options: TailnetShareOptions) {
     origin(): string | null {
       if (!desired) return null;
       if ("served" in desired) return desired.served;
-      return listeners.size ? tailnetOrigin(desired.name, options.port) : null;
+      return listening().length ? tailnetOrigin(desired.name, options.port) : null;
     },
     state(): TailnetShareState {
-      return { origin: share.origin(), listening: [...listeners.keys()], error: desired && "served" in desired ? null : error };
+      return { origin: share.origin(), listening: listening(), error: desired && "served" in desired ? null : error };
     },
     /** The desktop app's private message; anything else is not ours. Replies with the state once it is applied. */
     receive(message: unknown, reply: (answer: object) => void): boolean {
@@ -218,7 +257,9 @@ export function createTailnetShare(options: TailnetShareOptions) {
       await applying;
       const open = [...listeners.values()];
       listeners = new Map();
+      covered = [];
       allowed = new Set();
+      loggedError = null;
       await Promise.all(open.map(close));
     },
   };

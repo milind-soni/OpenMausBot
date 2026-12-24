@@ -266,10 +266,6 @@ export function poseTransform(pose: Pose, pixel = 0): string {
   return parts.join(" ");
 }
 
-export function bodyTransform(motion: BodyMotion, elapsed: number, strength: number, options?: PoseOptions): string {
-  return poseTransform(bodyPose(motion, elapsed, strength, options));
-}
-
 const zeroPose = (): Pose => ({ x: 0, y: 0, rotate: 0, scale: 0, sx: 0, sy: 0, fx: 0 });
 
 /** Blends a pose into whatever it is asked to show next; interrupting a blend starts the next one from where the body is and how fast it moves. */
@@ -405,4 +401,12 @@ export function faceTravelUnits(
   }));
   from.mouth.forEach((value, i) => { travel = Math.max(travel, Math.abs(to.mouth[i] - value)); });
   return travel + Math.hypot(to.gaze[0] - from.gaze[0], to.gaze[1] - from.gaze[1]);
+}
+
+/** Subtle counter-shifted gradient highlight so the mascot's lighting rolls smoothly with gaze and lean. */
+export function specularTransform(lookX: number, lookY: number, poseFx: number): string | null {
+  const dx = -(lookX * 0.14 + poseFx * 0.008);
+  const dy = -(lookY * 0.14);
+  if (Math.abs(dx) < 0.003 && Math.abs(dy) < 0.003) return null;
+  return `translate(${dx.toFixed(3)} ${dy.toFixed(3)})`;
 }

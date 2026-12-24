@@ -82,8 +82,8 @@ A failed decision falls back as described in "It fails open".
     id) to `{base URL}/systemone` and reads `answers` by question id.
   - **OpenAI Decisions** posts `model`, `input` (the state as text) and an
     ordered `questions` list (`predicate`, `choice` with `choices`, `score`
-    with `levels`) to `{base URL}/decisions`, with `stream: false`, and reads
-    `answers` by position.
+    with `levels`) to `{base URL}/decisions`, with no `stream` field (OpenAI
+    refuses one), and reads `answers` by position.
   - **OpenAI-compatible chat** posts a chat completion to
     `{base URL}/chat/completions` with `temperature: 0` and a strict JSON
     schema (`response_format` `json_schema`), the same request an OpenRouter
@@ -111,7 +111,7 @@ any chat model). Use **Test** to check it answers in time. Other chat models are
 one saved by hand with `openrouterApi: "chat"` still works. If OpenRouter's
 catalog cannot be loaded, Settings shows the curated list and says so. A model saved by id (`decider.openrouterModel`) is
 used even if the list does not carry it. **Test** shows how long the model took;
-above 1.5 seconds, rooms would fall back to the lead, so pick a faster one.
+above the effective room routing timeout, rooms fall back to the lead.
 
 ## What it decides today
 
@@ -131,9 +131,35 @@ message.
   became Auto, or else its first member. That is what a lead-mode room does
   today.
 
+**Who answers in meetings.** In a voice meeting on This computer, Jev picks
+the speaker for a line that names nobody when the meeting's own AI can't. It
+has its own switch, `decider.jobs.meetingRouting`, and only Jev decides here:
+your own Jev key first, else a signed-in, paid Cloud Pro or Max plan, which
+needs no key. With your own key the switch follows **Who answers in rooms**
+until you set it. With a plan it stays off until you turn it on, and it does
+not wait on the master switch. A plan's access on This computer covers
+meetings only; typed rooms there still need your own key.
+
 @mentions, `@everyone`, team goals and the other responder modes never ask
 the decision model. The message is appended and the send returns straight away; the answer
-is awaited only when the room's turn starts, within 1.5 seconds.
+is awaited only when the room's turn starts, up to its room routing timeout.
+
+**Reasoning effort per message** (off by default). On a follow-up, Auto also
+tells the decision model which level it picked for the previous message, so
+"Go ahead" after a hard task can be told apart from "Go ahead" after an easy
+one. The decision model sees the level only when that message got a finished
+reply from the same model and engine. It is a hint: the decision model can pick
+another level, and an answer below 0.8 still leaves the turn without one.
+Earlier messages are never sent, and a restart forgets the hint.
+
+Settings has no timeout fields; the defaults fit each provider. To override
+one, set `decider.timeouts.roomRoutingMs` or `decider.timeouts.turnEffortMs`
+in `config.json`.
+Each takes whole milliseconds from 50 through 30,000. When omitted, each
+defaults to 5,000 ms on Workers AI and 1,500 ms on other providers. A longer
+timeout gives the model more time to decide but can delay the first reply.
+If Auto effort times out, the turn sends no effort. A Codex thread or live
+Grok session keeps the effort from the last turn that set one.
 
 A reply whose speaker the decision model picked shows a small line under it:
 *Picked by Jev · 94%*, *Picked by OpenRouter · 94%* or
@@ -356,3 +382,6 @@ $0.002 per run. The same eval runs against OpenRouter with
 model in `OMB_OPENROUTER_EVAL_MODEL` (else the default); the cost depends on
 the model. It is the check for whether a model's own probabilities hold up at
 the 0.6 threshold.
+
+`server/decider/turn-effort.eval.test.ts` does the same for Auto effort, with
+46 synthetic messages at the 0.8 threshold and the same variables.

@@ -9,6 +9,11 @@ class FakeAudio {
   static latest: FakeAudio | null = null;
 
   src: string;
+  playbackRate = 1;
+  preservesPitch = false;
+  duration = NaN;
+  currentTime = 0;
+  ontimeupdate: (() => void) | null = null;
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
   pause = vi.fn();
@@ -34,6 +39,121 @@ describe("Speaker lifecycle", () => {
     vi.stubGlobal("Audio", FakeAudio);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:voice-test");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+
+  it("follows a long audio clip in phrases and ignores timing events from an interrupted clip", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ followCaptions: true });
+    const first = "Which automation should I prototype first?";
+    const second = "Would a web or desktop prototype be better?";
+    stream.push(first + " " + second);
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    const clip = FakeAudio.latest!;
+    const update = clip.ontimeupdate!;
+    expect(speaker.state.caption).toBe(first);
+    update();
+    expect(speaker.state.caption).toBe(first);
+    clip.duration = 8;
+    clip.currentTime = 6;
+    update();
+    expect(speaker.state.caption).toBe(second);
+    speaker.stop();
+    await finished;
+    expect(clip.ontimeupdate).toBeNull();
+    clip.currentTime = 0;
+    update();
+    expect(speaker.state).toEqual({ status: "idle" });
+  });
+
+  it("resumes the same clip and plays the following block only after it ends", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ messageId: "reply" });
+    stream.push("First.");
+    stream.push("Next.");
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    const clip = FakeAudio.latest!;
+    speaker.pause();
+    expect(clip.pause).toHaveBeenCalledOnce();
+    expect(speaker.state).toMatchObject({ status: "paused", messageId: "reply", caption: "First." });
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    speaker.resume();
+    expect(clip.play).toHaveBeenCalledTimes(2);
+    expect(speaker.state.status).toBe("speaking");
+    clip.onended?.();
+    await vi.waitFor(() => expect(speaker.state.caption).toBe("Next."));
+    expect(FakeAudio.latest).not.toBe(clip);
+    speaker.pause();
+    speaker.stop();
+    speaker.resume();
+    await finished;
+    expect(speaker.state.status).toBe("idle");
+    expect(FakeAudio.latest!.play).toHaveBeenCalledOnce();
+  });
+
+  it("ignores an interrupted play attempt but surfaces a failed resume", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ messageId: "reply" });
+    stream.push("Test.");
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    const clip = FakeAudio.latest!;
+    speaker.pause();
+    clip.play.mockRejectedValueOnce(new DOMException("Interrupted", "AbortError"));
+    speaker.resume();
+    speaker.pause();
+    speaker.resume();
+    await Promise.resolve();
+    expect(speaker.state.status).toBe("speaking");
+    expect(clip.src).toBe("blob:voice-test");
+    speaker.pause();
+    clip.play.mockRejectedValueOnce(new Error("Cannot play"));
+    speaker.resume();
+    await finished;
+    expect(speaker.state).toMatchObject({ status: "idle", error: expect.any(String) });
+  });
+
+  it("holds the next clip when paused between blocks", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ messageId: "reply" });
+    stream.push("First.");
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    const first = FakeAudio.latest!;
+    first.onended?.();
+    speaker.pause();
+    stream.push("Second.");
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBe(first));
+    expect(FakeAudio.latest!.play).not.toHaveBeenCalled();
+    expect(speaker.state.status).toBe("paused");
+    speaker.resume();
+    expect(FakeAudio.latest!.play).toHaveBeenCalledOnce();
+    FakeAudio.latest!.onended?.();
+    await finished;
+  });
+
+  it("holds a reply whose first sound is still being made", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["mp3"]))));
+    const speaker = new Speaker();
+    const stream = speaker.begin({ messageId: "reply" });
+    speaker.pause();
+    speaker.resume();
+    expect(speaker.state.status).toBe("preparing");
+    speaker.pause();
+    stream.push("First.");
+    const finished = stream.end();
+    await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
+    expect(FakeAudio.latest!.play).not.toHaveBeenCalled();
+    speaker.resume();
+    expect(speaker.state).toMatchObject({ status: "speaking", caption: "First." });
+    expect(FakeAudio.latest!.play).toHaveBeenCalledOnce();
+    FakeAudio.latest!.onended?.();
+    await finished;
   });
 
   it("settles an in-progress speak when stop interrupts audio", async () => {
@@ -89,11 +209,13 @@ describe("Speaker lifecycle", () => {
       }),
     );
     const speaker = new Speaker();
-    const speaking = speaker.speak("Distinct voice.", { voiceId: "voice-bot" });
+    const speaking = speaker.speak("Distinct voice.", { voiceId: "voice-bot", playbackRate: 1.5 });
     await vi.waitFor(() => expect(FakeAudio.latest).not.toBeNull());
     FakeAudio.latest!.onended?.();
     await speaking;
 
+    expect(FakeAudio.latest!.playbackRate).toBe(1.5);
+    expect(FakeAudio.latest!.preservesPitch).toBe(true);
     expect(bodies).toEqual([
       { text: "Distinct voice.", voiceId: "voice-bot" },
       { text: "Distinct voice.", voiceId: "voice-bot" },
@@ -502,6 +624,28 @@ describe("prefetch window", () => {
     expect(speaker.state).toEqual({ status: "idle" });
   });
 
+  it("says when an open stream has played everything pushed so far, and again after more", async () => {
+    installTts([]);
+    const speaker = new Speaker();
+    const onDrained = vi.fn();
+    const stream = speaker.begin({ botId: "bot", onDrained });
+    stream.push("B0");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0"]));
+    gates[0]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toEqual(["blob:block-1"]));
+    expect(onDrained).not.toHaveBeenCalled();
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(1));
+    stream.push("B1");
+    await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1"]));
+    gates[1]!.respond(clip());
+    await vi.waitFor(() => expect(playedUrls).toHaveLength(2));
+    FakeAudio.latest!.onended?.();
+    await vi.waitFor(() => expect(onDrained).toHaveBeenCalledTimes(2));
+    await stream.end();
+    expect(onDrained).toHaveBeenCalledTimes(2);
+  });
+
   it("surfaces a prefetched block's error only after earlier blocks finish playing", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
@@ -528,7 +672,8 @@ describe("prefetch window", () => {
   it("aborts the prefetched syntheses left in flight when a block fails to render", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
-    const speaking = speaker.speak("fails on the first block");
+    const onError = vi.fn();
+    const speaking = speaker.speak("fails on the first block", { onError });
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(
@@ -540,6 +685,7 @@ describe("prefetch window", () => {
     await expect(speaking).resolves.toBeUndefined();
 
     expect(speaker.state).toEqual({ status: "idle", error: "voice exploded" });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(speaker.state.error);
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
     expect(playedUrls).toEqual([]);
@@ -548,7 +694,8 @@ describe("prefetch window", () => {
   it("aborts the prefetched syntheses left in flight when playback fails", async () => {
     installTts(["B0", "B1", "B2"]);
     const speaker = new Speaker();
-    const speaking = speaker.speak("fails to play");
+    const onError = vi.fn();
+    const speaking = speaker.speak("fails to play", { onError });
     await vi.waitFor(() => expect(synthOrder).toEqual(["B0", "B1", "B2"]));
 
     gates[0]!.respond(clip());
@@ -557,6 +704,7 @@ describe("prefetch window", () => {
     await expect(speaking).resolves.toBeUndefined();
 
     expect(speaker.state).toEqual({ status: "idle", error: "The generated voice clip couldn't be played." });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(speaker.state.error);
     expect(gates[1]!.signal?.aborted).toBe(true);
     expect(gates[2]!.signal?.aborted).toBe(true);
     expect(playedUrls).toEqual(["blob:block-1"]);
@@ -632,6 +780,8 @@ describe("stream identification", () => {
 
 describe("local system voice stream", () => {
   const makeSynth = () => ({
+    pause: vi.fn(),
+    resume: vi.fn(),
     speak: vi.fn(),
     cancel: vi.fn(),
     getVoices: (): SpeechSynthesisVoice[] => [],
@@ -642,7 +792,9 @@ describe("local system voice stream", () => {
   class FakeUtterance {
     text: string;
     voice: SpeechSynthesisVoice | null = null;
+    rate = 1;
     onstart: (() => void) | null = null;
+    onboundary: ((event: { charIndex: number }) => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((event: { error: string }) => void) | null = null;
 
@@ -664,6 +816,50 @@ describe("local system voice stream", () => {
     });
   });
 
+  it.each(["interrupted", "canceled", "audio-busy"])("handles local speech failure %s", async (error) => {
+    const speaker = new Speaker();
+    const onError = vi.fn();
+    const finished = speaker.speak("Hello.", { onError });
+    await vi.waitFor(() => expect(spoken).toHaveLength(1));
+    spoken[0]!.onerror?.({ error });
+    await finished;
+    if (error === "audio-busy") expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(String));
+    else expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("uses local word boundaries to advance meeting captions without splitting synthesis", async () => {
+    const speaker = new Speaker();
+    const first = "Which repo should I look into first?";
+    const second = "The fastest growing one or the most popular one?";
+    const finished = speaker.speak(first + " " + second, { followCaptions: true });
+    await vi.waitFor(() => expect(spoken).toHaveLength(1));
+    const clip = spoken[0]!;
+    clip.onstart?.();
+    expect(speaker.state.caption).toBe(first);
+    clip.onboundary?.({ charIndex: first.length + 1 });
+    expect(speaker.state.caption).toBe(second);
+    expect(clip.text).toBe(first + " " + second);
+    clip.onend?.();
+    await finished;
+    expect(clip.onboundary).toBeNull();
+  });
+
+  it("pauses and resumes the local voice without replacing the utterance", async () => {
+    const speaker = new Speaker();
+    const finished = speaker.speak("Hello.", { messageId: "reply" });
+    await vi.waitFor(() => expect(spoken).toHaveLength(1));
+    spoken[0]!.onstart?.();
+    speaker.pause();
+    expect(synth.pause).toHaveBeenCalledOnce();
+    expect(speaker.state.status).toBe("paused");
+    speaker.resume();
+    expect(synth.resume).toHaveBeenCalledOnce();
+    expect(synth.speak).toHaveBeenCalledOnce();
+    spoken[0]!.onend?.();
+    await finished;
+    expect(speaker.state.status).toBe("idle");
+  });
+
   it("resets the preparing state when nothing was ever pushed", async () => {
     const speaker = new Speaker();
     const stream = speaker.begin({ botId: "bot" });
@@ -680,7 +876,7 @@ describe("local system voice stream", () => {
     const speaker = new Speaker();
     const first = speaker.begin({ botId: "bot" });
     first.push("Stale words.");
-    const second = speaker.begin({ botId: "bot" });
+    const second = speaker.begin({ botId: "bot", playbackRate: 1.75 });
     second.identify("m2");
 
     await first.end();
@@ -688,6 +884,7 @@ describe("local system voice stream", () => {
 
     second.push("Fresh words.");
     await vi.waitFor(() => expect(spoken.map((utterance) => utterance.text)).toEqual(["Fresh words."]));
+    expect(spoken[0]!.rate).toBe(1.75);
     spoken[0]!.onstart?.();
     expect(speaker.state).toEqual({ status: "speaking", botId: "bot", messageId: "m2", caption: "Fresh words." });
     spoken[0]!.onend?.();

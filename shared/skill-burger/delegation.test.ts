@@ -50,6 +50,14 @@ describe("a delegation run", () => {
     expect(delegation.replies[0]!.text).toContain("Kiwi: 3 findings");
   });
 
+  it("reads a tagged teammate's answer, a text row in its own name, as that teammate's reply", () => {
+    const asText = run.map((message): RunMessage => message.kind === "activity" && message.roomRequest?.phase === "result"
+      ? { id: message.id, role: "bot", kind: "text", text: message.tool?.output, from: message.from, roomRequest: message.roomRequest } : message);
+    const [before, after] = [burgerLayers(run), burgerLayers(asText)];
+    expect(after.map((layer) => [layer.kind, layerLabel(layer)])).toEqual(before.map((layer) => [layer.kind, layerLabel(layer)]));
+    expect(after[0]!.delegation!.replies).toEqual(before[0]!.delegation!.replies);
+  });
+
   it("saves one delegate step that can be remapped, with the site as an input, and the review as an AI step", () => {
     const draft = draftWorkflow(run, { teammate })!;
     expect(workflowSchema.safeParse(draft.workflow).success).toBe(true);

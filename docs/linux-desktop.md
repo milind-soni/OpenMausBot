@@ -7,7 +7,7 @@ of Linux desktop on your own server instead of this machine, see [byo-vps.md](by
 ## What works
 
 - The native Electron window and embedded OpenMausBot server on GNOME Xorg and GNOME Wayland.
-- Local Claude, Codex, Grok, Gemini, and other configured agent CLIs.
+- Local Claude, Codex, Gemini, and other configured agent CLIs, and Grok Build.
 - Chat, streaming turns, approvals, bot-to-bot communication, and local data storage.
 - Composio connected apps and Boat cloud computers.
 - External documentation and OAuth links in the default browser.
@@ -150,6 +150,9 @@ The app checks for updates in the background and downloads them by itself. Nothi
   and opening a terminal, and says why. Set `OMB_UPDATE_INSTALL=terminal` to always use the terminal.
 - **AppImage.** The update replaces the AppImage when you restart; no password is needed.
 - **rpm and pacman packages** still use the terminal hand-off.
+- **A tree copied from a package built for another distribution** (an unpacked `.deb` on Arch, say) has no manager
+  that could install the update. The app says so and names the AppImage instead of copying a `sudo apt-get` command
+  this computer cannot run; install the AppImage once and it replaces itself on Restart from then on.
 
 ### Bundled bot browser on Ubuntu 24.04
 
@@ -230,7 +233,7 @@ fail-closed on Wayland. XWayland's `DISPLAY` never bypasses the Wayland safety g
 
 ## Enable local control
 
-Installed `.deb` and AppImage builds include the certified **Cua Driver 0.41.3** CLI and cursor-theme sidecar.
+Installed `.deb` and AppImage builds include the certified **Cua Driver 0.63.3** CLI and cursor-theme sidecar.
 On GNOME Xorg, open Settings, choose **Enable local control (Beta)**, wait for **Ready**, then explicitly assign a bot
 to **This computer**. No driver download, terminal command, `chmod`, or daemon setup is required. The owned daemon
 starts with `--no-overlay`, so Cua's decorative full-screen X11 cursor surface is never created. OpenMausBot also
@@ -252,10 +255,10 @@ Wayland re-enablement requires its own real-seat evidence and will not be contro
 Upstream release assets are mutable, so the build uses an explicit reviewed digest as its trust anchor (the release's
 own `checksums.txt` and Sigstore bundles were checked when the digest was reviewed, but the build does not depend on them):
 
-- source commit: `bd0e299c67dec6397b3d41a259452b2ea13a1cd5`;
-- archive SHA-256: `a00a7bc4a648adbcbc93bfbf5a058daf71ce8838ee172e33b197aaf649ecee14`;
-- packaged driver SHA-256: `83030028e7c9e3f4d753b3b27025135d44eb8d52f562cce0aaaf95777bc1b41f`;
-- packaged cursor-theme SHA-256: `d39efb960d207e7328d7a9dd48e3b6565f74be073f9c2ca8dcba86a4d0f28312`.
+- source commit: `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`;
+- archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`;
+- packaged driver SHA-256: `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7`;
+- packaged cursor-theme SHA-256: `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf`.
 
 Packaging verifies the exact archive size, checksum, member names/types/sizes, and inner hashes before extracting
 only those two executables. The app performs no runtime driver download or self-update. Cua's MIT license, the
@@ -307,7 +310,10 @@ Support is experimental, like the plugin itself, which Omarchy leaves off by def
 2. Install Omarchy's Cua packages, `cua-driver-bin` and `cua-hyprland-plugin`, and turn the plugin on as
    [Cua's Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In Omarchy's Lua configuration that is
    `hl.config({plugin = {cua = {enabled = true}}})`; in a legacy configuration, `plugin:cua:enabled = true`. Then run
-   `hyprctl reload`.
+   `hyprctl reload`. On Hyprland 0.57 or newer, do not reload if Local control says the installed plugin would crash
+   Hyprland: update `cua-hyprland-plugin` first. An older build still calls `CWindow::getPID()` and uses plugin API 0.1.
+   Hyprland 0.57 resolves that missing symbol while loading the module, and the compositor exits. This computer cannot
+   run without a plugin built for this Hyprland.
 3. Check it: `hyprctl -j cua:status` should report `"state":"input_v3_candidate"`, `"configured":true`, and an input
    transport that is ready.
 4. In OpenMausBot, open **Local control**, choose **Enable local control (Beta)**, wait for **Ready**, then assign a bot
@@ -321,13 +327,18 @@ How OpenMausBot decides:
   two-second limit, and treats anything other than a loaded, configured input build with a ready transport and a
   matching Hyprland ABI as off. It checks again every time local control starts, so a plugin left stale by a Hyprland
   update turns local control off instead of failing halfway.
+- On Hyprland 0.57 or newer, when that status is not active, it reads only the regular file
+  `/usr/lib/cua/hyprland/cua-hyprland-plugin.so` (the path Omarchy installs). If the file still names
+  `CWindow::getPID()`, Local control tells you to update the package and does not ask you to reload. Loading that
+  module exits the compositor before Hyprland can reject plugin API 0.1 against 0.2. A module that does not name the
+  symbol, or a plugin that is already active, is unchanged.
 - It prefers Omarchy's own driver. The plugin is built against the exact system Hyprland and ships beside the
   `cua-driver-bin` package, so that pair matches. OpenMausBot never bundles the plugin, because plugins break on
   Hyprland updates. This is the one exception to "only the bundled driver runs", and it is narrow:
   - the driver must be the fixed path `/usr/bin/cua-driver`, owned by root and not writable by anyone else;
   - `pacman -Qo` must say `cua-driver-bin` owns it (and owns its target, if it is a symlink);
   - the package version must name the binary that answers `--version`, in the bundled driver's minor line at or above
-    the bundled patch release (0.41.3 or a later 0.41.x).
+    the bundled patch release (0.63.3 or a later 0.63.x).
 
   That is the same root-owned package trust you already give the compositor. A user-installed copy or a `PATH`
   lookup never qualifies. If any check fails, OpenMausBot uses its bundled driver instead, started with

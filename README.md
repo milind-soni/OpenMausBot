@@ -72,6 +72,34 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Memory partner</sub>
+<br>
+<a href="https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/hindsight-logo-white.svg">
+    <img src="docs/assets/sponsors/hindsight-logo.svg" alt="Hindsight (hindsight.ai)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Long-term memory with a separate bank for each bot: turn it on in Settings and connect your Hindsight account.</sub>
+
+<br>
+<br>
+
+<sub>Ads MCP sponsor</sub>
+<br>
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
+    <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Lets your bots audit your ad accounts and stage safe changes.</sub>
+
+<br>
+<br>
+
 <img src="docs/screenshots/hero.png" alt="OpenMausBot — a Telegram-style chat app where every chat is a real AI agent" width="900">
 
 </div>
@@ -87,15 +115,15 @@ it keeps the idea (AI as a *messaging app*: a roster of bots you chat with, each
 memory of its thread, model, computer, and apps) and rebuilds it open, local-first, and on the agents you
 already have:
 
-- **Bring your own agents.** Bots run on the `claude`, `codex`, and `grok` CLIs installed on your own machine
-  — your existing logins and subscriptions, no new accounts, no proxy in the middle. Point any engine at a
+- **Bring your own agents.** Bots run on the `claude` and `codex` CLIs installed on your own machine, or on
+  Grok Build, which ships with the app — your existing logins and subscriptions, no new accounts, no proxy in the middle. Point any engine at a
   custom CLI binary (a versioned build or wrapper) in **Settings → Engines**.
 - **Local first.** One small harness server on `127.0.0.1` owns every agent process. Transcripts, keys, and
   events live in `~/.openmausbot`, not a cloud.
 - **Agents with hands.** Each bot can use a cloud Linux desktop, an isolated Local VM, or—where the platform
   safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
-  available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
-  issue #345 is resolved.
+  available on macOS and Windows x64; Ubuntu Xorg needs explicit opt-in. Ubuntu Wayland host control remains
+  disabled while issue #345 is resolved.
 
 ## The open-source alternative to Grok Bot, Muse, dots and Cue
 
@@ -109,7 +137,7 @@ apps, running on your machine under Apache 2.0. If you searched for an *open Mus
 | --- | --- | --- | --- |
 | **Open source Grok Bot** | xAI's roster of bots on one shared cloud computer, Grok only, from a SuperGrok or Cursor plan | Same roster shape; any model per bot; your own machine; approval cards | [Grok Bot vs OpenMausBot](https://www.openmausbot.com/blog/grok-bot-vs-openmausbot) |
 | **Open Muse** | Meta's single personal agent in a Meta cloud VM, US and Canada only | A team instead of one agent; runs anywhere; data in `~/.openmausbot` | [Meta Muse alternative](https://www.openmausbot.com/blog/open-source-alternative-to-meta-muse) |
-| **Open dots** | OpenAI's always-on agent inside ChatGPT, GPT only, Pro and Business Premium plans | Several agents; your Claude, ChatGPT or Grok login; no plan required | [OpenAI dots alternative](https://www.openmausbot.com/blog/openai-dots-alternative) |
+| **Open dots** | OpenAI's always-on agent inside ChatGPT, GPT only, Pro and Business Premium plans | Several agents; your Claude, ChatGPT or Grok Build login; no plan required | [OpenAI dots alternative](https://www.openmausbot.com/blog/openai-dots-alternative) |
 | **Open Cue** | Manus's invite-only agents with their own phone, email and wallet | No invite; OAuth instead of passwords; open source | [Cue by Manus alternative](https://www.openmausbot.com/blog/open-source-alternative-to-cue-by-manus) |
 | **Open Instinct** | Spear Street's invite-only agent that holds your passwords on a cloud computer | Ask for approval when you want it; signs in over OAuth; your machine | [Instinct AI alternative](https://www.openmausbot.com/blog/instinct-ai-alternative) |
 
@@ -249,7 +277,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 
 ![Claude](https://img.shields.io/badge/Claude-d97757?logo=claude&logoColor=white)
 ![Codex](https://img.shields.io/badge/Codex-000000)
-![Grok](https://img.shields.io/badge/Grok%20CLI-000000?logo=x&logoColor=white)
+![Grok Build](https://img.shields.io/badge/Grok%20Build-000000?logo=x&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-2B2E3A?logo=electron&logoColor=9FEAF9)
 ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
 ![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
@@ -265,11 +293,13 @@ expressions · screenshots of the bot's work folded into the transcript.
 
 | Service | Purpose |
 |---|---|
-| **Claude · Codex · Grok** | The agents behind every bot, run through their local CLIs |
+| **Claude · Codex · Grok Build** | The agents behind every bot: Claude and Codex through their local CLIs, Grok Build through its SDK, which ships with the app |
 | **Electron** | Desktop shells for macOS, Windows, and Ubuntu |
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory for your bots, each with its own bank or all on one shared bank, switched on in Settings · our memory partner |
+| **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
 | **ElevenLabs · Fish Audio** | Hosted voices for bots that talk back |
@@ -294,7 +324,7 @@ flowchart LR
     subgraph agents ["Agents on your computer"]
         CL[claude CLI]
         CX[codex CLI]
-        GR[grok CLI]
+        GR[Grok Build SDK]
     end
     UI -- "HTTP commands" --> server
     BUS -- "one SSE stream" --> UI
@@ -306,7 +336,7 @@ flowchart LR
 
 | Layer | Where | What it does |
 |---|---|---|
-| Drivers | `server/drivers/` | One per provider: Claude, Codex, and Grok Build over their local CLIs (stream-JSON / JSON-RPC / ACP), plus a cloud-computer agent. Unknown drivers degrade to "unavailable", never crash the fleet. |
+| Drivers | `server/drivers/` | One per provider: Claude and Codex over their local CLIs (stream-JSON / JSON-RPC), the ACP engines, and Grok Build (its SDK in an engine process of its own, driven over ACP), plus a cloud-computer agent. Unknown drivers degrade to "unavailable", never crash the fleet. |
 | Harness | `server/harness/` | Registry (configs → live instances) and the fan-in event bus every client folds. |
 | API | `server/index.ts` | Bots, turns, approvals, model catalog, computer lifecycle, connectors, config — HTTP + SSE. |
 | Voice | `server/tts/` | ElevenLabs, Fish Audio, Grok (xAI), built-in Mac voices, or local Chatterbox. Cloud keys stay on the harness; markdown is rewritten into something worth hearing before it is spoken. |
@@ -336,6 +366,10 @@ openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --expor
 
 See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
 
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. Run `pnpm demo:team` to create two bots and delegate a question. See the [self-hosted onboarding guide](docs/platform-onboarding.md) and [operator SDK](docs/platform-operators.md).
+
 ## Quick start
 
 **Released builds ([latest release](https://github.com/milind-soni/OpenMausBot/releases/latest)):** the harness server is embedded, so no separate server setup is required.
@@ -363,9 +397,9 @@ pnpm dev           # app → http://127.0.0.1:5199
 pnpm dev:desktop   # Electron shell; keep the two commands above running
 ```
 
-Requirements: **macOS, Windows, or Ubuntu 24.04 x64**, **Node 24+**, **pnpm**, and at least one agent CLI — [`claude`](https://claude.com/claude-code),
-[`codex`](https://github.com/openai/codex), or [`grok`](https://x.ai/cli) — installed and logged in. They appear
-in the model picker automatically.
+Requirements: **macOS, Windows, or Ubuntu 24.04 x64**, **Node 24+**, **pnpm**, and at least one engine: an agent CLI — [`claude`](https://claude.com/claude-code) or
+[`codex`](https://github.com/openai/codex) — installed and logged in, or Grok Build, which ships with the app and
+signs in from it. They appear in the model picker automatically.
 
 Package the desktop application:
 
@@ -391,7 +425,7 @@ CUA driver and SDK; a separate Cua installation is not required. Local bot contr
 preview-only screen capture above is unavailable. See [Computer use & browser use](docs/computer-use-integration.md).
 
 The Linux preview is user-initiated and never enables local bot control or Auto routing. On Xorg, the reviewed Cua
-Driver 0.41.3 runtime starts only after explicit opt-in and without its full-screen cursor overlay. On Wayland the
+Driver 0.63.3 runtime starts only after explicit opt-in and without its full-screen cursor overlay. On Wayland the
 app never starts it and clears legacy opt-ins while that real-seat safety gate remains unresolved. Chat, preview,
 Cloud, and Local VM remain available on both sessions. See the [Ubuntu Desktop guide](docs/linux-desktop.md) and tracking
 issues [#29](https://github.com/milind-soni/OpenMausBot/issues/29),
@@ -479,9 +513,13 @@ see [Other model providers](apps/docs/content/docs/providers/model-providers.mdx
 
 ## Privacy
 
-Usage analytics are optional and anonymous: product events and a once-a-day count of what is set up, never keys,
-names, addresses or conversations. Turn them off in Settings → General → Usage analytics;
-[`docs/analytics.md`](docs/analytics.md) lists every event and property.
+Settings → Privacy starts with **Off the grid** (off by default, or `OMB_OFF_THE_GRID=1` on a server): on, MausBot sends
+nothing about you or how you use it. Under it are two switches, both on by default. **Share usage data** sends anonymous
+product events and @devs bug reports; turning it off also asks Gemini CLI,
+Qwen Code and Kimi CLI to turn off their own telemetry. **Daily check-in** sends one anonymous event a day so active installs can be counted. Never
+keys, names, addresses or conversations. On a server, `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns the first off for every
+page, and `OMB_DAILY_CHECKIN=0` the second. [`docs/analytics.md`](docs/analytics.md) lists everything each one sends and
+every host MausBot contacts.
 
 ## Support the project
 
@@ -542,7 +580,7 @@ scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 
-[Apache License 2.0](LICENSE) © 2026 Milind Soni and OpenMausBot contributors,
+[Apache License 2.0](LICENSE) © 2026 Supamaus Software Private Limited and OpenMausBot contributors,
 except `enterprise/`, which is source-available under its
 [own license](enterprise/LICENSE); delete that folder and what remains is the
 open-source edition. Details, including how contributions are signed off, are

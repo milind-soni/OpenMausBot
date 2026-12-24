@@ -205,6 +205,14 @@ describe("a tool list under a provider's schema profile", () => {
     expect(fitToolListResult(result, undefined)).toBe(result);
   });
 
+  it("adds items to a connected tool's array field in Gemini's tools/list", () => {
+    const tool = { name: "create_event", inputSchema: { type: "object", properties: { attendees: { type: "array" }, title: { type: "string" } } } };
+    const [fitted] = fitToolList([tool], toolSchemaProfile("gemini")!) as Array<{ inputSchema: Record<string, any> }>;
+    expect(fitted!.inputSchema.properties.attendees).toEqual({ type: "array", items: { type: "string" } });
+    expect(fitted!.inputSchema.properties.title).toEqual({ type: "string" });
+    expect(tool.inputSchema.properties.attendees).not.toHaveProperty("items");
+  });
+
   it("keeps a tool within the limit as the same object, shortens one over it with a note, and leaves out one that cannot fit", () => {
     const lines: string[] = [];
     const tools = [small, { name: "create_page", description: "Create a page.", inputSchema: createPageSchema() },
@@ -228,6 +236,30 @@ describe("a tool list under a provider's schema profile", () => {
     const [tool] = fitToolList([{ name: "wordy", description: "Wordy.", inputSchema: wordy }], MOONSHOT) as Array<Record<string, unknown>>;
     expect(tool!.description).toBe("Wordy.");
     expect(schemaBytes(tool!.inputSchema)).toBeLessThanOrEqual(12_000);
+  });
+
+  it("leaves out an entry tool whose shortest form would still break Kimi's per-tool limit", () => {
+    const lines: string[] = [];
+    const fitted = fitToolList([
+      { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) },
+      { name: "configure_everything", inputSchema: wideSchema(400) },
+    ], MOONSHOT, (line) => lines.push(line)) as Array<Record<string, any>>;
+    expect(fitted).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringMatching(/^left out tool "COMPOSIO_SEARCH_TOOLS"/),
+      expect.stringMatching(/^left out tool "configure_everything"/),
+    ]);
+  });
+
+  it("keeps an entry tool over Gemini's per-tool target, because its list budget is soft", () => {
+    const lines: string[] = [];
+    const gemini = toolSchemaProfile("gemini")!;
+    const fitted = fitToolList([{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: wideSchema(400) }], gemini, (line) => lines.push(line)) as Array<Record<string, any>>;
+    expect(fitted.map((tool) => tool.name)).toEqual(["COMPOSIO_SEARCH_TOOLS"]);
+    expect(fitted[0]!.inputSchema).toMatchObject({ type: "object" });
+    expect(lines).toEqual([
+      expect.stringMatching(/^kept only the top-level fields of tool "COMPOSIO_SEARCH_TOOLS"'s parameters \(\d+ to \d+ bytes\) to fit Gemini's 2000-byte limit for one tool; it is kept whatever its size/),
+    ]);
   });
 
   it("leaves a result without a profile, or without a tools array, as it came", () => {

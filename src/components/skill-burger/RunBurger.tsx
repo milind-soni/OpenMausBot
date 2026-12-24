@@ -1,11 +1,13 @@
-import { Check, Plus, X, XCircle } from "lucide-react";
+import { Check, Play, Plus, X, XCircle } from "lucide-react";
 import { useEffect, useId, useState, type CSSProperties } from "react";
 
 import type { RunRow, RunView } from "../../../shared/skill-burger/run-view";
 import { cn } from "@/lib/cn";
+import { startComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { addBurgerPath, undoBurgerEdit } from "@/lib/skill-burger";
 import { BurgerPill, PILL_ACTION, pillMarks, Sheen, WithCount } from "./BurgerPill";
+import { computerText } from "./computer-line";
 import { RowExtra, RunHistory } from "./RunExtras";
 import { LayerIcon } from "./SkillBurger";
 
@@ -30,7 +32,9 @@ function Row({ row }: { row: RunRow }) {
   const passed = row.state === "skipped" || row.state === "not_taken";
   const label = row.kind === "decide" ? t("skillBurger.run.decide", { question: row.label })
     : row.kind === "delegate" && row.who?.length ? t("skillBurger.layer.ask", { who: row.who.length > 1 ? t("skillBurger.draft.names", { some: row.who.slice(0, -1).join(", "), last: row.who[row.who.length - 1]! }) : row.who[0]! })
+    : row.kind === "computer" && row.actions ? computerText(row.actions.first, row.actions.total)
     : row.label;
+  const actions = row.actions;
   return (
     <li
       data-burger-layer={row.kind}
@@ -49,6 +53,7 @@ function Row({ row }: { row: RunRow }) {
         <LayerIcon kind={row.kind} app={row.app} />
         {row.state === "running" ? <Cooking text={label} /> : <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>}
         {row.kind === "ai" && row.state !== "running" && <span className={QUIET}>{t("skillBurger.aiTag")}</span>}
+        {actions && actions.total > 1 && row.state !== "done" && row.state !== "waiting" && <span className={QUIET} data-burger-actions>{t("skillBurger.computer.progress", { done: actions.done, total: actions.total })}</span>}
         {row.state === "skipped" && <span className={QUIET}>{t("skillBurger.run.skipped")}</span>}
         {row.state === "not_taken" && <span className={QUIET}>{t("skillBurger.run.notThisTime")}</span>}
         {row.state === "done" && row.kind !== "decide" && <Check size={14} aria-label={t("skillBurger.run.done")} className="shrink-0 text-success" />}
@@ -65,6 +70,11 @@ function Row({ row }: { row: RunRow }) {
         </span>
       )}
       {row.error && <span className="mt-0.5 truncate ps-[26px] text-[12px]" title={row.error}>{row.error}</span>}
+      {!row.error && actions?.stopped && (
+        <span className="mt-0.5 truncate ps-[26px] text-[12px] text-ink-secondary" title={actions.stopped} data-burger-stopped>
+          {t("skillBurger.computer.stopped", { index: Math.min(actions.done + 1, actions.total), why: actions.stopped })}
+        </span>
+      )}
       {row.detail && <RowExtra detail={row.detail} label={label} />}
     </li>
   );
@@ -74,12 +84,13 @@ type Offer = { state: "idle" } | { state: "adding" } | { state: "added"; undo: s
 
 /** The burger card while a saved Skill Burger runs: its steps cook and stack as the run goes, and a case nobody saved steps
  * for ends with a quiet one-tap offer to keep what the bot did. */
-export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edited }: {
+export function RunBurger({ view, summary, botId, threadId, busy, canWrite, onDismiss, edited }: {
   view: RunView;
   summary: string;
   botId: string;
   threadId: string;
   busy: boolean;
+  canWrite: boolean;
   onDismiss: () => void;
   /** Set when the turn changed the burger's steps: its Undo. */
   edited?: { undo: string };
@@ -90,7 +101,8 @@ export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edi
   const [offer, setOffer] = useState<Offer>({ state: "idle" });
   const [editUndone, setEditUndone] = useState(false);
   const live = view.rows.some((row) => row.state === "running");
-  const failed = view.rows.some((row) => row.state === "failed");
+  const stoppedAt = view.rows.find((row) => row.state === "failed");
+  const failed = Boolean(stoppedAt);
   // The case offered stays named after its path is added, so its Undo stays in reach.
   const [offered, setOffered] = useState(view.missing);
   useEffect(() => { if (view.missing) setOffered(view.missing); }, [view.missing]);
@@ -130,6 +142,8 @@ export function RunBurger({ view, summary, botId, threadId, busy, onDismiss, edi
     : <WithCount template={t("skillBurger.layersMany")} count={ran} />;
   const pillAction = edited
     ? (editUndone ? undefined : <button type="button" onClick={() => void undo(edited.undo, () => setEditUndone(true))} className={PILL_ACTION}>{t("common.undo")}</button>)
+    : stoppedAt && view.run && canWrite && !busy && !live
+      ? <button type="button" onClick={() => startComposerDraft(`bot:${botId}:${threadId}`, t("skillBurger.run.goOnMessage", { step: stoppedAt.label, run: view.run }), [])} title={t("skillBurger.run.goOn", { step: stoppedAt.label })} className={PILL_ACTION}><Play size={12} aria-hidden="true" />{t("skillBurger.pill.goOn")}</button>
     : missing && !busy && !live && !added && offer.state !== "undone"
       ? <button type="button" onClick={() => void addPath()} disabled={offer.state === "adding"} title={t("skillBurger.run.addPath", { case: missing.case })} className={PILL_ACTION}><Plus size={12} aria-hidden="true" />{t("skillBurger.pill.addPath")}</button>
       : !live && !failed && view.run ? <span className="flex size-7 shrink-0 items-center justify-center text-success"><Check size={14} aria-label={t("skillBurger.run.done")} /></span> : undefined;

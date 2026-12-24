@@ -1,6 +1,7 @@
 // A Cloud home's health for the Admin's signed poll (server/routes/cloud-signed.ts). Privacy invariant: the report carries
 // only fixed codes, counts, times, versions, engine kinds, random ids, connector slugs, booleans and machine numbers. Never
 // a failure's words, a bot's name, a thread's title, a prompt, a URL, an address, a token or an engine's account.
+import { cloudSignInRow } from "../shared/sign-in-notice.ts";
 import { accessSync, constants, readFileSync, statfsSync } from "node:fs";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { failedTurnCause } from "../shared/failed-turn.ts";
@@ -9,11 +10,14 @@ import { trialCreditKind } from "../shared/trial-credit.ts";
 import type { BoxReport } from "./bot-box/box.ts";
 import type { CloudBrowserReport } from "./cloud-browser/rails.ts";
 import type { RoomReport } from "./engine-memory.ts";
+import type { TurnCapReport } from "./host/cloud-turn-cap.ts";
 import type { FirstHourReport } from "./host/first-hour.ts";
 import type { ValueReport } from "./host/value-ledger.ts";
 import type { ProviderSnapshot, RuntimeEvent } from "./contracts.ts";
 import { createCloudSpeed, type CloudSpeed } from "./cloud-speed.ts";
 import { takeStartFailure } from "./engine-start-failures.ts";
+import { DATA_FORMAT, folderDataFormat } from "./data-format.ts";
+import { threadRowsHealth } from "./registry-dual.ts";
 import { doctorSummary } from "./doctor/start.ts";
 import { classifyError } from "./drivers/retry.ts";
 import { storageHealth, type StorageReport } from "./perf/disk-usage.ts";
@@ -159,7 +163,7 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
   return {
     bootedAt,
     /** Every message the store appends; only failed-turn rows count. */
-    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode"> }) {
+    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode" | "setup"> }) {
       const cause = message.tool?.ok === false ? failedTurnCause(message.tool.name) : null;
       if (cause === null) return;
       settle(threadId);
@@ -170,12 +174,13 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
       const started = takeStartFailure(threadId, message.at), notice = message.tool?.nameCode ? START_NOTICES.get(message.tool.nameCode) : undefined;
       if (notice) return record("turn", notice, engine, message.at, botId, threadId);
       // A refused sign-in keeps its auth code whatever a start noted (the Admin's engine-auth alert reads it).
-      const signIn = message.tool?.nameCode === "chat.notice.engineSignedOut" || classifiedCode(cause) === "auth";
+      const cloudSignIn = cloudSignInRow(message.tool) !== null;
+      const signIn = cloudSignIn || message.tool?.nameCode === "chat.notice.engineSignedOut" || classifiedCode(cause) === "auth";
       if (started && !signIn) return record("turn", started === "overloaded" ? START_CODES.overloaded : START_CODES.provider, engine, message.at, botId, threadId);
       const fixed = fixedCode(cause);
       if (fixed) return record("turn", fixed, engine, message.at, botId, threadId);
       if (pending.size >= PENDING_CAP) settle(pending.keys().next().value as string);
-      pending.set(threadId, { at: message.at, botId, engine, fallback: classifiedCode(cause) });
+      pending.set(threadId, { at: message.at, botId, engine, fallback: cloudSignIn ? "auth" : classifiedCode(cause) });
     },
     noteEvent(event: RuntimeEvent) {
       if (event.type === "turn.started") {
@@ -213,7 +218,6 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
     cursor: (at: number) => `${bootedAt}.${at}`,
   };
 }
-export type CloudHealthLedger = ReturnType<typeof createCloudHealthLedger>;
 
 /** A lookup that may be slow (a provider call): the last answer at once, refreshed in the background when stale. */
 function backgroundLookup<T>(load: () => Promise<T> | null, ttlMs: number, now: () => number) {
@@ -272,6 +276,8 @@ export interface CloudHealthDeps {
   firstHour?: () => { firstHour?: FirstHourReport; value?: ValueReport };
   /** The last day's memory pressure (engine-memory.ts), where this home watches it. */
   room?: () => RoomReport;
+  /** This hour's and the last's turns at once against the limit on them (host/cloud-turn-cap.ts): numbers only. */
+  turnCap?: () => TurnCapReport | undefined;
   /** Each routine's newest ended run and its failures in a row, from the saved run rows (routine-health.ts), at most `cap`. */
   routines?: (cap: number) => RoutineHealth[];
   /** What is due, what has not started and what last did (routine-schedule-report.ts), read from the scheduler each time; null while there is none. */
@@ -362,9 +368,12 @@ export function createCloudHealth(deps: CloudHealthDeps) {
         engines: engines(), connectors: connectorState(),
         browser: { available: browser.available, installing: browser.installing, interrupted: browser.interrupted, ...(browser.cloudComputer ? { cloudComputer: browser.cloudComputer } : {}) },
         box: boxSummary(deps.box?.()),
-        firstHour: first?.firstHour ?? null, value: first?.value ?? null, room: deps.room?.() ?? null, speed: speed.report(), perf: perf(), ...storage(), ...signIns(),
+        firstHour: first?.firstHour ?? null, value: first?.value ?? null, room: deps.room?.() ?? null, turnCap: guarded(() => deps.turnCap?.() ?? null, null), speed: speed.report(), perf: perf(), ...storage(), ...signIns(),
         // The data checks of this version's first start: check ids and counts (server/doctor/start.ts).
         doctor: doctorHealth(),
+        dataFormat: { marker: folderDataFormat(deps.dataDir), reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes },
+        // Thread rows beside the JSON (registry-dual.ts): counts only, passes and mismatches as plain counts.
+        threadRows: guarded(() => threadRowsHealth(), null),
         system: { ...memory, rssBytes: process.memoryUsage.rss(), load1: loadavg()[0] ?? 0, cpus: availableParallelism(), disk: diskBytes(deps.dataDir), eventLogWritable: writable(deps.eventsDir) },
       };
       let budget = CLOUD_HEALTH_MAX_BYTES - JSON.stringify({ ...base, cursor: ledger.cursor(read.seq), truncated: true, incidents: [] }).length;

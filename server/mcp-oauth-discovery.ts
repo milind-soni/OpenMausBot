@@ -14,7 +14,7 @@ export interface McpAuthMetadata {
   clientIdMetadataDocument?: true;
   /** RFC 8414 `token_endpoint_auth_methods_supported`; absent means client_secret_basic. */
   tokenEndpointAuthMethods?: string[];
-  /** The MCP URL, sent as the RFC 8707 `resource` so tokens are audience-bound. */
+  /** The MCP URL, sent as the RFC 8707 `resource` so tokens are audience-bound (not to Microsoft Entra ID, see below). */
   resource: string;
   /** How the authorization server was found. `protected-resource`: an RFC 9728 document (the 401's `resource_metadata`
    * hint, or a well-known address for this URL or its origin) named it. `origin`: none did, and the MCP server's own
@@ -170,6 +170,30 @@ async function authorizationServer(issuer: string, trustedOrigin: string, option
   return null;
 }
 
+const MICROSOFT_IDENTITY_HOSTS = new Set(["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"]);
+
+/** Microsoft Entra ID. Its metadata leaves out `code_challenge_methods_supported` although it takes S256, and it refuses
+ * an RFC 8707 `resource` that is not the API its scopes name, so neither rule applies to it. */
+export function isMicrosoftIdentityIssuer(issuer: string | undefined): boolean {
+  if (!issuer) return false;
+  try {
+    const url = new URL(issuer);
+    return url.protocol === "https:" && MICROSOFT_IDENTITY_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Entra publishes a literal {tenantid} in tenant-independent OpenID metadata. */
+function matchesEntraIssuerTemplate(issuer: string, template: string, authorizationEndpoint: string, tokenEndpoint: string): boolean {
+  const match = /^https:\/\/([^/]+)\/(common|organizations)\/v2\.0$/.exec(issuer);
+  if (!match) return false;
+  const [, host, authority] = match;
+  if (!MICROSOFT_IDENTITY_HOSTS.has(host) || template !== `https://${host}/{tenantid}/v2.0`) return false;
+  const endpointBase = `https://${host}/${authority}/oauth2/v2.0`;
+  return authorizationEndpoint === `${endpointBase}/authorize` && tokenEndpoint === `${endpointBase}/token`;
+}
+
 export async function discoverMcpAuth(
   mcpUrl: string,
   wwwAuthenticate: string | null,
@@ -194,10 +218,15 @@ export async function discoverMcpAuth(
   const tokenEndpoint = metadata.token_endpoint;
   if (typeof authorizationEndpoint !== "string" || !isAllowedDiscoveryUrl(authorizationEndpoint, trustedOrigin)) return null;
   if (typeof tokenEndpoint !== "string" || !isAllowedDiscoveryUrl(tokenEndpoint, trustedOrigin)) return null;
-  if (!stringList(metadata.code_challenge_methods_supported)?.includes("S256")) return null;
+  const challengeMethods = stringList(metadata.code_challenge_methods_supported);
+  if (!challengeMethods?.includes("S256") && (challengeMethods || !isMicrosoftIdentityIssuer(issuer))) return null;
 
   // RFC 8414 §3.3: the metadata must be for the issuer it was fetched for.
-  if (typeof metadata.issuer === "string" && metadata.issuer.replace(/\/+$/, "") !== issuer.replace(/\/+$/, "")) return null;
+  // Entra publishes {tenantid} for common and organizations; the callback iss stays the concrete authority.
+  const advertisedIssuer = typeof metadata.issuer === "string" ? metadata.issuer : issuer;
+  const normalizedIssuer = issuer.replace(/\/+$/, "");
+  const issuerMatches = advertisedIssuer.replace(/\/+$/, "") === normalizedIssuer;
+  if (!issuerMatches && !matchesEntraIssuerTemplate(normalizedIssuer, advertisedIssuer, authorizationEndpoint, tokenEndpoint)) return null;
   const optionalEndpoint = (value: unknown) => typeof value === "string" && isAllowedDiscoveryUrl(value, trustedOrigin) ? value : undefined;
   const registrationEndpoint = optionalEndpoint(metadata.registration_endpoint);
   const revocationEndpoint = optionalEndpoint(metadata.revocation_endpoint);
@@ -210,7 +239,7 @@ export async function discoverMcpAuth(
   target.hash = "";
   return {
     // RFC 9207: compared with a callback's iss, which may differ from the listed issuer by a trailing slash (Google).
-    issuer: typeof metadata.issuer === "string" ? metadata.issuer : issuer,
+    issuer: issuerMatches ? advertisedIssuer : normalizedIssuer,
     authorizationEndpoint,
     tokenEndpoint,
     ...(registrationEndpoint ? { registrationEndpoint } : {}),

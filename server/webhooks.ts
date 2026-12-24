@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -8,7 +8,9 @@ import { defuse } from "./records-block.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRunOn } from "./routines.ts";
-import { parseJson, schemaIssue, type JsonValue } from "./schema.ts";
+import { readTriggerFile, writeTriggerFile } from "./trigger-storage.ts";
+import type { EventRouter } from "./routine-events.ts";
+import { schemaIssue, type JsonValue } from "./schema.ts";
 import { AUTHORITY, fromNote, fromNoteWith, webhookWho } from "./provenance-label.ts";
 
 export type WebhookTriggerInput = z.input<typeof triggerInputSchema>;
@@ -57,9 +59,11 @@ export interface WebhookReceiveResult {
 }
 
 export interface WebhookManagerOptions {
+  router?: EventRouter;
   file?: string;
   now?: () => number;
   emit?: (event: WebhookManagerEvent) => void;
+  canChooseEventThread?: (botId: string, threadId: string) => boolean;
   botState: (botId: string) => "ready" | "busy" | "missing";
   enqueue: (input: {
     webhookId: string;
@@ -70,6 +74,7 @@ export interface WebhookManagerOptions {
     deliveryId: string;
     receivedAt: number;
     sameConversation?: boolean;
+    resultsThreadId?: string;
     /** The person's own Run now test, not an outside delivery. */
     byPerson?: boolean;
   }) => { id: string };
@@ -113,6 +118,7 @@ export const PAYLOAD_FILTER_MAX_FIELDS = 10;
 const payloadFilterSchema = z.record(z.string().max(200), z.string().max(200))
   .refine((filter) => Object.keys(filter).length <= PAYLOAD_FILTER_MAX_FIELDS, `A payload filter takes at most ${PAYLOAD_FILTER_MAX_FIELDS} fields`);
 const triggerInputSchema = z.object({
+  automationId: z.string().uuid().optional(),
   name: z.string(),
   prompt: z.string(),
   botId: z.string(),
@@ -126,7 +132,7 @@ const triggerInputSchema = z.object({
   maxPendingRuns: maxPendingRunsSchema.nullable().optional(),
   sameConversation: z.boolean().optional(),
 });
-const triggerPatchSchema = triggerInputSchema.partial();
+const triggerPatchSchema = triggerInputSchema.partial().extend({ preferredThreadId: z.string().min(1).max(128).nullable().optional() });
 const verificationSampleSchema = z.object({
   receivedAt: z.number().finite().nonnegative(),
   eventName: z.string().optional(),
@@ -134,6 +140,7 @@ const verificationSampleSchema = z.object({
   preview: z.string(),
 });
 const storedWebhookSchema = z.object({
+  automationId: z.string().uuid().optional(),
   id: z.string().min(1),
   endpointId: z.string().min(1),
   name: z.string(),
@@ -148,6 +155,8 @@ const storedWebhookSchema = z.object({
   lastReceivedAt: z.number().finite().nonnegative().optional(),
   lastRunId: z.string().optional(),
   resultsThreadId: z.string().min(1).optional(),
+  preferredThreadId: z.string().min(1).optional(),
+  lastReportedThreadId: z.string().min(1).optional(),
   deliveryCount: z.number().int().nonnegative(),
   verificationPending: z.boolean().optional(),
   verifiedAt: z.number().finite().nonnegative().optional(),
@@ -283,6 +292,10 @@ function cleanInput(input: WebhookTriggerInput): CleanWebhookInput {
   if (eventTypes.length) clean.eventTypes = eventTypes;
   const payloadFilter = cleanPayloadFilter(input.payloadFilter);
   if (payloadFilter) clean.payloadFilter = payloadFilter;
+  if (input.automationId) {
+    if (input.delivery === "post" || input.groupId || input.sameConversation) fail(400, "Code routes cannot post to chat or choose a conversation");
+    clean.automationId = input.automationId;
+  }
   if (input.delivery) clean.delivery = input.delivery;
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
   if (groupId && clean.delivery !== "post") fail(400, "a webhook room is only for delivery \"post\" webhooks");
@@ -298,7 +311,7 @@ function parseTriggerInput(value: JsonValue): WebhookTriggerInput {
   return parsed.data;
 }
 
-function parseTriggerPatch(value: JsonValue): Partial<WebhookTriggerInput> {
+function parseTriggerPatch(value: JsonValue): z.output<typeof triggerPatchSchema> {
   const parsed = triggerPatchSchema.safeParse(value);
   if (!parsed.success) invalidInput(parsed.error);
   return parsed.data;
@@ -394,7 +407,7 @@ export class WebhookManager {
     this.file = options.file ?? join(DATA_DIR, "webhooks.json");
     this.now = options.now ?? Date.now;
     try {
-      const parsed = webhookFileSchema.safeParse(parseJson(readFileSync(this.file, "utf8")));
+      const parsed = webhookFileSchema.safeParse(readTriggerFile(this.file, "webhooks"));
       if (!parsed.success) throw parsed.error;
       this.webhooks = parsed.data.webhooks;
       this.deliveries = parsed.data.deliveries.slice(-MAX_DELIVERIES);
@@ -461,6 +474,10 @@ export class WebhookManager {
   create(input: JsonValue): CreatedWebhook {
     this.assertWritable();
     const clean = cleanInput(parseTriggerInput(input));
+    if (clean.automationId) {
+      if (!this.options.router) fail(503, "Code routing unavailable");
+      this.options.router.check(clean.automationId, clean.botId);
+    }
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
     const now = this.now();
@@ -486,7 +503,8 @@ export class WebhookManager {
   adopt(record: WebhookTrigger): WebhookTrigger {
     this.assertWritable();
     const held = this.webhooks.find((candidate) => candidate.id === record.id);
-    const clean = cleanInput({ name: record.name, prompt: record.prompt, botId: record.botId, runOn: record.runOn, delivery: record.delivery,
+    if (held && held.automationId !== record.automationId) fail(409, "Different webhook action");
+    const clean = cleanInput({ automationId: record.automationId, name: record.name, prompt: record.prompt, botId: record.botId, runOn: record.runOn, delivery: record.delivery,
       groupId: record.groupId ?? null, enabled: held?.enabled ?? false, eventTypes: record.eventTypes, payloadFilter: record.payloadFilter, maxPendingRuns: record.maxPendingRuns ?? null,
       sameConversation: record.sameConversation });
     if (this.options.botState(clean.botId) === "missing") fail(409, "Its bot is not on this server yet");
@@ -512,8 +530,13 @@ export class WebhookManager {
     const trigger = this.webhooks.find((candidate) => candidate.id === id);
     if (!trigger) return null;
     const patch = parseTriggerPatch(value);
+    if (patch.automationId !== undefined && patch.automationId !== trigger.automationId) fail(409, "Create a new webhook to change its code route");
+    if (trigger.automationId && patch.botId && trigger.botId !== patch.botId) fail(409, "A code route belongs to its bot");
+    if (trigger.verificationPending && patch.enabled === true) {
+      fail(409, "Send one sample event to this automation's address before turning it on.");
+    }
     const clean = cleanInput({
-      name: patch.name ?? trigger.name,
+      automationId: trigger.automationId, name: patch.name ?? trigger.name,
       prompt: patch.prompt ?? trigger.prompt,
       botId: patch.botId ?? trigger.botId,
       runOn: patch.runOn ?? trigger.runOn,
@@ -521,7 +544,7 @@ export class WebhookManager {
       delivery: patch.delivery ?? trigger.delivery,
       groupId: patch.groupId === undefined ? trigger.groupId : patch.groupId,
       enabled: patch.enabled ?? trigger.enabled,
-      verificationPending: patch.verificationPending ?? trigger.verificationPending,
+      verificationPending: trigger.verificationPending,
       eventTypes: patch.eventTypes ?? trigger.eventTypes,
       payloadFilter: patch.payloadFilter === undefined ? trigger.payloadFilter : patch.payloadFilter,
       maxPendingRuns: patch.maxPendingRuns === undefined ? trigger.maxPendingRuns : patch.maxPendingRuns,
@@ -529,6 +552,13 @@ export class WebhookManager {
     });
     if (this.options.botState(clean.botId) === "missing") fail(400, "That MAUS no longer exists");
     if (clean.groupId) this.assertRoomMember(clean.botId, clean.groupId);
+    if (patch.preferredThreadId && (clean.groupId || !this.options.canChooseEventThread?.(clean.botId, patch.preferredThreadId))) fail(400, "Choose an available conversation belonging to this bot");
+    if (clean.botId !== trigger.botId || clean.groupId) {
+      delete trigger.lastReportedThreadId;
+      delete trigger.resultsThreadId;
+    }
+    if (patch.preferredThreadId) trigger.preferredThreadId = patch.preferredThreadId;
+    else if (patch.preferredThreadId === null || clean.botId !== trigger.botId || clean.groupId) delete trigger.preferredThreadId;
     Object.assign(trigger, clean, { updatedAt: this.now() });
     if (!clean.eventTypes?.length) delete trigger.eventTypes;
     if (!clean.payloadFilter) delete trigger.payloadFilter;
@@ -541,6 +571,14 @@ export class WebhookManager {
     this.save();
     this.emit(trigger);
     return publicTrigger(trigger);
+  }
+
+  rememberReport(id: string, botId: string, threadId: string): void {
+    const trigger = this.webhooks.find((item) => item.id === id && item.botId === botId);
+    if (!trigger || trigger.lastReportedThreadId === threadId) return;
+    trigger.lastReportedThreadId = threadId;
+    this.save();
+    this.emit(trigger);
   }
 
   remove(id: string): boolean {
@@ -620,6 +658,17 @@ export class WebhookManager {
   authorize(endpointId: string, secret: string): boolean {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     return Boolean(trigger && secretMatches(secret, trigger.secretHash));
+  }
+
+  /** The kept secret leaves this method only after GitHub's signature authenticates the raw request bytes. */
+  githubSecret(endpointId: string, signature: string | undefined, raw: Buffer): { secret: string } | { unavailable: true } | null {
+    if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) return null;
+    const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
+    if (!trigger) return null;
+    const secret = this.unseal(trigger);
+    if (!secret) return { unavailable: true };
+    const expected = createHmac("sha256", secret).update(raw).digest();
+    return timingSafeEqual(Buffer.from(signature.slice(7), "hex"), expected) ? { secret } : null;
   }
 
   receive(endpointId: string, secret: string, event: WebhookEvent): WebhookReceiveResult | Promise<WebhookReceiveResult> {
@@ -776,10 +825,11 @@ export class WebhookManager {
   }
 
   /** Anyone who reaches the receiver can send a wrong secret: one rolling record per burst, saved with the next real change. */
-  recordUnauthorized(endpointId: string, event: Partial<WebhookEvent> = {}): WebhookAttempt | null {
+  recordUnauthorized(endpointId: string, event: Partial<WebhookEvent> = {}, secretUnavailable = false): WebhookAttempt | null {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     if (!trigger) return null;
-    const details = (count: number) => ({ outcome: "rejected" as const, statusCode: 401, reason: count > 1 ? `${UNAUTHORIZED_REASON} (${count} requests)` : UNAUTHORIZED_REASON, deliveryId: event.deliveryId });
+    const reason = secretUnavailable ? "Replace this automation's address and update GitHub's Secret; the saved secret cannot be recovered." : UNAUTHORIZED_REASON;
+    const details = (count: number) => ({ outcome: "rejected" as const, statusCode: 401, reason: count > 1 ? `${reason} (${count} requests)` : reason, deliveryId: event.deliveryId });
     const at = this.attempts.findLastIndex((attempt) => attempt.webhookId === trigger.id);
     const burst = at === -1 ? undefined : this.attempts[at]!;
     if (!burst || burst.outcome !== "rejected" || burst.statusCode !== 401 || this.now() - burst.receivedAt > UNAUTHORIZED_BURST_MS) {
@@ -797,10 +847,12 @@ export class WebhookManager {
     const admitted = this.admit(trigger, event, byPerson, now);
     if ("receipt" in admitted) return admitted.receipt;
     const { deliveryId } = admitted;
+    const choice = trigger.preferredThreadId ?? trigger.lastReportedThreadId;
+    const preferred = choice && this.options.canChooseEventThread?.(trigger.botId, choice) ? choice : undefined;
     if (trigger.delivery === "post") {
       // Never fall through to a task run.
       if (!this.options.post) fail(503, "This server cannot post webhook messages to chat");
-      const threadId = this.options.resolvePostThread?.(trigger, false);
+      const threadId = preferred ?? this.options.resolvePostThread?.(trigger, false);
       if (!threadId) fail(503, "This server could not resolve a destination thread for this delivery");
       if (threadId !== trigger.resultsThreadId) {
         trigger.resultsThreadId = threadId;
@@ -810,6 +862,7 @@ export class WebhookManager {
       const text =
         raw && typeof raw === "object" && typeof raw.text === "string" && raw.text.trim() ? raw.text : serializePayload(event.payload);
       this.options.post(trigger.botId, threadId, text.slice(0, 20000));
+      if (this.options.canChooseEventThread?.(trigger.botId, threadId)) trigger.lastReportedThreadId = threadId;
       this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: "post", at: now });
       if (this.deliveries.length > MAX_DELIVERIES) this.deliveries.splice(0, this.deliveries.length - MAX_DELIVERIES);
       trigger.lastReceivedAt = now;
@@ -820,7 +873,9 @@ export class WebhookManager {
       this.emit(trigger);
       return { deliveryId, duplicate: false };
     }
-    const run = this.options.enqueue({
+    const run = trigger.automationId ? (this.options.router ?? fail(503, "Code routing unavailable")).deliver(trigger.automationId,
+      { source: "webhook", botId: trigger.botId, triggerId: trigger.id, deliveryId },
+      { triggerId: trigger.id, deliveryId, name: event.eventName ?? null, payload: event.payload, test: byPerson }) : this.options.enqueue({
       webhookId: trigger.id,
       webhookName: trigger.name,
       prompt: eventPrompt(trigger, event, now, deliveryId),
@@ -829,6 +884,7 @@ export class WebhookManager {
       deliveryId,
       receivedAt: now,
       sameConversation: trigger.sameConversation,
+      ...(preferred ? { resultsThreadId: preferred } : {}),
       ...(byPerson ? { byPerson: true } : {}),
     });
     this.deliveries.push({ key: `${trigger.endpointId}:${deliveryId}`, runId: run.id, at: now });
@@ -931,10 +987,6 @@ export class WebhookManager {
   private save(): void {
     if (this.unreadable) return;
     mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(
-      this.file,
-      JSON.stringify({ version: 1, webhooks: this.webhooks, deliveries: this.deliveries, attempts: this.attempts, deleted: this.deleted } satisfies WebhookFile, null, 2),
-      { mode: 0o600 },
-    );
+    writeTriggerFile(this.file, "webhooks", { version: 1, webhooks: this.webhooks, deliveries: this.deliveries, attempts: this.attempts, deleted: this.deleted } satisfies WebhookFile);
   }
 }

@@ -76,7 +76,7 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     await api("/api/sidebar-sections?section=missing", "DELETE", undefined, 404);
 
     await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const env: NodeJS.ProcessEnv = {};
+    const env: NodeJS.ProcessEnv = process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {};
     for (const key of ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"]) {
       if (process.env[key]) env[key] = process.env[key];
     }

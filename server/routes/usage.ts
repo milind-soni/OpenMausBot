@@ -4,7 +4,9 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { SpendState } from "../spend.ts";
 import type { UsageCapView } from "../host/usage-cap-gate.ts";
 import {
+  firstInTurn,
   flushUsageLedger,
+  isOnPlanRow,
   parseUsageRange,
   readUsage,
   summarizeUsage,
@@ -33,6 +35,8 @@ export interface UsageRouteDeps {
   recorder: TraceServiceDeps["recorder"];
   messages: TraceServiceDeps["messages"];
   liveBot: TraceServiceDeps["liveBot"];
+  /** The values a viewer holds, so a title masks one the sample shows only part of. */
+  heldValues(): readonly string[];
   /** Which threads this viewer may read today; a trace shows only those. */
   canSee(auth: RequestAuth): (threadId: string) => boolean;
   /** A row as this viewer may read it (host/private-records.ts). */
@@ -46,24 +50,26 @@ const whole = (raw: string | null, fallback: number, max: number): number | null
   return /^\d{1,7}$/.test(raw) && Number(raw) <= max ? Number(raw) : null;
 };
 
-/** The period's dollars booked on engines signed in with a subscription now, and the turns they came from. A row keeps
- * no record of how its engine was signed in when it ran, so this reads the sign-in as it is today. */
-export function notBilledShare(rows: readonly UsageRow[], onPlan: (instanceId: string) => boolean): { usd: number; turns: number } {
-  const plan = new Map<string, boolean>();
-  let usd = 0, turns = 0;
+/** Estimated dollars nobody is billed. Recorded local rows are separate; older unlabelled rows use the engine's current
+ * subscription state. */
+export function notBilledShare(rows: readonly UsageRow[], onPlan: (instanceId: string) => boolean): { usd: number; turns: number; localUsd?: number; localTurns?: number } {
+  const plan = new Map<string, boolean>(), counted = new Set<string>(), countedLocal = new Set<string>();
+  let usd = 0, turns = 0, localUsd = 0, localTurns = 0;
   for (const row of rows) {
     if (typeof row.costUsd !== "number" || !(row.costUsd > 0)) continue;
-    if (!plan.has(row.instanceId)) plan.set(row.instanceId, onPlan(row.instanceId));
-    if (!plan.get(row.instanceId)) continue;
+    const local = row.billing === "local";
+    if (!local && !isOnPlanRow(row, onPlan, plan)) continue;
     usd += row.costUsd;
-    turns += 1;
+    // A turn split into a row per model is one turn.
+    if (firstInTurn(counted, row)) turns += 1;
+    if (local) { localUsd += row.costUsd; if (firstInTurn(countedLocal, row)) localTurns += 1; }
   }
-  return { usd, turns };
+  return { usd, turns, ...(localTurns ? { localUsd, localTurns } : {}) };
 }
 
 /** The usage endpoints: trace browsing plus the grouped token and cost summary with its CSV export. */
 export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
-  const traces = createTraceService({ dataDir: deps.dataDir, recorder: deps.recorder, messages: deps.messages, liveBot: deps.liveBot });
+  const traces = createTraceService({ dataDir: deps.dataDir, recorder: deps.recorder, messages: deps.messages, liveBot: deps.liveBot, heldValues: () => deps.heldValues() });
   return async ({ res, url, path, method, auth, json }) => {
     if (method === "GET" && path === "/api/usage/traces") {
       const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
@@ -96,7 +102,7 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       await flushUsageLedger(deps.dataDir);
       const rows = readUsage(deps.dataDir, insightReadRange(from, to)).map(deps.rowFor(auth));
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, summarizeInsights(rows, { from, to }, timeZone));
+      return json(res, 200, summarizeInsights(rows, { from, to }, timeZone, deps.onPlan));
     }
     if (!(method === "GET" && (path === "/api/usage" || path === "/api/usage.csv"))) return PASS;
     const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));

@@ -2,8 +2,8 @@
 // happy-dom runs no script in the frame, so the View is played by message events whose source is its window.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APP_SAMPLES } from "../../../shared/app-samples";
-import { botHtmlDocument } from "../../../shared/app-frame/document";
+import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
+import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { APP_SELECTION_CHARS } from "../../../shared/app-frame/helper";
 import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
 
@@ -164,15 +164,41 @@ describe("text the person selects in a page", () => {
     host.destroy();
   });
 
-  it("is never offered in a room, where a page may not message", async () => {
+  it("forwards selected text from a room's page only while engaged, while keeping ui/message refused", async () => {
     const roomDoc = botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html, room: true });
     const { host, onSelection, select, initialize, engage } = page({ doc: roomDoc });
     initialize();
-    await engage();
-    select({ text: "Total: 42", left: 0, bottom: 0 });
-    select({ text: "" });
+    select({ text: "Before engaging", left: 0, bottom: 0 });
     expect(onSelection).not.toHaveBeenCalled();
+    await engage();
+    select({ text: "Total: 42", left: 10, bottom: 20 });
+    expect(onSelection).toHaveBeenCalledWith({ text: "Total: 42", left: 110, bottom: 70 });
+    select({ text: "" });
+    expect(onSelection).toHaveBeenLastCalledWith(null);
     host.destroy();
+  });
+
+  it("drops selected text from a room's MCP app or when no selection handler is given", async () => {
+    const roomMcp = mcpAppDocument({
+      messageId: "m1", rev: 0, html: MCP_APP_SAMPLES.excalidraw!.html,
+      network: { connect: ["https://esm.sh"], resources: ["https://esm.sh"] },
+      tool: MCP_APP_SAMPLES.excalidraw!.tool, toolInput: MCP_APP_SAMPLES.excalidraw!.toolInput,
+      toolResult: MCP_APP_SAMPLES.excalidraw!.toolResult,
+      can: { ...ROOM_CAN }, room: true,
+    });
+    const { host, onSelection, select, initialize, engage } = page({ doc: roomMcp });
+    initialize();
+    await engage();
+    select({ text: "Ignored", left: 0, bottom: 0 });
+    expect(onSelection).toHaveBeenCalledTimes(0);
+    host.destroy();
+
+    const noHandler = mountAppFrame({ container, doc: botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html, room: true }), title: "Counter", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter() });
+    const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: noHandler.iframe.contentWindow as unknown as MessageEventSource }));
+    send({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
+    send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    send({ jsonrpc: "2.0", method: SELECTION, params: { text: "Total: 42", left: 10, bottom: 20 } });
+    noHandler.destroy();
   });
 });
 

@@ -135,8 +135,9 @@ one of its conversations.
 | Command | What it does |
 |---|---|
 | `doctor [--wait 2m]` | Checks the server answers, is new enough, who you are to it (and when your session expires), that an engine is ready, and whether bots have a browser. On a shared server without a session (`docker compose exec omb openmausbot doctor`), it learns only how many engines are ready, not which (`GET /api/health/engines`). |
+| `doctor --bot ID [--thread ID]` | Checks the bot's engine (or a conversation's override) against its saved tool selection, and lists its MCP switches. Exit 1 means the engine is missing, unavailable or incompatible with the selection. |
 | `doctor --host` | Checks this Linux machine can run the server and the bots' sandbox (below). |
-| `doctor --data [--fix] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
+| `doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it; `--recover` applies the one recovery choice you name for a start that stopped ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
 | `status` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. |
 | `bots`, `channels`, `models` | Your bots and what each is doing, your rooms, the engines and the models each offers. |
 | `bots get BOT` | One bot: its team, state, computer, model, approvals and conversations. |
@@ -144,6 +145,7 @@ one of its conversations.
 | `bots pause BOTS`, `bots resume BOTS` | Pauses bots: their work stops and nothing new starts, across restarts, until resumed. `--team` pauses the team itself, so bots added to it later are paused too; `--all` pauses every bot. |
 | `stop BOTS` (or `bots stop`) | Stops the work these bots are doing now, and pauses nothing: a new message or routine starts them again. |
 | `threads list BOT`, `threads clear BOT`, `threads delete BOT THREAD…` | A bot's conversations; `clear` deletes all of them and the bot starts one new, empty one. A conversation that is working is kept. |
+| `threads archive BOT THREAD…`, `threads unarchive BOT THREAD…` | Archives conversations by id, as the app's Archive does, or brings them back. `threads list` marks archived ones. |
 | `computers list`, `computers start BOT`, `computers sleep BOT` | Where each bot works and its cloud computer's state; create or wake a bot's cloud computer (the bot must be set to Cloud computer), or put it to sleep. |
 | `messages TARGET [--limit 30]` | The latest messages of a conversation. |
 | `send TARGET TEXT` | Sends one message and returns at once, to the conversation the bot or room has open. `--task new` starts a new conversation for it (`--title` names it, else the message's first line), and `--task ID` picks one. It says which conversation it went to. `--send-id ID` makes a retry safe: the same id never sends twice. |
@@ -156,11 +158,18 @@ one of its conversations.
 | `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
 | `connect [URL]` | Gets a token for a workspace elsewhere. |
 | `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
+| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
 
 The message for `send` and `run` can be the next word, `--text TEXT`,
 `--message-file FILE`, or `-` to read it from stdin.
+
+For a script that opens a new conversation, choose one `--send-id` per work item.
+Retry with the same caller, bot or room, message and ID. As long as the conversation
+still exists, `send --task new` and `run` reuse it, even after a server restart.
+If an older server creates the conversation without recording the ID, the CLI
+stops before sending. Retry with the printed `--task ID` and the same `--send-id`.
 
 BOTS is one or more bot names or ids, `--team NAME`, or `--all`. The commands
 that delete or stop many things (`bots delete`, `threads clear`, `threads
@@ -177,6 +186,22 @@ Would delete 3 bots on "Studio" (http://127.0.0.1:8799), with their conversation
   QA Tester 1 (2edb5834…), team QA
 Nothing was changed (--dry-run).
 ```
+
+## doctor --bot
+
+`openmausbot doctor --bot ID --json` reads settings without starting a turn. It
+needs a session with full access: a chat-only one is refused.
+`toolScope` is the bot's saved [tool selection](tool-selection.md), or null when
+it excludes nothing. A conversation can use a different engine. Pass its id with
+`--thread` to check that engine instead.
+
+For each custom MCP server, `disabled` means off globally, `off` means off
+for this bot, `excluded` means filtered by tool selection and `unavailable`
+means the server reported a problem for this bot. The rest are `unverified`.
+These statuses do not affect the exit code. `lastBotBudget` counts tools
+listed on the bot's last recorded chat-engine turn, which may have used
+another thread or different settings. It is null until a budget is recorded.
+Neither field tells you what a live session loaded.
 
 ## doctor --host
 
@@ -353,7 +378,7 @@ machine). Changing keys needs a session with full access.
 
 A team file says what the workspace should have: teams and their briefs, bots
 with their standing instructions, models, approval levels and computers,
-skills, rooms, and the engines they run on. Write it in YAML or JSON.
+skills, rooms, routines, and the engines they run on. Write it in YAML or JSON.
 
 ```sh
 openmausbot team apply launch-room.yaml             # plan, then apply
@@ -379,8 +404,16 @@ case), or by `was:` when you rename one; of two bots with one name, the one
 already in the file's team. A rename onto a name another bot has is refused.
 A field the file leaves out is left as it is (a new `model` on the same engine
 keeps the bot's effort). Teams are never deleted, nor skills the file does not
-list. Bots and rooms a team no longer lists are deleted only with `--prune`,
-and only in a team marked `prune: true`. Apply is not atomic: if a step is
+list. Bots, rooms and bot routines a team no longer lists are deleted only with
+`--prune`, and only in a team marked `prune: true`. Routines are pruned only
+when the file lists routines. Scripts, routines with checks, non-cron schedules,
+and routines with unsupported fields are protected. Duplicate names alone
+give no protection. If two ordinary cron routines on one bot share a name
+and the file omits it, pruning deletes both, even if export showed only one.
+A name or
+`was:` never matches a routine with a script, checks or a schedule that is not
+cron. Of the others, apply prefers one that export would include. If only those three kinds
+match, it stops before changing any routine. Apply is not atomic: if a step is
 refused it stops, says what it had already done, and exits 1; applying again
 carries on. A bot that is in the middle of a turn is changed once it is idle,
 waiting up to `--wait-idle` (2 minutes) and then reporting it.
@@ -428,6 +461,20 @@ rooms:
     members: [Room Lead, Priya]             # bot names
     brief: TEXT | { file: PATH }
     responder: everyone | mentions | BOT NAME
+routines:
+  - name: Weekly triage                     # 1-80 characters, unique per bot
+    was: Old name                           # rename that routine instead of making a new one
+    bot: Room Lead                          # bot name
+    schedule:
+      type: cron
+      expression: "45 8 * * 3"              # 5-field cron expression
+      timeZone: Europe/Madrid               # explicit IANA timezone
+    prompt: TEXT | { file: PATH }           # up to 20,000 characters
+    enabled: false                          # defaults to false (paused) on create; left as it is on update when omitted
+    overlap: skip | queue
+    sameConversation: false
+    runOn: maus | cloud
+    timeoutMinutes: 15
 ```
 
 Paths are relative to the team file. Apply refuses (exit 2), naming where:
@@ -457,10 +504,11 @@ engines can limit built-in tools). `tools: {}` or `{ deny: [] }` means every
 tool: the bot's selection is cleared.
 
 `team export` writes the workspace in this format, skills as `SKILL.md` files
-beside it and engine keys as `{ env: SET_ME }` placeholders, so applying an
-export to the same workspace prints `No changes.`. A key written into a soul,
-a brief or a skill is taken out (`«redacted N chars»`), as the app's own team
-export takes it out, and the export says where; apply leaves a field with that
+beside it, bot cron routines under `routines:`, and engine keys as
+`{ env: SET_ME }` placeholders, so applying an export to the same workspace
+prints `No changes.`. A key written into a soul, a brief, a skill or a routine
+prompt is taken out (`«redacted N chars»`), as the app's own team export takes
+it out, and the export says where; apply leaves a field with that
 mark as it is, so the secret stays only on the server.
 
 ### Example: Launch Room

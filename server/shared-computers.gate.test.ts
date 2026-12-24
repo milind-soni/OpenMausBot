@@ -60,6 +60,7 @@ const PUBLIC_ROUTES = [
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/lease",
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/result",
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/disconnect",
+  "/api/shared-computers/11111111-1111-4111-8111-111111111111/forget",
   "/api/desktop/shared-computer-control",
 ];
 
@@ -77,6 +78,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -141,7 +143,10 @@ it("while nothing is lent, the bot-facing route hides behind the unknown-endpoin
 it("on a server only its owner signs in to, only the owner's pairing hears what it takes and may lend; a narrower pairing is refused", async () => {
   const member = await paired(["client"]);
   expect((await api("GET", "/api/auth/session", undefined, bearer(member.token))).body).not.toHaveProperty("lending");
-  expect(await connectAs(member.token)).toEqual({ status: 403, body: { error: "forbidden: this session lacks the admin scope" } });
+  expect(await connectAs(member.token)).toEqual({
+    status: 403,
+    body: { error: "forbidden: this session lacks the admin scope", errorKey: "serverError.auth.lacksScope", errorParams: { scope: "admin" } },
+  });
   const owner = await paired(["admin", "client"]);
   expect((await api("GET", "/api/auth/session", undefined, bearer(owner.token))).body).toMatchObject({ own: true, lending: { sharedComputers: true, lentMcp: true } });
   expect((await connectAs(owner.token)).status).toBe(200);
@@ -232,4 +237,16 @@ it("with it off, the bot-facing route hides behind the same unknown-endpoint ans
   const used = await internal("POST", "/api/internal/shared-computers", { computer_id: "x", action: "list_files" });
   expect(used.status).toBe(404);
   expect(used.body).toEqual({ error: "unknown internal endpoint" });
+});
+
+it("with it off, the owner's pairing hears that its owner turned lending off, and the desktop says so instead of asking for an update", async () => {
+  const owner = await paired(["admin", "client"]);
+  const session = (await api("GET", "/api/auth/session", undefined, bearer(owner.token))).body;
+  expect(session).toMatchObject({ own: true, lendingOff: true });
+  expect(session).not.toHaveProperty("lending");
+  const { env, sharing } = desktop(owner.token);
+  try {
+    expect(await sharing.ownRefusal(env)).toBe("off");
+    await expect(sharing.lendOwn(env, { computer: true })).rejects.toThrow(/turned off/);
+  } finally { sharing.close(); }
 });

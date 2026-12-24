@@ -7,6 +7,7 @@ import {
 import type { MausColor } from "../shared/wire.ts";
 import type { ChatApps } from "./chat-apps.ts";
 import type { BotFolders } from "./pages/bundle.ts";
+import { createDraftBlock } from "./draft-block.ts";
 import { createOptionsCard } from "./options-card.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import type { Message } from "./store.ts";
@@ -53,7 +54,7 @@ function redactValue(value: unknown, botKeys: boolean): unknown {
 }
 
 /** `type` and `id` stay as written, so a held secret spelling part of one can never rename a node or break a press's ref. */
-function redactNode(node: WidgetNode): WidgetNode {
+export function redactNode(node: WidgetNode): WidgetNode {
   const out: WidgetNode = { type: node.type, id: node.id };
   for (const [key, value] of Object.entries(node)) {
     if (key === "type" || key === "id") continue;
@@ -142,6 +143,7 @@ export function createAgentCard(args: AgentCardArgs): AgentCardResult | Promise<
     if (!args.apps) return { ok: false, status: 400, error: "Pages are not available on this computer." };
     return args.apps.createAppCard({ bot, threadId, input, ...(args.authored ? { authored: args.authored } : {}), ...(args.folders ? { folders: args.folders } : {}) });
   }
+  if (input.tool === "show_draft") return createDraftBlock({ ...args, input });
   if (input.tool !== "show_widget" && input.tool !== "update_widget") {
     return { ok: false, status: 400, error: "tool: must be show_widget or update_widget." };
   }
@@ -240,7 +242,7 @@ export function prepareWidgetPress(
     settle: (queueId) => {
       // Read again: two requests for one press can both get here, and the bot may have replaced the tree meanwhile.
       const current = stored();
-      if (retry || !tone || !current || current.settled) return;
+      if (retry || !tone || !current || current.settled || (current.rev ?? 0) !== (payload.rev ?? 0)) return;
       const settled: WidgetSettled = { ref, label, tone, at: Date.now(), ...(sendId ? { sendId } : {}), ...sent, ...(queueId ? { queueId } : {}) };
       store.patchMessage(threadId, messageId, { widget: { ...current, settled } });
     },

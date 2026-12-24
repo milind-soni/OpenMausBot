@@ -1,9 +1,9 @@
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { hostTimeZone } from "../turn-clock.ts";
-import { USAGE_LIMIT } from "./retry.ts";
+import { INVALID_ENCRYPTED_CONTENT, USAGE_LIMIT } from "./retry.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import type { ServerText } from "../../shared/server-text.ts";
-import { noticeFailure } from "../chat-notices.ts";
+import { noticeFailure, noticePlan } from "../chat-notices.ts";
 import { plainRecord } from "./codex-app-approval.ts";
 
 /** How a Codex turn reaches OpenAI: OpenMausBot's ChatGPT plan, Codex's own sign-in, or any other provider. */
@@ -11,6 +11,10 @@ export type CodexRoute = "plan" | "own" | "other";
 
 // codex-cli 0.160.1 holding no login sends no Authorization header and gets this 401.
 export const CODEX_MISSING_CREDENTIALS = /missing bearer or basic authentication/i;
+
+// codex-cli 0.167.0's app-server takes a cross-process writer lock on a loaded thread (codex-rs/rollout/src/writer_lock.rs);
+// a second app-server's thread/resume gets this rejection while the first still holds it.
+const CODEX_THREAD_BUSY = /\bthread\b[^\n]*\balready has an active writer\b/;
 
 export function codexNotSignedIn(): string {
   return `Codex isn't signed in on this computer.${cloudHomeConfigured() ? " Sign-ins don't copy over when you move to My Cloud." : ""} Sign in to Codex in Settings → AI → Providers, on Codex.`;
@@ -20,7 +24,7 @@ export function codexNotSignedIn(): string {
  * with "Try again at 5:23 PM." or "…or try again at Oct 17th, 2026 5:23 PM.", in its local time. */
 export function codexLimitMessage(said: string, timeZone = hostTimeZone()): string {
   const resets = /\btry again at ([^.]+)/i.exec(said)?.[1]?.trim();
-  return `${CODEX_USAGE_LIMIT_REACHED} This is OpenAI's limit, not your MausBot plan. ${resets
+  return `${CODEX_USAGE_LIMIT_REACHED}${noticePlan() ? " This is OpenAI's limit, not your MausBot plan." : ""} ${resets
     ? `It resets at ${resets} (${timeZone}). Until then, manage your Codex usage in ChatGPT or switch this bot to another AI.`
     : "Manage your Codex usage in ChatGPT, or switch this bot to another AI until it resets."}`;
 }
@@ -86,6 +90,7 @@ export function codexUserFailure(value: string, route: CodexRoute, codexErrorInf
 
 export function codexUserError(value: string, route: CodexRoute, codexErrorInfo?: unknown): string {
   if (codexPlanModelRefused(value, route)) return noticeFailure("chat.notice.codexModelUnavailable").message;
+  if (CODEX_THREAD_BUSY.test(value)) return codexThreadBusyHelp();
   if (route === "plan" && value.includes("subscription_sharing_usage_limit_exceeded")) {
     return "subscription_sharing_usage_limit_exceeded: Your ChatGPT plan usage limit was reached. Manage usage in ChatGPT Settings, or explicitly choose another provider.";
   }
@@ -130,6 +135,14 @@ export class CodexRpcError extends Error {
   }
 }
 
+/** Codex refused this thread because another Codex app or process still has it loaded. */
+export const codexThreadBusy = (error: unknown): boolean =>
+  error instanceof CodexRpcError && CODEX_THREAD_BUSY.test(error.message);
+
+export function codexThreadBusyHelp(): string {
+  return "This conversation is open in another Codex app or process, which still has it. Close the conversation there or quit the other Codex app, then send this message again. MausBot did not stop the other run.";
+}
+
 export function missingNativeCodexThread(error: unknown, cursor: string): boolean {
   // Codex's local thread/resume rejection, verified with an empty native home; unknown versions fail closed.
   return error instanceof CodexRpcError && error.code === -32600 &&
@@ -137,11 +150,36 @@ export function missingNativeCodexThread(error: unknown, cursor: string): boolea
 }
 
 /** codex-cli 0.167.0 refuses to resume a session saved under another provider: "This chat uses custom, but your current
- * provider is magpie. Switch to custom to continue.", with data { type: "modelProviderMismatch" }. */
+ * provider is magpie. Switch to custom to continue.", with data { type: "modelProviderMismatch" }. codex-cli 0.169.0
+ * refuses while loading the configuration, with no data: "failed to load configuration: Cannot change this thread's
+ * model provider from `a` to `b` on resume." */
 export const codexProviderMismatch = (error: unknown): boolean =>
-  error instanceof CodexRpcError && error.code === -32600 &&
-  plainRecord(error.data)?.type === "modelProviderMismatch";
+  error instanceof CodexRpcError && (
+    (error.code === -32600 && plainRecord(error.data)?.type === "modelProviderMismatch") ||
+    /Cannot change this thread's model provider from .+ to .+ on resume/.test(error.message));
 
 /** Codex refuses to resume an archived session: "session <id> is archived. Run `codex unarchive <id>` to unarchive it first." */
 export const archivedNativeCodexThread = (error: unknown, cursor: string): boolean =>
   error instanceof CodexRpcError && error.message.includes(cursor) && /\bis archived\b/.test(error.message);
+
+export function codexInvalidEncryptedContent(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { message, additionalDetails, codexErrorInfo, data } = error as {
+    message?: unknown; additionalDetails?: unknown; codexErrorInfo?: unknown; data?: unknown;
+  };
+  for (const field of [message, additionalDetails, codexErrorInfo]) {
+    if (typeof field === "string" && INVALID_ENCRYPTED_CONTENT.test(field)) return true;
+  }
+  return [codexErrorInfo, data].some((detail) => Boolean(detail && typeof detail === "object" && INVALID_ENCRYPTED_CONTENT.test(JSON.stringify(detail))));
+}
+
+/** A strict-resume turn can rebuild from the chat when Codex no longer has the thread, keeps it under another provider,
+ * rejects encrypted reasoning state on resume, or another Codex app or process still holds its writer lock. `busy` tells
+ * the turn which notice to show. */
+export function codexResumeRebuild(error: unknown, cursor: string, recoveryText: string | undefined): { busy: boolean } | null {
+  if (!recoveryText?.trim()) return null;
+  const busy = codexThreadBusy(error);
+  return missingNativeCodexThread(error, cursor) || archivedNativeCodexThread(error, cursor) ||
+    codexProviderMismatch(error) || (error instanceof CodexRpcError && codexInvalidEncryptedContent(error)) || busy
+    ? { busy } : null;
+}

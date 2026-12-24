@@ -3,7 +3,8 @@ import { Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isTickable } from "@/lib/bulk-select";
-import { currentTaskBot, useStore, type Action, type Bot } from "@/state/store";
+import { currentTaskBot, type Action, type Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { bulkDeleteBody, bulkDeleteOutcome, deleteThreadsInBulk } from "./BulkSelectBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -22,13 +23,13 @@ export function BotDeleteMenuItem({ deleting, onClick, className = "flex w-full 
       )}
     >
       {deleting ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-      {deleting ? t("sidebar.bot.deleteChecking") : t("common.delete")}
+      {deleting ? t("sidebar.bot.deleteChecking") : t("sidebar.bot.delete")}
     </button>
   );
 }
 
 export function allThreadRows(bot: Bot) {
-  return (bot.tasks ?? []).filter((task) => !task.routineRunId).map((task) => {
+  return (bot.tasks ?? []).map((task) => {
     // A closed thread keeps its own state: the bot working in another thread must not make it look running.
     if (task.closedBy) return { ...task, busy: task.busy ?? (task.activity === "working" || task.activity === "waiting-on-you"), activity: task.activity };
     const thread = currentTaskBot(bot, task.threadId);
@@ -67,10 +68,10 @@ export function deleteAllThreadsCopy(rows: ThreadRows, simple = false, scope: De
 }
 
 export function useDeleteAllThreads(simple = false) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const [asked, setAsked] = useState<{ botId: string; scope: DeleteScope } | null>(null);
   const [pending, setPending] = useState(false);
-  const bot = asked === null ? undefined : state.bots.find((candidate) => candidate.id === asked.botId);
+  const bot = useStoreSelector((state) => (asked === null ? undefined : state.bots.find((candidate) => candidate.id === asked.botId)));
   const scope = asked?.scope ?? "all";
   const run = () => {
     if (!bot || pending) return;

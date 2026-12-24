@@ -1,32 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
   RetiredTurnRegistry,
   guardTurnDispatch,
-  isTurnAdmissionBlocked,
   isTurnEventQuarantined,
 } from "./turn-dispatch-guard.ts";
-
-describe("retryable turn admission", () => {
-  it("recognizes busy and capacity codes independently of their wording", () => {
-    for (const code of ["thread_busy", "thread_limit"]) {
-      expect(isTurnAdmissionBlocked(Object.assign(new Error("The admission message changed"), { status: 409, code }))).toBe(true);
-      expect(isTurnAdmissionBlocked({ code })).toBe(true);
-    }
-  });
-
-  it("does not retry other failures just because they mention working", () => {
-    for (const error of [
-      new Error("already working but the provider is unavailable"),
-      Object.assign(new Error("already working"), { status: 409, code: "guarded_busy" }),
-      { status: 409 }, { code: "provider_unavailable" }, null, undefined, "thread_limit",
-    ]) {
-      expect(isTurnAdmissionBlocked(error)).toBe(false);
-    }
-  });
-});
 
 describe("provider turn capability correlation", () => {
   it("rejects a bind when completion arrived before sendTurn resolved", () => {
@@ -147,7 +128,10 @@ describe("turn dispatch cancellation boundary", () => {
     vi.useFakeTimers();
     try {
       const pending = new PendingTurnCancellations(100);
-      const retired = new RetiredTurnRegistry();
+      const tools = createToolTurnMessages();
+      const retired = new RetiredTurnRegistry(undefined, tools.retire);
+      tools.start("thread-1", "cancelled-turn", "read", "old-row");
+      tools.start("thread-1", "replacement-turn", "read", "new-row");
       pending.mark("thread-1", "direct-a");
 
       expect(isTurnEventQuarantined(pending, retired, {
@@ -156,6 +140,8 @@ describe("turn dispatch cancellation boundary", () => {
       })).toBe(true);
 
       vi.advanceTimersByTime(100);
+      expect(tools.take("thread-1", "cancelled-turn", "read")).toBeUndefined();
+      expect(tools.take("thread-1", "replacement-turn", "read")).toBe("new-row");
       expect(pending.has("thread-1")).toBe(false);
       expect(isTurnEventQuarantined(pending, retired, {
         threadId: "thread-1",

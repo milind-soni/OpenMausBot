@@ -49,12 +49,14 @@ export type BotPatch = Partial<
     | "recordBrowserSteps"
     | "mcpServers"
     | "modelSelection"
+    | "localVm"
   >
 > & {
   computer?: Bot["computer"] | null;
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
   phoneApps?: Bot["phoneApps"] | null;
+  liveOverride?: Bot["liveOverride"] | null;
   acknowledgeLocalAuto?: boolean;
   acknowledgePeerScope?: boolean;
 };

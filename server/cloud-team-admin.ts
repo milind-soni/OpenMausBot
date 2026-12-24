@@ -52,7 +52,7 @@ export interface TeamAdminSummary {
   keys: { id: "treg" | "voice"; configured: boolean; included?: true }[];
   ai: {
     keys: { id: "anthropic" | "openai" | "openrouter"; configured: boolean }[];
-    engines: { id: string; name: string; authenticated: boolean; account: { email: string | null; organization: string | null; method: "login" | "api-key" | null } | null }[];
+    engines: { id: string; name: string; authenticated: boolean; account: { email: string | null; organization: string | null; method: "login" | "api-key" | "token" | null } | null }[];
   };
   /** The apps (slugs) and MCP servers each person connects for themselves; everything else is the team's. */
   scopes?: { apps: string[]; mcp: string[] };

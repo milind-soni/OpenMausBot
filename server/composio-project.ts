@@ -21,8 +21,51 @@ export function apiBase() {
   return (process.env.OMB_COMPOSIO_API ?? `${DEFAULT_BACKEND_ORIGIN}/api/v3.1`).replace(/\/$/, "");
 }
 
+/** Node's `Headers` (Node 22) quotes a refused value in its error, so a key with a line break would reach logs and replies. */
+const hasControlCharacter = (text: string) => [...text].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+export function keyFormatRefusal(key: string): string | null {
+  return hasControlCharacter(key.trim()) ? "This Composio key contains a line break or another hidden character. Copy it again from Composio and paste it as one line." : null;
+}
+
+export function isPersonalKey(key: string): boolean {
+  return key.trim().startsWith("uak_");
+}
+
+export interface PersonalScope {
+  orgId: string;
+  projectId: string;
+}
+
+const personalScopes = new Map<string, PersonalScope>();
+
+/** Every call made with a personal key names its Composio For You organization and project
+ * (`x-user-api-key` with `x-org-id` and `x-project-id`, API v3.1, Dec 2026):
+ * https://docs.composio.dev/reference/authenticating-to-composio */
+export function rememberPersonalScope(key: string, scope: PersonalScope): void {
+  personalScopes.set(projectFingerprint(key), { orgId: scope.orgId, projectId: scope.projectId });
+}
+
+export function personalKeyHeaders(key: string, orgId?: string): Headers {
+  const refusal = keyFormatRefusal(key) ?? (orgId !== undefined ? keyFormatRefusal(orgId) : null);
+  if (refusal) throw inputError(refusal, 400);
+  const headers = new Headers({ "x-user-api-key": key.trim() });
+  if (orgId !== undefined) headers.set("x-org-id", orgId);
+  return headers;
+}
+
 export function projectHeaders(apiKey: string, json = false) {
-  const headers = new Headers({ "x-api-key": apiKey });
+  const refusal = keyFormatRefusal(apiKey);
+  if (refusal) throw inputError(refusal, 400);
+  let headers: Headers;
+  if (isPersonalKey(apiKey)) {
+    const scope = personalScopes.get(projectFingerprint(apiKey));
+    if (!scope) throw inputError("Save your personal Composio key again in Settings, so OpenMausBot finds your Composio For You apps.", 409);
+    headers = personalKeyHeaders(apiKey, scope.orgId);
+    headers.set("x-project-id", scope.projectId);
+  } else {
+    headers = new Headers({ "x-api-key": apiKey });
+  }
   if (json) headers.set("content-type", "application/json");
   return headers;
 }
@@ -147,7 +190,7 @@ const listingReads = new Map<string, Promise<ListingEntry>>();
 const loggedChoices = new Map<string, string>();
 
 /** Separates per-project state without keeping another plaintext copy of the key. */
-function projectFingerprint(apiKey: string): string {
+export function projectFingerprint(apiKey: string): string {
   return createHash("sha256").update("composio-project\0").update(apiKey.trim()).digest("hex");
 }
 
@@ -175,6 +218,8 @@ function refreshListing(apiKey: string, project: string): Promise<ListingEntry> 
 
 /** The project's auth configs per toolkit. Never throws: a failed read keeps the last list (or none). */
 export async function projectAuthConfigs(apiKey: string, options: { fresh?: boolean } = {}): Promise<ProjectAuthConfigs> {
+  // Composio For You signs in with Composio's own apps, so a personal key has no auth configs of the person's to name.
+  if (isPersonalKey(apiKey)) return { choices: {}, configs: {} };
   const project = projectFingerprint(apiKey);
   const cached = listings.get(project);
   const entry = !options.fresh && cached && Date.now() < cached.expiresAt ? cached : await refreshListing(apiKey, project);
@@ -275,6 +320,7 @@ async function checkAuthConfigPick(apiKey: string, toolkit: string, id: string):
 
 /** Checks a bot's pick and keeps it for this project's later Sessions; it wins over the newest config while it stays usable. */
 export async function keepAuthConfigPick(apiKey: string, toolkit: string, id: string): Promise<void> {
+  if (isPersonalKey(apiKey)) throw inputError(`Composio For You connects ${toolkit} with Composio's own sign-in, so it takes no auth_config_id. Leave it out and connect again.`);
   await checkAuthConfigPick(apiKey, toolkit, id);
   const project = projectFingerprint(apiKey);
   authConfigPicks(project);
@@ -291,6 +337,7 @@ const connectedAccountResponseSchema = z.object({
   status: z.string().optional(),
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
+  auth_config: z.object({ id: z.string().optional(), is_composio_managed: z.boolean().optional() }).nullable().optional(),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 
@@ -302,12 +349,14 @@ const connectedAccountsPageSchema = z.object({
 export const MAX_CONNECTED_ACCOUNT_PAGES = 100;
 
 /** The project's connected accounts, newest first: one Composio user's, or every user's when `userId` is null. `stop`
- * sees each page and ends the listing early by returning true. */
+ * sees each page and ends the listing early by returning true. Composio returns PRIVATE accounts only unless
+ * `accountType` is "ALL" (API v3.1, `account_type`, experimental). */
 export async function listConnectedAccounts(
   apiKey: string,
   userId: string | null,
   slugs: string[],
   stop?: (page: ConnectedAccountResponse[]) => boolean,
+  options: { accountType?: "ALL" } = {},
 ): Promise<ConnectedAccountResponse[]> {
   const accounts: ConnectedAccountResponse[] = [];
   const seenCursors = new Set<string>();
@@ -321,6 +370,7 @@ export async function listConnectedAccounts(
     });
     if (userId !== null) params.set("user_ids", userId);
     if (slugs.length) params.set("toolkit_slugs", slugs.join(","));
+    if (options.accountType) params.set("account_type", options.accountType);
     if (cursor) params.set("cursor", cursor);
     const response = await fetch(`${apiBase()}/connected_accounts?${params}`, {
       headers: projectHeaders(apiKey),

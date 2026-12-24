@@ -55,9 +55,10 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`room reads: ${file} is unreadable; starting fresh`);
   }
+  const write = (next: typeof reads) => writeFileAtomic(file, `${JSON.stringify({ version: 1, reads: next })}\n`, { mode: 0o600 });
   const save = () => {
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, reads })}\n`, { mode: 0o600 });
+      write(reads);
     } catch (error) {
       console.warn(`room reads: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -76,6 +77,17 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       if (reads[bucket]?.[person] === undefined) return;
       delete reads[bucket]![person];
       save();
+    },
+    markThread(groupId: string, person: string, threadId: string, unread: boolean, newest?: string): void {
+      const hold = key(groupId, threadHoldKey(threadId)), line = key(groupId, threadId);
+      const next = { ...reads, [hold]: { ...reads[hold] } };
+      if (unread) next[hold]![person] = newest ?? "";
+      else {
+        delete next[hold]![person];
+        if (newest) next[line] = { ...reads[line], [person]: newest };
+      }
+      write(next);
+      reads = next;
     },
     forgetRoom(groupId: string): void {
       const buckets = Object.keys(reads).filter((bucket) => bucket === groupId || bucket.startsWith(`${groupId}/`));
@@ -97,12 +109,12 @@ export type RoomReads = ReturnType<typeof createRoomReads>;
 
 /** A bot's shared conversation's key in `room-reads.json`, apart from every room's id. */
 export const threadReadKey = (threadId: string) => `thread:${threadId}`;
-/** A person's "marked unread with it open" on a bot's shared conversation: the newest message then. */
+/** A person's "marked unread with it open" on a shared conversation, scoped to the room for a room thread. */
 const threadHoldKey = (threadId: string) => `held:${threadId}`;
 
 /** One stream frame's `group` payload as a person's own room, built once per person for that frame; null: theirs is the
  * room as it is. */
-export type OwnGroupFrames = Map<string, { payload: Record<string, unknown>; frame: string } | null>;
+export type OwnGroupFrames = Map<string, Record<string, unknown> | null>;
 
 export interface PersonRoomsDeps {
   /** Each person's own read line in each room, on a Team Cloud; null anywhere else, where a room reads the same for all. */
@@ -132,12 +144,14 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     const tasks = group.tasks?.map((task) => {
       const path = deps.store().activePath(task.threadId);
       const readUpTo = task.threadId === group.threadId ? currentRead : reads.readUpTo(group.id, person, task.threadId);
-      const unread = roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
-      return { ...task, unread };
+      const marked = reads.readUpTo(group.id, person, threadHoldKey(task.threadId)) !== undefined;
+      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
+      const { manualUnread: _shared, ...rest } = task;
+      return { ...rest, unread, ...(marked ? { manualUnread: true } : {}) };
     });
     const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId));
     if (unread === group.unread && currentRead === group.lastReadMessageId &&
-      (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread))) return group;
+      (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread && task.manualUnread === group.tasks?.[index]?.manualUnread))) return group;
     const { lastReadMessageId: _shared, ...rest } = group;
     return { ...rest, tasks, unread, ...(currentRead ? { lastReadMessageId: currentRead } : {}) };
   }
@@ -162,15 +176,12 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       else if (change.type === "thread.deleted" && change.threadId) for (const key of [threadReadKey, threadHoldKey]) reads?.forgetRoom(key(change.threadId));
     },
     groupForAuth: (auth: RequestAuth, group: WireGroup): WireGroup => groupForPerson(group, auth.kind === "session" ? personKey(auth.session) : null),
-    /** A `group` frame as `person`'s own room (`frameOf` writes the stream's frame for a payload), kept in `ownGroups` for
-     * the rest of that frame's streams; null when it is the room as it is. */
-    ownGroupFrame(ownGroups: OwnGroupFrames, person: string, payload: Record<string, unknown>, frameOf: (payload: Record<string, unknown>) => string) {
+    ownGroupPayload(ownGroups: OwnGroupFrames, person: string, payload: Record<string, unknown>) {
       if (!reads || payload.kind !== "group") return null;
       if (!ownGroups.has(person)) {
         const group = payload.group as WireGroup;
         const own = groupForPerson(group, person);
-        const ownPayload = { ...payload, group: own };
-        ownGroups.set(person, own === group ? null : { payload: ownPayload, frame: frameOf(ownPayload) });
+        ownGroups.set(person, own === group ? null : { ...payload, group: own });
       }
       return ownGroups.get(person) ?? null;
     },
@@ -180,10 +191,15 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       if (auth.kind !== "session") return null;
       const person = personKey(auth.session);
       const newest = deps.newestMessageId(threadId);
-      if (unread) {
+      const hold = threadHoldKey(threadId);
+      if (!room.dm && (unread || reads.readUpTo(room.id, person, hold) !== undefined)) {
+        reads.markThread(room.id, person, threadId, unread, newest);
+      } else if (unread) {
         reads.forget(room.id, person, threadId);
-        if (threadId === room.threadId) reads.forget(room.id, person);
-      } else if (newest) reads.read(room.id, person, newest, threadId);
+        reads.forget(room.id, person);
+      } else {
+        if (newest) reads.read(room.id, person, newest, threadId);
+      }
       const group = deps.publicGroupState(room);
       deps.broadcast({ kind: "group", group }, { person });
       return groupForPerson(group, person);

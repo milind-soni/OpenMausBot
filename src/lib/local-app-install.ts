@@ -69,8 +69,6 @@ export async function uninstallLocalApp(id: string): Promise<void> {
   changed({ ...state, available: state?.available ?? true, ids: without(state?.ids, id), desktop: without(state?.desktop, id) });
 }
 
-export const isOnDesktop = (id: string) => Boolean(state?.desktop?.has(id));
-
 /** Rejects with "install" when installing it first failed, else with the reason the Desktop item could not be written. */
 export async function addLocalAppToDesktop(app: Pick<LocalApp, "id" | "name" | "bot">): Promise<void> {
   const install = bridge();

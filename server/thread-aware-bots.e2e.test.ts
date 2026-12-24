@@ -197,16 +197,19 @@ beforeAll(async () => {
         config: { cli: gated },
       },
       plain: {
-        driver: "cursorAgent",
+        driver: "customAcp",
         displayName: "Plain fixture",
-        // Answered the way cursor-agent answers: any other --version is another program behind the path, so the engine is unavailable.
-        environment: { FAKE_ACP_VERSION: "2026.10.22-27dcf5f" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
       curious: {
-        driver: "grokAgent",
+        driver: "customAcp",
         displayName: "Curious fixture",
-        environment: { FAKE_ACP_MODE: "question" },
+        environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
+      lapsed: {
+        driver: "kimiAgent",
+        displayName: "Lapsed fixture",
         config: { cli: FAKE_ACP, fullAuto: true },
       },
     },
@@ -216,6 +219,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -384,7 +388,7 @@ describe("start_thread on yourself", () => {
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
 
       const fresh = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "From scratch" });
-      expect(fresh.body.task).toMatchObject({ modelSelection: sonnet, approvalMode: "edits" });
+      expect(fresh.body.task).toMatchObject({ modelSelection: opus, followsBotModel: false, approvalMode: "edits" });
       const retired = { instanceId: "retired", model: "old-model" };
       expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${fresh.body.task.threadId}`,
         { modelSelection: retired, resetApprovalToAsk: true })).status).toBe(200);
@@ -443,30 +447,64 @@ describe("start_thread on another model, reporting back", () => {
     }
   }, 60_000);
 
+  it("a helper reports back, then closes into the archive; helper without report_back is refused", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      const token = await heldTurn(pm, "Research lenses in the background.");
+      const bare = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", helper: true }, token);
+      const refusal = "helper works only with report_back true, on yourself, outside folders. Add report_back and leave folder out, or leave helper out.";
+      expect([bare.status, bare.body.error]).toEqual([400, refusal]);
+      expect((await api("POST", `/api/bots/${pm.id}/projects`, { name: "Lenses" })).status).toBe(201);
+      const filed = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", reportBack: true, helper: true, folder: "lenses" }, token);
+      expect([filed.status, filed.body.error]).toEqual([400, refusal]);
+      expect((await botState(pm.id)).tasks).toHaveLength(1);
+
+      const opened = await api("POST", "/api/internal/threads",
+        { title: "Research: lenses", message: "Find three lens options. [[gate:own-helper]]", reportBack: true, helper: true }, token);
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      const { threadId, requestId } = opened.body;
+      expect(await taskOf(pm.id, threadId)).toMatchObject({ openedBy: { botId: pm.id, threadId: pm.threadId, oneShot: true, helper: true } });
+
+      release(pm.threadId);
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("running");
+      expect((await taskOf(pm.id, threadId)).closedBy).toBeUndefined();
+      release("own-helper");
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("completed");
+      await expect.poll(async () => (await messages(pm.threadId)).find((message) => message.roomRequest?.id === requestId && message.roomRequest.phase === "result")
+        ?.tool?.name, { timeout: 15_000 }).toBe("#Research: lenses replied");
+      await expect.poll(async () => (await taskOf(pm.id, threadId))?.closedBy?.botId, { timeout: 15_000 }).toBe(pm.id);
+      const closed = await taskOf(pm.id, threadId);
+      expect(closed.archivedAt).toBe(closed.closedBy.at);
+      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
   it("runs it on another engine, and refuses report_back from a room", async () => {
     const pm = await createBot("Pam", "gated");
     try {
       const token = await heldTurn(pm, "Ask a different engine.");
       const listed = (await api("GET", "/api/internal/models", undefined, token)).body;
       const row = (instanceId: string) => listed.engines.find((engine: any) => engine.instanceId === instanceId);
-      expect(row("curious")).toEqual({ instanceId: "curious", name: "Curious fixture", unusable: expect.stringContaining("can't run now: it is signed out"),
+      expect(row("lapsed")).toEqual({ instanceId: "lapsed", name: "Lapsed fixture", unusable: expect.stringContaining("can't run now: it is signed out"),
         connect: expect.stringContaining("Settings → AI → Providers") });
       const { instances } = (await api("GET", "/api/instances")).body;
       const pick = (instanceId: string) => {
         const engine = instances.find((instance: any) => instance.instanceId === instanceId);
         return { instanceId, model: engine.models.default || engine.models.options[0].id };
       };
-      const signedOut = await api("POST", "/api/internal/threads", { title: "Review: Grok", message: "Review the diff.", modelSelection: pick("curious"), reportBack: true }, token);
+      const signedOut = await api("POST", "/api/internal/threads", { title: "Review: Kimi", message: "Review the diff.", modelSelection: pick("lapsed"), reportBack: true }, token);
       // One check behind both: the list's reason is the refusal, word for word.
-      expect([signedOut.status, signedOut.body.error]).toEqual([400, row("curious").unusable]);
+      expect([signedOut.status, signedOut.body.error]).toEqual([400, row("lapsed").unusable]);
       expect((await botState(pm.id)).tasks).toHaveLength(1);
       const first = row("plain").models[0], selection = { instanceId: "plain", model: first.id ?? first };
-      const opened = await api("POST", "/api/internal/threads", { title: "Review: Cursor", message: "Review the diff.", modelSelection: selection, reportBack: true }, token);
+      const opened = await api("POST", "/api/internal/threads", { title: "Review: Plain", message: "Review the diff.", modelSelection: selection, reportBack: true }, token);
       expect(opened.status, JSON.stringify(opened.body)).toBe(201);
       expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: selection });
       release(pm.threadId);
       await expect.poll(() => handoffs().find((node) => node.id === opened.body.requestId)?.status, { timeout: 15_000 }).toBe("completed");
-      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.tool?.name === "#Review: Cursor replied"), { timeout: 15_000 }).toBe(true);
+      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.tool?.name === "#Review: Plain replied"), { timeout: 15_000 }).toBe(true);
       expect((await messages(opened.body.threadId)).filter((message) => message.tool?.name?.startsWith("notice: This thread's model"))).toEqual([]);
       expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: selection });
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
@@ -586,8 +624,8 @@ describe("start_thread on another model, reporting back", () => {
       expect(handoffs().find((node) => node.id === requestId)?.status).toBe("queued");
 
       const { instances } = (await api("GET", "/api/instances")).body;
-      const curious = instances.find((instance: any) => instance.instanceId === "curious");
-      const signedOut = { instanceId: "curious", model: curious.models.default || curious.models.options[0].id };
+      const lapsed = instances.find((instance: any) => instance.instanceId === "lapsed");
+      const signedOut = { instanceId: "lapsed", model: lapsed.models.default || lapsed.models.options[0].id };
       const moved = await api("PATCH", `/api/bots/${pm.id}/tasks/${threadId}`, { modelSelection: signedOut });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       release(busy.threadId);
@@ -828,6 +866,41 @@ describe("post_to_thread", () => {
 });
 
 describe("list_threads", () => {
+  it("recovers a completed handoff from both read tools after its wake has not run", async () => {
+    const pm = await createBot("Parker", "gated");
+    const qa = await createBot("Quinn", "gated");
+    const token = await heldTurn(pm, "Delegate a report and keep this turn open.");
+    try {
+      const child = await coordinated(token, qa.id, "QA: FINISHED_CHILD_RESULT");
+      release(child.threadId);
+      await expect.poll(() => handoffs().find((node) => node.id === child.id)?.status, { timeout: 15_000 }).toBe("completed");
+      const status = await api("GET", "/api/internal/assignment-status", undefined, token);
+      expect(status.status).toBe(200);
+      expect(status.body.outstanding).toEqual([]);
+      expect(status.body.recentlySettled).toEqual([expect.objectContaining({
+        id: child.id, botId: qa.id, botName: "Quinn", status: "completed", finishedAt: expect.any(Number),
+      })]);
+      expect(status.body.recentlySettled[0].resultPreview).toMatch(/^reply to: /);
+      expect(status.body.recentlySettled[0].resultPreview.length).toBeLessThanOrEqual(240);
+      expect(status.body.recentlySettled[0]).not.toHaveProperty("result");
+      const laterTurn = await mintedToken(pm.id, pm.threadId);
+      const full = await api("GET", `/api/internal/assignment-status?id=${child.id}`, undefined, laterTurn);
+      expect(full.status, JSON.stringify(full.body)).toBe(200);
+      expect(full.body.assignment.result).toContain("QA: FINISHED_CHILD_RESULT");
+      const listed = await api("GET", "/api/internal/threads", undefined, token);
+      expect(listed.status).toBe(200);
+      expect(listed.body.recentlySettled).toEqual(status.body.recentlySettled);
+      const other = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Other conversation", select: false });
+      expect(other.status).toBe(201);
+      const otherToken = await mintedToken(pm.id, other.body.task.threadId);
+      expect((await api("GET", "/api/internal/assignment-status", undefined, otherToken)).body.recentlySettled).toEqual([]);
+      expect((await api("GET", "/api/internal/threads", undefined, otherToken)).body.recentlySettled).toEqual([]);
+    } finally {
+      release(pm.threadId);
+      await cleanup([pm.id, qa.id]);
+    }
+  }, 60_000);
+
   it("lists your own threads and the ones you opened on a teammate, never a teammate's other threads", async () => {
     const pm = await createBot("Parker", "gated");
     const qa = await createBot("Quinn", "gated");

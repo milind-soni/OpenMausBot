@@ -10,16 +10,24 @@ import { cloudPageSenderAllowed } from "./cloud-home.mjs";
 import { otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import environments from "./environments.cjs";
 import localOriginModule from "./local-origin.cjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 const LOCAL = "http://127.0.0.1:8799";
 const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
+const HOMELAB = "https://homelab-deb.example.test";
 
-const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "" }));
+const fixture = vi.hoisted(() => ({
+  autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(), battery: false,
+  blocker: { start: vi.fn(() => 1), stop: vi.fn() },
+}));
 
 vi.mock("electron", () => ({
-  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn() },
+  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn(),
+    on: (event, listener) => fixture.appListeners.set(event, listener) },
+  powerMonitor: { on: (event, listener) => fixture.powerListeners.set(event, listener), isOnBatteryPower: () => fixture.battery },
+  powerSaveBlocker: fixture.blocker,
   clipboard: { writeText: vi.fn() },
   ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
 }));
@@ -53,13 +61,13 @@ function mainRule() {
     mainWindow: window,
     environmentsState: { environments: [], activeId: environments.LOCAL_ID },
     cloudAccount: { homeTarget: () => ({ origin: CLOUD }), state: () => ({ status: "connected", account: { id: "a1" } }), isOwnCloud: () => false },
-    rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
+    ownHome: { home: () => ({ id: "homelab", origin: HOMELAB }) }, rememberedHome: null, savedCloudHomeOrigin, cloudSignInRestored: true,
     // ensureCloudAccount's world: a packaged app, and a sign-in client whose state the test sets.
     app: { isPackaged: true, getPath: () => "/unused", getVersion: () => "1.0.0" }, process: { platform: "darwin", env: {} }, cloudTarget,
     path: { join: (...parts) => parts.join("/") }, os: { hostname: () => "mac" }, shell: {}, safeStorage: {},
-    createCloudAccountStore: () => ({}), cloudEncryption: {}, cloudAccountStore: () => ({}), cloudSync: { accountChanged: () => {} }, accounts: { tell: () => {} }, rememberCloudHome: () => {}, rememberedCloudHome, computerSharing: null, updatesConsent: null, botLink,
+    createCloudAccountStore: () => ({}), cloudEncryption: {}, cloudAccountStore: () => ({}), cloudSync: { accountChanged: () => {} }, talk: { placeChanged: () => {} }, accounts: { tell: () => {} }, rememberCloudHome: () => {}, rememberedCloudHome, computerSharing: null, updatesConsent: null, botLink,
     sendUpdaterState: () => {}, refreshCloudMenus: () => {}, announceCloudReady: () => {}, installCloudPlanIpc: () => {}, slog: () => {},
-    includedX: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
+    includedX: { onState: async () => {} }, includedMeeting: { onState: async () => {} }, includedPages: { onState: async () => {} }, cloudPower: { changed: () => {}, awaiting: () => false }, cloudLogins: { kick: () => {} },
     createCloudAccountClient: (options) => {
       signIn.options = options;
       return {
@@ -68,13 +76,13 @@ function mainRule() {
         isOwnCloud: (origin) => signIn.state.status === "connected" && (signIn.state.clouds ?? []).some(cloud => ownCloud(cloud) && cloud.origin === origin),
       };
     },
-  });
+  }); withPlacePage(context);
   vm.runInContext(`${source.slice(start, end)}\n${source.slice(signInStart, signInEnd)}`, context);
   const show = (shown, activeId = environments.LOCAL_ID) => {
     window.webContents = shown.webContents;
     context.environmentsState = {
       environments: [{ id: "cloud", name: "My Cloud", origin: CLOUD }, { id: "vps", name: "VPS", origin: OTHER },
-        { id: "own", name: "Client A", origin: OWN, cloud: { id: "c-a", role: "owner" } }],
+        { id: "own", name: "Client A", origin: OWN, cloud: { id: "c-a", role: "owner" } }, { id: "homelab", name: "homelab-deb", origin: HOMELAB, kind: "remote" }],
       activeId,
     };
   };
@@ -121,14 +129,25 @@ const settle = async () => {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
 };
 
+const releasedResources = process.resourcesPath;
+const releaseResources = (folder) => writeFileSync(join(folder, "app-update.yml"), "provider: github\n");
+
 beforeEach(() => {
   fixture.home = mkdtempSync(join(tmpdir(), "omb-updater-home-"));
+  releaseResources(fixture.home);
+  process.resourcesPath = fixture.home;
   localOriginModule.setLocalOrigin(LOCAL);
+  fixture.appListeners.clear();
+  fixture.powerListeners.clear();
+  fixture.blocker.start.mockClear();
+  fixture.blocker.stop.mockClear();
+  fixture.battery = false;
   vi.useFakeTimers();
 });
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  process.resourcesPath = releasedResources;
   rmSync(fixture.home, { recursive: true, force: true });
 });
 
@@ -157,7 +176,7 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
-  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   expect(local.asked, "this computer's page has the whole bridge without asking").toEqual([]);
   await local.bridge.updater.install();
   expect(local.invoked).toEqual([["update:install"]]);
@@ -165,14 +184,16 @@ it("My Cloud's page gets the update bridge, and it restarts the app only on the 
   const rule = mainRule();
   rule.show(page(CLOUD), "cloud");
   const cloud = bridgeFor(CLOUD, { rule });
-  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   await expect(cloud.bridge.updater.install()).rejects.toThrow(/Restart to update/);
+  await expect(cloud.bridge.updater.setAutomatic(false), "a page cannot turn updates off without the person's click").rejects.toThrow(/automatic updates/);
   await cloud.bridge.updater.check();
   cloud.bridge.updater.onState(() => {});
   expect(cloud.invoked).toEqual([["update:check"], ["update:get-state"]]);
   const clicked = bridgeFor(CLOUD, { clicked: true, rule });
   await clicked.bridge.updater.install();
-  expect(clicked.invoked).toEqual([["update:install"]]);
+  await clicked.bridge.updater.setAutomatic(false);
+  expect(clicked.invoked).toEqual([["update:install"], ["update:set-automatic", false]]);
 });
 
 it("another server's page never gets the update bridge; My Cloud's does, even while the sign-in restores", () => {
@@ -220,11 +241,34 @@ it("another Cloud of the person's own gets the update bridge as My Cloud's page 
   expect(has(OWN, "own")).toBe(false);
 });
 
+it("the self-hosted server this app made its own home gets the update bridge; another server, or a stray frame of it, does not", () => {
+  const rule = mainRule();
+  const has = (origin, activeId) => {
+    rule.show(page(origin), activeId);
+    return "updater" in bridgeFor(origin, { rule }).bridge;
+  };
+  rule.show(page(HOMELAB), "homelab");
+  expect(rule.offered(page(HOMELAB).event)).toBe(false);
+  const shown = page(HOMELAB);
+  rule.show(shown, "homelab");
+  expect(rule.offered(shown.event)).toBe(true);
+  expect(rule.pageAllowed(shown.event)).toBe(true);
+  expect(has(HOMELAB, "homelab")).toBe(true);
+  expect(has(OTHER, "vps")).toBe(false);
+  // Not the main frame of the shown page, or another page altogether.
+  expect(rule.pageAllowed({ sender: shown.webContents, senderFrame: { url: `${HOMELAB}/` } })).toBe(false);
+  expect(rule.pageAllowed(page(HOMELAB).event)).toBe(false);
+  // The window shows the home server's origin only while it is the active server.
+  rule.show(shown, "vps");
+  expect(rule.pageAllowed(shown.event)).toBe(false);
+});
+
 it("a downloaded update installs when the app quits, except a system package, which is the person's to install", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const resourcesPath = process.resourcesPath;
   const appImage = process.env.APPIMAGE;
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-package-"));
+  releaseResources(resources);
   try {
     for (const [os, marker, image, installsOnQuit] of [
       ["darwin", null, null, true],
@@ -253,11 +297,25 @@ it("a downloaded update installs when the app quits, except a system package, wh
   }
 });
 
+it("a .deb tree on a computer with no apt-get is told why, instead of a sudo command that cannot run", async () => {
+  const path = process.env.PATH;
+  const { updater } = await load(() => false);
+  // Hand-off copies a command for the person to run. On Arch an unpacked .deb tree got `sudo apt-get install -y`, which
+  // cannot exist there; the notice names the AppImage that replaces itself on Restart instead.
+  process.env.PATH = join(tmpdir(), "omb-no-package-manager");
+  try {
+    await expect(updater.handOffDownloadedPackage("deb")(["/home/u/OpenMausBot.deb"])).rejects.toThrow(/has no apt-get/);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
 it("a downloaded update installs by itself at a quiet moment on macOS and Windows, and Linux installs stay the person's", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const resourcesPath = process.resourcesPath;
   const appImage = process.env.APPIMAGE;
   const resources = mkdtempSync(join(tmpdir(), "omb-updater-quiet-"));
+  releaseResources(resources);
   const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
   try {
     for (const [os, marker, image, installs] of [
@@ -292,6 +350,49 @@ it("a downloaded update installs by itself at a quiet moment on macOS and Window
   }
 });
 
+it("with automatic updates off, nothing is fetched or installed by itself, a staged update waits for Restart, and Check for updates still works", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let saved = false;
+    const prefs = { autoUpdates: () => saved, setAutoUpdates: (on) => { saved = on; } };
+    const { updater, autoUpdater, handlers } = await load(() => true);
+    updater.startUpdater(quiet, prefs);
+    expect(autoUpdater.autoInstallOnAppQuit, "a download never installs on quit").toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    await settle();
+    expect(autoUpdater.checkForUpdates, "no background checks").not.toHaveBeenCalled();
+    expect(await handlers.get("update:get-state")({})).toMatchObject({ status: "idle", automatic: false });
+    expect(updater.unattendedUpdates()).toBe("restart");
+
+    await handlers.get("update:check")({});
+    await settle();
+    expect(autoUpdater.downloadUpdate, "Check for updates still downloads").toHaveBeenCalledTimes(1);
+    const staged = await handlers.get("update:get-state")({});
+    expect(staged.status).toBe("downloaded");
+    expect(staged.installsByItself).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await settle();
+    expect(autoUpdater.quitAndInstall, "no quiet install").not.toHaveBeenCalled();
+
+    expect(await handlers.get("update:set-automatic")({}, true)).toMatchObject({ automatic: true, installsByItself: true });
+    expect(saved).toBe(true);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    expect(await handlers.get("update:set-automatic")({}, false)).toMatchObject({ automatic: false });
+    expect(saved).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit, "turning it off stops an install on quit already staged").toBe(false);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("automatic updates are only switched from this app's window", async () => {
+  const { updater, handlers } = await load(() => false);
+  updater.startUpdater(null, { autoUpdates: () => true, setAutoUpdates: vi.fn() });
+  expect(() => handlers.get("update:set-automatic")({}, false)).toThrow(/only available/);
+});
+
 it("My Cloud's page hears \"Restart to update\" once the sign-in it loaded before is restored", async () => {
   const rule = mainRule();
   rule.launching();
@@ -322,6 +423,23 @@ it("My Cloud's page hears \"Restart to update\" once the sign-in it loaded befor
   expect(other.webContents.send).not.toHaveBeenCalled();
 });
 
+it("a local build without app-update.yml never checks for updates, so it shows no update error", async () => {
+  rmSync(join(fixture.home, "app-update.yml"));
+  const rule = mainRule();
+  const local = page(LOCAL);
+  rule.show(local);
+  const { updater, autoUpdater, handlers } = await load(rule.pageAllowed);
+  updater.attachUpdaterWindow(rule.window);
+  updater.startUpdater();
+
+  await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+  await handlers.get("update:check")(local.event);
+  await settle();
+
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(handlers.get("update:get-state")(local.event).status).toBe("idle");
+});
+
 it("downloads an update by itself: the first check after launch starts it, and nothing restarts", async () => {
   const rule = mainRule();
   const local = page(LOCAL);
@@ -341,10 +459,78 @@ it("downloads an update by itself: the first check after launch starts it, and n
   expect(statuses.at(-1)).toBe("downloaded");
 });
 
+
+it("releases a stalled download's wake lock after an hour and releases a fresh one on quit", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS);
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  const fresh = await load(() => true);
+  fresh.autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fresh.updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  fixture.appListeners.get("before-quit")();
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("lets the computer sleep while an update downloads on battery, and holds it awake once plugged in", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fixture.battery = true;
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(autoUpdater.downloadUpdate).toHaveBeenCalled();
+  expect(fixture.blocker.start).not.toHaveBeenCalled();
+
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  fixture.battery = true;
+  fixture.powerListeners.get("on-battery")();
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2);
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2 + 15_000);
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("checks quietly after resume and respects the automatic updates switch", async () => {
+  const { updater, autoUpdater, handlers } = await load(() => true);
+  let automatic = true;
+  updater.startUpdater(null, { autoUpdates: () => automatic });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded" });
+  autoUpdater.checkForUpdates = vi.fn(async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); });
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(process.platform === "darwin" ? 0 : 1);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded", version: "2.0.0" });
+
+  automatic = false;
+  autoUpdater.checkForUpdates.mockClear();
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+});
+
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {
   const rule = mainRule();
   const { handlers } = await load(rule.pageAllowed);
-  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen"]);
+  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen", "update:set-automatic"]);
 
   const cloud = page(CLOUD);
   rule.show(cloud, "cloud");

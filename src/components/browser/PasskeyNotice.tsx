@@ -3,7 +3,8 @@ import { KeyRound, X } from "lucide-react";
 import type { PasskeyWall } from "../../../shared/passkey-wall";
 import { PASSKEY_HELP_URL, openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type LentComputer = { name: string; online: boolean; scopes?: { screen?: boolean } };
 
@@ -23,8 +24,8 @@ function useLentScreen(cloudHome: boolean): string | null {
 
 /** A sign-in stopped at a passkey this browser cannot reach, and the ways that work instead, best first. */
 export function PasskeyNotice({ wall, botName, onDismiss }: { wall: PasskeyWall; botName: string; onDismiss: () => void }) {
-  const { state, dispatch } = useStore();
-  const cloudHome = state.config?.cloudHome === true;
+  const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
+  const dispatch = useStoreDispatch();
   const lent = useLentScreen(cloudHome);
   const provider = wall === "google" ? "Google" : "Microsoft";
   return (

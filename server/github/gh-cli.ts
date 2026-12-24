@@ -114,7 +114,7 @@ export function ownGhEnv(folders: { home: string; config: string }, base: NodeJS
 
 /** The person's own gh reads their own sign-in: their environment, without the workspace's credentials. */
 export function personalGhEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string | undefined> = { ...base, PATH: augmentedPath(), GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1", GH_SPINNER_DISABLED: "1", NO_COLOR: "1" };
+  const env: Record<string, string | undefined> = { ...base, PATH: augmentedPath(), GH_NO_UPDATE_NOTIFIER: "1", GH_TELEMETRY: "false", GH_PROMPT_DISABLED: "1", GH_SPINNER_DISABLED: "1", NO_COLOR: "1" };
   stripWorkspaceCredentialEnv(env);
   for (const name of Object.keys(env)) if (name.startsWith("OMB_")) delete env[name];
   return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"));

@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { workspacePreparationDockerfile } from "./container-workspace.ts";
@@ -32,8 +32,11 @@ import {
   type DockerHardeningConfig,
   type HostUser,
 } from "./container-isolation.ts";
+import { desktopFolders, type DesktopFolder } from "./local-vm-folders.ts";
+import { engineHostPath, sameWorkspaceSource, sameWslWindowsWorkspaceSource } from "./container-host-path.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { runtimeHealthy } from "./container-runtime-probe.ts";
+import { canProbeLocalVmDesktop } from "./local-vm-availability.ts";
 
 // Its own group: a timeout also ends the docker CLI plugins and credential helpers it started.
 const run = execFileInGroupAsync;
@@ -45,7 +48,7 @@ export type CommandRunner = (
   timeout?: number,
 ) => Promise<{ stdout: string }>;
 
-export const CUA_DRIVER_VERSION = "0.37.0";
+export const CUA_DRIVER_VERSION = "0.58.1";
 export const BASE_IMAGE_REPOSITORY = "docker.io/trycua/xfce-cua";
 // Official multi-architecture Cua XFCE 0.1.0 manifest (amd64 + arm64).
 export const BASE_IMAGE_DIGEST = "sha256:274eb636f5cf3fc58f705916ee72b7a701270b3877369d08533a385c5325be9b";
@@ -87,13 +90,12 @@ export interface LocalVmTarget {
   workspaceDir: string;
   viewerPort: number | null;
   label: string;
+  /** The bot this per-bot desktop belongs to; absent for shared and pool targets. */ botId?: string;
 }
 
 export const SHARED_LOCAL_VM_TARGET: LocalVmTarget = {
-  key: "shared",
-  containerName: CONTAINER,
-  workspaceDir: VM_WORKSPACE_DIR,
-  viewerPort: HOST_VIEWER_PORT,
+  key: "shared", containerName: CONTAINER,
+  workspaceDir: VM_WORKSPACE_DIR, viewerPort: HOST_VIEWER_PORT,
   label: "shared",
 };
 
@@ -107,6 +109,7 @@ export function perBotLocalVmTarget(botId: string): LocalVmTarget {
     workspaceDir: join(DATA_DIR, "vm-homes", short),
     viewerPort: null,
     label: digest,
+    botId,
   };
 }
 
@@ -132,12 +135,12 @@ export function localVmWorkspaceExists(target: LocalVmTarget): boolean {
 
 const LINUX_WHEELS = {
   x86_64: {
-    url: "https://files.pythonhosted.org/packages/3b/b0/97f6d8828b8a6ca3649ad7150ddbc23addde56f014c9bd407876484ecb8d/cua_driver-0.37.0-py3-none-manylinux_2_31_x86_64.whl",
-    sha256: "e530ee36226d99516ef7ec696ba31d516e487ae5e5effdd5e2610c56af3eee19",
+    url: "https://files.pythonhosted.org/packages/2b/b3/c195e9fc8b588a9d04e8c7f51862977ee5856057adbb1db34be1a3d3333b/cua_driver-0.58.1-py3-none-manylinux_2_31_x86_64.whl",
+    sha256: "52c3b28a9cf4dce24dd2a05ccd0d51d950bfb8d76703568a47385827367f40fb",
   },
   aarch64: {
-    url: "https://files.pythonhosted.org/packages/dc/33/81e2531353837f80358fbf56629a74f50d7f097af4b5f67626b0afce2d61/cua_driver-0.37.0-py3-none-manylinux_2_31_aarch64.whl",
-    sha256: "1a0103fd7fa5e9d51ee3ce26d502eb4187702282b3f4bcf1e9c09c6ce9f9d558",
+    url: "https://files.pythonhosted.org/packages/d3/2d/f679aa5d52855ba13e05ba15796a61ad9244a83bff8823a454444680ee5e/cua_driver-0.58.1-py3-none-manylinux_2_31_aarch64.whl",
+    sha256: "9e12f9b4db102de3f7f0507cf8581b43bd1a5f0e9a26c105906cebf242650c9e",
   },
 } as const;
 
@@ -190,7 +193,7 @@ RUN printf '%s\\n' \\
       '  if [ "$attempt" -ge 45 ]; then echo "X display :1 did not become ready within 45 seconds" >&2; exit 1; fi' \\
       '  sleep 1' \\
       'done' \\
-      'exec env CUA_DRIVER_BROWSER_NO_SANDBOX=1 CUA_DRIVER_INSTALL_CHANNEL=python_package CUA_DRIVER_RS_TELEMETRY_ENABLED=0 CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=200 NO_COLOR=1 ${CUA_EXECUTABLE} serve --socket ${CUA_SOCKET} --permission-mode standard --grant existing-profile --cursor-reduced-motion on' \\
+      'exec env CUA_DRIVER_BROWSER_NO_SANDBOX=1 CUA_DRIVER_INSTALL_CHANNEL=python_package CUA_DRIVER_RS_TELEMETRY_ENABLED=false CUA_DRIVER_RS_UPDATE_CHECK=false CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=200 NO_COLOR=1 ${CUA_EXECUTABLE} serve --socket ${CUA_SOCKET} --permission-mode standard --grant existing-profile --cursor-reduced-motion on' \\
       > /usr/local/bin/start-openmausbot-cua-driver.sh \\
     && chmod 0755 /usr/local/bin/start-openmausbot-cua-driver.sh
 RUN printf '%s\\n' \\
@@ -467,7 +470,7 @@ export function cuaExecArgs(
     "-e",
     "CUA_DRIVER_INSTALL_CHANNEL=python_package",
     "-e",
-    "CUA_DRIVER_RS_TELEMETRY_ENABLED=0",
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED=false", "-e", "CUA_DRIVER_RS_UPDATE_CHECK=false",
     options.container ?? CONTAINER,
     CUA_EXECUTABLE,
     ...args,
@@ -568,11 +571,9 @@ export async function containerComputerStatus(
         normalizeImageId(detail?.Image) === status.image_id;
       status.managed = containerOwnershipLabelsMatch(detail?.Config?.Labels, target);
       if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, status.runtime));
-      status.persistence = dockerWorkspaceMountIsSafe(
-        detail?.Mounts,
-        platform,
-        target.workspaceDir,
-      ) ? "durable" : "unsafe";
+      const folders = await desktopFolders(target, status.runtime, runner).catch(() => null);
+      const mountSafe = folders && dockerWorkspaceMountIsSafe(detail?.Mounts, platform, engineHostPath(target.workspaceDir), folders);
+      status.persistence = mountSafe ? "durable" : "unsafe";
       status.security = (
         status.runtime === "podman"
           ? podmanSecurityIsHardened(detail?.HostConfig, detail?.EffectiveCaps, detail?.BoundingCaps, {
@@ -585,14 +586,7 @@ export async function containerComputerStatus(
   } catch {
   }
 
-  const canProbe = options.probeDesktop !== false &&
-    status.container === "running" &&
-    status.imageMatches &&
-    status.managed &&
-    status.network === "loopback" &&
-    status.security === "hardened" &&
-    status.persistence === "durable";
-  if (canProbe) {
+  if (options.probeDesktop !== false && canProbeLocalVmDesktop(status)) {
     try {
       const expected = `cua-driver ${CUA_DRIVER_VERSION}`;
       const version = await runner(status.runtime, cuaExecArgs(["--version"], { container: target.containerName }), 8000);
@@ -697,45 +691,22 @@ function appleViewerPort(
   return Number.isInteger(raw) && Number(raw) > 0 && Number(raw) <= 65_535 ? Number(raw) : fallback;
 }
 
-function sameWorkspaceSource(
-  source: string | undefined,
-  platform: NodeJS.Platform,
-  expectedWorkspace: string,
-): boolean {
-  if (!source) return false;
-  const actual = resolve(source);
-  const expected = resolve(expectedWorkspace);
-  return platform === "win32" ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
-}
-
-/**
- * Podman Machine and Rancher Desktop (dockerd) expose a Windows bind source through its WSL mount path;
- * accept only the exact translation, ignoring slash style, doubled slashes and a trailing slash.
- */
-function sameWslWindowsWorkspaceSource(source: string | undefined, expectedWorkspace: string): boolean {
-  if (!source) return false;
-  const match = expectedWorkspace.match(/^([A-Za-z]):[\\/](.+)$/);
-  if (!match) return false;
-  const tidy = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "").toLowerCase();
-  return tidy(source) === tidy(`/mnt/${match[1]}/${match[2]}`);
-}
-
 export function dockerWorkspaceMountIsSafe(
   mounts:
     | Array<{ Type?: string; Source?: string; Destination?: string; RW?: boolean }>
     | undefined,
   platform: NodeJS.Platform,
   expectedWorkspace: string,
+  folders: DesktopFolder[] = [],
 ): boolean {
-  const sourceMatches = sameWorkspaceSource(mounts?.[0]?.Source, platform, expectedWorkspace) ||
-    (platform === "win32" && sameWslWindowsWorkspaceSource(mounts?.[0]?.Source, expectedWorkspace));
-  return Boolean(
-    mounts?.length === 1 &&
-      mounts[0]?.Type === "bind" &&
-      sourceMatches &&
-      mounts[0]?.Destination === VM_WORKSPACE_GUEST &&
-      mounts[0]?.RW !== false,
-  );
+  if (!mounts || mounts.length !== folders.length + 1) return false;
+  const matches = (source: string | undefined, expected: string) =>
+    sameWorkspaceSource(source, platform, expected) ||
+    (platform === "win32" && sameWslWindowsWorkspaceSource(source, expected));
+  const workspace = mounts.find(m => m.Destination === VM_WORKSPACE_GUEST);
+  return workspace?.Type === "bind" && workspace.RW !== false && matches(workspace.Source, expectedWorkspace) &&
+    folders.every(folder => mounts.some(m => m.Destination === folder.destination &&
+      m.Type === "bind" && m.RW === folder.editable && matches(m.Source, folder.path)));
 }
 
 function appleWorkspaceMountIsSafe(
@@ -757,6 +728,7 @@ export function containerRunArgs(
   password = "CHANGE_ME",
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
   desktop: DesktopRunOptions = { platform: process.platform, resources: DEFAULT_DESKTOP_RESOURCES, hostUser: null },
+  folders: DesktopFolder[] = [],
 ): string[] {
   if (runtime === "container" && target.key !== SHARED_LOCAL_VM_TARGET.key) {
     throw new Error("Per-bot Local VMs require Docker or Podman because Apple container requires a fixed host port");
@@ -786,9 +758,9 @@ export function containerRunArgs(
     // Apple container already places each Linux container in a lightweight VM.
     common.push(...resourceArgs(desktop.resources, { swap: false }), ...desktopCapArgs(runtime), "--shm-size", "512m");
   } else {
+    if (runtime === "docker" && desktop.platform === "linux") common.push("--add-host", "host.docker.internal:host-gateway");
     common.push(
-      "--hostname",
-      target.containerName,
+      "--hostname", target.containerName,
       ...resourceArgs(desktop.resources, { swap: true }),
       "--pids-limit", String(PIDS_LIMIT),
       // Pinned: a daemon with host-mode IPC/cgroup defaults would create a container the hardening check then rejects.
@@ -806,8 +778,12 @@ export function containerRunArgs(
   common.push(
     "--mount",
     runtime === "podman"
-      ? `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST},relabel=private`
-      : `type=bind,source=${target.workspaceDir},target=${VM_WORKSPACE_GUEST}`,
+      ? `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST},relabel=private`
+      : `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST}`,
+    ...folders.flatMap(folder => [
+      "--mount",
+      `type=bind,source=${folder.path},target=${folder.destination},bind-recursive=disabled${folder.editable ? "" : ",readonly"}`,
+    ]),
     "-e",
     `VNC_PW=${password}`,
     "-p",
@@ -893,17 +869,24 @@ export async function containerComputerAction(
     if (action === "start" && runtime !== "container") {
       await applyResourcesBeforeStart(target.containerName, resources, (args, timeoutMs) => runner(runtime, args, timeoutMs));
     }
+    const folders = action === "run" ? await desktopFolders(target, runtime, runner) : [];
     const args =
       action === "run"
         ? containerRunArgs(runtime, randomBytes(6).toString("base64url"), target, {
           platform,
           resources,
           hostUser: currentHostUser(platform),
-        })
+        }, folders)
         : action === "remove"
           ? ["rm", runtime === "container" ? "--force" : "-f", target.containerName]
           : [action, target.containerName];
-    await runner(runtime, args, 2 * 60_000);
+    try {
+      await runner(runtime, args, 2 * 60_000);
+    } catch (error) {
+      // Docker includes the command line, including host paths, in its errors.
+      if (folders.length) throw new Error("Could not start the desktop. Check Docker access to the shared folders.");
+      throw error;
+    }
   }
   return containerComputerStatus(runner, platform, target);
 }

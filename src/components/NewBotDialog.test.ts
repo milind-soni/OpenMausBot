@@ -234,7 +234,7 @@ describe("bot draft dialog", () => {
     expect(fixture.openBot.mock.invocationCallOrder[0]).toBeGreaterThan(fixture.dispatch.mock.invocationCallOrder[added]);
   });
 
-  it("on a team's Cloud, says who can use the new bot, preset to Just me, and asks the server for no sharing of its own", async () => {
+  it("on a team's Cloud, says who can use the new bot, preset to Only me, and asks the server for no sharing of its own", async () => {
     const ada = { email: "ada@acme.test", name: "Ada", role: "admin" as const, you: true as const, here: true };
     setTeamPeople({ people: [ada], me: ada, admin: true, needsYou: [] });
     fixture.teamName = "Acme";
@@ -247,8 +247,10 @@ describe("bot draft dialog", () => {
     expect(choice.props).toMatchObject({ team: "Acme", everyone: false });
     const select = output(choice).find(node => node.type === Select)!;
     expect((select.props as unknown as { value: string }).value).toBe("me");
-    expect(renderToStaticMarkup(choice)).toContain("Just me");
+    expect(renderToStaticMarkup(choice)).toContain("Who can use it");
+    expect(renderToStaticMarkup(choice)).toContain("Only me");
     expect(renderToStaticMarkup(choice)).toContain("Everyone in Acme");
+    expect(renderToStaticMarkup(createElement(choice.type as never, { ...choice.props, department: "Marketing" })), "a bot filed in a department is its people's").toContain("People in Marketing");
     expect(dialog.html, "the older Who can see it is not asked beside it").not.toContain("Who can see it");
     dialog.nodes.filter(node => node.type === "button").at(-1)!.props.onClick!();
     await vi.waitFor(() => expect(fixture.create).toHaveBeenCalledOnce());

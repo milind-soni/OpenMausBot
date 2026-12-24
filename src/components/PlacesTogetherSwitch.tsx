@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { setPlacesTogether, usePlacesTogether } from "@/lib/places-together";
+import { PlaceSwitches } from "./PlaceSwitches";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
 
-/** Settings → Plan & billing: this computer's bots and My Cloud's in one sidebar, on by default once its notice was shown.
- * Shown only where main offers it; My Cloud's page can turn it off, and only this computer's page turns it on. */
+/** Settings → Plan & billing: the person's places in one sidebar, on by default once its notice was shown. Shown only
+ * where main offers it; My Cloud's page can turn it off, and only this computer's page turns it on. On this computer's
+ * page it is about every place of the person's own (PlaceSwitches). */
 export function PlacesTogetherSwitch() {
   const together = usePlacesTogether();
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   if (!together?.available || (!together.on && together.here !== "computer")) return null;
+  if (together.here === "computer") return <PlaceSwitches together={together} />;
   const turn = () => {
     setBusy(true); setFailed(false);
     void setPlacesTogether(!together.on).catch(() => setFailed(true)).finally(() => setBusy(false));

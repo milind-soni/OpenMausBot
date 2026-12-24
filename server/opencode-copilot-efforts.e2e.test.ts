@@ -103,6 +103,7 @@ test("offers Copilot models' efforts through OpenCode 2 and sends each turn's ch
     return result;
   };
   const isolatedEnv: NodeJS.ProcessEnv = {
+    ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir,
     APPDATA: join(dataDir, "AppData", "Roaming"), LOCALAPPDATA: join(dataDir, "AppData", "Local"),
     XDG_CONFIG_HOME: join(dataDir, ".config"), XDG_CACHE_HOME: join(dataDir, ".cache"),

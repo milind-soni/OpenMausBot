@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   capacityStatus,
-  fileManagerLabel,
+  memoryLimitLabel,
   formatBytes,
   journalSource,
-  journalSummary,
   relativeTime,
   topicFileName,
   tidySummary,
@@ -84,6 +83,14 @@ describe("capacityStatus", () => {
   });
 });
 
+describe("memoryLimitLabel", () => {
+  it("stays quiet until memory is past the limit the bot loads", () => {
+    expect(memoryLimitLabel(index())).toBeNull();
+    expect(memoryLimitLabel(index({ lines: 160 }))).toBeNull();
+    expect(memoryLimitLabel(index({ lines: 260, loadedLines: 200, truncated: true }))).toContain("not being loaded");
+  });
+});
+
 describe("relativeTime", () => {
   const now = Date.UTC(2026, 8, 10, 12, 0, 0);
   it.each([
@@ -103,26 +110,6 @@ describe("relativeTime", () => {
   });
 });
 
-describe("journalSummary", () => {
-  it("reads as a sentence about who did what to which file", () => {
-    expect(journalSummary(row(), "Scout")).toBe("Scout added 2 lines to MEMORY.md");
-    expect(journalSummary(row({ added: 1 }), "Scout")).toBe("Scout added 1 line to MEMORY.md");
-    expect(journalSummary(row({ added: 0, removed: 3, actor: "person", via: "ui" }), "Scout")).toBe("You removed 3 lines from MEMORY.md");
-    expect(journalSummary(row({ added: 2, removed: 1 }), "Scout")).toBe("Scout rewrote 2 lines in MEMORY.md");
-    expect(journalSummary(row({ path: "memory/clients.md", kind: "created", added: 4, beforeHash: null }), "Scout")).toBe(
-      "Scout created the clients topic with 4 lines",
-    );
-    expect(journalSummary(row({ path: "memory/clients.md", kind: "deleted", afterHash: null, actor: "person", via: "ui" }), "Scout")).toBe(
-      "You deleted the clients topic",
-    );
-    expect(journalSummary(row({ path: "memory/log/2026-09-10.md", kind: "created", added: 1 }), "Scout")).toBe(
-      "Scout created the 2026-09-10 log with 1 line",
-    );
-    expect(journalSummary(row({ actor: "import" }), "Scout")).toBe("An import added 2 lines to MEMORY.md");
-    expect(journalSummary(row({ actor: "upkeep", via: "capture" }), "Scout")).toBe("Memory upkeep added 2 lines to MEMORY.md");
-  });
-});
-
 describe("journalSource", () => {
   it("names where the change came from", () => {
     expect(journalSource(row({ threadTitle: "Follow-up" }))).toBe("from chat “Follow-up”");
@@ -139,13 +126,6 @@ describe("journalSource", () => {
 });
 
 describe("small helpers", () => {
-  it("labels the file manager by platform", () => {
-    expect(fileManagerLabel("darwin")).toBe("Show in Finder");
-    expect(fileManagerLabel("win32")).toBe("Show in Explorer");
-    expect(fileManagerLabel("linux")).toBe("Show in file manager");
-    expect(fileManagerLabel(undefined)).toBe("Show in file manager");
-  });
-
   it("formats bytes the way the rest of settings does", () => {
     expect(formatBytes(120)).toBe("120 B");
     expect(formatBytes(2_048)).toBe("2 KB");

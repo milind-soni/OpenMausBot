@@ -3,11 +3,13 @@ import { ExternalLink, Mic, MicOff, PhoneOff, RotateCcw, Settings, X } from "luc
 
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+import { holdLiveCallWakeLock } from "@/lib/live-call-wake-lock";
 import {
   dismissLiveNotice, hangUpLiveCall, isLiveCallRunning, liveCallChord, setLiveMuted, takeLiveCallAction, useLiveMedia,
   type LiveCallAction, type LiveMediaState,
 } from "@/lib/live-call-media";
-import { api, liveCallFromFrame, nextLiveCallLookup, useStore, type Action, type Bot } from "@/state/store";
+import { api, liveCallFromFrame, nextLiveCallLookup, type Action, type Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import type { LiveCallState, LiveClient } from "../../shared/wire";
 import { LiveCallSettings } from "./LiveCallSettings";
@@ -84,13 +86,15 @@ export async function hangUpRemoteCall(
 }
 
 export function LiveCallBar({ bot }: { bot: Bot }) {
-  const { state, dispatch } = useStore();
+  const liveCall = useStoreSelector((state) => state.liveCall);
+  const liveCallVersion = useStoreSelector((state) => state.liveCallVersion);
+  const dispatch = useStoreDispatch();
   const media = useLiveMedia();
   const [now, setNow] = useState(() => Date.now());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
-  const view = liveCallBarView({ bot, media, server: state.liveCall, now });
+  const view = liveCallBarView({ bot, media, server: liveCall, now });
   const kind = view?.kind;
 
   useEffect(() => {
@@ -102,6 +106,13 @@ export function LiveCallBar({ bot }: { bot: Bot }) {
 
   useEffect(() => {
     if (kind !== "local") setSettingsOpen(false);
+  }, [kind]);
+
+  // Keep the screen on while the call is live: locking the phone suspends the page
+  // and drops the WebRTC connection.
+  useEffect(() => {
+    if (kind !== "local") return undefined;
+    return holdLiveCallWakeLock();
   }, [kind]);
 
   useEffect(() => {
@@ -147,7 +158,7 @@ export function LiveCallBar({ bot }: { bot: Bot }) {
           type="button"
           aria-label={t("call.live.hangUp")}
           className={cn(button, "bg-danger text-white hover:brightness-110")}
-          onClick={() => void hangUpRemoteCall(callId, state.liveCallVersion, dispatch)}
+          onClick={() => void hangUpRemoteCall(callId, liveCallVersion, dispatch)}
         >
           <PhoneOff className="size-3.5" /> <span className="hidden sm:inline">{t("call.live.hangUp")}</span>
         </button>
@@ -167,7 +178,7 @@ export function LiveCallBar({ bot }: { bot: Bot }) {
       aria-label={t("call.live.with", { name: bot.name })}
       className={cn(frame, "relative flex-wrap gap-x-2 gap-y-1 border-success/40")}
     >
-      <span className="size-2 shrink-0 animate-pulse rounded-full bg-success" aria-hidden />
+      <span className="size-2 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-success" aria-hidden />
       <span className="shrink-0 font-medium tabular-nums">{view.title}</span>
       {/* direction: rtl clips the oldest words (and puts the ellipsis) on the left; the text itself stays left-to-right. */}
       <span

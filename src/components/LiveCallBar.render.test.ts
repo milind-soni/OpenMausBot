@@ -10,6 +10,12 @@ import { LiveCallSettings } from "./LiveCallSettings";
 import { LiveKeySetup } from "./LiveKeySetup";
 import type { LiveSettings } from "../../shared/wire";
 
+const mode = vi.hoisted(() => ({ advanced: false }));
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/interface-mode")>(),
+  useAdvancedMode: () => mode.advanced,
+}));
+
 const bot: Bot = {
   id: "atlas",
   threadId: "thread-atlas",
@@ -33,6 +39,7 @@ const renderOnCloud = (element: ReturnType<typeof createElement>) => {
 const CLOUD_DISCLOSURE = `A Live call sends your voice to OpenAI, along with the chat&#x27;s recent messages, the bot&#x27;s answers and the details of any approval it asks for. The OpenAI key stays in the Cloud.`;
 
 afterEach(() => {
+  mode.advanced = false;
   resetLiveMedia();
   endCall();
   vi.unstubAllGlobals();
@@ -136,6 +143,7 @@ describe("LiveCallSettings", () => {
     expect(markup).toContain('aria-label="Call settings"');
     expect(markup).toContain("Marin (default)");
     expect(markup).toContain("Read replies to typed messages");
+    expect(markup).not.toContain("standby");
     expect(markup).toContain(`When this is off, messages you type during a call and the bot&#x27;s answers to them are not sent to OpenAI.`);
     expect(markup).toContain(`A Live call sends your voice to OpenAI, along with the chat&#x27;s recent messages, the bot&#x27;s answers and the details of any approval it asks for. The OpenAI key stays on your computer.`);
     expect(markup).toMatch(/<option value="5" selected="">5<\/option>/);
@@ -171,6 +179,7 @@ describe("LiveCallSettings", () => {
     expect(plain).toMatch(/<option value="Puck" selected="">Puck — upbeat \(default\)<\/option>/);
     expect(plain).toContain("Charon — informative");
     expect(plain).not.toContain("Marin (default)");
+    expect(plain).not.toContain("gemini-3.8-live");
     expect(withLive({ ...base, geminiVoice: "Kore" })).toMatch(/<option value="Kore" selected="">/);
   });
 
@@ -227,5 +236,39 @@ describe("LiveKeySetup", () => {
     const markup = renderOnCloud(createElement(LiveKeySetup, { onSaved: vi.fn() }));
     expect(markup).toContain(CLOUD_DISCLOSURE);
     expect(markup).not.toContain("stays on your computer");
+  });
+});
+
+describe("LiveCallSettings history limits", () => {
+  function renderWithLive(live: LiveSettings) {
+    const config = { cloudHome: false, live } as AppState["config"];
+    const value = { state: { ...initialState, config }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+    return renderToStaticMarkup(createElement(BotEditorStore, { value, children: createElement(LiveCallSettings, { onClose: vi.fn() }) }));
+  }
+
+  it("keeps the history limits in Advanced mode", () => {
+    const simple = renderWithLive({ configured: true, provider: "openai", voice: "marin", readTypedReplies: true, idleMinutes: 5 });
+    expect(simple).not.toContain("Chat messages a call starts with");
+    expect(simple).not.toContain("Characters per message");
+  });
+
+  it("shows configurable history selects capped by the active provider", () => {
+    mode.advanced = true;
+    const openai = renderWithLive({ configured: true, provider: "openai", voice: "marin", readTypedReplies: true, idleMinutes: 5 });
+    expect(openai).toContain("Chat messages a call starts with");
+    expect(openai).toContain("Characters per message");
+    expect(openai).toContain("Characters in all");
+    const messagesSelect = /Chat messages a call starts with[\s\S]*?<select[\s\S]*?<\/select>/.exec(openai)?.[0] ?? "";
+    expect(messagesSelect).toContain('value="128"');
+    expect(messagesSelect).not.toContain('value="200"');
+    expect(messagesSelect).toMatch(/<option value="8" selected="">8<\/option>/);
+    const totalSelect = /Characters in all[\s\S]*?<select[\s\S]*?<\/select>/.exec(openai)?.[0] ?? "";
+    expect(totalSelect).toMatch(/<option value="6000" selected="">/);
+    expect(totalSelect).not.toContain('value="12000"');
+
+    const gemini = renderWithLive({ configured: true, provider: "gemini", voice: "marin", readTypedReplies: true, idleMinutes: 5, historyMessages: 200, historyMessageChars: 12_000, historyTotalChars: 60_000 });
+    const geminiMessagesSelect = /Chat messages a call starts with[\s\S]*?<select[\s\S]*?<\/select>/.exec(gemini)?.[0] ?? "";
+    expect(geminiMessagesSelect).toContain('value="200"');
+    expect(gemini).toContain('value="60000"');
   });
 });

@@ -183,7 +183,7 @@ const YOUR_COMPUTER_ALONE =
 /** A connected app does a task more cheaply and surely than any screen, and one that is refused or broken is the person's
  * to fix: worked around on a screen, it stays broken and they never hear why. */
 const CONNECTED_APP_FIRST =
-  " When a connected app can do the task, use it before any browser or screen. If that app is refused or fails, say so in one plain line with what fixes it (connecting it, or who can), and ask before doing the task on a screen instead.";
+  " When a connected app can do the task, use it before any browser or screen. If that app is refused or fails, say so in one plain line with what fixes it (connecting it, or who can). If the app instructions rule out a screen, never offer or use one, even on request. If the app was refused or failed and a screen is allowed, ask before using it instead.";
 
 /** Both surfaces stay mounted for the whole turn: a task that needs a website and a desktop app uses each for its part. */
 const BOTH_IN_ONE_TASK =
@@ -224,7 +224,8 @@ export function thisComputerSwitch(input: { place: Surface | null; bot: string; 
   const keep = input.canSelect && input.botId
     ? ` When the person asks you to keep using this computer, also keep it there: app_settings set, id "bots.settings", value {"botId":"${input.botId}","computer":"local"}; it applies at once with Undo.`
     : "";
-  return `${where} To use files on this computer, switch it to This computer: ${how}.${keep} No other setting or menu does this, so never name one.`;
+  return `${where} For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. `
+    + `To use this computer's OpenMausBot desktop or file tools, switch it to This computer: ${how}.${keep} No other setting or menu does this, so never name one.`;
 }
 
 /** A path only this computer's own disk has, by the platform this server runs on; another place never has it. */

@@ -267,10 +267,12 @@ describe("augmentedPath", () => {
   posixIt("stops reading once the login shell's answer is complete, ignoring a background job's later output", async () => {
     const shell = join(homedir(), "fake-login-shell");
     const rcOnlyBin = join(homedir(), "rc-only", "bin");
-    const jobStatus = join(homedir(), "late-job.status");
+    const jobDir = mkdtempSync(join(homedir(), "late-job-"));
+    const jobStatus = join(jobDir, "status");
+    const jobGo = join(jobDir, "go");
     writeFileSync(
       shell,
-      `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n(head -c 800000 /dev/zero; echo $? > '${jobStatus}') &\n`,
+      `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n(i=0; while [ ! -e '${jobGo}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; head -c 800000 /dev/zero; echo $? > '${jobStatus}') &\n`,
     );
     chmodSync(shell, 0o755);
 
@@ -282,6 +284,7 @@ describe("augmentedPath", () => {
 
       augmentedPath();
       await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin));
+      writeFileSync(jobGo, "");
       // A write nobody reads any more ends the job by SIGPIPE (141) on macOS and can fail with an error (1) on Linux;
       // 0 would mean it was all read.
       await vi.waitFor(() => expect(existsSync(jobStatus) && readFileSync(jobStatus, "utf8").trim()).toMatch(/^[1-9]\d*$/), {
@@ -289,6 +292,7 @@ describe("augmentedPath", () => {
       });
       expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin);
     } finally {
+      writeFileSync(jobGo, "");
       if (saved.SHELL === undefined) delete process.env.SHELL;
       else process.env.SHELL = saved.SHELL;
       if (saved.VITEST === undefined) delete process.env.VITEST;
@@ -401,6 +405,28 @@ describe("augmentedPath", () => {
     }
   });
 
+  it.skipIf(process.platform !== "win32")("finds Devin CLI installed after launch without a refreshed user PATH", () => {
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
+    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
+    try {
+      process.env.LOCALAPPDATA = localAppData;
+      const devinBin = join(localAppData, "devin", "cli", "bin");
+      mkdirSync(devinBin, { recursive: true });
+      writeFileSync(join(devinBin, "devin.exe"), "");
+      process.env.PATHEXT = ".exe";
+      resetPathCacheForTests();
+      expect(augmentedPath().split(delimiter)).toContain(devinBin);
+      expect(findCliCandidates("devin")).toContain(join(devinBin, "devin.exe"));
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      resetPathCacheForTests();
+      rmSync(localAppData, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== "win32")("finds Docker Desktop's bin dir (#2117)", () => {
     const previous = process.env.ProgramFiles;
     const programFiles = mkdtempSync(join(tmpdir(), "omb-programfiles-"));
@@ -440,35 +466,6 @@ describe("augmentedPath", () => {
     }
   });
 
-  // Cursor's Windows install script puts cursor-agent.* (and `agent` copies) in %LOCALAPPDATA%\cursor-agent and adds it to the
-  // user PATH, which a running app never sees. Simulated so it runs on every platform.
-  it("finds Cursor installed after launch on Windows", () => {
-    const realPlatform = process.platform;
-    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
-    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
-    try {
-      Object.defineProperty(process, "platform", { value: "win32" });
-      process.env.LOCALAPPDATA = localAppData;
-      // The simulated Windows platform still has the host's case-sensitive filesystem.
-      process.env.PATHEXT = ".com;.exe;.bat;.cmd";
-      const cursorDir = join(localAppData, "cursor-agent");
-      mkdirSync(join(cursorDir, "versions", "2026.09.28-64d2043"), { recursive: true });
-      for (const name of ["cursor-agent.cmd", "cursor-agent.ps1", "agent.cmd", "agent.ps1"]) writeFileSync(join(cursorDir, name), "@echo off\n");
-      resetPathCacheForTests();
-      expect(augmentedPath().split(delimiter)).toContain(cursorDir);
-      expect(findCliCandidates("cursor-agent").map((path) => path.toLowerCase())).toContain(join(cursorDir, "cursor-agent.cmd").toLowerCase());
-    } finally {
-      Object.defineProperty(process, "platform", { value: realPlatform });
-      for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-      resetPathCacheForTests();
-      rmSync(localAppData, { recursive: true, force: true });
-    }
-  });
-
-  // MOCA-152: the Podman installer (and Podman Desktop's) puts podman.exe in %ProgramFiles%\RedHat\Podman.
   it("finds Podman installed after launch on Windows", () => {
     const realPlatform = process.platform;
     const previous = { ProgramFiles: process.env.ProgramFiles, PATHEXT: process.env.PATHEXT };

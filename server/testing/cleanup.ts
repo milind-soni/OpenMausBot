@@ -59,9 +59,9 @@ export async function removeTempDir(dir: string): Promise<void> {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  console.warn(
-    `test cleanup could not remove ${dir}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
-  );
+  // Written straight to stderr: a caller that does not wait for this gets here after its test file has ended, and a
+  // console line then fails the whole run as an unhandled error.
+  process.stderr.write(`test cleanup could not remove ${dir}: ${lastError instanceof Error ? lastError.message : String(lastError)}\n`);
 }
 
 function openFolders(dir: string): void {

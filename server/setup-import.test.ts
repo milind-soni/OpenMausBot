@@ -207,11 +207,13 @@ describe("finding what another AI tool already set up on this computer", () => {
     chmodSync(copy, 0o600);
     writeFileSync(copy, skillMd("review", "Edited by a bot."));
     expect(detectSetup(machine, host).skills).toEqual([{ name: "review", source: "codex" }]);
-    // Another tool's skill by the same name is a different skill: it is not offered, and bringing in skips it.
-    rmSync(join(home, ".codex", "skills", "review"), { recursive: true });
+    // Another tool's skill by the same name is a different skill: bringing in skips it.
     put(home, ".claude/skills/review-copy/SKILL.md", skillMd("review", "Another review skill."));
-    expect(detectSetup(machine, host).skills).toEqual([]);
     expect(applySetupImport(machine, host, { skills: true }).skills?.skipped).toEqual([{ name: "review", reason: "conflict" }]);
+    // Once the folder the kept copy came from is gone, it is still not offered, and the skip says the copy is stale.
+    rmSync(join(home, ".codex", "skills", "review"), { recursive: true });
+    expect(detectSetup(machine, host).skills).toEqual([]);
+    expect(applySetupImport(machine, host, { skills: true }).skills?.skipped).toEqual([{ name: "review", reason: "conflict-stale" }]);
   });
 
   it("reads MCP servers from Claude Code, Claude Desktop, Cursor, Codex and Gemini CLI, each server once", () => {
@@ -298,7 +300,7 @@ describe("finding what another AI tool already set up on this computer", () => {
     };
     const names = detectSetup(machine, hostFor({ servers, refuse: ["filesystem"] }).host).tools.map((tool) => tool.name);
     expect(names).toEqual(["linear", "sentry", "figma", "context7", "legacy", "local-tool"]);
-    const full = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`s${i}`, { command: `tool-${i}`, args: [], env: {}, enabled: false }]));
+    const full = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`s${i}`, { command: `tool-${i}`, args: [], env: {}, enabled: false }]));
     expect(detectSetup(machine, hostFor({ servers: full }).host).tools).toEqual([]);
   });
 
@@ -495,8 +497,8 @@ describe("bringing skills in", () => {
     for (const bot of [first, second]) expect(importedSkillsFor(bot, new Set()).map((skill) => skill.name)).toEqual(["clean"]);
     const listed = Object.fromEntries(importedSkillListings(first, new Set()).map((skill) => [skill.name, skill]));
     expect(listed.flagged).toMatchObject({ enabled: false });
-    expect(listed.flagged!.warnings.join(" ")).toMatch(/pipes a download straight into a shell.*invisible Unicode/);
-    expect(listed["script-only"]!.warnings).toEqual([expect.stringMatching(/^scripts\/go\.sh: pipes a download straight into a shell/)]);
+    expect(listed.flagged!.warnings.join(" ")).toMatch(/curl-pipe-sh.*invisible-unicode/);
+    expect(listed["script-only"]!.warnings).toEqual(["scripts/go.sh:curl-pipe-sh"]);
     // Read and switched on for one bot: only that bot, and only for the files that person read.
     expect(setImportedSkillEnabled(first, "flagged", true)).toMatchObject({ enabled: true });
     expect(importedSkillsFor(first, new Set()).map((skill) => skill.name)).toEqual(["clean", "flagged"]);
@@ -614,7 +616,7 @@ describe("bringing MCP servers in", () => {
     const home = fixtureHome();
     plantTools(home);
     const { machine } = machineFor(home);
-    const existing = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`s${i}`, { command: `tool-${i}`, args: [], env: {}, enabled: true }]));
+    const existing = Object.fromEntries(Array.from({ length: 97 }, (_, i) => [`s${i}`, { command: `tool-${i}`, args: [], env: {}, enabled: true }]));
     const { host, servers } = hostFor({ servers: { ...existing, notion: { type: "http", url: "https://MCP.notion.com/mcp", headers: {}, enabled: true } }, refuse: ["github"] });
     expect(applySetupImport(machine, host, { tools: true }).tools).toEqual({
       added: ["linear", "filesystem"],
@@ -624,7 +626,7 @@ describe("bringing MCP servers in", () => {
         { name: "legacy", reason: "limit" }, { name: "local-tool", reason: "limit" }, { name: "github", reason: "policy" },
       ],
     });
-    expect(Object.keys(servers())).toHaveLength(20);
+    expect(Object.keys(servers())).toHaveLength(100);
     expect((servers().notion as { enabled: boolean }).enabled).toBe(true);
     expect(applySetupImport(machine, host, { tools: true }).tools?.added).toEqual([]);
   });

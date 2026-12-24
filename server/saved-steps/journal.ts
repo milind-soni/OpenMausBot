@@ -1,7 +1,8 @@
 import type { JournalEntry } from "./driver-wire.ts";
 
 export interface JournalScope { botId: string; threadId: string; generation: string }
-export type JournalCapability = JournalScope & { kind: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string };
+/** `replay`: minted by the server for a Skill Burger's own replay of the turn's computer; never handed to an engine. */
+export type JournalCapability = JournalScope & { kind: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string; replay?: boolean };
 
 export function hostScope(capability: JournalCapability): JournalScope | null {
   if (capability.kind !== "computer" || capability.localVmTarget || capability.boxId !== undefined || capability.teamComputerId) return null;
@@ -22,11 +23,11 @@ export function parseJournalEntry(body: unknown): JournalEntry | null {
   return { tool, arguments: args, result: result as unknown as JournalEntry["result"] };
 }
 
-export interface RecordedCall extends JournalEntry { generation: string }
-export interface RequestJournal { calls: RecordedCall[]; complete: boolean; tainted: boolean }
+export type RecordedCall<E extends JournalEntry = JournalEntry> = E & { generation: string };
+export interface RequestJournal<E extends JournalEntry = JournalEntry> { calls: RecordedCall<E>[]; complete: boolean; tainted: boolean }
 
-interface ThreadJournal {
-  calls: RecordedCall[];
+interface ThreadJournal<E extends JournalEntry> {
+  calls: RecordedCall<E>[];
   checks: Map<string, number>;
   recorded: Map<string, number>;
   tainted: Set<string>;
@@ -43,10 +44,10 @@ interface Tombstone { generations: Set<string>; all: boolean }
 const LOST_GENERATIONS = 64;
 export const ENTRY_BYTES = 256 * 1024;
 export const TOTAL_BYTES = 32 * 1024 * 1024;
-const emptyThread = (): ThreadJournal => ({ calls: [], checks: new Map(), recorded: new Map(), tainted: new Set(), overflow: new Set(), bytes: 0 });
+const emptyThread = <E extends JournalEntry>(): ThreadJournal<E> => ({ calls: [], checks: new Map(), recorded: new Map(), tainted: new Set(), overflow: new Set(), bytes: 0 });
 
-export class ComputerJournal {
-  private readonly threads = new Map<string, ThreadJournal>();
+export class ComputerJournal<E extends JournalEntry = JournalEntry> {
+  private readonly threads = new Map<string, ThreadJournal<E>>();
   private readonly evicted = new Map<string, Tombstone>();
   private readonly callsPerThread: number;
   private readonly maxThreads: number;
@@ -67,18 +68,18 @@ export class ComputerJournal {
     return this.bytes;
   }
 
-  private drop(journal: ThreadJournal): void {
+  private drop(journal: ThreadJournal<E>): void {
     this.bytes -= journal.bytes;
   }
 
-  private thread(threadId: string): ThreadJournal {
+  private thread(threadId: string): ThreadJournal<E> {
     let found = this.threads.get(threadId);
     if (found) {
       this.threads.delete(threadId);
       this.threads.set(threadId, found);
       return found;
     }
-    found = emptyThread();
+    found = emptyThread<E>();
     this.threads.set(threadId, found);
     while (this.threads.size > this.maxThreads) {
       const [oldest, journal] = this.threads.entries().next().value!;
@@ -89,7 +90,7 @@ export class ComputerJournal {
     return found;
   }
 
-  private evict(threadId: string, journal: ThreadJournal): void {
+  private evict(threadId: string, journal: ThreadJournal<E>): void {
     const tombstone = this.evicted.get(threadId) ?? { generations: new Set<string>(), all: false };
     if (!tombstone.all) for (const generation of [...journal.checks.keys(), ...journal.recorded.keys(), ...journal.tainted]) tombstone.generations.add(generation);
     if (tombstone.generations.size > LOST_GENERATIONS) {
@@ -105,7 +106,7 @@ export class ComputerJournal {
     bump(this.thread(scope.threadId).checks, scope.generation);
   }
 
-  record(scope: JournalScope, entry: JournalEntry): void {
+  record(scope: JournalScope, entry: E): void {
     const thread = this.thread(scope.threadId);
     bump(thread.recorded, scope.generation);
     const size = Buffer.byteLength(JSON.stringify(entry));
@@ -122,8 +123,8 @@ export class ComputerJournal {
     this.thread(scope.threadId).tainted.add(scope.generation);
   }
 
-  take(threadId: string, generations: ReadonlySet<string>): RequestJournal | null {
-    const thread = this.threads.get(threadId) ?? emptyThread();
+  take(threadId: string, generations: ReadonlySet<string>): RequestJournal<E> | null {
+    const thread = this.threads.get(threadId) ?? emptyThread<E>();
     const tombstone = this.evicted.get(threadId);
     const lost = tombstone?.all ? new Set(generations) : tombstone?.generations ?? new Set<string>();
     this.drop(thread);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
+import { hostTimeZone, takesTurnClock, turnClockLine, withTrailingTurnClock, withTurnClock } from "./turn-clock.ts";
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -18,6 +18,11 @@ describe("turnClockLine", () => {
       .toBe("Current time when this message was sent: Thursday, 2026-01-15 12:05 America/New_York (Eastern time, UTC-05:00).");
     expect(turnClockLine(at("2026-07-15T16:05:00Z"), "America/New_York"))
       .toBe("Current time when this message was sent: Wednesday, 2026-07-15 12:05 America/New_York (Eastern time, UTC-04:00).");
+  });
+
+  it("names a fixed-offset zone by the offset the clock reads", () => {
+    expect(turnClockLine(at("2026-10-08T16:48:00Z"), "Etc/GMT+5"))
+      .toBe("Current time when this message was sent: Thursday, 2026-10-08 11:48 Etc/GMT+5 (UTC-5, UTC-05:00).");
   });
 
   it("uses the local calendar day, not the UTC one, near midnight", () => {
@@ -74,5 +79,23 @@ describe("withTurnClock", () => {
     expect(first).toContain("Thursday, 2026-10-08 23:59 Asia/Baghdad");
     expect(second).toContain("Friday, 2026-10-09 00:01 Asia/Baghdad");
     expect(second).not.toContain("2026-10-08");
+  });
+});
+
+describe("withTrailingTurnClock", () => {
+  const clock = turnClockLine(at("2026-10-08T16:48:00Z"), "Asia/Baghdad");
+
+  it("moves a leading clock line to the end, so the first line is the person's own words", () => {
+    expect(withTrailingTurnClock(`${clock}\n\ncut the middle`)).toBe(`cut the middle\n\n${clock}`);
+  });
+
+  it("carries a note riding on the clock line along with it", () => {
+    const noted = `${clock}\nnear its limit note\n\ncut the middle`;
+    expect(withTrailingTurnClock(noted)).toBe(`cut the middle\n\n${clock}\nnear its limit note`);
+  });
+
+  it("leaves a text that does not lead with the clock untouched", () => {
+    expect(withTrailingTurnClock("cut the middle")).toBe("cut the middle");
+    expect(withTrailingTurnClock(`${clock}\n\n`)).toBe(`${clock}\n\n`);
   });
 });

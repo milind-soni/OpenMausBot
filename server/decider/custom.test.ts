@@ -59,7 +59,7 @@ describe("a custom decision endpoint", () => {
     expect(body).toMatchObject({ model: MODEL, state: STATE, questions: { wants_refund: { type: "noul" }, queue: { criteria: { billing: "Billing and refunds" } }, urgency: { criteria: ["Low", "Medium", "High"] } } });
   });
 
-  it("speaks OpenAI Decisions: an ordered question list at {base}/decisions, answers read by position", async () => {
+  it("speaks OpenAI Decisions: an ordered question list at {base}/decisions, answers read by position, with no stream field (OpenAI refuses one)", async () => {
     const { fetchImpl, result } = run(ON("decisions"), reply({ model: MODEL, answers: DECISIONS_ANSWERS, usage: { input_tokens: 120, output_tokens: 16, total_tokens: 136 } }));
     expect(await result).toMatchObject({
       ok: true, provider: "custom", inputTokens: 120,
@@ -70,7 +70,6 @@ describe("a custom decision endpoint", () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       model: MODEL,
       input: STATE,
-      stream: false,
       questions: [
         { type: "predicate", name: "wants_refund", instructions: "Does the user want a refund?" },
         {

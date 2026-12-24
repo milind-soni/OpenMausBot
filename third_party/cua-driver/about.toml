@@ -24,3 +24,23 @@ workarounds = ["chrono", "ring", "rustls", "unicode-ident"]
 
 [private]
 ignore = true
+
+# wayland-protocols-plasma declares MIT, but it compiles bindings from the KDE
+# protocol definitions it bundles, 17 of which (plasma_window_management, the one
+# the driver uses, among them) are LGPL-2.1-or-later. LGPL is accepted for this
+# crate only, and its COPYING.LIB ships with the records.
+[wayland-protocols-plasma]
+accepted = ["LGPL-2.1-or-later"]
+
+[wayland-protocols-plasma.clarify]
+license = "MIT AND LGPL-2.1-or-later"
+
+[[wayland-protocols-plasma.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"
+
+[[wayland-protocols-plasma.clarify.files]]
+path = "plasma-wayland-protocols/COPYING.LIB"
+license = "LGPL-2.1-or-later"
+checksum = "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861"

@@ -7,7 +7,7 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
-import { gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
+import { familiesInTurn, gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
 import { ownAddresses, refusalFor, type EgressRules, type Refusal } from "./policy.ts";
 
 // A public IPv4 address this machine holds, which no private range covers.
@@ -596,5 +596,37 @@ describe("egress gate with the person's own computer as the way out", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     answer({ join: () => { throw new Error("joined a connection that left"); }, cancel: cancelled });
     await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+  });
+});
+
+describe("the order addresses are tried in", () => {
+  it("lets the families take turns, the first listed family first, and keeps every address", () => {
+    const six = (n: number) => ({ address: `2001:db8::${n}`, family: 6 }), four = (n: number) => ({ address: `203.0.113.${n}`, family: 4 });
+    expect(familiesInTurn([six(1), six(2), six(3), four(1), four(2)])).toEqual([six(1), four(1), six(2), four(2), six(3)]);
+    expect(familiesInTurn([four(1), four(2)])).toEqual([four(1), four(2)]);
+    expect(familiesInTurn([])).toEqual([]);
+  });
+});
+
+describe("an earlier port", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const refusing = (code: string) => function (this: NodeNet.Server) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error(`listen ${code}`), { code })));
+    return this;
+  };
+
+  it.each(["EADDRINUSE", "EACCES"])("gives way to any free one when the system answers %s", async (code) => {
+    const listen = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementationOnce(refusing(code));
+    const opened = await openGate({ decide: async () => null, port: 60406 });
+    gates.push(opened);
+    expect(listen.mock.calls).toEqual([[60406, "127.0.0.1"], [0, "127.0.0.1"]]);
+    expect(opened.port).toBeGreaterThan(0);
+  });
+
+  it("still fails when the system refuses any port at all", async () => {
+    const listen = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(refusing("EACCES"));
+    await expect(openGate({ decide: async () => null, port: 60406 })).rejects.toMatchObject({ code: "EACCES" });
+    expect(listen).toHaveBeenCalledTimes(2);
   });
 });

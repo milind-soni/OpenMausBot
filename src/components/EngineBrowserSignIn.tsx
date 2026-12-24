@@ -1,8 +1,9 @@
 // A sign-in whose engine opens the person's browser itself (Mistral Vibe's ACP authenticate): the app starts the
 // flow, then only polls until the engine reports it done — there is no link or code to show.
+import { useStoreActions } from "@/state/store-select";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, LogIn } from "lucide-react";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { engineSignedIn } from "@/lib/product-events";
 import { deviceFlowUnavailable, type DeviceSignInStatus } from "./DeviceSignIn";
@@ -24,7 +25,7 @@ export function EngineBrowserSignIn({ instanceId, name, autoStart = false, onDon
   /** A sign-in is starting. */
   onStart?: () => void;
 }) {
-  const { refreshInstances, refreshModels } = useStore();
+  const { refreshInstances, refreshModels } = useStoreActions();
   const [auth, setAuth] = useState<DeviceSignInStatus | null>(null);
   const [busy, setBusy] = useState(autoStart);
   const started = useRef(false);

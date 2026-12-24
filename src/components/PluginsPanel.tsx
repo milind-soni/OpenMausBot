@@ -3,11 +3,13 @@ import { ChevronDown, ChevronRight, Loader2, RefreshCw, Search, Server, Triangle
 import { api, type Bot, type InstanceInfo } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
+import { imeComposing } from "@/lib/send-key";
+import { ToolPageHeader } from "./ToolPageShell";
 import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { readCachedInventory } from "@/lib/connected-apps-cache";
-import { connectorStatusMemory, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
+import { connectorStatusMemory, ownAppsPossible, preloadConnectedApps, rememberConnectorStatus } from "@/lib/connected-apps";
 import { reserveConnectionPage, type PendingAuthorization } from "@/lib/connector-oauth";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
@@ -24,14 +26,19 @@ import {
   type ConnectorStatus,
 } from "@/lib/connector-status";
 import { SidebarPopoverMenu } from "./SidebarPopoverMenu";
-import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogSections, connectorDescription, inCategory, rankCategories } from "@/lib/app-catalog";
+import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogCategory, catalogSections, connectorDescription, inCategory, listedConnection, rankCategories, withConnectedCards } from "@/lib/app-catalog";
 import { McpServersPanel } from "./McpServersPanel";
-import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, type HostedApp, type HostedConnections } from "@/lib/hosted-mcp-apps";
+import { ComposioDashboardBanner } from "./ComposioDashboardBanner";
+import { composioAppName } from "./keys/ComposioUsers";
+import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
-import { matchesCatalogSearch } from "../../shared/app-suggestions";
+import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";
+import { TelegramConnection, useTelegram } from "./TelegramConnection";
 import { EmailCard } from "./EmailCard";
+import { ICloudCalendarCard } from "./ICloudCalendarCard";
 import { PostizCard } from "./PostizCard";
+import { GOOGLE_CARD_SEARCH, GoogleCard } from "./GoogleCard";
 import { POSTIZ_CATALOG_CARD, POSTIZ_SEARCH } from "@/lib/postiz";
 import { X_CARD_SEARCH, XCard } from "./XCard";
 import { GITHUB_CARD_CATEGORIES, GITHUB_CARD_SEARCH, GithubAppCard } from "./github/GithubAppCard";
@@ -45,12 +52,14 @@ import { botAppScope } from "@/lib/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon"; import { AppsSection } from "./AppsSection";
-import { AppTile, tileStanding, useTileActions } from "./AppTile";
+import { AppTile, tileStanding, useTileActions, type ConnectWhom } from "./AppTile";
 import { useAppTileWindow } from "./app-tile-window";
 import { appCatalogMemory, loadAppCatalog, onAppCatalog, type AppCatalog, type CatalogPagination, type ConnectorSetup } from "@/lib/app-catalog-cache";
-export { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
+export { type ToolkitCard } from "./ServiceIcon";
 
 export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-apps";
+
+const connectedOnlyCard = (slug: string): ToolkitCard => ({ slug, label: composioAppName(slug), blurb: "", logo: null, domain: null });
 
 export function disconnectAccountConfirmation(
   service: string,
@@ -109,11 +118,17 @@ export function botsUsingService(bots: Bot[], instances: InstanceInfo[], slug: s
   return botsForApps(bots, instances).filter((bot) => botAppScope(bot, slug) !== null);
 }
 
-export function PluginsPanel() {
+/** The page keeps the pop-up's column on a wide window; the padding takes the rest, so the scrollbar stays at the edge. */
+const PAGE_COLUMN = "sm:px-[max(1.75rem,calc((100%_-_724px)/2))]";
+
+/** `paged`: drawn as a page filling its host (the window's card) instead of a pop-up over the window. */
+export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const surface = useStoreSelector((state) => state.pluginsSurface);
   const bots = useStoreSelector((state) => state.bots);
   const instances = useStoreSelector((state) => state.instances);
   const policy = useStoreSelector((state) => state.config?.managedPolicy, sameJson);
+  const teamName = useStoreSelector((state) => state.config?.team?.name ?? null);
+  const forYou = useStoreSelector((state) => Boolean(state.config?.composio?.personal && !state.config.composio.personal.held && !state.config.composio.personal.choose));
   const dispatch = useStoreDispatch();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -148,6 +163,7 @@ export function PluginsPanel() {
   const [xConnected, setXConnected] = useState<boolean | null>(null);
   const [postizConnected, setPostizConnected] = useState<boolean | null>(null);
   const [emailConnected, setEmailConnected] = useState<boolean | null>(null);
+  const [googleConnected, setGoogleConnected] = useState<boolean | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerListing[]>([]);
   const githubSignedIn = useGithubConnected(); const githubShown = useGithubShown();
 
@@ -277,7 +293,7 @@ export function PluginsPanel() {
     const controls = focusable();
     (controls.find((element) => element.matches("input")) ?? controls[0] ?? dialog)?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (disconnectingRef.current) return;
+      if (disconnectingRef.current || imeComposing(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         dispatch({ type: "togglePlugins", open: false });
@@ -313,6 +329,13 @@ export function PluginsPanel() {
 
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
+  const [whom, setWhom] = useState<ConnectWhom>("me");
+  // After the older state, which tests seed by call order. Where each partner's card goes in Suggested.
+  const [suggestedSlots, setSuggestedSlots] = useState<Partial<Record<HostedMcpAppId, HTMLElement | null>>>({});
+  const suggestedSlotRefs = useMemo(() => Object.fromEntries(PARTNER_APPS.map((app) => [app.id, (slot: HTMLElement | null) =>
+    setSuggestedSlots((slots) => (slots[app.id] ?? null) === slot ? slots : { ...slots, [app.id]: slot })])) as Partial<Record<HostedMcpAppId, (slot: HTMLElement | null) => void>>, []);
+  // Last of the state, so tests that seed state by call order keep their indices.
+  const [icloudConnected, setICloudConnected] = useState<boolean | null>(null);
 
   const openConnectUrl = async (url: string) => {
     if (opening.current) return;
@@ -338,6 +361,8 @@ export function PluginsPanel() {
     polls.current.set(slug, stop);
   };
 
+  /** A first connection from this app's open form, on a Team Cloud where it can be the admin's own: who it is for. */
+  const whomFor = (slug: string) => teamName !== null && ownAppsPossible() && aliasSlug === slug && !hasActiveConnection(status[slug]) && !status[slug]?.accounts?.length;
   const connect = async (slug: string, alias?: string, replacing?: ConnectorAccount) => {
     if (busySlug || opening.current) return;
     const launch = reserveConnectionPage();
@@ -350,6 +375,7 @@ export function PluginsPanel() {
     try {
       const createdAt = Date.now();
       if (replacing) await api(`/api/connectors/${slug}/accounts/${encodeURIComponent(replacing.id)}`, { method: "DELETE" });
+      if (whomFor(slug)) await api("/api/team/connection-scopes", { method: "PUT", body: JSON.stringify({ kind: "app", id: slug, scope: whom === "me" ? "person" : "team" }) });
       const request: RequestInit = { method: "POST" };
       if (alias) request.body = JSON.stringify({ alias });
       const result = await api(`/api/connectors/${slug}/authorize`, request);
@@ -400,30 +426,40 @@ export function PluginsPanel() {
       .finally(() => setBusySlug(null));
   };
 
+  const telegram = useTelegram(surface !== "mcp", cardsRefresh);
   const search = useDeferredValue(typed);
-  const matching = useMemo(() => (cards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || hasActiveConnection(status[c.slug]))
-    && matchesCatalogSearch(`${c.label} ${c.slug} ${connectorDescription(c)} ${(c.categories ?? []).join(" ")}`, search)), [cards, mode, status, search]);
-  const isConnected = useCallback((slug: string) => Boolean(status[slug]?.connected || status[slug]?.accounts?.length), [status]);
+  const shownCards = useMemo(() => cards ? withConnectedCards(cards, status, connectedOnlyCard) : null, [cards, status]);
+  const matching = useMemo(() => (shownCards ?? []).filter((c) => (!managedConnectorUnavailableReason(mode, c.slug) || listedConnection(status[c.slug]))
+    && matchesCatalogSearch(`${c.label} ${c.slug} ${connectorDescription(c)} ${(c.categories ?? []).join(" ")}`, search)), [shownCards, mode, status, search]);
+  const isConnected = useCallback((slug: string) => listedConnection(status[slug]), [status]);
   const filter: AppsFilter = surface === "mcp" ? "mcp" : tab === "connected" ? "connected" : "all";
   const searching = search.trim().length > 0;
   /** A search covers the whole catalog, whichever view it was typed in. */
   const listing: AppsFilter = searching && filter === "connected" ? "all" : filter;
   const shownHosted = new Set(HOSTED_MCP_APPS.filter((app) => hostedShown(app, search, listing, hostedConnected)).map((app) => app.id));
   const showEmail = (!search || `email mail imap smtp mailbox ${t("email.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && emailConnected !== false));
+  const showICloud = matchesCatalogSearch(`iCloud Apple calendar CalDAV ${t("icloudCalendar.title")} ${t("icloudCalendar.description")}`, search) && (listing === "all" || (listing === "connected" && icloudConnected !== false));
   const showX = (!search || `${X_CARD_SEARCH} ${t("apps.x.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && xConnected !== false));
   const showGithub = githubShown && (!search || `${GITHUB_CARD_SEARCH} ${t("githubSignIn.pitch")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && githubSignedIn === true));
+  const showGoogle = (!search || `${GOOGLE_CARD_SEARCH} ${t("google.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && googleConnected !== false));
   const showPostiz = (!search || `${POSTIZ_SEARCH} ${t("postiz.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && postizConnected !== false));
-  const visible = useMemo(() => (listing === "connected" ? matching.filter((card) => isConnected(card.slug)) : matching)
+  const activeApp = useCallback((slug: string) => hasActiveConnection(status[slug]), [status]);
+  const signedOut = useMemo(() => listing === "connected" ? matching.filter((card) => isConnected(card.slug) && !activeApp(card.slug)) : [], [listing, matching, isConnected, activeApp]);
+  const visible = useMemo(() => (listing === "connected" ? matching.filter((card) => activeApp(card.slug)) : matching)
     .map((card, index) => ({ card, index }))
     .sort((a, b) => Number(isConnected(b.card.slug)) - Number(isConnected(a.card.slug)) || a.index - b.index)
-    .map(({ card }) => card), [listing, matching, isConnected]);
+    .map(({ card }) => card), [listing, matching, isConnected, activeApp]);
   const connectedHosted = HOSTED_MCP_APPS.filter((app) => hostedConnected?.[app.id]);
   const ownServers = mcpServers.filter((server) => ownMcpServer(server));
   const ownServerShown = (server: McpServerListing) => matchesCatalogSearch(`${server.name} ${isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}`, search);
-  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true);
+  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true) + Number(googleConnected === true) + Number(icloudConnected === true) + Number(telegram.status?.state === "connected");
   const connectedEmptyCopy = connectedInventoryCopy(inventoryPhase);
   const close = () => dispatch({ type: "togglePlugins", open: false });
-  const setupNotice = connectorSetupNotice({ configured, stale, setup, remoteClient });
+  const appName = (slug: string) => cards?.find((card) => card.slug === slug)?.label ?? composioAppName(slug);
+  const messaging = category === "omb-messaging" && filter === "all" && !searching;
+  const showTelegram = telegram.status && (listing === "all" || (listing === "connected" && telegram.status.state === "connected"))
+    && (!category || searching || messaging) && matchesCatalogSearch("Telegram MausBot messaging " + t("telegram.section") + " " + t("telegram.description"), search);
+  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient });
   const chooseFilter = (next: AppsFilter) => {
     setCategory(null);
     if (next === "mcp") {
@@ -434,16 +470,21 @@ export function PluginsPanel() {
     if (surface !== "apps") dispatch({ type: "togglePlugins", open: true, surface: "apps" });
   };
 
-  const ranked = useMemo(() => rankCategories([...(cards ?? []), POSTIZ_CATALOG_CARD], undefined, POSTIZ_CATALOG_CARD.categories), [cards]);
+  /** Each hosted card with a category, under the catalog's own name for it. */
+  const hostedCategories = useMemo(() => new Map<HostedMcpAppId, string>(HOSTED_MCP_APPS.flatMap((app) => "category" in app ? [[app.id, catalogCategory(cards ?? [], app.category)] as const] : [])), [cards]);
+  /** The categories an app of OpenMausBot's own lives in, each counted once. */
+  const ownCategories = useMemo(() => [...new Set([...POSTIZ_CATALOG_CARD.categories, ...hostedCategories.values()])], [hostedCategories]);
+  const ranked = useMemo(() => rankCategories([...(cards ?? []), ...ownCategories.map((name) => ({ slug: `own:${name}`, categories: [name] }))], undefined, ownCategories), [cards, ownCategories]);
   const moreCategories = ranked.more;
   const categoryInMore = category !== null && moreCategories.includes(category);
   const inCategoryView = filter === "all" && category !== null && !searching;
   const postizHere = showPostiz && (!inCategoryView || inCategory(POSTIZ_CATALOG_CARD, category));
+  const hostedHere = (id: HostedMcpAppId) => shownHosted.has(id) && (!inCategoryView || hostedCategories.get(id) === category);
   const githubHere = showGithub && (!inCategoryView || inCategory({ slug: "github", categories: GITHUB_CARD_CATEGORIES }, category));
-  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
+  const nativeCardsShown = showTelegram || (!inCategoryView && (shownHosted.size > 0 || showEmail || showICloud || showX || showGoogle)) || HOSTED_MCP_APPS.some((app) => hostedHere(app.id)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const categoryCards = useMemo(() => inCategoryView ? visible.filter((card) => inCategory(card, category)) : visible, [inCategoryView, visible, category]);
   const sectioned = filter === "all" && !searching && category === null;
-  const sections = useMemo(() => sectioned ? catalogSections(visible, isConnected, ranked.inline) : [], [sectioned, visible, isConnected, ranked]);
+  const sections = useMemo(() => sectioned ? catalogSections(visible, activeApp, ranked.inline) : [], [sectioned, visible, activeApp, ranked]);
   const allSection = sections.find((section) => section.kind === "all");
   /** In the sectioned view the GitHub sign-in row sits just before the GitHub app's tile, in that tile's section. */
   const githubBeside = (section: (typeof sections)[number]) => showGithub && section.kind !== "all" && (section.kind === "category" || githubSignedIn === true)
@@ -463,7 +504,8 @@ export function PluginsPanel() {
   const tileActions = useTileActions({
     connect: (slug, alias, replacing) => void connect(slug, alias, replacing),
     openUrl: (url) => { setError(null); void openConnectUrl(url).catch((e) => setError(e.message)); },
-    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); },
+    toggleAlias: (slug) => { setAliasSlug((current) => current === slug ? null : slug); setAliasDraft(""); setWhom("me"); },
+    chooseWhom: setWhom,
     setAliasDraft,
     aliasRequired: () => setError({ key: "connectors.aliasRequired" }),
     changeBots: appGrants.change,
@@ -488,12 +530,12 @@ export function PluginsPanel() {
 
   return (
     <div
-      className="glass-popup-frame"
-      style={glassPopupFrameStyle()}
+      className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"}
+      style={paged ? undefined : glassPopupFrameStyle()}
       onMouseDown={(event) => event.target === event.currentTarget && close()}
     >
       {/* A sibling, not the parent: a backdrop-filter on an ancestor would stop the pop-up's own glass from seeing the app behind it. */}
-      <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />
+      {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
       <div
         ref={dialogRef}
         data-tour="apps-panel"
@@ -501,12 +543,15 @@ export function PluginsPanel() {
         aria-modal="true"
         aria-labelledby="plugins-title"
         tabIndex={-1}
-        className="glass-surface glass-popup animate-pop-in relative flex max-w-[780px] flex-col overflow-hidden rounded-2xl"
+        onKeyDown={(event) => { if (imeComposing(event.nativeEvent) && event.key === "Escape") event.stopPropagation(); }}
+        className={cn("relative flex flex-col overflow-hidden", paged ? "min-h-0 flex-1" : "glass-surface glass-popup animate-pop-in max-w-[780px] rounded-2xl")}
       >
-        <header className="flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
+        {paged && <ToolPageHeader backLabel={t("connectors.closeAria")} onBack={close}><span aria-hidden="true" className="text-[17px] font-semibold leading-6 text-ink">{t("apps.title")}</span></ToolPageHeader>}
+        <header className={cn("flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6", paged && PAGE_COLUMN)}>
           <div>
           <div className="flex items-center justify-between gap-3">
-            <h2 id="plugins-title" className="min-w-0 truncate text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink">{t("apps.title")}</h2>
+            <h2 id="plugins-title" className={paged ? "sr-only" : "shrink-0 whitespace-nowrap text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink"}>{t("apps.title")}</h2>
+            {paged && <p className="min-w-0 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>}
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
@@ -519,7 +564,7 @@ export function PluginsPanel() {
                 )}
               >
                 {connectedCards.length > 0 && (
-                  <span aria-hidden="true" className="flex -space-x-1.5 rtl:space-x-reverse">
+                  <span aria-hidden="true" className="flex -space-x-1.5 max-[419px]:hidden rtl:space-x-reverse">
                     {connectedCards.slice(0, 4).map((card) => (
                       <span key={card.slug} className="flex size-5 items-center justify-center overflow-hidden rounded-md bg-menu ring-2 ring-menu">
                         <ServiceIcon card={card} className="size-5 rounded-md" />
@@ -541,16 +586,16 @@ export function PluginsPanel() {
               >
                 <RefreshCw size={16} className={cn(refreshing && "animate-spin")} />
               </button>
-              <button data-tour="apps-close"
+              {!paged && <button data-tour="apps-close"
                 onClick={close}
                 aria-label={t("connectors.closeAria")}
                 className="flex size-8 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink"
               >
                 <X size={18} />
-              </button>
+              </button>}
             </div>
           </div>
-          <p className="mt-0.5 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>
+          {!paged && <p className="mt-0.5 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>}
           </div>
           <div className="flex items-center gap-2">
             <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-control/70 px-3.5 focus-within:ring-1 focus-within:ring-accent">
@@ -574,6 +619,13 @@ export function PluginsPanel() {
             >
               {t("apps.filter.all")}
             </button>
+            {telegram.status && (
+              <button type="button" data-apps-category="messaging" aria-pressed={messaging}
+                onClick={() => { setSearch(""); pickCategory(messaging ? null : "omb-messaging"); }}
+                className={cn(pill, pillTone(messaging))}>
+                {t("telegram.section")}
+              </button>
+            )}
             {ranked.inline.map((name) => (
               <button
                 key={name}
@@ -611,7 +663,7 @@ export function PluginsPanel() {
           </div>
         </header>
 
-        <div ref={tileWindow.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-7 sm:px-7">
+        <div ref={tileWindow.scrollRef} className={cn("min-h-0 flex-1 overflow-y-auto px-5 pb-7 sm:px-7", paged && PAGE_COLUMN)}>
           {stale ? (
             <div className="mb-3 flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2 text-[13px] text-warning">
               <TriangleAlert size={14} className="mt-px shrink-0" />
@@ -623,7 +675,16 @@ export function PluginsPanel() {
           ) : (
             <SavedKeysReset notice />
           )}
-          {setupNotice && filter !== "mcp" && (
+          <ComposioDashboardBanner active={!messaging && configured && mode === "self-hosted" && !remoteClient && filter !== "mcp"} onSwitched={() => loadConnectionInventory(true)} nameOf={appName} />
+          {setupNotice?.tone === "info" && filter !== "mcp" && connectedHosted.length === 0 ? (
+            <section data-apps-setup="" aria-labelledby="apps-setup-title" className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-control/50 px-4 py-3.5">
+              <div className="min-w-0 flex-1 basis-64">
+                <h3 id="apps-setup-title" className="text-[14px] font-semibold text-ink">{t(showTelegram ? "telegram.more" : "connectors.setupTitle")}</h3>
+                <p className="mt-0.5 text-[13px] text-ink-secondary">{t(setupNotice.key)}</p>
+              </div>
+              {!remoteClient && <button type="button" className="ui-button ui-button-primary shrink-0 rounded-full" onClick={() => { close(); dispatch(openKeySettings("composio")); }}>{t("connectors.openSettings")}</button>}
+            </section>
+          ) : setupNotice && filter !== "mcp" && (
             <div
               className={cn(
                 "mb-3 rounded-xl px-4 py-3 text-[13px]",
@@ -646,24 +707,17 @@ export function PluginsPanel() {
             </div>
           )}
           {configured && !remoteClient && source === "curated" && mode === "self-hosted" && filter !== "mcp" && (
-            <div className="mb-3 text-[12px] text-ink-secondary">
-              {t("connectors.featuredBefore")}{" "}
-              <button
-                className="underline underline-offset-2 hover:text-ink"
-                onClick={() => {
-                  close();
-                  dispatch({ type: "toggleAppSettings", open: true });
-                }}
-              >
-                {t("connectors.updateKey")}
-              </button>{" "}
-              {t("connectors.featuredAfter")}
-            </div>
+            <div data-apps-featured className="mb-3 text-[12px] text-ink-secondary">{t("connectors.featuredUnread")}</div>
           )}
           {error && <div role="alert" className="mb-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{typeof error === "string" ? error : t(error.key)}</div>}
 
           {filter !== "mcp" && (
             <div data-apps-grid className="@container flex flex-col gap-7 pt-1">
+              {showTelegram && telegram.status && (
+                <AppsSection id="apps-section-messaging" title={t("telegram.section")}>
+                  <TelegramConnection status={telegram.status} update={telegram.update} openUrl={openConnectUrl} />
+                </AppsSection>
+              )}
               {!sections.some((section) => section.kind === "connected") && renderSuggested()}
               {sections.filter((section) => section.kind !== "all").map((section) => section.kind === "connected" ? (
                 <Fragment key="connected">
@@ -687,6 +741,7 @@ export function PluginsPanel() {
                 </AppsSection>
               ))}
               <AppsSection
+                hidden={messaging}
                 id="apps-grid-title"
                 gridRef={tileWindow.gridRef}
                 title={listTitle}
@@ -744,13 +799,21 @@ export function PluginsPanel() {
                   </>
                 )}
               >
-                <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
+                <McpServersPanel hostedCards={{ shown: hostedHere, suggested: suggestedSlots, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="github" className={githubHere && !githubSectioned ? "contents" : "hidden"}><GithubAppCard refreshKey={cardsRefresh} /></div>
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
+                <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} onOpenEmail={() => { chooseFilter("all"); setSearch("email"); }} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
+                <div data-native-card="icloudcalendar" className={showICloud && !inCategoryView ? "contents" : "hidden"}><ICloudCalendarCard refreshKey={cardsRefresh} onConnection={setICloudConnected} /></div>
                 <div data-native-card="postiz" className={postizHere ? "contents" : "hidden"}><PostizCard refreshKey={cardsRefresh} onConnection={setPostizConnected} /></div>
                 {tileWindow.render(renderTile)}
               </AppsSection>
+              {signedOut.length > 0 && (
+                <details data-apps-signed-out className="px-0">
+                  <summary className="mb-1.5 min-h-7 cursor-pointer px-2 text-[14px] font-semibold leading-7 text-ink">{t("apps.section.signedOut", { count: signedOut.length })}</summary>
+                  <div className="grid grid-cols-1 items-start gap-x-6 gap-y-1 @xl:grid-cols-2">{signedOut.map((card) => renderTile(card))}</div>
+                </details>
+              )}
             </div>
           )}
 
@@ -761,7 +824,7 @@ export function PluginsPanel() {
           )}
         </div>
         <ConfirmDialog open={disconnecting !== null} layer="z-[60]" tone="danger" title={t("connectors.disconnect")} confirmLabel={t("connectors.disconnect")}
-          body={disconnecting ? disconnectAccountConfirmation(disconnecting.label, disconnecting.account) : ""} onCancel={() => setDisconnecting(null)}
+          body={disconnecting ? `${disconnectAccountConfirmation(disconnecting.label, disconnecting.account)}${forYou ? ` ${t("connectors.disconnectForYou")}` : ""}` : ""} onCancel={() => setDisconnecting(null)}
           onConfirm={() => { if (disconnecting) disconnectAccount(disconnecting.slug, disconnecting.account.id); setDisconnecting(null); }} />
         {appGrants.changing && (
           <AppGrantPrompt
@@ -778,7 +841,9 @@ export function PluginsPanel() {
   );
 
   function renderSuggested() {
-    const shown = suggestions.cards.filter((card) => !isConnected(card.slug));
+    /** The partners' cards go first, each sign-in shared with its card in the list. */
+    const partners = PARTNER_APPS.filter((app) => shownHosted.has(app.id) && hostedConnected?.[app.id] !== true);
+    const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partners.length ? Math.max(0, SUGGESTED_SECTION_SIZE - partners.length) : undefined);
     if (!sectioned || shown.length === 0) return null;
     const action = suggestions.pick === "available"
       ? { label: t(picking ? "apps.suggested.picking" : "apps.suggested.show"), onClick: pick }
@@ -787,6 +852,7 @@ export function PluginsPanel() {
         : undefined;
     return (
       <AppsSection id="apps-section-suggested" title={t("apps.section.suggested")} note={suggestions.pick === "picked" ? t("apps.suggested.picked") : undefined} viewAll={action}>
+        {partners.map((app) => <div key={app.id} ref={suggestedSlotRefs[app.id]} data-suggested-partner={app.id} className="contents" />)}
         {shown.map((card) => renderTile(card))}
       </AppsSection>
     );
@@ -814,6 +880,7 @@ export function PluginsPanel() {
         usedBy={standing.connected || standing.included ? botLists.usedBy(card.slug) : NO_BOTS}
         limited={serviceStatus?.connected || standing.included ? botLists.limited(card.slug) : NO_BOTS}
         canChangeBots={appGrants.canChange}
+        whom={aliasSlug === card.slug && whomFor(card.slug) ? { team: teamName!, choice: whom } : null}
         actions={tileActions}
       />
     );

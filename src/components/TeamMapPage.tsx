@@ -1,9 +1,11 @@
 import { isPlaceId } from "@/lib/place-chat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, BookOpen, Box, Loader2, Monitor, Plus, Save, Users, UsersRound, X } from "lucide-react";
+import { ArrowRight, BookOpen, Box, Loader2, Monitor, Network, Plus, Save, Users, UsersRound, X } from "lucide-react";
 
-import { api, formatTime, openBot, openThread, useStore, type Bot } from "@/state/store";
+import { api, formatTime, openBot, openThread, type Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import {
   EMPTY_TEAM_MAP_SNAPSHOT,
   buildTeamMapEdges,
@@ -17,19 +19,29 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { placeOffered } from "@/lib/place";
 import { TeamCanvas } from "./TeamCanvas";
+import { useDepartmentManageCheck } from "@/lib/use-department-lead";
+import { onTeamMap } from "@/state/team-side";
+import { DepartmentDefaultsDialog } from "./DepartmentDefaultsDialog";
+import { DepartmentPeopleDialog } from "./DepartmentPeopleDialog";
+import { InterDepartmentDialog, REACH_LABEL, reachChoice } from "./InterDepartmentDialog";
+import { stricterReach } from "../../shared/department-reach";
 import { TeamDialog } from "./TeamDialog";
 import { TeamMemoryDialog } from "./TeamMemoryDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { UndoToast, useUndoToast } from "./UndoToast";
+import { withLead } from "@/lib/team-canvas-chiefs";
 import { intlLocale, t } from "@/lib/i18n";
 import { CanvasComputers } from "./CanvasComputers";
 import { useMapComputers, useShowComputers } from "@/lib/map-computers";
+import { useMapBrowsing } from "@/lib/map-browsing";
 import { MapComposer } from "./MapComposer";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { openBotSettings } from "./bot-panel/panel-link";
+import type { BotPatch } from "./bot-settings/useBotSettingsDerived";
 import type { TeamComputer } from "../../shared/team-computer";
 
 export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const showThreads = useShowThreads();
   const source = bots.find((bot) => bot.id === edge.sourceBotId);
   const target = bots.find((bot) => bot.id === edge.targetBotId);
@@ -38,9 +50,9 @@ export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
   return (
     <button
       onClick={() => {
-        if (!edge.groupId && edge.threadId) openThread(dispatch, { botId: target.id, threadId: edge.threadId }, state, showThreads);
-        else if (edge.groupId) dispatch({ type: "select", id: edge.groupId });
-        else openBot(dispatch, target, showThreads);
+        if (!edge.groupId && edge.threadId) openThread(store.dispatch, { botId: target.id, threadId: edge.threadId }, store.state(), showThreads);
+        else if (edge.groupId) store.dispatch({ type: "select", id: edge.groupId });
+        else openBot(store.dispatch, target, showThreads);
       }}
       className="flex w-full items-center gap-3 rounded-xl border border-hairline/40 bg-card px-3 py-2.5 text-left transition hover:bg-raised/50"
     >
@@ -60,7 +72,7 @@ export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
               : "bg-control text-ink-secondary",
         )}
       >
-      {edge.state === "running" ? t("canvas.edge.running") : edge.state === "queued" ? t("canvas.edge.queued") : edge.lastAt ? formatTime(edge.lastAt) : t("canvas.edge.connected")}
+      {edge.state === "running" ? t("canvas.edge.working") : edge.state === "queued" ? t("canvas.edge.queued") : edge.lastAt ? formatTime(edge.lastAt) : t("canvas.edge.connected")}
       </span>
     </button>
   );
@@ -268,16 +280,30 @@ export function SectionContextDialog({ section, label, onClose }: { section: str
 const SENT_HIGHLIGHT_MS = 1_400;
 
 export function TeamMapPage() {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const state = useStoreSelector((store) => ({
+    departmentMeta: store.departmentMeta,
+    config: store.config,
+    bots: store.bots,
+    sections: store.sections,
+    groups: store.groups,
+    selectedId: store.selectedId,
+    settingsOpen: store.settingsOpen,
+  }), sameFields);
   const { dragProps } = useCaptionChrome();
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const admin = useOwnerOrAdmin();
+  const admin = useOwnerOrAdmin(), canManageSection = useDepartmentManageCheck();
   const [snapshot, setSnapshot] = useState<TeamMapSnapshot>(EMPTY_TEAM_MAP_SNAPSHOT);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [contextEditor, setContextEditor] = useState<{ section: string; label: string } | null>(null);
   const [memoryEditor, setMemoryEditor] = useState<{ section: string; label: string } | null>(null);
   const [teamEditor, setTeamEditor] = useState<{ section?: string; rename?: boolean } | null>(null);
+  const [peopleEditor, setPeopleEditor] = useState<string | null>(null);
+  const [defaultsEditor, setDefaultsEditor] = useState<string | null>(null);
+  const [coordinationOpen, setCoordinationOpen] = useState(false);
+  const reach = stricterReach(state.departmentMeta.coordination.reach, state.departmentMeta.ruleFloor), reachPicked = reachChoice(state.departmentMeta.coordination, state.departmentMeta.ruleFloor), coordinationSet = reachPicked !== "open" || state.departmentMeta.coordination.enabled;
+  const mapCoordination = useMemo(() => ({ ...state.departmentMeta.coordination, reach }), [state.departmentMeta.coordination, reach]);
   const [deletingTeam, setDeletingTeam] = useState<string | null>(null);
   const [computersOpen, setComputersOpen] = useState(false);
   const [createComputerRequest, setCreateComputerRequest] = useState(0);
@@ -288,7 +314,9 @@ export function TeamMapPage() {
   const pendingMoveRef = useRef(pendingMove);
   pendingMoveRef.current = pendingMove;
   useEffect(() => () => pendingMoveRef.current?.resolve(false), []);
-  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)), [state.bots]);
+  // On a Team Cloud the map is the team's: a bot nobody else can use (a person's own, one not shared yet) stays under "Just me".
+  const teamCloud = Boolean(state.config?.team);
+  const bots = useMemo(() => state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && onTeamMap(bot, teamCloud)), [state.bots, teamCloud]);
   const sections = useMemo(() => {
     const names = [...new Set([...(state.sections ?? []), ...state.groups.flatMap((group) => group.section ? [group.section] : [])])];
     const order = (key: string) => key === "" ? -1 : names.includes(key) ? names.indexOf(key) : names.length;
@@ -298,6 +326,8 @@ export function TeamMapPage() {
   const anyComputer = bots.some((bot) => bot.computer === "cloud" && bot.cloudBackend !== "vps") || computers.some((computer) => computer.section !== null);
   const { show: showComputers, loaded: computersChoiceLoaded, choose: setShowComputers } = useShowComputers(anyComputer);
   const mapComputers = useMapComputers(!remoteClient && computersChoiceLoaded && showComputers);
+  const busyBotIds = bots.filter((bot) => bot.busy).map((bot) => bot.id).join(" ");
+  const browsingSites = useMapBrowsing(!remoteClient && admin === true && busyBotIds !== "", busyBotIds);
   const [taggedBotIds, setTaggedBotIds] = useState<string[]>([]);
   const [sent, setSent] = useState<{ botIds: string[]; key: number } | null>(null);
   const sentTimer = useRef<number | undefined>(undefined);
@@ -345,6 +375,18 @@ export function TeamMapPage() {
     pendingMoveRef.current?.resolve(false);
     setPendingMove({ bot, destination, resolve });
   });
+  const [leadToast, setLeadToast] = useUndoToast();
+  const setLead = (botId: string, department: string, lead: boolean) => {
+    const chief = bots.find((bot) => bot.id === botId);
+    if (!chief) return;
+    const before = chief.managedSections ?? [];
+    const save = (managedSections: string[]) => {
+      const patch: BotPatch = { managedSections, acknowledgePeerScope: true };
+      dispatch({ type: "updateBot", botId, patch });
+    };
+    save(withLead(chief, department, lead));
+    setLeadToast({ text: t(lead ? "canvas.lead.added" : "canvas.lead.removed", { name: chief.name, team: department || t("teamSettings.general") }), undo: () => save(before) });
+  };
   const cancelMove = useCallback(() => {
     pendingMoveRef.current?.resolve(false);
     setPendingMove(null);
@@ -352,18 +394,22 @@ export function TeamMapPage() {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-app text-ink">
-      <header {...dragProps} className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline/40 px-6 py-4 max-md:pl-12">
-        <div>
+      <header {...dragProps} className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline/40 px-4 py-4 md:px-6">
+        <div className="min-w-0 max-md:ps-10">
           <div className="flex items-center gap-2.5">
-            <UsersRound size={18} className="text-ink-secondary" />
+            <UsersRound aria-hidden="true" size={16} className="text-ink-secondary" />
             <h1 className="text-[17px] font-semibold">{t("canvas.title")}</h1>
-            <span className="ml-1 text-[11px] text-ink-secondary">{teamMapBotCount(bots.length)}</span>
+            <span className="ms-1 text-[12px] tabular-nums text-ink-secondary">{teamMapBotCount(bots.length)}</span>
           </div>
           <p className="mt-1 text-[12px] text-ink-secondary">{t("canvas.description")}</p>
         </div>
-        {!remoteClient && <div className="flex items-center gap-2">
+        {!remoteClient && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 max-md:w-full max-md:gap-1.5">
+          <button data-coordination-open onClick={() => setCoordinationOpen(true)} className={cn("flex items-center gap-1.5 rounded-lg border px-3 py-2 max-md:px-2 text-[12px] font-medium transition-colors motion-reduce:transition-none", coordinationSet ? "border-accent/40 bg-accent/10 text-accent" : "border-hairline/60 bg-panel text-ink-secondary hover:bg-control hover:text-ink")}>
+            <Network size={16} aria-hidden="true" className="max-md:hidden" />
+            {coordinationSet ? t("team.coordination.buttonChoice", { choice: t(REACH_LABEL[reachPicked]) }) : t("team.coordination.button")}
+          </button>
           <button onClick={() => setShowComputers(!showComputers)} aria-pressed={showComputers} title={t("canvas.showComputersHint")}
-            className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] font-medium transition-colors", showComputers ? "border-accent/40 bg-accent/10 text-ink" : "border-hairline/60 bg-panel text-ink-secondary hover:bg-control hover:text-ink")}>
+            className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 max-md:px-2 text-[12px] font-medium transition-colors motion-reduce:transition-none", showComputers ? "border-accent/40 bg-accent/10 text-ink" : "border-hairline/60 bg-panel text-ink-secondary hover:bg-control hover:text-ink")}>
             <span aria-hidden className={cn("relative h-4 w-7 shrink-0 rounded-full transition-colors", showComputers ? "bg-accent" : "bg-control")}>
               <span className={cn("absolute top-0.5 size-3 rounded-full bg-white shadow-sm transition-[left]", showComputers ? "left-3.5" : "left-0.5")} />
             </span>
@@ -371,10 +417,10 @@ export function TeamMapPage() {
           </button>
           <button onClick={() => setComputersOpen((value) => !value)} aria-label={t("canvas.computers")} aria-expanded={computersOpen} className="rounded-lg p-2 text-ink-secondary hover:bg-control hover:text-ink"><Monitor size={17} /></button>
           {admin !== false && <details className="relative" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.removeAttribute("open"); }} onKeyDown={(event) => {
-            if (event.key === "Escape") { event.currentTarget.removeAttribute("open"); event.currentTarget.querySelector("summary")?.focus(); }
+            if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.removeAttribute("open"); event.currentTarget.querySelector("summary")?.focus(); }
           }}>
-            <summary aria-label={t("canvas.addToMap")} className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-hairline/60 bg-panel px-3 py-2 text-[12px] font-medium hover:bg-control [&::-webkit-details-marker]:hidden"><Plus size={14} /> {t("common.add")}</summary>
-            <div className="absolute right-0 top-full z-40 mt-2 w-52 rounded-xl border border-hairline/60 bg-panel p-1.5 shadow-xl" onClick={(event) => {
+            <summary aria-label={t("canvas.addToMap")} className="flex cursor-pointer list-none items-center justify-center gap-1.5 rounded-lg border border-hairline/60 bg-panel px-3 py-2 max-md:size-9 max-md:p-0 text-[12px] font-medium hover:bg-control [&::-webkit-details-marker]:hidden"><Plus size={16} aria-hidden="true" /><span className="max-md:sr-only">{t("common.add")}</span></summary>
+            <div className="absolute end-0 top-full z-40 mt-2 w-52 rounded-xl border border-hairline/60 bg-panel p-1.5 shadow-xl" onClick={(event) => {
               const details = event.currentTarget.closest("details"); details?.querySelector("summary")?.focus(); details?.removeAttribute("open");
             }}>
               <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[12px] hover:bg-control" onClick={() => setTeamEditor({})}><Users size={14} />{t("team.create")}</button>
@@ -390,7 +436,7 @@ export function TeamMapPage() {
       </div>}
       <div className="relative flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1">
-      <TeamCanvas sections={sections} edges={edges} canManage={!remoteClient && admin !== false} onMove={requestMove} taggedBotIds={taggedBotIds} sent={sent} bottomInset={bots.length ? 96 : 0}
+      <TeamCanvas sections={sections} edges={edges} coordination={mapCoordination} canManage={!remoteClient && admin !== false} onMove={requestMove} onLead={setLead} taggedBotIds={taggedBotIds} browsingSites={browsingSites} sent={sent} bottomInset={bots.length ? 96 : 0}
         settling={!remoteClient && (!computersChoiceLoaded || (showComputers && !mapComputers.answered))}
         connectedBotIds={state.settingsOpen ? edges.flatMap((edge) => edge.sourceBotId === state.selectedId ? [edge.targetBotId] : edge.targetBotId === state.selectedId ? [edge.sourceBotId] : []) : []}
         onComputer={(bot) => openBotSettings(dispatch, "access", { botId: bot.id })}
@@ -402,6 +448,9 @@ export function TeamMapPage() {
         onInstructions={(section, label) => setContextEditor({ section, label })}
         onMemory={(section, label) => setMemoryEditor({ section, label })}
         onEditTeam={(section, rename) => setTeamEditor({ section, rename })}
+        onPeople={(section) => setPeopleEditor(section)}
+        onDefaults={(section) => setDefaultsEditor(section)}
+        leads={remoteClient ? undefined : canManageSection}
         onDeleteTeam={setDeletingTeam}
         isEmpty={(key) => ![...state.bots, ...state.groups].some((record) => record.section?.trim() === key)} />
       {bots.length > 0 && <MapComposer bots={bots} teams={composerTeams} onTagged={setTaggedBotIds} onSent={acknowledgeSent} />}
@@ -421,7 +470,11 @@ export function TeamMapPage() {
         />
       )}
       {teamEditor && <TeamDialog {...teamEditor} onClose={() => setTeamEditor(null)} />}
+      {peopleEditor && <DepartmentPeopleDialog section={peopleEditor} onClose={() => setPeopleEditor(null)} />}
+      {defaultsEditor && <DepartmentDefaultsDialog key={defaultsEditor} section={defaultsEditor} onClose={() => setDefaultsEditor((current) => (current === defaultsEditor ? null : current))} />}
+      {coordinationOpen && <InterDepartmentDialog onClose={() => setCoordinationOpen(false)} />}
       {memoryEditor && <TeamMemoryDialog key={memoryEditor.section} {...memoryEditor} onClose={() => setMemoryEditor(null)} />}
+      <UndoToast toast={leadToast} onDone={() => setLeadToast(null)} />
       <ConfirmDialog open={pendingMove !== null} tone="neutral" title={t("canvas.moveConfirmTitle", { name: pendingMove?.bot.name ?? t("canvas.bot"), team: pendingMove?.destination || t("settings.section.general") })}
         body={t("canvas.moveConfirmBody")}
         confirmLabel={t("canvas.moveConfirm") } onCancel={cancelMove} onConfirm={() => {
@@ -431,7 +484,7 @@ export function TeamMapPage() {
           void moveBot(move.bot, move.destination).then(() => move.resolve(true), () => move.resolve(false));
         }} />
       <ConfirmDialog open={deletingTeam !== null} title={t("team.deleteTitle", { name: deletingTeam ?? "" })}
-        body={t("team.deleteKeepBotsDescription")}
+        body={t("team.deleteKeepBotsSimple")}
         confirmLabel={t("team.delete")} onCancel={() => setDeletingTeam(null)} onConfirm={() => {
           const name = deletingTeam;
           setDeletingTeam(null);

@@ -3,6 +3,7 @@ import vm from "node:vm";
 import ts from "@typescript/typescript6";
 import { expect, it } from "vitest";
 import { changedInstanceIds, engineLaunches } from "./config.ts";
+import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
 
 // Runs the real cleanup functions sliced from index.ts: importing index.ts would start a server.
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
@@ -17,14 +18,16 @@ function section(start: string, end: string) {
   if (from < 0 || to <= from) throw new Error(`Cleanup test section moved: ${start}`);
   return source.slice(from, to);
 }
+const detachProviderCode = section("function detachProvider(", "async function stopCompanyInstances(");
 const code = ts.transpileModule([
   // noteTeammatesLeftRunning lives in host/person-stop.ts now and is stubbed below, so the two interrupts are one slice.
   section("async function interruptDirectThread(", "async function interruptAllDirectThreads("),
   section("function releaseTurnResources(", "async function bindTurnComputer("),
+  detachProviderCode,
   section("async function stopCompanyInstances(", "async function persistProviderInstance("),
 ].join("\n"), { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
 const reloadProvidersCode = ts.transpileModule(
-  section("/** The engine a bot's process in a conversation runs on", "// Config writes replace the engines they change."),
+  detachProviderCode + section("/** The engine a bot's process in a conversation runs on", "// Config writes replace the engines they change."),
   { compilerOptions: { target: ts.ScriptTarget.ESNext } },
 ).outputText;
 
@@ -53,6 +56,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   const directRequestOwners = new Map<string, { messageId?: string; stopped: boolean; generations: Set<string> }>();
   const stopAwaiting: string[] = [], patched: Array<[string, string, object]> = [];
   const stoppedCards: string[] = [];
+  const toolTurnMessages = createToolTurnMessages();
   for (const threadId of threadIds) {
     const bot = { id: threadId, busy: true, modelSelection: { instanceId: "company" } };
     bots.set(threadId, bot); tasks.set(threadId, { threadId, busy: true });
@@ -68,6 +72,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
   const context = vm.createContext({
     companyShutdown: false, providerInstancesChanging: new Set(),
     providerAuthSessions: { clearInstance() {} }, bus: { detach: (id: string) => detached.push(id) },
+    toolTurnMessages,
     liveTurnByThread: new Map(), stoppedTurnText: (_threadId: string, _turnId: string | undefined, cause: string) => cause,
     turnStops: { stopping: (threadId: string, _turnId: string | undefined, cause: string) => causes.push({ threadId, cause, interrupted: interruptCalls.includes(threadId) }) },
     stoppedTurnOutcome: ({ reason }: { reason: string }) => reason,
@@ -116,7 +121,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     bots, tasks, groups, owners, directBots, speakers, vmLeases, approvals, screens, watched,
     autoVmClaims, yourComputerAsks,
     interruptCalls, cancelled, revoked, messages, settled, detached, roomStops, causes,
-    directRequestOwners, stopAwaiting, patched,
+    directRequestOwners, stopAwaiting, patched, toolTurnMessages,
     context,
     stop: () => context.stopCompanyInstances(["company"]) as Promise<void>,
     interrupt: (threadId: string) => context.interruptDirectThread(threadId, threadId) as Promise<void>,
@@ -264,11 +269,13 @@ it("interruptParkedTurn cannot close a replacement generation's approval after a
 
 it("quitting disposes Company instances without interrupting turns or writing connection-changed cards", async () => {
   const f = fixture("direct");
+  f.toolTurnMessages.start("first", "company-turn", "item", "company-message", "company");
   f.context.companyShutdown = true;
   await f.stop();
   expect(f.interruptCalls).toEqual([]);
   expect(f.messages).toEqual([]);
   expect(f.detached).toEqual(["company"]);
+  expect(f.toolTurnMessages.take("first", "company-turn", "item")).toBeUndefined();
   expect(f.tasks.get("first")?.busy).toBe(true);
 });
 
@@ -286,14 +293,15 @@ function reloadFixture() {
   };
   // Two rooms, each with a member speaking on one engine and holding a bearer in each.
   const rooms = new Map([["room-compat", { botId: "eli", engine: "compat" }], ["room-claude", { botId: "mira", engine: "claude" }]]);
-  const log: string[] = [], settled: Array<{ generation: string; text: string }> = [], revoked: string[] = [];
+  const log: string[] = [], settled: Array<{ generation: string; text: string }> = [], revoked: string[] = [], forgotten: string[] = [], mountReleased: string[] = [];
   const slot = (botId: string) => [`${botId} agents`, { grants: "", token: `t-${botId}` }] as const;
   const bearers = new Map([...threads.map(thread => [thread.threadId, new Map([slot(thread.botId)])] as const),
     ...[...rooms.keys()].map(threadId => [threadId, new Map([slot("eli"), slot("mira")])] as const)]);
   const capabilities = new Map([...threads.filter(thread => thread.busy), ...[...rooms].map(([threadId, room]) => ({ threadId, ...room }))]
     .map(turn => [`cap-${turn.threadId}`, { botId: turn.botId, threadId: turn.threadId }]));
+  const toolTurnMessages = createToolTurnMessages();
   const context = vm.createContext({
-    providerFleetReloading: false, providerInstancesChanging: new Set<string>(),
+    providerFleetReloading: false, providerInstancesChanging: new Set<string>(), toolTurnMessages,
     providerConfigs: () => configs, changedInstanceIds, engineLaunches: (launched: typeof configs) => engineLaunches(launched, {}),
     decorateHostedProvider: undefined,
     internalCapabilities: capabilities, sessionCredentials: bearers,
@@ -303,6 +311,7 @@ function reloadFixture() {
     },
     runningTurnEngines: new Map([...threads.filter(thread => thread.busy), ...[...rooms].map(([threadId, room]) => ({ threadId, ...room }))]
       .map(thread => [thread.threadId, { instanceId: thread.engine }])),
+    turnMountedMcp: { release: (threadId: string) => mountReleased.push(threadId) },
     botForThread: (botId: string) => ({ modelSelection: { instanceId: botId === "eli" ? "compat" : "claude" } }),
     store: {
       bots: [{ id: "eli" }, { id: "mira" }],
@@ -315,6 +324,7 @@ function reloadFixture() {
     },
     activeGroupSpeaker: () => undefined,
     threadBusy: (_botId: string, threadId: string) => threads.find(thread => thread.threadId === threadId)!.busy,
+    directTurnDispatchClaims: new Map(), roomSetupEngines: { instanceId: () => undefined },
     groupSpeakers: new Map([...rooms].map(([threadId, room]) => [threadId, { botId: room.botId }])), turnResourceOwners: new Map(threads.map(thread => [thread.threadId, { threadId: thread.threadId, generation: `gen-${thread.threadId}` }])),
     providerAuthSessions: { clearInstance: (id: string) => log.push(`auth:${id}`) },
     bus: { detach: (id: string) => log.push(`detach:${id}`), attach: (instances: Array<{ instanceId: string }>) => log.push(`attach:${instances.map(instance => instance.instanceId)}`) },
@@ -329,7 +339,7 @@ function reloadFixture() {
     liveTurnByThread: new Map(),
     stoppedTurnText: (threadId: string, _turnId: string | undefined, cause: string) => `${cause} (${threadId})`,
     stoppedTurnOutcome: ({ reason }: { reason: string }) => reason,
-    stopScreenPoller() {}, releaseLocalVmThread() {}, releaseTurnResources() {}, endForeignTurns() {}, vpsThreadEnded() {},
+    stopScreenPoller() {}, releaseLocalVmThread() {}, releaseTurnResources() {}, forgetTurnCheckpoint: (threadId: string, generation?: string) => forgotten.push(`${threadId}:${generation}`), endForeignTurns() {}, vpsThreadEnded() {},
     watchdog: { settle() {} }, closeOpenApprovals() {}, directTurnBots: new Map(),
     finalizeDelegationWatch: (_threadId: string, _ok: boolean, _reply: string, why: string) => log.push(`delegation:${why}`),
     routines: { failThread() {} }, failedTurnTool: (name: string) => ({ name, ok: false }),
@@ -344,7 +354,7 @@ function reloadFixture() {
     return context.reloadProviders(engineLaunches(before, {})) as Promise<void>;
   };
   const held = () => Object.fromEntries([...bearers].map(([threadId, slots]) => [threadId, [...slots.keys()]]));
-  return { threads, log, settled, revoked, held, save, configs: () => configs, context };
+  return { threads, log, settled, revoked, forgotten, mountReleased, held, save, configs: () => configs, context, toolTurnMessages };
 }
 
 it("saving the same provider settings again interrupts no turn and replaces no engine", async () => {
@@ -360,9 +370,15 @@ it("saving the same provider settings again interrupts no turn and replaces no e
 
 it("a changed key replaces only its engine and tells only that engine's requesters why", async () => {
   const f = reloadFixture();
+  f.toolTurnMessages.start("eli-work", "eli-turn", "item", "eli-message", "compat");
+  f.toolTurnMessages.start("mira-work", "mira-turn", "item", "mira-message", "claude");
   await f.save({ ...f.configs(), compat: { driver: "openai-compat", environment: { OPENAI_COMPAT_API_KEY: "k2" } } });
+  expect(f.toolTurnMessages.take("eli-work", "eli-turn", "item")).toBeUndefined();
+  expect(f.toolTurnMessages.take("mira-work", "mira-turn", "item")).toBe("mira-message");
   expect(f.log.filter(line => line.includes("claude") || line.includes("mira"))).toEqual([]);
   expect(f.revoked).toEqual(["eli-work", "room-compat"]);
+  expect(f.forgotten).toEqual(["eli-work:gen-eli-work"]);
+  expect(f.mountReleased).toEqual(["eli-work", "room-compat"]);
   expect(f.held()).toEqual({
     "eli-work": [], "eli-idle": [], "mira-work": ["mira agents"], "mira-idle": ["mira agents"],
     "room-compat": ["mira agents"], "room-claude": ["mira agents"],

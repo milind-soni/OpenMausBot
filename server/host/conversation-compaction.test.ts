@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compactBudget } from "../context-budget.ts";
 import type { BotRecord, Message } from "../store.ts";
-import { claudeCompactionDisabled, createConversationCompaction, foldBackstop, foldDue, type ConversationCompactionDeps } from "./conversation-compaction.ts";
+import { claudeCompactionDisabled, createConversationCompaction, foldBackstop, foldDue, foldThrashing, type ConversationCompactionDeps } from "./conversation-compaction.ts";
 
 describe("foldBackstop", () => {
   it("sits above where each engine compacts by itself and below its limit", () => {
@@ -58,6 +58,16 @@ describe("foldDue", () => {
   });
 });
 
+describe("foldThrashing", () => {
+  it("sees a context that came back to where its fold measured it, but not one the fold shrank", () => {
+    expect(foldThrashing(200_000, 185_000)).toBe(true);
+    expect(foldThrashing(200_000, 179_999)).toBe(false);
+    expect(foldThrashing(200_000, 100_000)).toBe(false);
+    expect(foldThrashing(undefined, 185_000)).toBe(false);
+    expect(foldThrashing(200_000, undefined)).toBe(false);
+  });
+});
+
 describe("claudeCompactionDisabled", () => {
   it("reads Claude Code's own switches", () => {
     expect(claudeCompactionDisabled({})).toBe(false);
@@ -71,7 +81,7 @@ describe("compactConversation", () => {
   const bot = { id: "bot" } as BotRecord;
   const thread = "thread";
   function setup(options: { tokens: number; nativeCompaction?: boolean; engineCompactionOn?: boolean; engineCompact?: boolean | "stale"; compactAt?: number;
-    generateText?: ConversationCompactionDeps["generateText"]; claimIsCurrent?: () => boolean; resumes?: boolean; applied?: string }) {
+    generateText?: ConversationCompactionDeps["generateText"]; claimIsCurrent?: () => boolean; resumes?: boolean; applied?: string; record?: { by?: string; tokensBefore?: number } }) {
     const messages: Message[] = ["one", "two", "three", "four"].flatMap((word, index) => [
       { id: `u${index}`, role: "user", kind: "text", text: `ask ${word}`, at: index * 2 } as Message,
       { id: `b${index}`, role: "bot", kind: "text", text: `answer ${word}`, at: index * 2 + 1 } as Message,
@@ -89,7 +99,7 @@ describe("compactConversation", () => {
       } as never,
       context: () => (options.compactAt === undefined ? undefined : { compactAt: options.compactAt }),
       directContext: (_bot, _thread, all) => all.filter((m) => m.kind === "text").map((m) => ({ id: m.id, role: m.role === "user" ? "user" as const : "assistant" as const, text: m.text ?? "" })),
-      latestCompaction: () => (options.applied ? { id: options.applied } : undefined) as never,
+      latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...options.record } : undefined) as never,
       nativeCompactTokens: () => 200_000,
       engineCompactionOn: () => options.engineCompactionOn ?? true,
       engineCompact: async (target, _signal, check) => {
@@ -109,7 +119,8 @@ describe("compactConversation", () => {
     const instance = { instanceId: "engine", driverKind: "claudeAgent", adapter: { capabilities: { nativeCompaction: options.nativeCompaction ?? true } } };
     const run = (manual: boolean) => createConversationCompaction(deps)({ bot, threadId: thread, generation: "g", instance, model: "model", excludedIds: new Set(), manual });
     const folds = () => messages.filter((m) => m.kind === "compaction");
-    return { run, folds, asked, checks, deps, summarizing, patches };
+    const notes = () => messages.filter((m) => m.kind === "activity" && m.tool?.ok === false);
+    return { run, folds, notes, asked, checks, deps, summarizing, patches };
   }
 
   it("writes no fold before a turn at 164k on an engine that compacts itself, and one on an engine that does not", async () => {
@@ -189,6 +200,34 @@ describe("compactConversation", () => {
       await folded.run(true);
       expect(folded.patches).toEqual([{ contextFloor: 50_000 }]);
     });
+  });
+
+  it("never re-folds a harness fold whose context came straight back, and says so once", async () => {
+    const thrash = setup({ tokens: 185_000, nativeCompaction: false, applied: "rec", record: { by: "harness", tokensBefore: 200_000 } });
+    await thrash.run(false);
+    expect(thrash.folds()).toHaveLength(0);
+    expect(thrash.notes()).toHaveLength(1);
+    await thrash.run(false);
+    expect(thrash.folds()).toHaveLength(0);
+    expect(thrash.notes()).toHaveLength(1);
+  });
+
+  it("still folds when the person asks for Compact now after a harness fold that did not shrink the context", async () => {
+    const asked = setup({ tokens: 185_000, nativeCompaction: false, applied: "rec", record: { by: "harness", tokensBefore: 200_000 } });
+    await asked.run(true);
+    expect(asked.folds()).toHaveLength(1);
+    expect(asked.notes()).toHaveLength(0);
+  });
+
+  it("still folds a conversation whose last fold was the person's, or whose context the fold shrank", async () => {
+    const byPerson = setup({ tokens: 185_000, nativeCompaction: false, applied: "rec", record: { by: "person", tokensBefore: 200_000 } });
+    await byPerson.run(false);
+    expect(byPerson.folds()).toHaveLength(1);
+    expect(byPerson.notes()).toHaveLength(0);
+    const shrank = setup({ tokens: 185_000, nativeCompaction: false, applied: "rec", record: { by: "harness", tokensBefore: 300_000 } });
+    await shrank.run(false);
+    expect(shrank.folds()).toHaveLength(1);
+    expect(shrank.notes()).toHaveLength(0);
   });
 
   it("says it is summarizing while a summary someone waits on is written, and clears it on every way out", async () => {

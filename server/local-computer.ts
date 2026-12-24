@@ -25,11 +25,11 @@ export type LocalComputerConnection = {
   scope: "local-computer";
 };
 
-/** `journal`: the bridge records each computer call for saved steps. */
+/** `journal`: the bridge records each computer call for saved steps (true), for the Skill Burger only ("desk"), or not. */
 export function gatedLocalComputer(
   connection: LocalComputerConnection,
   control: { url: string; token: string },
-  journal = false,
+  journal: boolean | "desk" = false,
 ): LocalComputerConnection {
   return {
     ...connection,
@@ -44,7 +44,7 @@ export function gatedLocalComputer(
       OMB_CUA_PLATFORM: connection.platform,
       OMB_CONTROL_URL: control.url,
       OMB_CONTROL_TOKEN: control.token,
-      OMB_COMPUTER_JOURNAL: journal ? "1" : "0",
+      OMB_COMPUTER_JOURNAL: journal === "desk" ? "desk" : journal ? "1" : "0",
     },
   };
 }
@@ -136,7 +136,7 @@ function decodeLegacyDescriptor(
   };
 }
 
-const CERTIFIED_LINUX_DRIVER = "0.41.3";
+const CERTIFIED_LINUX_DRIVER = "0.63.3";
 
 /** The certified build from any source; on Omarchy also the package-owned system driver of the same minor line at or
  * above it (electron/cua-linux.cjs `compatibleSystemDriverVersion`). */
@@ -224,7 +224,7 @@ export function decodeLinuxDescriptor(value: LinuxConnectionDescriptor): LocalCo
     !isAbsolute(daemon.socketPath) ||
     !Number.isInteger(daemon.pid) ||
     (daemon.pid as number) <= 0 ||
-    daemon.contractVersion !== "0.8.0" ||
+    daemon.contractVersion !== "0.9.0" ||
     daemon.toolsListSchemaVersion !== "1" ||
     daemon.capabilityVersion !== "1" ||
     daemon.mcpProtocolVersion !== "2025-06-18" ||
@@ -401,12 +401,22 @@ export function decodeCuaConnection(
   return decodeLegacyDescriptor(raw as LegacyConnectionDescriptor, platform);
 }
 
-/** Why the driver is not ready, from a macOS/Windows record that says so and says nothing else; never a connection. */
+/** Why an unavailable driver is not ready; never a connection. */
 export function cuaUnavailableReason(raw: unknown, platform: NodeJS.Platform = process.platform): string | null {
-  if (!legacyPlatform(platform) || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  if (Object.keys(record).length !== 2 || record.mode !== "unavailable") return null;
-  const reason = record.reason;
+  if (record.mode !== "unavailable") return null;
+  let reason: unknown;
+  if (platform === "linux") {
+    if (record.schemaVersion !== 1 || record.platform !== "linux" ||
+        typeof record.status !== "string" ||
+        !["disabled", "checking", "starting", "error", "stopped", "unavailable"].includes(record.status) ||
+        typeof record.reasonCode !== "string" || !record.reasonCode.trim()) return null;
+    reason = record.message;
+  } else {
+    if (!legacyPlatform(platform) || Object.keys(record).length !== 2) return null;
+    reason = record.reason;
+  }
   return typeof reason === "string" && reason.trim() && reason.length <= 2_000 ? reason.trim() : null;
 }
 

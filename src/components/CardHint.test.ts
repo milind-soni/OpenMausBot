@@ -12,7 +12,7 @@ const StoreContext = vi.hoisted(() => ({ current: null as null | import("react")
 vi.mock("@/state/store", async () => {
   const { createContext, useContext } = await import("react");
   StoreContext.current = createContext<unknown>(null);
-  return { api: f.api, useStore: () => {
+  return { api: f.api, StoreContext: StoreContext.current, useStore: () => {
     const value = useContext(StoreContext.current!);
     if (!value) throw new Error("useStore outside provider");
     return value;
@@ -63,6 +63,12 @@ describe("a card's first-time hint", () => {
     root = createRoot(host);
     await show("spot.connector", ["spot.connector"]);
     expect(host.textContent).toBe("");
+  });
+
+  it("says nothing on a card drawn outside the app, which has no record to go by", async () => {
+    await act(async () => { root.render(createElement(CardHint, { id: "spot.approval" })); });
+    expect(host.textContent).toBe("");
+    expect(f.api).not.toHaveBeenCalled();
   });
 
 });

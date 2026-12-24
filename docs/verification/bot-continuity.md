@@ -25,18 +25,18 @@ turns, and checks the prompt and model delivered to the provider boundary:
 
 The test prints a retained `.bot-continuity.json` evidence path with commands,
 wait results, bounded transcripts, and provider-input receipts. Launch
-environments and MCP tokens are not retained. The renderer recipe checks both
-scope buttons in the real model picker, saves a screenshot, changes models,
-checks server persistence, and sends a message through the composer.
+environments and MCP tokens are not retained. The renderer recipe checks the
+real model picker, saves a screenshot, changes models, checks server
+persistence, and sends a message through the composer.
 
-The header starts at **Only this thread**; **Thread + bot default** explicitly
-includes group turns and future threads. The desktop model-switch recipe uses
-the real picker and private approval channel against offline providers. It
-checks Cancel, the 390px confirmation layout, switching a Custom Codex thread
-to Claude with Ask in one confirmed operation, then updating a mismatched bot
-default without changing another existing Custom thread. HTTP cannot bypass
+A pick in a thread changes only that thread, and the next new thread starts on
+it; the bot's own model, used by groups, changes from its settings. The desktop
+model-switch recipe uses the real picker and private approval channel against
+offline providers. It checks Cancel, the 390px confirmation layout, and
+switching a Custom Codex thread to Claude with Ask in one confirmed operation
+without changing the bot or another existing Custom thread. HTTP cannot bypass
 Custom; ordinary Full switches may use the atomic HTTP downgrade. A fresh
-thread adopts the new default, and a sample engineering-handoff request sent
+thread starts on the picked model at Ask, and a sample engineering-handoff request sent
 through the composer completes with the fake provider reply. Screenshots stay
 in `.omb-scratch/verify-evidence/model-switch/`. This proves settings and turn
 dispatch, not the quality of a real model's engineering output. The store test

@@ -15,6 +15,7 @@ import { loginVerb, logoutVerb, serversVerb, useVerb, whoamiVerb } from "./login
 import { askOnTerminal, openInBrowser, terminalPresent } from "./prompt.ts";
 import { SavedServers, type SecurityRunner } from "./saved-servers.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
+import { platformVerb } from "./platform.ts";
 import { tokenVerb } from "./token.ts";
 
 const T = "TARGET is a bot or room by name or id, or --bot ID, --channel ID, --thread ID; --task ID picks one of its conversations.";
@@ -24,15 +25,22 @@ export const VERB_HELP: Record<string, string> = {
   doctor: `openmausbot doctor [--wait DURATION]
   Check the server answers, is new enough, says who you are to it, and has an engine ready.
   --wait 2m keeps checking until it is ready. Exit 0 ready, 1 no engine, 5 unreachable or too old.
+openmausbot doctor --bot ID [--thread ID]
+  Check the selected engine and tool settings without starting a turn. Exit 1 for a missing or unavailable
+  engine or incompatible tool selection. MCP connections are not tested. Needs full access.
 openmausbot doctor --host [--data-dir DIR] [--port 8799] [--domain HOST]
   Check this Linux machine can run the server and the bots' sandbox: the system, Docker or Podman, user
   namespaces, seccomp, cgroup v2, free disk, size, ports and the clock. Each problem says its fix.
   Exit 0 ready (warnings allowed), 7 something is missing. On macOS and Windows it says it is for Linux.
-openmausbot doctor --data [--fix] [--data-dir DIR]
+openmausbot doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]
   Check this computer's data folder without the server: the data format, the folder's lease, folders, bots.json and
-  groups.json, saves that did not finish, engine-run records, messages.db, private files' modes and config.json.
+  groups.json, saves that did not finish, engine-run records, messages.db, the thread rows (registry.db), private files'
+  modes and config.json.
   --fix applies the repairs that cannot lose data, only while no server uses the folder; whatever a repair changes is
   copied to DIR/doctor-backups/<time>/ first. Anything else is reported with what to do.
+  --recover CHOICE (registry-keep-rows, registry-put-back, registry-restore-copy, registry-before-rows, registry-take-inline) applies one
+  choice for a start that stopped on its conversations database, and nothing else; the server's last log line names
+  the ones that can work. What it replaces is moved aside in the folder, never deleted.
   Exit 0 fine (after --fix: fine now), 8 a problem is left.`,
   login: `openmausbot login [SERVER] [--scope chat] [--name NAME]
   Sign this terminal in, once. On this computer MausBot shows a card with a short code: check it matches the one printed
@@ -64,12 +72,15 @@ openmausbot bots stop (BOT… | --team NAME | --all) [--dry-run] [--yes]
   Stop the work these bots are doing now: every conversation, routine run and hand-off. Nothing is paused, so a new
   message or routine starts them again. --all prints the bots working now and asks first.`,
   threads: `openmausbot threads list BOT
+openmausbot threads archive|unarchive BOT THREAD…          hide conversations from the list, or bring them back
 openmausbot threads clear BOT [--dry-run] [--yes]          delete every conversation (the bot keeps one new, empty one)
 openmausbot threads delete BOT THREAD… [--dry-run] [--yes]
   A conversation that is working is kept: stop it first.`,
   "threads list": "openmausbot threads list BOT\n  A bot's conversations; * marks the one it has open.",
   "threads clear": "openmausbot threads clear BOT [--dry-run] [--yes]\n  Delete all of a bot's conversations; it keeps one new, empty one. Prints the list and asks first.",
   "threads delete": "openmausbot threads delete BOT THREAD… [--dry-run] [--yes]\n  Delete some of a bot's conversations, by id (threads list shows them). Prints the list and asks first.",
+  "threads archive": "openmausbot threads archive BOT THREAD…\n  Archive some of a bot's conversations, by id (threads list shows them); threads unarchive brings them back.",
+  "threads unarchive": "openmausbot threads unarchive BOT THREAD…\n  Bring archived conversations back, by id (threads list marks them archived).",
   computers: `openmausbot computers list                 where each bot works, and its cloud computer's state
 openmausbot computers start BOT            create or wake a bot's cloud computer (the bot must be set to Cloud computer)
 openmausbot computers sleep BOT            put it to sleep; it wakes when the bot needs it`,
@@ -145,6 +156,25 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   Then: --url URL --token-file FILE. It is listed with openmausbot sessions too.`,
   "token list": "openmausbot token list\n  The access tokens, their scope, when each ends and when it was last used (never the token).",
   "token revoke": "openmausbot token revoke ID\n  End an access token at once (openmausbot token list shows the ids).",
+  platform: "openmausbot platform provision|install|rotate|recover|disable BOT --tenant TENANT …   (see help platform provision)",
+  "platform provision": `openmausbot platform provision BOT --tenant TENANT --name NAME --out FILE [--force] [--model INSTANCE/MODEL]
+                [--title T] [--instructions TEXT]
+openmausbot platform install|rotate|recover BOT --tenant TENANT --out FILE [--force]
+openmausbot platform disable BOT --tenant TENANT
+  The embedded platform's tenant installations (docs/platform-operators.md). Run them on the server itself: the
+  installation route answers only there, or on a private admin origin (OMB_PLATFORM_ADMIN_ORIGIN).
+  provision makes bot BOT (an id of 8 to 128 letters, digits, - or _) for admins only, with no computer, apps or MCP
+  servers, and installs it for TENANT; if the installation is refused, the bot is removed again. install does the same
+  for a bot you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
+  The keys (key, workerKey, monitorKey, endpoint) go to FILE, which only you can read; FILE is opened before the server is
+  asked, so one that cannot be written changes nothing. --out - sends them to standard output instead, which must not be
+  a terminal; they are never in --json. disable ends the installation, deletes its platform history and switches the
+  bot's Bot API off. One tenant is free; more need a licence key that allows more. Installations made without a tenant
+  count together as one tenant.`,
+  "platform install": "openmausbot platform install BOT --tenant TENANT --out FILE [--force]\n  Install a bot you already have for TENANT (see help platform provision).",
+  "platform rotate": "openmausbot platform rotate BOT --tenant TENANT --out FILE [--force]\n  New keys for an installation; the old ones stop working (see help platform provision).",
+  "platform recover": "openmausbot platform recover BOT --tenant TENANT --out FILE [--force]\n  New keys for an installation on hold after a restore (docs/platform-operations.md).",
+  "platform disable": "openmausbot platform disable BOT --tenant TENANT\n  End an installation: its keys stop working, its platform history is deleted and the bot's Bot API is switched off.",
 };
 
 export interface HeadlessOptions {
@@ -169,9 +199,11 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   interrupt, "new-bot": newBot, "new-channel": newChannel, "set-model": setModel, edit, export: exportVerb, events: eventsVerb,
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
+  "platform provision": platformVerb, "platform install": platformVerb, "platform rotate": platformVerb, "platform recover": platformVerb,
+  "platform disable": platformVerb,
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
-  stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb,
+  stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
   "computers list": computersVerb, "computers start": computersVerb, "computers sleep": computersVerb,
 };
 

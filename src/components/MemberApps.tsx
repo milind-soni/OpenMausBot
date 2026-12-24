@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { TelegramConnection, useTelegram } from "./TelegramConnection";
 import { AppsSection } from "./AppsSection";
 import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { ServiceIcon } from "./ServiceIcon";
@@ -17,13 +19,14 @@ const ACTION = "inline-flex h-7 min-w-[64px] shrink-0 items-center justify-cente
 /** The Apps page for a Team Cloud's member: only the apps that are theirs to connect, used by their own private chats
  * alone. What the team's admins connect for everyone isn't theirs to change, so it isn't here. */
 export function MemberApps() {
-  const { state, dispatch } = useStore();
-  const team = state.config?.team?.name ?? "";
+  const team = useStoreSelector((s) => s.config?.team?.name ?? "");
+  const dispatch = useStoreDispatch();
   const [apps, setApps] = useState<OwnApp[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [signIn, setSignIn] = useState<{ slug: string; url: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const telegram = useTelegram(true, 0);
   const githubHidden = !useGithubShown();
   const said = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
   const reads = useRef(0);
@@ -94,8 +97,14 @@ export function MemberApps() {
         </header>
         <div className="@container min-h-0 flex-1 overflow-y-auto px-5 pb-7 sm:px-7">
           {error && <div role="alert" className="mb-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>}
+          {telegram.status && <AppsSection id="member-apps-messaging" title={t("telegram.section")}>
+            <TelegramConnection status={telegram.status} update={telegram.update} openUrl={async url => {
+              const page = reserveConnectionPage();
+              try { if (!await page.open(url)) throw new Error(); } finally { page.cancel(); }
+            }} />
+          </AppsSection>}
           {apps === null ? <div className="flex items-center justify-center py-16 text-ink-secondary"><Loader2 size={14} className="animate-spin" /></div>
-            : apps.length === 0 && githubHidden ? <p data-member-apps-none className="py-10 text-center text-[13px] text-ink-secondary">{t("memberApps.none", { team })}</p>
+            : apps.length === 0 && githubHidden ? telegram.status ? null : <p data-member-apps-none className="py-10 text-center text-[13px] text-ink-secondary">{t("memberApps.none", { team })}</p>
             : <AppsSection id="member-apps-yours" title={t("memberApps.yours")}>
                 <GithubAppCard />
                 {apps.map((app) => (

@@ -16,6 +16,8 @@ it("sends the person to Apps → MCP servers, where the paste-back sign-in is", 
     if (sentence === undefined) continue;
     const apps = words["sidebar.nav.apps"] ?? en["sidebar.nav.apps"];
     const servers = words["connectors.tab.mcp"] ?? en["connectors.tab.mcp"];
-    expect(sentence, file).toContain(`${apps} → ${servers}`);
+    // A right-to-left language points its path the way it reads.
+    const arrow = /^(?:ar|fa|he|ur)\b/.test(file) ? "←" : "→";
+    expect(sentence, file).toContain(`${apps} ${arrow} ${servers}`);
   }
 });

@@ -178,6 +178,11 @@ describe("Devin ACP driver", () => {
     expect(BUILT_IN_DRIVERS.some((driver) => driver.driverKind === "devinAgent")).toBe(true);
     expect(instanceConfigs({}).devin?.driver).toBe("devinAgent");
     expect(instanceConfigs({ instances: { claude: { driver: "claudeAgent" } } }).devin?.driver).toBe("devinAgent");
+    expect(DevinAgentDriver.install?.command).toMatchObject({
+      darwin: expect.stringContaining("cli.devin.ai/install.sh"),
+      linux: expect.stringContaining("cli.devin.ai/install.sh"),
+      win32: expect.stringContaining("static.devin.ai/cli/setup.ps1"),
+    });
     expect(DevinAgentDriver.metadata.displayName).toBe("Devin");
     expect(DevinAgentDriver.models).toEqual({ default: "agent-default", options: [{ id: "agent-default", label: "Devin default" }] });
   });
@@ -272,5 +277,26 @@ describe("Devin ACP driver", () => {
     const { turnId } = await instance.adapter.sendTurn({ threadId: "devin-unconfirmed", text: "hello", model: "agent-default", approvalMode: "full" });
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(existsSync(join(scratch, "launch.json.prompts.jsonl"))).toBe(false);
+  });
+
+  it("replaces the session when the agents server's bearer changes between turns", async () => {
+    const launches = join(scratch, "launches.txt");
+    const { instance, recorder } = await create({ FAKE_ACP_LAUNCH_COUNT_FILE: launches });
+    const turn = (text: string, token: string) => ({
+      threadId: "devin-agents", text, model: "agent-default", approvalMode: "ask" as const,
+      integrations: { agents: { command: "node", args: ["agents-proxy"], env: { OMB_COMMS_TOKEN: token } } },
+    });
+    const mounted = () => (JSON.parse(readFileSync(join(scratch, "launch.json.mcp.json"), "utf8")) as Array<{ name: string; env: Array<{ name: string; value: string }> }>)
+      .find((server) => server.name === "agents");
+
+    const first = await instance.adapter.sendTurn(turn("hello", "generation-1-token"));
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId);
+    expect(mounted()?.env).toContainEqual({ name: "OMB_COMMS_TOKEN", value: "generation-1-token" });
+    const before = Number(readFileSync(launches, "utf8"));
+
+    const second = await instance.adapter.sendTurn(turn("follow up", "generation-2-token"));
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId);
+    expect(Number(readFileSync(launches, "utf8"))).toBe(before + 1);
+    expect(mounted()?.env).toContainEqual({ name: "OMB_COMMS_TOKEN", value: "generation-2-token" });
   });
 });

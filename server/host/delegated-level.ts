@@ -21,6 +21,8 @@ export interface DelegatedLevelDeps {
   guestDriven: (threadId: string) => boolean;
   /** Outside lineage inherits nothing (docs/runtime-contract.md §3). */
   handsNoLevel: (threadId: string) => boolean;
+  /** `target` is reached from `from` across audiences by the department bridge alone (personal-reach.ts bridgeOnly). */
+  bridged: (from: BotRecord, target: BotRecord) => boolean;
 }
 
 const NAMES: Partial<Record<ApprovalMode, string>> = { edits: "Auto-accept edits", auto: "Approve for me", full: "Full access" };
@@ -29,12 +31,15 @@ const MAX_HOPS = 32;
 export function createDelegatedLevel(deps: DelegatedLevelDeps) {
   const { store } = deps;
 
-  /** The nearest Chief conversation at or above `from`: its own, or one that handed it the work, however deep. */
-  function chiefAbove(from: Hop | undefined): { chief: BotRecord; threadId: string } | undefined {
-    let hop = from;
+  /** The nearest Chief conversation at or above `from`: its own, or one that handed it the work, however deep. Security
+   * invariant: a level never crosses a hop the department bridge alone allowed, anywhere between that Chief and `target`. */
+  function chiefAbove(from: Hop | undefined, target: BotRecord): { chief: BotRecord; threadId: string } | undefined {
+    let hop = from, below = target;
     for (let steps = 0; hop && steps < MAX_HOPS; steps++) {
       const bot = store.bot(hop.botId);
+      if (bot && deps.bridged(bot, below)) return undefined;
       if (bot && chiefLevel(bot)) return { chief: bot, threadId: hop.threadId };
+      if (bot) below = bot;
       hop = hop.parentId ? deps.node(hop.parentId) : undefined;
     }
     return undefined;
@@ -42,7 +47,7 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
 
   /** The level work `from` hands `target` comes down with, or null to keep `own`. */
   function handedDown(from: Hop | undefined, target: BotRecord, own: ApprovalMode) {
-    const above = chiefAbove(from);
+    const above = chiefAbove(from, target);
     if (!from || !above || from.botId === target.id || above.chief.id === target.id || deps.handsNoLevel(from.threadId) || deps.handsNoLevel(above.threadId)) return null;
     const chiefMode = deps.sourceLevel(above.chief.id, above.threadId);
     const level = delegatedApprovalMode({
@@ -57,9 +62,11 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
    * teammate's own, replaces it unless that is higher, and says so. */
   function apply(from: BotRecord, fromThreadId: string, fromNodeId: string | undefined, target: BotRecord, threadId: string, opened = false): void {
     const parentId = fromNodeId ? deps.node(fromNodeId)?.parentId : undefined;
-    const own = deps.turnLevel(opened ? target : store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
-    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
-    const saved = store.taskByThread(target.id, threadId)?.approvalMode;
+    const task = store.taskByThread(target.id, threadId);
+    const recipient = opened && task?.modelSelection ? { ...target, modelSelection: task.modelSelection } : target;
+    const own = deps.turnLevel(opened ? recipient : store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
+    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, recipient, own);
+    const saved = task?.approvalMode;
     if (!passed || (opened ? approvalModeWidens(passed.level, saved ?? own) : saved === passed.level)) return;
     store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
     const name = NAMES[passed.level] ?? passed.level;

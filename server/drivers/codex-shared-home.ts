@@ -138,22 +138,32 @@ function keyringLogin(home: string, managedConfigs: readonly string[]): boolean 
   return /^\s*cli_auth_credentials_store\s*=\s*["'](?:keyring|auto)["']/m.test(topLevel);
 }
 
+/** Where a turn's chats stay: MausBot's own Codex home, the person's by design, or the person's because their login could
+ * not be shared into a home of MausBot's ("unlinked"). A Windows file link refused without Developer Mode is unlinked. */
+export type CodexHomePlacement = "isolated" | "person" | "unlinked";
+
 /** A turn on the person's own Codex sign-in runs in MausBot's Codex home for this instance, so its chats stay out of their
  * Codex and ChatGPT apps. It keeps their home when that is MausBot's already (a Team Cloud's engine homes, anything in
  * the data folder), when their home has no login file or their login may be in the keyring, or when their login cannot
- * be linked or MausBot's home cannot be made: the turn still runs. */
+ * be linked or MausBot's home cannot be made: the turn still runs. Returns where its chats stay. */
 export function keepChatsOutOfCodexHistory(env: Record<string, string | undefined>, instanceId: string, dataDir = DATA_DIR,
-  teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): void {
+  teamCloud = engineHomes.active(), managedConfigs: readonly string[] = MANAGED_CODEX_CONFIGS): CodexHomePlacement {
   const person = codexHome(env);
-  if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return;
+  if (!person || teamCloud || inside(resolve(dataDir), person) || !existsSync(join(person, "auth.json")) || keyringLogin(person, managedConfigs)) return "person";
   const home = join(resolve(dataDir), "providers", "codex-own", createHash("sha256").update(instanceId).digest("hex"), "codex");
   try {
-    if (!linkSharedCodexHome(person, home, "person")) return;
+    if (!linkSharedCodexHome(person, home, "person")) {
+      // Never copy or hard-link auth.json instead: Codex saves a login by renaming a new file over it, so the copies
+      // would split refresh tokens.
+      note(home, "your Codex sign-in is not in MausBot's Codex home, so this turn uses your own home and its chats keep reaching your Codex history");
+      return "unlinked";
+    }
   } catch (error) {
     note(home, `could not make MausBot's Codex home, so this turn uses yours: ${(error as Error).message}`);
-    return;
+    return "unlinked";
   }
   env.CODEX_HOME = home;
   // Codex keeps its databases here too unless config.toml names another folder.
   env.CODEX_SQLITE_HOME = home;
+  return "isolated";
 }

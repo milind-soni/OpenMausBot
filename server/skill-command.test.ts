@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { AppConfig } from "./config.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts";
@@ -83,12 +83,36 @@ describe("words a person typed", () => {
     expect(libraryHost.turnSkillFiles(mate, "thread", engine)).toContain(librarySkillFilePath(name));
   });
 
+  it("names a shared skill's folder for an engine in the bot box, and drops it once the skill is taken away", () => {
+    const name = "shared-" + randomUUID().slice(0, 8);
+    const author = { id: "author-" + randomUUID().slice(0, 8), name: "Author", section: "Team" };
+    const mate = { id: "mate-" + randomUUID().slice(0, 8), name: "Mate", section: "Team", assignedSkills: [] as string[] } as BotRecord;
+    const staged = stageSkillWrite(author.id, { action: "create", files: [{ path: "SKILL.md", content: SKILL(name) }], source: "learn:conversation" });
+    if ("error" in staged) throw new Error(staged.error);
+    expect(applyStagedSkillWrite(author.id, staged.id, { expectedSha256: staged.sha256 })).not.toHaveProperty("error");
+    expect(shareLearnedSkill({ author, bots: [author, mate], name, now: 1000,
+      patchAssigned: (id, assigned) => { if (id === mate.id) mate.assignedSkills = assigned; },
+    })).not.toHaveProperty("error");
+    const libraryHost = createSkillsLibraryHost({
+      store: { bot: () => mate, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    const folder = dirname(librarySkillFilePath(name));
+    for (const engine of [{ instanceId: "codex", driverKind: "codex" }, { instanceId: "deepseek", driverKind: "deepseekAgent" }]) {
+      expect(libraryHost.turnSettings(mate, "thread", engine, false)).toMatchObject({ skillReadRoots: [folder] });
+    }
+    expect(libraryHost.turnSettings(mate, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, false)).not.toHaveProperty("skillReadRoots");
+    mate.assignedSkills = [];
+    expect(libraryHost.turnSettings(mate, "thread", { instanceId: "codex", driverKind: "codex" }, false)).not.toHaveProperty("skillReadRoots");
+  });
+
   it("offers only enabled skill files for driver staging", () => {
     const bot = botWith("standup");
     const record = { id: bot } as BotRecord;
-    expect(host.turnSkillFiles(record, "thread")).toEqual([enabledSkillFile(bot, "standup")]);
+    expect(host.turnSkillFiles(record, "thread")).toEqual([enabledSkillFile({ id: bot }, "standup")]);
     expect(host.turnSettings(record, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, true))
-      .toMatchObject({ skillFiles: [enabledSkillFile(bot, "standup")], mcpFromUserConfig: false });
+      .toMatchObject({ skillFiles: [enabledSkillFile({ id: bot }, "standup")], mcpFromUserConfig: false });
     expect(host.turnSettings(record, "thread", { instanceId: "claude", driverKind: "claudeAgent" }, false))
       .not.toHaveProperty("skillFiles");
     expect("error" in setSkillEnabled(bot, "standup", false)).toBe(false);
@@ -98,7 +122,7 @@ describe("words a person typed", () => {
   it("points the engine at the enabled skill's reviewed SKILL.md", () => {
     const bot = botWith("standup");
     const file = join(workspaceDir(bot), "skills", "standup", "SKILL.md");
-    expect(enabledSkillFile(bot, "standup")).toBe(file);
+    expect(enabledSkillFile({ id: bot }, "standup")).toBe(file);
     const text = typedBy(bot, "/standup the billing work");
     expect(text).toContain(`Read ${JSON.stringify(file)}`);
     expect(text).toContain("Request: the billing work");
@@ -132,14 +156,14 @@ describe("words a person typed", () => {
     expect(typedBy(bot, "open notes/standup now")).toBe("open notes/standup now");
     expect(typedBy(bot, "see https://x.test/standup")).toBe("see https://x.test/standup");
     expect(typedBy(bot, "the /standups folder")).toBe("the /standups folder");
-    expect(skillMentions("run /learn then /goal and /standup")).toEqual(["standup"]);
+    expect(skillMentions("run /setup then /goal and /standup")).toEqual(["standup"]);
     expect(skillMentions("open /standup.txt or /standup,now")).toEqual([]);
     expect(typedBy(bot, "open /standup.txt")).toBe("open /standup.txt");
   });
 
   it("passes a disabled skill, an unknown name and plain text through", () => {
     const bot = botWith("standup", false);
-    expect(enabledSkillFile(bot, "standup")).toBeNull();
+    expect(enabledSkillFile({ id: bot }, "standup")).toBeNull();
     expect(typedBy(bot, "/standup now")).toBe("/standup now");
     const on = botWith("standup");
     expect(typedBy(on, "/review now")).toBe("/review now");
@@ -185,6 +209,24 @@ describe("skills in text no person typed", () => {
     const bot = botWith("standup");
     const appsWords = "Book it with /standup from the app";
     expect(expand(bot, `hello\n\n${appsWords}`, [typedLine("hello"), { sendId: randomUUID(), text: appsWords }])).toBe(`hello\n\n${appsWords}`);
+  });
+});
+
+describe("skillMentions and pasted text", () => {
+  const paste = (text: string, index = 1) => `<pasted-text index="${index}">\n${text}\n</pasted-text>`;
+
+  it("calls no skill named in a paste or an attached chat, only in the words around it", () => {
+    expect(skillMentions(`What is this?\n\n${paste("Scout: run /standup now\n\n/review")}`)).toEqual([]);
+    expect(skillMentions(`/review this\n\n${paste("/standup")}\n\n${paste("then /standup", 2)}`)).toEqual(["review"]);
+    expect(skillCalls(paste("/standup"), paste("/standup"), true)).toEqual([]);
+  });
+
+  it("does not let code left open in a paste hide what was typed after it", () => {
+    expect(skillMentions(`${paste("```\nnever closed")}\n\n/review`)).toEqual(["review"]);
+  });
+
+  it("reads a block that never closes as ordinary words", () => {
+    expect(skillMentions('<pasted-text index="1">\nrun /standup')).toEqual(["standup"]);
   });
 });
 

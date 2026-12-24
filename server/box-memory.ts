@@ -16,6 +16,11 @@ export function boxMemoryFrom(constrained: number, total: number): BoxMemory {
   return { bytes: cgroupLimit ?? total, cgroupLimit };
 }
 
+/** A box this small (a 2 GB Starter Cloud, no swap) holds one engine working and little else: one warm engine with its
+ * MCP servers takes 250 to 450 MB, a browser 300 to 400 MB. */
+export const SMALL_BOX_BYTES = 2.5 * 1024 ** 3;
+export const isSmallBox = (bytes: number): boolean => bytes <= SMALL_BOX_BYTES;
+
 let box: BoxMemory | undefined;
 export function boxMemory(): BoxMemory {
   box ??= boxMemoryFrom(process.constrainedMemory?.() ?? 0, totalmem());

@@ -1,3 +1,4 @@
+import { optimisticMessageId } from "@/state/optimistic-send";
 import type { Message } from "@/state/store";
 
 /** Whether the mascot and its status line show under the transcript. They stay for the whole turn: a bot's text in the
@@ -18,6 +19,12 @@ export function showWorkingDots(
   return !turnEnded;
 }
 
+/** Whether the newest row is the person's send the server has not yet taken: its optimistic stand-in. A send it refuses
+ * is taken back. (hooks/use-awaiting-turn carries the wait on to the frame that says the bot is busy.) */
+export function awaitingTurn(lastMessage: Message | undefined): boolean {
+  return lastMessage?.role === "user" && lastMessage.sendId !== undefined && lastMessage.id === optimisticMessageId(lastMessage.sendId);
+}
+
 export function awaitedMemberId(
   working: boolean | undefined,
   speakerBotId: string | null | undefined,
@@ -26,4 +33,18 @@ export function awaitedMemberId(
   if (!working || speakerBotId) return undefined;
   if (lastMessage?.kind !== "activity" || !lastMessage.tool || lastMessage.tool.ok !== undefined) return undefined;
   return lastMessage.from?.botId;
+}
+
+/** The reply Regenerate sits on: this bot's last text answer. A tagged teammate's answer in the chat is not this
+ * bot's reply, so it is skipped, but never past the person's line it answered: that request then has no reply of its own. */
+export function regenerateTarget(messages: readonly Message[], botId: string): string | undefined {
+  let skippedTeammate = false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (skippedTeammate && m.role === "user") return undefined;
+    if (m.role !== "bot" || m.kind !== "text") continue;
+    if (!m.from || m.from.botId === botId) return m.id;
+    skippedTeammate = true;
+  }
+  return undefined;
 }

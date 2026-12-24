@@ -7,14 +7,20 @@ import { expect, it } from "vitest";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
 import { runControlOmb } from "../control-omb.ts";
-import { UI_TOOLS_DIR } from "./control-omb-ui.ts";
+import { ENABLE_ADVANCED_UI, UI_TOOLS_DIR } from "./control-omb-ui.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const binary = resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env });
 const enabled = process.env.OMB_UI_E2E === "1" || Boolean(binary);
 if (!enabled) console.info("skipping computer panel focus UI e2e: set OMB_UI_E2E=1 to install the pinned browser");
 
-(enabled ? it : it.skip)("hands the keyboard's open to the panel's tab, and the close back to the button", async () => {
+const ENABLE_SIMPLE_UI = `(() => {
+  localStorage.setItem("omb-advanced-mode", "0");
+  window.dispatchEvent(new StorageEvent("storage", { key: "omb-advanced-mode", storageArea: localStorage }));
+  return true;
+})()`;
+
+(enabled ? it : it.skip)("hands the keyboard's open to the panel's tab in Advanced and to Back in Simple, and the close back to the button", async () => {
   let child: ChildProcess | undefined;
   let info: { ui: string } | undefined;
   try {
@@ -44,6 +50,8 @@ if (!enabled) console.info("skipping computer panel focus UI e2e: set OMB_UI_E2E
     const panelOpen = () => visible('[data-computer-panel-close]');
 
     await expect.poll(() => visible('[data-tour="computer"]'), { timeout: 15_000 }).toBe(true);
+    await ui("eval", "--js", ENABLE_ADVANCED_UI);
+    await expect.poll(() => visible('[data-tour="computer"]'), { timeout: 15_000 }).toBe(true);
 
     await evaluate("(() => { document.querySelector('[data-tour=\"computer\"]').focus(); return true; })()");
     expect(await evaluate("document.activeElement.getAttribute('data-tour')")).toBe("computer");
@@ -62,6 +70,21 @@ if (!enabled) console.info("skipping computer panel focus UI e2e: set OMB_UI_E2E
     await expect.poll(panelOpen, { timeout: 15_000 }).toBe(true);
     await expect.poll(() => evaluate("document.activeElement.getAttribute('data-tour')"), { timeout: 5_000 }).toBe("computer");
     expect(await entryFocus()).toMatchObject({ tab: false, close: false });
+
+    await evaluate("document.querySelector('[data-computer-panel-close]').click(); true");
+    await expect.poll(panelOpen, { timeout: 5_000 }).toBe(false);
+    await ui("eval", "--js", ENABLE_SIMPLE_UI);
+    const simplePanelOpen = () => visible("[data-computer-panel-back]");
+    const backFocus = () => evaluate(`(() => {
+      const active = document.activeElement;
+      return { back: Boolean(active && active.hasAttribute('data-computer-panel-back')), ring: Boolean(active && active.matches(':focus-visible')) };
+    })()`);
+    await expect.poll(() => visible('[data-tour="computer"]'), { timeout: 15_000 }).toBe(true);
+    await evaluate("(() => { document.querySelector('[data-tour=\"computer\"]').focus(); return true; })()");
+    await ui("press", "--keys", "Enter");
+    await expect.poll(simplePanelOpen, { timeout: 15_000 }).toBe(true);
+    await expect.poll(backFocus, { timeout: 5_000 }).toEqual({ back: true, ring: true });
+    expect(await visible('[data-testid="computer-tabs"]')).toBe(false);
   } finally {
     await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
   }

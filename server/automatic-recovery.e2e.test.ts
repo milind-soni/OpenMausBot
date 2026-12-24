@@ -1,10 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
 const primary = { instanceId: "opencodeGo", model: "fixture/recovery" };
@@ -28,15 +26,40 @@ async function withRecoveryFixture(
     dataDir: string; failureFile: string; gateFile: string; evidence: unknown[]; serverLog: () => string;
   }) => Promise<void>,
 ) {
+  // The engines under test are in config.json before the server's one start.
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined,
-    options.scripted ? { scripted: true } : undefined);
+    options.scripted ? { scripted: true } : undefined, [], undefined, undefined, (config, dataDir) => {
+      const cli = fileURLToPath(new URL("./testing/fake-acp-cli.ts", import.meta.url));
+      config.instances.history = {
+        driver: "opencodeGo", displayName: "History fixture", config: { cli },
+        environment: { FAKE_ACP_MODELS: primary.model },
+      };
+      config.instances.opencodeGo = {
+        driver: "opencodeGo", displayName: "Primary fixture", config: { cli },
+        environment: {
+          FAKE_ACP_MODELS: primary.model, FAKE_ACP_RPC_APPEND_FILE: join(dataDir, "primary-rpc.jsonl"),
+          FAKE_ACP_RPC_FAILURE_FILE: join(dataDir, "startup-failure.json"), FAKE_ACP_RPC_FAILURE_METHOD: options.method ?? "initialize",
+          ...(options.afterOutput ? { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" } : {}),
+          ...(options.gated ? { FAKE_ACP_RPC_FAILURE_GATE: join(dataDir, "startup-release") } : {}),
+        },
+      };
+      config.instances.secondary = { ...config.instances.opencodeGo, displayName: "Second startup fixture" };
+      if (options.codexBackup) config.instances.codex = {
+        driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) },
+      };
+      config.instances.claude.environment = {
+        ...config.instances.claude.environment,
+        FAKE_CLAUDE_PROMPTS: join(dataDir, "backup-prompts.jsonl"), FAKE_CLAUDE_TOOL_CALLS: "[]",
+        FAKE_CLAUDE_MODE: options.backupFails ? "not-logged-in" : "happy",
+      };
+      config.automaticRecovery = { enabled: options.enabled !== false, backup };
+    });
   const { dataDir, url, logPath } = fixture.info;
   const failureFile = join(dataDir, "startup-failure.json");
   const gateFile = join(dataDir, "startup-release");
   const rpcFile = join(dataDir, "primary-rpc.jsonl");
   const backupFile = join(dataDir, "backup-prompts.jsonl");
   const evidence: unknown[] = [{ url, options }];
-  let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown, expectedStatus?: number) => {
     const response = await fetch(url + path, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -54,43 +77,6 @@ async function withRecoveryFixture(
     return result;
   };
   try {
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const configPath = join(dataDir, "config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8"));
-    const cli = fileURLToPath(new URL("./testing/fake-acp-cli.ts", import.meta.url));
-    config.instances.history = {
-      driver: "opencodeGo", displayName: "History fixture", config: { cli },
-      environment: { FAKE_ACP_MODELS: primary.model },
-    };
-    config.instances.opencodeGo = {
-      driver: "opencodeGo", displayName: "Primary fixture", config: { cli },
-      environment: {
-        FAKE_ACP_MODELS: primary.model, FAKE_ACP_RPC_APPEND_FILE: rpcFile,
-        FAKE_ACP_RPC_FAILURE_FILE: failureFile, FAKE_ACP_RPC_FAILURE_METHOD: options.method ?? "initialize",
-        ...(options.afterOutput ? { FAKE_ACP_RPC_FAILURE_AFTER_OUTPUT: "1" } : {}),
-        ...(options.gated ? { FAKE_ACP_RPC_FAILURE_GATE: gateFile } : {}),
-      },
-    };
-    config.instances.secondary = { ...config.instances.opencodeGo, displayName: "Second startup fixture" };
-    if (options.codexBackup) config.instances.codex = {
-      driver: "codex", config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) },
-    };
-    config.instances.claude.environment = {
-      ...config.instances.claude.environment,
-      FAKE_CLAUDE_PROMPTS: backupFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
-      FAKE_CLAUDE_MODE: options.backupFails ? "not-logged-in" : "happy",
-    };
-    config.automaticRecovery = { enabled: options.enabled !== false, backup };
-    writeFileSync(configPath, JSON.stringify(config));
-    const log = openSync(logPath, "a", 0o600);
-    server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
-    });
-    closeSync(log);
-    await expect.poll(async () => {
-      try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 20_000 }).toBe(true);
     // A later start listens before Codex lists its models (startup-model-catalog.ts), and a recovery backup must be
     // a model the engine offers.
     if (options.codexBackup) await expect.poll(async () => {
@@ -117,7 +103,6 @@ async function withRecoveryFixture(
     evidence.push({ calls: jsonLines(rpcFile), backupPrompts: jsonLines(backupFile) });
     const evidencePath = `${logPath}.automatic-recovery.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
-    await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
     console.info(JSON.stringify({ logPath, evidencePath, fixtureRemoved: !existsSync(dataDir) }));
   }
@@ -262,6 +247,28 @@ it("recovers a coordinated specialist and returns its result to the Chief exactl
   });
 }, 90_000);
 
+it("tries the next backup when the first saved backup model is no longer offered", async () => {
+  await withRecoveryFixture({ enabled: false }, async ({ api, control, calls, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Retired backup model");
+    const threadId = bot.activeTaskId;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
+    await api("PATCH", `/api/bots/${bot.id}`, {
+      fallback: [{ instanceId: "secondary", model: "retired-fixture-model" }, backup],
+    });
+    const text = "RECOVER_PAST_RETIRED_MODEL_2C";
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    expect(calls().filter(call => call.method === "initialize.error")).toHaveLength(1);
+    expect(calls().filter(call => call.method === "session/prompt")).toHaveLength(0);
+    expect(backupPrompts()).toHaveLength(1);
+    const after = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id);
+    expect(after.modelSelection).toEqual(primary);
+    expect(after.tasks.find((task: any) => task.threadId === threadId)).toMatchObject({ modelSelection: backup, busy: false });
+    const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "30");
+    expect(messages.filter((message: any) => message.role === "user" && message.text === text)).toHaveLength(1);
+  });
+}, 90_000);
+
 it.each([true, false])("uses the ordered bot list only for proven pre-prompt failures and leaves defaults and siblings unchanged (Automatic recovery on: %s)", async (enabled) => {
   await withRecoveryFixture({ enabled }, async ({ api, control, calls, backupPrompts, evidence }) => {
     const { bot } = await control("new-bot", "--name", "Ordered startup fallback");
@@ -336,7 +343,7 @@ it("stops after one failed backup instead of looping between engines", async () 
     const threadId = bot.activeTaskId;
     await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: primary, updateBotDefault: true });
     await control("send", "--bot", bot.id, "--task", threadId, "--text", "ONLY_ONE_BACKUP_4T");
-    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("needs-user");
     expect(backupPrompts()).toHaveLength(1);
     expect(calls().filter((call) => call.method === "initialize.error")).toHaveLength(1);
     const { messages } = await control("messages", "--bot", bot.id, "--task", threadId, "--limit", "20");
@@ -388,7 +395,7 @@ it("preserves the sign-in error when automatic recovery is disabled", async () =
     const { bot } = await control("new-bot", "--name", "Sign in manually");
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.activeTaskId}`, { modelSelection: backup, approvalMode: "ask" });
     await control("send", "--bot", bot.id, "--text", "NO_SIGN_OUT_RECOVERY_4B");
-    expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("needs-user");
     const { messages } = await control("messages", "--bot", bot.id, "--limit", "30");
     expect(messages.filter((message: any) => message.tool?.name?.startsWith("recovery:"))).toHaveLength(0);
     expect(messages.map((message: any) => message.tool).filter((tool: any) => tool?.ok === false))

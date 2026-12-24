@@ -7,6 +7,8 @@
 //     image | logged-in-stdout | logged-out | unauthorized | late-request | retry-then-complete | signin-refused |
 //     auth-recovery | mcp-401 | mcp-image | legacy-error | key-401 | recovered-403 | recovered-401 | recovering-403 | usage-limit
 //     | plan-unsupported-input (a resumed thread's turns fail as a ChatGPT plan refuses saved audio; a new thread works)
+//     | invalid-encrypted-content (resumed threads fail with invalid_encrypted_content; fresh thread/start works;
+//       FAKE_CODEX_INVALID_ENCRYPTED=reuse-rpc|always switches to warm-reuse RPC rejection or fresh-thread failure)
 //     | async-question (an agentMessage with delivery async and questions, as codex 0.160 sends request_user_input_async)
 //   FAKE_CODEX_MISSING_BEARER  the first N launches fail their turn as codex-cli 0.160.1 holding no login does (count in FAKE_CODEX_STATE)
 //   FAKE_CODEX_LAUNCH_CRASHES  the first N launches die pre-ack at turn/start, transient stderr, exit 1 (count in FAKE_CODEX_STATE)
@@ -19,6 +21,7 @@
 //   FAKE_CODEX_ASYNC_QUESTIONS  async-question mode: JSON replacing the message's `questions`
 //   FAKE_CODEX_ASYNC_QUESTION_GATE  async-question mode: the turn keeps running until this file exists (default 300 ms)
 //   FAKE_CODEX_DUMP  path for {pid, argv, env, calls, decision}
+//   FAKE_CODEX_IMAGE_COUNT  how many imageGeneration items FAKE_CODEX_MODE=image sends in one turn (1 when unset)
 //   FAKE_CODEX_ACTION_LOG  early-tool-timeout/error: append an action before turn/start times out or fails
 //   FAKE_CODEX_ECHO_INPUT  "1": echo turn/start's input back as a userMessage item, as codex-cli 0.164.0 does
 //   FAKE_CODEX_COMMAND  the happy turn's one call, this command (default: "ls -la" and a web search);
@@ -27,12 +30,17 @@
 //   FAKE_STREAM_SCRIPT, FAKE_STREAM_CADENCE  a scripted reply chosen by a marker in the prompt (as stream-script.ts)
 //   FAKE_CODEX_PATCH_BYTES  each turn first writes web/index.html by apply_patch, streamed as two
 //     item/fileChange/patchUpdated notifications (codex-cli 0.160.1's schema) of half and all this many bytes
+//   FAKE_CODEX_PLANS  JSON list of plans each turn sends as turn/plan/updated before it finishes ({step, status} entries, codex-cli 0.172.0)
 //   FAKE_CODEX_COMPACTION  "1": each turn first compacts its context, as codex-cli 0.160.1 reports it (a contextCompaction item)
+//   FAKE_CODEX_COMPACT_ON_FILE  a turn compacts while this file exists
 //   FAKE_CODEX_IGNORE_FEATURES  "1": config/read reports no `-c features.*` override
 //   FAKE_CODEX_SHELL_ENVIRONMENT_POLICY  JSON config/read reports, every field present and null unless set (codex-cli 0.160)
 //   FAKE_CODEX_APPROVAL_REQUEST  JSON {method, params} override in approval mode
 //   FAKE_CODEX_ACCOUNT_EMAIL  synthetic ChatGPT identity (default ada@example.test)
 //   FAKE_CODEX_ACCOUNT_MODE  chatgpt (default) | api-key | none | unsupported | error | hang
+//   FAKE_CODEX_RATE_LIMITS  JSON result of account/rateLimits/read; "unsupported": method not found; "api-key": the invalid
+//     request codex-cli answers an API-key login; "failed": the internal error of a failed fetch; "hang": never answered;
+//     unset: answered {} as other methods are
 //   FAKE_CODEX_LOGIN_FILE  "1": the login lives in $CODEX_HOME/auth.json, as codex-cli keeps it: `login --device-auth` prints a
 //     device code and writes it (FAKE_CODEX_DEVICE_EMAIL names the account), `login status` and account/read report it,
 //     `logout` removes it; each call appends {args, codexHome} to FAKE_CODEX_LOGIN_LOG
@@ -63,7 +71,7 @@
 //   FAKE_CODEX_LUNA  "1": model/list also offers gpt-6-luna
 //   FAKE_CODEX_TIERS  "1": model/list rows list a Fast service tier, as codex-cli 0.167.2 does; gpt-page-two
 //     already runs on it by default. Set FAKE_CODEX_ULTRAFAST="1" alongside it to also include Ultrafast.
-//   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra", gpt-page-two stops at "max")
+//   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra" and "persistent", gpt-page-two stops at "max")
 //   FAKE_CODEX_UPDATED_FILE  while this file exists, the CLI was updated in place: --version answers codex-cli 0.162.1
 //     and model/list also offers gpt-6.1-sol
 //   FAKE_CODEX_MCP_START  "1": on thread/start, start each `-c mcp_servers.*` mount as codex-cli 0.160.1 does
@@ -73,6 +81,7 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_CALL_LOG  append {pid, method, params} per request, across every process launched
 //   FAKE_CODEX_THREAD_IDS  "distinct": thread/start names its thread codex-thread-<pid>-<n>, not always codex-thread-1
+//   FAKE_CODEX_TURN_USAGE  JSON tokenUsage override for the turn
 //   FAKE_CODEX_CONTEXT_TOKENS  the context reading (last.inputTokens) turns report, 7 by default: one number, or one per finished turn
 //     separated by commas (the last repeats);
 //     FAKE_CODEX_CONTEXT_TOKENS_AFTER_COMPACT  the reading once a thread/compact/start has completed
@@ -86,6 +95,7 @@
 //   FAKE_CODEX_COMPACT_NO_USAGE  "1": the compaction sends no thread/tokenUsage/updated at all
 //   FAKE_CODEX_CONFIG_HOLD_FILE  a config/read that arrives while this file exists is answered once it is removed
 //   FAKE_CODEX_CONFIG_HANG_FILE, FAKE_CODEX_CONFIG_ERROR_FILE  config/read is never answered / answered with an error while the file exists
+//   FAKE_CODEX_REFUSE_WEB_SEARCH  "1": a turn launched without `-c web_search="disabled"` fails as Amazon Bedrock refuses Codex's web_search tool
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
 import { spawn } from "node:child_process";
@@ -137,6 +147,18 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
   });
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
+
+// Codex takes `-c key=value` (or `--config`) before any subcommand, as a CLI setting with overrides launches its probes;
+// without this the probe would run as an app-server waiting on its input, and the driver would wait out its timeout.
+for (let index = 2; ;) {
+  const token = process.argv[index];
+  const width = (token === "-c" || token === "--config") && process.argv[index + 1]?.includes("=") ? 2 : token?.startsWith("--config=") ? 1 : 0;
+  if (!width) {
+    if (index > 2 && ["--version", "login", "logout", "exec"].includes(token ?? "")) process.argv.splice(2, index - 2);
+    break;
+  }
+  index += width;
+}
 
 if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
@@ -291,6 +313,7 @@ let compactions = 0;
 const compactedUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
 let compactingTurn: string | null = null;
 const startedThreadId = () => {
+  resumedThread = null;
   threadsStarted += 1;
   if (process.env.FAKE_CODEX_THREAD_IDS === "distinct") nativeThreadId = `codex-thread-${process.pid}-${threadsStarted}`;
   return nativeThreadId;
@@ -327,6 +350,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
+  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
+  for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
+    const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
+    if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+  }
   return mounts;
 };
 const mcpError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
@@ -465,7 +494,8 @@ const contextReading = (): number => {
 };
 
 const finishTurn = () => {
-  if (process.env.FAKE_CODEX_COMPACTION === "1") {
+  for (const plan of JSON.parse(process.env.FAKE_CODEX_PLANS ?? "[]") as unknown[]) notify("turn/plan/updated", { turnId: nativeTurnId, explanation: null, plan });
+  if (process.env.FAKE_CODEX_COMPACTION === "1" || (process.env.FAKE_CODEX_COMPACT_ON_FILE && existsSync(process.env.FAKE_CODEX_COMPACT_ON_FILE))) {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
     notify("item/completed", { item: { id: "c1", type: "contextCompaction" } });
   }
@@ -483,10 +513,10 @@ const finishTurn = () => {
     notify("item/agentMessage/delta", { itemId: "m1", delta: "done from " });
     notify("item/agentMessage/delta", { itemId: "m1", delta: "fake codex" });
   }
-  if (mode === "image") {
+  for (let index = 0; mode === "image" && index < Number(process.env.FAKE_CODEX_IMAGE_COUNT ?? "1"); index++) {
     notify("item/completed", {
       item: {
-        id: "img1",
+        id: `img${index + 1}`,
         type: "imageGeneration",
         status: "completed",
         result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -501,6 +531,7 @@ const finishTurn = () => {
     total: { inputTokens: carried.inputTokens + 7 * ++turnsFinished + compactedUsage.inputTokens, cachedInputTokens: carried.cachedInputTokens + 4 * turnsFinished + compactedUsage.cachedInputTokens, outputTokens: carried.outputTokens + 3 * turnsFinished + compactedUsage.outputTokens },
     last: { inputTokens: contextReading(), cachedInputTokens: 4, outputTokens: 3 },
     modelContextWindow: 272000,
+    ...(process.env.FAKE_CODEX_TURN_USAGE ? JSON.parse(process.env.FAKE_CODEX_TURN_USAGE) : {}),
   } });
   if (process.env.FAKE_CODEX_ROLLOUT) {
     const line = (payload: unknown) => `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload })}\n`;
@@ -642,6 +673,16 @@ process.stdin.on("data", (chunk) => {
         unarchived = true;
         out({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId } } });
         break;
+      case "account/rateLimits/read": {
+        dump();
+        const limits = process.env.FAKE_CODEX_RATE_LIMITS;
+        if (limits === "hang") break;
+        const refusal = limits === "unsupported" ? { code: -32601, message: "method not found" }
+          : limits === "api-key" ? { code: -32600, message: "chatgpt authentication required to read rate limits" }
+          : limits === "failed" ? { code: -32603, message: "failed to fetch codex rate limits: offline fixture" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, ...(refusal ? { error: refusal } : { result: limits ? JSON.parse(limits) : {} }) });
+        break;
+      }
       case "account/read": {
         dump();
         const accountMode = process.env.FAKE_CODEX_ACCOUNT_MODE;
@@ -653,11 +694,17 @@ process.stdin.on("data", (chunk) => {
           } });
           break;
         }
+        // As codex-cli 0.174.0 names the fixture login in its home's auth.json ($CODEX_HOME, else ~/.codex): an API key, or a
+        // ChatGPT account (its routing id).
+        const home = process.env.CODEX_HOME || join(process.env.HOME || process.env.USERPROFILE || "", ".codex");
+        const fixture = (() => { try { return JSON.parse(readFileSync(join(home, "auth.json"), "utf8")) as { auth_mode?: string; tokens?: { account_id?: string } }; } catch { return null; } })();
         const account = accountMode === "none" || mode === "logged-out" || (loginFile && !storedLogin()) ? null
           : loginFile ? { type: "chatgpt", email: storedLogin()!.email, planType: "pro" }
-          : accountMode === "api-key" ? { type: "apiKey" }
+          : accountMode === "api-key" || (!accountMode && fixture?.auth_mode === "apikey") ? { type: "apiKey" }
           : { type: "chatgpt", email: process.env.FAKE_CODEX_ACCOUNT_EMAIL ?? "ada@example.test", planType: "pro" };
-        out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
+        const routing = account?.type === "chatgpt" && fixture?.tokens?.account_id
+          ? { chatgptAccountId: fixture.tokens.account_id, backendOrigin: "https://chatgpt.example.test", accountRoutingOverride: "NO_CONSTRAINT" } : null;
+        out({ jsonrpc: "2.0", id: msg.id, result: { account, userId: null, requiresOpenaiAuth: true, workspaceRouting: routing } });
         break;
       }
       case "model/list": {
@@ -701,7 +748,7 @@ process.stdin.on("data", (chunk) => {
                   : []),
                 { id: "gpt-fake-default", displayName: "GPT Fake Default", hidden: false, isDefault: !hasAstra,
                   ...(tiers ? { serviceTiers: FAST_TIERS, defaultServiceTier: null } : {}),
-                  ...(efforts ? { supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"] } : {}) },
+                  ...(efforts ? { supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] } : {}) },
                 ...(process.env.FAKE_CODEX_LUNA === "1"
                   ? [{ id: "gpt-6-luna", displayName: "GPT-6 Luna", hidden: false, isDefault: false }]
                   : []),
@@ -784,7 +831,7 @@ process.stdin.on("data", (chunk) => {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
-        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
+        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "invalid-encrypted-content" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else {
@@ -792,9 +839,11 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       case "thread/inject_items":
-        if (mode === "instructions-unsupported") {
+        if (mode === "instructions-unsupported" || mode === "instructions-unknown-variant") {
           dump();
-          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+          out({ jsonrpc: "2.0", id: msg.id, error: mode === "instructions-unsupported"
+            ? { code: -32601, message: "method not found" }
+            : { code: -32600, message: "Invalid request: unknown variant `thread/inject_items`, expected one of `initialize`, `thread/start`, `thread/resume`" } });
           break;
         }
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
@@ -1001,7 +1050,8 @@ process.stdin.on("data", (chunk) => {
         }
         if (mode === "mcp-image") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
-          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t0", type: "mcpToolCall", server: "computer", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "Y29tcHV0ZXI=", mimeType: "image/png" }] } } });
+          notify("item/completed", { item: { id: "t1", type: "mcpToolCall", server: "omarchy-bridge", tool: "screenshot", status: "completed", result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } } });
           finishTurn();
           break;
         }
@@ -1030,6 +1080,14 @@ process.stdin.on("data", (chunk) => {
             break;
           }
         }
+        if (process.env.FAKE_CODEX_REFUSE_WEB_SEARCH === "1" && !process.argv.includes('web_search="disabled"')) {
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          // Issue 8364: Bedrock's OpenAI-compatible endpoint serving Ergo refuses the tool on every request.
+          const error = { message: "unexpected status 400 Bad Request: {\"error\":{\"message\":\"The 'web_search' tool is not supported by this model.\",\"type\":\"invalid_request_error\"}}", codexErrorInfo: null, additionalDetails: null };
+          notify("error", { willRetry: false, error });
+          notify("turn/completed", { turn: { status: "failed", error } });
+          break;
+        }
         if (mode === "plan-model-refused") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           // The reporter's words (2026-11-03): ChatGPT lists gpt-6.1-sol, then refuses it for a ChatGPT account.
@@ -1042,6 +1100,19 @@ process.stdin.on("data", (chunk) => {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           // The reporter's words (2026-11-17): the resumed session holds an mp3 a ChatGPT plan will not take.
           const error = { message: "unexpected status 400 Bad Request: {\"error\":{\"message\":\"User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"subscription_sharing_unsupported_capability\"}}", codexErrorInfo: null, additionalDetails: null };
+          notify("error", { willRetry: false, error });
+          notify("turn/completed", { turn: { status: "failed", error } });
+          break;
+        }
+        const invalidEnc = process.env.FAKE_CODEX_INVALID_ENCRYPTED ?? "";
+        if (mode === "invalid-encrypted-content" && (resumedThread || invalidEnc === "always" || (invalidEnc === "reuse-rpc" && turnsStarted > 1))) {
+          const detail = `${"x".repeat(420)} invalid_request_error: The encrypted content for item rs_fake123 could not be verified. Reason: Encrypted content could not be decrypted or parsed. (invalid_encrypted_content)`;
+          if (invalidEnc === "reuse-rpc") {
+            out({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: detail, data: { code: "invalid_encrypted_content" } } });
+            break;
+          }
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          const error = { message: detail, codexErrorInfo: null, additionalDetails: null };
           notify("error", { willRetry: false, error });
           notify("turn/completed", { turn: { status: "failed", error } });
           break;
@@ -1213,11 +1284,11 @@ process.stdin.on("data", (chunk) => {
             params: {
               serverName: "example",
               mode: "form",
-              message: "Enter an API key",
+              message: "Which project should it use?",
               requestedSchema: {
                 type: "object",
-                properties: { apiKey: { type: "string" } },
-                required: ["apiKey"],
+                properties: { project: { type: "string" } },
+                required: ["project"],
               },
             },
           });

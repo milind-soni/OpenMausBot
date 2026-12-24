@@ -1,5 +1,6 @@
 import type { EnvironmentDescriptor } from "./environment.ts";
 import type { CompanionEndpoint, PairingE2EDescriptor } from "./pairing-link.ts";
+import type { DepartmentMetaSnapshot } from "./departments.ts";
 import type { BotQueuedMessages, ComputerHelpRef, GroupTask, WireBot, WireGroup, WireMessage, WireTask } from "./wire.ts";
 
 /** The encrypted-link descriptor a paired phone is sent. `routes: "local"` restricts it to Wi-Fi and Tailscale; absent
@@ -15,6 +16,22 @@ export interface CompanionEndpointsSnapshot {
   /** The desktop app's or server's release version (x.y.z, maybe with a suffix); absent from older versions. */
   version?: string;
   e2e?: CompanionE2EDescriptor;
+  /** A desktop's companion only. `botSettings`: its harness takes a bot's access and settings fields from a paired phone
+   * (`PAIRED_DEVICE_BOT_PATCH_FIELDS`), at this level; absent from older versions, which refuse them.
+   * `threads`: it opens forks, Rename with AI and /btw side questions to a paired phone.
+   * `notices`: it lets a paired phone read the notification history and the announcements.
+   * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
+   * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
+   * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
+   * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
+   * `githubSignIn`: it lets a paired phone read and change the owner's GitHub sign-in (`/api/github/sign-in`).
+   * `storage`: it lets a paired phone read the attachments store's size and clear it (`/api/attachment-storage`).
+   * `integrations`: it reads a hosted bot's Slack link, the Composio users and the VPS computers, switches Composio's user or organization, and sets the image and video providers and models.
+   * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
+   * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
+   * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
+   * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one. */
+  capabilities?: { botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1 };
 }
 
 /** A paired phone. A computer's companion sends its whole record; a server or Cloud sends only the first four fields. */
@@ -34,6 +51,8 @@ export interface PairRequest {
   /** The QR's `omb_pair_` credential or the typed code. */
   credential: string;
   deviceName: string;
+  /** OS at pairing time; stored on the session for device lists. */
+  platform?: "ios" | "android" | "darwin" | "win32" | "linux";
   /** Lets the same request, retried through another address within the pairing window, get the same reply. */
   pairRequestId?: string;
   /** The device token this phone already holds for this same computer. A computer removes that device as it pairs
@@ -95,11 +114,15 @@ export interface BotsResponse<Message = WireMessage> {
   bots: Array<WireBot & WireMessagePage<Message>>;
   botQueuedMessages: BotQueuedMessages;
   sections: string[];
+  departmentMeta?: DepartmentMetaSnapshot;
   groups: Array<WireGroup & WireMessagePage<Message>>;
   /** By bot id. */
   computerControl: Record<string, WireComputerControl>;
   /** What this place's page does when the person's other place asks: `newBot`, it makes a new bot. */
   together?: { newBot: true };
+  /** The live events cursor as this snapshot was read: `GET /api/events?since=` with it carries every change after the
+   * snapshot, or says `resumed: false` when it can't. */
+  cursor?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */
@@ -167,6 +190,8 @@ export interface LoopbackSessionResponse {
   scopes: ReadonlyArray<"admin" | "client">;
   environmentId: string;
   trust?: "service";
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session for a signed-in session, a paired phone's included. Optional fields are absent, never false. */
@@ -181,6 +206,8 @@ export interface SignedInSessionResponse {
   email?: string;
   owner?: string;
   hosted?: true;
+  speechPortal?: true;
+  speechOwner?: true;
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;
@@ -194,6 +221,8 @@ export interface SignedInSessionResponse {
   cloudGuest?: true;
   /** Whose reactions are this person's, where several people share the workspace. */
   reactor?: string;
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session. */

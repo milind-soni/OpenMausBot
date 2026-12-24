@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CookieImportDialog, siteOfAddress } from "./CookieImportDialog";
 import { MoreMenu } from "./MoreMenu";
+import { pickOption, selectBehind } from "@/testing/select";
 
 const SOURCES = [
   { id: "chrome", name: "Google Chrome", engine: "chromium" as const, profiles: [{ id: "Default", name: "Person" }, { id: "Profile 1", name: "Work" }] },
@@ -55,13 +56,14 @@ describe("the sign-in import dialog", () => {
   it("picks the browser and profile in the app's own dropdowns, a new browser starting at its first profile", async () => {
     bridge.import.mockResolvedValue({ ok: true, site: "github.com", imported: 1, sessionOnly: 0, skipped: {} });
     await render();
-    const [from, profile] = [...host.querySelectorAll<HTMLSelectElement>('select[data-look="select"]')];
-    expect([from, profile].map((select) => select!.value)).toEqual(["chrome", "Default"]);
-    await act(async () => { profile!.value = "Profile 1"; profile!.dispatchEvent(new Event("change", { bubbles: true })); });
+    const dropdowns = () => [...host.querySelectorAll('[data-look="select"]')];
+    const [from, profile] = dropdowns();
+    expect([from, profile].map((dropdown) => selectBehind(dropdown)!.value)).toEqual(["chrome", "Default"]);
+    await pickOption(profile!, "Profile 1");
     expect(text()).toContain("from Google Chrome (Work)");
-    await act(async () => { from!.value = "firefox"; from!.dispatchEvent(new Event("change", { bubbles: true })); });
+    await pickOption(from!, "firefox");
     await settle();
-    expect(host.querySelectorAll<HTMLSelectElement>('select[data-look="select"]')[1]!.value).toBe("abc.default");
+    expect(selectBehind(dropdowns()[1])!.value).toBe("abc.default");
     await submit();
     expect(bridge.import).toHaveBeenCalledWith({ botId: "scout", threadId: null, site: "github.com", source: "firefox", profile: "abc.default" });
   });

@@ -1,4 +1,5 @@
 import { request, type Server } from "node:http";
+import { Window } from "happy-dom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createControlServer, hostCandidates, initialControlToken, originIsLoopback } from "../src/control.ts";
@@ -11,6 +12,7 @@ let connectedDeviceIds: string[] = [];
 let disconnectedDeviceIds: string[] = [];
 let revokedDeviceIds: string[] = [];
 const routeBodies: unknown[] = [];
+const extraUrls: string[] = [];
 const CONTROL_TOKEN = "c".repeat(43);
 let controlToken: string | null = CONTROL_TOKEN;
 const withToken = { "x-openmausbot-control-token": CONTROL_TOKEN };
@@ -31,6 +33,36 @@ const ask = async (
   }
 };
 
+function pageState(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    addresses: ["127.0.0.1"],
+    port,
+    discovery: { advertising: false, name: "Test computer" },
+    pairing: null,
+    devices: [],
+    ...extra,
+  };
+}
+
+/** The page's own `render`. The trailing poll is left off so the test does not keep fetching. */
+function openControlPage(html: string): { devices: (state: Record<string, unknown>) => string; close: () => Promise<void> } {
+  const script = html.match(/<script type="module">([\s\S]*)<\/script>/);
+  if (!script?.[1]) throw new Error("control page has no module script");
+  const source = script[1].replace(/\nrender\(await api\("\/state"\)\);[\s\S]*$/, "\n");
+  const win = new Window({ settings: { disableJavaScriptEvaluation: true } });
+  win.document.write(html.replace(/<script[\s\S]*<\/script>/, ""));
+  win.eval(`(function () {\n${source}\nthis.__render = render;\n}).call(this);`);
+  const render = (win as unknown as { __render?: (state: Record<string, unknown>) => void }).__render;
+  if (!render) throw new Error("control page did not expose render");
+  return {
+    devices: (state) => {
+      render(state);
+      return win.document.getElementById("devices")?.textContent ?? "";
+    },
+    close: () => win.happyDOM.close(),
+  };
+}
+
 beforeAll(async () => {
   devices = new DeviceRegistry();
   let hostedUrl: string | null = null;
@@ -40,6 +72,7 @@ beforeAll(async () => {
     companionPort: 8810,
     secretPublicKey: () => "BIPBQ12_dWnF1DZLsTZO3Vg0NGjds5-jp9h3jhjr2To7bJelczS0LM82rfXV68PmSJhz2ePosj3fL974XckCpDU",
     hostedUrl: () => hostedUrl,
+    extraUrls: () => extraUrls,
     setHostedUrl: (next) => {
       hostedUrl = next;
     },
@@ -257,6 +290,22 @@ describe("hostCandidates", () => {
     }
   });
 
+  it("says on the control page that the device file could not be read", async () => {
+    const html = String((await ask("GET", "/", {}, undefined, {})).body);
+    const page = openControlPage(html);
+    try {
+      const unread = page.devices({ ...pageState(), devicesUnreadable: true });
+      expect(unread).toContain("could not be read");
+      expect(unread).not.toContain("No phones are paired yet");
+      expect(page.devices(pageState())).toContain("No phones are paired yet");
+      expect(page.devices(pageState({
+        devices: [{ id: "phone-1", name: "Ada", lastSeenAt: Date.now(), cloudDesktopAccess: false, browserControlAccess: false }],
+      }))).toContain("Ada");
+    } finally {
+      await page.close();
+    }
+  });
+
   it("reports only the device ids backed by live authenticated streams", async () => {
     connectedDeviceIds = ["phone-live"];
     try {
@@ -356,6 +405,16 @@ describe("hosted endpoint advertisement", () => {
     );
     expect(withdrawn.status).toBe(200);
     expect(withdrawn.body.endpoints.some((endpoint: { kind: string }) => endpoint.kind === "hosted")).toBe(false);
+  });
+
+  it("advertises custom HTTPS origins after the managed hosted route", async () => {
+    extraUrls.push("https://relay.example:8443");
+    try {
+      const hosted = (await ask("GET", "/state")).body.endpoints.filter((endpoint: { kind: string }) => endpoint.kind === "hosted");
+      expect(hosted.at(-1)).toEqual({ url: "https://relay.example:8443", kind: "hosted", priority: 50 });
+    } finally {
+      extraUrls.length = 0;
+    }
   });
 
   it("accepts exactly one string-or-null url field", async () => {

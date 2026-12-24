@@ -13,7 +13,7 @@ import { normalizeCronSchedule } from "./routine-schedule.ts";
 import { isToolGroup } from "./tool-groups.ts";
 import { MAUS_COLOR_NAMES } from "./wire.ts";
 import { readWeekdays } from "./package-weekdays.ts";
-import { isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES } from "./skill-md.ts";
+import { formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES } from "./skill-md.ts";
 import { skillFilesSchema } from "./skill-files.ts";
 
 export const PACKAGE_FORMAT = "openmaus.package";
@@ -490,7 +490,6 @@ export type PackagePlaybook = NonNullable<PackageDefinition["playbooks"]>[number
 export type PackageSkill = NonNullable<PackageDefinition["skills"]>["entries"][number];
 export type PackagePreset = NonNullable<PackageDefinition["presets"]>[number];
 export type PackageConnection = NonNullable<PackageDefinition["connections"]>[number];
-export type PackageAvatar = NonNullable<PackageAgent["appearance"]["avatar"]>;
 export type PackageRoutineSchedule = PackageRoutine["schedule"];
 
 
@@ -944,7 +943,7 @@ export function redactPackageSecrets(document: PackageDocument): { document: Pac
 export function packageScanFindings(document: PackageDocument): Array<{ part: string; warning: string }> {
   const findings: Array<{ part: string; warning: string }> = [];
   visitText(document, (part, value) => {
-    for (const warning of scanSkillText(value)) findings.push({ part, warning });
+    for (const code of scanSkillText(value)) findings.push({ part, warning: formatSkillScanWarning(code) });
   });
   return findings;
 }

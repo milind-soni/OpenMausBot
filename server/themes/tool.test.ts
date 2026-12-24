@@ -7,6 +7,7 @@ import { createAppSettings } from "../app-settings/host.ts";
 import { themeGuide } from "../../shared/theme.ts";
 import { pictureKind } from "./store.ts";
 import type { BotRecord } from "../store.ts";
+import type { TurnOwnerRefusal } from "../host/phones.ts";
 import { createThemeStore } from "./store.ts";
 import { createThemeTool } from "./tool.ts";
 
@@ -17,7 +18,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(options: { person?: string | null; guest?: boolean } = {}) {
+function fixture(options: { person?: string | null; guest?: boolean; refusal?: TurnOwnerRefusal | "chat-only-device" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "theme-tool-"));
   dirs.push(root);
   const dataDir = join(root, "data");
@@ -49,7 +50,7 @@ function fixture(options: { person?: string | null; guest?: boolean } = {}) {
   const person = options.person === undefined ? "owner" : options.person;
   const host = createAppSettings({
     store: store as never, dataDir, entries: [],
-    turnOwner: () => "owner", guestDriven: () => options.guest === true,
+    turnOwner: () => (options.refusal ? null : "owner"), ownerRefusal: () => options.refusal ?? null, guestDriven: () => options.guest === true,
     requestCredential: async () => ({ status: 500, body: {} }), connectorThread: () => null, language: () => undefined,
     themes: createThemeTool({
       store: themes, person: () => person, changed: (who, skin) => changed.push({ person: who, ...(skin ? { skin } : {}) }),
@@ -81,6 +82,20 @@ describe("app_settings theme actions", () => {
     expect(body.guide).toContain('[data-look="composer"]');
     expect((await fixture({ person: null }).call({ action: "theme" })).status).toBe(403);
     expect((await fixture({ guest: true }).call({ action: "set_theme", id: "midnight" })).status).toBe(403);
+  });
+
+  it("says why the owner's own chat was refused, as other settings do, and keeps the general words where each person has a theme", async () => {
+    const someoneElse = await fixture({ person: null, refusal: "someone-else" }).call({ action: "theme" });
+    expect(someoneElse.status).toBe(403);
+    expect(someoneElse.body.error).toContain("Someone else wrote or answered in this conversation");
+    expect(someoneElse.body.error).toContain("Settings → Appearance → Theme");
+    expect(someoneElse.body.error).not.toContain("This turn was not started by them here");
+    expect((await fixture({ person: null, refusal: "memory-changed" }).call({ action: "set_theme", id: "midnight" })).body.error).toContain("Mark reviewed");
+    expect((await fixture({ person: null, refusal: "shared" }).call({ action: "theme" })).body.error).toContain("This turn was not started by them here");
+    const chatOnly = (await fixture({ person: null, refusal: "chat-only-device" }).call({ action: "theme" })).body.error;
+    expect(chatOnly).toContain("A device signed in here with chat and approvals only");
+    expect(chatOnly).toContain("pair it again with full access in Settings → Devices");
+    expect(chatOnly).not.toContain("--full-access");
   });
 
   it("saves and wears a theme for that person only, with Undo putting the earlier theme back", async () => {

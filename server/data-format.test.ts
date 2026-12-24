@@ -34,7 +34,12 @@ describe("the N-1 rule", () => {
 
   it("is held against the release this tree follows, recorded by the release tooling and not by hand", () => {
     expect(released.version, "server/data-format-released.json is for another release: run `node scripts/record-data-format.mjs` only as part of a version bump").toBe(VERSION);
-    expect(readFileSync(join(ROOT, ".github", "workflows", "prepare-release.yml"), "utf8")).toContain("node scripts/record-data-format.mjs");
+    if (released.published) {
+      expect(dataFormatStepProblem({ writes: released.writes, reads: released.reads }, released.published)).toBeNull();
+    }
+    const prepareRelease = readFileSync(join(ROOT, ".github", "workflows", "prepare-release.yml"), "utf8");
+    expect(prepareRelease).toContain("node scripts/record-data-format.mjs --select-published");
+    expect(prepareRelease).toContain("node scripts/record-data-format.mjs --published");
   });
 
   it("fails a format bump that skips the two-release step", () => {
@@ -206,6 +211,7 @@ describe("a server starting on a data folder", () => {
     const child = spawn(process.execPath, [join(import.meta.dirname, "index.ts")], {
       cwd: ROOT,
       env: {
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: dir, USERPROFILE: dir, OMB_DATA_DIR: join(dir, "data"), OMB_PORT: String(await freePortBlock([0, 1])),

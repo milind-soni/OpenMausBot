@@ -8,13 +8,14 @@ import type {
 } from "../shared/runtime-events.ts";
 import type { LocalModelFacts, OllamaProblem } from "../shared/local-model.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 import type { ContextBreakdown } from "../shared/context-breakdown.ts";
 import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
-  DriverKind, InstanceId, ModelVariantOption, ModelVariantState, RuntimeEvent,
-  RuntimeEventBase, RuntimeEventListener, ThreadId, TurnId,
+  DriverKind, InstanceId, ModelVariantOption, RuntimeEvent,
+  RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
 
 
@@ -27,16 +28,6 @@ export type ProviderErrorCode =
   | "quota_or_region_restriction"
   | "upstream_outage"
   | "model_catalog_outage";
-
-export class ProviderError extends Error {
-  readonly code: ProviderErrorCode;
-
-  constructor(code: ProviderErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProviderError";
-    this.code = code;
-  }
-}
 
 /** The attempt never reached a prompt or client-side action and its process stopped, so the harness may recover it. */
 export class TurnNotStartedError extends Error {
@@ -90,8 +81,8 @@ export interface TurnImageInput {
   path: string;
   mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
   bytes: number;
-  /** Set on a frame sampled from an attached video, so a content-type router can tell it apart from a person's own picture. */
-  source?: "video-frame";
+  /** Distinguishes sampled video frames and images from earlier messages from a newly attached picture. */
+  source?: "video-frame" | "replay";
 }
 
 /** A video already admitted to the private attachment store; a driver with `nativeImageInput` gets it as the clip within its `nativeVideoBytes`. Otherwise, best effort, a driver with `nativeImageInput` gets TurnImageInput frames when the turn has image slots left and ffprobe and ffmpeg can sample it, and none when they can't. */
@@ -128,7 +119,8 @@ export interface SendTurnInput {
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
   text: string;
-  /** The recall block the harness put in front of `text`; it informs this turn only, so a replay can leave it out. */
+  /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
+   * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
@@ -137,6 +129,9 @@ export interface SendTurnInput {
   approvalModeNow?: () => ApprovalMode;
   /** Fresh owner selection, independent of execution approval and resume state. */
   toolScope?: ToolScope;
+  /** The engine's own picture tools are off for this turn: no person's message started it, or the bot has Images off.
+   * A driver whose engine makes pictures under the person's sign-in turns that tool off. */
+  noEngineImages?: true;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;
   /** Work from the person's other place while it may not run commands here (server/bot-link/far-side.ts): no shell,
@@ -145,7 +140,7 @@ export interface SendTurnInput {
   linkLimited?: true;
   /** Why this turn is confined, in the owner's words, for a refusal to end with. */
   confinedWhy?: string;
-  /** Images for this user turn only; kept out of replay transcripts. */
+  /** Images to send, including any earlier images marked as replay. */
   images?: TurnImageInput[];
   /** Video clips for this user turn only, sent as they are; set only for a driver with `capabilities.nativeVideoBytes`. */
   videos?: TurnVideoInput[];
@@ -155,8 +150,7 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
-  /** No later turn resumes this session (a room turn that sends the whole conversation each time), so a driver whose engine
-   * can skip saving it does: the engine's own apps list every saved session as the person's history. */
+  /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
@@ -173,6 +167,8 @@ export interface SendTurnInput {
   /** `system` without its volatile sections (systemVolatile). A per-thread CLI process keys on this half; request-per-turn drivers
    * carry the volatile half in the newest user message so the cached prefix stays byte-identical. */
   systemStable?: string;
+  /** Id, length and label of each section of systemStable, in order, so a driver can resend only the sections that changed. */
+  systemStableLayout?: Array<[string, number, string]>;
   systemVolatile?: string;
   /** The team roster as it appears in systemStable. It changes whenever a bot is added, renamed or removed, so a per-thread
    * process keys on systemStable without it and a warm one gets a changed roster as a note (prompt-split.ts). */
@@ -208,6 +204,8 @@ export interface SendTurnInput {
     data?: { command: string; args: string[]; env: Record<string, string> };
     /** The Email tools' MCP proxy: the harness holds the passwords and the per-bot verdict. */
     email?: { command: string; args: string[]; env: Record<string, string> };
+    /** The iCloud Calendar tools' MCP proxy: the harness holds the app-specific password and the per-bot verdict. */
+    icloudcalendar?: { command: string; args: string[]; env: Record<string, string> };
     /** The paired phone's app tools' MCP proxy: the harness holds the jobs and the per-bot verdict. */
     device?: { command: string; args: string[]; env: Record<string, string> };
     /** dweb daemon tools; `url` is the dweb HTTP base. */
@@ -229,6 +227,8 @@ export interface SendTurnInput {
   userSkillsDir?: string;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
+  /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
+  skillReadRoots?: readonly string[];
   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
    * turn in any other folder takes their hooks, plugins, permission rules and env. */
   botSettingsFile?: string;
@@ -293,10 +293,13 @@ export interface ProviderAdapter {
     modelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
-    /** steer() delivers `images` as structured input; requires queueing and nativeImageInput. */
+    /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
     steerImages?: boolean;
-    /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false. */
-    localComputerMcp?: boolean;
+    /** steer() leaves each image's saved path in `text` for an engine whose steer cannot take image bytes. Requires queueing. */
+    steerImagePaths?: boolean;
+    /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false.
+     * "full-access": the engine raises no approval requests, so only a bot at Full access may control this computer. */
+    localComputerMcp?: boolean | "full-access";
     /** The driver mounts integrations.custom. */
     customMcp?: boolean;
     /** A resumeCursor turn runs in that exact native session, or fails, or starts a new one from recoveryText (session.started says
@@ -400,22 +403,35 @@ export interface ProviderSnapshot {
    * ranks last for a new bot's default and never counts as "an AI already works" in the welcome. */
   freeFallback?: boolean;
   authenticationUnavailableReason?: string;
+  /** Signed in, by a sign-in or a key set on the server, to an account whose plan cannot run this engine here (Grok
+   * Build on a Free account): `authenticationUnavailableReason` says so in English for clients that do not know this. */
+  paidPlanRequired?: "login" | "api-key";
   state: "available" | "unavailable";
   reason?: string;
+  /** `reason` as a code the desktop app translates; the English `reason` stays for everyone else. */
+  reasonCode?: EngineCliReason;
   authenticated?: boolean;
   /** The CLI path runs another program: it answered --version as something other than this engine's own CLI. */
   notEngineCli?: true;
   /** The account runs Google's native Antigravity CLI, not the pinned (Classic) runtime. */
   nativeCli?: true;
+  /** The account runs the Antigravity CLI the person installed on this machine themselves, not this app's copy. */
+  ownCli?: true;
   /** Not ready because its runtime is being installed on this computer right now. */
   installing?: true;
+  /** With `unavailable`: only because its runtime is not installed yet, which the card's install answers. */
+  missing?: true;
+  /** With `missing`: the person's own CLI found on this machine, too old to run. */
+  oldCli?: { path: string; version: string };
   /** With `unavailable`: its status check could not finish (out of time, killed, no room to start it), which says nothing
    * about whether it is installed. Never a reason to show that no AI is connected. */
   busy?: true;
   /** With `available`: its program file is there but its status check could not finish yet; it is checked again. */
   unverified?: true;
-  /** Display identity from the provider CLI, never credentials; `method` is a personal login or the workspace API key. */
-  account?: { email?: string; organization?: string; method?: "login" | "api-key" };
+  /** Display identity from the provider CLI, never credentials; `method` is a personal login, an API key, or a sign-in
+   * token set in the engine's environment (CLAUDE_CODE_OAUTH_TOKEN). `plan`: the subscription's name as the CLI reports
+   * it ("max", "pro"). `signInEndsAt`: when the CLI says the stored login ends for good (ISO 8601), if known. */
+  account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
   version?: string | null;
   /** A non-blocking provider update; the renderer shows the exact terminal command. */
   update?: {
@@ -426,8 +442,8 @@ export interface ProviderSnapshot {
     /** False when the app installer cannot supply this version; offer the terminal command instead. */
     serverInstall?: false;
   };
-  /** On a subscription a reported cost is notional. */
-  billing?: "metered" | "subscription";
+  /** On a subscription or local model a reported cost is notional; neither is billed through the app. */
+  billing?: "metered" | "subscription" | "local";
   /** A setup condition costing the person without their asking, with nothing to run. */
   warning?: {
     title: string;
@@ -535,6 +551,9 @@ export interface ProviderAuthenticationStatus extends Omit<ProviderAuthenticatio
   phase: "waiting" | "verifying" | "succeeded" | "failed" | "expired" | "cancelled";
   /** Safe, actionable copy; never unfiltered CLI output or credentials. */
   message?: string;
+  /** The sign-in command's own words so far, for a Details view: control characters removed, never anything the person
+   * typed or pasted. */
+  output?: string[];
   /** Why it ended, as a fixed code (shared/sign-in-outcome.ts), where the engine's sign-in knows; `interrupted` for a
    * sign-in the server's stop or restart cut short. Absent on `waiting`, `verifying` and `succeeded`. */
   reason?: SignInOutcome;
@@ -559,6 +578,9 @@ export interface ModelCatalog {
     orgBlocked?: true;
     /** The installed CLI is too old for this model: the version it needs. */
     needsCliUpdate?: string;
+    /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
+    older?: true;
+    imageInput?: false;
     local?: LocalModelFacts;
   }>;
 }
@@ -607,16 +629,51 @@ export interface TextGenerationUsage {
 
 export interface TextGenerationOptions {
   signal?: AbortSignal;
+  /** Optional conversation thread identifier for one-shot calls tied to a thread (e.g. compaction summaries). */
+  threadId?: string;
   onUsage?: (usage: TextGenerationUsage) => void;
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
   model?: string;
+  /** Explicit reasoning for one-off calls. Null requests the engine's normal default. */
+  effort?: EffortLevel | null;
+  variant?: string;
+  /** Decline if a requested model cannot be applied instead of using the session default. */
+  requireModel?: boolean;
   /** A one-shot call can reject the resolved model before sending the prompt. */
   checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
   timeoutMs?: number;
+  /** Output token budget, including reasoning where the provider counts it. */
+  maxOutputTokens?: number;
+  /** Return final answer text only. Empty final content is allowed. */
+  finalTextOnly?: boolean;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
+}
+
+/** A tool-free conversation kept warm on one engine process: each `ask` continues it, so a caller that needs an answer
+ * within a second (a live meeting) pays the engine's start-up once. */
+export interface TextSessionOptions {
+  system: string;
+  model?: string;
+  effort?: EffortLevel;
+  onUsage?: (usage: TextGenerationUsage) => void;
+}
+
+export interface TextSessionAsk {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** Called with each piece of the answer as the engine writes it. */
+  onDelta?: (text: string) => void;
+}
+
+export interface TextSession {
+  /** One at a time. Rejects when stopped by `signal`, on `timeoutMs`, or when the engine fails; a session whose engine
+   * process is gone says so with `closed`. */
+  ask(prompt: string, options?: TextSessionAsk): Promise<string>;
+  readonly closed: boolean;
+  close(): void;
 }
 
 export interface SmallModelFallback {
@@ -653,14 +710,25 @@ export interface ProviderInstance {
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;
+  /** Opens this computer's own terminal running the engine's sign-in command, for a person at this computer; the sign-in
+   * happens there and in their browser, and nothing of it reaches this server. */
+  readonly openSignInTerminal?: () => Promise<void>;
+  /** Whether the engine's CLI is signed in now, by its cheapest read: what a page polls while a terminal sign-in runs. */
+  readonly readTerminalSignIn?: () => Promise<boolean>;
   /** Remove the provider CLI's stored sign-in on this server; never touches another instance's home. */
   readonly signOut?: () => Promise<void>;
   /** Drops what was last learned about this instance's sign-in, so the next read asks the engine again. */
   readonly forgetAuthentication?: () => void;
+  /** The plan's usage windows as the engine's own CLI reports them for its own sign-in, raw (plan-usage.ts reads them); null
+   * when this sign-in has none to report. Rejects when the read could not finish. Security: through the CLI only, never
+   * by reading its stored login. */
+  readonly readPlanUsage?: () => Promise<unknown>;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
+  /** A warm tool-free conversation, where the engine can keep one. */
+  openTextSession?(options: TextSessionOptions): TextSession;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */
   generateMemoryText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** Isolated, tool-free permission review; separate from generateText so no security capability is inferred from a generic helper. */

@@ -1,7 +1,8 @@
 // Packages are untrusted: import only adds new records, sets every privilege-bearing field itself, and rolls back on any failure.
 import { createHash, randomUUID } from "node:crypto";
 
-import { mcpServerNameError, mcpSharedServerRoom, parseStoredMcpServer } from "./mcp-registry.ts";
+import { isGoogleServiceName } from "../shared/google-mcp.ts";
+import { mcpServerNameError, mcpServerRoom, parseStoredMcpServer } from "./mcp-registry.ts";
 import {
   AGENT_PARTS, agentReleaseValues, connectionLocalValue, connectionReleaseValue, pair, pairs, playbookValues,
   ROOM_PARTS, roomReleaseValues, ROUTINE_PARTS, routineReleaseValues, scheduleValue, sha256Hex, TEAM_PARTS,
@@ -147,7 +148,7 @@ function freeServerName(key: string, taken: Readonly<Record<string, unknown>>): 
   for (let n = 1; n < 100; n += 1) {
     const name = n === 1 ? key : `${key}-${n}`;
     if (name.length > 32) return null;
-    if (mcpServerNameError(name) || Object.hasOwn(taken, name)) continue;
+    if (mcpServerNameError(name) || isGoogleServiceName(name) || Object.hasOwn(taken, name)) continue;
     return name;
   }
   return null;
@@ -262,7 +263,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
       const next: Record<string, unknown> = { ...deps.mcp.servers() };
       for (const connection of pkg.connections) {
         const part = `connections[${connection.key}]`;
-        if (mcpSharedServerRoom(next) === 0) {
+        if (mcpServerRoom(next) === 0) {
           skipped.push({ part, reason: "too_many_connections" });
           continue;
         }

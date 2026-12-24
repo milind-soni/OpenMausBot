@@ -3,7 +3,7 @@ import type { ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import { vpsServerId, type BotComputerRow } from "../../shared/bot-computers";
 import { withBots } from "./device-bots";
-import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, type DeviceSources } from "./devices";
+import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, removeSources, type Device, type DeviceSources } from "./devices";
 import { setLocale } from "./i18n";
 import { networkLine, networkShort } from "../components/devices/device-words";
 import type { PublicPhone } from "./phones";
@@ -52,6 +52,21 @@ describe("the device list", () => {
     expect(lan).toMatchObject({ route: "local", status: "attention", note: "signed-out" });
     expect(lan!.actions.map((action) => action.type)).toEqual(["switch", "pair-again", "copy-address", "remove"]);
     expect(mini!.actions.some((action) => action.type === "pair-again" || action.type === "retry")).toBe(false);
+  });
+
+  it("reads a server set up over ssh by its tunnel first: Connecting… while it opens, whatever the last check said", () => {
+    const garage = { id: "garage", kind: "remote" as const, name: "Garage", origin: "http://127.0.0.1:47011", ssh: { target: "ada@192.168.1.40", remotePort: 8799, localPort: 47011, folder: ".openmausbot-server" } };
+    const row = (tunnel: NonNullable<DeviceSources["tunnels"]>[string], over: Partial<ServerStatus> = {}) =>
+      build({ places: places([garage]), statuses: [status("garage", over)], tunnels: { garage: tunnel } })[1]!;
+    const kinds = (device: ReturnType<typeof row>) => device.actions.map((action) => action.type);
+    expect(row({ state: "connecting" })).toMatchObject({ route: "ssh", status: "offline", note: "connecting" });
+    expect(row({ state: "connecting" }).live).toBeUndefined();
+    expect(kinds(row({ state: "connecting" })), "nothing to press while it opens").toEqual(["switch", "uninstall", "remove"]);
+    expect(row({ state: "connecting" }, { state: "cantReach", reach: "not-running" }).reach, "the old check's reason waits for the tunnel").toBeUndefined();
+    expect(row({ state: "up" })).toMatchObject({ status: "online", live: true });
+    expect(row({ state: "up" }, { behind: true })).toMatchObject({ status: "attention", note: "update" });
+    expect(row({ state: "down", problem: "unreachable" })).toMatchObject({ status: "offline", note: "unreachable" });
+    expect(kinds(row({ state: "down", problem: "unreachable" }))).toEqual(["switch", "reconnect", "uninstall", "remove"]);
   });
 
   it("leaves out the place on screen and this computer's own environments", () => {
@@ -113,6 +128,19 @@ describe("the device list", () => {
     expect(devices[4]).toMatchObject({ kind: "phone" });
   });
 
+  it("shows a copy of MausBot's sessions as one device with one Remove", () => {
+    const installation = "mbx_" + "A".repeat(22);
+    const sessions = [
+      { id: "m1", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 86_400_000, installation },
+      { id: "laptop", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },
+      { id: "m2", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 1_000, installation },
+    ];
+    const devices = build({ sessions: { current: null, sessions } });
+    expect(devices.map((device) => device.id)).toEqual(["here", `mausbot:${installation}`, "session:laptop"]);
+    expect(devices[1]).toMatchObject({ name: "MausBot (Chrome)", status: "online", sources: [{ type: "session", id: "m1" }, { type: "session", id: "m2" }] });
+    expect(devices[1]!.actions).toEqual([{ type: "remove", source: { type: "session", id: "m1" } }]);
+  });
+
   it("leaves out this browser, script tokens and, on a Cloud, chat-only sessions", () => {
     const sessions = [
       { id: "me", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },
@@ -128,6 +156,30 @@ describe("the device list", () => {
     expect(server[1]!.route).toBe("internet");
   });
 
+  it("groups a signed-in phone by stored deviceKind when the label is only a model code", () => {
+    const handset = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "handset", label: "22081212UG", deviceKind: "phone", scopes: ["client"], lastSeenAt: NOW - 6 * 60_000 }],
+      },
+    });
+    expect(groupByKind(handset)).toEqual([{ group: "phones", devices: [expect.objectContaining({ name: "22081212UG", kind: "phone", route: "internet" })] }]);
+  });
+
+  it("keeps an arbitrary computer name in Computers when deviceKind says laptop", () => {
+    const devices = buildDevices({
+      here: { name: "box", kind: "server", desktop: false },
+      now: NOW,
+      sessions: {
+        current: null,
+        sessions: [{ id: "pc", label: "Office-PC", deviceKind: "laptop", scopes: ["admin"], lastSeenAt: NOW }],
+      },
+    });
+    expect(groupByKind(devices)).toEqual([{ group: "computers", devices: [expect.objectContaining({ kind: "laptop", name: "Office-PC" })] }]);
+  });
+
   it("reads lent computers that still lend, and servers bots reach over SSH, as computers bots can use", () => {
     const devices = buildDevices({
       here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
@@ -139,6 +191,25 @@ describe("the device list", () => {
     expect(devices[1]).toMatchObject({ route: "cloud", canHostComputer: true, canRunBots: false, status: "online" });
     expect(devices[2]).toMatchObject({ kind: "server", route: "ssh", status: "unknown", canHostComputer: true, actions: [] });
     expect(devices[1]!.live).toBe(true);
+  });
+
+  it("offers Remove for a lent computer that is away, and none for one online, which still lends", () => {
+    const devices = buildDevices({
+      here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
+      lent: [{ id: "on", name: "Ada's MacBook", platform: "darwin", online: true, lent: true, lastSeenAt: NOW }, { id: "away", name: "Ada's NUC", platform: "linux", online: false, lent: true, lastSeenAt: NOW - 60_000 }],
+    });
+    expect(devices.find((device) => device.id === "lent:on")!.actions).toEqual([]);
+    expect(devices.find((device) => device.id === "lent:away")!.actions).toEqual([{ type: "remove", source: { type: "lent", id: "away" } }]);
+  });
+
+  it("a lent computer's Remove also ends the sign-in its row shows, and any other Remove takes only its own source", () => {
+    const lentRemove = { type: "remove" as const, source: { type: "lent" as const, id: "away" } };
+    const sessionRemove = { type: "remove" as const, source: { type: "session" as const, id: "s1" } };
+    const laptop = { kind: "laptop", actions: [lentRemove, sessionRemove] } as unknown as Device;
+    expect(removeSources(laptop, lentRemove)).toEqual([lentRemove.source, sessionRemove.source]);
+    expect(removeSources(laptop, sessionRemove)).toEqual([sessionRemove.source]);
+    const alone = { kind: "laptop", actions: [lentRemove] } as unknown as Device;
+    expect(removeSources(alone, lentRemove)).toEqual([lentRemove.source]);
   });
 
   it("marks live only what is connected at this moment: a phone on its link, a place this app is connected to", () => {
@@ -204,7 +275,11 @@ describe("names", () => {
   it("compare without case, punctuation or a .local suffix", () => {
     expect(nameKey("Ada’s MacBook-Pro.local")).toBe(nameKey("ads macbook pro".replace("ads", "adas")));
     expect(kindFromLabel("Safari on iPhone")).toBe("phone");
+    expect(kindFromLabel("22081212UG")).toBe("phone");
+    expect(kindFromLabel("SM-S918B")).toBe("phone");
     expect(kindFromLabel("Studio Mac mini")).toBe("desktop");
+    expect(kindFromLabel("Custom-Desktop")).toBe("desktop");
+    expect(kindFromLabel("Office-PC")).toBe("laptop");
     expect(kindFromLabel("Chrome on Windows")).toBe("laptop");
   });
 });
@@ -228,5 +303,38 @@ describe("the private network", () => {
     expect(network.state).toBe("custom-name");
     expect(networkShort(network)).toBe("Needs a .ts.net name");
     expect(networkLine(network)).toContain("Pair the device over Same Wi-Fi instead.");
+  });
+});
+
+describe("canonical device identity and multi-tailnet detection", () => {
+  it("merges a saved place and a lent computer by shared environment ID even when display names differ, and keeps disjoint IDs separate", () => {
+    const devices = build({
+      places: places([
+        { id: "env-a", kind: "remote", name: "Studio Box", origin: "http://studio.tail1234.ts.net:8799" },
+        { id: "env-b", kind: "remote", name: "MacBook Pro", origin: "http://mbp.tail1234.ts.net:8799" },
+      ]),
+      lent: [
+        { id: "lent-1", name: "Renamed Studio", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-a"] },
+        { id: "lent-2", name: "MacBook Pro", platform: "darwin", online: true, lent: true, lastSeenAt: NOW, environments: ["env-c"] },
+      ],
+    });
+    expect(devices.map((d) => d.id)).toEqual(["here", "place:env-a", "place:env-b", "lent:lent-2"]);
+    expect(devices[1]!.sources).toEqual([{ type: "place", id: "env-a" }, { type: "lent", id: "lent-1" }]);
+  });
+
+  it("annotates MagicDNS tailnet and flags tailnetMismatch when the active tailnet differs", () => {
+    const devices = build({
+      places: places([
+        { id: "work", kind: "remote", name: "Work Mini", origin: "https://mini.tail1234.ts.net" },
+        { id: "home", kind: "remote", name: "Home Mini", origin: "https://home.tail9999.ts.net" },
+      ]),
+      activeTailnet: "tail9999.ts.net",
+    });
+    const work = devices.find((d) => d.id === "place:work")!;
+    const home = devices.find((d) => d.id === "place:home")!;
+    expect(work.tailnet).toBe("tail1234.ts.net");
+    expect(work.tailnetMismatch).toEqual({ targetTailnet: "tail1234.ts.net", activeTailnet: "tail9999.ts.net" });
+    expect(home.tailnet).toBe("tail9999.ts.net");
+    expect(home.tailnetMismatch).toBeUndefined();
   });
 });

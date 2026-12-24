@@ -60,6 +60,14 @@ describe("buildBotOverview", () => {
     expect(buildBotOverview(open).reaches).toContain("Can talk to all 3 other bots, in any department.");
     expect(buildBotOverview({ ...open, sectionPeers: 1 }).reaches).toContain("Can talk to the other bot.");
   });
+
+  it("says who a bot works with while a department rule limits it, instead of every department", () => {
+    const walled = (departmentRule: OverviewFacts["departmentRule"]) => buildBotOverview(baseFacts({ engine: { agentsMcp: true }, sectionPeers: 2, departmentRule })).reaches;
+    expect(walled({ reach: "chiefs", across: [], through: "Atlas" })).toContain("Works with its department; other departments through Atlas.");
+    expect(walled({ reach: "chiefs", across: ["Sage", "Mira"], through: null })).toContain("Works with its department, and across departments with: Sage, Mira.");
+    expect(walled({ reach: "closed", across: [], through: null })).toContain("Works only with its department.");
+    expect(walled({ reach: "chiefs", across: [], through: "Atlas" }).join(" ")).not.toContain("in any department");
+  });
   it("yields all five wont lines in order and no does lines for a bot on Ask", () => {
     const overview = buildBotOverview(baseFacts({ bot: { ...baseFacts().bot, approvalMode: "ask" } }));
     expect(overview.wont).toEqual(WONT_ORDER);

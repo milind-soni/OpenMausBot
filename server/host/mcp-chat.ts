@@ -132,13 +132,13 @@ export function createMcpChat(deps: McpChatDeps) {
     const servers = listMcpServers(cfg.mcpServers).map((server) => {
       if (!("url" in server)) return server;
       const auth = mcpOAuth.authState(server.name, server.url);
-      const listed = server.oauth ? { ...server, oauth: { ...server.oauth, redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url) } } : server;
+      const listed = server.oauth ? { ...server, oauth: { ...server.oauth, redirectUri: server.oauth.redirectUri ?? mcpOAuthRedirectUri(server.url), redirectUriDefault: !server.oauth.redirectUri } } : server;
       return auth === "none" ? listed : { ...listed, auth };
     }).map(mcpServersHost.listing).map((server) => {
       const managedBy = mcpManagedBy(server.name, server);
       return managedBy ? { ...server, managedBy } : server;
     });
-    return { servers, ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
+    return { servers, ...(mcpOAuth.signInsLock ? { signInsLocked: mcpOAuth.signInsLock } : {}), ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
   }
   function mcpPolicyRefusal(name: string, server: object): string | undefined {
     return managedPolicy.mcpRefusal(name, mcpServerUrl(server));

@@ -26,6 +26,12 @@ const bundle = readFileSync(join(root, "electron/vendor/electron-updater.cjs"), 
 // calls and would report alternating results.
 const renamePattern = /destination = (\w+)\.join\(\1\.dirname\(appImageFile\), \1\.basename\(installerPath\)\);/;
 
+test("an update check sends no staging id, and the release config this app builds asks for no staged rollout", () => {
+  assert.doesNotMatch(bundle, /x-user-staging-id/);
+  assert.match(bundle, /client\.setRequestHeaders\(this\.computeFinalHeaders\(\{\}\)\);/);
+  assert.doesNotMatch(readFileSync(join(root, "electron-builder.yml"), "utf8"), /stagingPercentage/);
+});
+
 test("the vendored bundle still contains the AppImage installer we patch", () => {
   assert.match(bundle, /const appImageFile = process\.env\["APPIMAGE"\]/);
   assert.match(bundle, /destination = appImageFile;/);

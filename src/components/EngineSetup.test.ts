@@ -4,14 +4,35 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EngineSetup, EngineUpdateNotice, installCommandFor, needsCli, needsSignIn } from "./EngineSetup";
 import { engineStatus } from "./ModelPickerFull";
-import { StoreProvider, type InstanceInfo } from "@/state/store";
+import { StoreProvider, type AppState, type InstanceInfo } from "@/state/store";
+import { StoreSourceContext, type StoreSource } from "@/state/store-context";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("chooses the server installer even when the client has a different OS", () => {
+it("chooses the server installer when the client OS differs (remote or browser)", () => {
+  vi.stubGlobal("window", { ogb: { platform: "win32", remoteClient: { active: true }, openInstallTerminal: async () => true } });
+  expect(installCommandFor({ platform: "linux", command: { linux: "linux-install", win32: "windows-install" } })).toBe("linux-install");
   vi.stubGlobal("window", { ogb: { platform: "win32" } });
   expect(installCommandFor({ platform: "linux", command: { linux: "linux-install", win32: "windows-install" } })).toBe("linux-install");
   expect(installCommandFor({ platform: "linux", command: { win32: "windows-only" } })).toBeNull();
+});
+
+it("chooses the Windows installer on a local Windows desktop when the server is Windows too", () => {
+  vi.stubGlobal("window", {
+    ogb: { platform: "win32", remoteClient: { active: false }, openInstallTerminal: async () => true },
+  });
+  expect(installCommandFor({
+    platform: "win32",
+    command: {
+      darwin: "curl -fsSL https://cli.devin.ai/install.sh | bash",
+      linux: "curl -fsSL https://cli.devin.ai/install.sh | bash",
+      win32: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://static.devin.ai/cli/setup.ps1 | iex\"",
+    },
+  })).toContain("setup.ps1");
+  expect(installCommandFor({
+    platform: "win32",
+    command: { darwin: "curl", linux: "curl", win32: "powershell-install" },
+  })).toBe("powershell-install");
 });
 
 function instance(snapshot: InstanceInfo["snapshot"]): InstanceInfo {
@@ -377,5 +398,62 @@ describe("Ollama setup", () => {
     expect(markup).toContain("ollama pull llama3.2");
     expect(markup).toContain("Check again");
     expect(markup).not.toContain("Ollama has no models yet.");
+  });
+});
+
+describe("Claude's sign-in card", () => {
+  const claude = (extra: Partial<InstanceInfo> = {}): InstanceInfo => ({
+    instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
+    models: { default: "sonnet", options: [] }, snapshot: { state: "available", authenticated: false, version: "2.1.0" },
+    install: { command: { darwin: "x", linux: "x", win32: "x" }, signInCommand: "claude /login" }, ...extra,
+  } as InstanceInfo);
+  function render(engine: InstanceInfo, claudeSignIn?: "terminal" | "in-app"): string {
+    vi.stubGlobal("window", { ogb: { platform: "darwin" } });
+    const source: StoreSource = {
+      getState: () => ({ claudeSignIn } as AppState), subscribe: () => () => {}, dispatch: () => {},
+      refreshInstances: async () => {}, refreshModels: async () => {}, flushBotPatches: async () => null,
+    };
+    return renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(StoreSourceContext.Provider, { value: source }, createElement(EngineSetup, { instance: engine, intent: "cloud" }))));
+  }
+
+  it("at the computer itself, offers Terminal and the command, with no box for a code", () => {
+    const html = render(claude(), "terminal");
+    expect(html).toContain("Runs Claude Code on this computer.");
+    expect(html).toContain(">Sign in with Terminal</button>");
+    expect(html).toContain(">claude auth login</code>");
+    expect(html).toContain("Use an API key instead");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("claude /login");
+  });
+
+  it("elsewhere, opens Claude's sign-in in two steps, also when the viewer's way is not known", () => {
+    for (const way of ["in-app", undefined] as const) {
+      const html = render(claude({ authentication: { method: "paste-code", signOut: true } }), way);
+      expect(html).toContain(">Open Claude sign-in</button>");
+      expect(html).toContain("This runs <code");
+      expect(html).not.toContain("Sign in with Terminal");
+    }
+  });
+});
+
+describe("a Team Cloud member's own Claude sign-in", () => {
+  it("offers the member's own sign-in in the picker, though the server sends members no install details", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux" } });
+    const engine: InstanceInfo = {
+      ...instance({ state: "available", authenticated: false }),
+      instanceId: "claude", displayName: "Claude", driverKind: "claudeAgent",
+      readOnly: true, ownSignIn: true, authentication: { method: "paste-code" },
+    };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
+    expect(markup).toContain("Open Claude sign-in");
+    expect(markup).not.toContain("not available on this machine");
+  });
+
+  it("still says an engine with nothing to install and no own sign-in isn't available", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux" } });
+    const engine: InstanceInfo = { ...instance({ state: "available", authenticated: false }), readOnly: true };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
+    expect(markup).toContain("not available on this machine");
   });
 });

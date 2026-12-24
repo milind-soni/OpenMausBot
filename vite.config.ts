@@ -4,6 +4,7 @@ import type { Connect, Plugin } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { ENTRY_PAGES } from "./shared/entry-pages.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout } from "./server/testing/host-timeout.ts";
@@ -18,14 +19,14 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const workers = Number(process.env.OMB_VITEST_WORKERS) || 1;
 const page = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
-/** The window's rail of places loads /rail: rail.html, its own small page, in development as from the server. */
-function railPage(): Plugin {
+function entryPages(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
-    if (req.url === "/rail" || req.url?.startsWith("/rail?")) req.url = `/rail.html${req.url.slice("/rail".length)}`;
+    const route = ENTRY_PAGES.map((name) => `/${name}`).find((path) => req.url === path || req.url?.startsWith(`${path}?`));
+    if (route) req.url = `${route}.html${req.url!.slice(route.length)}`;
     next();
   };
   return {
-    name: "rail-page",
+    name: "entry-pages",
     configureServer: (server) => void server.middlewares.use(rewrite),
     configurePreviewServer: (server) => void server.middlewares.use(rewrite),
   };
@@ -37,6 +38,7 @@ const include = [
   "electron/**/*.test.mjs",
   "src/**/*.test.ts",
   "shared/**/*.test.ts",
+  "packages/**/*.test.ts",
   "companion/**/*.test.ts",
   "enterprise/**/*.test.ts",
   "connector/**/*.test.ts",
@@ -45,9 +47,29 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), railPage()],
+  plugins: [react(), tailwindcss(), entryPages()],
   build: {
-    rollupOptions: { input: { index: page("./index.html"), rail: page("./rail.html") } },
+    rollupOptions: {
+      input: { index: page("./index.html"), ...Object.fromEntries(ENTRY_PAGES.map((name) => [name, page(`./${name}.html`)])) },
+      output: {
+        // A cold page fetched about 200 chunks before its first conversation, half of them under 5 KB: over HTTP/1.1
+        // that is a queue of round trips six at a time. Chunks under this size join a chunk loaded with them.
+        experimentalMinChunkSize: 10_000,
+        manualChunks(id) {
+          if (/[\\/]src[\\/]locales[\\/]en\.json$/.test(id)) return "locale-en";
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "vendor-icons";
+          // Math stays in its own chunk, loaded only when a message has math (ChatMarkdown.tsx).
+          if (/[\\/]node_modules[\\/](katex|rehype-katex)[\\/]/.test(id)) return undefined;
+          if (/[\\/]node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|hast-|unist-|unified|vfile)[\\/]/.test(id)) return "vendor-markdown";
+          if (/[\\/]node_modules[\\/]ag-grid-(community|react)[\\/]/.test(id)) return "vendor-ag-grid";
+          if (/[\\/]node_modules[\\/](codemirror|@codemirror|@lezer)[\\/]/.test(id)) return "vendor-codemirror";
+          if (/[\\/]node_modules[\\/]@novnc[\\/]/.test(id)) return "vendor-novnc";
+          return undefined;
+        },
+      },
+    },
   },
   define: {
     __APP_VERSION__: JSON.stringify(version),
@@ -58,8 +80,10 @@ export default defineConfig({
     // shadows the DOM storage, so UI tests see an empty or missing store.
     execArgv: ["--no-experimental-webstorage"],
     include,
-    // OMB_VITEST_E2E=host (CI's Windows and macOS shards) leaves the e2e files that run on Linux only.
-    exclude: [...configDefaults.exclude, ...(hostE2eOnly() ? portableE2eFiles(root, include) : [])],
+    // OMB_VITEST_E2E=host (CI's Windows and macOS shards) leaves the e2e files that run on Linux only, and
+    // OMB_VITEST_SKIP the slow e2e files a pull request leaves to main (prDeferredE2e in scripts/ci-scope.mjs).
+    exclude: [...configDefaults.exclude, ...(hostE2eOnly() ? portableE2eFiles(root, include) : []),
+      ...(process.env.OMB_VITEST_SKIP ?? "").split(/\s+/).filter(Boolean)],
     setupFiles: ["server/testing/setup.ts", "src/testing/all-locales.ts"],
     // One file at a time by default: the suite spawns fake provider CLIs and real
     // harness servers, which a laptop feels. CI sets its runner's count (scripts/ci-scope.mjs).
@@ -67,8 +91,11 @@ export default defineConfig({
     maxWorkers: workers,
     // --shard splits the files by recorded CI seconds, not count
     sequence: { sequencer: DurationSequencer },
-    // Known flakes in scripts/testing/ci-retry-list.json get two retries in
-    // CI only, each reported.
+    // In CI only (CI=true, as retriesInCi in scripts/testing/ci-retry-list.mjs
+    // reads it), a failed test runs once more, and the known flakes in
+    // scripts/testing/ci-retry-list.json twice more. A test that passed on a
+    // retry is reported as a warning in its job's summary.
+    retry: /^(1|true)$/i.test(process.env.CI ?? "") ? 1 : 0,
     runner: "./scripts/testing/ci-retry-runner.ts",
     // Doubled on Windows, whose runners are about 1.45x slower.
     testTimeout: hostTimeout(20_000),

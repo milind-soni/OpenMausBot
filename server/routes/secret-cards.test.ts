@@ -10,6 +10,7 @@ import type { RouteContext } from "./table.ts";
 const session = (scopes: Array<"admin" | "client">): RequestAuth => ({
   kind: "session", via: "bearer", scopes, session: { id: "s1", email: "ada@example.test" } as SessionRecord,
 });
+const OWNER_GUIDANCE = "This account can’t enter this secret. Sign in with the account the request is for. Never paste secrets into chat.";
 const ADMIN = session(["admin", "client"]);
 const MEMBER = session(["client"]);
 const team = (owner: string | null, person: string | null): SecretAnswerContext => ({ personalCloud: false, shared: true, owner, person });
@@ -30,8 +31,8 @@ describe("who may type a secret into a card", () => {
   // An admin who answers an ordinary card for a member never types a member's secret.
   it("on a team, is only the person the conversation belongs to, or an admin when it names no one", () => {
     expect(secretAnswerRefusal(MEMBER, team("p:ada", "p:ada"))).toBeNull();
-    expect(secretAnswerRefusal(MEMBER, team("p:ada", "p:bob"))).toBe("Only the person this conversation belongs to can enter this secret.");
-    expect(secretAnswerRefusal(ADMIN, team("p:ada", "p:boss"))).toBe("Only the person this conversation belongs to can enter this secret.");
+    expect(secretAnswerRefusal(MEMBER, team("p:ada", "p:bob"))).toBe(OWNER_GUIDANCE);
+    expect(secretAnswerRefusal(ADMIN, team("p:ada", "p:boss"))).toBe(OWNER_GUIDANCE);
     expect(secretAnswerRefusal(ADMIN, team(null, "p:boss"))).toBeNull();
     expect(secretAnswerRefusal(MEMBER, team(null, "p:bob"))).toBe("Only a workspace admin can enter this secret.");
   });
@@ -61,6 +62,17 @@ describe("POST /api/bots/<bot>/secret-cards/<card>/save", () => {
     await handler(ctx);
     expect(saveCustomSecret).toHaveBeenCalledExactlyOnceWith("atlas", "thread-1", "card-1", "sk_live_canary");
     expect(ctx.json).toHaveBeenCalledExactlyOnceWith(ctx.res, 200, { provided: true, resumed: true });
+  });
+
+  it("directs a different signed-in person back to the original account without exposing the secret", async () => {
+    const { handler, saveCustomSecret } = route({ context: team("p:ada", "p:bob") });
+    const ctx = context({ threadId: "thread-1", value: "fixture-private-value" });
+    await handler(ctx);
+    expect(saveCustomSecret).not.toHaveBeenCalled();
+    expect(ctx.json).toHaveBeenCalledExactlyOnceWith(ctx.res, 403, {
+      errorKey: "serverError.secret.conversationOwnerOnly",
+      error: OWNER_GUIDANCE,
+    });
   });
 
   it("keeps the unowned conversation refusal as uncoded English", async () => {
@@ -121,5 +133,43 @@ describe("Use a saved one: GET .../saved and POST .../use", () => {
       expect(useSavedSecret).not.toHaveBeenCalled();
       expect(vi.mocked(use.json).mock.calls[0]?.[1]).toBe(status);
     }
+  });
+});
+
+describe("POST /api/bots/<bot>/secret-cards/<card>/(provided|resume|dismiss)", () => {
+  const BASE = "/api/bots/atlas/secret-cards/card-1";
+  function route(over: Partial<{ visible: boolean; context: SecretAnswerContext }> = {}) {
+    const resumeSecretCard = vi.fn(() => true);
+    const cards = { secretMessage: vi.fn(() => ({ id: "card-1", secret: { label: "Stripe secret key", requestKey: "rk-1" } })), resumeSecretCard } as unknown as SecretCards;
+    const handler = createSecretCardRoutes({
+      cards, phoneSecretSubmissions: { has: () => false },
+      threadVisible: () => over.visible ?? true,
+      answerContext: () => over.context ?? team("p:ada", "p:ada"),
+    });
+    return { handler, resumeSecretCard };
+  }
+  const context = (end: string, auth: RequestAuth = MEMBER): RouteContext => ({
+    req: { headers: { "content-type": "application/json" } } as unknown as IncomingMessage, res: {} as ServerResponse,
+    path: `${BASE}/${end}`, method: "POST", url: new URL(`${BASE}/${end}`, "http://fixture.invalid"), auth,
+    readBody: vi.fn(async () => ({ threadId: "thread-1" })), json: vi.fn(),
+  });
+
+  // The same person rule the save and use branches apply: a member who can see a shared
+  // conversation still cannot settle a credential card that belongs to someone else.
+  it.each(["provided", "resume", "dismiss"] as const)("refuses %s for a member who is not the conversation's person", async (end) => {
+    const { handler, resumeSecretCard } = route({ context: team("p:ada", "p:bob") });
+    const ctx = context(end);
+    await handler(ctx);
+    expect(resumeSecretCard).not.toHaveBeenCalled();
+    expect(vi.mocked(ctx.json).mock.calls[0]?.[1]).toBe(403);
+    expect(JSON.stringify(vi.mocked(ctx.json).mock.calls[0]?.[2])).toContain(OWNER_GUIDANCE);
+  });
+
+  it.each(["provided", "resume", "dismiss"] as const)("keeps %s out of reach in a conversation the session cannot see", async (end) => {
+    const { handler, resumeSecretCard } = route({ visible: false });
+    const ctx = context(end);
+    await handler(ctx);
+    expect(resumeSecretCard).not.toHaveBeenCalled();
+    expect(vi.mocked(ctx.json).mock.calls[0]?.[1]).toBe(404);
   });
 });

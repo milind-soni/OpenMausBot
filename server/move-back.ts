@@ -22,8 +22,8 @@ export interface ArrivedFacts {
   /** When the hold that brought it began, so a second ask for the same arrival answers the same. */
   hold: number;
   at: number;
-  /** "computer": this computer took it; "cloud": My Cloud took it again. */
-  place: "computer" | "cloud";
+  /** "computer": this computer took it; "cloud": My Cloud took it again; "server": a server of the person's own took it. */
+  place: "computer" | "cloud" | "server";
   /** What was on there and is on here now. */
   on: { routines: MovedAutomation[]; webhooks: MovedAutomation[]; appEvents: MovedAutomation[] };
   /** What was on there and stays off here: a webhook no one can reach on a computer, an app event this computer may not

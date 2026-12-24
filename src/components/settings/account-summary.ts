@@ -34,6 +34,7 @@ function fromPlan(plan: CloudPlanSnapshot | null): AccountSummary {
 export function useAccountSummary(): AccountSummary {
   const account = typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudAccount;
   const planBridge = account ? undefined : typeof window === "undefined" ? undefined : window.ogb?.cloudPlan;
+  const sheet = account || typeof window === "undefined" ? undefined : window.ogb?.accountSheet;
   const [summary, setSummary] = useState<AccountSummary>({ signedIn: null, email: null, plan: null, paid: false });
   useEffect(() => {
     let alive = true;
@@ -42,12 +43,16 @@ export function useAccountSummary(): AccountSummary {
       void account.state().then((next) => { if (alive) setSummary(fromAccount(next)); }).catch(() => {});
       return () => { alive = false; off(); };
     }
-    if (planBridge) {
-      void planBridge.state().then((next) => { if (alive) setSummary(fromPlan(next)); }).catch(() => {});
-      return () => { alive = false; };
-    }
+    // Main says who is signed in to another place's page of the person's own; the plan, to a Cloud's.
+    const who = sheet?.who?.().catch(() => null) ?? Promise.resolve(null);
+    const plan = planBridge?.state().then(fromPlan).catch(() => null) ?? Promise.resolve(null);
+    void Promise.all([who, plan]).then(([person, fromCloud]) => {
+      if (!alive || (!person && !fromCloud)) return;
+      const base = fromCloud ?? { signedIn: null, email: null, plan: null, paid: false };
+      setSummary(person ? { ...base, signedIn: person.signedIn, email: person.email ?? base.email } : base);
+    });
     return () => { alive = false; };
-  }, [account, planBridge]);
+  }, [account, planBridge, sheet]);
   return summary;
 }
 
@@ -68,5 +73,6 @@ export function accountLine(summary: AccountSummary, { browser, place, openSourc
   if (browser) return t("settings.account.signedInTo", { place });
   if (openSource) return t("settings.account.onThisDevice");
   if (summary.signedIn === false) return t("settings.account.notSignedIn");
+  if (summary.signedIn === null && !summary.plan && !summary.email) return t("settings.account.mausbot");
   return [summary.plan, summary.email].filter(Boolean).join(" · ") || t("settings.account.signedIn");
 }

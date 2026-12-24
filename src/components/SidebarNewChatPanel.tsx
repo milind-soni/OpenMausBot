@@ -1,7 +1,8 @@
 import { isPlaceId } from "@/lib/place-chat";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, Users, X } from "lucide-react";
-import { openBot, useStore, type Bot } from "@/state/store";
+import { openBot, type Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { rankByName } from "@/lib/palette-rank";
 import { imeComposing } from "@/lib/send-key";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -52,7 +53,8 @@ export function SidebarNewChatPanel({
   onNewGroup: () => void;
   style?: CSSProperties;
 }) {
-  const { state, dispatch } = useStore();
+  const storeBots = useStoreSelector((state) => state.bots);
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(onNewBot ? 2 : 1);
@@ -84,7 +86,7 @@ export function SidebarNewChatPanel({
     selectedRef.current?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  const bots = rankByName(state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)), query);
+  const bots = rankByName(storeBots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)), query);
   const actions = [
     ...(onNewBot ? [{ key: "bot", icon: <Plus size={16} />, label: t("sidebar.newChat.createBot"), run: onNewBot }] : []),
     { key: "group", icon: <Users size={16} />, label: t("sidebar.newChat.createGroup"), run: onNewGroup },
@@ -190,7 +192,7 @@ export function SidebarNewChatPanel({
             </button>
           </div>
         ))}
-        {state.bots.every((bot) => bot.hidden) ? (
+        {storeBots.every((bot) => bot.hidden) ? (
           <div className="px-3 py-4 text-center text-[13px] text-ink-secondary">{t("sidebar.newChannel.emptyHint")}</div>
         ) : bots.length === 0 ? (
           <div className="px-3 py-4 text-center text-[13px] text-ink-secondary">{t("sidebar.newChat.noMatch", { query: query.trim() })}</div>

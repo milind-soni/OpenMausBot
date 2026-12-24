@@ -52,6 +52,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -62,7 +63,11 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -90,6 +95,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -100,7 +106,11 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -128,6 +138,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -138,7 +149,11 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -156,7 +171,8 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "^https://raw\\.githubusercontent\\.com/milind-soni/OpenMausBot/main/announcements/(?![a-z0-9._/-]*/[.]{0,2}/)[a-z0-9][a-z0-9._/-]*\\.(?:png|jpe?g|webp)$"
                   },
                   "alt": {
                     "anyOf": [
@@ -175,6 +191,7 @@
                             "es",
                             "fr",
                             "hi",
+                            "id",
                             "ja",
                             "pt-br",
                             "zh",
@@ -185,7 +202,11 @@
                             "pl",
                             "ru",
                             "it",
-                            "ko"
+                            "ko",
+                            "th",
+                            "fa",
+                            "nl",
+                            "ar"
                           ]
                         },
                         "additionalProperties": {
@@ -247,6 +268,7 @@
                         "es",
                         "fr",
                         "hi",
+                        "id",
                         "ja",
                         "pt-br",
                         "zh",
@@ -257,7 +279,11 @@
                         "pl",
                         "ru",
                         "it",
-                        "ko"
+                        "ko",
+                        "th",
+                        "fa",
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -275,7 +301,8 @@
                     "properties": {
                       "open_url": {
                         "type": "string",
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$"
                       }
                     },
                     "required": [
@@ -331,6 +358,7 @@
                         "es",
                         "fr",
                         "hi",
+                        "id",
                         "ja",
                         "pt-br",
                         "zh",
@@ -341,7 +369,11 @@
                         "pl",
                         "ru",
                         "it",
-                        "ko"
+                        "ko",
+                        "th",
+                        "fa",
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -359,7 +391,8 @@
                     "properties": {
                       "open_url": {
                         "type": "string",
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$"
                       }
                     },
                     "required": [
@@ -466,7 +499,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 16,
+                "maxItems": 21,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -476,6 +509,7 @@
                     "es",
                     "fr",
                     "hi",
+                    "id",
                     "ja",
                     "pt-br",
                     "zh",
@@ -486,7 +520,11 @@
                     "pl",
                     "ru",
                     "it",
-                    "ko"
+                    "ko",
+                    "th",
+                    "fa",
+                    "nl",
+                    "ar"
                   ]
                 }
               },

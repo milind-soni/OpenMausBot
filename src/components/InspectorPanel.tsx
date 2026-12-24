@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStoreDispatch } from "@/state/store-select";
 import { Bug, ChevronDown, ChevronRight, RefreshCw, X } from "lucide-react";
-import { useStore, visibleMessages, type Bot } from "@/state/store";
+import { visibleMessages, type Bot } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import { formatTime, toRows, type InspectorPage, type InspectorRow } from "@/lib/inspector";
@@ -23,7 +24,7 @@ type Lens = "run" | "events" | "raw";
  * Native expansion resets on a loaded snapshot: its positional keys are not identities.
  */
 export function InspectorPanel({ bot }: { bot: Bot }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const { dragProps } = useCaptionChrome();
   const threadId = bot.threadId;
   const [lens, setLens] = useState<Lens>("run");

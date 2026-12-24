@@ -171,7 +171,8 @@ test("a refused Resend keeps the code already sent; a successful one replaces it
 });
 
 test("cancelled while the code is checked: a token the Admin issued anyway is revoked, nothing is stored or signed in", async t => {
-  const f = await fixture(t);
+  const warnings = [];
+  const f = await fixture(t, { warn: warning => warnings.push(warning) });
   await f.client.emailStart("person@example.test");
   let release = () => {};
   f.verifyGate = new Promise(resolve => { release = resolve; });
@@ -183,15 +184,38 @@ test("cancelled while the code is checked: a token the Admin issued anyway is re
   const revoked = f.requests.find(row => row.route === "/api/cloud/desktop/session" && row.method === "DELETE");
   assert.ok(revoked, "the issued token was revoked"); assert.equal(revoked.token, `Bearer ${accessToken}`);
   assert.equal(f.saved, null); assert.notEqual(f.client.state().status, "connected");
+  assert.deepEqual(warnings, []);
+});
+
+test("verification warns once for an unexpected request failure", async t => {
+  const warnings = [];
+  const f = await fixture(t, { warn: warning => warnings.push(warning) });
+  await f.client.emailStart("person@example.test");
+  assert.deepEqual(await f.client.emailVerify("11111111"), { outcome: "wrong-code", triesLeft: 4 });
+  assert.deepEqual(warnings, []);
+  f.verify = { status: 502, body: "<!doctype html>Bad gateway" };
+  assert.deepEqual(await f.client.emailVerify(CODE), { outcome: "failed" });
+  assert.deepEqual(warnings, ["[cloud] email sign-in verification failed: HTTP 502 (not the Admin's own answer)"]);
+});
+
+test("verification warns once for an invalid grant", async t => {
+  const warnings = [];
+  const f = await fixture(t, { warn: warning => warnings.push(warning) });
+  await f.client.emailStart("person@example.test");
+  f.verify = { status: 200, body: { accessToken } };
+  assert.deepEqual(await f.client.emailVerify(CODE), { outcome: "failed" });
+  assert.deepEqual(warnings, ["[cloud] email sign-in grant was invalid"]);
 });
 
 test("a token that cannot be stored is revoked and nothing is signed in; cancelling forgets the attempt", async t => {
-  const f = await fixture(t);
+  const warnings = [];
+  const f = await fixture(t, { warn: warning => warnings.push(warning) });
   await f.client.emailStart("person@example.test");
   f.failWrite = true;
   assert.deepEqual(await f.client.emailVerify(CODE), { outcome: "failed" });
   await until(() => f.requests.some(row => row.route === "/api/cloud/desktop/session" && row.method === "DELETE"));
   assert.notEqual(f.client.state().status, "connected");
+  assert.deepEqual(warnings, ["[cloud] email sign-in grant could not be saved"]);
   const g = await fixture(t);
   await g.client.emailStart("person@example.test");
   g.client.emailCancel();

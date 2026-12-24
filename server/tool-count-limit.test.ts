@@ -72,8 +72,10 @@ describe("a learned limit", () => {
 });
 
 describe("a chat provider's tool limit", () => {
-  it("is none for Venice, whose API takes any number of tools, and the common 128 elsewhere", () => {
+  it("is none for Venice and MiniMax, whose APIs take any number of tools, and the common 128 elsewhere", () => {
     expect(chatToolLimitFor("https://api.venice.ai/api/v1", "venice-uncensored")).toBeNull();
+    expect(chatToolLimitFor("https://api.minimax.io/v1", "MiniMax-M3.1-Flash")).toBeNull();
+    expect(chatToolLimitFor("https://api.minimaxi.com/v1", "MiniMax-M2.7-highspeed")).toBeNull();
     expect(chatToolLimitFor("https://openrouter.ai/api/v1", "openai/gpt-5")).toBe(128);
     expect(chatToolLimitFor("https://api.openai.com/v1", "gpt-5")).toBe(128);
     expect(chatToolLimitFor("https://notvenice.ai.example.com/v1", "m")).toBe(128);

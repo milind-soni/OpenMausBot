@@ -2,6 +2,7 @@
 // echo the request. Answers from `/decisions` are matched by position: `name` is optional there and may repeat.
 import type { BackendRequest, BackendResult, CustomApi, DeciderBackend, DeciderQuestion } from "./types.ts";
 import { keySafeUrl } from "../provider-key-check.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
 import { chatRequestBody, parseChatResponse } from "./openrouter.ts";
 
@@ -52,7 +53,6 @@ export function decisionsBody(state: unknown, questions: Record<string, DeciderQ
     model,
     input: typeof state === "string" ? state : JSON.stringify(state),
     questions: Object.entries(questions).map(([id, question]) => decisionsQuestion(id, question)),
-    stream: false,
   };
 }
 
@@ -112,7 +112,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
   }
   let body: unknown;
   try {
-    body = await response.json();
+    body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
   } catch {
     return { ok: false, reason: "malformed" };
   }

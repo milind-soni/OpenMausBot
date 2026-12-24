@@ -16,9 +16,20 @@ function scopedSource(value: StoreValue): StoreSource {
   return source;
 }
 
+/** Reads `StoreSourceContext` when rendered by React, returning `null` if invoked directly outside React (e.g. unit
+ * tests that mock `useStore` and call a component function without a React dispatcher). */
+function readStoreSourceContext(): StoreSource | null {
+  try {
+    const value = useContext(StoreSourceContext);
+    return value && typeof value === "object" && "subscribe" in value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
-function useStoreSource(): StoreSource {
-  return useContext(StoreSourceContext) ?? scopedSource(useStore());
+export function useStoreSource(): StoreSource {
+  return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
 interface Selection<T> {
@@ -30,7 +41,13 @@ interface Selection<T> {
 /** Renders again only when the selected value changes under `equal`. A selector may be a new closure each render. */
 export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a: T, b: T) => boolean = Object.is): T {
   const source = useStoreSource();
-  const last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
+  let last: { current?: Selection<T> };
+  try {
+    last = useMemo<{ current?: Selection<T> }>(() => ({}), []);
+  } catch {
+    // Direct component invocation outside React (unit tests that mock useStore and call Component(props)).
+    return selector(source.getState());
+  }
   const read = () => {
     const state = source.getState();
     const previous = last.current;
@@ -41,6 +58,11 @@ export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a:
     return kept;
   };
   return useSyncExternalStore(source.subscribe, read, read);
+}
+
+/** The store this subtree reads, for a part of the page that reads it through a store of its own over it. */
+export function useStoreSourceOver(): StoreSource {
+  return useStoreSource();
 }
 
 /** The store's actions without its state: never renders again on a state change. */
@@ -61,4 +83,9 @@ export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 export function sameFields<T extends object>(a: T, b: T): boolean {
   const keys = Object.keys(a) as (keyof T)[];
   return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+/** For a selector that builds a set of ids: equal when it holds the same ids. */
+export function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id));
 }

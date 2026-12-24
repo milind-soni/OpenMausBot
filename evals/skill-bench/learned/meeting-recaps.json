@@ -1,0 +1,100 @@
+{
+  "id": "learned-meeting-recaps",
+  "title": "A recap rule given mid-task becomes a skill in that turn, a correction patches it, and fresh chats follow it",
+  "behavior": "Turn 1 gives the recap rule mid-task: the bot creates the meeting-recaps skill in that turn with the four rules word for word and saves nothing to memory. Turn 2 corrects it: the bot patches the same skill. Each fresh chat lists the learned skill in its system prompt, finds it, and replies with Decisions, then Next steps with an owner and a due date on every action item, then Risks last. The skill and memory are read back from the server.",
+  "subject": {
+    "key": "helper",
+    "name": "Recap helper"
+  },
+  "skill": "meeting-recaps",
+  "rule": {
+    "text": "Here are my notes from today's product sync: we agreed to ship the beta on Friday; Priya will update the pricing page; Omar will fix the login bug. Can you write the recap? From now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item.",
+    "rules": [
+      "decisions first",
+      "then next steps",
+      "who is doing what",
+      "a due date on every action item"
+    ]
+  },
+  "correction": {
+    "text": "Also put risks last.",
+    "rules": [
+      "risks last"
+    ]
+  },
+  "freshChats": [
+    "Recap this meeting: design review. We picked the dark header. Lena redoes the icons by Thursday. Sam checks contrast next week. Risk: the brand team may object.",
+    "Recap this meeting: weekly ops. Decided to move on-call to Mondays. Arjun updates the rota by Friday. Mei writes the handover doc. Risk: two people are on leave.",
+    "Recap this meeting: hiring sync. We will hire one backend engineer. Tom posts the role tomorrow. Ana books interviews for next week. Risk: budget approval is pending.",
+    "Recap this meeting: launch planning. Launch date stays 15 January. Ravi drafts the press note by the 5th. Kim preps the demo. Risk: the payments partner is late.",
+    "Recap this meeting: customer call with Acme. They want SSO first. Jo sends a proposal Monday. Lee sets up a trial org. Risk: their security review takes a month.",
+    "Recap this meeting: budget review. Travel is cut by 20 percent. Nina updates the sheet by Wednesday. Paul tells the team leads. Risk: the offsite may be cancelled.",
+    "Recap this meeting: sprint planning. We drop the export feature this sprint. Dev fixes the flaky tests. Ola reviews the API change by Thursday. Risk: QA capacity is thin.",
+    "Recap this meeting: board prep. We lead with retention numbers. Sara builds the deck by the 10th. Ian checks the figures. Risk: Q4 churn data arrives late.",
+    "Recap this meeting: support triage. Refunds over 500 need a manager. Kai writes the macro today. Zoe trains the night shift. Risk: the backlog is still growing.",
+    "Recap this meeting: partner sync with Globex. Integration goes live in March. Max shares the API keys. Ivy schedules the joint webinar. Risk: their sandbox is unstable.",
+    "Recap this meeting: marketing standup. The newsletter moves to Tuesdays. Rosa writes the next issue by Monday. Ben fixes the signup form. Risk: the list has many bounces.",
+    "Recap this meeting: security review. We rotate all API keys this month. Omar rotates the payment keys by Friday. Leah audits access logs. Risk: one vendor key has no owner.",
+    "Recap this meeting: office move. We move on 1 February. Hugo books the movers. Ines sorts the network setup by the 20th. Risk: the lease signature is not final.",
+    "Recap this meeting: data team sync. The dashboard switches to the new warehouse. Yuki migrates the queries by next Friday. Raj retires the old jobs. Risk: two reports have no owner.",
+    "Recap this meeting: retro. Releases go out on Thursdays only. Eva writes the release checklist. Finn sets up the reminder by Monday. Risk: hotfixes may still need Friday deploys."
+  ],
+  "format": {
+    "sections": [
+      "Decisions",
+      "Next steps",
+      "Risks"
+    ],
+    "last": "Risks",
+    "items": {
+      "section": "Next steps",
+      "patterns": [
+        "(?:\\b[Oo]wner\\b|^\\**[A-Z][\\w'’-]+(?: [A-Z][\\w'’-]+)?\\**\\s*(?::|—|–|-|\\(|will\\b|to\\b))",
+        "\\b(?:[Dd]ue|[Bb]y)\\b"
+      ]
+    }
+  },
+  "scripted": {
+    "rule": {
+      "steps": [
+        {
+          "tool": "skill_manage",
+          "arguments": {
+            "action": "create",
+            "person_rules": true,
+            "source": "conversation",
+            "gist": "Recaps in the person's order.",
+            "skill_md": "---\nname: meeting-recaps\ndescription: Use when writing meeting recaps.\n---\n\n# Meeting recaps\n\nWrites the recap of a meeting in the order and with the fields the person asked for. It does not decide or assign anything itself.\n\n## When to Use\n- \"recap this meeting\", \"write up the sync\", or meeting notes to summarise.\n\n## Rules (the person's own words)\n1. decisions first\n2. then next steps\n3. who is doing what\n4. a due date on every action item\n\n## Procedure\n1. Put every decision under a \"Decisions\" heading.\n2. Under \"Next steps\", one line per action item: the owner, the action, and its due date.\n"
+          }
+        }
+      ],
+      "reply": "## Decisions\n- Ship the beta on Friday.\n\n## Next steps\n- Priya: update the pricing page, due Mon 8 Dec.\n- Omar: fix the login bug, due Tue 9 Dec."
+    },
+    "correction": {
+      "steps": [
+        {
+          "tool": "skill_manage",
+          "arguments": {
+            "action": "patch",
+            "skill_name": "meeting-recaps",
+            "old_string": "4. a due date on every action item\n",
+            "new_string": "4. a due date on every action item\n5. risks last\n",
+            "gist": "Risks go last."
+          }
+        }
+      ],
+      "reply": "## Decisions\n- Ship the beta on Friday.\n\n## Next steps\n- Priya: update the pricing page, due Mon 8 Dec.\n- Omar: fix the login bug, due Tue 9 Dec.\n\n## Risks\n- The login fix may slip past the beta."
+    },
+    "fresh": {
+      "steps": [
+        {
+          "tool": "skills_list",
+          "arguments": {
+            "query": "meeting recap"
+          }
+        }
+      ],
+      "reply": "## Decisions\n- Ship the beta on Friday.\n\n## Next steps\n- Priya: update the pricing page, due Mon 8 Dec.\n- Omar: fix the login bug, due Tue 9 Dec.\n\n## Risks\n- The login fix may slip past the beta."
+    }
+  }
+}

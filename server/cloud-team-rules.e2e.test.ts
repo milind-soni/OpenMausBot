@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, teamPolicyFingerprint } from "./cloud-team-policy.ts";
+import { TEAM_POLICY_ADMIN_PATH, TEAM_POLICY_FILE, TEAM_POLICY_SUPPORTS, teamPolicyFingerprint } from "./cloud-team-policy.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -338,3 +338,61 @@ it("require a fresh policy: with none to be had, new turns are refused in plain 
   await dumped(owner, "rules lifted", () => engineRan());
   expect(engineRan()).toBe(true);
 }, hostTimeout(120_000));
+
+it("the team's coordination rules: a floor the app shows, an exception past the department rule, a block that beats it, and a roster only when asked", async () => {
+  const create = async (name: string, section: string) => {
+    const made = await team.as(owner, "POST", "/api/bots", { name, section, visibility: "everyone" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body.bot.id as string;
+  };
+  const builder = await create("Builder", "Engineering"), finder = await create("Finder", "Research");
+  const ask = async (from: string, to: string) => {
+    const thread = await team.as(owner, "POST", `/api/bots/${from}/tasks`, { title: "asks across" });
+    const capability = await team.capability(from, thread.body.task.threadId);
+    const asked = await fetch(`${team.base}/api/internal/coordinate-bots`, { method: "POST", headers: { authorization: `Bearer ${capability}`, "content-type": "application/json" },
+      body: JSON.stringify({ botIds: [to], message: "Please check this.", reply: "none" }) });
+    return { status: asked.status, words: await asked.text() };
+  };
+  expect(admin.reports.at(-1)).toMatchObject({ supports: [...TEAM_POLICY_SUPPORTS] });
+  expect(admin.reports.some((report) => "roster" in report), "an Admin that never asked gets no roster").toBe(false);
+
+  // A new Team Cloud runs through Chiefs, and neither department has one: Builder can't reach Finder on its own.
+  const walled = await ask(builder, finder);
+  expect(walled.status, walled.words).toBeGreaterThanOrEqual(400);
+  expect(walled.words).toMatch(/through their Chiefs/);
+
+  // The floor: the app's own choice is looser, the team runs the stricter one and the app says so.
+  expect((await team.as(owner, "PUT", "/api/sidebar-sections/coordination", { reach: "open", enabled: false, mode: "all" })).status).toBe(200);
+  await rules({ coordination: { reach: "closed" } });
+  const meta = (await team.as(owner, "GET", "/api/sidebar-sections/meta")).body;
+  expect([meta.coordination.reach, meta.ruleFloor]).toEqual(["open", "closed"]);
+  expect((await ask(builder, finder)).words).toMatch(/don't hand work to each other/);
+
+  // "Also works with" lets Builder past the department rule to Finder, one way only.
+  await rules({ coordination: { reach: "closed", bots: { [builder]: { also: [finder] } } } });
+  const across = await ask(builder, finder);
+  expect(across.status, across.words).toBeLessThan(400);
+  expect((await ask(finder, builder)).status).toBeGreaterThanOrEqual(400);
+
+  // A block beats the exception, and says it is the team's rules.
+  await rules({ coordination: { reach: "closed", blocked: [["Engineering", "Research"]], bots: { [builder]: { also: [finder] } } } });
+  const blocked = await ask(builder, finder);
+  expect(blocked.status, blocked.words).toBeGreaterThanOrEqual(400);
+  expect(blocked.words).toMatch(/team's rules keep Engineering from handing work to Research/);
+
+  // Asked for it, the Cloud reports its departments and bots: names only.
+  const asked = publish({ coordination: { reach: "closed" } })!;
+  admin.answer = { ...admin.answer, body: { policy: asked, wants: ["roster"] } };
+  await nudged(asked.fingerprint);
+  await expect.poll(() => (admin.reports.at(-1) as { roster?: unknown }).roster ?? null, { timeout: 15_000, interval: 50 }).not.toBeNull();
+  const roster = (admin.reports.at(-1) as unknown as { roster: { departments: string[]; bots: Record<string, unknown>[]; models?: { engine: string; id: string; label: string }[] } }).roster;
+  // The models its bots can run on, by engine, for the Roles card's picker.
+  await expect.poll(async () => { await team.signed("POST", "/api/cloud/team/policy-changed", {}); return ((admin.reports.at(-1) as { roster?: { models?: unknown[] } }).roster?.models ?? []).length; }, { timeout: 15_000, interval: 300 }).toBeGreaterThan(0);
+  expect((admin.reports.at(-1) as unknown as { roster: { models: { engine: string }[] } }).roster.models[0]).toMatchObject({ engine: "claudeAgent", id: expect.any(String), label: expect.any(String) });
+  expect(roster.departments).toEqual(expect.arrayContaining(["Engineering", "Research"]));
+  expect(roster.bots).toEqual(expect.arrayContaining([{ id: builder, name: "Builder", department: "Engineering", chief: false }]));
+  expect(JSON.stringify(roster)).not.toMatch(/@acme\.test/);
+
+  await rules(null);
+  expect((await team.as(owner, "GET", "/api/sidebar-sections/meta")).body.ruleFloor).toBeUndefined();
+}, hostTimeout(180_000));

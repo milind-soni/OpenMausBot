@@ -41,6 +41,10 @@ export const localVmConfigSchema = z.object({
   cpus: z.number().int().min(MIN_DESKTOP_CPUS).max(MAX_DESKTOP_CPUS).optional(),
 });
 
+export const perBotLocalVmConfigSchema = z.object({
+  keepDesktopRunning: z.boolean().optional(),
+});
+
 export function localVmMode(cfg: AppConfig): "shared" | "per-bot" | "pool" {
   return cfg.localVm?.mode ?? DEFAULT_LOCAL_VM_MODE;
 }

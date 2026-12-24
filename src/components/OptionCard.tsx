@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
-import { useStore, visibleMessages, type Message } from "@/state/store";
+import { visibleMessages, type Message } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { mcpRequestActionLabel } from "@/lib/mcp-request-label";
@@ -39,18 +40,26 @@ export function OptionCard({
   message: Message;
   groupId?: string;
 }) {
-  const { state, dispatch } = useStore();
   const [custom, setCustom] = useState("");
   const card = message.card;
-  const bot = state.bots.find((candidate) => candidate.id === botId);
-  const panel = state.forkPanel;
-  const transcript = panel && panel.threadId === threadId && panel.kind === (groupId ? "group" : "bot") && panel.ownerId === (groupId ?? botId)
-    ? visibleMessages(panel)
-    : groupId
-      ? state.groups.find((group) => group.id === groupId && group.threadId === threadId)?.messages ?? []
-      : bot && (!threadId || bot.threadId === threadId) ? visibleMessages(bot) : [];
+  const dispatch = useStoreDispatch();
+  const { botColor, hiddenOnboarding, quiet } = useStoreSelector((state) => {
+    const bot = state.bots.find((candidate) => candidate.id === botId);
+    const panel = state.forkPanel;
+    const transcript = panel && panel.threadId === threadId && panel.kind === (groupId ? "group" : "bot") && panel.ownerId === (groupId ?? botId)
+      ? visibleMessages(panel)
+      : groupId
+        ? state.groups.find((group) => group.id === groupId && group.threadId === threadId)?.messages ?? []
+        : bot && (!threadId || bot.threadId === threadId) ? visibleMessages(bot) : [];
+    const index = transcript.findIndex((entry) => entry.id === message.id);
+    return {
+      botColor: bot?.color,
+      hiddenOnboarding: shouldHideOnboardingCard(message, transcript),
+      quiet: Boolean(card && !card.answered && index >= 0 && transcript.slice(index + 1).some((later) => later.role === "user" && later.kind === "text")),
+    };
+  }, sameFields);
   // Full thread, not the mounted window: a search-focus slice can omit the later message that hides this quiz.
-  if (!card || shouldHideOnboardingCard(message, transcript) || (card.requestId && card.dismissed && card.answered)) return null;
+  if (!card || hiddenOnboarding || (card.requestId && card.dismissed && card.answered)) return null;
 
   const options = parseChoices(card.options, MAX_CHOICES) ?? [];
   const optionLabel = (option: string): string => {
@@ -59,8 +68,6 @@ export function OptionCard({
     return option === options[0] ? mcpRequestActionLabel(card.mcpRequest.action) : option;
   };
   const labels = options.map(optionLabel);
-  const index = transcript.findIndex((entry) => entry.id === message.id);
-  const quiet = !card.answered && index >= 0 && transcript.slice(index + 1).some((later) => later.role === "user" && later.kind === "text");
 
   const answer = (text: string) => {
     if (!text.trim()) return;
@@ -113,7 +120,7 @@ export function OptionCard({
           <AskReply
             label={t("onboarding.card.custom")}
             placeholder={t(options.length ? "question.somethingElse" : "onboarding.card.custom")}
-            color={bot?.color}
+            color={botColor}
             value={custom}
             onChange={setCustom}
             onSend={answer}

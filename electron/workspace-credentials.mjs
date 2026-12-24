@@ -5,6 +5,7 @@ export const WORKSPACE_CREDENTIALS = [
   { section: "anthropic", field: "key", name: "anthropicApiKey", env: "OMB_ANTHROPIC_API_KEY" },
   { section: "openrouter", field: "key", name: "openrouterApiKey", env: "OMB_OPENROUTER_API_KEY" },
   { section: "mistral", field: "key", name: "mistralApiKey", env: "MISTRAL_API_KEY" },
+  { section: "minimax", field: "key", name: "minimaxApiKey", env: "OMB_MINIMAX_API_KEY" },
   { section: "cerebras", field: "key", name: "cerebrasApiKey", env: "CEREBRAS_API_KEY" },
   { section: "groq", field: "key", name: "groqApiKey", env: "OMB_GROQ_API_KEY" },
   { section: "greenference", field: "key", name: "greenferenceApiKey", env: "OMB_GREENFERENCE_API_KEY" },
@@ -17,6 +18,7 @@ export const WORKSPACE_CREDENTIALS = [
   { section: "tts", field: "key", name: "ttsKey", env: "OMB_TTS_KEY" },
   { section: "tts", field: "fishKey", name: "fishAudioKey", env: "OMB_FISH_AUDIO_API_KEY" },
   { section: "tts", field: "geminiKey", name: "geminiTtsKey", env: "OMB_GEMINI_API_KEY" },
+  { section: "tts", field: "cartesiaKey", name: "cartesiaTtsKey", env: "OMB_CARTESIA_API_KEY" },
   { section: "decider", field: "key", name: "jevApiKey", env: "OMB_JEV_API_KEY" },
   { section: "decider", field: "openrouterKey", name: "openrouterDeciderKey", env: "OMB_OPENROUTER_DECIDER_KEY" },
   { section: "decider", field: "workersAiToken", name: "workersAiToken", env: "OMB_WORKERS_AI_TOKEN" },
@@ -27,6 +29,7 @@ export const WORKSPACE_CREDENTIALS = [
   { section: "live", field: "key", name: "openaiLiveKey", env: "OMB_OPENAI_LIVE_KEY" },
   { section: "treg", field: "key", name: "tregApiKey", env: "OMB_TREG_KEY" },
   { section: "postiz", field: "key", name: "postizApiKey", env: "OMB_POSTIZ_API_KEY" },
+  { section: "hindsight", field: "key", name: "hindsightApiKey", env: "OMB_HINDSIGHT_API_KEY" },
   { section: "opencodeGo", field: "apiKey", name: "opencodeGoApiKey", env: "OPENCODE_API_KEY" },
 ];
 

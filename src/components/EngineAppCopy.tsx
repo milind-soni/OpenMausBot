@@ -1,7 +1,8 @@
 // An engine whose CLI runs the copy OpenMausBot installed: the person's terminal does not reach it, so it is
 // finished here, never with a terminal step.
+import { useStoreDispatch } from "@/state/store-select";
 import { Check, KeyRound, X } from "lucide-react";
-import { useStore, type InstanceInfo } from "@/state/store";
+import { type InstanceInfo } from "@/state/store";
 import { dismissAppCopySwitch, useAppCopySwitch } from "@/state/engine-install";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -31,7 +32,7 @@ export function AppCopyNotice({ instance, className }: { instance: InstanceInfo;
 
 /** Installed but not signed in. Only OpenCode ships such a build today, and its free models need no account. */
 export function AppCopySetup({ instance, className, unframed }: { instance: InstanceInfo; className?: string; unframed: boolean }) {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const remote = window.ogb?.remoteClient?.active === true;
   return (
     <div data-engine-setup-app-copy className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>

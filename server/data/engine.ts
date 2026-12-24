@@ -9,8 +9,9 @@ import type * as DuckDB from "@duckdb/node-api";
 import { DATA_LIMITS, DATA_RESULTS_SCHEMA } from "../../shared/data-surface.ts";
 import { botFolder as defaultBotFolder } from "../bot-folder.ts";
 import { boxCpus } from "../box-cpus.ts";
-import { boxMemory } from "../box-memory.ts";
+import { boxMemory, isSmallBox } from "../box-memory.ts";
 import { DATA_DIR } from "../config.ts";
+import { instanceSlots, InstanceBudget, type BudgetHolder } from "./instance-budget.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
 import { preparePageQuery } from "./page-query.ts";
 import {
@@ -53,10 +54,14 @@ export interface DataEngineOptions {
   env?: NodeJS.ProcessEnv;
   idleMs?: number;
   binding?: Binding;
-  /** Tests: the wait before a status read's answer is confirmed by loading the binding. */
+  /** Tests: the wait before a status read that found no binding files is confirmed by loading the binding. */
   confirmInstalledMs?: number;
   /** Tests: the look for the binding's files. */
   filesFound?: (directory: string | null) => boolean;
+  /** Tests: the box's memory in bytes. */
+  memoryBytes?: number;
+  /** Tests: how long an opening waits for a busy instance on a full small box. */
+  budgetWaitMs?: number;
 }
 
 /** Null means the server's own node_modules. */
@@ -78,7 +83,7 @@ function loadBinding(directory: string | null): Binding {
   return nativeRequire(directory)("@duckdb/node-api") as Binding;
 }
 
-/** A status read asks before anything needs the binding; this long after, the binding is loaded to confirm the answer. */
+/** A status read that found no binding files is confirmed by loading the binding this long after. */
 export const CONFIRM_INSTALLED_MS = 5_000;
 
 /** Whether this platform's binding files are where the loader would look, found without loading them. */
@@ -94,16 +99,20 @@ export function bindingFilesFound(directory: string | null): boolean {
 }
 
 /** DuckDB's defaults assume it owns the machine (80 % of RAM, every core), and a native OOM takes the server down. A
- * container's limits count, not its host's: each thread also counts against the container's pids limit. */
+ * container's limits count, not its host's: each thread also counts against the container's pids limit. Each bot that
+ * uses data has an instance of its own, so on a small box each gets SMALL_BOX_DUCKDB_MIB and two threads (about 96 MiB a
+ * thread) and spills to its temp folder past that. */
+export const SMALL_BOX_DUCKDB_MIB = 192;
 export function instanceSettings(folder: string, dataDir: string, duckdbVersion: string, env: NodeJS.ProcessEnv = process.env,
   box: { cpus: number; memoryBytes: number } = { cpus: boxCpus(), memoryBytes: boxMemory().bytes }): Record<string, string> {
+  const small = isSmallBox(box.memoryBytes);
   const quarterOfRam = Math.floor(box.memoryBytes / 4);
-  const memoryMiB = Math.max(256, Math.floor(Math.min(2 * 1024 ** 3, quarterOfRam) / 1024 ** 2));
+  const memoryMiB = small ? SMALL_BOX_DUCKDB_MIB : Math.max(256, Math.floor(Math.min(2 * 1024 ** 3, quarterOfRam) / 1024 ** 2));
   return {
     memory_limit: env.OMB_DUCKDB_MEMORY_LIMIT || `${memoryMiB}MiB`,
     temp_directory: join(folder, DATA_TMP_DIR),
     max_temp_directory_size: env.OMB_DUCKDB_MAX_TEMP_SIZE || "20GB",
-    threads: String(Math.max(1, Math.min(4, Math.floor(box.cpus) || 1))),
+    threads: String(Math.max(1, Math.min(small ? 2 : 4, Math.floor(box.cpus) || 1))),
     // Extensions are tied to the exact DuckDB version.
     extension_directory: join(dataDir, "duckdb-extensions", duckdbVersion),
     autoinstall_known_extensions: "false",
@@ -299,13 +308,14 @@ function formatEpoch(seconds: number, dateOnly: boolean): string {
   return dateOnly ? iso.slice(0, 10) : iso.slice(0, 16).replace("T", " ");
 }
 
-class BotDb implements BotDatabase {
+class BotDb implements BotDatabase, BudgetHolder {
   private state: Promise<Open> | null = null;
   private closing: Promise<DataShut> | null = null;
   /** The instance a close could not let go of: still open on the file, so the next statement uses it, never a second one. */
   private kept: Promise<Open> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private inFlight = 0;
+  lastUsed = 0;
   private readonly statsCache = new Map<string, DataColumnStats>();
   private statsRevision = 0;
 
@@ -332,8 +342,16 @@ class BotDb implements BotDatabase {
     const binding = this.engine.binding();
     const folder = this.engine.folder(this.botId);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env);
-    const instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
+    const memoryBytes = this.engine.memoryBytes();
+    const settings = instanceSettings(folder, this.engine.dataDir, binding.version(), this.engine.env, { cpus: boxCpus(), memoryBytes });
+    await this.engine.budget(memoryBytes).admit(this);
+    let instance: DuckDB.DuckDBInstance;
+    try {
+      instance = await binding.DuckDBInstance.create(join(folder, DATA_DB_FILE), settings);
+    } catch (error) {
+      this.engine.budget(memoryBytes).release(this);
+      throw error;
+    }
     let bot: DuckDB.DuckDBConnection | undefined;
     let panel: DuckDB.DuckDBConnection | undefined;
     let page: DuckDB.DuckDBConnection | undefined;
@@ -351,11 +369,13 @@ class BotDb implements BotDatabase {
       panel?.closeSync();
       page?.closeSync();
       instance.closeSync();
+      this.engine.budget(memoryBytes).release(this);
       throw error;
     }
   }
 
   private touch(): void {
+    this.lastUsed = Date.now();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
@@ -363,6 +383,12 @@ class BotDb implements BotDatabase {
       else void this.close();
     }, this.engine.idleMs);
     this.idleTimer.unref();
+  }
+
+  /** In flight from its first statement to its last, so the budget never closes the instance between them. */
+  private async hold<T>(work: () => Promise<T>): Promise<T> {
+    this.inFlight++;
+    try { return await work(); } finally { this.inFlight--; this.touch(); if (this.inFlight === 0) this.engine.settled(); }
   }
 
   private async statement<T>(connection: DataConnection, sql: string, options: { timeoutMs?: number; signal?: AbortSignal }, work: (open: Open, conn: DuckDB.DuckDBConnection) => Promise<T>): Promise<T> {
@@ -379,6 +405,7 @@ class BotDb implements BotDatabase {
     } finally {
       this.inFlight--;
       this.touch();
+      if (this.inFlight === 0) this.engine.settled();
     }
   }
 
@@ -413,7 +440,8 @@ class BotDb implements BotDatabase {
     return { columns: this.resultColumns(result), rows, rowCount: result.rowCount, truncated: rows.length < result.rowCount, elapsedMs: Math.round(performance.now() - started) };
   }
 
-  async run(sql: string, options: RunOptions): Promise<RunResult> {
+  run(...args: Parameters<BotDb["runHeld"]>) { return this.hold(() => this.runHeld(...args)); }
+  private async runHeld(sql: string, options: RunOptions): Promise<RunResult> {
     const maxRows = options.maxRows === undefined ? Infinity : Math.max(0, options.maxRows);
     await this.loadExtensions(options);
     return this.statement(options.connection, sql, options, (open, conn) => this.read(open, conn, sql, maxRows));
@@ -534,7 +562,8 @@ class BotDb implements BotDatabase {
     return closeNames(table, entries.map((entry) => this.displayName(entry)));
   }
 
-  async resolveTable(name: string, connection: DataConnection = "panel"): Promise<string> {
+  resolveTable(...args: Parameters<BotDb["resolveTableHeld"]>) { return this.hold(() => this.resolveTableHeld(...args)); }
+  private async resolveTableHeld(name: string, connection: DataConnection = "panel"): Promise<string> {
     const entry = await this.lookup(name, connection);
     const open = await this.open();
     return this.qualified(entry, open.reserved);
@@ -586,7 +615,8 @@ class BotDb implements BotDatabase {
     return `(${text}) AS omb_described`;
   }
 
-  async describe(target: string, options: RunOptions): Promise<DescribeResult> {
+  describe(...args: Parameters<BotDb["describeHeld"]>) { return this.hold(() => this.describeHeld(...args)); }
+  private async describeHeld(target: string, options: RunOptions): Promise<DescribeResult> {
     const from = await this.source(target, options.connection);
     const all = await this.columnsOf(options.connection, from, options);
     const profiled = all.slice(0, DATA_LIMITS.describeColumnsMax);
@@ -605,7 +635,8 @@ class BotDb implements BotDatabase {
     return { rowCount, columns: [...columns, ...all.slice(DATA_LIMITS.describeColumnsMax)] };
   }
 
-  async stats(table: string, options: { signal?: AbortSignal } = {}): Promise<DataColumnStats> {
+  stats(...args: Parameters<BotDb["statsHeld"]>) { return this.hold(() => this.statsHeld(...args)); }
+  private async statsHeld(table: string, options: { signal?: AbortSignal } = {}): Promise<DataColumnStats> {
     const revision = this.statsRevision;
     const entry = await this.lookup(table);
     const open = await this.open();
@@ -627,7 +658,8 @@ class BotDb implements BotDatabase {
     return stats;
   }
 
-  async histogram(table: string, column: string, options: { bins?: number; signal?: AbortSignal } = {}): Promise<DataHistogram> {
+  histogram(...args: Parameters<BotDb["histogramHeld"]>) { return this.hold(() => this.histogramHeld(...args)); }
+  private async histogramHeld(table: string, column: string, options: { bins?: number; signal?: AbortSignal } = {}): Promise<DataHistogram> {
     const entry = await this.lookup(table);
     const open = await this.open();
     const from = this.qualified(entry, open.reserved);
@@ -671,7 +703,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
     return result;
   }
 
-  async page(target: string, options: { offset: number; limit: number; sort?: { column: string; direction: "asc" | "desc" }; filter?: string; filterColumn?: string; signal?: AbortSignal }): Promise<DataPage> {
+  page(...args: Parameters<BotDb["pageHeld"]>) { return this.hold(() => this.pageHeld(...args)); }
+  private async pageHeld(target: string, options: { offset: number; limit: number; sort?: { column: string; direction: "asc" | "desc" }; filter?: string; filterColumn?: string; signal?: AbortSignal }): Promise<DataPage> {
     const entry = await this.lookup(target);
     const open = await this.open();
     const from = this.qualified(entry, open.reserved);
@@ -707,7 +740,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
     });
   }
 
-  async listTables(): Promise<Array<{ name: string; sqlName?: string; rowCount: number; columns: DataColumn[] }>> {
+  listTables(...args: Parameters<BotDb["listTablesHeld"]>) { return this.hold(() => this.listTablesHeld(...args)); }
+  private async listTablesHeld(): Promise<Array<{ name: string; sqlName?: string; rowCount: number; columns: DataColumn[] }>> {
     const entries = (await this.catalog()).filter((entry) => entry.schema !== DATA_RESULTS_SCHEMA);
     if (!entries.length) return [];
     const open = await this.open();
@@ -757,8 +791,10 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
       let open: Open;
       try { open = await pending; } catch { return CLOSED; }
       const shut = await this.closeOpen(open);
-      if (shut.closed) this.kept = null;
-      else {
+      if (shut.closed) {
+        this.kept = null;
+        this.engine.released(this);
+      } else {
         this.kept = pending;
         if (!this.state) this.state = pending;
       }
@@ -790,15 +826,24 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
   get isOpen(): boolean {
     return this.state !== null;
   }
+
+  get idle(): boolean {
+    return this.state !== null && this.inFlight === 0;
+  }
 }
 
 class Engine implements DataEngine {
   private readonly databases = new Map<string, BotDb>();
   private loaded: { binding: Binding } | { reason: string } | null = null;
+  /** What installed() answered before anything loaded the binding; null until it is asked. */
+  private told: boolean | null = null;
   private confirming: ReturnType<typeof setTimeout> | null = null;
   private readonly installedListeners = new Set<() => void>();
   private readonly confirmInstalledMs: number;
   private readonly filesFound: (directory: string | null) => boolean;
+  private readonly boxBytes: number | undefined;
+  private readonly budgetWaitMs: number | undefined;
+  private instanceBudget: InstanceBudget | null = null;
   readonly env: NodeJS.ProcessEnv;
   readonly dataDir: string;
   readonly idleMs: number;
@@ -811,6 +856,8 @@ class Engine implements DataEngine {
     this.confirmInstalledMs = options.confirmInstalledMs ?? CONFIRM_INSTALLED_MS;
     this.filesFound = options.filesFound ?? bindingFilesFound;
     this.folder = options.botFolder ?? defaultBotFolder;
+    this.boxBytes = options.memoryBytes;
+    this.budgetWaitMs = options.budgetWaitMs;
     if (options.binding) this.loaded = { binding: options.binding };
   }
 
@@ -827,7 +874,25 @@ class Engine implements DataEngine {
         : "Run pnpm install, or set OMB_DUCKDB_DIR to a folder holding node_modules/@duckdb.";
       this.loaded = { reason: `DuckDB did not load ${where}: ${detail}. ${action}` };
     }
+    if (this.told !== null && this.told !== ("binding" in this.loaded)) queueMicrotask(() => { for (const listener of this.installedListeners) listener(); });
     return this.loaded;
+  }
+
+  memoryBytes(): number {
+    return this.boxBytes ?? boxMemory().bytes;
+  }
+
+  budget(memoryBytes: number): InstanceBudget {
+    this.instanceBudget ??= new InstanceBudget(instanceSlots(memoryBytes, SMALL_BOX_DUCKDB_MIB * 1024 ** 2, this.env), this.budgetWaitMs);
+    return this.instanceBudget;
+  }
+
+  settled(): void {
+    this.instanceBudget?.settled();
+  }
+
+  released(db: BotDb): void {
+    this.instanceBudget?.release(db);
   }
 
   binding(): Binding {
@@ -843,9 +908,12 @@ class Engine implements DataEngine {
 
   installed(): boolean {
     if (this.loaded) return "binding" in this.loaded;
-    const found = this.filesFound(duckdbDirectory(this.env));
-    if (!this.confirming) {
-      this.confirming = setTimeout(() => { if ((this.unavailable() === null) !== found) for (const listener of this.installedListeners) listener(); }, this.confirmInstalledMs);
+    if (this.told !== null) return this.told;
+    const found = this.told = this.filesFound(duckdbDirectory(this.env));
+    // Files in place: the first statement loads the binding, and a load that fails tells the listeners then. Files not
+    // found hide the tools, so nothing would ever load them: that answer is confirmed by a load, which fails fast.
+    if (!found && !this.confirming) {
+      this.confirming = setTimeout(() => { this.load(); }, this.confirmInstalledMs);
       this.confirming.unref?.();
     }
     return found;

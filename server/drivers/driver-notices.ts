@@ -1,4 +1,5 @@
 export const DRIVER_NOTICE = {
+  "chat.notice.grokBuildPaidPlan": "Grok Build needs a paid plan. Upgrade this account or sign in with a different one.",
   "chat.notice.elicitationUrlDeclined": "{server} asked you to open a link to continue. OpenMausBot can't open it from here, so the request was declined. Open the link yourself, then ask the bot to try again.",
   "chat.notice.elicitationUrlDeclinedWithUrl": "{server} asked you to open a link to continue: {url}. OpenMausBot can't open it from here, so the request was declined. Open the link yourself, then ask the bot to try again.",
   "chat.notice.elicitationUrlDeclinedGeneric": "An MCP server asked you to open a link to continue. OpenMausBot can't open it from here, so the request was declined. Open the link yourself, then ask the bot to try again.",
@@ -18,5 +19,10 @@ export const DRIVER_NOTICE = {
   "chat.notice.codexModelUnavailable": "This model isn't available on your ChatGPT plan, so it's now hidden from this account's model list. Pick another model.",
   "chat.notice.codexElicitationDeclined": "{server} asked for input OpenMausBot can't show yet, so the request was declined.",
   "chat.notice.codexElicitationDeclinedGeneric": "An MCP server asked for input OpenMausBot can't show yet, so the request was declined.",
-  "chat.notice.usageLimitResets": "This {provider} account has reached its usage limit{detail}, which resets {resets}. Until then, switch this bot to another AI.",
+  "chat.notice.usageLimitResets": "Your {provider} usage limit is used up{detail}. It resets {resets}. This is {provider}'s limit, not your {app} plan. Until then, switch this bot to another AI.",
+  "chat.notice.usageLimitNoPlanResets": "Your {provider} usage limit is used up{detail}. It resets {resets}. Until then, switch this bot to another AI.",
+  "chat.notice.usageLimitAllowance": "Your {allowance} usage limit is used up on {provider}{detail}. This limit belongs to {allowance}, not your {app} plan. Wait for it to reset, or switch this bot to another AI.",
+  "chat.notice.usageLimitNoPlanAllowance": "Your {allowance} usage limit is used up on {provider}{detail}. Wait for it to reset, or switch this bot to another AI.",
+  "chat.notice.usageLimitAllowanceResets": "Your {allowance} usage limit is used up on {provider}{detail}. It resets {resets}. This limit belongs to {allowance}, not your {app} plan. Until then, switch this bot to another AI.",
+  "chat.notice.usageLimitNoPlanAllowanceResets": "Your {allowance} usage limit is used up on {provider}{detail}. It resets {resets}. Until then, switch this bot to another AI.",
 } as const;

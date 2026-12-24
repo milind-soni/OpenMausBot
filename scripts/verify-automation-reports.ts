@@ -68,7 +68,7 @@ try {
         const current = (await runsOf())[3];
         if (current?.status !== "running" || !existsSync(fixture.fixtureDumpPath)) return null;
         const launch = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-        return launch.mcpConfig?.mcpServers?.agents?.env?.OMB_THREAD_ID === current.threadId ? launch.mcpConfig.mcpServers.ogb.args.at(-1) as string : null;
+        return launch.mcpConfig?.mcpServers?.agents?.env?.OMB_THREAD_ID === current.threadId ? launch.askSocket as string : null;
       });
       broker = connect(started);
       broker.on("error", () => {});

@@ -135,6 +135,14 @@ describe("MemoryJournalList", () => {
     const markup = render(createElement(MemoryJournalList, { rows, botName: "Scout", reverting: "r1", onRevert: vi.fn(), now }));
     expect(markup).toContain("Undoing…");
   });
+
+  it("shows a refused Undo on the row it was pressed on", () => {
+    const refused = { id: "r1", message: "These lines were changed again later." };
+    const markup = render(createElement(MemoryJournalList, { rows, botName: "Scout", reverting: null, refused, onRevert: vi.fn(), now }));
+    expect(markup.match(/role="alert"/g)).toHaveLength(1);
+    expect(markup.indexOf(refused.message)).toBeGreaterThan(markup.indexOf("Scout added 2 lines"));
+    expect(markup.indexOf(refused.message)).toBeLessThan(markup.indexOf("Scout rewrote 1 line"));
+  });
 });
 
 describe("MemoryUpkeepCard", () => {
@@ -171,6 +179,18 @@ describe("MemoryUpkeepCard", () => {
     expect(failed).toContain('role="alert"');
     const off = render(createElement(MemoryUpkeepCard, { enabled: false, status: null, tidying: false, onToggle: noop, onTidy: noop, rooms }));
     expect(off).not.toContain("Learn from group chats");
+  });
+
+  it("shows Learn facts into About me beside upkeep, only while upkeep is on", () => {
+    const aboutMe = { enabled: true, onToggle: noop };
+    const on = render(createElement(MemoryUpkeepCard, { enabled: true, status: null, tidying: false, onToggle: noop, onTidy: noop, aboutMe }));
+    expect(on).toContain("Learn facts into About me");
+    expect(on).toContain("this bot still keeps its own notes and tidies them");
+    expect(on).toContain('aria-label="Learn facts into About me"');
+    const unchecked = render(createElement(MemoryUpkeepCard, { enabled: true, status: null, tidying: false, onToggle: noop, onTidy: noop, aboutMe: { ...aboutMe, enabled: false } }));
+    expect(unchecked).toMatch(/<button(?=[^>]*aria-label="Learn facts into About me")(?=[^>]*aria-checked="false")[^>]*>/);
+    const off = render(createElement(MemoryUpkeepCard, { enabled: false, status: null, tidying: false, onToggle: noop, onTidy: noop, aboutMe }));
+    expect(off).not.toContain("Learn facts into About me");
   });
 
   it("says under Learn from group chats when this bot's engine can't make the background call, and only then", () => {

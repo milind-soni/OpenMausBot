@@ -16,4 +16,28 @@ describe("the part of a period's dollars nobody is billed", () => {
     expect(asked).toEqual(["claude", "openai"]);
     expect(notBilledShare([], onPlan)).toEqual({ usd: 0, turns: 0 });
   });
+
+  it("prefers recorded row billing over live engine sign-in state", () => {
+    const asked: string[] = [];
+    const onPlan = (instanceId: string) => { asked.push(instanceId); return instanceId === "openai"; };
+    const rows: UsageRow[] = [
+      { ...row("claude", 0.75), billing: "subscription" },
+      { ...row("openai", 1.25), billing: "metered" },
+      { ...row("qwen", 2), billing: "local" },
+      row("openai", 0.5),
+    ];
+    expect(notBilledShare(rows, onPlan)).toEqual({ usd: 3.25, turns: 3, localUsd: 2, localTurns: 1 });
+    expect(asked).toEqual(["openai"]);
+  });
+
+  it("counts a turn split into a row per model once", () => {
+    const rows: UsageRow[] = [
+      { ...row("claude", 0.5), turnId: "turn-1", billing: "subscription" },
+      { ...row("claude", 0.25), turnId: "turn-1", model: "haiku", billing: "subscription" },
+      { ...row("qwen", 1), turnId: "turn-2", billing: "local" },
+      { ...row("qwen", 1), turnId: "turn-2", model: "small", billing: "local" },
+      { ...row("claude", 0.25), turnId: "turn-1", threadId: "other", billing: "subscription" },
+    ];
+    expect(notBilledShare(rows, () => false)).toEqual({ usd: 3, turns: 3, localUsd: 2, localTurns: 1 });
+  });
 });

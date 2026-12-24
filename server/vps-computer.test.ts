@@ -346,7 +346,7 @@ describe("VPS computer", () => {
     expect(probes.every(({ args }) => args.includes(CONTAINER_ID))).toBe(true);
     expect(probes.every(({ args }) => !args.includes(fake.name))).toBe(true);
     expect(probes.every(({ args }) => args.includes(`DISPLAY=${DISPLAY}`))).toBe(true);
-    expect(probes.every(({ args }) => args.includes("CUA_DRIVER_RS_TELEMETRY_ENABLED=0"))).toBe(true);
+    expect(probes.every(({ args }) => args.includes("CUA_DRIVER_RS_TELEMETRY_ENABLED=false") && args.includes("CUA_DRIVER_RS_UPDATE_CHECK=false"))).toBe(true);
     expect(fake.calls.some(({ args }) => args.includes("openmausbot-preview"))).toBe(false);
     expect(fake.calls.some(({ args }) => args.includes("--screenshot-out-file"))).toBe(false);
   });
@@ -681,7 +681,9 @@ describe("VPS computer", () => {
       "-e",
       "CUA_DRIVER_INSTALL_CHANNEL=python_package",
       "-e",
-      "CUA_DRIVER_RS_TELEMETRY_ENABLED=0",
+      "CUA_DRIVER_RS_TELEMETRY_ENABLED=false",
+      "-e",
+      "CUA_DRIVER_RS_UPDATE_CHECK=false",
       vpsContainerName(BOT_ID),
       "/usr/local/libexec/openmausbot/cua-driver",
       "mcp",
@@ -1106,6 +1108,26 @@ describe("VPS computer", () => {
     const afterMissing = await vpsComputerAction("remove", CONFIG, BOT_ID, absent.runner);
     expect(afterMissing.container).toBe("missing");
     expect(absent.calls.some(({ args }) => args[2] === "rm")).toBe(false);
+  });
+
+  it("stops a managed container even when its image is outdated or missing, while refusing unowned containers", async () => {
+    const missingNewImage = fixture({ image: false, environmentId: vpsEnvironmentId() });
+    const idleStopped = await vpsComputerAction("stop", CONFIG, BOT_ID, missingNewImage.runner, () => true);
+    expect(idleStopped.container).toBe("stopped");
+    expect(missingNewImage.calls.some(({ args }) => args[2] === "stop" && args[3] === CONTAINER_ID)).toBe(true);
+
+    const stale = fixture({ containerImageId: `sha256:${"c".repeat(64)}` });
+    const manualStopped = await vpsComputerAction("stop", CONFIG, BOT_ID, stale.runner);
+    expect(manualStopped.container).toBe("stopped");
+    expect(stale.calls.some(({ args }) => args[2] === "stop" && args[3] === CONTAINER_ID)).toBe(true);
+
+    const unowned = fixture({ managed: false });
+    await expect(vpsComputerAction("stop", CONFIG, BOT_ID, unowned.runner)).rejects.toThrow(/did not create/);
+    expect(unowned.calls.some(({ args }) => args[2] === "stop")).toBe(false);
+
+    const foreign = fixture({ environmentId: "11111111-2222-4333-8444-555555555555" });
+    await expect(vpsComputerAction("stop", CONFIG, BOT_ID, foreign.runner)).rejects.toThrow(/did not create/);
+    expect(foreign.calls.some(({ args }) => args[2] === "stop")).toBe(false);
   });
 
   it("surfaces the supervisor error log when the desktop probe fails", async () => {

@@ -3,7 +3,7 @@ import type { ServerInputProblem, ServerTransport } from "./server-address.mjs";
 export type ServerProbeProblem = ServerInputProblem | "unreachable" | "dns" | "certificate" | "notMausBot" | "desktopApp" | "loopback" | "localNetwork"
   | "desktopAppTailnet" | "tailscaleOff" | "otherTailnet" | "tailnetBlocked" | "tailnetSilent";
 export type ServerProbe =
-  | { outcome: "found"; origin: string; label: string; version: string | null; transport: ServerTransport; code: string | null; credential: string | null }
+  | { outcome: "found"; origin: string; label: string; /** It said no name: `label` is its address. */ unnamed?: true; version: string | null; transport: ServerTransport; code: string | null; credential: string | null }
   | { outcome: "problem"; problem: ServerProbeProblem; host?: string; code?: string; reason?: "refused" | "timeout" };
 
 /** What the Connect sheet's Connect resolves with. */
@@ -26,3 +26,4 @@ export declare function createServerConnect(deps: {
   connect: (address: string, code?: string) => Promise<ConnectOutcome>;
   connectAsking: (input: string, name?: string) => Promise<boolean>;
 };
+export declare function failureKind(error: unknown): "dns" | "certificate" | "timeout" | "refused" | "noRoute" | "unreachable";

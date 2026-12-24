@@ -11,6 +11,7 @@ import {
   MEMORY_MAX_LINES,
   ensureWorkspace,
   isMemoryTopicName,
+  noteTopicWrite,
   workspaceDir,
 } from "./workspace.ts";
 
@@ -232,6 +233,8 @@ export interface MemoryWriteResult {
   hash: string;
 }
 
+export const overSizeLimit = (text: string) => Buffer.byteLength(text, "utf8") > MEMORY_FILE_MAX_BYTES;
+
 /** Atomic, 0600 and redacted; `expectedHash` refuses (409) a save over a write the caller has not seen. */
 export function writeMemoryDoc(
   botId: string,
@@ -243,15 +246,8 @@ export function writeMemoryDoc(
   ensureWorkspace(botId);
   if (ref.kind === "log" || ref.kind === "thread") mkdirSync(join(workspaceDir(botId), ...relativeSegments(ref).slice(0, -1)), { recursive: true, mode: 0o700 });
   const absolute = resolveMemoryPath(botId, path);
-  const after = redactSecretsInText(text);
+  const after = redactSecretsInText(text, botId);
   const bytes = Buffer.byteLength(after, "utf8");
-  if (bytes > MEMORY_FILE_MAX_BYTES) {
-    throw new MemoryStoreError(
-      "too-large",
-      413,
-      `memory files are capped at ${Math.round(MEMORY_FILE_MAX_BYTES / 1024)}KB — move longer notes into memory/<topic>.md files`,
-    );
-  }
   const current = readMemoryDoc(botId, path);
   if (opts.expectedHash !== undefined && opts.expectedHash !== current.hash) {
     throw new MemoryStoreError(
@@ -261,7 +257,16 @@ export function writeMemoryDoc(
       { currentHash: current.hash, current: current.text },
     );
   }
+  const trimsLog = ref.kind === "log" && bytes < Buffer.byteLength(current.text, "utf8");
+  if (bytes > MEMORY_FILE_MAX_BYTES && !trimsLog) {
+    throw new MemoryStoreError(
+      "too-large",
+      413,
+      `memory files are capped at ${Math.round(MEMORY_FILE_MAX_BYTES / 1024)}KB — move longer notes into memory/<topic>.md files`,
+    );
+  }
   writeFileAtomic(absolute, after, { mode: 0o600 });
+  noteTopicWrite(botId);
   return { path, before: current.exists ? current.text : null, after, hash: hashMemoryText(after) };
 }
 
@@ -273,6 +278,7 @@ export function deleteMemoryDoc(botId: string, path: string): { path: string; be
   const absolute = resolveMemoryPath(botId, path);
   const current = readMemoryDoc(botId, path);
   if (current.exists) unlinkSync(absolute);
+  noteTopicWrite(botId);
   return { path, before: current.exists ? current.text : null };
 }
 

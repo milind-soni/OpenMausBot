@@ -1,7 +1,7 @@
 # Browser-ready desktop packages
 
 Desktop installers include the pinned `agent-browser` engine and Chromium
-Headless Shell. A fresh installation needs no separate browser download.
+Headless Shell. The local browser can also download Chrome for Testing as described below.
 This is an automation browser, not a headed Google Chrome application.
 Browser access is on by default, both for the workspace (Settings) and for
 each bot (its computer panel); switching either off withholds the browser,
@@ -27,9 +27,17 @@ installation flow. Desktop packaging does not silently enlarge the npm tarball.
 
 ## Which Chrome the bots' browser runs
 
-agent-browser still drives every bot browser, but the browser it starts is a
-real Chrome whenever this machine has one, chosen once per machine
-(`server/browser/chrome/resolve.ts`):
+On Apple silicon Macs, the built-in local browser prefers **Chrome for Testing**
+over an unmanaged Google Chrome installation. The separate app keeps the
+bot's windows apart from Google Chrome in the Dock. The first use may download
+about 191 MB. Explicit browser paths still win. If the separate app cannot be
+prepared within half the startup budget or a profile needs a newer version, the local browser tries installed
+Chrome. It still refuses to open a profile with an older browser.
+To switch back, set `OMB_CHROME_PATH` to an unmanaged Chrome executable
+at least as new as the profile and restart OpenMausBot. Keep the profile intact.
+
+The underlying search order (`server/browser/chrome/resolve.ts`) also
+applies to Intel Macs and the agent-browser launcher:
 
 1. The person's installed **Google Chrome**, unless an organization manages it
    (`/Library/Managed Preferences/com.google.Chrome.plist`, the
@@ -60,7 +68,9 @@ unless a Chrome is named too.
 from the binary itself once per version: its own user agent without
 "HeadlessChrome", and its own client hints (brands, full version list,
 platform version, architecture). agent-browser runs a generated launcher
-(`browser/chrome-launcher.sh`, `.cmd` on Windows) that adds
+(`browser/chrome-launcher.sh`; on Windows a windowless program built once
+with the system's C# compiler, so no console opens, or `.cmd` where that
+cannot be built) that adds
 `--disable-blink-features=AutomationControlled`, that user agent, the primary
 display's size and, when OMB knows it, the language; on a server it also
 passes the server's `TZ`. A bot's Chrome never touches the person's keychain
@@ -94,9 +104,37 @@ That computer lends Chrome only by its own **Your Chrome** switch, off by
 default and dropped when lending is turned off; Chrome then travels over the
 device link, to the DevTools port the computer finds itself, and only the
 person's own conversations and routines use it. My Chrome works only on a
-personal Cloud home: on a Team Cloud and on self-hosted servers profiles stay
-built-in. Details: [the browser engine plan, step 5](plans/browser-engine.md)
-and [MausBot Cloud](cloud-pro.md#your-chrome).
+personal Cloud home when connecting over the device link. Details: [the browser
+engine plan, step 5](plans/browser-engine.md) and [MausBot Cloud](cloud-pro.md#your-chrome).
+
+A shared profile's Browser can also be **My Chrome (MausBot)**: the person's
+own Chrome through [MausBot for Chrome](browser-extension.md), the side-panel
+extension. It needs no remote debugging. The extension runs OpenMausBot's own
+driver over `chrome.debugger` in the tabs the bot opens or the person hands it,
+and checks every step against fixed rules (no payments, consent pages,
+password, code or card fields, scripts, or downloads). It works on This
+computer, the person's own Clouds, and a server with one owner or with
+`features.sharedComputers` on (`server/cloud-lending.ts`); a Team Cloud or a
+hosted workspace never offers it. The server side is `server/browser/extension/`,
+which `server/host/browser.ts` routes `"browser": "mausbot"` profiles to.
+
+On a self-hosted server, add a `cdpUrl` to each My Chrome profile that needs
+its own running browser. Set it in the server’s `config.json` and restart
+OpenMausBot. Assign each bot the corresponding profile in its Browser panel.
+
+```json
+{
+  "browserProfiles": [
+    { "id": "scout-chrome", "name": "Scout Chrome", "browser": "chrome", "cdpUrl": "http://127.0.0.1:9333" },
+    { "id": "chief-chrome", "name": "Chief Chrome", "browser": "chrome", "cdpUrl": "http://127.0.0.1:9444" }
+  ]
+}
+```
+
+A My Chrome profile without `cdpUrl` uses `browserEngine.attachCdpUrl` when
+set. Switching a profile to Built-in in Settings removes its configured
+CDP address. Each address must point to a separately running Chrome if you
+want separate tabs and sign-ins. Keep DevTools endpoints on a network you control.
 
 ## What a bot's browser can reach
 
@@ -117,7 +155,9 @@ private, own-service, link-local and metadata destinations are never sent
 through it. New connections use the saved proxy immediately. My Chrome keeps
 using the person's own Chrome settings. The built-in browser also follows the
 app's language setting for its Chrome locale and `Accept-Language`; an explicit
-`OMB_BROWSER_LANG` environment value takes precedence.
+`OMB_BROWSER_LANG` environment value takes precedence. With no app language
+set it uses the server's `LANG`, and in the desktop app on a Mac or Windows,
+which starts without `LANG`, the computer's system language.
 
 | Destination | Desktop | Self-hosted server | MausBot Cloud |
 |---|---|---|---|
@@ -126,7 +166,15 @@ app's language setting for its Chrome locale and `Accept-Language`; an explicit
 | Other ports on this computer | yes, by `localhost` or an address, not by a public name | only servers a bot's own processes opened (Linux), or allowed below; with "Open sites on this server" on, yes, by `localhost`, an address or a name that points at this server's own addresses, not a public name that points at loopback | only servers a bot's own processes opened |
 | Local network: 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7 | yes, unless `browserEngine.egress.localNetwork` is `false` | only what `browserEngine.egress.allow` lists, or all of it with "Open sites on this server" on | no |
 | Link-local and cloud metadata (169.254/16, fe80::/10, `fd00:ec2::254`, 100.100.100.200) | no | no | no |
-| 0/8, 198.18/15, multicast | no | no | no |
+| 0/8 | no | no | no |
+| 198.18.0.0/15 (benchmarking range also used by Fake-IP DNS) | treated as local network, or as this computer if it holds the address. OpenMausBot's own ports stay closed | no | no |
+| Multicast | no | no | no |
+
+Self-hosted and Cloud browsers refuse addresses in `198.18.0.0/15` before the gate
+consults the SOCKS5 upstream setting. If Fake-IP DNS is returning these addresses
+for a public site, configure the resolver used by the OpenMausBot process to
+return the site's public IP addresses. For Docker installs, check DNS from
+inside the container.
 
 OpenMausBot's own ports are the server's and its webhook receiver's, the
 desktop client relay, the companion and its control page and gateway, the Vite
@@ -169,7 +217,12 @@ that passes one; the bot opens the address first.
 My Chrome is the person's own browser and does not go through the gate; the
 server never treats a browser as its owner (see
 [self-hosting](self-hosting.md#a-browser-signs-in)), and the companion's
-control page needs its per-launch token.
+control page needs its per-launch token. My Chrome (MausBot) does not go
+through the gate either. For every place but This computer, the extension
+blocks loopback, private and link-local addresses itself, with the limits
+[MausBot for Chrome](browser-extension.md#limits) states: a public name that
+resolves to a private address still sends its request, and a WebSocket to
+such a name isn't blocked.
 
 ## Process hygiene
 

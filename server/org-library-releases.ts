@@ -13,6 +13,7 @@ import {
 } from "./package-parts.ts";
 import { profileSnapshot } from "./profile-revision.ts";
 import { recordProfileChange } from "./profile-versions.ts";
+import { routineOf } from "./routine-list.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 
 export interface ReleaseContext {
@@ -223,7 +224,7 @@ class InstallUpdate {
     for (const released of this.pkg.routines ?? []) {
       const id = this.install.routines[released.key] ?? "";
       const stamp = stamps.get(id);
-      const routine = this.deps.routines.listRoutines().find((candidate) => candidate.id === id);
+      const routine = routineOf(this.deps.routines, id);
       if (!stamp || !routine || stamp.installId !== this.installId) continue;
       const values = routineReleaseValues(released);
       const now: Record<(typeof ROUTINE_UPDATED)[number], unknown> = { name: routine.name, prompt: routine.prompt, schedule: scheduleValue(routine) };

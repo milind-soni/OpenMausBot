@@ -131,6 +131,15 @@ describe("openmausbot login, then status, bots, stop and threads against the des
 
     const threads = await cli(["threads", "list", "Support Lead", "--json"]);
     expect(JSON.parse(threads.out).threads).toHaveLength(1);
+    const threadId = JSON.parse(threads.out).threads[0].id;
+    const archived = await cli(["threads", "archive", "Support Lead", threadId, "--json"]);
+    expect(archived.code).toBe(0);
+    expect(JSON.parse(archived.out)).toMatchObject({ ok: true, action: "archive", archived: [threadId] });
+    expect(JSON.parse((await cli(["threads", "list", "Support Lead", "--json"])).out).threads[0]).toMatchObject({ id: threadId, archived: true });
+    expect(JSON.parse((await cli(["threads", "unarchive", "Support Lead", threadId, "--json"])).out)).toMatchObject({ ok: true, action: "unarchive", unarchived: [threadId] });
+    expect(JSON.parse((await cli(["threads", "list", "Support Lead", "--json"])).out).threads[0]).toMatchObject({ id: threadId, archived: false });
+    expect((await cli(["threads", "archive", "Support Lead", "no-such-thread"])).code).toBe(7);
+    expect((await cli(["threads", "archive", "Support Lead"])).code).toBe(2);
     const cleared = await cli(["threads", "clear", "Support Lead", "--yes", "--json"]);
     expect(cleared.code).toBe(0);
     expect(JSON.parse(cleared.out).deleted).toHaveLength(1);

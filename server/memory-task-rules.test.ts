@@ -1,0 +1,111 @@
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { DATA_DIR } from "./config.ts";
+import { capturePrompt, heldBySkill } from "./memory-capture.ts";
+import { dreamPrompt } from "./memory-dream.ts";
+import { createMemoryUpkeep, type UpkeepBot } from "./memory-upkeep.ts";
+import { closeMessageDb } from "./message-db.ts";
+import { personRuleSkillTexts } from "./skills-index.ts";
+import { applyStagedSkillWrite, stageSkillWrite } from "./skills.ts";
+import { ensureWorkspace, workspaceDir, WORKSPACES_DIR } from "./workspace.ts";
+
+const RULE = "from now on, structure meeting recaps in this order: decisions first, then next steps, who is doing what, a due date on every action item";
+const SKILL = [
+  "---",
+  "name: meeting-recaps",
+  "description: Use when writing meeting recaps.",
+  "source: person-rule",
+  "---",
+  "",
+  "# Meeting recaps",
+  "",
+  "## Rules (the person's own words)",
+  "1. Decisions first.",
+  "2. Then next steps.",
+  "3. Who is doing what.",
+  "4. A due date on every action item.",
+  "",
+].join("\n");
+
+describe("a rule for how to do one kind of task", () => {
+  it("is left out of capture and dream, which keep preferences for every task", () => {
+    const capture = capturePrompt({ botName: "Scout", turns: [{ person: RULE, bot: "Done." }], notebook: "", today: "2026-12-03" });
+    expect(capture).toContain("A lasting rule for how to do one kind of task (the sections, order, required fields, steps or format of a recap, report, email or the like: \"from now on, structure meeting recaps…\") is a task rule the assistant keeps in that task's skill, never a memory item: leave it out.");
+    expect(capture).toContain("Keep a preference only when it holds for every task");
+    const dream = dreamPrompt({ botName: "Scout", today: "2026-12-03", conversations: [], notebook: [] });
+    expect(dream).toContain("how they like answers in general, across their tasks (length, tone)");
+    expect(dream).toContain("never the format, sections, order or required fields of one kind of task (a recap's layout, a report's sections): those are task rules the assistant keeps in that task's skill");
+    expect(dream).not.toContain("how they like answers (length, tone, format)");
+  });
+
+  it("counts as held by a skill only when most of its words are in one", () => {
+    expect(heldBySkill([RULE], [SKILL])).toBe(true);
+    expect(heldBySkill(["The person likes structured meeting recaps with decisions first"], [SKILL])).toBe(true);
+    expect(heldBySkill(["I'm vegetarian and I live in Pune"], [SKILL])).toBe(false);
+    expect(heldBySkill([RULE], [])).toBe(false);
+    expect(heldBySkill(["recaps"], [SKILL])).toBe(false);
+  });
+
+  it("never swallows a preference for every task beside a long skill", () => {
+    const long = `${SKILL}\n## Procedure\n${Array.from({ length: 40 }, (_, index) => `${index + 1}. Ask the person which replies, answers, drafts and summaries they want, then write them in plain words and send them.`).join("\n")}\n`;
+    expect(heldBySkill(["The person wants replies in English", "please always answer in English"], [long])).toBe(false);
+    expect(heldBySkill(["The person lives in Pune"], [long])).toBe(false);
+  });
+
+  it("is looked for only in the bot's learned skills that hold the person's own rules", () => {
+    const bot = `task-rules-${Math.random().toString(36).slice(2, 10)}`;
+    for (const content of [SKILL, SKILL.replace("name: meeting-recaps", "name: weekly-report").replace("source: person-rule\n", "")]) {
+      const staged = stageSkillWrite(bot, { action: "create", files: [{ path: "SKILL.md", content }], source: "learn:conversation" });
+      if ("error" in staged) throw new Error(staged.error);
+      applyStagedSkillWrite(bot, staged.id);
+    }
+    expect(personRuleSkillTexts(bot)).toEqual([SKILL]);
+  });
+});
+
+describe("capture beside a learned skill", () => {
+  const BOT: UpkeepBot = { id: "bot-task-rules", name: "Scout", memoryUpkeep: true };
+  let answer: string;
+  let skills: string[];
+  const upkeep = () => createMemoryUpkeep({
+    bots: () => [BOT],
+    bot: (id) => (id === BOT.id ? BOT : undefined),
+    engine: () => ({ generateText: async () => answer }),
+    busy: () => false,
+    addToAboutMe: (_from, texts) => texts.length,
+    sourceLabel: () => 'chat "Recaps"',
+    quietMs: () => 60_000,
+    tidyHour: () => 3,
+    skillTexts: () => skills,
+    now: () => new Date(2026, 11, 3, 10, 0),
+  });
+
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    rmSync(WORKSPACES_DIR, { recursive: true, force: true });
+    ensureWorkspace(BOT.id);
+    answer = JSON.stringify([
+      { text: "The person wants meeting recaps with decisions first, then next steps, owners and due dates", kind: "preference", evidence: RULE, aboutUser: true, confidence: 0.9 },
+      { text: "The person lives in Pune", kind: "fact", evidence: "I live in Pune", aboutUser: true, confidence: 0.9 },
+    ]);
+  });
+
+  const memory = () => readFileSync(join(workspaceDir(BOT.id), "MEMORY.md"), "utf8");
+  const turns = [{ person: `${RULE}. I live in Pune.`, bot: "Done." }];
+
+  it("never writes the recap rule a skill already holds as a third-person fact, and keeps facts about the person", async () => {
+    skills = [SKILL];
+    const report = await upkeep().capture({ botId: BOT.id, threadId: "t1", turns });
+    expect(report).toMatchObject({ added: 1, aboutMe: 1 });
+    expect(memory()).toContain("The person lives in Pune");
+    expect(memory()).not.toContain("meeting recaps");
+  });
+
+  it("keeps it only while no skill holds it, as before", async () => {
+    skills = [];
+    expect(await upkeep().capture({ botId: BOT.id, threadId: "t1", turns })).toMatchObject({ added: 2 });
+  });
+});

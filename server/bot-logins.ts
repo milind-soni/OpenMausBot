@@ -64,13 +64,13 @@ export class BotLogins {
   readonly bitwardenSecrets: BitwardenSecrets | null;
   readonly providers: readonly VaultProvider[];
   private readonly bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }>;
-  private readonly hold: (value: string) => void;
+  /** Masks a linked value in the text of the bots the item is kept to. */
+  private readonly hold: (value: string, bots: LoginBots) => void;
   /** Secrets a reference named, which the list may not show by name: `linkedById` finds them again by the id they got. */
   private readonly referenced = new Map<string, LinkedSecretUse>();
 
-  /** `hold` masks a value read from a linked manager wherever text crosses to a bot or a transcript. */
   constructor(store: VaultStore, onePassword: OnePasswordLogins, bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }> = () => [],
-    hold: (value: string) => void = () => {}, bitwarden: BitwardenLogins | null = null, bitwardenSecrets: BitwardenSecrets | null = null) {
+    hold: (value: string, bots: LoginBots) => void = () => {}, bitwarden: BitwardenLogins | null = null, bitwardenSecrets: BitwardenSecrets | null = null) {
     this.store = store;
     this.onePassword = onePassword;
     this.bitwarden = bitwarden;
@@ -97,22 +97,34 @@ export class BotLogins {
     return [...this.store.sitesFor(bots), ...this.providers.flatMap((provider) => linkedSites(provider, bots))];
   }
 
+  /** Saved logins that can be filled, including ones with no Settings site row. */
+  hasAutofillLogins(botId: string): boolean {
+    if (this.sitesFor(botId).length > 0) return true;
+    return this.providers.some((provider) => provider.hasAutofillLogins?.() === true);
+  }
+
   /** Reads each linked manager's list again if it is older than the manager allows. */
   async fresh(): Promise<void> {
     await Promise.all(this.providers.map((provider) => provider.fresh()));
   }
 
   /** Secrets are read only when one is filled. */
-  async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
-    await this.fresh();
+  async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
+    await Promise.all(this.providers.map((provider) => provider.freshForFill?.() ?? provider.fresh()));
     const bots = this.cardBots(botId);
-    return [
+    const collect = () => [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
+        bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots)),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
+    const found = collect();
+    if (found.length) return found;
+    // A login added to a manager since its last read is missing from the lists just walked: ask each for one more.
+    for (const provider of this.providers) await provider.refreshOnMiss?.();
+    return collect();
   }
 
   markUsed(id: string): void {
@@ -142,7 +154,7 @@ export class BotLogins {
     const use = findLinkedSecret(this.providers, name, botId);
     if (!use) return null;
     const value = await readLinkedSecret(use);
-    this.hold(value);
+    this.hold(value, use.secret.bots);
     const id = linkedItemId(use.secret.id, use.field);
     this.referenced.set(id, use);
     return { id, name: use.field ? `${use.secret.name} ${use.field}` : use.secret.name, value };
@@ -151,14 +163,14 @@ export class BotLogins {
   /** The linked secret `linkedSecret` gave this id: who may use it, and its value read from the manager when asked. */
   linkedById(id: string): { bots: LoginBots; read(): Promise<string> } | null {
     const referenced = this.referenced.get(id);
-    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value); return value; } };
+    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value, referenced.secret.bots); return value; } };
     for (const provider of this.providers) {
       for (const secret of linkedSecrets(provider)) {
         const name = linkedSecretNames(secret).find(({ field }) => linkedItemId(secret.id, field) === id);
         if (!name) continue;
         return { bots: secret.bots, read: async () => {
           const value = await readLinkedSecret({ provider, secret, ...(name.field ? { field: name.field } : {}) });
-          this.hold(value);
+          this.hold(value, secret.bots);
           return value;
         } };
       }
@@ -186,6 +198,7 @@ export class BotLogins {
           this.store.setOnePasswordToken(token);
           return status;
         },
+        reach: (token) => this.onePassword.reach(token),
         refresh: () => this.onePassword.refresh(),
         disconnect: () => {
           this.store.setOnePasswordToken(null);
@@ -207,7 +220,11 @@ export class BotLogins {
           return true;
         },
         // Kept whole, even for an item not loaded here yet: it then opens no wider than the computer that chose it.
-        setItemGrants: (grants, keep) => this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants),
+        setItemGrants: (grants, keep) => {
+          const had = Object.keys(this.store.onePasswordItemGrants()).length + Object.keys(this.store.onePasswordGrants()).length;
+          this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants);
+          return had;
+        },
       },
       bitwarden: this.bitwarden ? bitwardenRoutes(this.store, this.bitwarden) : undefined,
       bitwardenSecrets: this.bitwardenSecrets ? bitwardenSecretsRoutes(this.store, this.bitwardenSecrets) : undefined,

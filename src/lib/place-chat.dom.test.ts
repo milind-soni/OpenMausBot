@@ -7,7 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreProvider, useStore } from "@/state/store";
 import { PlaceChatKeeper } from "@/components/PlacedBotMenu";
-import { openPlaceBot, resetPlaceChatForTest } from "./place-chat";
+import { openPlaceBot, openPlacedBotThere, placedWords, resetPlaceChatForTest } from "./place-chat";
+import { resetPlacesTogetherForTest, usePlacesTogether } from "./places-together";
 import { liveReplies, resetLiveReplies } from "@/state/live-reply";
 
 class Source {
@@ -27,6 +28,9 @@ const scout = { id: "cloud:scout", name: "Scout", threadId: "cloud:t1", title: "
   modelSelection: { instanceId: "claude", model: "opus" }, tasks: [{ threadId: "cloud:t1", title: "Flats", createdAt: 1 }],
   messages: [{ id: "m1", role: "bot", kind: "text", text: "Four flats under budget.", at: 1 }] };
 
+const SERVER = "s0123abcd";
+const onServer = { ...scout, id: `${SERVER}:scout`, threadId: `${SERVER}:t1`, tasks: [{ threadId: `${SERVER}:t1`, title: "Flats", createdAt: 1 }] };
+
 let store!: ReturnType<typeof useStore>;
 function Reader() { store = useStore(); return null; }
 let root: Root;
@@ -42,7 +46,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (path: unknown) => {
     const url = String(path);
     asked.push(url);
-    const body = url.startsWith("/api/bots/cloud%3Ascout") ? { bot: scout } : url.startsWith("/api/bots?") || url === "/api/bots" ? { bots: [ledger, { ...ledger, id: "git", name: "Git", threadId: "g1", tasks: [{ threadId: "g1", title: "Notes", createdAt: 1 }] }], groups: [], sections: [], botQueuedMessages: {}, computerControl: {} } : {};
+    const body = url.startsWith("/api/bots/cloud%3Ascout") ? { bot: scout } : url.startsWith(`/api/bots/${SERVER}%3Ascout`) ? { bot: onServer } : url.startsWith("/api/bots?") || url === "/api/bots" ? { bots: [ledger, { ...ledger, id: "git", name: "Git", threadId: "g1", tasks: [{ threadId: "g1", title: "Notes", createdAt: 1 }] }], groups: [], sections: [], botQueuedMessages: {}, computerControl: {} } : {};
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   });
   window.ogb = { placesTogether: { openInPlace: async () => ({ ok: true }), open: vi.fn(async () => true) } } as never;
@@ -124,4 +128,59 @@ it("a turn streams in place: each delta of the reply shows live under the conver
   await act(async () => runtime({ type: "content.delta", streamKind: "assistant_text", delta: "have a balcony." }));
   expect(liveReplies("cloud:t1").map((item) => item.text)).toEqual(["Two of the four have a balcony."]);
   expect(liveReplies("t1")).toEqual([]);
+});
+
+it("a bot on a server of the person's own opens the same way under that server's key, apart from My Cloud's bot with the same id", async () => {
+  const openInPlace = vi.fn(async () => ({ ok: true })), open = vi.fn(async () => true);
+  window.ogb = { placesTogether: { openInPlace, open } } as never;
+  let opened: string | undefined;
+  await act(async () => { opened = await openPlaceBot("scout", store.dispatch, SERVER); });
+  await settle();
+  expect(opened).toBe("here");
+  expect(openInPlace.mock.calls).toEqual([["scout", false, SERVER]]);
+  expect(store.state.selectedId).toBe(`${SERVER}:scout`);
+  expect(bots()).toContain(`${SERVER}:scout`);
+  expect(bots()).not.toContain("cloud:scout");
+  const stream = Source.made.filter((source) => source.url.startsWith(`/api/places/${SERVER}/events`)).at(-1)!;
+  expect(stream.url).toBe(`/api/places/${SERVER}/events?bot=${SERVER}%3Ascout`);
+  await act(async () => stream.say({ kind: "message", threadId: `${SERVER}:t1`, message: { id: "m2", role: "bot", kind: "text", text: "One more.", at: 2 } }, "s:9"));
+  expect(store.state.bots.find((bot) => bot.id === `${SERVER}:scout`)!.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
+  // What stays on its own page opens that server's page at the bot, by its key.
+  openPlacedBotThere(`${SERVER}:scout`);
+  expect(open.mock.calls).toEqual([["scout", SERVER]]);
+  openPlacedBotThere("cloud:scout");
+  expect(open.mock.calls.at(-1)).toEqual(["scout"]);
+  // Choosing another bot lets it go, its stream with it.
+  await act(async () => store.dispatch({ type: "select", id: "ledger" }));
+  await settle();
+  expect(bots()).not.toContain(`${SERVER}:scout`);
+  expect(stream.closed).toBe(true);
+});
+
+it("a server that can't open it here opens that server's own page at the bot", async () => {
+  const open = vi.fn(async () => true);
+  window.ogb = { placesTogether: { openInPlace: async () => ({ ok: false }), open } } as never;
+  let opened: string | undefined;
+  await act(async () => { opened = await openPlaceBot("scout", store.dispatch, SERVER); });
+  expect(opened).toBe("there");
+  expect(open.mock.calls).toEqual([["scout", SERVER]]);
+  expect(bots()).not.toContain(`${SERVER}:scout`);
+});
+
+it("what stays on its own page names the server by the person's name for it, and My Cloud in its own words", async () => {
+  function Watch() { usePlacesTogether(); return null; }
+  window.ogb = { placesTogether: { state: async () => ({ v: 1, available: true, on: true, here: "computer", other: null,
+    places: [{ key: SERVER, kind: "own-server", name: "Mac mini", environmentId: "e", state: "ready", lastSeenAt: 1, bots: [], sections: [], newBot: true }] }), onChanged: () => () => {} } } as never;
+  const host = createRoot(document.createElement("div"));
+  await act(async () => host.render(createElement(Watch)));
+  await settle();
+  expect(placedWords(`${SERVER}:scout`, "liveThere")).toBe("Watch live on Mac mini's page");
+  expect(placedWords("cloud:scout", "liveThere")).toBe("Watch live on My Cloud's page");
+  expect(placedWords(`${SERVER}:scout`, "files")).toBe("To send files to a bot on Mac mini, open it on Mac mini's page: its ⋯ menu in the list.");
+  expect(placedWords(`${SERVER}:scout`, "openThere")).toBe("Open on Mac mini's page");
+  expect(placedWords("cloud:scout", "openThere")).toBe("Open on My Cloud's page");
+  // A server main does not list has no name here: My Cloud's words are never borrowed with another name in them.
+  expect(placedWords("sdeadbeef:scout", "openThere")).toBe("Open on My Cloud's page");
+  await act(async () => host.unmount());
+  resetPlacesTogetherForTest();
 });

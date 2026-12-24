@@ -18,6 +18,7 @@ let oauth: McpOAuthManager;
 let busy = false;
 let scope: "team" | "person" = "team";
 const forgotten: string[] = [];
+const chosenTeam: string[] = [];
 
 beforeAll(async () => {
   fake = await startFakePostiz();
@@ -34,18 +35,19 @@ beforeEach(() => {
   busy = false;
   scope = "team";
   forgotten.length = 0;
+  chosenTeam.length = 0;
 });
 afterEach(() => {
   oauth.dispose();
   rmSync(dir, { recursive: true, force: true });
 });
 
-const postiz = (loopback = true) => createPostiz({
+const postiz = (loopback = true, team: unknown = null) => createPostiz({
   cfg: () => cfg, mcpOAuth: oauth,
   persistMcpServers: (next) => { cfg = { ...cfg, mcpServers: next }; },
   mcpConfigBusy: { get: () => busy, set: (value) => { busy = value; } },
   mcpPolicyRefusal: (_name, server) => (server as { url: string }).url.includes("blocked.example") ? "Your organization allows only approved MCP servers." : undefined,
-  team: { team: null, scopes: { scope: () => scope }, forgetServer: (name) => forgotten.push(name) },
+  team: { team, scopes: { scope: () => scope, recorded: () => scope === "person" || chosenTeam.length > 0, set: (_kind, id) => { chosenTeam.push(id); } }, forgetServer: (name) => forgotten.push(name) },
   loopback,
 });
 /** What config.ts would hold after the route saved this patch. */
@@ -138,6 +140,20 @@ describe("the API key", () => {
 });
 
 describe("Postiz Cloud's sign-in", () => {
+  it("on a Team Cloud is the team's as its card says, unless the person made it their own first", () => {
+    expect(postiz(true, { id: "team-1" }).prepareSignIn()).toMatchObject({ ok: true });
+    expect(chosenTeam).toEqual(["postiz"]);
+    cfg = { mcpServers: {} };
+    chosenTeam.length = 0;
+    scope = "person";
+    expect(postiz(true, { id: "team-1" }).prepareSignIn()).toMatchObject({ ok: true });
+    expect(chosenTeam).toEqual([]);
+    cfg = { mcpServers: {} };
+    scope = "team";
+    expect(postiz().prepareSignIn()).toMatchObject({ ok: true });
+    expect(chosenTeam, "off a team nothing is recorded").toEqual([]);
+  });
+
   it("is set up off, signed in through the MCP sign-in, rechecked, and disconnected", async () => {
     const service = postiz();
     const prepared = service.prepareSignIn();

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, Loader2, MoreHorizontal } from "lucide-react";
 
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
@@ -38,7 +39,7 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
   /** true once connected, false otherwise, null until the server has answered */
   onConnection?: (connected: boolean | null) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const [status, setStatus] = useState<PostizStatus | null>(null);
   const [hidden, setHidden] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -97,7 +98,7 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
     onConnection?.(status ? connected : null);
   }, [status, connected, onConnection]);
 
-  const applied = (config: ConfigStatus) => dispatch({ type: "configStatus", config });
+  const applied = (config: ConfigStatus) => store.dispatch({ type: "configStatus", config });
 
   /** Each person connects their own: the team's entry is on, and this person's own sign-in or key goes beside it. */
   const makeOwn = async () => {
@@ -195,10 +196,10 @@ export function PostizCard({ refreshKey = 0, onConnection }: {
         const url = listed.servers?.find((server) => server.name === POSTIZ_SERVER)?.url;
         await api(`/api/team/my-connections/mcp/${SERVER}/key`, { method: "PUT", body: JSON.stringify({ value, url }) });
       } else {
-        const saved = state.config?.postiz?.url ?? "";
+        const saved = store.state().config?.postiz?.url ?? "";
         const wanted = target && postizHost(target) !== postizHost(POSTIZ_CLOUD) ? target : "";
         if (wanted !== saved) applied(await api("/api/config", { method: "PUT", body: JSON.stringify({ postiz: { url: wanted } }) }));
-        applied(await saveCredential("postiz", value, state.config?.postiz?.configured !== true));
+        applied(await saveCredential("postiz", value, store.state().config?.postiz?.configured !== true));
       }
       keySaved("postiz", "apps", "ok");
       if (!mounted.current) return;

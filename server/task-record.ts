@@ -12,6 +12,23 @@ export function threadTitleFrom(title?: string): string {
   return title?.trim().slice(0, TASK_TITLE_MAX) || UNTITLED_THREAD;
 }
 
+/** A new thread's first keys, in the order bots.json and groups.json have always stored them. */
+export function newTaskIdentity(title: string, creationKey?: string) {
+  const createdAt = Date.now();
+  return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
+}
+
+export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routineRunId" | "archivedAt">): boolean {
+  return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
+}
+
+export function reopenForAsk(bot: BotRecord, task: TaskRecord, at: number): void {
+  delete task.archivedAt;
+  delete task.closedBy;
+  task.askedAt = at;
+  bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
+}
+
 export function unreadTargetTask(bot: BotRecord, active: TaskRecord | undefined, unread: boolean | undefined): TaskRecord | undefined {
   if (unread !== true) return active && !active.routineRunId ? active : undefined;
   if (active && !active.routineRunId && active.archivedAt === undefined) return active;
@@ -37,13 +54,9 @@ export type NewThreadLevel = "ask" | "full" | { from: ApprovalMode };
 const levelFrom = (bot: BotRecord, mode: ApprovalMode) => ({ approvalMode: mode, autoApprove: mode === "auto", alwaysAllow: [...(bot.alwaysAllow ?? [])] });
 
 export function buildTask(bot: BotRecord, title?: string, projectId?: string, openedBy?: TaskOpenedBy,
-  approvalMode?: NewThreadLevel, modelSelection?: ModelSelection, cwd?: string | null): TaskRecord {
-  const createdAt = Date.now();
+  approvalMode?: NewThreadLevel, modelSelection?: ModelSelection, cwd?: string | null, creationKey?: string): TaskRecord {
   return {
-    threadId: newId(),
-    title: threadTitleFrom(title),
-    createdAt,
-    updatedAt: createdAt,
+    ...newTaskIdentity(threadTitleFrom(title), creationKey),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(projectId ? { projectId } : {}),
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),

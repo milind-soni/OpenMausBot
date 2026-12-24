@@ -7,6 +7,7 @@ import { createCloudAccountClient } from "./cloud-account.mjs";
 import { CLOUD_HOME_NAME, cloudHomeConnectUrl, cloudPlanDisk, cloudUnreachableText, isCloudHomeEntry, parseCloudCredit, parseCloudOffer, parseCloudPower, parseCloudPurchase, parseCloudSummary, parseCloudTeams, teamRoleLabel, CLOUD_TEAM_ROLES, parseCloudTrial, parsePairingGrant, parsePublicOffer, rememberedCloudHome, savedCloudHomeOrigin, withCloudHome, withoutTrial } from "./cloud-home.mjs";
 import environments from "./environments.cjs";
 import { handSaved } from "./own-home-main.mjs";
+import { samePlaceAlreadyShown } from "./place-switch.mjs";
 import { homeLook, withoutOldCloudHome } from "./cloud-list.mjs";
 import nativeText from "./native-text.cjs";
 import { pairingPageUrl, parseServerInput } from "./server-address.mjs";
@@ -367,6 +368,19 @@ test("a plan's swap, backup days and CPU kind come along when the Admin lists th
   }
 });
 
+test("a plan's monthly Claude credit, first month only or not, comes along from the Admin; a malformed one is left out", () => {
+  const credit = extra => parseCloudOffer({ plans: [{ ...catalog()[1], allowances: { ...allowances(4, 10, 100), ...extra } }] }).plans[0].allowances;
+  assert.deepEqual(credit({ claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: true }), { ...allowances(4, 10, 100), claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: true });
+  assert.deepEqual(credit({ claudeCreditUsdPerMonth: 2.5 }), { ...allowances(4, 10, 100), claudeCreditUsdPerMonth: 2.5 }, "every month");
+  for (const usd of [0, -1, "5", Infinity, Number.NaN, 5000, null]) {
+    const parsed = credit({ claudeCreditUsdPerMonth: usd, claudeCreditFirstMonthOnly: true });
+    assert.equal("claudeCreditUsdPerMonth" in parsed || "claudeCreditFirstMonthOnly" in parsed, false, String(usd));
+  }
+  assert.equal("claudeCreditFirstMonthOnly" in credit({ claudeCreditUsdPerMonth: 5, claudeCreditFirstMonthOnly: "yes" }), false);
+  const live = parsePublicOffer({ plans: [{ ...catalog()[0], allowances: { ...allowances(1, 10), claudeCreditUsdPerMonth: 3, claudeCreditFirstMonthOnly: true } }] });
+  assert.equal(live.plans[0].allowances.claudeCreditUsdPerMonth, 3, "the signed-out offer too");
+});
+
 test("a malformed offer is no offer, and a malformed plan or extra is left out, never trusted in part", () => {
   for (const input of [null, undefined, "offer", [], {}, { plans: [] }, { plans: "pro" }, { plans: [{ tier: "pro" }] },
     { plans: [{ tier: "pro", price: { currency: "EUR", amount: 4900, interval: "month" } }] },
@@ -446,6 +460,7 @@ test("the Server menu opens My Cloud through the Cloud's own connection, never a
     homeWindow: { cloudOrigin: () => null, asking: () => false, cancel: () => {} }, cleanWorkspace: { profile: () => null }, showHome: async (options) => { calls.push(options ? `home:${JSON.stringify(options)}` : "home"); },
     homePlaces: { remember: (place) => calls.push(`remember:${JSON.stringify(place)}`) },
     runningDataDir: "/data", desktopDataDir: () => "/data", placeSwitch: { replacing: () => false, before: () => null },
+    mainWindow: { isDestroyed: () => false }, pageOf: () => "local", senderIsLocal: ({ sender }) => sender === "local", samePlaceAlreadyShown,
     handSaved, serverOpens: async (place) => { calls.push(`look:${place.id}`); return answers; }, session: { defaultSession: { fetch: async () => null } }, dialog: {},
   });
   let answers = true;
@@ -492,6 +507,11 @@ test("the Server menu opens My Cloud through the Cloud's own connection, never a
   // That screen is this computer's own page: This computer is already the Server menu's choice, and still leaves it.
   calls.length = 0; await context.switchEnvironment(environments.LOCAL_ID);
   assert.deepEqual(calls, [], "nothing asked for: choosing the server shown changes nothing");
+  context.pageOf = () => "remote";
+  calls.length = 0; await context.switchEnvironment(environments.LOCAL_ID);
+  assert.deepEqual(calls.slice(0, 2), ["remember:null", "active:local"]);
+  assert.match(calls[2], /^navigate:/);
+  context.pageOf = () => "local";
   context.homeWindow = { cloudOrigin: () => null, asking: () => true, cancel: () => {} };
   calls.length = 0; await context.switchEnvironment(environments.LOCAL_ID);
   assert.deepEqual(calls.slice(0, 2), ["remember:null", `active:${environments.LOCAL_ID}`]);

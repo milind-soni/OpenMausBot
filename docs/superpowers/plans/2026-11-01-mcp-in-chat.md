@@ -61,7 +61,7 @@ tool", "What a bot may touch", "Error handling") are the requirements.
   ```ts
   export type McpConfigResult = { status: number; body: Record<string, unknown> } | { status: number; error: string; code?: string };
   export interface McpConfig {
-    add(name: string, server: StoredMcpServer): McpConfigResult;          // guards: taken, MAX_MCP_SERVERS, personalHeaderRefusal, mcpPolicyRefusal; hooks: serverChanged, health.changed, connectionsChanged("added")
+    add(name: string, server: StoredMcpServer): McpConfigResult;          // guards: taken, MAX_MCP_SERVERS_TOTAL, personalHeaderRefusal, mcpPolicyRefusal; hooks: serverChanged, health.changed, connectionsChanged("added")
     replace(name: string, server: StoredMcpServer): McpConfigResult;      // PUT semantics incl. the mcpOAuth.forget rules now in the route
     setEnabled(name: string, enabled: boolean): McpConfigResult;          // NEW: mcpPolicyRefusal when enabling
     setApps(name: string, apps: boolean): McpConfigResult;

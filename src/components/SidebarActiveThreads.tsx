@@ -8,17 +8,19 @@ import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned
 import { MENU_SHEET } from "./menu-recipe";
 import { attentionHasRunningWork, attentionJumpAction, attentionTriggerLabel, AttentionThreadRows, type AttentionThread } from "./SidebarBotActivity";
 import { useMenuMotion } from "./MenuMotion";
+import { useMenuPress } from "./menu-press";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 
 export function SidebarActiveThreads({ entries, icons, phone, dispatch }: { entries: AttentionThread[]; icons: boolean; phone: boolean; dispatch: Dispatch<Action> }) {
   const [open, setOpen] = useState(false);
   const motion = useMenuMotion(open);
+  const press = useMenuPress(() => setOpen((value) => !value));
   const pinned = useAttentionPinned();
   const menu = useRef<HTMLDivElement>(null);
   usePopoverDismiss(open, menu, () => setOpen(false));
   return (
     <div ref={menu} className={icons ? "relative" : "contents"}>
-      <button type="button" onClick={() => setOpen((value) => !value)} aria-label={attentionTriggerLabel(entries.length)} title={attentionTriggerLabel(entries.length)}
+      <button type="button" {...press.triggerProps} aria-label={attentionTriggerLabel(entries.length)} title={attentionTriggerLabel(entries.length)}
         className={cn("relative flex items-center justify-center text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
           icons ? "size-[46px] shrink-0 rounded-xl" : phone ? "size-10 shrink-0 rounded-full border border-hairline bg-card text-ink" : "size-8 rounded-full")}>
         <Activity size={icons ? 20 : 18} />

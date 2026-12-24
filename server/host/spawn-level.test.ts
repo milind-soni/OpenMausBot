@@ -13,7 +13,7 @@ const drivers: Record<string, string> = { claude: "claudeAgent", codex: "codex" 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
 
 /** The host's wiring (index.ts): a turn's level has its floors applied, and only the owner may raise one. */
-function host(options: { floored?: Set<string>; owner?: boolean } = {}) {
+function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string> } = {}) {
   const store = new Store(claude);
   const own = createOwnThreads({
     store, registry: { instances: () => [], cliTarget: (id) => ({ driverKind: drivers[id]! }) }, node: () => undefined,
@@ -22,6 +22,7 @@ function host(options: { floored?: Set<string>; owner?: boolean } = {}) {
     sourceLevel: (botId, threadId) => options.floored?.has(threadId) || store.taskByThread(botId, threadId)?.botApi
       ? "ask" : approvalModeFor(store.projectBotForTask(botId, threadId)!),
     mayRaise: () => options.owner ?? true,
+    bridged: (_fromBotId, target) => options.bridged?.has(target.id) ?? false,
   });
   return { store, own };
 }
@@ -94,6 +95,21 @@ describe("a thread a bot opens from a conversation takes that conversation's lev
     expect(spawned.own).toEqual(["ask", "ask", "ask"]);
     expect(spawned.teammate).toEqual(["ask", "ask"]);
     expect(h.store.taskByThread(teammate.id, spawned.threads.handedNew.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: ["mcp__docs__read"] });
+  });
+
+  it("starts a teammate reached only across the department bridge at its own level, never the sender's", () => {
+    const bridged = new Set<string>();
+    const h = host({ bridged });
+    const opener = botAt(h.store, "ask");
+    const teammate = botAt(h.store, "ask", "Helper");
+    bridged.add(teammate.id);
+    const spawned = spawnAll(h, opener, chatAt(h.store, opener, "full"), teammate);
+
+    expect(spawned.own).toEqual(["full", "full", "full"]);
+    expect(spawned.teammate).toEqual(["ask", "ask"]);
+    const lower = botAt(h.store, "auto", "Planner");
+    bridged.add(lower.id);
+    expect(h.own.levelFor(h.store.bot(lower.id)!, undefined, { botId: opener.id, threadId: chatAt(h.store, opener, "full") })).toBeUndefined();
   });
 
   it("carries Approve for me and Auto-accept edits, and caps a level at what the thread's engine runs", () => {

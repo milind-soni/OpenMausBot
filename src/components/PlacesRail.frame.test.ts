@@ -48,13 +48,22 @@ it("starts its places under the frame's top bar while the page beside draws it, 
   expect(above()).toContain("h-[37px]");
 });
 
-it("with the frame turned off, stands beside the sidebar as it did before the frame: under macOS's traffic lights, in the sidebar's colour", async () => {
+it("with the frame turned off, stands beside the sidebar as it did before the frame: under macOS's traffic lights, with its line", async () => {
   fixture.windowFrame = false;
   await mount();
   expect(above()).toContain("h-[52px]");
   const nav = host.querySelector("[data-places-rail]")!.className.split(" ");
-  expect(nav).toEqual(expect.arrayContaining(["bg-panel", "border-r-[0.5px]", "border-edge"]));
-  expect(nav).not.toContain("bg-frame");
+  expect(nav).toEqual(expect.arrayContaining(["border-r-[0.5px]", "border-edge"]));
+});
+
+it("paints nothing behind itself: the page beside paints its frame colour there, or its sidebar's while it draws no frame", async () => {
+  await mount();
+  const nav = () => host.querySelector("[data-places-rail]")!.className.split(" ");
+  expect(nav()).toContain("[--rail-surface:var(--color-frame)]");
+  expect(nav().filter((name) => name.startsWith("bg-"))).toEqual([]);
+  await act(async () => tell(false));
+  expect(nav(), "its badges cut out against the colour under them").toContain("[--rail-surface:var(--color-panel)]");
+  expect(nav().filter((name) => name.startsWith("bg-"))).toEqual([]);
 });
 
 it("on Windows beside an older page, keeps that release's small gap: there are no traffic lights", async () => {

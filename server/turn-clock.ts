@@ -46,3 +46,14 @@ export function withTurnClock(clock: string, text: string): string {
   if (!clock || !takesTurnClock(text)) return text;
   return `${clock}\n\n${text}`;
 }
+
+/** Codex names a ChatGPT-account session from the first line of its first user message, so for that
+ * engine the clock must not lead it. Moves a leading clock line (with any note riding on the same
+ * line) to the end; a text that does not lead with the clock is returned unchanged. */
+export function withTrailingTurnClock(text: string): string {
+  if (!text.startsWith(TURN_CLOCK_LEAD)) return text;
+  const breakAt = text.indexOf("\n\n");
+  if (breakAt === -1) return text;
+  const rest = text.slice(breakAt + 2);
+  return rest ? `${rest}\n\n${text.slice(0, breakAt)}` : text;
+}

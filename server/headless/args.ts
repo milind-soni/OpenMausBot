@@ -93,10 +93,12 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "threads list": { options: {}, positionals: 1 },
   "threads clear": { options: CAREFUL, positionals: 1 },
   "threads delete": { options: CAREFUL, positionals: MANY },
+  "threads archive": { options: {}, positionals: MANY },
+  "threads unarchive": { options: {}, positionals: MANY },
   "computers list": { options: {}, positionals: 0 },
   "computers start": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
   "computers sleep": { options: { "dry-run": { type: "boolean" } }, positionals: 1 },
-  doctor: { options: { wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
+  doctor: { options: { bot: TARGET.bot, thread: TARGET.thread, wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, recover: { type: "string" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
   bots: { options: {}, positionals: 0 },
   channels: { options: {}, positionals: 0 },
   models: { options: {}, positionals: 0 },
@@ -148,6 +150,15 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   },
   mcp: { options: {}, positionals: 0 },
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform provision": {
+    options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" }, name: { type: "string" }, title: { type: "string" },
+      instructions: { type: "string" }, model: { type: "string" } },
+    positionals: 1,
+  },
+  "platform install": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform rotate": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform recover": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
+  "platform disable": { options: { tenant: { type: "string" } }, positionals: 1 },
   "token list": { options: {}, positionals: 0 },
   "token revoke": { options: {}, positionals: 1 },
 };
@@ -157,7 +168,8 @@ export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).ma
 /** Verbs that change something; control-omb refuses them on a discovered server. */
 export const MUTATING_VERBS: ReadonlySet<string> = new Set([
   "send", "send-channel", "run", "interrupt", "new-bot", "new-channel", "set-model", "edit", "team apply", "engine set", "token create", "token revoke",
-  "bots delete", "bots pause", "bots resume", "bots stop", "stop", "threads clear", "threads delete", "computers start", "computers sleep",
+  "platform provision", "platform install", "platform rotate", "platform recover", "platform disable",
+  "bots delete", "bots pause", "bots resume", "bots stop", "stop", "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep",
 ]);
 
 export type Flags = Record<string, string | boolean | string[] | undefined>;
@@ -169,7 +181,8 @@ export interface ParsedCommand {
 }
 
 const SUBCOMMANDS = new Map([["team", ["apply", "export"]], ["engine", ["set", "list"]], ["token", ["create", "list", "revoke"]],
-  ["threads", ["list", "clear", "delete"]], ["computers", ["list", "start", "sleep"]]]);
+  ["platform", ["provision", "install", "rotate", "recover", "disable"]],
+  ["threads", ["list", "clear", "delete", "archive", "unarchive"]], ["computers", ["list", "start", "sleep"]]]);
 /** `bots` alone still lists them, as it always has. */
 const OPTIONAL_SUBCOMMANDS = new Map([["bots", ["list", "get", "delete", "pause", "resume", "stop"]]]);
 
@@ -271,4 +284,9 @@ export function serveReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
   if (!raw) return 60_000;
   try { return parseDuration(/^\d+$/.test(raw) ? `${raw}ms` : raw, "OMB_SERVE_READY_TIMEOUT_MS", { min: 5_000, max: 3_600_000 }); }
   catch { return 60_000; }
+}
+
+/** The UI folder `serve` hands the server: a pre-set OMB_STATIC_DIR, else the bundled one. */
+export function uiDirectory(bundled: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.OMB_STATIC_DIR || bundled;
 }

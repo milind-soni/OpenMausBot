@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -10,8 +10,9 @@ import { cleanKey, looksLikeKey } from "./key-save";
 
 /** Security: write-only; the server returns names, never keys, and hands the keys to OpenCode alone. */
 export function OpenCodeProviderKeys() {
-  const { state, dispatch } = useStore();
-  const names = state.config?.opencodeGo?.providerKeys ?? [];
+  const config = useStoreSelector((s) => s.config);
+  const dispatch = useStoreDispatch();
+  const names = config?.opencodeGo?.providerKeys ?? [];
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [adding, setAdding] = useState(false);
@@ -51,7 +52,7 @@ export function OpenCodeProviderKeys() {
   return (
     <div data-opencode-provider-keys className="flex flex-col gap-2">
       <p className="text-[12px] leading-4 text-ink-secondary">{t("keys.opencode.otherProviders.hint")}</p>
-      {state.config?.cloudHome !== true && (
+      {config?.cloudHome !== true && (
         <p className="text-[12px] leading-4 text-ink-secondary">
           {t("keys.opencode.providersHint").split("{command}").flatMap((part, index) =>
             index === 0 ? [part] : [<code key={index} className="font-mono">opencode auth login</code>, part])}
@@ -105,11 +106,12 @@ export function OpenCodeProviderKeys() {
 }
 
 export function AnthropicEveryClaudeBot() {
-  const { state, dispatch } = useStore();
+  const anthropic = useStoreSelector((s) => s.config?.anthropic);
+  const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!state.config?.anthropic?.configured) return null;
-  const on = state.config.anthropic.everyClaudeBot === true;
+  if (!anthropic?.configured) return null;
+  const on = anthropic.everyClaudeBot === true;
   const toggle = () => {
     if (saving) return;
     setSaving(true);
@@ -140,8 +142,8 @@ export function AnthropicEveryClaudeBot() {
 }
 
 export function OpenAiCompatUrl() {
-  const { state, dispatch } = useStore();
-  const saved = state.config?.openaiCompat?.url ?? "";
+  const saved = useStoreSelector((s) => s.config?.openaiCompat?.url ?? "");
+  const dispatch = useStoreDispatch();
   const [value, setValue] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

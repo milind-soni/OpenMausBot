@@ -1,5 +1,6 @@
 import { reactionAnswer } from "../shared/reactions.ts";
 import type { WidgetAction } from "../shared/widget.ts";
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { contextText } from "./delta-context.ts";
 import { CARD_RECORDS_SOURCE, cardRecords, SETTINGS_CARD_RECORDS_SOURCE, SETUP_RECORDS_SOURCE } from "./records-block.ts";
 import type { Message } from "./store.ts";
@@ -7,7 +8,7 @@ import type { Message } from "./store.ts";
 const MAX_REPLY_EXCERPT = 900;
 
 export function replyExcerpt(text: string, limit = MAX_REPLY_EXCERPT): string {
-  const clean = text
+  const clean = withoutCitationMarkers(text)
     .replace(
       /<attached-(image|file)\s+path="[^"]*"(?:\s+name="[^"]*")?\s*\/>/g,
       (_tag, kind: "image" | "file") => kind === "image" ? "[image]" : "[file]",
@@ -49,6 +50,11 @@ export type ReplyTarget = Message & {
   appMessage?: { title: string; origin: string };
   reactedWith?: string;
 };
+
+/** A target with the control a checked press used; a typed reply keeps the plain target. */
+export function pressedTarget(target: Message | undefined, press: Message["widgetPress"]): ReplyTarget | undefined {
+  return target && press ? { ...target, widgetPress: press } : target;
+}
 
 export function replyTargetIn(messages: readonly Message[], value: unknown): Message | undefined {
   if (value === undefined || value === null || value === "") return undefined;
@@ -188,6 +194,12 @@ export function promptWithReply(text: string, target: ReplyTarget | undefined, u
   ].join("\n");
 }
 
+function pressedLine(press: Message["widgetPress"]): string {
+  if (!press) return "";
+  const payload = press.action.payload === undefined ? "" : `, payload: ${JSON.stringify(press.action.payload)}`;
+  return `[pressed ${JSON.stringify(press.label)}, action: ${press.action.type}${payload}]\n`;
+}
+
 export function transcriptText(stored: Message, messagesById: ReadonlyMap<string, Message>, userName: PersonName = "User"): string {
   // A voice note's words live on its attachment; the provider reads them after the text, as it always has.
   const message = { ...stored, text: contextText(stored) };
@@ -205,6 +217,6 @@ export function transcriptText(stored: Message, messagesById: ReadonlyMap<string
       : `[replying to ${replySpeaker(target, userName)}'s app: “${excerpt}”]\n${message.text}`;
   }
   return target.kind === "widget"
-    ? `[answering ${replySpeaker(target, userName)}'s widget: “${excerpt}”]\n${message.text}`
+    ? `[answering ${replySpeaker(target, userName)}'s widget: “${excerpt}”]\n${pressedLine(message.widgetPress)}${message.text}`
     : `[replying to ${replySpeaker(target, userName)}: “${excerpt}”]\n${message.text}`;
 }

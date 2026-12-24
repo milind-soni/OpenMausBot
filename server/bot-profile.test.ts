@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { WINKFOLD_BODY_WORDS } from "../shared/winkfold-bodies.ts";
 import { parseBotProfilePatch } from "./bot-profile.ts";
 
 describe("parseBotProfilePatch (strict — the paired boundary)", () => {
@@ -89,6 +90,12 @@ describe("parseBotProfilePatch (both modes)", () => {
     expect(parseBotProfilePatch({ avatarFocusX: -0.1 }, true).ok).toBe(false);
   });
 
+  it("accepts supported playback speeds and clears the per-bot override to follow the workspace", () => {
+    expect(parseBotProfilePatch({ voicePlaybackRate: 1.5 }, true)).toEqual({ ok: true, patch: { voicePlaybackRate: 1.5 } });
+    expect(parseBotProfilePatch({ voicePlaybackRate: null }, true)).toEqual({ ok: true, patch: { voicePlaybackRate: undefined } });
+    expect(parseBotProfilePatch({ voicePlaybackRate: 1.1 }, true).ok).toBe(false);
+  });
+
   it("maps an avatarCrop issue to the readable message", () => {
     expect(parseBotProfilePatch({ avatarCrop: "hexagon" } as never, true)).toEqual({
       ok: false,
@@ -105,7 +112,7 @@ describe("mascotBody", () => {
     });
   });
 
-  it.each(["pumpkin", "laddu", "obj-mug"])("accepts the festival or object body %s", (mascotBody) => {
+  it.each(["pumpkin", "laddu", "obj-mug", "wf-bauhaus-dizzy"])("accepts the festival, object or Winkfold body %s", (mascotBody) => {
     expect(parseBotProfilePatch({ mascotBody } as never, true)).toEqual({
       ok: true,
       patch: { mascotBody },
@@ -119,9 +126,10 @@ describe("mascotBody", () => {
         "mascotBody must be cursor, blob, circle, squircle, capsule, drop, shield, hexagon, diamond, star, " +
         "pumpkin, ghost, witch, bat, cat, skull, monster, mummy, vampire, spider, " +
         "rocket, anaar, chakri, sparkler, bomb, laddu, chakli, jalebi, katli, karanji, " +
+        "santa, reindeer, snowman, tree, elf, bauble, present, bell, gingerbread, stocking, " +
         "obj-controller, obj-barbell, obj-mug, obj-lightbulb, obj-chat, obj-sprout, obj-watering-can, obj-book, " +
         "obj-brain, obj-bull, obj-bunny, obj-camera, obj-cat, obj-cloud, obj-egg, obj-ghost, obj-magnifier, " +
-        "obj-paint-brush, obj-palette, obj-rocket, or obj-witch-hat",
+        `obj-paint-brush, obj-palette, obj-rocket, obj-witch-hat, or a Winkfold body ${WINKFOLD_BODY_WORDS}`,
     });
   });
 });

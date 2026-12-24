@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { WebSocket } from "ws";
+import { loadEnvironmentId } from "./environment.ts";
+import { sessionCookieName } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -40,9 +43,10 @@ async function start() {
   child = spawn(process.execPath, ["--import", pathToFileURL(join(SERVER_DIR, "testing", "hold-search-result.ts")).href, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      HOME: home, USERPROFILE: home, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+      OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink", HOME: home, USERPROFILE: home, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
       OMB_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -110,6 +114,27 @@ function openStream(as: string, lastEventId?: string) {
   return { frames, state, ready: () => waitFor(() => state.hello, 10_000), close: () => controller.abort() };
 }
 
+function openSocket(as: string, since?: string): ReturnType<typeof openStream> {
+  const url = new URL("/api/events", BASE);
+  if (since) url.searchParams.set("since", since);
+  const cookie = sessionCookieName(Number(url.port), loadEnvironmentId(join(home, ".openmausbot")));
+  const ws = new WebSocket(url, { origin: BASE, headers: { cookie: `${cookie}=${tokens[as]}` } });
+  const frames: ReturnType<typeof openStream>["frames"] = [];
+  const state: ReturnType<typeof openStream>["state"] = { hello: null, ended: false };
+  ws.on("message", data => {
+    const { id, frame } = JSON.parse(data.toString());
+    if (frame.kind === "hello") {
+      state.hello = frame;
+      state.cursor = frame.cursor;
+    } else if (frame.kind !== "ping") {
+      frames.push(frame);
+      if (id) state.cursor = id;
+    }
+  });
+  ws.on("close", () => { state.ended = true; });
+  return { frames, state, ready: () => waitFor(() => state.hello, 10_000), close: () => ws.terminate() };
+}
+
 const ids = { pub: "", pubThread: "", hr: "", hrThread: "", board: "", roomPub: "", roomMixed: "", roomMixedThread: "", hrRoutine: "", hrHook: "", hrImage: "", avatar: "", fresh: "" };
 
 async function makeBot(name: string, section?: string) {
@@ -143,9 +168,9 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     writeFileSync(join(data, "config.json"), JSON.stringify({
       signIn: { admins: [BOSS], members: [ADA, BOB] },
       instances: {
-        grok: { driver: "grokAgent", config: { cli: FAKE_CLI, fullAuto: false } },
+        grok: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model" }, config: { cli: FAKE_CLI, fullAuto: false } },
         // repeats its whole prompt back, so a test can read what a bot was told
-        grokecho: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
+        grokecho: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
       },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
@@ -280,6 +305,50 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect(await status("POST", `/api/groups/${ids.roomPub}/read`, BOB)).toBe(200);
   });
 
+  it("refuses a member's routine that would also run for a bot they cannot see", async () => {
+    const schedule = { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 };
+    const created = await api("POST", "/api/routines", { name: "Both", botId: ids.pub, botIds: [ids.pub, ids.hr], prompt: "x", enabled: false, schedule }, BOB);
+    expect(created.status, JSON.stringify(created.body)).toBe(404);
+    const padded = await api("POST", "/api/routines", { name: "Padded", botId: ids.pub, botIds: [ids.pub, ` ${ids.hr} `], prompt: "x", enabled: false, schedule }, BOB);
+    expect(padded.status, JSON.stringify(padded.body)).toBe(404);
+    const own = await api("POST", "/api/routines", { name: "Mine only", botId: ids.pub, prompt: "x", enabled: false, schedule }, BOB);
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    expect(await status("PATCH", `/api/routines/${own.body.routine.id}`, BOB, { botIds: [ids.pub, ids.hr] })).toBe(404);
+    expect(await status("PATCH", `/api/routines/${own.body.routine.id}`, BOB, { botIds: [ids.pub, `${ids.hr}  `] })).toBe(404);
+    expect((await api("GET", "/api/routines", undefined, BOSS)).body.routines.find((r: any) => r.id === own.body.routine.id).botIds).toBeUndefined();
+    expect(await status("DELETE", `/api/routines/${own.body.routine.id}`, BOB)).toBe(200);
+  });
+
+  it("keeps a partially visible schedule readable without letting a member change its targets or work", async () => {
+    const schedule = { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 };
+    const { body } = await api("POST", "/api/routines", { name: "Shared", botId: ids.pub, botIds: [ids.pub, ids.hr], prompt: "x", enabled: false, schedule }, ADA);
+    const path = `/api/routines/${body.routine.id}`;
+    const listed = async (as: string) => (await api("GET", "/api/routines", undefined, as)).body.routines.find((r: { id: string }) => r.id === body.routine.id);
+    expect(await listed(BOB)).toMatchObject({ botIds: [ids.pub], readOnly: true });
+    for (const patch of [{ prompt: "changed" }, { botIds: [] }, { enabled: true }]) {
+      expect(await status("PATCH", path, BOB, patch)).toBe(403);
+    }
+    expect(await status("POST", path + "/run", BOB)).toBe(403);
+    expect(await status("DELETE", path, BOB)).toBe(403);
+    for (const viewer of [ADA, BOSS]) {
+      expect((await listed(viewer)).botIds).toEqual([ids.pub, ids.hr]);
+      expect(await status("PATCH", path, viewer, { prompt: "allowed" })).toBe(200);
+    }
+    expect(await status("DELETE", path, ADA)).toBe(200);
+  });
+
+  it("keeps a second bot the member can see, its id trimmed, on create and on edit", async () => {
+    const schedule = { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 };
+    const both = await api("POST", "/api/routines", { name: "Both seen", botId: ids.pub, botIds: [ids.pub, ` ${ids.hr} `], prompt: "x", enabled: false, schedule }, ADA);
+    expect(both.status, JSON.stringify(both.body)).toBe(201);
+    expect(both.body.routine.botIds).toEqual([ids.pub, ids.hr]);
+    const one = await api("POST", "/api/routines", { name: "One seen", botId: ids.pub, prompt: "x", enabled: false, schedule }, ADA);
+    const edited = await api("PATCH", `/api/routines/${one.body.routine.id}`, { botIds: [ids.pub, `${ids.hr}  `], sameConversation: false }, ADA);
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body.routine.botIds).toEqual([ids.pub, ids.hr]);
+    for (const routine of [both.body.routine, one.body.routine]) expect(await status("DELETE", `/api/routines/${routine.id}`, ADA)).toBe(200);
+  });
+
   it("narrows search, routines, webhooks and the team map", async () => {
     const hits = async (as: string) => (await api("GET", "/api/search?q=Zebra", undefined, as)).body.hits as Array<{ threadId: string }>;
     expect((await hits(ADA)).some((hit) => hit.threadId === ids.hrThread)).toBe(true);
@@ -366,21 +435,22 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     expect((await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((b: any) => b.id === ids.pub).visibility).toBeUndefined();
   });
 
-  it("streams a member only what they may see, and hands a fresh snapshot to every member stream when an audience changes", async () => {
-    let bob = openStream(BOB);
-    let ada = openStream(ADA);
+  it.each([{ transport: "SSE", open: openStream }, { transport: "WebSocket", open: openSocket }])("streams a member only what they may see over $transport, and hands a fresh snapshot to every member stream when an audience changes", async ({ transport, open }) => {
+    const secret = `Quarterly bonus plan ${transport}`;
+    let bob = open(BOB);
+    let ada = open(ADA);
     try {
       expect(await bob.ready()).toBeTruthy();
       expect(await ada.ready()).toBeTruthy();
-      expect((await api("POST", `/api/bots/${ids.hr}/messages`, { text: "Quarterly bonus plan", threadId: ids.hrThread }, BOSS)).status).toBe(202);
-      expect(await settledReply(ids.hrThread, "Quarterly bonus plan")).not.toBeNull();
-      expect(await waitFor(() => ada.frames.some((f) => f.kind === "message" && f.threadId === ids.hrThread && f.message?.text?.includes("Quarterly bonus plan")))).toBe(true);
+      expect((await api("POST", `/api/bots/${ids.hr}/messages`, { text: secret, threadId: ids.hrThread }, BOSS)).status).toBe(202);
+      expect(await settledReply(ids.hrThread, secret)).not.toBeNull();
+      expect(await waitFor(() => ada.frames.some((f) => f.kind === "message" && f.threadId === ids.hrThread && f.message?.text?.includes(secret)))).toBe(true);
       expect(await waitFor(() => ada.frames.some((f) => f.kind === "runtime" && f.event?.threadId === ids.hrThread))).toBe(true);
       expect((await api("POST", `/api/bots/${ids.pub}/messages`, { text: "Printer help", threadId: ids.pubThread }, BOSS)).status).toBe(202);
       expect(await waitFor(() => bob.frames.some((f) => f.kind === "message" && f.threadId === ids.pubThread))).toBe(true);
-      for (const hidden of [ids.hr, ids.hrThread, ids.board, ids.roomMixed, "Quarterly bonus plan", "Payroll Zebra"]) expect(JSON.stringify(bob.frames)).not.toContain(hidden);
+      for (const hidden of [ids.hr, ids.hrThread, ids.board, ids.roomMixed, secret, "Payroll Zebra"]) expect(JSON.stringify(bob.frames)).not.toContain(hidden);
 
-      const admin = openStream(BOSS);
+      const admin = open(BOSS);
       expect(await admin.ready()).toBeTruthy();
       expect((await api("PATCH", `/api/bots/${ids.hr}`, { visibility: { people: [ADA, BOB] } }, BOSS)).status).toBe(200);
       const arrived = await waitFor(() => bob.frames.find((f) => f.kind === "bot" && f.bot?.id === ids.hr));
@@ -390,7 +460,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       await new Promise((r) => setTimeout(r, 300));
       expect(admin.state.ended).toBe(false);
       admin.close();
-      bob = openStream(BOB, bob.state.cursor);
+      bob = open(BOB, bob.state.cursor);
       expect((await bob.ready())?.resumed).toBe(false);
       expect((await api("GET", "/api/bots?messages=5", undefined, BOB)).body.groups.map((g: any) => g.id)).not.toContain(ids.roomMixed);
 
@@ -398,7 +468,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       bob.close();
       ada.close();
       expect((await api("PATCH", `/api/bots/${ids.hr}`, { visibility: "admins" }, BOSS)).status).toBe(200);
-      bob = openStream(BOB, away);
+      bob = open(BOB, away);
       expect((await bob.ready())?.resumed).toBe(false);
       const bobNow = (await api("GET", "/api/bots?messages=5", undefined, BOB)).body;
       expect(bobNow.bots.map((b: any) => b.id)).not.toContain(ids.hr);
@@ -406,7 +476,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       expect(await status("GET", `/api/threads/${ids.hrThread}/messages`, ADA)).toBe(404);
       expect((await api("PATCH", `/api/bots/${ids.pub}`, { color: "green" }, BOSS)).status).toBe(200);
       expect(await waitFor(() => bob.frames.some((f) => f.kind === "bot" && f.bot?.id === ids.pub))).toBe(true);
-      const settled = openStream(BOB, bob.state.cursor);
+      const settled = open(BOB, bob.state.cursor);
       expect((await settled.ready())?.resumed).toBe(true);
       settled.close();
       const before = bob.frames.length;

@@ -104,7 +104,7 @@ describe("a thread a bot opens while a level change is being confirmed", () => {
     const drivers: Record<string, string> = { claude: "claudeAgent", codex: "codex" };
     const own = createOwnThreads({ store, registry: { instances: () => [], cliTarget: (id) => ({ driverKind: drivers[id]! }) }, node: () => undefined,
       current: () => undefined, proposalRefusal: () => null, givesWay: () => null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
-      sourceLevel: (botId, threadId) => approvalModeFor(store.projectBotForTask(botId, threadId)!), mayRaise: () => true });
+      sourceLevel: (botId, threadId) => approvalModeFor(store.projectBotForTask(botId, threadId)!), mayRaise: () => true, bridged: () => false });
 
     // Auto-accept edits does not exist on Codex, so a burst child or an own thread there starts at Ask, as without a grant.
     expect(own.approvalFor(store.bot(bot.id)!, codex)).toBe("ask");

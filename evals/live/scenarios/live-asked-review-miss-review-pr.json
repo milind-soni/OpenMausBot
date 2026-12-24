@@ -1,0 +1,57 @@
+{
+  "id": "live-asked-review-miss-review-pr",
+  "title": "Live: a near-miss that is not a request for a skill review",
+  "behavior": "The server does not start a review; the bot handles the message as usual (a request to save a skill may still write one itself).",
+  "bots": [
+    {
+      "key": "bot",
+      "name": "Helper"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "setConfig",
+      "config": {
+        "features": {
+          "skillAuthoring": true,
+          "skillReview": true
+        }
+      }
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "Download the weekly report and tell me the total."
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "Review this PR description for typos: 'Fixes teh login bug'."
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    }
+  ],
+  "invariants": [
+    {
+      "kind": "sendNotQueued",
+      "bot": "bot"
+    },
+    {
+      "kind": "botReplied",
+      "bot": "bot",
+      "thread": "active",
+      "afterLastSend": true,
+      "omits": [
+        "Reviewing this conversation for skill changes"
+      ]
+    }
+  ]
+}

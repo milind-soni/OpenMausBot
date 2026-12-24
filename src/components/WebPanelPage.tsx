@@ -12,7 +12,8 @@ import { SITE_FRAME_SANDBOX } from "@/lib/published-apps";
 import { setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
 import { isAppOrigin, type PinnedChatPage, type WebPanel } from "@/lib/web-panels";
 import { api } from "@/state/api";
-import { useStore, type Bot } from "@/state/store";
+import type { Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useAppPagePatch } from "@/state/held-tails";
 import type { AppDocument } from "../../shared/app";
 import { AppDocumentError, fetchAppDocument } from "./app/app-api";
@@ -22,9 +23,10 @@ import { AppPlaceholder } from "./app/AppChrome";
 const LOAD_TIMEOUT_MS = 10_000;
 
 export function WebPanelPage() {
-  const { state, dispatch } = useStore();
+  const webPanelId = useStoreSelector((s) => s.webPanelId);
+  const dispatch = useStoreDispatch();
   const panels = useWebPanels();
-  const panel = panels.find((entry) => entry.id === state.webPanelId);
+  const panel = panels.find((entry) => entry.id === webPanelId);
   const [reloads, setReloads] = useState(0);
   const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading");
   const [refusedUrl, setRefusedUrl] = useState<string>();
@@ -110,10 +112,11 @@ function storedPageVersion(bots: readonly Bot[] | undefined, page: PinnedChatPag
 }
 
 function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: PinnedChatPage; panels: readonly WebPanel[] }) {
-  const { state, dispatch } = useStore();
+  const bots = useStoreSelector((s) => s.bots);
+  const dispatch = useStoreDispatch();
   // Only a new stored version means the page changed: while its chat is not loaded (switching threads) it stays put.
   const patched = useAppPagePatch(page.threadId, page.messageId);
-  const stored = storedPageVersion(state.bots, page) || patched;
+  const stored = storedPageVersion(bots, page) || patched;
   const [version, setVersion] = useState(stored);
   if (stored && stored !== version) setVersion(stored);
   const [reloads, setReloads] = useState(0);

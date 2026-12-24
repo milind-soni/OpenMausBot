@@ -70,19 +70,28 @@ export function createDesktopRing(deps) {
  *   ipcMain: { handle(channel: string, handler: (event: unknown, ...args: any[]) => unknown): void },
  *   ownPage(event: unknown): boolean,
  *   placePage(event: unknown): boolean,
+ *   ownServerPage?(event: unknown): boolean,
  *   account(): { state(): any } | null,
  *   client(): { state(): any, signOut(): Promise<any> },
  *   ring(): ReturnType<typeof import("./cloud-accounts.mjs").createCloudAccounts> | null,
  *   holdSheet(open: boolean): void,
- *   tellSheet(): void,
+ *   tellSheet(request: { adding?: string, outcome?: string }): void,
  *   tell(): void,
  *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `ownPage`: this app's own page in the window, or the rail's. `placePage`: the page of a place of the person's own
- * or their team's, which may offer the sheet. `ring`: the accounts kept on this device. `holdSheet`: the rail's page stays up
+ * or their team's, which may offer the sheet. `ownServerPage`: the page of a server connected by hand whose
+ * fresh word is that it is the person's alone, which may say who is signed in. `ring`: the accounts kept on this device. `holdSheet`: the rail's page stays up
  * for the sheet, even for someone who hid the rail. `tell`: this app's pages read the list again.
  */
-export function installAccounts({ ipcMain, ownPage, placePage, account, client, ring, holdSheet, tellSheet, tell, t = nativeText.englishText.t }) {
+export function installAccounts({ ipcMain, ownPage, placePage, ownServerPage, account, client, ring, holdSheet, tellSheet, tell, t = nativeText.englishText.t }) {
+  // What the sheet opens on, until the rail's page asks: the accounts (`{}`), or the sign-in of the account a place of
+  // the menu bar's Server list belongs to (`adding`), or a switch's outcome to say there (`outcome`).
   let sheetPending = false;
+  const openSheet = (request = {}) => {
+    sheetPending = request;
+    holdSheet(true);
+    tellSheet(request);
+  };
   const view = () => accountsView(account()?.state());
   const own = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
     if (!ownPage(event)) throw new Error(`${channel} is only available on this app's own page`);
@@ -106,15 +115,22 @@ export function installAccounts({ ipcMain, ownPage, placePage, account, client, 
   own("accounts:sheet-pending", () => { const pending = sheetPending; sheetPending = false; return pending; });
   own("accounts:sheet-closed", () => { sheetPending = false; holdSheet(false); });
   ipcMain.handle("accounts:offered", (event) => placePage(event) === true);
+  // Security: the account's email goes only to a page of the person's own, never to a server anyone could run.
+  ipcMain.handle("accounts:who", (event) => {
+    if (placePage(event) !== true && ownServerPage?.(event) !== true) return null;
+    const active = view().active;
+    return { signedIn: Boolean(active), email: active?.email ?? null };
+  });
   ipcMain.handle("accounts:open", (event) => {
     if (!placePage(event)) throw new Error("accounts:open is only available on a page of the person's own");
-    sheetPending = true;
-    holdSheet(true);
-    tellSheet();
+    openSheet();
   });
   return {
     view,
     tell,
+    /** The sheet on the rail's page, as a click on another account's tab opens it (the menu bar's Server list asks):
+     * `adding` that account's sign-in, or a switch's `outcome` said there. */
+    openSheet: (request) => openSheet({ ...(typeof request?.adding === "string" ? { adding: request.adding.slice(0, 254) } : {}), ...(typeof request?.outcome === "string" ? { outcome: request.outcome } : {}) }),
     /** Settings' Sign out, which is the You menu's: answers the sign-in's state. */
     async signOutActive() {
       const id = view().active?.id;

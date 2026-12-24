@@ -67,6 +67,19 @@ describe("desktop capabilities", () => {
     expect(localComputer).toMatchObject({ available: false, enabled: false, status: "unavailable" });
   });
 
+  it("keeps an unavailable Linux diagnostic local and redacts it on remote pages", () => {
+    const localConnection = { schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+      compositor: "hyprland", ownerPid: process.pid };
+    expect(desktopCapabilities({ platform: "linux", localConnection }).localComputer).toMatchObject({
+      available: false, enabled: false, status: "unavailable", reasonCode: "linux-hyprland-plugin-required",
+      message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+    });
+    expect(desktopCapabilities({ platform: "linux", localConnection, remote: true }).localComputer).toMatchObject({
+      available: false, enabled: false, status: "unavailable", reasonCode: "remote-server", message: "", compositor: "",
+    });
+  });
+
   it.each(["unavailable", null, {}])("rejects a complete connection with contradictory status %s", (status) => {
     const localComputer = desktopCapabilities({
       platform: "darwin",
@@ -258,6 +271,19 @@ describe("desktop capabilities", () => {
       });
     });
 
+    it("refuses to suggest a reload when the installed plugin would crash Hyprland 0.57", () => {
+      const support = linuxLocalControlSupport("linux", hyprland, { hyprlandPlugin: "abi-mismatch" });
+      expect(support).toMatchObject({
+        available: false,
+        session: "wayland",
+        compositor: "hyprland",
+        reasonCode: "linux-hyprland-plugin-abi",
+      });
+      expect(support.message).toMatch(/CWindow::getPID\(\)/);
+      expect(support.message).toMatch(/cannot run without that plugin/);
+      expect(support.message).not.toMatch(/reload Hyprland/);
+    });
+
     it("gives one plain sentence on how to turn the plugin on when it is off", () => {
       for (const hyprlandPlugin of ["inactive", undefined, "anything"]) {
         const support = linuxLocalControlSupport("linux", hyprland, { hyprlandPlugin });
@@ -303,7 +329,7 @@ describe("desktop capabilities", () => {
         compositor: "hyprland",
         enabled: true,
         status: "ready",
-        driver: { path: "/usr/bin/cua-driver", version: "0.41.3", source: "system-package" },
+        driver: { path: "/usr/bin/cua-driver", version: "0.63.3", source: "system-package" },
       };
       expect(localComputerReady("linux", connection)).toBe(true);
       expect(localComputerReady("linux", { ...connection, compositor: "gnome-mutter" })).toBe(false);
@@ -337,7 +363,7 @@ describe("desktop capabilities", () => {
       status: "ready",
       driver: {
         path: "/home/test/.local/bin/cua-driver",
-        version: "0.41.3",
+        version: "0.63.3",
         source: "user-local",
       },
     };
@@ -352,7 +378,7 @@ describe("desktop capabilities", () => {
       support: "limited",
       enabled: true,
       status: "ready",
-      driverVersion: "0.41.3",
+      driverVersion: "0.63.3",
       driverSource: "user-local",
     });
     expect(localComputerReady("linux", { ...connection, session: "wayland" })).toBe(false);

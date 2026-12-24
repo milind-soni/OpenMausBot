@@ -1,15 +1,18 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, CircleAlert, ExternalLink, Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 import { installCommandFor } from "@/state/engine-install";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import type { KeyResult, KeyVia } from "@/lib/analytics-allowlist";
 import { keyRemoved, keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
 import { InstanceProviderMark } from "../ProviderIcons";
 import { FIELD_EDGE, SettingsLook, SettingsMark } from "../SettingsPrimitives";
 import { keyEntry, keyForInstance, looksLikeOtherKey, savedState, shownKeyEntry, type KeyEntry, type KeyId, type SavedState } from "./key-catalog";
 import { checkKey, cleanKey, looksLikeKey, saveKey } from "./key-save";
+import { boatSignInShown } from "@/lib/boat-sign-in";
+import { BoatSignIn } from "./BoatSignIn";
 
 export const KEY_FIELD = `h-8 w-full min-w-0 rounded-lg ${FIELD_EDGE} bg-app px-2 text-[13px] leading-5 text-ink placeholder:text-ink-tertiary focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus disabled:opacity-40`;
 export const KEY_ROW = "group flex scroll-mt-24 flex-col gap-2 px-4 py-3 transition-[background-color,box-shadow] duration-500 data-[key-highlight]:bg-accent/10 data-[key-highlight]:ring-1 data-[key-highlight]:ring-accent/40 motion-reduce:transition-none";
@@ -47,15 +50,15 @@ export function MaskedKey({ saved, label }: { saved: SavedState; label: string }
 }
 
 export function SavedKeyLine({ id }: { id: KeyId }) {
-  const { state } = useStore();
+  const config = useStoreSelector((s) => s.config);
   const entry = keyEntry(id);
-  const saved = savedState(entry, state.config);
+  const saved = savedState(entry, config);
   if (!saved.configured) return null;
   const label = t(entry.labelKey);
   return (
     <div data-key-summary={id} className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-ink-secondary">
       <Check size={13} aria-hidden="true" className="shrink-0 text-success" />
-      <span className="shrink-0">{entry.target?.test || entry.target?.verifiedOnSave ? t("keys.connected") : t("common.saved")}</span>
+      <span className="shrink-0">{!saved.idle && (entry.target?.test || entry.target?.verifiedOnSave) ? t("keys.connected") : t("common.saved")}</span>
       <span aria-hidden="true" className="truncate font-mono">{MASK}{saved.last4 ?? ""}</span>
       <span className="sr-only">{saved.last4 ? t("keys.row.endsIn", { label, last4: saved.last4 }) : t("keys.row.savedKey", { label })}</span>
     </div>
@@ -90,6 +93,7 @@ export function KeyRow({
   bare = false,
   rejected: rejectedHere,
   className,
+  connect,
   children,
 }: {
   id: KeyId;
@@ -99,9 +103,12 @@ export function KeyRow({
   bare?: boolean;
   rejected?: boolean;
   className?: string;
+  /** Beside Save in Settings, while the key field is shown: another way to get a key, handed to `save` like a pasted one. */
+  connect?: (save: (key: string) => Promise<void>) => ReactNode;
   children?: ReactNode;
 }) {
-  const { state, dispatch, refreshInstances } = useStore();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields);
+  const { dispatch, refreshInstances } = useStoreActions();
   const titleId = useId();
   const [draft, setDraft] = useState("");
   const [shown, setShown] = useState(false);
@@ -152,7 +159,7 @@ export function KeyRow({
   const engineRejected = (state.instances ?? []).some((instance) => instance.access === "api" && keyForInstance(instance.instanceId) === entry.id
     && instance.snapshot.state === "available" && instance.snapshot.authenticated === false);
   // A key engine with its own CLI (DeepSeek Harness) can't use a saved key until that CLI runs here.
-  // The Grok CLI signs in with a grok.com account and drops XAI_API_KEY, so installing it never puts the xAI key to use.
+  // A saved instance of the retired Grok CLI keeps the `grok` id but never read the xAI key.
   const keyEngines = saved.configured
     ? (state.instances ?? []).filter((instance) => instance.driverKind !== "grokAgent" && keyForInstance(instance.instanceId) === entry.id)
     : [];
@@ -165,12 +172,15 @@ export function KeyRow({
   const editing = !saved.configured || replacing;
   const fieldShown = editing && (!saved.included || saved.configured || ownKey);
   const other = fieldShown && draft ? looksLikeOtherKey(row, draft) : null;
+  // The Boat row offers "Sign in with Boat" first, wherever the server and this page allow it; the key field stays beneath.
+  const boatSignIn = entry.id === "box" && !pointer ? boatSignInShown(state.config) : null;
 
   const status: KeyStatus = busy === "saving" ? { tone: "busy", text: t("keys.row.saving") }
     : busy === "removing" ? { tone: "busy", text: t("keys.row.removing") }
       : busy === "checking" ? { tone: "busy", text: t("common.checking") }
         : failure && (saved.configured || !fieldShown) ? { tone: "bad", text: t("keys.row.didntWork") }
-          : saved.configured ? { tone: "ok", text: target.test || target.verifiedOnSave || works ? t("keys.connected") : t("common.saved") }
+          : saved.configured ? { tone: "ok", text: !saved.idle && (target.test || target.verifiedOnSave || works) ? t("keys.connected") : t("common.saved") }
+            : boatSignIn?.state === "connected" ? { tone: "ok", text: t("keys.connected") }
             : saved.included ? { tone: "ok", text: t("keys.includedWithCloudPro") }
               : null;
 
@@ -198,13 +208,15 @@ export function KeyRow({
     }
   };
 
-  const save = async (raw: string) => {
+  /** True only when the key was saved and is still configured, so a caller handing over a one-time key can tell a refused or failed save from a kept one. */
+  const save = async (raw: string): Promise<boolean> => {
     const value = cleanKey(raw);
-    if (busyRef.current || !value) return;
+    if (busyRef.current || !value) return false;
     if (!looksLikeKey(value)) {
       setNotice(t("keys.notAKey"));
-      return;
+      return false;
     }
+    let kept = false;
     busyRef.current = true;
     const mine = ++generation.current;
     const hadFocus = document.activeElement === inputRef.current;
@@ -226,6 +238,7 @@ export function KeyRow({
         if (hadFocus) focusAfter.current = now.configured ? "replace" : "input";
         if (!now.configured) setProblem(t("keys.row.notKept"));
       }
+      kept = now.configured;
       onSaved?.(now.configured);
       if (now.configured && via === "settings") target.settingsEvent?.("add_key");
       keySaved(target.analytics, via, current && now.configured && target.test ? await runCheck() : savedKeyResult(target.analytics));
@@ -236,6 +249,7 @@ export function KeyRow({
       busyRef.current = false;
       setBusy(null);
     }
+    return kept;
   };
 
   const checkEngines = async () => {
@@ -306,6 +320,21 @@ export function KeyRow({
     focusAfter.current = "replace";
   };
 
+  const onKeyField = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent && imeComposing(event.nativeEvent)) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save(draft);
+    } else if (event.key === "Escape" && replacing) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelReplace();
+    }
+  };
+
   const input = (
     <input
       ref={inputRef}
@@ -322,16 +351,7 @@ export function KeyRow({
         setProblem(null);
         if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void save(draft);
-        } else if (event.key === "Escape" && replacing) {
-          event.preventDefault();
-          event.stopPropagation();
-          cancelReplace();
-        }
-      }}
+      onKeyDown={onKeyField}
       disabled={busy === "saving"}
       placeholder={replacing ? t("keys.row.newKey") : t("keys.row.pasteKey")}
       aria-label={label}
@@ -351,12 +371,15 @@ export function KeyRow({
           </a>
         </p>
       )}
-      <span className="flex items-center justify-end gap-2">
-        {replacing && <button type="button" className="settings-quiet cursor-pointer" onClick={cancelReplace}>{t("common.cancel")}</button>}
-        <button type="button" data-key-save className="ui-button ui-button-md rounded-full" disabled={!draft.trim() || busy !== null} onClick={() => void save(draft)}>
-          {t("common.save")}
-        </button>
-      </span>
+      <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-2", connect ? "justify-between" : "justify-end")}>
+        {connect?.(async (key) => { if (!(await save(key))) throw new Error("The connected key was not saved."); })}
+        <span className="ml-auto flex items-center justify-end gap-2">
+          {replacing && <button type="button" className="settings-quiet cursor-pointer" onClick={cancelReplace}>{t("common.cancel")}</button>}
+          <button type="button" data-key-save className="ui-button ui-button-md rounded-full" disabled={!draft.trim() || busy !== null} onClick={() => void save(draft)}>
+            {t("common.save")}
+          </button>
+        </span>
+      </div>
     </div>
   );
   const field = settings ? settingsField : (
@@ -377,16 +400,7 @@ export function KeyRow({
             setProblem(null);
             if (looksLikeKey(pasted) && !looksLikeOtherKey(row, pasted)) void save(pasted);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void save(draft);
-            } else if (event.key === "Escape" && replacing) {
-              event.preventDefault();
-              event.stopPropagation();
-              cancelReplace();
-            }
-          }}
+          onKeyDown={onKeyField}
           disabled={busy === "saving"}
           placeholder={replacing ? t("keys.row.newKey") : target.placeholderKey ? t(target.placeholderKey) : target.placeholder}
           aria-label={label}
@@ -437,6 +451,7 @@ export function KeyRow({
     >
       {bare ? status && <KeyStatusChip status={status} /> : <RowHeading entry={row} status={status} titleId={titleId} />}
       <div className={cn("flex flex-col gap-2", !bare && KEY_CONTENT)}>
+        {boatSignIn && <BoatSignIn status={boatSignIn} fieldShown={fieldShown && !replacing} onConnected={() => onSaved?.(true)} />}
         {fieldShown ? field : saved.configured ? masked : (
           <div>
             <button type="button" data-key-own className="ui-button" onClick={() => { setOwnKey(true); focusAfter.current = "input"; }}>{t("keys.row.useOwn")}</button>

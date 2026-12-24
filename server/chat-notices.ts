@@ -9,6 +9,8 @@ export const CHAT_NOTICE = {
   "chat.notice.restartInterrupted": "turn interrupted — OpenMausBot restarted",
   "chat.notice.savedToThread": "Saved to this thread",
   "chat.notice.resumingAfterRestart": "Resuming after a restart",
+  "chat.notice.imageRouteFallback": "The image model is unavailable, so this turn used the main model.",
+  "chat.notice.appAllowlistOversized": "{name}'s app allowlist is too large to filter its tool list. The full connected-app tool list is visible this turn; permissions are still enforced on every call. Remove some allowed tools to restore filtering.",
   "chat.notice.cutOffByRestart": "{name} was cut off by a restart; resuming",
   "chat.notice.stalled": "no activity for {minutes} minutes — the turn was stopped",
   "chat.notice.stalledCommand": "the command `{command}` ran for {minutes} minutes without finishing and looks stuck — the turn was stopped",
@@ -18,12 +20,17 @@ export const CHAT_NOTICE = {
   "chat.notice.engineExited": "the process running this turn's AI ended — the turn was stopped",
   "chat.notice.followupInterrupted":
     "Queued follow-up interrupted by restart or restore — it may have already run. Review the result before sending it again.",
-  "chat.notice.usageLimit": "This {provider} account has reached its usage limit{detail}. Wait for it to reset, or switch this bot to another AI.",
+  "chat.notice.steerUnconfirmed": "Delivery unconfirmed. Check the result before sending this again.",
+  "chat.notice.usageLimit": "Your {provider} usage limit is used up{detail}. This is {provider}'s limit, not your {app} plan. Wait for it to reset, or switch this bot to another AI.",
+  "chat.notice.usageLimitNoPlan": "Your {provider} usage limit is used up{detail}. Wait for it to reset, or switch this bot to another AI.",
   "chat.notice.claudeExtraUsage":
     "Claude refused this turn because this model runs on extra usage for your account, and those credits are used up. Your plan's own usage is not affected: switch this bot to a model your plan includes, or add extra usage in your Claude account.",
-  "chat.notice.claudeLimitResets": "This Claude account has reached its {limit}, which resets {resets}. Until then, {meanwhile}.",
-  "chat.notice.claudeLimitSaid": "This Claude account has reached its {limit} (Claude says: \"{said}\"). For now, {meanwhile}.",
-  "chat.notice.claudeLimit": "This Claude account has reached its {limit}. For now, {meanwhile}.",
+  "chat.notice.claudeLimitResets": "Your Claude {limit} is used up. It resets {resets}. This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
+  "chat.notice.claudeLimitSaid": "Your Claude {limit} is used up (Claude says: \"{said}\"). This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
+  "chat.notice.claudeLimit": "Your Claude {limit} is used up. This is Claude's limit, not your {app} plan. For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlanResets": "Your Claude {limit} is used up. It resets {resets}. For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlanSaid": "Your Claude {limit} is used up (Claude says: \"{said}\"). For now, {meanwhile}.",
+  "chat.notice.claudeLimitNoPlan": "Your Claude {limit} is used up. For now, {meanwhile}.",
   "chat.notice.part.fiveHourLimit": "5-hour limit",
   "chat.notice.part.weeklyLimit": "weekly limit",
   "chat.notice.part.weeklyOpusLimit": "weekly Opus limit",
@@ -58,6 +65,7 @@ export const CHAT_NOTICE = {
   "chat.notice.teammateWorking": "Stopped here — {name} is still working; open to stop it too",
   "chat.notice.unknownTeammateWorking": "Stopped here — A teammate is still working; open to stop it too",
   "chat.notice.approve": "Approve: {what}",
+  "chat.notice.eventsRefused": "{name} refuses new events until you answer: {question}",
   "chat.notice.exportedGoal.working": "{before}[Goal: working]{content}",
   "chat.notice.exportedGoal.completed": "{before}[Goal: completed]{content}",
   "chat.notice.exportedGoal.needs-input": "{before}[Goal: needs-input]{content}",
@@ -75,6 +83,8 @@ export const CHAT_NOTICE = {
   "chat.notice.phone.denied.location": "Location is not allowed on the phone",
   "chat.notice.phone.denied.home": "Home is not allowed on the phone",
   "chat.notice.phone.denied.messages": "Messages is not allowed on the phone",
+  "chat.notice.phone.denied.alarms": "Alarms is not allowed on the phone",
+  "chat.notice.phone.denied.shortcuts": "Shortcuts is not allowed on the phone",
   "chat.notice.phone.write.PHONE_CREATE_EVENT": "Create event on {phone}",
   "chat.notice.phone.write.PHONE_UPDATE_EVENT": "Update event on {phone}",
   "chat.notice.phone.write.PHONE_DELETE_EVENT": "Delete event on {phone}",
@@ -89,8 +99,13 @@ export const CHAT_NOTICE = {
   "chat.notice.phone.write.PHONE_RUN_SCENE": "Run scene on {phone}",
   "chat.notice.phone.write.PHONE_SEND_MESSAGE": "Send message on {phone}",
   "chat.notice.phone.write.PHONE_SEND_WHATSAPP": "Send whatsapp on {phone}",
+  "chat.notice.phone.write.PHONE_CREATE_ALARM": "Set alarm on {phone}",
+  "chat.notice.phone.write.PHONE_DELETE_ALARM": "Delete alarm on {phone}",
+  "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "Run shortcut on {phone}",
   "chat.notice.acpEmpty": "{provider} finished without replying.",
+  "chat.notice.kimiSignInExpired": "Kimi's sign-in has expired. Sign in again in Settings → AI.",
   "chat.notice.acpEndedAfterTools": "{provider} thought right past the last tool, then finished the turn without a last reply. Ask it to continue or summarize what it did.",
+  "chat.notice.acpToolCallFragment": "{provider}'s reply ended on a tool call it never ran, so the turn was not completed.",
   "chat.notice.acpNoReason": "{provider} stopped without saying why.",
   "chat.notice.acpNodeTooOld": "{provider} needs Node.js {needed} or newer, but this computer has Node.js {found}. Update Node.js from nodejs.org, then send your message again.",
   "chat.notice.acpMcpAppsFailed": "Connected apps couldn't be set up, so {provider} couldn't start this reply. Try again, or switch this bot to another AI.",
@@ -113,6 +128,8 @@ export const CHAT_NOTICE = {
   "chat.notice.devinAccountRefused": "Devin refused this request for the signed-in account. Check its Devin plan and credits, then try again.",
   "chat.notice.acpQuietUsageLimit": "{name} reached a usage limit{said} and is waiting it out without replying, so this turn was stopped.",
   "chat.notice.acpQuietStuck": "{name} sent nothing for {quiet} with no tool running, no open request to its model and no CPU use, so the turn was stopped as stuck. Send the message again to retry.",
+  "chat.notice.acpQuietConnectionOpen": "{name} has sent nothing for {quiet} but still has a connection open: it may be waiting on its model, a timer or a background command.",
+  "chat.notice.acpQuietConnectionOpenStop": "{name} has sent nothing for {quiet} but still has a connection open: it may be waiting on its model, a timer or a background command; with no tool or question active, the turn may stop after {stop} of silence.",
   "chat.notice.acpModelRequestFailed": "{name}'s model request failed: \"{message}\" {name} may retry or stop; no reply for {quiet} so far.",
   "chat.notice.acpModelFallback": "{displayName} no longer offers {wanted}, so this conversation uses {fallback}. Choose another model for this bot to stop seeing this.",
   "chat.notice.codexActionMayHaveRun": "{message} A tool action may have run. Check its effects before trying again.",
@@ -129,6 +146,12 @@ export const CHAT_NOTICE = {
   "chat.notice.waitingReviewElsewhere": "Waiting on your review in @{name}",
   "chat.notice.relayCouldNotContinue": "this conversation could not carry on — {error}",
   "chat.notice.engineSignedOut": "{name} is signed out.",
+  "chat.notice.cloudNotSignedIn": "{name} isn't signed in on My Cloud yet.",
+  "chat.notice.cloudNotSignedInResends": "{name} isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.",
+  "chat.notice.teamCloudNotSignedIn": "{name} isn't signed in on {team} yet.",
+  "chat.notice.teamCloudNotSignedInResends": "{name} isn't signed in on {team} yet. Once you sign in, your message is sent again by itself.",
+  "chat.notice.engineOwnSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
+  "chat.notice.engineOwnSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",
   "chat.notice.failoverSignedInAgain": "{engine} is signed in again, so this conversation is back on {engine}.",
   "chat.notice.failoverSignedOut": "{from} is signed out, so {to} took over.",
   "chat.notice.signedInAgain": "{engine} is signed in again.",
@@ -150,6 +173,9 @@ export const CHAT_NOTICE = {
   "chat.notice.waitDone.processGone": "{label}: done. {process} stopped.",
   "chat.notice.waitDone.botIdle": "{label}: done. {botName} finished.",
   "chat.notice.waitBotGone": "Stopped waiting for {label}: {botName} no longer exists.",
+  "chat.notice.waitDone.threadIdle": "{label}: done. #{title} finished.",
+  "chat.notice.waitThreadGone": "Stopped waiting for {label}: #{title} was archived or deleted, or is out of reach.",
+  "chat.notice.waitFollowUpLost": "{label}: its follow-up could not be started, so the work did not run.",
   "chat.notice.waitExpiredOne": "Stopped waiting for {label} after {hours} hour.",
   "chat.notice.waitExpiredMany": "Stopped waiting for {label} after {hours} hours.",
   "chat.notice.computerDesktopOnly": "Only the OpenMausBot app on this computer can let a bot use it. Open the app here, or let the bot work in its own browser or on a cloud desktop instead.",
@@ -175,14 +201,37 @@ export const CHAT_NOTICE = {
 
 export type ChatNoticeKey = keyof typeof CHAT_NOTICE;
 
+let product = "MausBot";
+let plan = true;
+
+/** The product's name a notice's `{app}` stands for, once the brand is read. */
+export function setNoticeProduct(name: string): void {
+  product = name;
+}
+
+/** Whether this server is used on a plan of the product's: a Cloud, a hosted workspace or the desktop app. A server its
+ * operator runs has none, so a limit's words never set it apart from one. */
+export function setNoticePlan(has: boolean): void {
+  plan = has;
+}
+
+export const noticePlan = (): boolean => plan;
+
+/** `params` with the product's name, when `key`'s words name it: a client and a phone then word it as the server did. */
+export function productParams<Params extends ServerTextParams>(key: ChatNoticeKey, params?: Params): Params | undefined {
+  return CHAT_NOTICE[key].includes("{app}") && !(params && Object.hasOwn(params, "app")) ? { ...params, app: product } as unknown as Params : params;
+}
+
 export function chatNotice(key: ChatNoticeKey, params?: ServerTextParams): string {
-  const words = params && Object.fromEntries(Object.entries(params).map(([name, value]) =>
+  const named = productParams(key, params);
+  const words = named && Object.fromEntries(Object.entries(named).map(([name, value]) =>
     [name, isReferenceParam(name, value) && Object.hasOwn(CHAT_NOTICE, value) ? CHAT_NOTICE[value as ChatNoticeKey] : value]));
   return formatServerText(CHAT_NOTICE[key], words);
 }
 
 export function noticeLine<Key extends ChatNoticeKey, Params extends ServerTextParams = ServerTextParams>(key: Key, params?: Params) {
-  const safe = params && redactParams(params);
+  const named = productParams(key, params);
+  const safe = named && redactParams(named);
   return { text: chatNotice(key, safe), textCode: key, ...(safe ? { textParams: safe } : {}) };
 }
 
@@ -206,11 +255,13 @@ export function noticeTool<T extends object>(
   params: ServerTextParams | undefined,
   extra: T,
 ): T & { name: string; nameCode: ChatNoticeKey; nameParams?: ServerTextParams } {
-  const safe = params && redactParams(params);
+  const named = productParams(key, params);
+  const safe = named && redactParams(named);
   return { ...extra, name: chatNotice(key, safe), nameCode: key, ...(safe ? { nameParams: safe } : {}) };
 }
 
 export function failedNoticeTool(key: ChatNoticeKey, params?: ServerTextParams): FailedTurnTool {
-  const safe = params && redactParams(params);
+  const named = productParams(key, params);
+  const safe = named && redactParams(named);
   return failedTurnTool(chatNotice(key, safe), { text: { key, ...(safe ? { params: safe } : {}) } });
 }

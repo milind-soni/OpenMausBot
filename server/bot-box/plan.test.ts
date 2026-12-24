@@ -5,7 +5,7 @@ import { engineInstallRoots } from "../engine-roots.ts";
 import { githubFolders } from "../github/sign-in.ts";
 import { chatgptAccountHome } from "../drivers/codex-account-home.ts";
 import { boxEnvironment } from "./env.ts";
-import { BOX_MUTATIONS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
+import { BOX_MUTATIONS, BROWSER_ROOTS, CPU_LIST_FILES, argvPaths, bwrapArgs, planBox, privateBoxPath, taskWorkspaceIds, under, visibleInBox, type BoxAudience, type BoxMutation, type BoxRequest, type BoxSetup } from "./plan.ts";
 
 const home = "/data";
 const dataDir = "/data/.openmausbot";
@@ -29,20 +29,34 @@ describe("explicit read-only grants", () => {
     const home = join(process.cwd(), "box-fixture-home");
     const dataDir = join(home, "data");
     const profile = join(dataDir, "providers", "antigravity", "account");
-    const skills = join(profile, "omb-skills");
+    const appData = join(profile, "antigravity-acp");
+    const skills = join(appData, "omb-skills");
     const plan = planBox({ dataDir, home, codeRoots: [], engineRoots: [], bridges: [] }, {
       command: "antigravity", args: [], cwd: join(dataDir, "task-workspaces", "bot", "thread"),
-      env: { HOME: home, GEMINI_HOME: profile }, ro: [skills],
+      env: { HOME: home, GEMINI_HOME: profile }, rw: [appData], ro: [skills],
     });
     expect(visibleInBox(plan, join(skills, "hash", "SKILL.md"))).toBe("ro");
-    expect(visibleInBox(plan, join(profile, "antigravity-acp", "acp_token.json"))).toBe("rw");
+    expect(visibleInBox(plan, join(appData, "acp_token.json"))).toBe("rw");
     const args = bwrapArgs(plan);
+    expect(args.indexOf(appData)).toBeLessThan(args.indexOf(skills));
+    expect(args.slice(args.indexOf(appData) - 1, args.indexOf(appData) + 2)).toEqual(["--bind", appData, appData]);
     expect(args).toContain("--ro-bind-try");
     expect(args.slice(args.indexOf(skills) - 1, args.indexOf(skills) + 2)).toEqual(["--ro-bind-try", skills, skills]);
   });
 });
 
 linuxBox("the box plan", () => {
+  it("does not restore a configured engine home from a private box path", () => {
+    const profile = "/tmp/hermes-existing";
+    const plan = planBox(setup(), { command: "/usr/local/bin/hermes", args: ["acp"], cwd,
+      configured: true, env: { HOME: home, HERMES_HOME: profile } });
+    expect(privateBoxPath(profile)).toBe(true);
+    expect(plan.mounts).toContainEqual({ kind: "tmpfs", target: "/tmp" });
+    expect(plan.mounts.some((mount) => mount.kind === "bind" && mount.target === profile)).toBe(false);
+    expect(privateBoxPath("/home/service/.hermes")).toBe(false);
+    expect(privateBoxPath("/tmp-storage/hermes")).toBe(false);
+  });
+
   it("shows the turn its own folders and the code, and nothing else of the data folder", () => {
     const plan = turn();
     expect(plan.botId).toBe("bot-a");
@@ -63,6 +77,21 @@ linuxBox("the box plan", () => {
     expect(visibleInBox(plan, "/tmp/other-turn/mcp.json")).toBe("none");
     expect(visibleInBox(plan, "/.fly/api")).toBe("none");
     expect(visibleInBox(plan, "/root/.ssh/id_ed25519")).toBe("none");
+  });
+
+  it("shows the browsers' own folders under /opt, never /opt or /var/lib whole", () => {
+    const plan = turn();
+    const text = bwrapArgs(plan).join(" ");
+    expect(text).not.toContain("--ro-bind /opt /opt");
+    expect(text).not.toContain("/var/lib");
+    expect(visibleInBox(plan, "/opt/other-service/.env"), "another service's files").toBe("none");
+    expect(visibleInBox(plan, "/var/lib/docker/volumes/one/_data")).toBe("none");
+    for (const root of BROWSER_ROOTS) expect(visibleInBox(plan, join(root, "chrome")), root).toBe("ro");
+  });
+
+  it("a code root under /opt is mounted itself, so a deb install's server code stays in the box", () => {
+    const plan = planBox({ ...setup(), codeRoots: ["/opt/OpenMausBot/resources"] }, { command: "/usr/bin/x", args: [], env: {} });
+    expect(visibleInBox(plan, "/opt/OpenMausBot/resources/dist-server/index.js")).toBe("ro");
   });
 
   it("a process the bot's conversations share sees all of that bot's conversation folders and uploads, and no other bot's", () => {
@@ -398,5 +427,20 @@ linuxBox("the box plan", () => {
     expect(taskWorkspaceIds(join(dataDir, "task-workspaces"), dataDir)).toBeNull();
     expect(taskWorkspaceIds(join(dataDir, "task-workspaces", "../../etc", "x"), dataDir)).toBeNull();
     expect(argvPaths(["-p", "--mcp-config", "/tmp/a/mcp.json", "--additional-mcp-config", "@/tmp/copilot/mcp.json", "--settings=/tmp/b/s.json", "/", "relative/file", "--model", "x"])).toEqual(["/tmp/a/mcp.json", "/tmp/copilot/mcp.json", "/tmp/b/s.json"]);
+  });
+});
+
+linuxBox("a file a connected app saved for a conversation (app-file-save.ts)", () => {
+  const saved = join(dataDir, "task-workspaces", "bot-a", "thread-1", "inbox", "apps", "google-drive", "google-drive-0a1b2c3d.pdf");
+  const box = (request: Partial<BoxRequest>) => planBox(setup(), { command: "/usr/local/bin/claude", args: [], env: { PATH: "/usr/bin", HOME: home }, ...request });
+
+  it("is readable in that conversation's box, from its own folder and from a project folder", () => {
+    expect(visibleInBox(turn(), saved)).toBe("rw");
+    expect(visibleInBox(box({ cwd: "/srv/project", botId: "bot-a", conversationFolder: join(dataDir, "task-workspaces", "bot-a", "thread-1") }), saved)).toBe("rw");
+  });
+
+  it("is in no other conversation's box, nor another bot's", () => {
+    expect(visibleInBox(box({ cwd: join(dataDir, "task-workspaces", "bot-a", "thread-2") }), saved)).toBe("none");
+    expect(visibleInBox(box({ cwd: join(dataDir, "task-workspaces", "bot-b", "thread-1") }), saved)).toBe("none");
   });
 });

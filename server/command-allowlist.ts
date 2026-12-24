@@ -149,3 +149,11 @@ export class CommandAllowlistStore {
     this.rules = rules;
   }
 }
+
+/** Why a card's "remember this command" cannot be saved, or null. `mayManage`: the answerer may change the bot-wide
+ * list. `pending`: the live request still holds a command to save. */
+export function rememberCommandRefusal(mayManage: boolean, pending: boolean, behavior: string): string | null {
+  if (!mayManage) return "Only the owner or an admin can save bot-wide command permissions.";
+  if (behavior !== "allow" || !pending) return "This live request does not contain a command that can be saved. Allow it once instead.";
+  return null;
+}

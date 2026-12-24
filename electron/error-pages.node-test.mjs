@@ -50,3 +50,10 @@ test("the launch failure box: a server that stopped answering keeps the app open
   assert.notEqual(shown[0][0], shown[1][0]);
   assert.ok(shown[1][1].includes("/data"));
 });
+
+test("a start that was installing a restored backup says so in place of the usual reason", () => {
+  const logDir = "/tmp/logs";
+  const html = decodeURIComponent(buildErrorPage({ allPortsOccupied: true, logDir, restore: "This computer didn't open because it couldn't finish restoring a backup." }).replace(/^data:text\/html;charset=utf-8,/, ""));
+  assert.ok(html.includes("This computer didn&#39;t open because it couldn&#39;t finish restoring a backup.") || html.includes("This computer didn't open because it couldn't finish restoring a backup."));
+  assert.ok(!html.includes("Every OpenMausBot port answered"));
+});

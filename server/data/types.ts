@@ -80,8 +80,8 @@ export interface DataHeld { botId: string; why: "running" | "failed"; detail?: s
 export interface DataEngine {
   unavailable(): string | null;
   /** What a status read shows: the loaded binding's state, or, before anything has loaded it, whether its files are in
-   * place. Asking never loads the binding; it is loaded a little later to confirm, and `onInstalledChange` hears of an
-   * answer that turned out wrong either way. */
+   * place. Asking never loads the binding. Files in place are confirmed by the first statement's load; files not found,
+   * by a load a little later. `onInstalledChange` hears of an answer that turned out wrong either way. */
   installed(): boolean;
   onInstalledChange(listener: () => void): void;
   forBot(botId: string): Promise<BotDatabase>;

@@ -99,4 +99,19 @@ describe("a webhook's address for the person", () => {
     expect(listed.attempts).toEqual([]);
     expect(await member.call("GET", `/api/webhooks/${closed.webhook.id}/address`)).toEqual({ status: 404, body: { error: "no such webhook" } });
   });
+
+  it("refuses to re-point a webhook at a bot or a room the viewer cannot see", async () => {
+    const mixed = await serve((botId) => botId !== "bot-hidden", undefined, (groupId) => groupId !== "room-private");
+    const mine = mixed.webhooks.create({ name: "Mine", prompt: "", botId: "bot-a" });
+    // A target this viewer can see still moves.
+    expect((await mixed.call("PATCH", `/api/webhooks/${mine.webhook.id}`, { botId: "bot-b" })).status).toBe(200);
+    expect(await mixed.call("PATCH", `/api/webhooks/${mine.webhook.id}`, { botId: "bot-hidden" })).toEqual({ status: 404, body: { error: "no such webhook" } });
+    expect(await mixed.call("PATCH", `/api/webhooks/${mine.webhook.id}`, { delivery: "post", groupId: "room-private" })).toEqual({ status: 404, body: { error: "no such webhook" } });
+    expect(mixed.webhooks.list()).toEqual([expect.objectContaining({ id: mine.webhook.id, botId: "bot-b" })]);
+
+    // Padding cannot slip a hidden id past the check: the manager trims before it stores, and so does the check.
+    expect(await mixed.call("PATCH", `/api/webhooks/${mine.webhook.id}`, { botId: "  bot-hidden  " })).toEqual({ status: 404, body: { error: "no such webhook" } });
+    expect((await mixed.call("PATCH", `/api/webhooks/${mine.webhook.id}`, { botId: "  bot-b  " })).status).toBe(200);
+    expect(mixed.webhooks.list()).toEqual([expect.objectContaining({ id: mine.webhook.id, botId: "bot-b" })]);
+  });
 });

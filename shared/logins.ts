@@ -70,6 +70,18 @@ export interface OnePasswordStatus {
   error?: string;
 }
 
+/** Why a pasted 1Password key was not accepted, as a fixed class the app words in the person's language. */
+export type OnePasswordKeyProblem = "empty" | "wrong-kind" | "incomplete" | "refused" | "no-vaults" | "rate-limited" | "cant-connect" | "unavailable" | "unreadable";
+
+/** What is wrong with a pasted key before 1Password is asked: nothing typed, a break in the middle, or a key that is
+ * not a service account's (those start with ops_). Null for one worth asking 1Password about. */
+export function onePasswordKeyShape(key: string): Extract<OnePasswordKeyProblem, "empty" | "incomplete" | "wrong-kind"> | null {
+  const text = key.trim();
+  if (!text) return "empty";
+  if (!text.startsWith("ops_")) return "wrong-kind";
+  return /\s/u.test(text) || text.length > 8192 ? "incomplete" : null;
+}
+
 /** Bitwarden, connected through its command line tool with an account's API key and master password, none of which
  * leaves the server. `server`: the Bitwarden server's host; `account`: the address the account signs in with. */
 export interface BitwardenStatus {
@@ -206,6 +218,7 @@ export function loginLabel(login: LoginPlace & { username: string }): string {
 }
 
 /** The resume line after the person saved a login from a sign-in card. */
-export function savedLoginResumePrompt(site: string): string {
-  return `OpenMausBot sign-in update: the person saved a login for ${site}. Open its login page in your browser and call fill_login there: it fills the form and submits it. Then check you are signed in. You never see the password. Never ask for a password or a one-time code in chat.`;
+export function savedLoginResumePrompt(site: string, note?: string): string {
+  const added = note ? ` They added: ${JSON.stringify(note)}.` : "";
+  return `OpenMausBot sign-in update: the person saved a login for ${site}.${added} Open its login page in your browser and call fill_login there: it fills the form and submits it. Then check you are signed in. You never see the password. Never ask for a password or a one-time code in chat.`;
 }

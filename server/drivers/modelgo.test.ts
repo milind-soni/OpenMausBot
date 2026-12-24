@@ -102,7 +102,7 @@ describe("ModelGo provider", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("lists the key's live text models with their context windows, leaves out image, video and speech models, and keeps the last list after a bad refresh", async () => {
+  it("lists the key's live text models with their context windows, leaves out image, video and speech models (text-and-image ones too), and keeps the last list after a bad refresh", async () => {
     models = { object: "list", data: [
       { id: "fixture-b", object: "model", created: 1, context_length: 262144, max_request_bytes: 1048576, input_modalities: ["text"], output_modalities: ["text"] },
       { id: "fixture-a", output_modalities: ["text"] },
@@ -110,6 +110,8 @@ describe("ModelGo provider", () => {
       { id: "fixture-painter", input_modalities: ["text"], output_modalities: ["image"] },
       { id: "fixture-film", output_modalities: ["video"] },
       { id: "fixture-voice", output_modalities: ["audio"] },
+      { id: "fixture-nano", input_modalities: ["text", "image"], output_modalities: ["text", "image"] },
+      { id: "fixture-realtime", output_modalities: ["text", "audio"] },
       { id: "fixture-unknown" },
       { id: "fixture-a", output_modalities: ["text"] },
       null, { id: " ", output_modalities: ["text"] },
@@ -134,6 +136,27 @@ describe("ModelGo provider", () => {
     models = { data: [] };
     const instance = await create({ url: base });
     expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: expect.stringContaining("listed no models") });
+  });
+
+  it("asks for the models again on the next status read when the first list failed, as on a slow Windows start", async () => {
+    let down = true;
+    const listed = models;
+    server.removeAllListeners("request");
+    server.on("request", (req, res) => {
+      requests.push({ path: req.url ?? "" });
+      if (down) { req.socket.destroy(); return; }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(listed));
+    });
+    const instance = await create({ url: base });
+    expect(await instance.snapshot()).toMatchObject({ state: "unavailable" });
+    expect(instance.models.options).toEqual([]);
+    down = false;
+    expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+    expect(instance.models.options).toEqual([{ id: "fixture-tool-model", label: "fixture-tool-model" }]);
+    const asked = requests.length;
+    await instance.snapshot();
+    expect(requests).toHaveLength(asked);
   });
 
   it("streams over /chat/completions with the key, tools, reasoning and the usage frame that has no choices", async () => {
@@ -223,6 +246,23 @@ describe("ModelGo provider", () => {
       expect(error?.message).toContain(words);
       expect(error?.message).not.toMatch(/HTTP \d{3}|billing_insufficient|first_recharge_required|\{/);
       expect(classifyError(new Error(error!.message))).toEqual({ transient: false, reason });
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+    } finally { recorder.stop(); }
+  });
+
+  it("says a model ModelGo serves only for media is not a chat model", async () => {
+    reply = (_body, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "model does not offer this inbound protocol (see the model's public_protocols)", type: "invalid_request_error", code: 400, metadata: { error_class: "model_protocol_not_offered" } } }));
+    };
+    const instance = await create({ url: base });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({ threadId: "media-model", text: "Draw a robot", model: "fixture-nano" });
+      await recorder.until(event => event.type === "turn.completed");
+      const error = recorder.events.find(event => event.type === "runtime.error") as { message: string } | undefined;
+      expect(error?.message).toContain("does not offer this model for chat");
+      expect(error?.message).not.toMatch(/HTTP \d{3}|public_protocols/);
       expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
     } finally { recorder.stop(); }
   });

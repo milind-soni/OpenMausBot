@@ -9,7 +9,7 @@ export const PERSON_AWAY_SECONDS = 30;
 /** Never act: they read the screen, or only steer the bot's own drawn cursor and session. */
 const READS = new Set([
   "list_apps", "list_windows", "get_window_state", "get_accessibility_tree", "get_desktop_state", "get_screen_size",
-  "get_cursor_position", "zoom", "get_browser_state", "start_session", "end_session", "get_session_state", "escalate_session",
+  "get_cursor_position", "zoom", "get_browser_state", "start_session", "end_session",
   "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion", "move_cursor",
 ]);
 
@@ -28,7 +28,10 @@ export function personActiveText(name) {
   return `The person is using this computer right now, so ${name} was not performed: it would take their mouse, keyboard or front window. ` +
     "Do it in the background instead: give the app's pid and window_id (from launch_app or list_windows) and act on an element from get_window_state, " +
     "without delivery_mode \"foreground\" or scope \"desktop\". " +
-    `If it can only be done in the foreground, wait until nobody has touched the computer for ${PERSON_AWAY_SECONDS} seconds, then observe it again and retry.`;
+    `If it can only be done in the foreground, it has to wait until nobody has touched this computer for ${PERSON_AWAY_SECONDS} seconds. ` +
+    "The person saying go ahead does not lift this wait, and typing that reply on this computer starts it again. " +
+    `So tell them plainly why and ask them to leave this computer untouched (no keyboard, mouse or trackpad) for ${PERSON_AWAY_SECONDS} seconds, ` +
+    "then observe it again and retry.";
 }
 
 /** `idleSeconds()`: seconds since the person last touched this computer, or null when this system cannot tell (then

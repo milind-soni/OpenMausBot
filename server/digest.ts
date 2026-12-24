@@ -7,7 +7,7 @@ import type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../share
 import { redactSecretsInText } from "../shared/redact.ts";
 import { toolIdentity } from "../shared/tool-name.ts";
 import { toolResultPrefix } from "./tool-results.ts";
-export type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../shared/digest.ts";
+export type { TurnDigest } from "../shared/digest.ts";
 
 /** Evidence is observed, never inferred from a provider's brand. */
 export function coverageForDriver(_driverKind: string | undefined, fullResults = false, observedTools = false): HookCoverage {
@@ -29,6 +29,7 @@ export function digestCompletedLate(activities: readonly Message[], turnId: stri
 
 export const MAX_TOOLS = 8;
 export const MAX_FILES = 20;
+export const MAX_PATH_BYTES = 512;
 export const MAX_MEMORY = 20;
 export const REPLY_CHARS = 200;
 export const ERROR_CHARS = 300;
@@ -84,8 +85,8 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
     memory,
     ...(input.memory.length > memory.length ? { memoryDropped: input.memory.length - memory.length } : {}),
     // The digest's copy of the reply is stored and replayed like the reply itself, so it is scrubbed the same way.
-    reply: firstSentence(redactSecretsInText(input.reply)),
-    ...(input.error?.trim() ? { error: toolResultPrefix(redactSecretsInText(input.error).replace(/\s+/g, " ").trim(), ERROR_CHARS) } : {}),
+    reply: firstSentence(redactSecretsInText(input.reply, input.botId)),
+    ...(input.error?.trim() ? { error: toolResultPrefix(redactSecretsInText(input.error, input.botId).replace(/\s+/g, " ").trim(), ERROR_CHARS) } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
     hookCoverage: input.hookCoverage,
   };
@@ -95,8 +96,13 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
 function boundFiles(files: DigestFiles): DigestFiles {
   let budget = MAX_FILES;
   let truncated = files.truncated ?? 0;
+  let shortened = false;
   const take = (list: string[]) => {
-    const kept = list.slice(0, Math.max(0, budget)).map(path => fitBytes(path, 512));
+    const kept = list.slice(0, Math.max(0, budget)).map((path) => {
+      const fit = fitBytes(path, MAX_PATH_BYTES);
+      shortened ||= fit !== path;
+      return fit;
+    });
     truncated += list.length - kept.length;
     budget -= kept.length;
     return kept;
@@ -104,7 +110,7 @@ function boundFiles(files: DigestFiles): DigestFiles {
   const changed = take(files.changed);
   const added = take(files.added);
   const deleted = take(files.deleted);
-  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}) };
+  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}), ...(files.kept && truncated === 0 && !shortened ? { kept: true } : {}) };
 }
 
 function firstSentence(reply: string): string {

@@ -1,7 +1,7 @@
 // The "needs setup" mark end to end, through server/index.ts's runtime.error and turn.completed handling: a fixture
 // server with the synthetic Claude CLI, whose sign-in lapses (a file exists) and comes back (the file is gone). A
-// conversation that met the lapsed sign-in marks its bot "dead"; a later turn of the same engine in another
-// conversation clears it, without that conversation running again.
+// conversation that met the lapsed sign-in waits on you; a later turn of the same engine in another
+// conversation after sign-in clears that wait, without that conversation running again.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ afterAll(async () => {
   if (script) rmSync(script, { recursive: true, force: true });
 });
 
-it("clears a bot's needs-setup mark once another of its conversations runs on the signed-in engine again", async () => {
+it("clears a bot's signed-out waiting mark once another of its conversations runs on the signed-in engine again", async () => {
   const created = await api("POST", "/api/bots", { name: "Quill" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const id = created.body.bot.id as string;
@@ -69,12 +69,12 @@ it("clears a bot's needs-setup mark once another of its conversations runs on th
 
   writeFileSync(signedOut(), "");
   await send(id, failedThread, "SIGNED_OUT_TURN_6Q");
-  await until(async () => (await task(id, failedThread)).activity === "dead");
-  expect((await bot(id)).activity).toBe("dead");
+  await until(async () => (await task(id, failedThread)).activity === "waiting-on-you");
+  expect((await bot(id)).activity).toBe("waiting-on-you");
 
   rmSync(signedOut());
   await send(id, laterThread, "SIGNED_IN_AGAIN_6Q");
-  await until(async () => (await task(id, failedThread)).activity !== "dead");
+  await until(async () => (await task(id, failedThread)).activity !== "waiting-on-you");
   expect((await task(id, failedThread)).activity ?? "idle").toBe("idle");
-  expect((await bot(id)).activity).not.toBe("dead");
+  expect((await bot(id)).activity).not.toBe("waiting-on-you");
 }, hostTimeout(120_000));

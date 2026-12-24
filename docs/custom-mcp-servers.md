@@ -93,6 +93,8 @@ so each service bills you directly and OpenMausBot pays for none of it.
 | **AgentMail**, email inboxes | `https://mcp.agentmail.to/mcp` | Browser sign-in |
 | **AgentPhone**, US and Canadian numbers, texts and calls | `https://mcp.agentphone.ai/mcp` | Browser sign-in |
 | **Higgsfield**, AI images and videos | `https://mcp.higgsfield.ai/mcp` | Browser sign-in |
+| **Kling AI (Global)**, AI videos, images and audio | `https://kling.ai/mcp/plugin` | Browser sign-in |
+| **Kling AI (China)**, AI videos, images and audio | `https://klingai.com/mcp/plugin` | Browser sign-in |
 | **Vapi**, phone calls | `https://mcp.vapi.ai/mcp` | A private API key from the Vapi dashboard |
 | **Telnyx**, numbers in many countries, texts and calls | `https://api.telnyx.com/v2/mcp` | An API key from the Telnyx portal |
 
@@ -126,6 +128,66 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Hindsight
+
+Hindsight is not an MCP server in MausBot. It uses Hindsight's HTTP API only, set
+up in **Settings → Features → External memory**: switch Hindsight on and paste a
+Hindsight Cloud key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect).
+
+For an unauthenticated Hindsight server on the same machine, remove the saved
+Hindsight key, set `OMB_HINDSIGHT_LOCAL_URL=http://127.0.0.1:8888` in the
+server environment, restart MausBot and enable Hindsight. Use your local port.
+Only loopback origins are accepted. An invalid value or a saved key disables
+this mode. Unset the variable and restart to use Cloud again.
+
+Every bot with memory on then gets its own bank, `mausbot-<bot id>` (or one
+shared bank, `mausbot_shared`, if you switch that on): MausBot recalls from it
+before a reply and adds each exchange to it afterwards. The bot also gets three
+built-in tools in a one-to-one chat or a room, `hindsight_recall`, `hindsight_reflect` and
+`hindsight_retain`, that call the same API with the same key on the same bank,
+including when Hindsight is used instead of the bot's own memory. No Hindsight server is added to any bot's tools. See
+[Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).
+
+Plugins has no Hindsight card. If you connected the old card, its entry
+(`https://api.hindsight.ai/mcp`) is not removed: it stays in your MCP server list
+as one of your own servers, keeps working, and you can **Disconnect** or delete
+it there. Bots that were given it keep it until you do.
+
+### Poppy
+
+Poppy is a partner, so its card is labelled **Partner** and also shows under
+**Marketing**, with a **No account? Sign up** link until it connects. In
+Plugins, find **Poppy** and click **Connect**. The card uses Poppy's
+official hosted MCP endpoint, `https://api.getpoppy.ai/api/mcp`, and opens
+Poppy's browser sign-in. No API key is needed, but Poppy refuses the sign-in
+without an active Poppy plan. **Disconnect** and **Bot access** work as they do
+for Whop.
+
+A bot that can use Poppy searches viral posts on Instagram, TikTok, YouTube and
+LinkedIn, reads a post's transcript and numbers, writes scripts, captions and
+carousels, and reads your posts' stats. It can also schedule and publish posts
+to your linked social accounts and change Facebook and Instagram ads, which
+spends your ad budget, so choose which bots get it under **Bot access**. See
+[Poppy's MCP page](https://getpoppy.ai/mcp).
+
+### Kling AI
+
+In Plugins, find **Kling AI (Global)** (`https://kling.ai/mcp/plugin`) or
+**Kling AI (China)** (`https://klingai.com/mcp/plugin`, 可灵) and click
+**Connect**. Each card uses Kling AI's official Streamable HTTP remote MCP
+endpoint and opens Kling AI's browser sign-in (OAuth 2.1 with PKCE S256 and
+Dynamic Client Registration; no API key is needed). After sign-in and tool
+discovery it enables the connection, and **Disconnect** and **Bot access** work
+as they do for Whop.
+
+A bot that can use Kling AI can start video, image and audio generations
+(including Elements and motion control) that spend credits on your Kling AI
+account, so choose which bots get it under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
+(Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
+custom entries at these exact HTTP endpoints are recognized on their
+corresponding Kling AI card rather than duplicated; alternative paths stay in
+**Plugins → MCP servers**.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
@@ -143,7 +205,10 @@ server marks read-only and not destructive, and that requires arguments, so it
 has nothing to work on. Background checks never do this.
 
 - **Which servers work.** The authorization server must support PKCE with
-  S256. If it lets apps register themselves (dynamic client registration),
+  S256. Microsoft Entra ID (`login.microsoftonline.com`, `.us`,
+  `login.chinacloudapi.cn`) is taken as supporting it although its metadata
+  does not say so, and gets no `resource` parameter: the scopes name its API.
+  If it lets apps register themselves (dynamic client registration),
   OpenMausBot registers a fresh app for each sign-in. If it only accepts an
   app registered in advance, add that app as described below. A 401 without
   sign-in details keeps the old message: check the address and headers.
@@ -154,9 +219,12 @@ has nothing to work on. Background checks never do this.
   turn until someone signs in from this page. A signed-in server gets
   `Authorization: Bearer …` in place of any `Authorization` header you set,
   so every engine that reaches URL servers can use it.
-- **Tokens are kept apart.** They live in `~/.openmausbot/mcp-oauth.json`
-  (owner-only), never in `config.json` or an API response, and are left out of
-  workspace backups. They belong to the server's address: changing the
+- **Tokens are kept apart.** The desktop app keeps them encrypted in
+  `~/.openmausbot/mcp-oauth.sealed`, under a key held in the operating
+  system's protected credential store. From source, on a server, in a Cloud
+  and on Linux without a keyring they live in `~/.openmausbot/mcp-oauth.json`
+  (owner-only). Either way they are never in `config.json` or an API
+  response, and are left out of workspace backups. They belong to the server's address: changing the
   address or removing the server drops them. **Sign out** revokes them when
   the server offers that, then forgets them.
 - **Refresh.** A token is refreshed shortly before it expires. If the server
@@ -411,7 +479,7 @@ limit, or half of it or more.
 
 ### Which engines reach which servers
 
-| Server | Claude Code bots | Codex bots | ACP bots (Cursor, Grok, Kimi, …) | API-model bots |
+| Server | Claude Code bots | Codex bots | ACP bots (Grok Build, Kimi, Gemini, …) | API-model bots |
 | --- | --- | --- | --- | --- |
 | Command (stdio) | yes, through the result gate | yes | yes | yes |
 | URL, Streamable HTTP | yes | yes | yes | yes |
@@ -503,8 +571,15 @@ The switch drops the CLI flag `--strict-mcp-config` (Claude Code 1.0.60+)
 while keeping `--setting-sources project` (1.0.122+). The environment variable
 `OMB_CLAUDE_INHERIT_USER_CONFIG=1` on the OpenMausBot process remains the full
 escape hatch back to the old launch: it restores everything, for every Claude
-bot, until you remove it. The harness also picks the session's compaction
-window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
+bot, until you remove it. To load only the hooks you installed in your own
+`~/.claude/settings.json` (tools that hook into Claude Code, such as command
+rewriters) while every other isolation keeps holding, set
+`OMB_CLAUDE_USER_HOOKS=1` on the OpenMausBot process itself (an engine's saved
+environment does not turn it on): those hooks join each turn's settings after
+the harness's own, `--setting-sources` stays `project`, and nothing else from
+the user config (MCP servers, skills, agents, memory, permissions) is read.
+Confined guest turns never run user hooks. The harness also picks the
+session's compaction window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
 whenever it lists engines (app load, the Engines page, after an update) and
 only passes each flag to a CLI that accepts it, so an older CLI keeps working
 — without the controls it predates — and the Engines page shows an update

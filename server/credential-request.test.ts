@@ -28,6 +28,7 @@ const MAPPINGS: Array<[ConfigCredentialTargetId, CredentialConfig]> = [
   ["anthropicApiKey", { anthropic: { key: "secret", everyClaudeBot: false } }],
   ["openrouterApiKey", { openrouter: { key: "secret" } }],
   ["mistralApiKey", { mistral: { key: "secret" } }],
+  ["minimaxApiKey", { minimax: { key: "secret" } }],
   ["cerebrasApiKey", { cerebras: { key: "secret" } }],
   ["groqApiKey", { groq: { key: "secret" } }],
   ["greenferenceApiKey", { greenference: { key: "secret" } }],
@@ -68,7 +69,7 @@ describe("credential request allowlist", () => {
     expect(credentialIsConfigured({ tts: { key: "" } }, "ttsKey")).toBe(false);
     expect(credentialIsConfigured({ tts: { fishKey: "secret" } }, "fishAudioKey")).toBe(true);
     expect(credentialIsConfigured({ tts: { fishKey: "" } }, "fishAudioKey")).toBe(false);
-    expect(Object.keys(CREDENTIAL_TARGETS)).toHaveLength(19);
+    expect(Object.keys(CREDENTIAL_TARGETS)).toHaveLength(20);
   });
 
   it("names the desktop slot a key is saved in, and none for the 1Password token", () => {

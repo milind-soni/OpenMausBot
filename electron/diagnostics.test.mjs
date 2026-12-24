@@ -27,6 +27,13 @@ describe("credential env parity with server/credential-env.ts", () => {
     const names = [...match[1].matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
     expect(CREDENTIAL_ENV_NAMES).toEqual(names);
   });
+
+  it("never shows the key MCP sign-ins are sealed with", () => {
+    const key = Buffer.alloc(32, 5).toString("base64");
+    const dumped = redactSecretsInLine(`OMB_MCP_SIGN_IN_KEY=${key} and OMB_MCP_SIGN_IN_KEY: "${key}"`);
+    expect(dumped).not.toContain(key);
+    expect(dumped).toContain("OMB_MCP_SIGN_IN_KEY=«redacted");
+  });
 });
 
 describe("buildDiagnosticsReport", () => {

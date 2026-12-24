@@ -9,7 +9,8 @@ export interface WireElement {
   value_read?: true;
 }
 export interface WireApp { pid: number; name: string; bundle_id?: string; running?: boolean }
-export interface WireWindow { window_id: number; pid?: number; title: string; app_name?: string }
+/** `bounds`: where the driver put the window, when it said so in full. */
+export interface WireWindow { window_id: number; pid?: number; title: string; app_name?: string; bounds?: { x: number; y: number; width: number; height: number } }
 export interface SlimStructured {
   elements?: WireElement[];
   apps?: WireApp[];
@@ -62,12 +63,51 @@ const markValueRead = (raw: Rec, slim: Rec) => {
   if (typeof raw.value === "string") slim.value_read = true;
 };
 
+const markBounds = (raw: Rec, slim: Rec) => {
+  const bounds = raw.bounds;
+  if (!isRec(bounds)) return;
+  const box = pick(bounds, ["x", "y", "width", "height"], { x: "number", y: "number", width: "number", height: "number" });
+  if (Object.keys(box).length === 4 && Object.values(box).every((value) => Number.isFinite(value))) slim.bounds = box;
+};
+
 const COUNTS = ["element_count", "total_element_count", "returned_element_count", "filtered_element_count"] as const;
 const hasText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 const countFits = (count: unknown, returned: number) => count === undefined || count === null || (typeof count === "number" && count <= returned);
 
+const MARKDOWN_ROW = /^\s*- \[(\d+)\] (.+)$/;
+const LABELLED_ROW = /^(.+?) ("(?:[^"\\]|\\.)*")(?: |$)/;
+
+function markdownRow(index: number, rest: string, snapshot: string): Rec | null {
+  const labelled = LABELLED_ROW.exec(rest);
+  let label: unknown;
+  try {
+    label = labelled ? JSON.parse(labelled[2]!) : undefined;
+  } catch {
+    return null;
+  }
+  const role = (labelled ? labelled[1]! : rest.split(/ [[(]/, 1)[0]!).trim();
+  return role ? { element_index: index, element_token: `${snapshot}:${index}`, role, ...(typeof label === "string" ? { label } : {}), depth: 0 } : null;
+}
+
+/** A window read's elements. Cua Driver 0.37–0.41 send only `tree_markdown` unless asked for a `tree_format`; its `[N]`
+ * rows are the elements, each addressed as `<snapshot_id>:N`. A delta read (`since`) or an unreadable row gives none. */
+export function treeElements(state: Record<string, unknown>): unknown[] | undefined {
+  if (Array.isArray(state.elements)) return state.elements;
+  const snapshot = state.snapshot_id;
+  if (typeof state.tree_markdown !== "string" || typeof snapshot !== "string" || state.since_status !== undefined) return undefined;
+  const rows: Rec[] = [];
+  for (const line of state.tree_markdown.split("\n")) {
+    const found = MARKDOWN_ROW.exec(line);
+    if (!found) continue;
+    const row = markdownRow(Number(found[1]), found[2]!, snapshot);
+    if (!row) return undefined;
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function wholeTree(state: Record<string, unknown>): boolean {
-  const returned = Array.isArray(state.elements) ? state.elements.length : 0;
+  const returned = treeElements(state)?.length ?? 0;
   return state.elements_complete === true && state.truncated !== true && !hasText(state.truncation_reason)
     && COUNTS.every((key) => countFits(state[key], returned));
 }
@@ -76,11 +116,12 @@ export const treeDegraded = (state: Record<string, unknown>) => state.degraded =
 
 function slimStructured(raw: Rec): SlimStructured {
   const out: SlimStructured = pick(raw, Object.keys(TOP_TYPES), TOP_TYPES);
-  const elements = slimList<WireElement>(raw.elements, ELEMENT_TYPES, ["element_index", "role", "depth"], MAX_ELEMENTS, markValueRead);
+  const tree = treeElements(raw);
+  const elements = slimList<WireElement>(tree, ELEMENT_TYPES, ["element_index", "role", "depth"], MAX_ELEMENTS, markValueRead);
   const apps = slimList<WireApp>(raw.apps, APP_TYPES, ["pid", "name"]);
-  const windows = slimList<WireWindow>(raw.windows, WINDOW_TYPES, ["window_id", "title"]);
+  const windows = slimList<WireWindow>(raw.windows, WINDOW_TYPES, ["window_id", "title"], Infinity, markBounds);
   if (elements) out.elements = elements;
-  if (elements && elements.length === (raw.elements as unknown[]).length && wholeTree(raw) && !treeDegraded(raw)) out.elements_complete = true;
+  if (elements && elements.length === tree!.length && wholeTree(raw) && !treeDegraded(raw)) out.elements_complete = true;
   if (apps) out.apps = apps;
   if (windows) out.windows = windows;
   if (isRec(raw.refusal)) {
@@ -99,7 +140,10 @@ export function slimResponse(frame: unknown): SlimResult {
   return slim;
 }
 
+/** An element's ancestors from the root, window left out. Cua Driver 0.37–0.41 on Linux list only actionable elements, none
+ * with a parent: such a flat tree gives every element the empty path, so its role and label must be unique in the window. */
 export function elementPath(elements: readonly WireElement[], element: WireElement): string[] | null {
+  if (elements.every((candidate) => candidate.parent_index === undefined)) return [];
   const byIndex = new Map(elements.map((candidate) => [candidate.element_index, candidate]));
   const chain: string[] = [];
   const seen = new Set<number>([element.element_index]);

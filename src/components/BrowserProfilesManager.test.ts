@@ -71,6 +71,19 @@ describe("browser profile manager", () => {
     expect(html).not.toContain("act inside your real Chrome");
   });
 
+  it("offers My Chrome (MausBot) only where this place lends Chrome through MausBot, and says whether it is connected", () => {
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).not.toContain('value="mausbot"');
+    fixture.engine = { kind: "engine", myChrome: true, mausbot: { connected: false } };
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).toContain('<option value="mausbot">My Chrome (MausBot)</option>');
+    fixture.profiles = [{ id: "work", name: "Work", browser: "mausbot" }];
+    const html = renderToStaticMarkup(createElement(BrowserProfilesManager));
+    expect(html).toContain('value="mausbot" selected=""');
+    expect(html).toContain("MausBot isn&#x27;t connected right now.");
+    expect(html).not.toContain("Signed-in sites");
+    fixture.engine = undefined;
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).toContain("My Chrome (MausBot) isn&#x27;t available here.");
+  });
+
   it("says plainly that a My Chrome profile's bots act in the person's real, signed-in Chrome", () => {
     fixture.profiles = [{ id: "work", name: "Work", browser: "chrome" }];
     const html = renderToStaticMarkup(createElement(BrowserProfilesManager));
@@ -90,6 +103,17 @@ describe("browser profile manager", () => {
     expect(html).toContain("My Chrome is for the desktop app, where bots run on your own computer. Anywhere else, such as the Cloud, there is no Chrome of yours to use, so every profile uses the built-in browser.");
     expect(html).not.toContain("act inside your real Chrome");
     expect(html).toContain("Signed-in sites");
+  });
+
+  it("shows the configured Chrome for a profile even without a workspace-wide target", () => {
+    fixture.myChrome = false;
+    fixture.profiles = [{ id: "work", name: "Work", browser: "chrome", attachedChrome: true }];
+    const html = renderToStaticMarkup(createElement(BrowserProfilesManager, { bot }));
+    expect(html).toContain('<option value="chrome" selected="">My Chrome</option>');
+    expect(html).toContain("This profile uses the Chrome set in the server configuration.");
+    expect(html).not.toContain("Signed-in sites");
+    expect(html).not.toContain("My Chrome is for the desktop app");
+    expect(html).not.toContain("can't browse");
   });
 
   it("on My Cloud, My Chrome names the lent computer and says when it is offline", () => {

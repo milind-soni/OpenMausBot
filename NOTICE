@@ -1,5 +1,5 @@
 OpenMausBot
-Copyright 2026 Milind Soni and OpenMausBot contributors
+Copyright 2026 Supamaus Software Private Limited and OpenMausBot contributors
 
 OpenMausBot was relicensed from the MIT License to the Apache License,
 Version 2.0, with the consent of all contributors whose copyright was
@@ -7,8 +7,14 @@ incorporated before the transition.
 
 The Google Antigravity ACP integration adapts release, installation, profile,
 authentication, sign-out, session setup, client name, turn-outcome,
-usage-limit, and runtime temporary-folder behavior from T3 Code, Copyright 2026 T3 Tools Inc., used under the MIT License
-(third_party/t3-code/LICENSE).
+usage-limit, runtime temporary-folder, and profile/plugin MCP readiness polling
+behavior from T3 Code (including pingdotgg/t3code@6764796ffcc), Copyright 2026
+T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
+Antigravity ACP native auto approval mode and MCP permission scoping
+(server/drivers/antigravity-approval.ts) adapt T3 Code's Antigravity session
+mode resolution and ACP MCP permission rules, Copyright 2026 T3 Tools Inc.,
+used under the MIT License (third_party/t3-code/LICENSE).
 
 Selected-text citation matching adapts T3 Code's assistant citation selection,
 Copyright 2026 T3 Tools Inc., used under the MIT License.
@@ -62,6 +68,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 The secure phone credential transport uses @hpke/core and @hpke/common from
 hpke-js, Copyright 2023-2024 Ajitomi Daisuke, used under the MIT License.
 
+Script Skill Burgers (server/skill-burger/script/) run in psychoscript,
+Copyright (c) 2026 Anomaly, used under the MIT License
+(third_party/psychoscript/psychoscript-LICENSE.txt), which parses programs with
+acorn, Copyright (C) 2012-2022 by various contributors (see AUTHORS), used under the MIT License
+(third_party/psychoscript/acorn-LICENSE.txt).
+
 The Android companion app bundles a prebuilt WebRTC library for Live calls
 (io.github.webrtc-sdk:android), built from the WebRTC project, Copyright (c)
 2011, The WebRTC project authors, used under the BSD 3-Clause License. WebRTC
@@ -69,7 +81,7 @@ includes third-party components under their own licenses, listed with the
 library.
 
 Selected provider icon paths are from Simple Icons, used under CC0 1.0.
-The Cohere provider icon path is from Lobe Icons, Copyright 2023 LobeHub,
+The Cohere and Z.ai provider icon paths are from Lobe Icons, Copyright 2023 LobeHub,
 used under the MIT License.
 
 The Cursor provider mark (src/components/CursorMark.tsx) adapts the Cursor
@@ -135,3 +147,22 @@ Open Bot Avatar 0.3.0, with the changes its vendored README lists,
 https://github.com/DominikScholz/open-bot-avatar, Copyright (c) 2026 Dominik
 Scholz, used under the MIT License
 (packages/phone-protocol/src/open-bot-avatar/LICENSE).
+
+The Grok Build engine (server/drivers/grok-build/) runs Cursor's @cursor/sdk,
+https://www.npmjs.com/package/@cursor/sdk, Copyright Anysphere, Inc. It is
+proprietary software, not open source, used under Cursor's Terms of Service,
+https://cursor.com/terms-of-service. The desktop app ships it unmodified with
+its platform package; it is not covered by this project's license.
+
+The Pointer helper (native/pointer) links WhisperKit, Copyright 2024 Argmax,
+Inc., used under the MIT License (third_party/whisperkit/LICENSE), with
+portions derived from swift-transformers, Copyright 2022 Hugging Face SAS, used
+under the Apache License, Version 2.0 (third_party/whisperkit/NOTICES), and
+FluidAudio, Copyright FluidInference, used under the Apache License, Version
+2.0 (third_party/fluidaudio/LICENSE), with its fastcluster code under the
+BSD 2-Clause License (third_party/fluidaudio/fastcluster-LICENSE.md). No speech
+model ships with the app: on request it downloads OpenAI's Whisper models as
+converted to Core ML by Argmax (MIT License) with OpenAI's tokenizer files
+(Apache License, Version 2.0), and NVIDIA's Parakeet TDT 0.6B v3 as converted
+to Core ML by FluidInference, used under the Creative Commons Attribution 4.0
+International License and credited to NVIDIA where Settings lists it.

@@ -132,7 +132,7 @@ service that both the settings routes and the bot routes call. It can live in a 
 
 - the single-flight `mcpConfigBusy` flag and the 2-probe limit
 - `add`, `replace`, `setEnabled`, `setApps`, `remove` and `test({ asBot? })`, each returning `{ status, body } | { status, error }`
-- every existing guard: name taken, `MAX_MCP_SERVERS`, `parseMcpServerMutation`, `personalHeaderRefusal` and
+- every existing guard: name taken, `MAX_MCP_SERVERS_TOTAL`, `parseMcpServerMutation`, `personalHeaderRefusal` and
   `mcpPolicyRefusal`
 - every existing hook: `appCatalog.serverChanged` / `forgetServer`, `health.changed`, `connectionsChanged`,
   `mcpOAuth.forget` and `forgetPeople`
@@ -327,7 +327,7 @@ Desktop gets the same wording change in `ConnectorCard.tsx`, with strings in `sr
 |---|---|
 | Name taken | Tool error: "linear already exists. Use update, or pick another name." |
 | Policy refuses | Tool error with the policy's words (`managed_policy`) |
-| Over `MAX_MCP_SERVERS` | Tool error with the limit |
+| Over `MAX_MCP_SERVERS_TOTAL` | Tool error with the limit |
 | Test needs sign-in | Result "needs sign-in". The bot calls `sign_in`. |
 | Test needs a key | Result names the missing env or header keys. The bot calls `request_credential`. |
 | Sign-in window expires (5 min) | Card returns to "Sign in", and tapping starts a fresh flow |

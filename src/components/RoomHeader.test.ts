@@ -86,6 +86,18 @@ describe("the room header in Simple mode", () => {
     expect(markup).not.toContain(BULLETIN);
   });
 
+  it("on a team, says who reads the room once: one glyph by its name, the words in its tooltip, none by the message box", () => {
+    expect(header(view(room()))).not.toContain("data-room-audience");
+    fixture.state = { bots, config: { team: { id: "acme", name: "Acme" }, rooms: { turnTimeoutMinutes: 5 } } as unknown as AppState["config"] };
+    for (const advanced of [false, true]) {
+      fixture.advanced = advanced;
+      const markup = view(room());
+      expect(header(markup).match(/data-room-audience/g)).toHaveLength(1);
+      expect(header(markup)).toContain('title="Shared · everyone in this group chat can see"');
+      expect(markup.match(/everyone in this group chat can see/g), "said by the title alone").toHaveLength(2);
+    }
+  });
+
   it("draws no +N while every member has a face", () => {
     const head = header(view(room({ memberIds: ["bot-0", "bot-1", "bot-2"] })));
     expect(head.match(/title="(?:Desk Manager|Vendor Bench|Job Board Sourcer)"/g)).toHaveLength(3);
@@ -166,4 +178,14 @@ describe("the Simple header's buttons", () => {
     expect(buttons).toHaveLength(2);
     for (const button of buttons) expect(button).toContain('style="-webkit-app-region:no-drag"');
   });
+});
+
+it.each([false, true])("shows the browser picker only for active Team Cloud rooms (advanced %s)", advanced => {
+  fixture.advanced = advanced;
+  const active = room({ busyBotId: bots[0]!.id });
+  const button = 'aria-label="Browser"';
+  expect(header(view(active))).not.toContain(button);
+  fixture.state = { bots, config: { team: { id: "team", name: "Team" }, rooms: { turnTimeoutMinutes: 5 } } as unknown as AppState["config"] };
+  expect(header(view(active))).toContain(button);
+  expect(header(view(room()))).not.toContain(button);
 });

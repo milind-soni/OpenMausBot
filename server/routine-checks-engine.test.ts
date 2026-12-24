@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHECK_BOOT_HOLD_MS, CHECK_RUNS_PER_DAY } from "./routine-check-pacing.ts";
-import { CHECK_WAKE_MS } from "./routine-due.ts";
+import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS, type SleepReads } from "./routine-due.ts";
 import { RoutineManager, type Routine, type RoutineCheckResult, type RoutineChecks, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 const MINUTE = 60_000;
@@ -25,6 +25,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
   const deferred: RoutineRun[] = [];
   let thread = 0;
   const gate: { wait?: Promise<void> } = {};
+  const asleep: { reads: SleepReads } = { reads: "connected" };
   const checks: RoutineChecks = {
     async check(routine, context) {
       definitions.push(routine);
@@ -34,6 +35,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
     },
     release: (key) => released.push(key),
     settled: (run) => settled.push(run),
+    sleepReads: () => asleep.reads,
   };
   const make = () => new RoutineManager({
     file: join(dir, "routines.json"), now: () => now, botState: options.bot ?? (() => "ready"),
@@ -56,7 +58,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
     manager.handleRuntimeEvent({ type: "turn.completed", threadId: run.threadId!, ok, stopReason: ok ? "end_turn" : "refusal" } as never);
   };
   return {
-    get manager() { return manager; }, gate, answers, asked, definitions, settled, released, started, failed, deferred, tick, watch, complete, settle,
+    get manager() { return manager; }, gate, asleep, answers, asked, definitions, settled, released, started, failed, deferred, tick, watch, complete, settle,
     advance: (ms: number) => { now += ms; },
     now: () => now,
     restart: () => { manager = make(); },
@@ -308,6 +310,24 @@ describe("routines with checks", () => {
     expect(h.asked).toHaveLength(3);
   });
 
+  it("a Cloud with no app connected wakes for a meeting prep on time, else six hours after its last check, and hourly once one is", async () => {
+    const h = harness();
+    h.watch();
+    h.asleep.reads = "unconnected";
+    expect(h.manager.nextDueAt()).toBe(h.now() + UNSEEN_CHECK_WAKE_MS);
+    const prep = h.now() + CHECK_BOOT_HOLD_MS + 40 * MINUTE;
+    h.answers.push({ wakeAt: prep });
+    await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
+    expect(h.manager.nextDueAt()).toBe(prep);
+    h.advance(prep - h.now());
+    await h.tick();
+    expect(h.manager.nextDueAt()).toBe(h.now() + UNSEEN_CHECK_WAKE_MS);
+    h.asleep.reads = "nothing";
+    expect(h.manager.nextDueAt()).toBeNull();
+    h.asleep.reads = "connected";
+    expect(h.manager.nextDueAt()).toBe(h.now() + CHECK_WAKE_MS);
+  });
+
   it("a read that fails is never nothing new: the routine says why and keeps no checked time", async () => {
     const h = harness();
     h.watch();
@@ -373,6 +393,60 @@ describe("routines with checks", () => {
     expect(h.manager.listRuns()[0].status).toBe("running");
   });
 
+  it("Run now with nothing new says what it checked and, for a brief watch, where findings go", async () => {
+    const h = harness();
+    const brief = h.watch();
+    const plain = h.watch({ checks: ["mail"], deliver: null });
+    h.advance(CHECK_BOOT_HOLD_MS);
+    h.answers.push({ read: ["calendar", "mail", "runs"] }, { read: ["mail"] });
+    const briefRun = h.manager.runNow(brief.id)!;
+    const plainRun = h.manager.runNow(plain.id)!;
+    await h.settle();
+    expect(h.manager.listRuns().find((run) => run.id === briefRun.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your calendar, mail and other automations' results: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
+      outputCode: "routines.server.nothingNewBrief",
+      outputParams: { checked: "routines.server.part.checkedCalendarMailRuns" },
+    });
+    expect(h.manager.listRuns().find((run) => run.id === plainRun.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your mail: nothing new needed the AI, so no run started.",
+      outputCode: "routines.server.nothingNewChecked",
+    });
+  });
+
+  it("a quiet Run now names only the sources its checks read, never one they skipped", async () => {
+    const h = harness();
+    const routine = h.watch();
+    h.advance(CHECK_BOOT_HOLD_MS);
+    h.answers.push({ read: ["mail", "runs"] }, {});
+    const partly = h.manager.runNow(routine.id)!;
+    await h.settle();
+    const nothing = h.manager.runNow(routine.id)!;
+    await h.settle();
+    expect(h.manager.listRuns().find((run) => run.id === partly.id)).toMatchObject({
+      output: "Checked your mail and your other automations' results: nothing new needed the AI, so no run started. Anything worth knowing goes to your brief.",
+      outputParams: { checked: "routines.server.part.checkedMailRuns" },
+    });
+    expect(h.manager.listRuns().find((run) => run.id === nothing.id)).toMatchObject({ output: "Nothing new since the last check", outputCode: "routines.server.nothingNew" });
+  });
+
+  it("a Run now during another run of the routine says its finds wait, not that nothing needed the AI", async () => {
+    const h = harness();
+    const routine = h.watch();
+    h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
+    await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
+    h.answers.push({ read: ["mail"] });
+    const manual = h.manager.runNow(routine.id)!;
+    await h.settle();
+    expect(h.asked.at(-1)).toEqual({ name: "Keep an eye on my day", manual: true, hold: "running" });
+    expect(h.manager.listRuns().find((run) => run.id === manual.id)).toMatchObject({
+      status: "completed",
+      output: "Checked your mail while another run of this automation was still going: work that needs a new AI run waits until it ends.",
+      outputCode: "routines.server.nothingNewHeld",
+    });
+  });
+
   it("Run now checks first: nothing new completes quietly, found items fill the run", async () => {
     const h = harness();
     const routine = h.watch();
@@ -427,5 +501,42 @@ describe("routines with checks", () => {
     expect(() => h.watch({ checks: ["mail", "weather" as never] })).toThrow("Choose checks from calendar, mail and runs");
     expect(() => h.watch({ schedule: { type: "once", at: h.now() + MINUTE } })).toThrow("Checks need a bot routine that repeats");
     expect(() => h.watch({ access: "everything" as never })).toThrow("Choose read-and-draft access or none");
+  });
+});
+
+describe("a stopped Cloud with nothing connected: boot, check, sleep", () => {
+  it("settles after one check per boot, never waking hourly", async () => {
+    const h = harness();
+    let bootAsked = 0;
+    // As routine-checks keeps its lookup in memory: connected (not known) until a check runs in this process, then unconnected.
+    Object.defineProperty(h.asleep, "reads", { get: (): SleepReads => (h.asked.length === bootAsked ? "connected" : "unconnected") });
+    const restart = () => { h.restart(); bootAsked = h.asked.length; };
+    const due = () => { const at = h.manager.nextDueAt(); return at === null ? null : Math.round((at - h.now()) / MINUTE); };
+    h.watch();
+    expect(due()).toBe(60);
+    await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
+    expect(h.asked).toHaveLength(1);
+    expect(due()).toBe(6 * 60);
+
+    h.advance(5 * 60 * MINUTE);
+    restart();
+    expect(due()).toBeLessThanOrEqual(0);
+    await past(h, CHECK_BOOT_HOLD_MS);
+    expect(h.asked).toHaveLength(2);
+    expect(due()).toBe(6 * 60);
+
+    h.advance(3 * MINUTE);
+    restart();
+    await past(h, 2 * MINUTE);
+    expect(h.asked).toHaveLength(2);
+    const before = due()!;
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThanOrEqual(60);
+
+    h.advance((before - 1) * MINUTE);
+    restart();
+    await past(h, CHECK_BOOT_HOLD_MS);
+    expect(h.asked).toHaveLength(3);
+    expect(due()).toBe(6 * 60);
   });
 });

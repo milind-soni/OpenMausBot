@@ -1,10 +1,11 @@
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { waitNoticeText } from "./wait-notice-text.ts";
 import { redactParams } from "../shared/redact.ts";
 import type { Notification } from "../shared/notification.ts";
 import { buildNotification } from "./notify.ts";
 import type { RoutineManager, RoutineRun } from "./routines.ts";
 import type { BotRecord, Store } from "./store.ts";
-import type { WaitManager, WaitManagerOptions } from "./waits.ts";
+import type { WaitManager, WaitManagerOptions, WaitSetBy } from "./waits.ts";
 
 export interface WaitHostDeps {
   store: Pick<Store, "appendMessage" | "patchMessage" | "patchTask" | "messagesFor" | "bot">;
@@ -14,6 +15,7 @@ export interface WaitHostDeps {
   wrote(bot: BotRecord, threadId: string): void;
   notify(notification: Notification | null): void;
   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
+  enqueueEvent?(automationId: string, event: unknown, botId: string): void;
   cloudHome: boolean;
   now?: () => number;
 }
@@ -49,6 +51,25 @@ export function waitLineFields(
 ): { waitId?: string } {
   return run && originatingRunId && run.id === originatingRunId && run.eventSource === "wait" && run.triggerSource === "webhook"
     && run.deliveryId && run.webhookId === `wait:${run.deliveryId}` ? { waitId: run.deliveryId } : {};
+}
+
+/**
+ * Security invariant: whose turn sets a wait, from the harness's records only, so its follow-up is that person's work
+ * and not an outside event's. A person's own request, in a turn no outside event drove, proves it; so
+ * does the verified follow-up of a wait that carried it, which keeps what that wait had, however many waits deep. A
+ * guest's turn, a routine's run, an outside event's run and a follow-up of any of them prove nothing.
+ */
+export function waitSetBy(turn: {
+  personStarted: boolean; guest: boolean; outsideDriven: boolean;
+  /** The run this conversation is working in now, and whether this turn is that wait's verified follow-up. */
+  run: Pick<RoutineRun, "eventSource" | "waitSetBy"> | null; continuation: boolean;
+  /** Only the Cloud's owner has spoken in this conversation: a routine made here would be theirs. */
+  ownerOnly: () => boolean;
+}): WaitSetBy | undefined {
+  if (turn.guest || turn.outsideDriven) return undefined;
+  if (turn.run) return turn.continuation && turn.run.eventSource === "wait" ? turn.run.waitSetBy : undefined;
+  if (!turn.personStarted) return undefined;
+  return turn.ownerOnly() ? "owner" : "person";
 }
 
 interface WaitRunOwner {
@@ -123,41 +144,48 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       const posted = store.messagesFor(wait.threadId).some((m) => m.wait?.id === wait.id && m.wait.status === notice.status);
       if (posted) return true;
       const words = waitNoticeText(wait, notice);
-      store.appendMessage(wait.threadId, { role: "bot", kind: "text", text: notice.text, textCode: words?.key, textParams: words?.params && redactParams(words.params), wait: { id: wait.id, status: notice.status } });
+      store.appendMessage(wait.threadId, { role: "bot", kind: "text", text: notice.text, textCode: words?.key, textParams: words?.params && redactParams(words.params, wait.botId), wait: { id: wait.id, status: notice.status } });
       store.patchTask(wait.botId, wait.threadId, { unread: true });
       deps.wrote(bot, wait.threadId);
       if (notice.status === "fired") deps.notify(buildNotification("wait", bot, wait.threadId, notice.text, { avatarUrl: bot.avatarUrl }));
       return true;
     },
     followUp(wait) {
+      if (wait.automationId) {
+        if (!deps.enqueueEvent) throw new Error("Event automations are unavailable");
+        return deps.enqueueEvent(wait.automationId, { id: `wait:${wait.id}`, type: "wait.fired", data: { waitId: wait.id, label: wait.label, condition: { ...wait.condition }, result: wait.ending?.text ?? null } }, wait.botId);
+      }
       deps.enqueue({
         webhookId: `wait:${wait.id}`,
         webhookName: wait.label,
-        prompt: `[Wait finished: ${wait.label}] ${wait.followUp}`,
+        prompt: `[Wait finished: ${wait.label}] ${wait.followUp ?? "run the saved automation"}`,
         botId: wait.botId,
         runOn: "maus",
         deliveryId: wait.id,
         receivedAt: now(),
         eventSource: "wait",
+        ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
+        ...(wait.lends ? { waitLends: true } : {}),
         ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
       });
     },
     showCard(wait) {
       const bot = store.bot(wait.botId);
       if (!bot) return undefined;
+      const action = wait.followUp ?? serverLine(conversationLanguage(wait.threadId), "server.routines.card.savedAction");
       const message = store.appendMessage(wait.threadId, {
         role: "bot",
         kind: "options",
         card: {
           title: `Waiting: ${wait.label}`,
-          subtitle: `Then ${bot.name} will: ${wait.followUp}`,
+          subtitle: `Then ${bot.name} will: ${action}`,
           options: [],
           answered: "allow",
           dismissed: true,
           autoApplied: true,
           requestId: wait.id,
           tool: "wait_until",
-          waitRequest: { waitId: wait.id, label: wait.label, followUp: wait.followUp },
+          waitRequest: { waitId: wait.id, label: wait.label, followUp: action },
         },
       });
       return message.id;

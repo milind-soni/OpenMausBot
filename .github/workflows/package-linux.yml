@@ -88,7 +88,7 @@ jobs:
         env:
           OMB_KEEP_SMOKE_DIR: "1"
           OMB_SMOKE_INSTALLED_DEB: "1"
-        run: pnpm smoke:linux-package
+        run: pnpm smoke:linux-package --place-page-view-lane
       - name: Remove the installed upgrade fixture
         if: always()
         run: sudo dpkg --purge openmausbot || true

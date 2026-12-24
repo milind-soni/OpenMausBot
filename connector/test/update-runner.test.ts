@@ -33,7 +33,7 @@ function run(request: string | null, options: { exit?: number; updater?: boolean
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), `#!/bin/sh
 case "$1 $2" in
-  "image inspect") if [ "$3" = -f ]; then case "$5" in sha256:running) echo "${options.running ?? "v0.1.151"}" ;; *) echo "${options.wanted ?? "v0.1.152"}" ;; esac; else exit ${options.pulls === false ? 1 : 0}; fi ;;
+  "image inspect") if [ "$3" = -f ]; then case "$5" in sha256:running) echo "${options.running ?? "v0.1.251"}" ;; *) echo "${options.wanted ?? "v0.1.252"}" ;; esac; else exit ${options.pulls === false ? 1 : 0}; fi ;;
   "pull -q") exit 1 ;;
   "ps -aq") echo c1 ;;
   "inspect -f") echo sha256:running ;;
@@ -76,12 +76,12 @@ describe.skipIf(!posix)("mausbot-update-runner.sh", () => {
   });
 
   it("never hands over an image older than the version running, or one that names no version, and holds the connector's own floor", () => {
-    for (const [wanted, running] of [["v0.1.150", "v0.1.151"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.151"], ["latest", "v0.1.151"], ["<no value>", "v0.1.151"]]) {
+    for (const [wanted, running] of [["v0.1.250", "v0.1.251"], ["v0.1.9", "v0.1.10"], ["v0.9.9", "v1.0.0"], ["", "v0.1.251"], ["latest", "v0.1.251"], ["<no value>", "v0.1.251"], ["v0.0.1", ""]]) {
       const refused = run(`id=u1\nimage=${IMAGE}\n`, { wanted, running });
       expect(refused.calls, `${wanted} over ${running}`).toEqual([]);
       expect(refused.answer, `${wanted} over ${running}`).toBe("id=u1\ncode=5\n");
     }
-    for (const [wanted, running] of [["v0.1.151", "v0.1.151"], ["v0.1.152", "v0.1.151"], ["v0.2.0", "v0.1.151"], ["v1.0.0", "v0.9.9"], ["v0.1.152", ""]]) {
+    for (const [wanted, running] of [["v0.1.251", "v0.1.251"], ["v0.1.252", "v0.1.251"], ["v0.2.0", "v0.1.251"], ["v1.0.0", "v0.9.9"], ["v0.1.252", ""]]) {
       expect(run(`id=u1\nimage=${IMAGE}\n`, { wanted, running }).answer, `${wanted} over ${running}`).toBe("id=u1\ncode=0\n");
     }
     expect(run(`id=u1\nimage=${IMAGE}\n`, { pulls: false }).answer).toBe("id=u1\ncode=4\n");

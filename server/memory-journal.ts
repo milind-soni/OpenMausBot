@@ -1,7 +1,7 @@
 // Kept outside the workspace on purpose: an audit trail the audited bot can rewrite is not an audit trail.
 // A journal write must never fail the change it records.
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -15,8 +15,10 @@ import {
   hashMemoryText,
   readMemoryDoc,
   writeMemoryDoc,
+  overSizeLimit,
 } from "./memory-store.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { type UserErrorKey, userError } from "./user-errors.ts";
 import { memoryFilesOnDisk, readMemoryText, workspaceDir } from "./workspace.ts";
 
 export type MemoryActor = "bot" | "person" | "import" | "upkeep";
@@ -45,6 +47,8 @@ export const JOURNAL_DIR = join(DATA_DIR, "memory-journal");
 export const DIFF_CAP = 8_000;
 export const BEFORE_CAP = 512 * 1024;
 const MAX_JOURNAL_READ_BYTES = 8 * 1024 * 1024;
+/** Past this size the oldest rows go: they sit outside the read window already, so nothing reachable is lost. */
+export const JOURNAL_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 500;
 const LCS_CELL_CAP = 4_000_000;
 const CONTEXT = 2;
@@ -57,14 +61,14 @@ export function journalFile(botId: string): string {
 type Op = { tag: " " | "-" | "+"; line: string };
 
 function editScript(fullA: string[], fullB: string[]): Op[] {
-  if (fullA.length * fullB.length > LCS_CELL_CAP) {
-    return [...fullA.map((line) => ({ tag: "-" as const, line })), ...fullB.map((line) => ({ tag: "+" as const, line }))];
-  }
   let shared = 0;
   while (shared < fullA.length && shared < fullB.length && fullA[shared] === fullB[shared]) shared++;
   const ops: Op[] = fullA.slice(0, shared).map((line) => ({ tag: " ", line }));
   const a = fullA.slice(shared);
   const b = fullB.slice(shared);
+  if (a.length * b.length > LCS_CELL_CAP) {
+    return [...ops, ...a.map((line) => ({ tag: "-" as const, line })), ...b.map((line) => ({ tag: "+" as const, line }))];
+  }
   const rows = a.length + 1;
   const cols = b.length + 1;
   const table = new Uint32Array(rows * cols);
@@ -82,10 +86,12 @@ function editScript(fullA: string[], fullB: string[]): Op[] {
       ops.push({ tag: " ", line: a[i] });
       i++;
       j++;
-    } else if (table[(i + 1) * cols + j] >= table[i * cols + j + 1]) {
-      ops.push({ tag: "-", line: a[i++] });
     } else {
-      ops.push({ tag: "+", line: b[j++] });
+      const drop = table[(i + 1) * cols + j];
+      const add = table[i * cols + j + 1];
+      const wouldDropWordsForABlank = a[i].trim() !== "" && b[j].trim() === "";
+      if (drop > add || (drop === add && !wouldDropWordsForABlank)) ops.push({ tag: "-", line: a[i++] });
+      else ops.push({ tag: "+", line: b[j++] });
     }
   }
   while (i < a.length) ops.push({ tag: "-", line: a[i++] });
@@ -158,6 +164,41 @@ export function unifiedDiff(before: string, after: string, path: string, cap = D
   return { text, added, removed, truncated };
 }
 
+/** Drops the oldest rows once the file passes `maxBytes`, keeping the newest rows the read window can still reach. */
+export function trimMemoryJournal(botId: string, maxBytes = JOURNAL_MAX_BYTES): boolean {
+  const file = journalFile(botId);
+  let size: number;
+  try { size = statSync(file).size; } catch { return false; }
+  if (size <= maxBytes) return false;
+  const keep = Math.min(MAX_JOURNAL_READ_BYTES, maxBytes);
+  let text: string;
+  try {
+    const fd = openSync(file, "r");
+    try {
+      const offset = Math.max(0, size - keep);
+      const buffer = Buffer.alloc(size - offset);
+      let length = 0;
+      while (length < buffer.length) {
+        const count = readSync(fd, buffer, length, buffer.length - length, offset + length);
+        if (!count) break;
+        length += count;
+      }
+      text = buffer.subarray(0, length).toString("utf8");
+    } finally { closeSync(fd); }
+  } catch { return false; }
+  // The first line of a tail read is usually cut mid-row; everything after it is a whole record.
+  const firstBreak = text.indexOf("\n");
+  const kept = firstBreak >= 0 ? text.slice(firstBreak + 1) : "";
+  // No whole record fits in the window: the newest one alone is past the cap, so keeping any of it would leave the
+  // journal unbounded. Emptying the file is the only bounded state. Retention is best-effort: a failed write leaves
+  // the journal as it was and says so.
+  try {
+    writeFileAtomic(file, kept.trim() ? kept : "", { mode: 0o600 });
+  } catch {
+    return false;
+  }
+  return true;
+}
 
 const writeQueues = new Map<string, Promise<void>>();
 
@@ -167,6 +208,7 @@ function enqueue(botId: string, entry: MemoryJournalEntry): void {
     .then(async () => {
       mkdirSync(JOURNAL_DIR, { recursive: true, mode: 0o700 });
       await appendFile(journalFile(botId), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      trimMemoryJournal(botId);
     })
     .catch((error: unknown) => {
       console.error(`memory-journal: could not append for ${botId}:`, error instanceof Error ? error.message : error);
@@ -207,6 +249,7 @@ export async function adoptMemoryJournal(botId: string, entries: readonly Memory
   const at = (line: string) => { try { return Number((JSON.parse(line) as { at?: unknown }).at) || 0; } catch { return 0; } };
   mkdirSync(JOURNAL_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(journalFile(botId), `${rows.map((line, index) => ({ line, index, at: at(line) })).sort((a, b) => a.at - b.at || a.index - b.index).map((row) => row.line).join("\n")}\n`, { mode: 0o600 });
+  trimMemoryJournal(botId);
   return added.length;
 }
 
@@ -286,14 +329,23 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   let canRevert = true;
   let revertUnavailableReason: string | undefined;
   if (before !== null) {
-    if (Buffer.byteLength(before, "utf8") > BEFORE_CAP) {
+    const size = Buffer.byteLength(before, "utf8");
+    const isLog = change.path.startsWith("memory/log/");
+    const overLimit = "The earlier version is over the size limit for memory files, so this change cannot be reverted.";
+    if (size > BEFORE_CAP) {
       canRevert = false;
       revertUnavailableReason = "The earlier version was too large to keep, so this change cannot be reverted.";
+    } else if (!isLog && overSizeLimit(before)) {
+      canRevert = false;
+      revertUnavailableReason = overLimit;
     } else {
-      keptBefore = redactSecretsInText(before);
+      keptBefore = redactSecretsInText(before, botId);
       if (keptBefore !== before) {
         canRevert = false;
         revertUnavailableReason = "The earlier version contained sensitive text that was hidden, so it cannot be restored exactly.";
+      } else if (overSizeLimit(before) && size >= Buffer.byteLength(after ?? "", "utf8")) {
+        canRevert = false;
+        revertUnavailableReason = overLimit;
       }
     }
   }
@@ -308,7 +360,7 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
     beforeHash: before === null ? null : hashMemoryText(before),
     afterHash: after === null ? null : hashMemoryText(after),
     before: keptBefore,
-    diff: redactSecretsInText(diff.text),
+    diff: redactSecretsInText(diff.text, botId),
     added: diff.added,
     removed: diff.removed,
     canRevert,
@@ -349,24 +401,116 @@ export function journalMemoryDelete(botId: string, path: string, opts: Omit<Jour
   return recordMemoryChange(botId, { path, actor: opts.actor, via: opts.via, threadId: opts.threadId, before: result.before, after: null });
 }
 
+type Hunk = { start: number; end: number; lines: string[] };
+
+function lineHunks(from: string[], to: string[]): Hunk[] {
+  const hunks: Hunk[] = [];
+  let at = 0;
+  let open: Hunk | null = null;
+  for (const op of editScript(from, to)) {
+    if (op.tag === " ") {
+      open = null;
+      at++;
+      continue;
+    }
+    if (!open) hunks.push((open = { start: at, end: at, lines: [] }));
+    if (op.tag === "-") open.end = ++at;
+    else open.lines.push(op.line);
+  }
+  return hunks;
+}
+
+function reversesExactly(before: string[], after: string[], current: string[], result: string[]): boolean {
+  const [had, left, now, got] = [before, after, current, result].map((lines) => {
+    const count = new Map<string, number>();
+    for (const line of lines) count.set(line, (count.get(line) ?? 0) + 1);
+    return count;
+  });
+  return [...before, ...after].every((line) => {
+    const current = now!.get(line) ?? 0;
+    const expected = Math.max(0, current - (left!.get(line) ?? 0) + (had!.get(line) ?? 0));
+    return line.trim() === "" ? (got!.get(line) ?? 0) <= Math.max(expected, current) : (got!.get(line) ?? 0) === expected;
+  });
+}
+
+const isHeading = (line: string) => /^ {0,3}#{1,6}\s/.test(line);
+const firstLine = (hunk: Hunk) => hunk.lines.find((line) => line.trim() !== "") ?? "";
+const opensSection = (hunk: Hunk) => isHeading(firstLine(hunk));
+
+function lostItsHeading(base: string[], restore: Hunk, later: Hunk[]): boolean {
+  if (restore.start !== restore.end || opensSection(restore)) return false;
+  let heading = restore.start - 1;
+  while (heading >= 0 && !isHeading(base[heading])) heading--;
+  return later.some((hunk) => (hunk.start <= heading && heading < hunk.end)
+    || (hunk.start > heading && hunk.start < restore.start && hunk.lines.some(isHeading)));
+}
+
+type UndoRefusal = { refused: "serverError.memory.undoChangedAgain" | "serverError.memory.undoAlreadyBack" };
+
+export function undoOnto(before: string, after: string, current: string): string | UndoRefusal {
+  const base = splitLines(after);
+  const later = lineHunks(base, splitLines(current));
+  const done = (undo: Hunk) => later.some((hunk) => hunk.start === undo.start && hunk.end === undo.end
+    && (undo.lines.length > 0 || hunk.lines.length === 0) && undo.lines.every((line, k) => hunk.lines[k] === line));
+  const undo = lineHunks(base, splitLines(before)).filter((hunk) => !done(hunk));
+  if (!undo.length) return current;
+  if (undo.some((a) => later.some((b) => a.start < b.end && b.start < a.end))) return { refused: "serverError.memory.undoChangedAgain" };
+  const added = new Set(later.flatMap((hunk) => hunk.lines));
+  const identifiesText = (line: string) => /[\p{L}\p{N}]/u.test(line) && !/^\s*(```|~~~)/.test(line);
+  if (undo.some((hunk) => hunk.lines.some((line) => identifiesText(line) && added.has(line)))) {
+    return { refused: "serverError.memory.undoAlreadyBack" };
+  }
+  if (undo.some((hunk) => lostItsHeading(base, hunk, later))) return { refused: "serverError.memory.undoChangedAgain" };
+  const lines: string[] = [];
+  const keep = (from: string[]) => {
+    for (const line of from) lines.push(line);
+  };
+  let at = 0;
+  const addsSection = (hunk: Hunk) => hunk.start > 0 && opensSection(hunk) && !base.includes(firstLine(hunk));
+  const rank = (hunk: Hunk) => (addsSection(hunk) ? 2 : 0) + (later.includes(hunk) ? 1 : 0);
+  for (const hunk of [...undo, ...later].sort((a, b) => a.start - b.start || a.end - b.end || rank(a) - rank(b))) {
+    keep(base.slice(at, hunk.start));
+    keep(hunk.lines);
+    at = hunk.end;
+  }
+  keep(base.slice(at));
+  if (!reversesExactly(splitLines(before), base, splitLines(current), lines)) return { refused: "serverError.memory.undoChangedAgain" };
+  return lines.length && (current || before).endsWith("\n") ? `${lines.join("\n")}\n` : lines.join("\n");
+}
+
 export type RevertResult =
   | { ok: true; entry: MemoryJournalEntry | null; doc: MemoryDoc }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; errorKey?: UserErrorKey };
 
 export function revertMemoryChange(botId: string, entryId: string, opts: { threadId?: string } = {}): RevertResult {
-  const entry = readMemoryJournal(botId, MAX_ROWS).find((row) => row.id === entryId);
+  const rows = readMemoryJournal(botId, MAX_ROWS);
+  const entry = rows.find((row) => row.id === entryId);
   if (!entry) return { ok: false, status: 404, error: "no such memory change" };
   if (!entry.canRevert) return { ok: false, status: 400, error: entry.revertUnavailableReason ?? "this change cannot be reverted" };
+  const by = { actor: "person" as const, via: "revert", threadId: opts.threadId };
+  const refuse = (key: UserErrorKey): RevertResult => ({ ok: false, status: 409, ...userError(key) });
   try {
-    if (entry.kind === "created") {
-      if (entry.path === MEMORY_INDEX) {
-        const written = journalMemoryWrite(botId, entry.path, "", { actor: "person", via: "revert", threadId: opts.threadId });
-        return { ok: true, entry: written.entry, doc: written.doc };
-      }
-      const removed = journalMemoryDelete(botId, entry.path, { actor: "person", via: "revert", threadId: opts.threadId });
+    const doc = readMemoryDoc(botId, entry.path);
+    const untouched = entry.afterHash === null ? !doc.exists : doc.exists && doc.hash === entry.afterHash;
+    let text = entry.before ?? "";
+    if (!untouched) {
+      if (entry.kind === "edited" && !doc.exists) return refuse("serverError.memory.undoDeletedLater");
+      const after = entry.afterHash === null ? "" : [
+        doc.text,
+        baselines.get(botId)?.get(entry.path),
+        ...rows.filter((row) => row.path === entry.path).map((row) => row.before),
+      ].find((known) => typeof known === "string" && hashMemoryText(known) === entry.afterHash);
+      if (typeof after !== "string") return refuse("serverError.memory.undoInseparable");
+      const merged = undoOnto(entry.before ?? "", after, doc.text);
+      if (typeof merged !== "string") return refuse(merged.refused);
+      if (merged === doc.text) return refuse("serverError.memory.undoNothingLeft");
+      text = merged;
+    }
+    if (entry.kind === "created" && text === "" && entry.path !== MEMORY_INDEX) {
+      const removed = journalMemoryDelete(botId, entry.path, by);
       return { ok: true, entry: removed, doc: { path: entry.path, text: "", hash: hashMemoryText(""), exists: false } };
     }
-    const written = journalMemoryWrite(botId, entry.path, entry.before ?? "", { actor: "person", via: "revert", threadId: opts.threadId });
+    const written = journalMemoryWrite(botId, entry.path, text, { ...by, expectedHash: doc.hash });
     return { ok: true, entry: written.entry, doc: written.doc };
   } catch (error) {
     if (error instanceof MemoryStoreError) return { ok: false, status: error.status, error: error.message };

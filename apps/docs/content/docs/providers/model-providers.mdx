@@ -25,8 +25,8 @@ and, for now, sits in the Local group.
 The Cline row lists its hosted model service. To run Cline's own coding agent,
 use the [Cline engine](#cline-engine).
 
-Other engines (Antigravity, Cursor, Gemini, Qwen, Grok, Droid, Kimi, Hermes,
-Pi, OMP and custom agents) use their own sign-in. For an agent CLI with its own
+Other engines (Antigravity, [Grok Build](./grok-build.mdx), Gemini, Qwen, Droid, Kimi,
+Hermes, Pi, OMP and custom agents) use their own sign-in. For an agent CLI with its own
 ACP entry point, see [Custom engines](./custom-acp.mdx).
 
 Keys you export in your shell (`~/.zshrc`, `~/.bashrc`) don't reach the
@@ -99,7 +99,7 @@ The chat engine uses one provider at a time. A Chat-engine bot has no terminal
 and no workspace files: it gets MausBot's own tools only. To keep a shell while
 routing through a gateway, see [Using a gateway](./gateway.mdx).
 
-1. Open **Settings → Connections → Model providers**.
+1. Open **Settings → AI → Other services**.
 2. Paste your key into **OpenAI-compatible API key** and set
    **OpenAI-compatible base URL**:
 
@@ -322,7 +322,7 @@ called `opencode`.
 
 - If you installed OpenCode from MausBot's Settings, bots use that copy.
   Otherwise they use the first `opencode` on your PATH, which is 2.x if you
-  installed `@opencode/cli`. **Settings → Engines** shows the version in use.
+  installed `@opencode/cli`. **Settings → AI → Providers** shows the version in use.
 - Differences from 1.x:
   - Some 2.x releases have reported missing configured providers in new
     ACP sessions ([upstream report #50236](https://github.com/anomalyco/opencode/issues/50236)).

@@ -44,6 +44,24 @@ describe("allLibraryItems", () => {
     const local = libraryItems(bot([live("m5", 5, "https://five.mausbot.page/")]));
     expect(allLibraryItems(bot([]), local, null)).toBe(local);
   });
+
+  it("adds the files in the bot's conversation folders that no reply shared, each once, after the open conversation's", () => {
+    const open = bot([reply("m2", 30, "[plan](/work/t1/plan.md)")]);
+    const remote: BotLibrary = {
+      pages: [], apps: [], files: [],
+      folderFiles: [
+        { threadId: "t2", path: "/work/t2/sales.csv", at: 50 },
+        { threadId: "t1", path: "/work/t1/plan.md", at: 40 },
+        { threadId: "gone", path: "/work/gone/old.txt", at: 30 },
+        { threadId: "t3", path: "/work/t3/draft.docx", at: 20 },
+      ],
+    };
+    const local = { ...libraryItems(open), unshared: ["/work/t1/chart.png", "/work/t2/sales.csv"] };
+    const items = allLibraryItems(open, local, remote);
+    expect(items.shared.map((item) => item.file.path)).toEqual(["/work/t1/plan.md"]);
+    expect(items.unshared).toEqual(["/work/t1/chart.png", "/work/t2/sales.csv", "/work/t3/draft.docx"]);
+    expect(allLibraryItems(open, local, { pages: [], apps: [], files: [] }).unshared).toEqual(local.unshared);
+  });
 });
 
 describe("threadLabel", () => {

@@ -22,8 +22,9 @@ const SCANNED = ["server", "shared", "packages/phone-protocol/src"];
 const SKIPPED_DIRS = new Set(["node_modules", "testing", "dist", "resources"]);
 const isSource = (name: string) => name.endsWith(".ts") && !/\.test\.|\.d\.ts$/.test(name);
 
-/** Words, not an id or a tool's name: two words of letters with a space between. */
-const english = (text: string) => /[A-Za-z]{2,}[,.:;!?'’)]*\s+[(“"]?[A-Za-z]{2,}/.test(text);
+/** Words, not an id or a tool's name: two words of letters with a space between, or with the one-letter word "a" or
+ * "I" between them ("Get a file?"). */
+const english = (text: string) => /[A-Za-z]{2,}[,.:;!?'’)]*\s+(?:[aI]\s+)?[(“"]?[A-Za-z]{2,}/.test(text);
 /** In an object a line is made from, the properties a person reads. */
 const SHOWN = new Set(["text", "line", "title", "question", "label", "detail", "note", "body", "summary", "hint", "prompt",
   "description", "subtitle", "message", "reason", "button", "placeholder", "caption"]);
@@ -352,6 +353,8 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
     ["server/app-trigger-requests.ts", "When “ … ” happens in  …  …"],
     ["server/app-trigger-requests.ts", "(it checks every 15 minutes)"],
     ["server/app-trigger-requests.ts", "reviews the event"],
+    ["server/routine-requests.ts", "about  …  times a day"],
+    ["server/routine-requests.ts", " …  days a week"],
     ["server/routine-requests.ts", "Each time  … 's usage limit resets"],
     ["server/routine-requests.ts", "When  … 's usage limit resets"],
     ["server/routine-requests.ts", "Every  …  minutes, cadence starting at confirmation; first run is the"],
@@ -416,10 +419,6 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
     ["server/computer-engine-removal.ts", "Choose a model that can use a desktop, or clear this conversation's pl"],
     ["server/computer-engine-removal.ts", "… 's permissions are now Ask, but this conversation's stay as they wer"],
     ["server/computer-engine-removal.ts", "Its permissions are now Ask."],
-    ["server/drivers/acp/cursor.ts", "Cursor offers  …  rather than  …  in this session, so this conversatio"],
-    ["server/drivers/acp/cursor.ts", "Cursor did not accept  …  in this session, so it runs  … ."],
-    ["server/drivers/acp/cursor.ts", "its default model"],
-    ["server/drivers/acp/cursor.ts", "Choose another model for this bot to stop seeing this."],
     ["server/index.ts", "notice: This thread's model ( … ) isn't available, so it now uses  … '"],
     ["server/index.ts", "Company connection changed — choose whether to reconnect or use a pers"],
     ["server/quota-switch.ts", "while  …  is signed out"],
@@ -451,6 +450,7 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
   ],
   "computers and the browser": [
     ["server/browser/viewers/stream-v2.ts", "The browser could not restart. Wait for active work to finish and try"],
+    ["server/computer-wait.ts", "under a second"],
     ["server/computer-wait.ts", "…  is running  …"],
     ["server/computer-wait.ts", "…  is using it"],
     ["server/computer-wait.ts", "—  …  in queue"],
@@ -495,6 +495,9 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
     ["server/skill-request-card.ts", "It keeps  …  reference file …  the bot reads when needed."],
     ["server/skill-request-card.ts", "Enable skill \" … \"?"],
     ["server/skill-request-card.ts", "Update skill \" … \"?"],
+    ["server/skill-request-card.ts", "Rename skill \" … \" to \" … \"?"],
+    ["server/skill-request-card.ts", "Assignments, sharing and its files move with it."],
+    ["server/index.ts", "Skill \" … \" renamed to \" … \""],
     ["server/skill-request-card.ts", "… \n\nAdds one line to the prompt index; the body is read only when used"],
     ["server/team-memory-requests.ts", "Remembered for the team"],
     ["server/team-memory-requests.ts", "Remember this for the team?"],
@@ -599,7 +602,7 @@ describe("the guard", () => {
         `store.patchMessage(id, line, { text: \`Finished at \${time}\` });`,
         `const note = { kind: "done", botId: bot.id, title: \`\${bot.name} finished the job\`, body };`,
         `deps.notice(\`Switched to \${name} after the limit.\`);`,
-        `store.appendMessage(id, { role: "bot", kind: "options", card: { title: "Send on your behalf?", options } });`,
+        `store.appendMessage(id, { role: "bot", kind: "options", card: { title: file ? "Get a file?" : "Send on your behalf?", options } });`,
       ].join("\n"),
       "server/lines.ts": `export function reportLine(id: string): string { return \`Report \${id} is saved for later.\`; }`,
     })).toEqual([
@@ -610,6 +613,7 @@ describe("the guard", () => {
       "server/a.ts line: Finished at  … ",
       "server/a.ts notification:  …  finished the job",
       "server/a.ts notice: Switched to  …  after the limit.",
+      "server/a.ts card card: Get a file?",
       "server/a.ts card card: Send on your behalf?",
       "server/lines.ts line: Report  …  is saved for later.",
     ]);

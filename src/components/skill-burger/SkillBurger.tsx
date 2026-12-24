@@ -7,6 +7,7 @@ import type { BurgerLayer } from "../../../shared/skill-burger/layers";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { imeComposing } from "@/lib/send-key";
 import { rememberSavedRun, removeBurger, saveBurger, savedRun, type DraftView, type SavedWorkflow } from "@/lib/skill-burger";
 import { ServiceIcon } from "../ServiceIcon";
 import { DraftInputs, DraftSteps, replayLine, type InputChoices } from "./DraftSteps";
@@ -16,7 +17,7 @@ import { BurgerPill, PILL_ACTION, pillMarks, Sheen, WithCount } from "./BurgerPi
 export function LayerIcon({ kind, app }: { kind: BurgerLayer["kind"]; app?: string }) {
   if (kind === "app" && app) {
     const meta = appMeta(app);
-    return <ServiceIcon card={{ logo: meta.logo, domain: meta.domain, label: meta.label }} className="size-4 shrink-0 rounded-[4px] text-[10px]" />;
+    return <ServiceIcon card={{ slug: app, logo: meta.logo, domain: meta.domain, label: meta.label }} className="size-4 shrink-0 rounded-[4px] text-[10px]" />;
   }
   const Icon = kind === "shell" ? Terminal : kind === "file" ? FileText : kind === "browser" ? Globe : kind === "computer" ? Monitor : kind === "decide" ? Signpost : kind === "delegate" ? Users : Sparkles;
   return <Icon size={16} aria-hidden="true" className={cn("shrink-0", kind === "ai" ? "text-accent-text" : "text-ink-secondary")} />;
@@ -107,6 +108,10 @@ export function SkillBurger({ run, layers, draft, summary: initialSummary, canSa
     if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) endEdit(true);
   };
   const editKeys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (imeComposing(event.nativeEvent)) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter") { event.preventDefault(); endEdit(true); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); endEdit(false); }
   };

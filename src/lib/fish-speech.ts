@@ -2,6 +2,8 @@
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
 import { t } from "./i18n";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
+import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
 type StartOptions = { endpointMs?: number; maxMs?: number };
@@ -28,7 +30,7 @@ export function rms(frame: Float32Array): number {
   return Math.sqrt(sum / (frame.length || 1));
 }
 
-export type Heard = "waiting" | "speaking" | "done";
+export type Heard = "waiting" | "speaking" | "done" | "empty";
 
 /** `endpointMs` set: quiet that long after speech ends the turn. Unset: only the cap ends it. */
 export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME_MS, manualMaxMs = MANUAL_MAX_MS) {
@@ -47,7 +49,8 @@ export function createEndpointer(endpointMs: number | undefined, frameMs = FRAME
       loud = 0;
       if (spoke) quiet += frameMs;
     }
-    if (elapsed >= cap || (endpointMs !== undefined && spoke && quiet >= endpointMs)) return "done";
+    if (elapsed >= cap) return spoke ? "done" : "empty";
+    if (endpointMs !== undefined && spoke && quiet >= endpointMs) return "done";
     return spoke ? "speaking" : "waiting";
   };
 }
@@ -112,6 +115,16 @@ const endListeners = new Set<(info: End) => void>();
 // Every start, stop and finish bumps this, so a late mic grant or upload can never speak for the next session.
 let generation = 0;
 let session: Session = { phase: "idle" };
+// A phone that locks itself mid-recording stops the microphone and loses the clip, so the screen stays awake while it listens.
+const screenWake = createScreenWake();
+
+const levelListeners = new Set<(rms: number) => void>();
+
+/** Each recorded frame's loudness (RMS, 0 to 1) while the page's recorder listens, about every 64 ms. */
+export function onSpeechLevel(cb: (rms: number) => void): () => void {
+  levelListeners.add(cb);
+  return () => levelListeners.delete(cb);
+}
 
 const emitTranscript = (line: Line) => Array.from(transcriptListeners).forEach((fn) => fn(line));
 const emitEnd = (info: End) => Array.from(endListeners).forEach((fn) => fn(info));
@@ -130,10 +143,12 @@ function teardown() {
   if (session.phase === "listening") release(session.mic);
   if (session.phase === "transcribing") session.abort.abort();
   session = { phase: "idle" };
+  screenWake.release();
 }
 
 function micFailure(error: unknown): End {
   const name = (error as { name?: string } | null)?.name;
+  if (chosenMicrophoneMissing(error)) return { code: 1, reason: "microphone-missing", message: t("voice.microphone.missing") };
   if (name === "NotAllowedError") return { code: 1, reason: "microphone-blocked", message: t("call.live.micBlocked") };
   if (name === "NotFoundError") return { code: 1, reason: "microphone-missing", message: t("call.live.micMissing") };
   return { code: 1, reason: "microphone-failed" };
@@ -150,12 +165,14 @@ async function upload(gen: number, frames: Float32Array[], abort: AbortControlle
     });
     if (gen !== generation) return;
     session = { phase: "idle" };
+    screenWake.release();
     // An empty final would make a call listen twice: once for it, once for the end.
     if (text?.trim()) emitTranscript({ partial: false, text });
     emitEnd(completed());
   } catch (error) {
     if (gen !== generation) return;
     session = { phase: "idle" };
+    screenWake.release();
     emitEnd({ code: 1, reason: "transcribe-failed", ...(error instanceof ApiError ? { message: error.message } : {}) });
   }
 }
@@ -166,6 +183,7 @@ function finishCapture(gen: number) {
   release(mic);
   if (!clip.spoke) {
     session = { phase: "idle" };
+    screenWake.release();
     return emitEnd(completed());
   }
   const abort = new AbortController();
@@ -181,9 +199,7 @@ export const fishSpeech: SpeechBridge = {
     let stream: MediaStream | undefined;
     let mic: Mic;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
       const context = new AudioContext({ sampleRate: SAMPLE_RATE });
       mic = { stream, context, source: context.createMediaStreamSource(stream), processor: context.createScriptProcessor(FRAME_SAMPLES, 1, 1) };
     } catch (error) {
@@ -201,7 +217,9 @@ export const fishSpeech: SpeechBridge = {
       if (gen !== generation) return;
       const frame = new Float32Array(event.inputBuffer.getChannelData(0));
       const level = rms(frame);
+      for (const fn of Array.from(levelListeners)) fn(level);
       const heard = hear(level);
+      if (heard === "empty") return finishCapture(gen);
       clip.push(frame, level, heard);
       if (endpointed && !announced && heard !== "waiting") {
         announced = true;
@@ -213,6 +231,7 @@ export const fishSpeech: SpeechBridge = {
     mic.processor.connect(mic.context.destination);
     void mic.context.resume().catch(() => {});
     session = { phase: "listening", mic, clip };
+    screenWake.acquire();
   },
   async speechStop() {
     teardown();

@@ -55,6 +55,11 @@ test("one assertion is taken while a hold is warranted and released when it is n
   await hold.poll();
   assert.deepEqual(calls, [["start", "prevent-app-suspension", 1]]);
 
+  started.delete(1);
+  assert.equal(hold.holding(), false);
+  await hold.poll();
+  assert.deepEqual(calls.at(-1), ["start", "prevent-app-suspension", 2]);
+
   onBattery = true;
   assert.equal((await hold.poll()).reason, "battery");
   assert.equal(hold.holding(), false);
@@ -75,5 +80,20 @@ test("one assertion is taken while a hold is warranted and released when it is n
   assert.equal(hold.holding(), true);
   hold.stop();
   assert.equal(hold.holding(), false);
-  assert.deepEqual(calls.at(-1), ["stop", 3]);
+  assert.deepEqual(calls.at(-1), ["stop", 4]);
+});
+
+test("a status request pending at stop cannot reacquire a hold", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const hold = createRoutineWakeHold({
+    fetchStatus: () => promise,
+    isOnBattery: () => false,
+    blocker: { start: () => assert.fail("a stopped poll acquired a hold") },
+    settings: () => ({ keepAwake: true }),
+  });
+  const pending = hold.poll();
+  hold.stop();
+  resolve({ hold: true, reason: "running" });
+  assert.equal((await pending).reason, "stopped");
+  assert.equal(hold.holding(), false);
 });

@@ -7,7 +7,7 @@ import type { TeamFilesListing } from "../../../shared/team-files";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const fixture = vi.hoisted(() => ({ state: { config: { team: { id: "team-acme", name: "Acme" } } }, dispatch: vi.fn(), api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ state: { config: { team: { id: "team-acme", name: "Acme" } }, bots: [] as Array<{ id: string; section?: string }>, sections: [] as string[] }, dispatch: vi.fn(), api: vi.fn() }));
 class FakeApiError extends Error {
   status: number; body?: Record<string, unknown>;
   constructor(message: string, status: number, body?: Record<string, unknown>) { super(message); this.status = status; this.body = body; }
@@ -48,7 +48,7 @@ beforeEach(() => {
   fixture.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
     calls.push({ path, method: init?.method ?? "GET", ...(init?.body ? { body: init.body } : {}) });
     const listed = /^\/api\/team-files\?path=(.*)$/.exec(path);
-    if (listed) return listings[decodeURIComponent(listed[1]!)];
+    if (listed) return listings[decodeURIComponent(listed[1]!)] ?? { ...listings[""], path: decodeURIComponent(listed[1]!), entries: [] };
     return { ok: true };
   });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
@@ -83,6 +83,27 @@ describe("the Team files page", () => {
     expect(rows[1]!.querySelector("a[download]")?.getAttribute("href")).toBe("/api/team-files/file?path=handbook.md&download=1");
   });
 
+  it("shows a department's own files without the Organization's intro, space or a breadcrumb that repeats it", async () => {
+    fixture.state = { ...fixture.state, bots: [{ id: "b1", section: "Engineering" }], sections: ["Engineering"] };
+    try {
+      await render();
+      expect(host.textContent).toContain("One folder for everyone on Acme");
+      expect(host.querySelector("nav"), "no breadcrumb at the top of a folder").toBeNull();
+      const scope = host.querySelector<HTMLSelectElement>("select[aria-label='Files scope']")!;
+      await act(async () => { scope.value = "Engineering"; scope.dispatchEvent(new Event("change", { bubbles: true })); });
+      await act(async () => {});
+      expect(host.textContent).not.toContain("One folder for everyone");
+      expect(host.querySelector("[data-team-files-used]")).toBeNull();
+      expect(host.querySelector("nav")).toBeNull();
+      const empty = host.querySelector<HTMLElement>("[data-team-files-empty]")!;
+      expect(empty.querySelector("p")?.textContent).toBe("No files in Engineering yet");
+      expect([...empty.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Upload"]);
+      expect([...host.querySelectorAll("button")].filter((one) => one.textContent === "Upload"), "one Upload while it is empty").toHaveLength(1);
+    } finally {
+      fixture.state = { ...fixture.state, bots: [], sections: [] };
+    }
+  });
+
   it("opens a folder with breadcrumbs back, and previews text", async () => {
     await render();
     await act(async () => button("Open payroll").click());
@@ -110,6 +131,58 @@ describe("the Team files page", () => {
     await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
     await act(async () => {});
     expect(host.querySelector("[role='alert']")?.textContent).toBe("Team files are full (5 GB). Remove files to make room.");
+  });
+
+  it("falls back to dataTransfer.items, guards non-file drags, tracks drag depth, and reports unreadable file drops", async () => {
+    await render();
+    const dropZone = host.querySelector("[data-team-files]")!;
+    const dragEvent = (type: string, dataTransfer: Record<string, unknown>) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+      return event;
+    };
+
+    await act(async () => dropZone.dispatchEvent(dragEvent("dragover", { types: ["text/plain"], files: [], items: [] })));
+    expect(dropZone.textContent).not.toContain("Drop to upload here");
+
+    const fileDrag = { types: ["Files"], files: [], items: [] };
+    await act(async () => dropZone.dispatchEvent(dragEvent("dragenter", fileDrag)));
+    await act(async () => dropZone.dispatchEvent(dragEvent("dragenter", fileDrag)));
+    await act(async () => dropZone.dispatchEvent(dragEvent("dragleave", fileDrag)));
+    expect(dropZone.textContent).toContain("Drop to upload here");
+
+    await act(async () => dropZone.dispatchEvent(dragEvent("drop", {
+      types: ["Files"],
+      files: [],
+      items: [{ kind: "file", getAsFile: () => null }],
+    })));
+    expect(dropZone.textContent).not.toContain("Drop to upload here");
+    expect(host.querySelector("[role='alert']")?.textContent).toBe("Couldn't read the dropped file. Use the file picker or drag it directly from your file manager.");
+
+    const zip = new File([new Uint8Array([0x50, 0x4b])], "archive.zip", { type: "application/zip" });
+    await act(async () => dropZone.dispatchEvent(dragEvent("drop", {
+      types: ["Files"],
+      files: [],
+      items: [{ kind: "file", getAsFile: () => zip }],
+    })));
+    await act(async () => {});
+    expect(fetches.find((one) => one.method === "PUT")?.url).toBe("/api/team-files/file?path=&name=archive.zip");
+    expect(host.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it("keeps an unfinished folder name through IME cancellation and dismisses on Escape", async () => {
+    await render();
+    await act(async () => button("New folder").click());
+    const input = host.querySelector<HTMLInputElement>("form input")!;
+    expect(host.querySelector<HTMLButtonElement>("form button")!.disabled).toBe(true);
+    const escape = (isComposing: boolean) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing }));
+    });
+    await escape(true);
+    expect(host.querySelector("form input")).toBe(input);
+    await escape(false);
+    expect(host.querySelector("form")).toBeNull();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
   });
 
   it("makes a folder and deletes after asking", async () => {

@@ -61,6 +61,30 @@ describe("what_changed route", () => {
     expect(payload!.text!.split("\n")[0]).toBe(COUNTS);
   });
 
+  it.each(["LE", "BE"])("compares BOM-identified UTF-16%s text through the worker", async (order) => {
+    const original = "Mara walked into the 日志🙂 room at noon.";
+    const bytes = Buffer.from("\uFEFF" + original, "utf16le");
+    if (order === "BE") bytes.swap16();
+    const path = join(work, `utf16-${order}.txt`);
+    writeFileSync(path, bytes);
+    const { status, payload } = await call({ original_file: path, edited_text: original.replace("walked", "ran") });
+    expect(status).toBe(200);
+    expect(payload!.text).toContain("[-walked-]{+ran+}");
+    expect(payload!.text).toContain("日志🙂");
+    expect(payload!.text).not.toContain("\uFEFF");
+  });
+
+  it.each([
+    ["odd-code-unit", [0xff, 0xfe, 0x61]],
+    ["unpaired-surrogate", [0xff, 0xfe, 0x00, 0xd8]],
+    ["decoded-nul", [0xff, 0xfe, 0x61, 0x00, 0x00, 0x00]],
+    ["binary", [0x00, 0x01, 0x02]],
+  ] as const)("keeps refusing %s files", async (name, bytes) => {
+    const path = join(work, `${name}.txt`);
+    writeFileSync(path, Buffer.from(bytes));
+    expect(await call({ original_file: path, edited_text: "a" })).toMatchObject({ status: 415, payload: { error: WHAT_CHANGED_MESSAGES.notText } });
+  });
+
   it("finds the bot's edit when it saved over the person's upload and passes that one path as both sides", async () => {
     const name = "8f1d2c3b-1a2b-4c3d-8e4f-0a1b2c3d4e5f.md", path = join(store, name);
     writeFileSync(path, ORIGINAL);

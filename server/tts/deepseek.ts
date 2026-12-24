@@ -9,6 +9,7 @@ export const TTS_MAX_CHARS = 10_000;
 /** DeepSeek ASR takes at most 8 MiB and 120 seconds of audio. */
 export const ASR_MAX_BYTES = 8 * 1024 * 1024;
 export const ASR_MAX_SECONDS = 120;
+// DeepSeek returns uncompressed 24 kHz 16-bit WAV, so the shared 5,000-character tool limit can produce more than the general 8 MiB speech cap. Keep DeepSeek's own bound at that cap's former 32 MiB, which accepts the longest shared request; other providers keep the shared cap.
 const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
 const MAX_JSON_BYTES = 256 * 1024;
 const TIMEOUT_MS = 60_000;
@@ -60,7 +61,10 @@ async function request(path: string, init: RequestInit, action: "speech" | "tran
 }
 
 async function readBounded(response: Response, max: number, action: "speech" | "transcription"): Promise<Uint8Array> {
-  const declared = Number(response.headers.get("content-length") ?? 0);
+  // Fetch decodes content encodings but keeps the wire Content-Length header.
+  // Only an unencoded response's length describes the bytes read below.
+  const encoding = response.headers.get("content-encoding")?.trim().toLowerCase();
+  const declared = !encoding || encoding === "identity" ? Number(response.headers.get("content-length") ?? 0) : 0;
   if (declared > max) {
     await response.body?.cancel().catch(() => {});
     throw new DeepSeekSpeechError(`DeepSeek returned too large a ${action} response.`);

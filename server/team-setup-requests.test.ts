@@ -39,7 +39,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   };
   let sourceExists = true;
   const deletionRefusal = vi.fn((_id: string): string | null => null);
-  const deleteBot = vi.fn(async (id: string, revalidate: () => void, request?: TeamSetupRequest) => {
+  const deleteBot = vi.fn(async (id: string, revalidate: () => void, request?: TeamSetupRequest): Promise<string | void> => {
     revalidate();
     const refusal = deletionRefusal(id);
     if (refusal) throw new TeamSetupError(refusal, 409);
@@ -55,7 +55,8 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority,
     canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, autoApply, validateChange,
     mcpServerProblem: (name, botId) => {
-      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" } };
+      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" },
+        ...Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`server${i}`, {}])) };
       if (!servers[name]) return "no such server";
       return !servers[name].bot || servers[name].bot === botId ? null : "that server belongs to another bot";
     },
@@ -229,12 +230,30 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { [field]: true } }])).toThrow();
     expect(h.messages).toHaveLength(0);
   });
+  it("gives a bot more than 20 MCP servers, up to as many as the install holds", () => {
+    const h = harness();
+    const names = (count: number) => Array.from({ length: count }, (_, i) => `server${i}`);
+    expect(h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: names(30) } }]).requestId).toBeTruthy();
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: names(101) } }])).toThrow(/Select at most 100 MCP servers\./);
+  });
   it("names where an unknown key is and what that level takes", () => {
     const h = harness();
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { model: "gpt" } }]))
       .toThrow(/^operations\.0\.fields: Unrecognized key: "model"\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, mcpServers\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested", operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }], teams: [] } }))
       .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, operations\.$/);
+  });
+  it("names where a wrong action or a missing fields object is, for a model shown a shortened schema", () => {
+    const h = harness();
+    expect(() => h.propose([{ kind: "move", botId: h.peer.id, team: "Engineering" }]))
+      .toThrow(/^operations\.0\.action: .+\. It takes action, key \(create\) or botId \(update\), fields\.$/);
+    expect(() => h.propose([{ action: "update", botId: h.peer.id }]))
+      .toThrow(/^operations\.0\.fields: .+\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, mcpServers\.$/);
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex" } } }]))
+      .toThrow(/^operations\.0\.fields\.modelSelection\.model: .+\. It takes instanceId, model, effort, variant\.$/);
+    expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }] } }))
+      .toThrow(/^reason: .+\. It takes reason, newTeams, operations\.$/);
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { section: "x".repeat(61) } }])).toThrow(/^operations\.0\.fields\.section: [^.]+$/);
   });
   it("rejects unknown models, foreign teams, missing specialists and duplicate names", () => {
     const h = harness();
@@ -311,6 +330,37 @@ describe("reviewed Chief team setup", () => {
     expect((await h.resolve(request.requestId))?.result.bots).toEqual([{ id: h.peer.id, name: "Ada", action: "deleted" }]);
     await h.resolve(request.requestId); expect(h.deleteBot).toHaveBeenCalledTimes(1);
   });
+  it("keeps a cleanup warning on the approved deletion and its saved card", async () => {
+    const h = harness();
+    const remove = h.deleteBot.getMockImplementation()!;
+    const warning = "The working folder could not be removed";
+    h.deleteBot.mockImplementation(async (...args) => { await remove(...args); return warning; });
+    const request = h.service.proposeDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "remove" });
+    const expected = { state: "applied", error: warning };
+    expect((await h.resolve(request.requestId))?.result).toMatchObject(expected);
+    expect(h.messages[0].card).toMatchObject({ answered: "allow", held: warning });
+    expect(await h.resolve(request.requestId)).toMatchObject({ duplicate: true, result: expected });
+    expect(h.deleteBot).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the cleanup warning if the approval card was never saved", async () => {
+    const h = harness();
+    const proposal = h.service.proposeDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "remove" });
+    const request = h.messages[0].card!.teamSetupRequest!;
+    const warning = "The working folder could not be removed";
+    await h.deleteBot(h.peer.id, () => {}, request);
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.messages[0].card!.answered).toBeUndefined();
+    expect((await h.resolve(proposal.requestId))?.result).toMatchObject({ state: "applied", error: warning });
+    expect(h.messages[0].card).toMatchObject({ answered: "allow", held: warning });
+    expect(h.deleteBot).toHaveBeenCalledTimes(1);
+
+    const latest = { requestId: "another", result: { state: "applied" as const, newTeams: [], bots: [] } };
+    h.chief.lastTeamSetupReceipt = latest;
+    h.service.recordDeletionNotice(request, warning);
+    expect(h.chief.lastTeamSetupReceipt).toBe(latest);
+  });
+
   it("reports storage failure without claiming application", async () => {
     const h = harness(); h.apply.mockImplementation(() => { throw new Error("fixture disk full"); });
     const request = h.propose([specialist("Mira", "Work")]);
@@ -450,6 +500,26 @@ describe("team setup that applies on its own", () => {
     expect(await h.resolve(response.requestId)).toMatchObject({ duplicate: false, result: { state: "applied" } });
     expect(await h.resolve(response.requestId)).toMatchObject({ duplicate: true, result: { state: "applied" } });
     expect(h.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits on the card at Full access when it changes or deletes a bot seen by fewer people than the Chief", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.peer.visibility = { people: ["ada@example.test"] };
+    const response = await h.submit([{ action: "update", botId: h.peer.id, fields: { title: "Research lead" } }]);
+    expect(response).toMatchObject({ applied: false, state: "pending" });
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.messages[0].card?.options).toEqual(["Apply setup", "Cancel"]);
+    expect(await h.resolve(response.requestId)).toMatchObject({ duplicate: false, result: { state: "applied" } });
+    expect(h.peer.title).toBe("Research lead");
+    const deletion = await h.service.submitDeletion({ botId: h.chief.id, threadId: h.chief.threadId, targetBotId: h.peer.id, reason: "User requested deletion" });
+    expect(deletion).toMatchObject({ applied: false, state: "pending" });
+    expect(h.deleteBot).not.toHaveBeenCalled();
+  });
+
+  it("applies at Full access a change to a bot everyone who sees the Chief also sees, and new bots", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    h.chief.visibility = { people: ["ada@example.test"] }; h.peer.visibility = { people: ["ada@example.test", "bo@example.test"] };
+    const response = await h.submit([specialist("Mira", "Work"), { action: "update", botId: h.peer.id, fields: { title: "Research lead" } }]);
+    expect(response).toMatchObject({ applied: true, state: "applied" });
   });
 
   it("deletes through the same guarded lifecycle without publishing a pending confirmation", async () => {

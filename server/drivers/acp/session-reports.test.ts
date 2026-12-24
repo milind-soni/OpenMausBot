@@ -205,10 +205,10 @@ describe("readSessionReport: plan", () => {
     expect(readSessionReport(plan(["in_progress", "Read the brief"]), undefined, turn(), live(), { OMB_ACP_PLAN_LINES: "0" })).toEqual({});
   });
 
-  it("gives one step each time the plan reads differently, with the list as its input", () => {
+  it("gives one step each time the plan reads differently, with the list as a checklist for its input", () => {
     const session = live();
     expect(readSessionReport(plan(["in_progress", "Read the brief"], ["pending", "Ship it"]), undefined, turn(), session, on)).toEqual({
-      step: { title: "Plan: 0 of 2 done — Read the brief", input: expect.stringContaining("Ship it") },
+      step: { title: "Plan: 0 of 2 done — Read the brief", input: "- [~] Read the brief\n- [ ] Ship it" },
     });
     // the same line again, in this turn or a later one, says nothing new
     expect(readSessionReport(plan(["in_progress", "Read the brief"], ["pending", "Ship it on Friday"]), undefined, turn(), session, on)).toEqual({});
