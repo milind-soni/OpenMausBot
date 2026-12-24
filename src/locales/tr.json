@@ -11979,6 +11979,7 @@
   "room.feed.closedMany": "{count} kapalı konu",
   "room.thread.panel": "Konu",
   "room.thread.close": "Konuyu kapat",
+  "room.topics": "Konular",
   "room.thread.backToFeed": "{name}'e geri dön",
   "room.thread.resize": "Konuyu yeniden boyutlandır",
   "room.thread.closedBy": "Kapatan: {name} · {when}",
