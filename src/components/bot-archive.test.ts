@@ -18,7 +18,7 @@ vi.mock("@/lib/thread-preferences", async (importOriginal) => ({
 }));
 
 const { initialState } = await import("@/state/store");
-const { announceArchiveNotice, archivableChief, archiveBotWithNotice, onArchiveNotice } = await import("./bot-archive");
+const { announceArchiveNotice, archivableInstead, archiveBotWithNotice, onArchiveNotice } = await import("./bot-archive");
 const { botConfirmCopy } = await import("./ArchivedBotsPanel");
 const { useBotActions } = await import("./bot-panel/bot-actions");
 
@@ -64,10 +64,11 @@ describe("archiving a bot", () => {
   it("archives a Chief of Staff, which stops being the Chief, instead of losing its chats to a delete", async () => {
     const chief = make("chief", { chiefOfStaff: true });
     const mausbot = make("mausbot", { chiefOfStaff: true, defaultBot: {} });
-    expect(archivableChief([chief, scout], "chief")).toBe(chief);
-    expect(archivableChief([chief], "chief"), "the last active bot stays").toBeUndefined();
-    expect(archivableChief([mausbot, scout], "mausbot"), "the place's own MausBot is never deleted or archived").toBeUndefined();
-    expect(archivableChief([chief, scout], "scout"), "only a Chief is offered this").toBeUndefined();
+    expect(archivableInstead([chief, scout], "chief")).toBe(chief);
+    expect(archivableInstead([chief], "chief"), "the last active bot stays").toBeUndefined();
+    expect(archivableInstead([mausbot, scout], "mausbot"), "the place's own MausBot is never deleted or archived").toBeUndefined();
+    expect(archivableInstead([chief, scout], "scout"), "any other bot is offered it too").toBe(scout);
+    expect(archivableInstead([make("gone", { hidden: true }), chief, scout], "gone"), "an archived bot already is").toBeUndefined();
     expect(botConfirmCopy("delete", "Chief", true).body).toContain("Archive it instead to keep every conversation");
     expect(botConfirmCopy("delete", "Scout").body).not.toContain("Archive it instead");
     fixture.api.mockResolvedValue({ bot: { ...chief, hidden: true, chiefOfStaff: false } });
@@ -121,6 +122,20 @@ describe("archiving from the bot panel", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "select", id: "nova" });
     expect(sidebar).toHaveBeenLastCalledWith({ error: false, text: "Scout archived", restoreBot: { id: "scout", name: "Scout" } });
+  });
+
+  it("archives a Chief of Staff from the delete dialog's Archive instead, which the menu's Archive never does", async () => {
+    const chief = make("chief", { chiefOfStaff: true });
+    fixture.state = { ...initialState, bots: [chief, scout], selectedId: "scout" };
+    render();
+    fixture.api.mockResolvedValue({ bot: { ...chief, hidden: true, chiefOfStaff: false } });
+    flushSync(() => actions!.requestDelete());
+    expect(actions!.confirm).toBe("delete");
+    flushSync(() => actions!.archiveInstead(chief));
+    await settle();
+    expect(actions!.confirm).toBeNull();
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/chief", { method: "PATCH", body: JSON.stringify({ hidden: true, chiefOfStaff: false }) });
+    expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "deleteBot" }));
   });
 
   it("still reports a failure in the chat when no sidebar is on screen", async () => {

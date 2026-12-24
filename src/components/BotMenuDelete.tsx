@@ -23,7 +23,7 @@ export function BotDeleteMenuItem({ deleting, onClick, className = "flex w-full 
       )}
     >
       {deleting ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-      {deleting ? t("sidebar.bot.deleteChecking") : t("common.delete")}
+      {deleting ? t("sidebar.bot.deleteChecking") : t("sidebar.bot.delete")}
     </button>
   );
 }

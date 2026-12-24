@@ -376,9 +376,9 @@ describe("native video clips", () => {
     try {
       const earlier = png(root, `${IDS[0]}.png`, 5 * MiB);
       const transcript = [{ role: "user" as const, text: `earlier\n\n<attached-image path="${earlier.path}" name="e.png" />` }];
-      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([{ ...earlier, source: "replay" }]);
       expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([]);
-      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([{ ...earlier, source: "replay" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

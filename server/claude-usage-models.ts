@@ -35,20 +35,21 @@ const record = (value: unknown): Record<string, unknown> | null =>
 
 const modelFamily = (name: string): string => name.split(" ")[0].toLowerCase();
 
-/** A model's own weekly limit, such as Fable's, listed in `limits` as `weekly_scoped` with the model's name and a `percent`.
- * A model whose weekly limit already came from a `seven_day_<family>` key (its name is in `keyed`) is left out. */
-export function claudeScopedWeekly(limits: unknown, keyed: readonly string[]): ClaudeScopedWeekly[] {
-  if (!Array.isArray(limits)) return [];
+/** A model's own weekly limit, such as Fable's, from the Agent SDK's `get_usage` reply: `model_scoped` lists each with its
+ * `display_name`, `utilization` and `resets_at`. A model whose weekly limit already came from a `seven_day_<family>` key
+ * (its name is in `keyed`) is left out. */
+export function claudeScopedWeekly(scoped: unknown, keyed: readonly string[]): ClaudeScopedWeekly[] {
+  if (!Array.isArray(scoped)) return [];
   const families = new Set(keyed.map(modelFamily));
   const found: ClaudeScopedWeekly[] = [];
-  for (const value of limits) {
+  for (const value of scoped) {
     const entry = record(value);
-    const shown = record(record(entry?.scope)?.model)?.display_name;
+    const shown = entry?.display_name;
     const name = typeof shown === "string" ? shown.trim() : "";
-    const percent = entry?.percent;
-    if (entry?.kind !== "weekly_scoped" || !MODEL_NAME.test(name) || typeof percent !== "number" || !Number.isFinite(percent)) continue;
+    const percent = entry?.utilization;
+    if (!MODEL_NAME.test(name) || typeof percent !== "number" || !Number.isFinite(percent)) continue;
     if (families.has(modelFamily(name)) || found.some((limit) => limit.name.toLowerCase() === name.toLowerCase())) continue;
-    found.push({ name, usedPercent: percent, resetsAt: entry.resets_at ?? entry.resetsAt });
+    found.push({ name, usedPercent: percent, resetsAt: entry?.resets_at });
   }
   return found;
 }

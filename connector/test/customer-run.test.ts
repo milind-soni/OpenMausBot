@@ -9,7 +9,7 @@ import { AuditLog, type AuditEvent, type AuditLine } from "../src/audit.ts";
 import { serveCustomerRunRequest } from "../src/customer-run-requests.ts";
 import {
   CUSTOMER_RUN_JOBS, CUSTOMER_RUN_LOCAL_JOBS, CUSTOMER_RUN_REQUESTS, HOME_READS, LICENCE_PROOF_HEADER, checkCustomerRunJob, checkLicence, customerRunRefusal, homeReadsCommand,
-  LICENCE_PASTE_MINUTES, licenceCommand, licenceFingerprint, licenceProof, licenceReport, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply, SERVER_VERSION_FLOOR,
+  LICENCE_PASTE_MINUTES, LICENCE_ENV, licenceCommand, licenceEnv, licenceFingerprint, licenceProof, licenceReport, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply, SERVER_VERSION_FLOOR,
 } from "../src/customer-run.ts";
 import { LicenceDelivery } from "../src/licence.ts";
 import { enroll } from "../src/enroll.ts";
@@ -75,7 +75,7 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
   for (const ref of [image, "caddy:2"]) await docker.pull(ref);
   const compose = (service: string) => ({ "com.docker.compose.project": "openmausbot", "com.docker.compose.service": service });
   const home = {
-    answers: true, seats: options.seats === undefined ? 7 : options.seats, execs: [] as string[][],
+    answers: true, seats: options.seats === undefined ? 7 : options.seats, execs: [] as string[][], execEnvs: [] as (Record<string, string> | undefined)[],
     /** The licence-state answer; null: the server refuses the read. */
     licence: LICENCE_STATE as Record<string, unknown> | null,
     /** Proofs the server accepts, as GET /api/license checks them. */
@@ -85,12 +85,13 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
     /** license.key was changed by hand within the paste window. */
     pastedJustNow: false,
   };
-  docker.onExec = (_container, command) => {
+  docker.onExec = (_container, command, env) => {
     home.execs.push(command);
+    home.execEnvs.push(env);
     // The licence check and write, as the script does them (connector/test/licence-write.test.ts runs the script itself).
-    if (command[3] === "sh" && (command[4] === "check" || command[4] === "write") && command[5]?.startsWith("omb1.")) {
+    if (command[3] === "sh" && (command[4] === "check" || command[4] === "write") && env?.[LICENCE_ENV]?.startsWith("omb1.")) {
       const files = docker.folder(dataDir).files;
-      const licence = command[5];
+      const licence = env[LICENCE_ENV]!;
       if (files.get(LICENCE_PATH) === `${licence}\n`) return { code: 3, output: "" };
       if (files.has(LICENCE_PATH) && home.pastedJustNow) return { code: 4, output: "" };
       if (command[4] === "check") return { code: 5, output: "" };
@@ -375,14 +376,17 @@ describe("a customer-run server: its licence", () => {
     await fixture.delivery.offer(LICENCE);
     expect(fixture.onDisk()).toBe(`${LICENCE}\n`);
     expect(fixture.writes()).toBe(1);
-    // In the home's container, through its own shell: a check, then the write; the licence is an argument after a fixed script.
+    // In the home's container, through its own shell: a check, then the write; the licence travels in the exec's
+    // environment, never in its arguments, so a process list on the server does not show it.
     expect(fixture.home.execs.slice(-2)).toEqual([licenceCommand("check", LICENCE), licenceCommand("write", LICENCE)]);
     const command = fixture.home.execs.at(-1)!;
     expect(command.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(command[2]).not.toContain(LICENCE);
+    expect(command.join(" ")).not.toContain(LICENCE);
     expect(command[2]).toContain("umask 077; set -C;");
     expect(command[2]).toMatch(/> "\$tmp" && mv -f "\$tmp" "\$file"/);
     expect(command[2]).toContain(`-mmin -${LICENCE_PASTE_MINUTES}`);
+    expect(fixture.home.execEnvs.at(-1)).toEqual(licenceEnv(LICENCE));
     expect(fixture.docker.calls.filter((call) => call.startsWith("exec ")).every((call) => call === "exec openmausbot-omb-1")).toBe(true);
     expect(fixture.docker.calls.some((call) => /create|start|stop|remove|volume/.test(call))).toBe(false);
   });

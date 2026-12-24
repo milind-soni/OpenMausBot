@@ -231,8 +231,8 @@ async function resultsFixture() {
   const messages = async (id: string) => (await api("GET", `/api/threads/${id}/messages?limit=100`)).messages as any[];
   const savedBot = async (id: string) => (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === id);
   const destination = async (id: string) => (await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === id).resultsThreadId;
-  const routine = async (botId: string) => (await api("POST", "/api/routines", {
-    name: "Morning report", prompt: "Report this run's state.", botId, enabled: false,
+  const routine = async (botId: string, name = "Morning report") => (await api("POST", "/api/routines", {
+    name, prompt: "Report this run's state.", botId, enabled: false,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
   }, 201)).routine.id as string;
   const report = async (id: string) => {
@@ -267,7 +267,7 @@ async function resultsFixture() {
   return { api, control, messages, savedBot, destination, routine, report, restart, close };
 }
 
-it("reports into the bot's main thread, its first conversation, whichever one the person wrote in last or left selected", async () => {
+it("keeps previous reports together and starts a new routine in the replacement main thread", async () => {
   const f = await resultsFixture();
   try {
     const { bot } = await f.control("new-bot", "--name", "Hidden threads");
@@ -286,6 +286,15 @@ it("reports into the bot's main thread, its first conversation, whichever one th
     expect(saved.threadId).toBe(live);
     expect(saved.mainThreadId).toBe(oldest);
     expect(await f.destination(routine)).toBeUndefined();
+
+    const { task: chosen } = await f.api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen main" }, 201);
+    await f.api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: chosen.threadId });
+    expect((await f.savedBot(bot.id)).mainThreadId).toBe(chosen.threadId);
+    await f.api("PATCH", `/api/bots/${bot.id}/tasks/${chosen.threadId}`, { archivedAt: Date.now() });
+    expect(await f.report(routine)).toBe(oldest);
+    const fresh = await f.routine(bot.id, "Evening report");
+    expect(await f.report(fresh)).toBe(live);
+    expect((await f.messages(live)).some((message) => message.automation)).toBe(true);
   } finally {
     await f.close();
   }

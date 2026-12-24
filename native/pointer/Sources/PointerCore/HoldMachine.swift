@@ -42,11 +42,11 @@ public enum HoldOutput: Equatable, Sendable {
     /// Escape with no modifier held and no hold going on.
     case escape
     case tripleTap
-    /// The area keys went down: a crosshair shows, to drag a box with.
+    /// The area keys went down, arming the next drag.
     case areaBegan(CGPoint)
     /// The area keys were let go; a box being dragged carries on until the mouse button is let go.
     case areaReleased
-    /// A key was typed with the area keys down, or another shortcut took them: the crosshair goes without a capture.
+    /// A key was typed with the area keys down, or another shortcut took them: selection ends without a capture.
     case areaCancelled
 }
 
@@ -55,7 +55,7 @@ public enum HoldOutput: Equatable, Sendable {
 /// position from then on is kept. Let go after moving `moveDistance` or more and it is a trail; let go without moving
 /// it is a spot, but only after `stillHold`, so a quick ⌃⌥ tap captures nothing. A key typed during a hold (⌃⌥Space, a
 /// shortcut) ends it quietly and nothing more happens until every modifier is let go. Control, Option and Command
-/// together (`area`) show a crosshair instead, whether they go down at once or Command joins a Control-Option hold.
+/// together (`area`) arm box selection instead, whether they go down at once or Command joins a Control-Option hold.
 public struct HoldMachine: Sendable {
     public static let stillHold: Double = 0.4
     public static let moveDistance: CGFloat = 8
@@ -93,7 +93,7 @@ public struct HoldMachine: Sendable {
 
     public var isArea: Bool { phase == .area }
 
-    /// Whether pointer moves matter now: a hold or the crosshair is showing.
+    /// Whether pointer moves matter now: a point hold or an area gesture is active.
     public var wantsMoves: Bool { isHolding || isArea }
 
     public mutating func handle(_ input: HoldInput) -> [HoldOutput] {
@@ -210,4 +210,18 @@ public struct HoldMachine: Sendable {
         taps.removeAll()
         return [.tripleTap]
     }
+}
+
+package struct AreaSelection {
+    package let start: CGPoint?
+    package let display: CGRect
+    package let menu: Bool
+
+    package init(start: CGPoint?, display: CGRect, menu: Bool) {
+        self.start = start
+        self.display = display
+        self.menu = menu
+    }
+
+    package var showsCrosshair: Bool { menu || start != nil }
 }

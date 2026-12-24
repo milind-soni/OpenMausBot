@@ -29,16 +29,11 @@ const SIGNED = /[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|sig)=/i;
 /** Nothing is scanned unless one of these is somewhere in the answer: every link taken out names one. */
 const MARKERS = ["composio", "r2.cloudflarestorage.com", "s3url", "s3_url"];
 
-/** A link to a copy Composio staged: on its own storage hosts, or a signed link on the object storage behind them (its
- * R2 buckets, or an S3 bucket named for it). Composio's sign-in pages (which a bot must be able to show) carry no
- * signature and are on other hosts. */
-function stagedFileLink(link: string): boolean {
-  // Security: no real link is this long, so one that is (a link an outside party padded) is never normalised or
-  // parsed: it is withheld whole when it names the storage anywhere, and left as it is when it names none.
-  if (link.length > LINK_READ_MAX) {
-    const lower = link.toLowerCase();
-    return lower.includes("composio") || lower.includes("r2.cloudflarestorage.com");
-  }
+/** A link to a copy Composio staged, as the URL it stands for: on its own storage hosts, or a signed link on the object
+ * storage behind them (its R2 buckets, or an S3 bucket named for it). Composio's sign-in pages (which a bot must be able
+ * to show) carry no signature and are on other hosts. Null for any other link, and for one too long to read. */
+export function stagedFileUrl(link: string): URL | null {
+  if (link.length > LINK_READ_MAX) return null;
   let url: URL;
   try {
     // Each backslash run is consumed once, whatever follows it: a replace that wants a `/` after the run would start
@@ -47,21 +42,48 @@ function stagedFileLink(link: string): boolean {
       .replace(/\\+(\/|u0026)?/gi, (run, tail?: string) => (tail === "/" ? "/" : tail ? "&" : run))
       .replace(HTML_AMPERSAND, "&"));
   } catch {
-    return false;
+    return null;
   }
   const host = url.hostname.toLowerCase();
-  if (/(?:^|\.)(?:storage|files|temp)\.composio\.dev$/.test(host)) return true;
-  if (host.endsWith("composio.dev") || !composioStorageHost(host) || !SIGNED.test(url.search)) return false;
-  return host.endsWith(".r2.cloudflarestorage.com") || `${host}${url.pathname}`.toLowerCase().includes("composio");
+  if (/(?:^|\.)(?:storage|files|temp)\.composio\.dev$/.test(host)) return url;
+  if (host.endsWith("composio.dev") || !composioStorageHost(host) || !SIGNED.test(url.search)) return null;
+  return host.endsWith(".r2.cloudflarestorage.com") || `${host}${url.pathname}`.toLowerCase().includes("composio") ? url : null;
 }
 
-/** The answer with every link to a staged file replaced by a note; the same bytes when it holds none. */
-export function withheldFileLinks(bytes: Uint8Array): Uint8Array {
+function stagedFileLink(link: string): boolean {
+  // Security: no real link is this long, so one that is (a link an outside party padded) is never normalised or
+  // parsed: it is withheld whole when it names the storage anywhere, and left as it is when it names none.
+  if (link.length > LINK_READ_MAX) {
+    const lower = link.toLowerCase();
+    return lower.includes("composio") || lower.includes("r2.cloudflarestorage.com");
+  }
+  return stagedFileUrl(link) !== null;
+}
+
+/** Every link in the answer, as it is written there, once each, with the URL it stands for when `pick` takes it. */
+export function linksIn(text: string, pick: (link: string) => URL | null): Map<string, URL> {
+  const found = new Map<string, URL>();
+  for (const [link] of text.matchAll(URL_IN_JSON)) {
+    if (found.has(link)) continue;
+    const url = pick(link);
+    if (url) found.set(link, url);
+  }
+  return found;
+}
+
+/** The answer with each link `notes` names, as it is written there, replaced by its note. */
+export function replacedLinks(text: string, notes: ReadonlyMap<string, string>): string {
+  return text.replace(URL_IN_JSON, (link) => notes.get(link) ?? link);
+}
+
+/** The answer with every link to a staged file replaced by a note; the same bytes when it holds none. `kept`: notes the
+ * server itself put in place of such links (server/app-file-save.ts), which an `s3url` field may keep. */
+export function withheldFileLinks(bytes: Uint8Array, kept?: ReadonlySet<string>): Uint8Array {
   const text = new TextDecoder().decode(bytes);
   const lower = text.toLowerCase();
   if (!lower.includes("http") || !MARKERS.some((marker) => lower.includes(marker))) return bytes;
   const scrubbed = text
-    .replace(S3URL_FIELD, (_match, field: string) => `${field}${FILE_LINK_WITHHELD}`)
+    .replace(S3URL_FIELD, (match, field: string, value: string) => (kept?.has(value) ? match : `${field}${FILE_LINK_WITHHELD}`))
     .replace(URL_IN_JSON, (link) => (stagedFileLink(link) ? FILE_LINK_WITHHELD : link));
   return scrubbed === text ? bytes : new TextEncoder().encode(scrubbed);
 }

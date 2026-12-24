@@ -412,6 +412,7 @@ describe("places that want one routine or one run no longer ask for the whole li
       store: { bot: () => lead, bots: [lead], tasks: () => tasks } as never,
       coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map(tasks.map((task) => [task.threadId, new Map([[lead.id, node(task.threadId)]])])) }) } as never,
+    roomFeedsBot: () => true,
       from: lead, fromThreadId: "t-0", ownsThread: () => true, mainThreadTasks: () => [],
       shown: () => { throw new Error("asked one thread at a time"); },
       shownIn: () => { passes += 1; return (id) => id !== "t-3"; },

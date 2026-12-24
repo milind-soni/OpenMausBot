@@ -50,10 +50,10 @@ export function ScopeLine({ page, ctx, place }: { page: SettingsPage; ctx: Setti
       // "same on every place" promise yet; Your account's does, because the account is one.
       : ctx.desktop ? <span className="text-ink">{t("settings.scope.app", { app: productName() })}</span> : <span className="text-ink-secondary">{t("settings.scope.browser")}</span>;
   return (
-    <p data-settings-scope="" className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px]">
-      <span className="flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-[4px]">{badge}</span>
+    <div data-settings-scope="" className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px]">
+      <div className="flex size-3.5 shrink-0 items-center justify-center overflow-hidden rounded-[4px]">{badge}</div>
       <span className="min-w-0 truncate">{text}</span>
-    </p>
+    </div>
   );
 }
 

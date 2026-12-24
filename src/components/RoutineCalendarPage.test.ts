@@ -93,3 +93,84 @@ describe("failures on the Automations page", () => {
     expect(markupOf()).toContain("It didn&#x27;t finish the last 2 times.");
   });
 });
+
+describe("a bot's run history", () => {
+  const other: Bot = { ...bot, id: "other", threadId: "other-execution", name: "Other" };
+  const run = (id: string, over: Partial<RoutineRun>): RoutineRun => ({ ...completed, id, error: undefined, ...over });
+  const history = (focus: AppState["routinesFocus"], runs: RoutineRun[]) => {
+    fixture.state = { ...initialState, bots: [bot, other], routineRuns: runs, routinesFocus: focus };
+    return markupOf();
+  };
+  const runs = [
+    run("old", { routineName: "Morning brief", scheduledFor: 100, createdAt: 100, output: "Sent the brief" }),
+    run("new", { routineName: "Broken report", scheduledFor: 300, createdAt: 300, status: "failed", error: "Provider crashed" }),
+    run("elsewhere", { routineName: "Other job", botId: other.id, scheduledFor: 200, createdAt: 200 }),
+  ];
+
+  it("lists that bot's runs, newest first, and says whose they are", () => {
+    const markup = history({ section: "history", botId: bot.id, nonce: 1 }, runs);
+    expect(markup).toContain("Run logs");
+    expect(markup).toContain("Sent the brief");
+    expect(markup).toContain("Provider crashed");
+    expect(markup).not.toContain("Other job");
+    expect(markup.indexOf("Broken report")).toBeLessThan(markup.indexOf("Morning brief"));
+    expect(markup).toContain("Showing Runner’s runs.");
+    expect(markup).toContain("Show all bots");
+    expect(markup).not.toContain("Run now");
+  });
+
+  it("lists every bot's runs when it is opened without a bot, and offers the way back to the automations", () => {
+    const markup = history({ section: "history", nonce: 1 }, runs);
+    expect(markup).toContain("Other job");
+    expect(markup).not.toContain("Show all bots");
+    expect(markup).toMatch(/>Automations<\/button>/);
+  });
+
+  it("hides the controls that only act on the list of automations", () => {
+    const many = Array.from({ length: 10 }, (_, index) => ({
+      id: `r${index}`, name: `Job ${index}`, prompt: "Do it.", target: "bot" as const, botId: index % 2 ? other.id : bot.id, runOn: "maus" as const, enabled: true,
+      schedule: { type: "daily" as const, time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 30, nextRunAt: Date.now() + 3_600_000, createdAt: 0, updatedAt: 0,
+    }));
+    fixture.state = { ...initialState, bots: [bot, other], routines: many, routineRuns: runs, routinesFocus: { section: "history", botId: bot.id, nonce: 1 } };
+    const markup = markupOf();
+    expect(markup).not.toContain("data-automations-set-all");
+    expect(markup).not.toContain('aria-label="All bots"');
+    expect(markup).not.toContain('aria-pressed="true"');
+    fixture.state = { ...fixture.state, routinesFocus: { view: "list", nonce: 2 } };
+    expect(markupOf()).toContain('aria-label="All bots"');
+  });
+
+  it("narrows to one automation's runs when it is opened from that automation", () => {
+    const markup = history({ section: "history", botId: bot.id, routineId: "broken", nonce: 1 }, [
+      run("a", { routineId: "broken", routineName: "Broken report", status: "failed", error: "Provider crashed", scheduledFor: 300, createdAt: 300 }),
+      run("b", { routineId: "other-job", routineName: "Another job", output: "Sent the brief", scheduledFor: 400, createdAt: 400 }),
+    ]);
+    expect(markup).toContain("Provider crashed");
+    expect(markup).not.toContain("Another job");
+    expect(markup).not.toContain("data-automation=");
+  });
+
+  it("lists only the runs inside the window it names", () => {
+    fixture.state = { ...initialState, bots: [bot], routineRunsSince: 500, routinesFocus: { section: "history", nonce: 1 }, routineRuns: [
+      run("recent", { routineName: "Fresh job", scheduledFor: 600, createdAt: 600 }),
+      run("ancient", { routineName: "Stale job", scheduledFor: 100, createdAt: 100 }),
+    ] };
+    const markup = markupOf();
+    expect(markup).toContain("Fresh job");
+    expect(markup).not.toContain("Stale job");
+  });
+
+  it("says how far back the runs reach", () => {
+    const since = Date.UTC(2026, 11, 4, 12);
+    fixture.state = { ...initialState, bots: [bot], routineRuns: runs, routineRunsSince: since, routinesFocus: { section: "history", nonce: 1 } };
+    expect(markupOf()).toContain("Showing runs from");
+    fixture.state = { ...fixture.state, routineRunsSince: null };
+    expect(markupOf()).not.toContain("Showing runs from");
+  });
+
+  it("says so when that bot has no runs, and when nothing has run at all", () => {
+    expect(history({ section: "history", botId: other.id, nonce: 1 }, [runs[0]!])).toContain("No runs match these filters.");
+    fixture.state = { ...initialState, bots: [bot], routineRuns: [], routinesLoadState: "ready", routinesFocus: { section: "history", nonce: 1 } };
+    expect(markupOf()).toContain("No runs recorded yet.");
+  });
+});

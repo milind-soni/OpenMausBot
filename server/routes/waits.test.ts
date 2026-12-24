@@ -122,7 +122,7 @@ describe("the waits route", () => {
     [{ label: "l", kind: "bot_idle", bot: "x", path: "/r" }, "path applies only to file_exists, file_missing and file_changed."],
     [{ label: "l", kind: "thread_idle" }, "thread_idle needs thread."],
     [{ label: "l", kind: "thread_idle", thread: "  " }, "thread must be 1 to 128 characters."],
-    [{ label: "l", kind: "bot_idle", bot: "x", thread: "t-2" }, "thread applies only to thread_idle."],
+    [{ label: "l", kind: "bot_idle", bot: "x", thread: "t-2" }, "thread applies only to thread_idle and thread_settled."],
   ])("refuses %j", async (body, error) => {
     waits.create.mockClear();
     expect(await call("POST", "/api/internal/waits", body)).toMatchObject({ status: 400, payload: { error } });

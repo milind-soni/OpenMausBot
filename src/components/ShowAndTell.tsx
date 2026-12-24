@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
-import { rememberPointBot } from "@/lib/point-chat";
+import { pointBotKey, rememberPointBot } from "@/lib/point-chat";
 
 /** How long the gesture's hint stays beside the + after Show and tell is chosen. */
 const HINT_MS = 6_000;
 
 /**
- * Show and tell in the composer's +: on this Mac app's own page, where it can run (the bridge says so; a remote page,
- * another system or a computer whose bots moved has no such entry). Choosing it while it is off turns it on, as the
+ * Show and tell in the composer's +: on this Mac or the owner's My Cloud, where the bridge offers it. Choosing it while it is off turns it on, as the
  * Settings switch does, makes this conversation's bot the one a point asks, and shows the gesture once; choosing it
  * while it is on turns it off. Null where it cannot run.
  */
@@ -17,12 +16,13 @@ export const SHOW_AND_TELL_KEYS = "⌃⌥";
 export function useShowAndTell(botId: string | undefined): { select: () => void; hint: boolean; on: boolean } | null {
   const bridge = typeof window === "undefined" ? undefined : window.ogb?.pointAndAsk;
   const [available, setAvailable] = useState(false);
+  const [scope, setScope] = useState<string>();
   const [on, setOn] = useState(false);
   const [hint, setHint] = useState(false);
   useEffect(() => {
     if (!bridge || !botId) return;
     let live = true;
-    bridge.state().then((state) => { if (live) { setAvailable(state.available); setOn(state.enabled); } }, () => {});
+    bridge.state().then((state) => { if (live) { setAvailable(state.available); setOn(state.enabled); setScope(state.pointScope); } }, () => {});
     return () => { live = false; };
   }, [bridge, botId]);
   useEffect(() => {
@@ -34,17 +34,18 @@ export function useShowAndTell(botId: string | undefined): { select: () => void;
     if (!bridge || !botId) return;
     void bridge.state()
       .then((state) => {
+        if (state.pointScope !== scope) return { available: false, enabled: false };
         if (!state.available) return state;
-        if (state.enabled) return bridge.set(false);
-        rememberPointBot(botId);
-        return bridge.set(true);
+        if (state.enabled) return state.pointScope ? bridge.set(false, state.pointScope) : bridge.set(false);
+        if (!state.paired || state.pointScope) rememberPointBot(botId, pointBotKey(state.pointScope));
+        return state.pointScope ? bridge.set(true, state.pointScope) : bridge.set(true);
       })
       .then((state) => {
         setAvailable(state.available);
         setOn(state.enabled);
         setHint(state.available && state.enabled);
       }, () => {});
-  }, [bridge, botId]);
+  }, [bridge, botId, scope]);
   return bridge && botId && available ? { select, hint, on } : null;
 }
 

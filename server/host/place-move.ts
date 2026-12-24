@@ -57,6 +57,7 @@ export interface ComputerSelection<Opts, Outcome, Source, Data> {
   botId: string;
   /** None for a teammate's hand-off, which moves only to the browser and continues with `handoff.opts`. */
   source?: Source;
+  tagAnswers?: true;
   text: string;
   dataContext?: Data;
   handoff?: { opts: Opts; outcome?: Outcome };

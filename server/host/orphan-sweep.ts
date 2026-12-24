@@ -84,6 +84,8 @@ export interface OrphanSweepDeps {
   records(): LiveRecords;
   /** Why the workspace must not be changed now (frozen after a move, a backup being made or restored), else null. */
   paused?(): string | null;
+  /** A roster file could not be read, so a conversation missing from the records may only be hidden by that. */
+  rosterUnreadable?(): boolean;
   /** Every conversation the transcripts hold; rejects when they cannot be read. */
   storedThreadIds(): Promise<ReadonlySet<string>> | ReadonlySet<string>;
   cleanup: Pick<ConversationFolderCleanup, "orphans" | "whyKept" | "rebuildable" | "idle">;
@@ -131,6 +133,7 @@ export async function sweepOrphans(deps: OrphanSweepDeps): Promise<OrphanReport>
   if (mode === "off") return empty(now, mode, "off");
   const paused = deps.paused?.() ?? null;
   if (paused) return empty(now, mode, paused);
+  if (deps.rosterUnreadable?.()) return empty(now, mode, "a roster file could not be read, so a missing conversation may only be hidden by that");
 
   const records = deps.records();
   const registered = liveThreadIds(records);

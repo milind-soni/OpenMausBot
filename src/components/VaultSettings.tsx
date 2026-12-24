@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { ChevronDown, KeyRound, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
 
 import { loginHeldBackFor, loginUsableBy, normalizeLoginHost, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordItemRef, type OnePasswordStatus, type OnePasswordVault } from "../../shared/logins";
@@ -8,10 +8,12 @@ import { productName } from "@/lib/brand";
 import { addLogin, changeLogin, deleteLogin, disconnectOnePassword, grantOnePasswordItem, grantVault, refreshOnePassword } from "@/lib/logins";
 import { relativeTime } from "@/lib/memory";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { deleteSecret, listVault } from "@/lib/vault";
+import { changeSecret, deleteSecret, listVault } from "@/lib/vault";
+import { useGithubSignIn } from "@/lib/github-sign-in";
+import { failure } from "./MaskedWords";
 import { Segmented } from "./bot-panel/rows";
 import { LoginBotPicker, LoginForm } from "./LoginForm";
-import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
+import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows, Switch } from "./SettingsPrimitives";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { OnePasswordConnectDialog } from "./OnePasswordConnectDialog";
 import { EnvImportForm, SecretForm } from "./VaultSecretForms";
@@ -59,7 +61,7 @@ export function useShowsBotVault(): boolean {
 }
 
 /** With `botId`, one bot's view: only what that bot may use, and anything added starts kept to it. */
-export function VaultSettings({ botId }: { botId?: string } = {}) {
+export function VaultSettings({ botId, revision, onChange }: { botId?: string; revision?: number; onChange?: () => void } = {}) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), allBots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const member = ownerOrAdmin === false && Boolean(state.config?.team);
@@ -88,20 +90,27 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [keysOff, setKeysOff] = useState<string[]>([]);
+  // `refreshed` is false until a list fetched after the save arrives: until then the save's own answer is all there is to go on.
+  const [stillMasked, setStillMasked] = useState<{ id: string; refreshed: boolean } | null>(null);
 
-  const load = async () => {
+  const generation = useRef(0);
+  const load = async (changed = true) => {
+    if (changed) onChange?.();
+    const request = ++generation.current;
     try {
       const answer = await listVault();
+      if (request !== generation.current) return;
       setLogins(answer.logins ?? []);
       setSecrets(answer.secrets ?? []);
       setOnePassword(answer.onePassword ?? { connected: false });
       setBitwarden(answer.bitwarden ?? null);
       setBitwardenSecrets(answer.bitwardenSecrets ?? null);
+      setStillMasked(note => note && { ...note, refreshed: true });
       setError(null);
     }
-    catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
+    catch (cause) { if (request === generation.current) setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.loadError")); }
   };
-  useEffect(() => { if (ownerOrAdmin || member) void load(); }, [ownerOrAdmin, member]);
+  useEffect(() => { if (ownerOrAdmin || member) void load(false); return () => { generation.current++; }; }, [ownerOrAdmin, member, revision]);
 
   if (ownerOrAdmin === false && !member) {
     return <Card title={t("settings.vault.title")} subtitle={t("settings.vault.adminOnly")} />;
@@ -117,6 +126,7 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
     setAdding(null);
     setDeleting(null);
     setRemoveTotp(false);
+    setStillMasked(null);
     if (login) { setEditBots(login.bots); setEditExact(login.exactHost); setEditSite(login.hosts[0] ?? login.site); }
     setEditing(id);
   };
@@ -124,6 +134,7 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
     setMenu(false);
     setEditing(null);
     setDeleting(null);
+    setStillMasked(null);
     setAdding(kind);
   };
   const remove = async (id: string, kind: "login" | "secret") => {
@@ -229,10 +240,14 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
         {secret.source !== "linked" && rowButtons(secret.id, "secret", secret.name, () => startEdit(secret.id))}
         {secret.source === "linked" && secret.onePassword && itemButton(secret.id, secret.name)}
       </div>
+      {secret.source !== "linked" && !member && <MaskInChat secret={secret} disabled={busy} onChanged={async updated => {
+        setSecrets(rows => rows.map(row => row.id === updated.id ? updated : row));
+        await load();
+      }} />}
       {editing === secret.id && secret.source === "linked" && secret.onePassword && itemEditor(secret.onePassword, secret.bots)}
       {editing === secret.id && secret.source !== "linked" && (
         <div className="ms-6 rounded-lg bg-inset/60 p-3">
-          <SecretForm secret={secret} bots={bots} onCancel={() => setEditing(null)} onSaved={async () => { setEditing(null); await load(); }} />
+          <SecretFormWithLogin secret={secret} bots={bots} onCancel={() => setEditing(null)} onSaved={async () => { setEditing(null); await load(); }} />
         </div>
       )}
     </li>
@@ -282,7 +297,8 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
               </LoginForm>
             </div>
           )}
-          {adding === "secret" && <div className="p-4"><SecretForm bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)} onSaved={async () => { setAdding(null); await load(); }} /></div>}
+          {adding === "secret" && <div className="p-4"><SecretFormWithLogin bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)}
+            onSaved={async (saved) => { setAdding(null); setStillMasked(saved.stillMaskedId === null ? null : { id: saved.stillMaskedId, refreshed: false }); await load(); }} /></div>}
           {adding === "env" && <div className="p-4"><EnvImportForm bots={bots} fixedBots={scopedBots} onCancel={() => setAdding(null)} onSaved={load} /></div>}
           {logins === null && !error && <SettingsEmptyRow>{t("settings.vault.loading")}</SettingsEmptyRow>}
           {empty && !adding && <SettingsEmptyRow>{t(botId ? "botSettings.vault.empty" : member ? "settings.vault.memberEmpty" : "settings.vault.emptyShort")}</SettingsEmptyRow>}
@@ -293,6 +309,7 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
             </ul>
           )}
         </SettingsRows>
+        {stillMasked && (!stillMasked.refreshed || secrets.some(row => row.source !== "linked" && row.id === stillMasked.id && row.masked !== false)) && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-still-masked>{t("settings.vault.secret.stillMasked")}</p>}
         {keysOff.length > 0 && <p role="status" className="px-4 text-[12px] leading-4 text-warning" data-vault-keys-off>{t("settings.vault.secret.keyOff", { servers: keysOff.join(", ") })}</p>}
         {error && <p role="alert" className="px-4 text-[12px] leading-4 text-danger">{error}</p>}
       </SettingsGroup>
@@ -314,6 +331,41 @@ export function VaultSettings({ botId }: { botId?: string } = {}) {
             onChange={async (next) => { setBitwardenSecrets(next); await load(); }} />}
         </SettingsRows>
       </SettingsGroup>}
+    </div>
+  );
+}
+
+/** Mounted only while a secret form is open, so showing the Vault alone never asks for the GitHub sign-in. */
+function SecretFormWithLogin(props: Omit<ComponentProps<typeof SecretForm>, "githubLogin">) {
+  const github = useGithubSignIn();
+  if (github.phase === "loading") return <p role="status">{t("settings.vault.masked.loading")}</p>;
+  return <SecretForm {...props} githubLogin={github.status?.state === "signed-in" ? github.status.login : undefined} />;
+}
+
+/** Shows the server's masking, never a guess: a refused change leaves the switch where the server has it. */
+function MaskInChat({ secret, disabled, onChanged }: { secret: VaultSecret; disabled: boolean; onChanged: (confirmed: VaultSecret) => Promise<void> }) {
+  const masked = secret.masked !== false;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hintId = useId();
+  const change = async () => {
+    setBusy(true);
+    setError(null);
+    try { await onChanged(await changeSecret(secret.id, { masked: !masked })); }
+    catch (cause) { setError(failure(cause, "settings.vault.secret.maskError")); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="ms-[22px] flex flex-col gap-1" data-secret-mask>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] leading-[18px] text-ink">{t("settings.vault.secret.mask")}</div>
+          <p id={hintId} className="text-[12px] leading-4 text-ink-tertiary">{t("settings.vault.secret.maskHint")}</p>
+        </div>
+        <Switch compact checked={masked} disabled={disabled || busy} onClick={() => void change()} className="mt-0.5"
+          aria-label={t("settings.vault.secret.maskFor", { name: secret.name })} aria-describedby={hintId} />
+      </div>
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
     </div>
   );
 }

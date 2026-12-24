@@ -18,6 +18,9 @@ import {
   type OmbChartSpec,
 } from "../../shared/data-surface.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
+import { hasPublicFetchHost } from "./fetch-host.ts";
+import { secretNamed } from "../outside-file-guard.ts";
+import { inSecretFolder } from "../secret-folder.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
 import { queryRelation, singleStatement, type Token } from "./sql-statements.ts";
 import type { DataSheetStore } from "./sheet.ts";
@@ -314,6 +317,8 @@ export interface LoadPlan {
   reader?: string;
   /** Multi-file readers can keep their source paths beside a file's own filename column. */
   readerWithFilename?: (column: string | false) => string;
+  /** The glob or globs a folder or glob load resolves, so `glob()` can list what they select before anything is read. */
+  patterns?: string[];
   extensions?: DataExtension[];
   attach?: { type: "postgres" | "mysql" | "sqlite"; connection: string; table?: string };
   warnings: string[];
@@ -393,10 +398,37 @@ export function tableNameFrom(stem: string): string {
   return name;
 }
 
+/** The local path a source names: `~` expanded, a relative one resolved against the conversation folder. */
+const localSource = (source: string, cwd?: string): string =>
+  source.startsWith("~/") || source === "~" ? join(homedir(), source.slice(1)) : cwd ? resolve(cwd, source) : source;
+
+/** File systems that fold case, where a folder spelled .OPENMAUSBOT-SECRETS is the private folder. */
+const FOLDS_CASE = process.platform === "win32" || process.platform === "darwin";
+
+/** True when this very path is a secret: its own name, or a step into the private folder. */
+function namesSecret(value: string): boolean {
+  return inSecretFolder(FOLDS_CASE ? value.toLowerCase() : value) || secretNamed(value);
+}
+
+/** True when the file at this path is a secret, or is a link to one. A path that is not there yet, a pattern, is neither. */
+function holdsSecret(file: string): boolean {
+  if (namesSecret(file)) return true;
+  try { return namesSecret(realpathSync(file)); } catch { return false; }
+}
+
 export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const { source } = input;
   const kind = input.kind ?? "auto";
   const warnings: string[] = [];
+  const databaseSource = kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source);
+  const servedElsewhere = databaseSource || /^(?:https?|s3|gs|az|azure|r2|hf):\/\//i.test(source);
+  const localForm = servedElsewhere ? null : localSource(source, cwd);
+  if (localForm !== null && holdsSecret(localForm)) {
+    throw fail("source_unsupported", "That file holds a secret, so Data does not read it.", { hint: "Load a copy without the secret, or ask the person for the data another way." });
+  }
+  if ((servedElsewhere || kind === "url") && !hasPublicFetchHost(source, databaseSource)) {
+    throw fail("source_unsupported", "Choose a data source with an explicit, public network host.");
+  }
   const gsheet = /^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(source);
   if (kind === "gsheet" || (kind === "auto" && gsheet)) {
     if (!gsheet) throw fail("source_unsupported", "A Google Sheets URL looks like https://docs.google.com/spreadsheets/d/<id>/….");
@@ -418,12 +450,12 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
     if (reader === "xlsx") extensions.push("excel");
     return [{ kind: "url", source: stripCredentials(source), stem: input.name ?? (stemOf(pathname) || "download"), reader: readerExpression(reader, source, input, false), extensions, warnings }];
   }
-  const local = source.startsWith("~/") || source === "~" ? join(homedir(), source.slice(1)) : cwd ? resolve(cwd, source) : source;
+  const local = localSource(source, cwd);
   if ((GLOB_CHARS.test(local) || kind === "folder") && !existsSync(local)) {
     const reader = readerFor(extensionOf(local), kind === "folder" ? undefined : kind);
     if (!reader || reader === "sqlite" || reader === "xlsx") throw fail("source_unsupported", "A glob needs a file extension DuckDB reads many of: *.csv, *.parquet, *.json.", { hint: "Pass kind: csv, json or parquet with the glob." });
     const read = (column: string | boolean = true) => readerExpression(reader, local, input, true, column);
-    return [{ kind: "folder", source: local, stem: input.name ?? (basename(dirname(local)) || "files"), reader: read(), readerWithFilename: read, warnings }];
+    return [{ kind: "folder", source: local, stem: input.name ?? (basename(dirname(local)) || "files"), reader: read(), readerWithFilename: read, patterns: [local], warnings }];
   }
   let stat;
   try { stat = statSync(local); } catch { throw fail("source_not_found", `${local} does not exist.`); }
@@ -446,7 +478,7 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
       // Linux and overlapping .csv/.CSV patterns on case-insensitive filesystems.
       const globs = [...exts].map((ext) => `${folder}/**/*${ext.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`)}`);
       const read = (column: string | boolean = true) => readerExpression(reader, globs.length === 1 ? globs[0]! : globs, input, true, column);
-      return { kind: "folder" as const, source: local, stem: families.size === 1 ? stem : `${stem}_${reader}`, reader: read(), readerWithFilename: read, warnings };
+      return { kind: "folder" as const, source: local, stem: families.size === 1 ? stem : `${stem}_${reader}`, reader: read(), readerWithFilename: read, patterns: globs, warnings };
     });
   }
   const reader = readerFor(extensionOf(local), kind);
@@ -462,9 +494,23 @@ const DATABASE_TABLES_MAX = 25;
 export interface LoadedTable { name: string; rowCount: number; columns: DataColumn[]; source: string }
 export interface LoadOutput { tables: LoadedTable[]; warnings: string[]; elapsedMs: number }
 
+async function refuseSecretSelection(ctx: DataContext, plans: readonly LoadPlan[]): Promise<void> {
+  const patterns = [...new Set(plans.flatMap((plan) => plan.patterns ?? []))];
+  for (const pattern of patterns) {
+    const found = await ctx.database.run(`SELECT file FROM glob(${quoteLiteral(pattern)})`, runOptions(ctx));
+    if (found.truncated) throw fail("source_unsupported", "Narrow the selection so every file can be checked.");
+    for (const row of found.rows) {
+      if (holdsSecret(String(row[0]))) {
+        throw fail("source_unsupported", "That selection includes a file that holds a secret, so Data does not read it.", { hint: "Narrow the folder or the pattern so it leaves the secret out." });
+      }
+    }
+  }
+}
+
 export async function loadData(ctx: DataContext, input: LoadInput): Promise<LoadOutput> {
   const started = Date.now();
   const plans = planLoad(input, ctx.cwd);
+  await refuseSecretSelection(ctx, plans);
   const replace = input.replace !== false;
   const existing = new Set((await ctx.database.listTables()).map((table) => table.name.toLowerCase()));
   const tables: LoadedTable[] = [];

@@ -17,7 +17,17 @@ export function agentEndpointAddress(entry: InstanceConfig): string {
 }
 
 export function isGatewayEndpoint(entry: InstanceConfig): boolean {
-  return agentEndpointAddress(entry) !== OFFICIAL_URL[entry.driver === "codex" ? "codex" : "claude"];
+  const address = agentEndpointAddress(entry);
+  if (typeof address !== "string") return true;
+  try {
+    const url = new URL(address.trim());
+    const official = new URL(OFFICIAL_URL[entry.driver === "codex" ? "codex" : "claude"]);
+    const path = url.pathname.replace(/\/+$/, "");
+    return url.protocol !== official.protocol || url.hostname !== official.hostname || url.port !== official.port
+      || path !== official.pathname.replace(/\/+$/, "") || Boolean(url.username || url.password || /[?#]/.test(url.href));
+  } catch {
+    return true;
+  }
 }
 
 /** An endpoint saved with a fixed model keeps it; discovery never replaces it. */

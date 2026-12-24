@@ -754,8 +754,6 @@ export function createCloudComputerDisk<C>(deps: DiskDeps<C>) {
   };
 }
 
-export type CloudComputerDiskMonitor<C> = ReturnType<typeof createCloudComputerDisk<C>>;
-
 /** Readings are sent as probes, so a `df` that fails never counts against the computer's health. */
 export const cloudComputerDisk = createCloudComputerDisk<AppConfig>({
   run: (cfg, boxId, command, opts) => runCommand(cfg, boxId, command, opts.long ? { timeoutMs: opts.timeoutMs } : { timeoutMs: opts.timeoutMs, probe: true }),

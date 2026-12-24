@@ -17,6 +17,7 @@ import { roomWorkingPreview } from "@/lib/room-threads";
 import { localizedCard } from "@/lib/widget-text";
 import { widgetToText } from "../../shared/widget-text";
 import { isSavedToThreadLine } from "@/lib/activity-text";
+import { botLineText } from "@/lib/transcript-derivations";
 
 /** The newest message a preview can show. A receipt or a screen frame says nothing about the conversation on its own. */
 export function lastPreviewable<T extends { kind: string }>(messages: readonly T[] | undefined): T | undefined {
@@ -81,7 +82,7 @@ export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[]
   const note = automationNote(last, knownWaits(visible));
   if (note) return automationNoteTitle(note);
   if (last.role !== "user" && isClientCancellation(last.text ?? "")) return t("chat.turnStopped");
-  return plainPreviewText(citationPreviewText(serverCardText(last) ?? last.text ?? ""));
+  return plainPreviewText(citationPreviewText(serverCardText(last) ?? botLineText(last)));
 }
 
 export function serverCardText(message: Pick<Message, "kind" | "widget">): string | undefined {
@@ -120,7 +121,7 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
         ? sidebarConnectorPreview(last.connector, t)
         : last.kind === "options" && last.card
           ? optionCardPreview(last, last.from?.name ?? "", false, advanced)
-          : (last.text ?? "");
+          : botLineText(last);
   const readable = plainPreviewText(citationPreviewText(text));
   if (last.role === "user") return t("sidebar.preview.you", { text: readable });
   return last.from ? `${last.from.name}: ${readable}` : readable;

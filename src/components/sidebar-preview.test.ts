@@ -172,3 +172,44 @@ describe("a room's preview when its newest line is a card", () => {
     expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], false)).toBe("Ada: Done.");
   });
 });
+
+describe("a server notice in the sidebar", () => {
+  const from = { botId: "ada", name: "Ada", color: "green" } as Message["from"];
+  const group = (messages: Message[]) => ({ id: "g", name: "Room", memberIds: ["ada"], messages }) as unknown as Group;
+  // The server keeps the English on the row and sends the code the chat translates by.
+  const waitDone = (fields: object = {}) => message({
+    text: 'Wait "Build" is done: the file report.pdf exists.',
+    textCode: "chat.notice.waitDone.fileExists", textParams: { label: "Build", path: "report.pdf" }, ...fields,
+  } as Partial<Message>);
+
+  it("previews a notice in the reader's language, as the chat does", () => {
+    setLocale("zh");
+    try {
+      expect(lastLine(bot, [message({ role: "user", text: "等报告" }), waitDone()], [], true)).toBe("Build：完成。report.pdf 已经在那里了。");
+      expect(botPreview(bot, [waitDone()], [], true)).toBe("Build：完成。report.pdf 已经在那里了。");
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  it("previews a notice in a room's row in the reader's language too", () => {
+    setLocale("pt-br");
+    try {
+      expect(groupPreview(group([waitDone({ from })]), [bot], [], true)).toBe("Ada: Espera concluída: Build. report.pdf agora existe.");
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  it("keeps the stored text in English, for a line without a code, and for a code this build does not know", () => {
+    expect(lastLine(bot, [waitDone()], [], true)).toBe('Wait "Build" is done: the file report.pdf exists.');
+    setLocale("zh");
+    try {
+      expect(lastLine(bot, [message({ text: "Plain reply." })], [], true)).toBe("Plain reply.");
+      expect(lastLine(bot, [waitDone({ textCode: "chat.notice.notInThisBuild" })], [], true)).toBe('Wait "Build" is done: the file report.pdf exists.');
+      expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], true)).toBe("Ada: Done.");
+    } finally {
+      setLocale("en");
+    }
+  });
+});

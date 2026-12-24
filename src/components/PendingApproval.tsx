@@ -30,6 +30,7 @@ export interface Pending {
   tool: string;
   allowKey?: string;
   allowSession?: boolean;
+  allowTurn?: boolean;
   commandAllowlist?: { command: string; cwd: string; providerInstanceId: string };
   detail: string;
   held?: string;
@@ -61,6 +62,7 @@ export function pendingApprovals(messages: Message[]): Pending[] {
       tool: m.card!.tool!,
       allowKey: m.card!.allowKey,
       allowSession: m.card!.allowSession,
+      allowTurn: m.card!.allowTurn,
       commandAllowlist: m.card!.commandAllowlist,
       detail: approvalDetailText(m.card!),
       held: m.card!.held,
@@ -176,6 +178,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
 }) {
   const [open, setOpen] = useState(false);
   const outbound = pending.message.card ? outboundSummary(pending.message.card) : undefined;
+  const appTool = outbound && pending.allowKey?.startsWith("app-tool:") ? pending.allowKey.slice("app-tool:".length) : undefined;
   const heldNote = outbound?.opaque && pending.heldCode === "approval.held.outbound"
     ? t("approval.opaqueCode")
     : tFromServer(pending.heldCode, pending.held);
@@ -240,7 +243,9 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
       {heldNote && (outbound ? (
         <p className="mt-2 flex items-center gap-1.5 text-[13px] leading-[18px] text-warning">
           <Send size={13} aria-hidden="true" className="shrink-0" />
-          <span title={heldNote}>{t("approval.compact.maySend")}</span>
+          <span className="min-w-0 break-words" title={appTool ? undefined : heldNote}>{appTool
+            ? t(outbound.opaque ? "approval.alwaysCode" : "approval.alwaysFile", { tool: appTool })
+            : t(pending.heldCode === "approval.held.fileLink" ? "approval.fileOnce" : "approval.compact.maySend")}</span>
         </p>
       ) : (
         <p className="mt-2 flex items-start gap-1.5 text-[13px] leading-[18px] text-warning">
@@ -299,7 +304,7 @@ export function PendingApprovalActions({
   // One answer per request: every answer is off from the click until the card settles, and back on if sending failed.
   const [sent, setSent] = useState<string>();
   const sending = sent === pending.requestId;
-  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false) => {
+  const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false, allowTurn = false) => {
     if (sending) return;
     setSent(pending.requestId);
     dispatch({
@@ -316,6 +321,7 @@ export function PendingApprovalActions({
       alwaysAllow: always && bot && pending.allowKey ? { botId: bot.id, key: pending.allowKey } : undefined,
       always: always && !pending.allowKey && pending.allowSession ? true : undefined,
       rememberCommand: rememberCommand || undefined,
+      allowTurn: allowTurn && behavior === "allow" && pending.allowTurn ? true : undefined,
       onError: () => setSent(undefined),
     });
   };
@@ -341,21 +347,40 @@ export function PendingApprovalActions({
       </>
     );
   }
-  const always = durableRequest ? null
+  const appGrant = Boolean(pending.message.card?.outboundRequest && pending.allowKey?.startsWith("app-tool:"));
+  const alwaysLabel = t(appGrant ? "approval.action.alwaysAllowForBot" : "approval.action.alwaysAllow");
+  const always = durableRequest || (appGrant && !ownerOrAdmin) ? null
     : bot && pending.allowKey
-      ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllow"), hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
+      ? { label: alwaysLabel, name: alwaysLabel, hint: t("approval.action.stopAsking", { name: bot.name, key: pending.allowKey }), run: () => decide("allow", true) }
       : canRememberCommand && pending.commandAllowlist
         ? { label: t("approval.action.alwaysAllow"), name: t("approval.action.alwaysAllowCommand"), hint: t("approval.action.alwaysAllowCommandHint", { cwd: pending.commandAllowlist.cwd }), run: () => decide("allow", false, true) }
         : !pending.allowKey && pending.allowSession
           // Nothing is saved for this one: it lasts while the AI's session does, and the button says so.
           ? { label: t("approval.action.allowSession"), name: t("approval.action.allowSession"), hint: t("approval.action.alwaysAllowSessionHint"), run: () => decide("allow", true) }
           : null;
+  const allowTurn = !durableRequest && !(appGrant && !ownerOrAdmin) && pending.allowTurn
+    ? { label: t("approval.action.allowTurn"), name: t("approval.action.allowTurn"), hint: t("approval.action.allowTurnHint"), run: () => decide("allow", false, false, true) }
+    : null;
   const more = showMore && !durableRequest ? [
     <button key="cancel" type="button" onClick={onCancelTurn} className={ASK_QUIET_ANSWER}>
       {t("approval.action.cancelTurn")}
     </button>,
   ] : [];
   const primary = showPrimary ? [
+    allowTurn && (
+      <button
+        key="allow-turn"
+        {...marked("allow-turn")}
+        type="button"
+        onClick={allowTurn.run}
+        disabled={sending}
+        aria-label={allowTurn.name}
+        title={allowTurn.hint}
+        className={ASK_QUIET_ANSWER}
+      >
+        {allowTurn.label}
+      </button>
+    ),
     always && (
       <button
         key="always"

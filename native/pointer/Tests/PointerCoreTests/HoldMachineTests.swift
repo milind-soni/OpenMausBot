@@ -94,7 +94,15 @@ final class HoldMachineTests: XCTestCase {
 
     private let area: Modifiers = [.control, .option, .command]
 
-    func testTheAreaKeysShowTheCrosshairAndFollowThePointer() {
+    func testOnlyMenuSelectionShowsACrosshairBeforeMouseDown() {
+        let keyboard = AreaSelection(start: nil, display: .zero, menu: false)
+        XCTAssertFalse(keyboard.showsCrosshair)
+        XCTAssertTrue(AreaSelection(start: here, display: .zero, menu: false).showsCrosshair)
+        XCTAssertTrue(AreaSelection(start: nil, display: .zero, menu: true).showsCrosshair)
+        XCTAssertTrue(AreaSelection(start: here, display: .zero, menu: true).showsCrosshair)
+    }
+
+    func testTheAreaKeysArmSelectionAndFollowThePointer() {
         var machine = HoldMachine()
         XCTAssertEqual(press(&machine, [.command], at: 0), [])
         XCTAssertEqual(press(&machine, [.command, .control], at: 0.02), [])
@@ -108,12 +116,12 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(machine.handle(.moved(here, at: 2.1)), [])
     }
 
-    func testCommandJoiningAPointHoldTurnsItIntoTheCrosshairWithNoCapture() {
+    func testCommandJoiningAPointHoldArmsAreaSelectionWithNoCapture() {
         var machine = HoldMachine()
         XCTAssertEqual(press(&machine, gesture, at: 0), [.began(here)])
         _ = machine.handle(.moved(CGPoint(x: 160, y: 200), at: 0.2))
         XCTAssertEqual(press(&machine, area, at: 0.6), [.cancelled(.modifier), .areaBegan(CGPoint(x: 160, y: 200))],
-                       "the point ends with the cancel that drops a trail's voice, then the crosshair")
+                       "the point ends with the cancel that drops a trail's voice, then area selection")
         XCTAssertTrue(machine.isArea)
         XCTAssertEqual(press(&machine, [], at: 1), [.areaReleased])
     }
@@ -138,7 +146,7 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(machine.handle(.key(code: HoldMachine.escapeKeyCode, at: 1.1)), [.areaCancelled])
     }
 
-    func testCancelAndResetEndTheCrosshair() {
+    func testCancelAndResetEndAreaSelection() {
         var machine = HoldMachine()
         _ = press(&machine, area, at: 0)
         XCTAssertEqual(machine.cancel(), [.areaCancelled])

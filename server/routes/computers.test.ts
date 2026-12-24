@@ -142,6 +142,20 @@ describe("per-bot Local VM routes for signed-in members", () => {
     return { call, localVmPayload };
   }
 
+  it("only lets the local desktop owner manage a dedicated bot's folders", async () => {
+    const path = "/api/bots/bot-1/local-computer/folders";
+    const owner = { kind: "loopback", scopes: ["admin"], desktopViewer: true } as RequestAuth;
+    for (const method of ["GET", "PUT"]) {
+      const fixture = vmFixture("per-bot");
+      expect((await fixture.call(method, path, memberAuth("member@example.test"), {})).status).toBe(403);
+      expect((await fixture.call(method, path, { kind: "loopback", scopes: ["admin"] }, {})).status).toBe(403);
+      for (const mode of ["shared", "pool"] as const) {
+        expect((await vmFixture(mode).call(method, path, owner, {})).status).toBe(409);
+      }
+      expect((await vmFixture("per-bot", true).call(method, path, owner, {})).status).toBe(404);
+    }
+  });
+
   it("allows a signed-in member to read their bot's Local VM status in per-bot mode, and refuses shared/pool/chat-only", async () => {
     const perBot = vmFixture("per-bot");
     expect((await perBot.call("GET", "/api/bots/bot-1/local-computer", memberAuth("member@example.test"))).status).toBe(200);

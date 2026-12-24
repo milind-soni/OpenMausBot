@@ -193,7 +193,9 @@ function TableViewport({ columns, rows, order, name, wrap, large, sort, onSort, 
   useEffect(() => {
     const element = scroll.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setAvailable(element.clientWidth || null));
+    // A classic scrollbar shrinks clientWidth, and `fit` decides whether that scrollbar exists, so measuring the
+    // content box would feed back and oscillate; the border box stays put when the scrollbar appears.
+    const observer = new ResizeObserver(() => setAvailable(element.getBoundingClientRect().width || null));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

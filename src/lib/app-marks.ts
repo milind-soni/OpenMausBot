@@ -1,5 +1,5 @@
-// Which mark an app's icon is drawn with: its vendored logo, else (only while usage data is on) its remote logo or its
-// site's favicon, else its initial on a tile in its colour.
+// Which mark an app's icon is drawn with: its vendored logo, else its remote logo or its site's favicon, else its initial
+// on a tile in its colour.
 import { APP_LOGOS, type AppLogo } from "./app-logos";
 
 /** The sites of the apps that have a mark or a colour here, by exact domain (and its subdomains), so a lookalike site

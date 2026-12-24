@@ -35,5 +35,3 @@ export interface CalendarCallInput {
   durationMinutes?: number;
   attachments?: CalendarCallAttachment[];
 }
-
-export type CalendarCallPatch = Partial<CalendarCallInput>;

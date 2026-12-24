@@ -4,7 +4,9 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatSnapshot } from "./chat-snapshot";
-import { chatSnapshotPath, firstChatSnapshotPath, startFirstSnapshot } from "./first-snapshot";
+import {
+  chatSnapshotPath, dropFirstSnapshot, firstChatSnapshotPath, openAfterFirstSnapshot, startFirstSnapshot,
+} from "./first-snapshot";
 import type { AppState, BotAnnouncement } from "./store";
 
 const bot = (id: string): BotAnnouncement => ({
@@ -40,6 +42,57 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("the snapshot started while the app loads", () => {
+  it("ignores a late cursor after opening the live stream without one", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => { finish = resolve; });
+      vi.stubGlobal("fetch", () => pending);
+      const apply = vi.fn(async () => true);
+      const open = vi.fn();
+      startFirstSnapshot();
+      openAfterFirstSnapshot(() => true, apply, open);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(open).toHaveBeenCalledExactlyOnceWith(null);
+
+      finish(new Response(JSON.stringify({ cursor: "stale:7" })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(apply).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledExactlyOnceWith(null);
+    } finally {
+      dropFirstSnapshot();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["headers", "body"])("opens without a cursor when the first snapshot stalls at %s", async (phase) => {
+    vi.useFakeTimers();
+    try {
+      const pending = new Promise<never>(() => {});
+      const readBody = vi.fn(() => pending);
+      let signal: AbortSignal | null | undefined;
+      vi.stubGlobal("fetch", vi.fn(async (_path: string, init?: RequestInit) => {
+        signal = init?.signal;
+        return phase === "headers" ? pending : { ok: true, json: readBody };
+      }));
+      const apply = vi.fn(async () => true);
+      const open = vi.fn();
+      startFirstSnapshot();
+      openAfterFirstSnapshot(() => true, apply, open);
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(open).not.toHaveBeenCalled();
+      if (phase === "body") expect(readBody).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(open).toHaveBeenCalledExactlyOnceWith(null);
+      expect(apply).not.toHaveBeenCalled();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      dropFirstSnapshot();
+      vi.useRealTimers();
+    }
+  });
+
   it("is the first snapshot's answer, once, with no second request", async () => {
     answer = () => ({ bots: [bot("a")], groups: [], cursor: "run:3" });
     startFirstSnapshot();

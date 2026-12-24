@@ -94,6 +94,22 @@ it("sends where the person started with the checkout, when the sheet was opened 
   expect(bridge.start.mock.calls).toEqual([["pro", "Cloud 2", "blue", "app_whats_new_team"]]);
 });
 
+it("its steps are counted with where the person started, and with no source when none was given", async () => {
+  const { track } = await import("@/lib/analytics");
+  await mount({ source: "app_menu" });
+  await click(host.querySelector("[data-plan-buy='pro']"));
+  await click(buttonNamed("Continue to checkout"));
+  expect(vi.mocked(track).mock.calls).toEqual([
+    ["cloud_add_another", { step: "plan", plan: "pro", source: "app_menu" }],
+    ["cloud_add_another", { step: "checkout_opened", plan: "pro", source: "app_menu" }],
+  ]);
+  await act(async () => root?.unmount()); root = null;
+  vi.mocked(track).mockClear();
+  await mount();
+  await click(host.querySelector("[data-plan-buy='pro']"));
+  expect(vi.mocked(track).mock.calls).toEqual([["cloud_add_another", { step: "plan", plan: "pro" }]]);
+});
+
 it("Start a team or Create a team opens at the Team plan while it is sold, with its own tag; Back is the plans; otherwise the plans", async () => {
   const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
   for (const source of ["app_whats_new_team", "app_team_menu"] as const) {
