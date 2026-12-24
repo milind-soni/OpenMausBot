@@ -172,7 +172,7 @@ export class LimitFailovers {
    * trigger restore(), so reset-clock callbacks use this to update their stored model immediately. */
   restoreAll(): number {
     let restored = 0;
-    for (const row of [...this.rows]) {
+    for (const row of this.rows) {
       if (this.restore(row.botId, row.threadId)) restored++;
     }
     return restored;
