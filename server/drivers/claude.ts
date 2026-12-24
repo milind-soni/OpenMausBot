@@ -830,8 +830,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Never for a guest: restricted mode leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.
       const botSettings = shellOff(turn) ? {} : botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
       const settings = withBotSettings(botSettings, own);
-      const endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL ||
-        (injected.model?.toLowerCase() === "claude-opus-5-6" && !shellOff(turn) ? folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly) : undefined);
+      let endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL;
+      if (injected.model?.toLowerCase() === "claude-opus-5-6" && !endpoint) {
+        if (!shellOff(turn)) endpoint = folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
+        if (!isolated && !endpoint) endpoint = readClaudeAuthSettings(env).env?.ANTHROPIC_BASE_URL;
+      }
       const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
       const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);

@@ -585,12 +585,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       return { bot, thread, file };
     };
 
-    it.each(["injected", "bot", "folder"])("keeps Opus 5.6 at 200K for a custom %s endpoint", async (route) => {
+    it.each(["injected", "bot", "folder", "inherited"])("keeps Opus 5.6 at 200K for a custom %s endpoint", async (route) => {
       const dump = join(fx.scratch, "custom-compact.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
-      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
-      await fx.instance.snapshot();
       const { thread, bot, file } = botFolders(route, { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      const inherited = route === "inherited" ? { OMB_CLAUDE_INHERIT_USER_CONFIG: "1", CLAUDE_CONFIG_DIR: join(bot, ".claude") } : {};
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354", ...inherited });
+      await fx.instance.snapshot();
       await fx.instance.adapter.sendTurn({ threadId: "t-custom", text: "hi", cwd: route === "folder" ? bot : thread,
         botSettingsFile: route === "bot" ? file : undefined, model: route === "injected" ? "omlx::claude-opus-5-6" : "claude-opus-5-6" });
       await fx.recorder.until((e) => e.type === "turn.completed");

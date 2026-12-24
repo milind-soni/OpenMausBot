@@ -8,9 +8,9 @@ export function accountCompactWindow(instance: Pick<InstanceConfig, "environment
   if (isolatesClaudeAccount(config?.configDir, Boolean(config?.endpointModels), config?.bedrock === true)) {
     env.ANTHROPIC_BASE_URL = instance?.environment?.ANTHROPIC_BASE_URL;
   }
-  if (model?.toLowerCase() === "claude-opus-5-6" && !env.ANTHROPIC_BASE_URL && !inheritsUserConfig(env)) {
+  if (model?.toLowerCase() === "claude-opus-5-6" && !env.ANTHROPIC_BASE_URL) {
     if (config?.configDir?.trim()) env.CLAUDE_CONFIG_DIR = config.configDir;
-    env.ANTHROPIC_BASE_URL = readClaudeAuthSettings(env, instance?.environment).env?.ANTHROPIC_BASE_URL;
+    env.ANTHROPIC_BASE_URL = readClaudeAuthSettings(env, inheritsUserConfig(env) ? undefined : instance?.environment).env?.ANTHROPIC_BASE_URL;
   }
   return autoCompactWindow(env, model);
 }

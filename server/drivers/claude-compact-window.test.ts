@@ -43,6 +43,9 @@ it("folds at 190K when the selected account sets a gateway in settings.json", ()
   try {
     const model = "claude-opus-5-6", config = { configDir };
     writeFileSync(join(configDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } }));
+    const inherited = { OMB_CLAUDE_INHERIT_USER_CONFIG: "1" };
+    expect(accountCompactWindow({ config }, model, inherited)).toBe("200000");
+    expect(accountCompactWindow({ config, environment: { OMB_CLAUDE_AUTOCOMPACT: "150000" } }, model, inherited)).toBe("150000");
     const at = Number(accountCompactWindow({ config }, model, {}));
     expect(foldBackstop(1_000_000, at)).toBe(190_000);
     expect(accountCompactWindow({ config, environment: { OMB_CLAUDE_AUTOCOMPACT: "150000" } }, model, {})).toBe("150000");
