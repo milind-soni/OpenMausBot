@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from "re
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import type { Bot } from "@/state/store";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
 import { BotAvatar } from "../Avatar";
@@ -21,6 +22,7 @@ import {
 } from "./finder-model";
 
 export interface CanvasProps {
+  emptyState?: "loading" | "filtered" | "folder";
   location: FinderLocation;
   viewMode: FinderViewMode;
   sortKey: FinderSortKey;
@@ -72,6 +74,7 @@ function InlineRenameInput({ initial, onCommit, onCancel }: { initial: string; o
       onBlur={() => onCommit(draft.trim())}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (imeComposing(e.nativeEvent)) return;
         if (e.key === "Enter") { e.preventDefault(); onCommit(draft.trim()); }
         if (e.key === "Escape") { e.preventDefault(); onCancel(); }
       }}
@@ -330,9 +333,15 @@ export function FinderCanvas(props: CanvasProps) {
     >
       {isEmpty ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-          <FolderOpen size={28} className="text-ink-tertiary" aria-hidden="true" />
-          <p className="text-[13px] text-ink-secondary">{t("skillsFinder.emptyFolder")}</p>
-          <p className="text-[12px] text-ink-tertiary">{t("skillsFinder.dropHint")}</p>
+          {props.emptyState === "loading" || props.emptyState === "filtered" ? (
+            <p role="status" className="text-[13px] text-ink-secondary">{t(props.emptyState === "loading" ? "skills.loading" : "skills.library.noMatches")}</p>
+          ) : (
+            <>
+              <FolderOpen size={28} className="text-ink-tertiary" aria-hidden="true" />
+              <p className="text-[13px] text-ink-secondary">{t("skillsFinder.emptyFolder")}</p>
+              <p className="text-[12px] text-ink-tertiary touch:hidden">{t("skillsFinder.dropHint")}</p>
+            </>
+          )}
         </div>
       ) : viewMode === "icons" ? (
         <div
@@ -534,7 +543,7 @@ export function FinderCanvas(props: CanvasProps) {
                           {location.kind === "bot" || location.kind === "device" ? scopeLabel(skill) : skill.source}
                         </span>
                         <div className="flex justify-end" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-                          {skill.origin !== "computer" && (
+                          {skill.origin !== "computer" && skill.origin !== "library" && (
                             <Switch
                               checked={enabled}
                               aria-label={t(enabled ? "skills.library.disable" : "skills.library.enable", { skill: skill.name })}

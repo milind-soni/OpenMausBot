@@ -91,7 +91,7 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
       res.setHeader("cache-control", "no-store");
       // Check again reads usage again unless it was read moments ago; a background look keeps to the five-minute read.
       const refresh = url.searchParams.get("refresh") === "1";
-      const fresh = deps.clock.ensureFresh(refresh ? LIMIT_RECHECK_MS : undefined);
+      const fresh = deps.clock.ensureFresh(refresh ? LIMIT_RECHECK_MS : undefined, { refresh });
       if (refresh || deps.clock.report().checkedAt === 0) await fresh;
       return json(res, 200, deps.clock.report());
     }

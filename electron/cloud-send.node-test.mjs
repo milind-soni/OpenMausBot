@@ -66,7 +66,12 @@ test("a server's answer is kept only in the shape main relies on", () => {
     { key: "evil", kind: "bot", parts: {} },
     { key: "bot:x", kind: "spaceship", parts: {} },
   ] });
-  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" } }]);
+  // What it could not read is kept as such, never as "My Cloud has none": the item read in part, and the kind of the one it dropped.
+  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" }, garbled: true }]);
+  assert.deepEqual(parsed.unread, ["bot"]);
+  const long = `login:ex.test|${"u".repeat(500)}|app.ex3.test`;
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: long, kind: "login", label: "app.ex3.test", parts: { saved: "abc" } }] }).items.map((item) => item.key), [long], "a username of 500 characters is read");
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: `login:ex.test|${"u".repeat(1100)}`, kind: "login", parts: {} }] }), { v: 1, appVersion: null, items: [], unread: ["login"] });
   assert.equal(parseSendSummary({ v: 2, items: [] }), null);
   assert.equal(parseSendSummary(null), null);
 });
@@ -76,10 +81,10 @@ test("a bot's fields reach My Cloud without Custom approval", () => {
   const body = botPatch(ember, ["soul", "access", "team", "model"]);
   assert.deepEqual(body, { soul: "Be brief.", alwaysAllow: ["Bash(ls)"], section: "Ops", modelSelection: { instanceId: "claude", model: "m" }, requireAvailableModel: true });
   assert.ok(!Object.values(BOT_PARTS).flat().includes("cwd"), "a working folder is this computer's");
-  assert.deepEqual(parseSendState({ auto: false, clouds: { "javascript:alert(1)": {}, [CLOUD]: { off: { a: "you", b: "nonsense" }, created: { "bot:x": true, "login:y": true }, creating: { "bot:z": true, "skill:q": true }, release: [{ id: "mcp:a", digest: "d" }, { id: 3 }],
-    verified: { "t-1": { newest: "m9", rows: 9, there: 9 }, "t-2": { newest: 3 }, "bad id": { newest: "m", rows: 1, there: 1 } }, stamped: { "t-1": true, "t-2": "yes" } } } }),
-    { v: 1, clouds: { [CLOUD]: { sent: {}, off: { a: "you" }, dismissed: "", last: null, whole: null, arrived: { bots: 0, updatedBots: 0, skills: 0, logins: 0, settings: 0, onePassword: false, chats: { conversations: 0, messages: 0 } },
-      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, on: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true } } } },
+  assert.deepEqual(parseSendState({ auto: false, clouds: { "javascript:alert(1)": {}, [CLOUD]: { off: { a: "you", b: "nonsense" }, theirs: { "bot:x": ["soul"], "bot:y": ["soul", 3], "bot:z": "soul" }, brought: { "bot:x": true, "login:y": true, "bot:w": "yes" }, created: { "bot:x": true, "login:y": true }, creating: { "bot:z": true, "skill:q": true }, release: [{ id: "mcp:a", digest: "d" }, { id: 3 }],
+    verified: { "t-1": { newest: "m9", rows: 9, there: 9 }, "t-2": { newest: 3 }, "bad id": { newest: "m", rows: 1, there: 1 } }, stamped: { "t-1": true, "t-2": "yes" }, moved: "soon" } } }),
+    { v: 1, clouds: { [CLOUD]: { sent: {}, theirs: { "bot:x": ["soul"] }, off: { a: "you" }, dismissed: "", last: null, whole: null, arrived: { bots: 0, updatedBots: 0, skills: 0, logins: 0, settings: 0, onePassword: false, chats: { conversations: 0, messages: 0 } },
+      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, brought: { "bot:x": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, moved: 0, on: {}, proof: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true }, settings: {}, twins: {} } } },
     "nothing is kept of the switch that once sent by itself");
 });
 
@@ -164,7 +169,8 @@ test("a send adds a bot with its own id over one session, says what My Cloud ref
   const send = createCloudSend(sides.deps);
   const outcome = await send.send();
   assert.deepEqual(outcome.result.failed, [{ key: "bot:ember", kind: "bot", label: "ember", error: "this workspace is limited to 50 bots" }]);
-  assert.deepEqual(sides.calls, ["GET /api/cloud-send", "POST /api/bots", "GET /api/cloud-send", "logout"]);
+  // A bot My Cloud's summary lacks is looked up in its list of bots before it is taken for one to make.
+  assert.deepEqual(sides.calls, ["GET /api/cloud-send", "GET /api/bots?messages=0", "POST /api/bots", "GET /api/cloud-send", "GET /api/bots?messages=0", "logout"]);
   assert.equal(send.snapshot().last.result.failed.length, 1);
 
   const asleep = fakeSides({ localItems: [bot("ember", { soul: "s" })] });
@@ -263,7 +269,7 @@ function preload({ remote = false, activation = false } = {}) {
 }
 
 test("the bridge: either page gets only the move's line and the switch that keeps this computer's bots here; its Try again, moving a bot into a team, and turning that switch go only from the person's click on My Cloud's page", async () => {
-  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveEverything", "botMoveRetry", "openMyCloud", "keepHere", "setKeepHere", "onNotice"];
+  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];
   const local = preload();
   assert.equal(local.bridge.cloudSend, undefined);
   assert.equal(local.bridge.cloudLogins, undefined);

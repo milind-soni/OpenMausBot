@@ -42,6 +42,7 @@ import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { acpVariantOption } from "./config-options.ts";
 import { watchDeepSeekPromptTokens } from "./deepseek-usage.ts";
 import { DSH_APPROVAL_PLUGIN } from "./dsh-approval-plugin.ts";
+import { SESSION_STEERING } from "./steer.ts";
 import { semVerAtLeast } from "./version-probe.ts";
 
 export const DEEPSEEK_MODELS: ModelCatalog = {
@@ -53,16 +54,19 @@ export const DEEPSEEK_MODELS: ModelCatalog = {
   ],
 };
 
-/** `provider/model` → dsh's `["provider","model"]`. An id with no provider
- * is handed to dsh as-is so its own error names the problem. */
-export function deepseekWireValue(pickerId: string): string {
+/** Stock dsh uses a JSON pair. OpenMA's ACP profile (0.4.43) advertises `provider::model`. */
+export function deepseekWireValue(pickerId: string, offered?: readonly string[]): string {
   const slash = pickerId.indexOf("/");
   if (slash <= 0 || slash === pickerId.length - 1) return pickerId;
-  return JSON.stringify([pickerId.slice(0, slash), pickerId.slice(slash + 1)]);
+  const provider = pickerId.slice(0, slash), model = pickerId.slice(slash + 1);
+  const pair = JSON.stringify([provider, model]);
+  const qualified = `${provider}::${model}`;
+  return offered?.includes(qualified) && !offered.includes(pair) ? qualified : pair;
 }
 
-/** Inverse of deepseekWireValue; null for anything but a two-string pair. */
 export function deepseekPickerId(wireValue: string): string | null {
+  const qualified = /^([\w.-]+)::(.+)$/.exec(wireValue);
+  if (qualified) return `${qualified[1]}/${qualified[2]}`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(wireValue);
@@ -254,12 +258,13 @@ export function fetchDeepSeekCatalog(
     let catalog: ModelCatalog | null = null;
     let sessionId: string | null = null;
     let selectId = 0;
+    let offered: string[] = [];
     let selectedModel: ModelCatalog["options"][number] | undefined;
     const pendingModels: ModelCatalog["options"] = [];
     const nextModel = () => {
       selectedModel = pendingModels.shift();
       if (selectedModel) {
-        selectId = send("session/set_config_option", { sessionId, configId: "model", value: deepseekWireValue(selectedModel.id) });
+        selectId = send("session/set_config_option", { sessionId, configId: "model", value: deepseekWireValue(selectedModel.id, offered) });
       } else {
         closeId = send("session/close", { sessionId });
       }
@@ -290,12 +295,13 @@ export function fetchDeepSeekCatalog(
           }
           if (!sessionId) return finish({ catalog });
           if (catalog.options.length <= VARIANT_DISCOVERY_MODEL_LIMIT) {
-            const current = offeredWireValues(msg.result, "model").current;
-            pendingModels.push(...catalog.options.filter((model) => deepseekWireValue(model.id) !== current));
+            const { current, values } = offeredWireValues(msg.result, "model");
+            offered = values;
+            pendingModels.push(...catalog.options.filter((model) => deepseekWireValue(model.id, offered) !== current));
           }
           nextModel();
         } else if (selectId && msg?.id === selectId && selectedModel) {
-          if (offeredWireValues(msg.result, "model").current === deepseekWireValue(selectedModel.id)) {
+          if (offeredWireValues(msg.result, "model").current === deepseekWireValue(selectedModel.id, offered)) {
             const variants = acpVariantOption(msg.result)?.options;
             if (variants?.length) selectedModel.variants = variants;
           }
@@ -403,6 +409,7 @@ export const deepseekSupport: AcpSupport = {
   selectModel: { configId: "model" },
   modelVariants: true,
   resumeMethod: "resume",
+  steer: SESSION_STEERING,
   // dsh 0.2 rejects session/resume of a session still open in the same process
   // ("session is already active"), so a turn with new tools needs a new process.
   restartOnMcpChange: true,
@@ -417,9 +424,15 @@ export const deepseekSupport: AcpSupport = {
   isAuthenticated: (env) => hasDeepSeekKey(env),
 
   resolveTurnModel: (model) => (model ? deepseekWireValue(model) : model),
+  normalizeSessionSelection: (turn, offered) => {
+    if (!turn.model || offered.includes(turn.model)) return turn;
+    const id = deepseekPickerId(turn.model);
+    const model = id && deepseekWireValue(id, offered);
+    return model && model !== turn.model ? { ...turn, model } : turn;
+  },
   fallbackModel: (sessionConfig, catalogDefault) => {
     const { values, current } = offeredWireValues(sessionConfig, "model");
-    const wanted = catalogDefault ? deepseekWireValue(catalogDefault) : "";
+    const wanted = catalogDefault ? deepseekWireValue(catalogDefault, values) : "";
     if (wanted && values.includes(wanted)) return wanted;
     if (current && values.includes(current)) return current;
     return null;

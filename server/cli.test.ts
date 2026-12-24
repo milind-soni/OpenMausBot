@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyStartupPreferences, parseArgs, runAccess, runLogin, runOnboardingCommand, serverEntry, type CliOptions, verifyPhoneEndpoint } from "./cli.ts";
-import { serveReadyTimeoutMs } from "./headless/args.ts";
+import { serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
 import { browserSignInLines, formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
 import { reachableAddresses } from "./lan-address.ts";
 import { readAdminActivityRange } from "./admin-activity.ts";
@@ -216,6 +216,15 @@ describe("openmausbot command line", () => {
     }
     expect(dead).toBe(true);
   }, 90_000);
+});
+
+describe("the UI folder serve hands the server", () => {
+  it("is the bundled UI unless OMB_STATIC_DIR names another", () => {
+    expect(uiDirectory("/app/dist", {})).toBe("/app/dist");
+    expect(uiDirectory("/app/dist", { OMB_STATIC_DIR: "/my/ui" })).toBe("/my/ui");
+    expect(uiDirectory(null, { OMB_STATIC_DIR: "/my/ui" })).toBe("/my/ui");
+    expect(uiDirectory(null, {})).toBeNull();
+  });
 });
 
 describe("serve --lan", () => {

@@ -4,6 +4,9 @@ import { JSON_HEADERS, json } from "./common";
 export interface RelaySocket { send(text: string): void; close(code: number, reason: string): void }
 export interface RelayStore { read(): Promise<LinkManifest | null>; write(manifest: LinkManifest): Promise<void>; clear(): Promise<void> }
 export interface RelayLimits { helloMs: number; pickupMs: number; answerMs: number; inFlight: number }
+/** The slowest download a desktop is still waited on at (2 Mbps): the receipt comes only once the whole call arrived,
+ *  so a large call on a slow line is not taken for a sleeping computer. */
+export const TRANSFER_BYTES_PER_SECOND = 256 * 1024;
 
 type RpcId = string | number;
 interface Pending { socket: RelaySocket; got(): void; settle(response: Response): void; offline(): void }
@@ -112,9 +115,11 @@ export class LinkRelay {
     }
     this.current = socket;
     const callId = crypto.randomUUID();
+    // Characters, not bytes: counting a 4 MB body's bytes costs CPU here, and a non-ASCII one only gets a little less time.
+    const transferMs = Math.floor((body.length / TRANSFER_BYTES_PER_SECOND) * 1000);
     return new Promise<Response>((resolve) => {
-      const pickup = setTimeout(() => this.drop(socket, 4003, "no receipt"), this.limits.pickupMs);
-      const late = setTimeout(() => settle(rpcResult(requestId, manifest.late)), this.limits.answerMs);
+      const pickup = setTimeout(() => this.drop(socket, 4003, "no receipt"), this.limits.pickupMs + transferMs);
+      const late = setTimeout(() => settle(rpcResult(requestId, manifest.late)), this.limits.answerMs + transferMs);
       const settle = (response: Response) => {
         clearTimeout(pickup);
         clearTimeout(late);

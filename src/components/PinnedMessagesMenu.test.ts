@@ -7,5 +7,8 @@ it("keeps the pinned message out of the strip above both transcripts", () => {
     expect(text, file).not.toContain("chat.pinnedJump");
   }
   expect(readFileSync(new URL("./RoomHeader.tsx", import.meta.url), "utf8")).toContain("<PinnedMessagesMenu");
-  expect(readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")).toMatch(/<PinnedMessagesMenu[\s\S]{0,600}data-tour="computer"/);
+  // The computer button is built once as `computerButton` and placed in the header right after the pinned menu.
+  const chat = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8");
+  expect(chat).toMatch(/const computerButton = [^\n]*<button\s+data-tour="computer"/);
+  expect(chat).toMatch(/<PinnedMessagesMenu[\s\S]{0,600}\{!simpleDesktop && computerButton\}/);
 });

@@ -81,6 +81,17 @@ describe("check_back tool route", () => {
     expect((await call({ cancel: "nope" })).status).toBe(404);
   });
 
+  it.each([
+    ["2026-11-20T09:00:45.123", Date.UTC(2026, 10, 20, 14, 0, 45, 123)],
+    ["2026-11-20T09:00:45.123Z", Date.UTC(2026, 10, 20, 9, 0, 45, 123)],
+  ])("persists and reports the complete exact time %s", async (when, dueAt) => {
+    const { checkBacks, call } = setup();
+    const made = await call({ when, note: "check the completed build" });
+    expect(made.status).toBe(201);
+    expect(made.body?.text).toContain(new Date(dueAt).toISOString());
+    expect(checkBacks.list("scout", "t1")[0]?.dueAt).toBe(dueAt);
+  });
+
   it("cancels them all", async () => {
     const { checkBacks, call } = setup();
     await call({ when: "in 10 minutes", note: "one" });

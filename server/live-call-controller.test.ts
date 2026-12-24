@@ -124,8 +124,8 @@ describe("LiveCallController lifecycle", () => {
     expect(t.deps.send).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT.botId, threadId: BOT.threadId, text: "Calculate 17 times 23" }));
     t.message({ id: "progress", kind: "activity", tool: { name: "Bash", spoken: "Checked the numbers" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` });
-    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` });
+    expect(codexProgress).toHaveBeenNthCalledWith(1, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.working}` }, owner);
+    expect(codexProgress).toHaveBeenNthCalledWith(2, { kind: "live.codex.progress", callId: result.call.callId, text: `For progress questions only. ${LIVE_COPY.progress("Checked the numbers")}` }, owner);
     expect(socket.appends("thinking")).toEqual([]);
     t.message({ id: "approval", kind: "options", card: { title: "Approval needed", subtitle: "echo hello", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
     await vi.advanceTimersByTimeAsync(0);
@@ -1234,6 +1234,18 @@ describe("LiveCallController relay", () => {
     ]);
   });
 
+  it("announces an unconfirmed spoken follow-up once, only in the call that sent it", async () => {
+    const t = await live();
+    const line = { id: "u1", role: "user", via: "call", callId: t.controller.current()!.callId, steered: true, steerUnconfirmed: true } as const;
+    t.message({ ...line, id: "other", callId: "earlier" });
+    t.message({ ...line, id: "typed", via: undefined });
+    t.message({ ...line, id: "confirmed", steerUnconfirmed: undefined });
+    t.message(line);
+    t.patch(line);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.socket().appends("commentary")).toEqual([expect.objectContaining({ content: expect.stringContaining("Delivery unconfirmed") })]);
+  });
+
   it("gives the next call an id of its own", async () => {
     const t = await live();
     const first = t.controller.current()!.callId;
@@ -2107,7 +2119,7 @@ describe("LiveCallController record", () => {
     flushLaterSaves();
     const row = new Store(selection).messagesFor(bot.threadId).find((message) => message.kind === "call");
     expect(row?.call?.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
-    expect(JSON.stringify(row?.call?.spoken)).not.toContain("7319");
+    expect(row?.call?.spoken?.map((line) => line.text).join(" ")).not.toContain("7319");
   });
 
   it("leaves a credential shape whole until the record is redacted, so a key split across deltas is masked in full", async () => {

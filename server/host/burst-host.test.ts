@@ -39,10 +39,10 @@ describe("burst host", () => {
     const card = propose(made, Array.from({ length: 20 }, (_, i) => `Item ${i}`)) as BurstCardData;
     expect(card).toMatchObject({ total: 10, requested: 20, parallel: 2, taskLimit: 10, smallPlan: true });
     expect([...messages.values()]).toHaveLength(1);
-    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Burst ready: 10 tasks. Press Run on its card to start." });
+    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Swarm ready: 10 tasks. Press Run on its card to start." });
     made.cancel(card.burstId);
     expect([...messages.values()]).toHaveLength(1);
-    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Burst cancelled." });
+    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Swarm cancelled." });
   });
 
   it("gives an open-source install its own number with no plan check", () => {

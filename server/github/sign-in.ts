@@ -136,11 +136,9 @@ export function createGithubSignIn(deps: GithubSignInDeps): GithubSignIn {
     const own = deps.team ? null : deps.tools.personal();
     return own && versionAtLeast(await deps.tools.version(own), GH_SIGN_IN_FLOOR) ? own : null;
   };
-  /** A gh for OpenMausBot's own sign-in folder: the one that signed it in this run, the person's own, or the pinned copy. */
-  /** A gh for OpenMausBot's own sign-in folder, never a download: only Start installs. The pinned copy is checked again
-   * (installStandaloneEngine's reuse path) only when its folder names the pinned version, so a newer pin waits for Start. */
-  const ownGh = async (audience: string): Promise<string | null> => of(audience).attempt?.gh ?? (await personalForLogin()) ?? deps.tools.pinnedReady()
-    ?? (deps.tools.pinnedOnDisk() ? await deps.tools.install().catch(() => null) : null);
+  /** A gh for OpenMausBot's own sign-in folder: the one that signed it in this run, the person's own, or the pinned copy
+   * already in place. Only Start installs: a read or a check never downloads the pinned copy. */
+  const ownGh = async (audience: string): Promise<string | null> => of(audience).attempt?.gh ?? (await personalForLogin()) ?? deps.tools.pinnedReady();
   const ownEnv = (audience: string) => {
     const folders = githubFolders(deps.dataDir, audience);
     for (const folder of [folders.config, folders.home, join(folders.home, ".run")]) mkdirSync(folder, { recursive: true, mode: 0o700 });

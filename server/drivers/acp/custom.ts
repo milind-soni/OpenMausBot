@@ -26,6 +26,7 @@ const support: AcpSupport = {
   spawnArgs: () => [],
   resolveModels: resolveCustomAcpModels,
   resolveModelsOnCreate: false,
+  restartOnMcpChange: true,
   selectModel: { configId: "model", agentDefault: "agent-default", allowLegacy: true },
   modelVariants: true,
   pickAuthMethod: () => null,

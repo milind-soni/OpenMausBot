@@ -18,7 +18,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { createDialer, WAKES_PER_HOUR } from "./dial.ts";
 import { createBotLink, SPOOL_KEEP_MS, type BotLink } from "./link.ts";
 import { createBotLinkRoutes as routesOf, linkSessionRefusal } from "../routes/bot-link.ts";
-import { createLinkedRooms, type LinkedRooms } from "../host/bot-link-rooms.ts";
+import { createLinkedRooms, followRoomMentions, reserveRoomReply, type LinkedRooms, type LinkedRoomsDeps } from "../host/bot-link-rooms.ts";
 import { createRoomTranscript } from "../host/room-transcript.ts";
 import { CLOUD_IDLE_AWAKE_MS, createCloudPower, type CloudPower } from "../cloud-power.ts";
 import { EXCHANGE_BYTES, LINK_EXPIRES_MS, PAIR_PATH, STATE_PATH, SYNC_PATH, linkedId, peerKey, type Frame } from "./protocol.ts";
@@ -70,8 +70,9 @@ function place(label: string, bots: Bot[], version?: number) {
   let run: Run = async (node) => ({ ok: true, text: `${node.botId} did: ${node.text}` });
   /** Rooms of this place, their words, and the receipts that make a line posted under one key one line: all three are
    * what the store keeps on disk, so they outlive `boot()`. */
-  type Line = { id: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
+  type Line = { id: string; turnId?: string; role: "user" | "bot"; kind: string; text?: string; from?: { botId: string; name: string }; tool?: { name: string; ok?: boolean }; via?: "api"; relayed?: boolean; webhookPost?: unknown; peerPost?: { unattended?: boolean } };
   const groups: Array<{ id: string; name: string; threadId: string; memberIds: string[]; dm: boolean }> = [];
+  const replies: Parameters<NonNullable<LinkedRoomsDeps["follow"]>>[] = [];
   const words = new Map<string, Line[]>(), receipts = new Set<string>(), followed: string[] = [];
   let rooms!: LinkedRooms, lines = 0;
   /** Room threads a routine is running in now. */
@@ -106,7 +107,7 @@ function place(label: string, bots: Bot[], version?: number) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person) => link.wanted(person),
       window: (threadId, reader) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
-      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop) => { followed.push(`${speaker.name} at ${hop}: ${text}`); } });
+      personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot ?? params.bots}${params.place ? ` [${params.place}]` : ""}`, follow: (_groupId, _threadId, speaker, text, hop, budget, sourceId) => { replies.push([_groupId, _threadId, speaker, text, hop, budget, sourceId]); followed.push(`${speaker.name} at ${hop}: ${text}`); } });
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", paused: (bot) => Boolean((bot as Bot).paused), acceptRefusal: (bot) => (bot as Bot).farWorkRefused ?? null,
@@ -213,16 +214,25 @@ function place(label: string, bots: Bot[], version?: number) {
     attach: (id: string, name: string, words: string) => { const batch = ledger.get(`${id}:returned`) ?? { from: { botId: "x", name: "x" }, files: [] }; batch.files.push(keep(name, Buffer.from(words))); ledger.set(`${id}:returned`, batch); },
     /** The files still waiting in this place's spool folder. */
     spooled: () => { const root = join(dir, "bot-link-files"); return existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((entry) => /[\\/](?:sent|returned)[\\/]/.test(entry)) : []; },
-    followed, routineThreads, get rooms() { return rooms; },
+    replies, followed, routineThreads, get rooms() { return rooms; },
     /** A line in a room that takes no turn by itself: a bot's, an outside app's. */
-    post(groupId: string, line: Omit<Line, "id">) { roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
+    post(groupId: string, line: Omit<Line, "id">) { return roomStore.appendMessage(groups.find((one) => one.id === groupId)!.threadId, line); },
     /** A room of this place; its members may live in either. */
     room(name: string, memberIds: string[]) { const group = { id: `${name.toLowerCase()}-room`, name, threadId: `${name.toLowerCase()}-thread`, memberIds, dm: false }; groups.push(group); rooms.sync(); return group; },
-    /** The person writes in a room: each member the line names takes its turn. */
-    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}) {
+    queueSay(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
       const group = groups.find((one) => one.id === groupId)!;
-      roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
-      for (const id of group.memberIds) { const bot = member(id); if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) rooms.memberTurn(group as never, group.threadId, bot as never, hop); }
+      const line = roomStore.appendMessage(group.threadId, { role: "user", kind: "text", text, ...more });
+      return () => {
+        for (const id of group.memberIds) {
+          const bot = member(id);
+          if (bot && text.includes(`@${bot.name}`) && rooms.forwards(bot as never)) {
+            rooms.memberTurn(group as never, group.threadId, bot as never, hop, undefined, operation, line.id);
+          }
+        }
+      };
+    },
+    say(groupId: string, text: string, hop = 0, more: Partial<Line> = {}, operation = {}) {
+      this.queueSay(groupId, text, hop, more, operation)();
     },
     said: (groupId: string) => (words.get(groups.find((one) => one.id === groupId)!.threadId) ?? []).map((line) => (line.kind === "text" ? `${line.from?.name ?? "Sam"}: ${line.text}` : `(${line.tool?.name})`)),
     get link() { return link; }, get dialer() { return dialer; }, get coordinator() { return coordinator; }, get port() { return port; },
@@ -954,6 +964,243 @@ describe("the link between a computer and its Cloud", () => {
     expect(String(left.answer.body.error)).toContain("a room you are a member of");
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(cloud.runs.filter((run) => run.botId === "cloud-analyst")).toHaveLength(1);
+  });
+
+  it("charges each contributing message once for a combined answer across restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const first = {}, second = {};
+    computer.say(room.id, "@Analyst check", 0, {}, first);
+    computer.say(room.id, "@Analyst @Atlas compare", 0, {}, second);
+    computer.say(room.id, "@Analyst check again", 1, {}, first);
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(first)).toBe(true);
+    for (let i = 0; i < 10; i++) expect(reserveRoomReply(second)).toBe(true);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.replies.length === 2, "both members replied");
+    const queue = new Map<string, Promise<void>>();
+    const runs: string[] = [];
+    const follow = followRoomMentions({
+      members: () => [{ id: "local-writer" } as never], mentioned: (_, members) => members,
+      begin: (_g, _t, _ids, speaker) => ({ cancelled: false, name: speaker.name }),
+      finish() {}, queue, wait: async () => "run",
+      run: async (_g, _t, _b, _hop, _spoken, next) => {
+        runs.push(next.name);
+        if (reserveRoomReply(next)) runs.push(next.name);
+        return true;
+      },
+    });
+    for (const name of ["Analyst", "Atlas"]) {
+      follow(...computer.replies.find((reply) => reply[2].name === name)!);
+      await queue.get(room.threadId);
+    }
+    expect(runs).toEqual(["Analyst", "Atlas"]);
+  });
+
+  it("posts the first linked answer once without a durable reply allowance", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const file = join(computer.dir, "bot-link-rooms.json");
+    rmSync(file, { force: true });
+    mkdirSync(file);
+    computer.say(room.id, "@Analyst check");
+    rmSync(file, { recursive: true });
+    await computer.restart();
+    expect(computer.coordinator.active().filter((node) => node.botId === onCloud("cloud-analyst"))).toHaveLength(1);
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    const child = computer.coordinator.all().find(node => node.botId === onCloud("cloud-analyst") && node.status === "completed")!;
+    computer.rooms.reply(child, undefined, "Analyst");
+    expect(computer.said(room.id).filter(line => line === "Analyst: @Writer check")).toHaveLength(1);
+    expect(computer.followed).toEqual([]);
+  });
+
+  it.each([false, true])("rejects stale counters after an interrupted merge (both lines queued first: %s)", async (queued) => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const first = computer.queueSay(room.id, "@Analyst first");
+    const second = queued ? computer.queueSay(room.id, "@Analyst second") : undefined;
+    first();
+    const file = join(computer.dir, "bot-link-rooms.json");
+    const previous = readFileSync(file);
+    (second ?? computer.queueSay(room.id, "@Analyst second"))();
+    writeFileSync(file, previous);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(cloud.runs.at(-1)?.text).toContain("@Analyst second");
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("prunes finished local turns but keeps a waiting turn's shared allowance across restart", async () => {
+    const { computer } = await two();
+    const room = computer.room("Launch", ["local-writer"]);
+    const source = computer.post(room.id, { role: "user", kind: "text", text: "Start" }).id;
+    const op = {};
+    for (const id of ["done", "held"]) {
+      computer.rooms.rememberRoot(id, room.threadId, op, source);
+      computer.coordinator.beginTurn({ id, address: { groupId: room.id, threadId: room.threadId, botId: "local-writer" }, brief: "Start", level: "full", origin: { kind: "user", request: "Start" } });
+    }
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    computer.coordinator.endTurn("done", { ok: true, text: "Done" });
+    computer.coordinator.endTurn("held", { ok: true, text: "", cards: { question: "Continue?", ids: ["card"] } });
+    computer.rooms.sync();
+    await computer.restart();
+    expect(computer.rooms.recoverRoot("done", room.threadId, {})).toBeUndefined();
+    const resumed = {};
+    expect(computer.rooms.recoverRoot("held", room.threadId, resumed)).toBe(source);
+    expect(reserveRoomReply(resumed)).toBe(true);
+    expect(reserveRoomReply(resumed)).toBe(false);
+    await computer.restart();
+    const exhausted = {};
+    expect(computer.rooms.recoverRoot("held", room.threadId, exhausted)).toBe(source);
+    expect(reserveRoomReply(exhausted)).toBe(false);
+  });
+
+  it("restores the same remaining replies and source for multiple recovered roots", async () => {
+    const { computer } = await two();
+    const room = computer.room("Launch", ["local-writer"]);
+    const source = computer.post(room.id, { role: "user", kind: "text", text: "Start" }).id;
+    const op = {};
+    for (const id of ["a", "b"]) computer.rooms.rememberRoot(id, room.threadId, op, source);
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    await computer.restart();
+    const a = {}, b = {}, missing = {};
+    expect(computer.rooms.recoverRoot("a", room.threadId, a)).toBe(source);
+    expect(computer.rooms.recoverRoot("b", room.threadId, b)).toBe(source);
+    expect(reserveRoomReply(a)).toBe(true);
+    expect(reserveRoomReply(b)).toBe(false);
+    expect(computer.rooms.recoverRoot("missing", room.threadId, missing)).toBeUndefined();
+    expect(reserveRoomReply(missing)).toBe(false);
+  });
+
+  it("keeps an empty contributor from borrowing a queued allowance after restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    const op = {};
+    computer.rooms.recoverRoot("missing", room.threadId, op);
+    computer.say(room.id, "@Analyst second", 0, {}, op);
+    computer.say(room.id, "@Analyst third");
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("restores a queued mention from the triggering local reply after restart", async () => {
+    const { computer, cloud } = await two();
+    const analyst = onCloud("cloud-analyst");
+    const room = computer.room("Launch", [analyst, "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.post(room.id, { role: "user", kind: "text", text: "@Writer start" });
+    const from = { botId: "local-writer", name: "Writer" };
+    computer.post(room.id, { role: "bot", kind: "text", text: "@Analyst help", from, turnId: "local" });
+    const op = {};
+    for (let i = 0; i < 11; i++) expect(reserveRoomReply(op)).toBe(true);
+    computer.rooms.memberTurn(room as never, room.threadId, { id: analyst } as never, 1, undefined, op, { botId: from.botId, turnId: "local" });
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toHaveLength(1);
+  });
+
+  it("merges a fresh request after restart with a verified waiting turn", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    computer.post(room.id, { role: "bot", kind: "text", text: "Independent update", from: { botId: "local-writer", name: "Writer" } });
+    await computer.restart();
+    computer.say(room.id, "@Analyst second");
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toHaveLength(1);
+  });
+
+  it("keeps a merged hop under the child id used by an older host", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first", 6);
+    computer.say(room.id, "@Analyst second");
+    const child = computer.coordinator.active().find(node => node.botId === onCloud("cloud-analyst"))!;
+    const record = JSON.parse(readFileSync(join(computer.dir, "bot-link-rooms.json"), "utf8"));
+    expect(record.turns[child.id]?.hop).toBe(0);
+  });
+
+  it("posts the answer without spending a stale allowance after a failed merge and restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", [onCloud("cloud-analyst"), "local-writer"]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    computer.say(room.id, "@Analyst first");
+    const file = join(computer.dir, "bot-link-rooms.json");
+    const previous = readFileSync(file);
+    rmSync(file);
+    mkdirSync(file);
+    computer.say(room.id, "@Analyst second");
+    rmSync(file, { recursive: true });
+    writeFileSync(file, previous);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.said(room.id).includes("Analyst: @Writer check"), "answer posted");
+    expect(computer.followed).toEqual([]);
+  });
+
+  it("shares the remaining room replies between linked members across a restart", async () => {
+    const { computer, cloud } = await two();
+    const room = computer.room("Launch", ["local-writer", onCloud("cloud-analyst"), onCloud("shared")]);
+    await cloud.unplug();
+    await until(() => !computer.link.online(), "offline");
+    const operation = {};
+    computer.say(room.id, "@Analyst @Atlas check", 0, {}, operation);
+    for (let i = 0; i < 10; i++) expect(reserveRoomReply(operation)).toBe(true);
+    await computer.restart();
+    cloud.engine(async () => ({ ok: true, text: "@Writer check" }));
+    await cloud.listen(cloud.port);
+    computer.dialer.start();
+    await until(() => computer.replies.length === 2, "both members replied");
+    const queue = new Map<string, Promise<void>>();
+    const runs: number[] = [];
+    const follow = followRoomMentions({
+      members: () => [{ id: "local-writer" } as never], mentioned: (_, members) => members,
+      begin: () => ({ cancelled: false }), finish() {}, queue, wait: async () => "run",
+      run: async (_g, _t, _b, hop, _spoken, next) => {
+        runs.push(hop);
+        if (reserveRoomReply(next)) runs.push(hop + 1);
+        return true;
+      },
+    });
+    for (const reply of computer.replies) follow(...reply);
+    await queue.get(room.threadId);
+    expect(runs).toEqual([1, 2]);
+    expect(reserveRoomReply({})).toBe(true);
   });
 
   it("a room with a member from the other place: its turn runs there once, with what was said, and its answer is its own line in the room", async () => {

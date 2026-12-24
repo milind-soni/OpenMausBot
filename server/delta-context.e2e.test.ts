@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -222,6 +222,7 @@ it("resumes the source session and gives it each of three results exactly once, 
 
   const returned = f.turns().at(-1);
   const text = f.prompt(returned);
+  expect(count(text, "check claims against what was observed")).toBe(1);
   expect(returned.resumed).toBe(true);
   expect(f.nativeSession()).toBe(f.launches()[0].sessionId);
   for (const tag of ["LEAD", "QA", "OPS"]) {
@@ -1288,7 +1289,7 @@ it("replays a result that reaches an engine switched in before it arrived with t
 }, { codex: {} }), hostTimeout(90_000));
 
 // A `git` on PATH that holds its first command while `hold` exists, so a turn's checkpoint waits inside turn setup.
-const holdingGit = (dataDir: string, hold: string, held: string) => {
+const holdingGit = (dataDir: string, hold: string, held: string, settled?: string) => {
   const real = (process.env.PATH ?? "").split(delimiter).map((dir) => join(dir, "git")).find((path) => existsSync(path));
   if (!real) throw new Error("this test needs git on PATH");
   const bin = join(dataDir, "fake-bin");
@@ -1298,11 +1299,15 @@ const holdingGit = (dataDir: string, hold: string, held: string) => {
     'import { existsSync, writeFileSync } from "node:fs";',
     'import { spawnSync } from "node:child_process";',
     "const args = process.argv.slice(2);",
+    "let blocked = false;",
     `if (args[0] !== "--version" && existsSync(${JSON.stringify(hold)})) {`,
+    "  blocked = true;",
     `  writeFileSync(${JSON.stringify(held)}, "held");`,
     `  while (existsSync(${JSON.stringify(hold)})) await new Promise((r) => setTimeout(r, 20));`,
     "}",
-    `process.exit(spawnSync(${JSON.stringify(real)}, args, { stdio: "inherit" }).status ?? 1);`,
+    `const status = spawnSync(${JSON.stringify(real)}, args, { stdio: "inherit" }).status ?? 1;`,
+    ...(settled ? [`if (blocked) writeFileSync(${JSON.stringify(settled)}, "settled");`] : []),
+    "process.exit(status);",
   ].join("\n"), { mode: 0o700 });
   return bin;
 };
@@ -1343,6 +1348,32 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   await f.wait();
   expect(f.nativeSession()).toBe(Object.values(f.task().resumeCursors)[0]);
   expect(count(f.prompt(f.turns().at(-1)), "SETUP_SOUL_RESULT")).toBe(0);
+}), hostTimeout(90_000));
+
+it.skipIf(process.platform === "win32")("releases the checkpoint pin when Stop cancels a turn during pre-dispatch", () => fixture(async (f) => {
+  const project = join(f.dataDir, "cancel-project");
+  mkdirSync(project);
+  writeFileSync(join(project, "README.md"), "checkpoint base");
+  await f.api(`/api/bots/${f.chief.id}`, { cwd: project }, "PATCH");
+  const hold = join(f.dataDir, "cancel-git.hold");
+  const held = join(f.dataDir, "cancel-git.held");
+  const settled = join(f.dataDir, "cancel-git.settled");
+  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held, settled), dirname(process.execPath)].join(delimiter) });
+  await warmUp(f);
+  const shadows = join(f.dataDir, "checkpoints", f.chief.id);
+  const shadow = join(shadows, readdirSync(shadows).find((name) => existsSync(join(shadows, name, ".git")))!, ".git");
+  const liveRefs = () => execFileSync("git", ["for-each-ref", "--format=%(refname)", "refs/omb-live"], { encoding: "utf8", env: { ...process.env, GIT_DIR: shadow } }).trim();
+
+  writeFileSync(hold, "hold");
+  f.plan[f.chief.id] = { reply: "must not dispatch" };
+  await f.send("Stop this turn while its checkpoint is held");
+  await expect.poll(() => existsSync(held), { timeout: 20_000 }).toBe(true);
+  await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
+  rmSync(hold);
+  await expect.poll(() => existsSync(settled), { timeout: 20_000 }).toBe(true);
+  await f.idle();
+  await expect.poll(liveRefs, { timeout: 20_000 }).toBe("");
+  expect(f.turns().filter((turn: any) => f.prompt(turn).includes("Stop this turn while its checkpoint is held"))).toHaveLength(0);
 }), hostTimeout(90_000));
 
 it("gives a Codex return the model chosen while its teammate worked", () => fixture(async (f) => {
@@ -1418,6 +1449,90 @@ it("moves a Codex chat to a new thread with its history when the person clears a
   expect(next.resumedThread).toBeTruthy();
   expect(f.prompt(next)).not.toContain("ORCHID_7Q");
 }, { codex: {} }), hostTimeout(90_000));
+
+it("moves a Codex chat to a new thread with its history when the person switches models, but keeps Fast tier changes on the same thread", () => fixture(async (f) => {
+  await f.useModel("codex");
+  const models = await f.codexModels();
+  const base = models.find((id: string) => !id.includes("+"));
+  const fast = `${base}+priority`;
+  const other = models.find((id: string) => id !== base && !id.startsWith(`${base}+`));
+  expect(models).toContain(fast);
+  expect(other).toBeTruthy();
+
+  await f.selectModel(base);
+  await warmUp(f);
+  const firstCursor = f.task().resumeCursors.codex;
+  expect(firstCursor).toBeTruthy();
+  expect(f.handed().codex.model).toBe(base);
+
+  await f.selectModel(fast);
+  f.plan[f.chief.id] = { reply: "Same thread on Fast" };
+  await f.send("Still here?");
+  await f.wait();
+  expect(f.turns().at(-1).resumedThread).toBe(firstCursor);
+  expect(f.task().resumeCursors.codex).toBe(firstCursor);
+  expect(f.handed().codex.model).toBe(fast);
+
+  await f.selectModel(other);
+  f.plan[f.chief.id] = { reply: "New thread on other model" };
+  await f.send("What is the codename?");
+  await f.wait();
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(0);
+  const started = f.codexCalls().filter((call: any) => call.method === "thread/start");
+  expect(started).toHaveLength(1);
+  expect(started[0].params.model).toBe(other);
+  const switchedPrompt = f.prompt(f.turns().at(-1));
+  expect(switchedPrompt).toContain("You are joining this conversation mid-thread");
+  expect(switchedPrompt).not.toContain("received an update outside your provider session");
+  expect(switchedPrompt).not.toContain("has not seen yet");
+  expect(count(switchedPrompt, "ORCHID_7Q")).toBe(1);
+  const secondCursor = f.task().resumeCursors.codex;
+  expect(secondCursor).toBeTruthy();
+  expect(secondCursor).not.toBe(firstCursor);
+  expect(f.handed().codex.model).toBe(other);
+
+  f.plan[f.chief.id] = { reply: "Still on the new model" };
+  await f.send("And now?");
+  await f.wait();
+  const resumed = f.turns().at(-1);
+  expect(resumed.resumedThread).toBe(secondCursor);
+  expect(f.prompt(resumed)).not.toContain("ORCHID_7Q");
+}, { codex: { FAKE_CODEX_TIERS: "1", FAKE_CODEX_THREAD_IDS: "distinct" } }), hostTimeout(90_000));
+
+it("drops only the broken Codex session after invalid_encrypted_content so the next turn starts fresh", () => fixture(async (f) => {
+  await warmUp(f);
+  const claudeCursor = f.task().resumeCursors.claude;
+  expect(claudeCursor).toBeTruthy();
+
+  await f.useModel("codex");
+  f.plan[f.chief.id] = { reply: "Got it." };
+  await f.send("Confirm you have the codename.");
+  await f.wait();
+  const brokenCodexCursor = f.task().resumeCursors.codex;
+  expect(brokenCodexCursor).toBeTruthy();
+
+  await f.setMode("invalid-encrypted-content", "codex");
+  f.plan[f.chief.id] = { reply: "Ignored" };
+  await f.send("What is the codename?");
+  await f.idle();
+
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(1);
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/start")).toHaveLength(0);
+  expect(f.task().resumeCursors.codex).toBeUndefined();
+  expect(f.task().resumeCursors.claude).toBe(claudeCursor);
+  expect(f.handed().codex).toEqual({ ids: [] });
+
+  f.plan[f.chief.id] = { reply: "ORCHID_7Q" };
+  await f.send("Try once more.");
+  await f.wait();
+
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/resume")).toHaveLength(0);
+  expect(f.codexCalls().filter((call: any) => call.method === "thread/start")).toHaveLength(1);
+  expect(count(f.prompt(f.turns().at(-1)), "ORCHID_7Q")).toBe(1);
+  expect(f.task().resumeCursors.codex).toBeTruthy();
+  expect(f.task().resumeCursors.codex).not.toBe(brokenCodexCursor);
+  expect(f.task().resumeCursors.claude).toBe(claudeCursor);
+}, { codex: { FAKE_CODEX_THREAD_IDS: "distinct" } }), hostTimeout(90_000));
 
 it("keeps today's fresh return on a Claude CLI that cannot refresh a resumed system prompt", () => fixture(async (f) => {
   await warmUp(f);

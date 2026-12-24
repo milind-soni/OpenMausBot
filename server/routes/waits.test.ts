@@ -22,7 +22,7 @@ async function call(method: string, path: string, body?: unknown, overrides: Par
   const json = vi.fn();
   const outcome = await route({
     method, path, res: {} as never, json, botId: "bot-1", threadId: "thread-1", readBody: async () => { readBody(); return body; },
-    sourceRefusal: () => null, hostRefusal: () => null, guest: () => false, peer: () => null, ...overrides,
+    sourceRefusal: () => null, hostRefusal: () => null, guest: () => false, peer: () => null, thread: () => null, ...overrides,
   });
   const [, status, payload] = json.mock.calls[0] ?? [];
   return { outcome, status: status as number | undefined, payload: payload as { text?: string; error?: string } };
@@ -120,6 +120,9 @@ describe("the waits route", () => {
     [{ label: "l", kind: "file_exists", path: "/r", hours: 0 }, "hours is a whole number from 1 to 168."],
     [{ label: "l", kind: "file_exists", path: "/r", follow_up: "   " }, "follow_up must be 1 to 2000 characters."],
     [{ label: "l", kind: "bot_idle", bot: "x", path: "/r" }, "path applies only to file_exists, file_missing and file_changed."],
+    [{ label: "l", kind: "thread_idle" }, "thread_idle needs thread."],
+    [{ label: "l", kind: "thread_idle", thread: "  " }, "thread must be 1 to 128 characters."],
+    [{ label: "l", kind: "bot_idle", bot: "x", thread: "t-2" }, "thread applies only to thread_idle and thread_settled."],
   ])("refuses %j", async (body, error) => {
     waits.create.mockClear();
     expect(await call("POST", "/api/internal/waits", body)).toMatchObject({ status: 400, payload: { error } });
@@ -159,6 +162,17 @@ describe("the waits route", () => {
     waits.create.mockClear();
     await call("POST", "/api/internal/waits", { label: "l", kind: "bot_idle", bot: "coder" }, { peer: () => ({ id: "b2", name: "Coder" }) });
     expect(waits.create).toHaveBeenCalledWith(expect.objectContaining({ condition: { kind: "bot_idle", botId: "b2", botName: "Coder" } }));
+  });
+  it("waits for a thread the turn may see, by its id and title, and never for its own chat", async () => {
+    waits.create.mockClear();
+    const thread = vi.fn((id: string) => (id === "t-2" ? { threadId: "t-2", title: "Release notes" } : id === "thread-1" ? "self" as const : null));
+    expect(await call("POST", "/api/internal/waits", { label: "l", kind: "thread_idle", thread: " t-2 " }, { thread })).toMatchObject({ status: 201 });
+    expect(thread).toHaveBeenCalledWith("t-2");
+    expect(waits.create).toHaveBeenCalledWith(expect.objectContaining({ condition: { kind: "thread_idle", threadId: "t-2", title: "Release notes" } }));
+    waits.create.mockClear();
+    expect(await call("POST", "/api/internal/waits", { label: "l", kind: "thread_idle", thread: "thread-1" }, { thread })).toMatchObject({ status: 400, payload: { error: WAIT_MESSAGES.selfThread } });
+    expect(await call("POST", "/api/internal/waits", { label: "l", kind: "thread_idle", thread: "someone-elses" }, { thread })).toMatchObject({ status: 400, payload: { error: WAIT_MESSAGES.noThread } });
+    expect(waits.create).not.toHaveBeenCalled();
   });
   it("lets a bot cancel only waits made in this chat and lists only those", async () => {
     waits.cancel.mockClear(); waits.list.mockClear();

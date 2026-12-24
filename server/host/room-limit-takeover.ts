@@ -48,5 +48,3 @@ export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
     },
   };
 }
-
-export type RoomLimitTakeover = ReturnType<typeof createRoomLimitTakeover>;

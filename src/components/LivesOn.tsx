@@ -78,7 +78,7 @@ export function PlaceIcon({ place, size = 16, className }: { place: Pick<LivingP
 }
 
 /** A place's name in a list: This computer and My Cloud in their own words, a server or workspace by the person's. */
-export const placeTitle = (place: LivingPlace): string => place.name ?? (place.kind === "my-cloud" ? t("cloudSetup.myCloud") : t("place.local"));
+export const placeTitle = (place: LivingPlace): string => place.name ?? (place.kind === "my-cloud" ? t("cloudSetup.myCloud") : t("rail.thisComputer"));
 
 /** "On this computer" under New bot. */
 export const onLine = (place: LivingPlace): string => place.name ? t("livesOn.on.named", { place: place.name })
