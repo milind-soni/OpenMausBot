@@ -556,7 +556,7 @@ test("main makes the place window through place-page.mjs: the switch, the prefer
   assert.match(main, /installPlacePage\(\{ window: \(\) => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted\(app\.commandLine\) \? \(options\) => new WebContentsView\(options\) : null, quitting: \(\) => desktopShutdownStarted, quit: \(\) => app\.quit\(\), placed: \(win, page\) => launchRecord\.watchPage\(win, page\) \}\)/);
   const start = main.indexOf("function createWindow("), body = main.slice(start, main.indexOf("\n}\n", start));
   assert.ok(start > 0);
-  assert.match(body, /const pagePreferences = \{ contextIsolation: true, preload: path\.join\(__dirname, "preload\.cjs"\),\n {4}additionalArguments: \[/);
+  assert.match(body, /const pagePreferences = \{ contextIsolation: true, backgroundThrottling: false, preload: path\.join\(__dirname, "preload\.cjs"\),\n {4}additionalArguments: \[/, "a hidden window keeps its timers, so the live-event reconnect still runs (#10487)");
   assert.match(body, /webPreferences: placeWindowPreferences\(pagePreferences\),/);
   assert.doesNotMatch(body, /preload:[^\n]*\n[^]*new BrowserWindow\([^]*preload:/, "the preload is given once, through pagePreferences");
   const at = (text) => { const index = body.indexOf(text); assert.ok(index > 0, text); return index; };
