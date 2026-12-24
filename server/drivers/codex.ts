@@ -1,4 +1,5 @@
-import { codexWebSearchRefused, decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts"; export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
+import { codexWebSearchRefused, decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
+export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
@@ -195,11 +196,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   models: STATIC_CODEX_MODELS,
   decodeConfig,
   defaultConfig: () => decodeConfig({}),
-
   async create(input: DriverCreateInput<CodexConfig>): Promise<ProviderInstance> {
     const { instanceId, config } = input;
     const routed = config.endpoint ?? config.managed;
-    const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company"; let endpointWebSearchOff = false; // set once the endpoint refuses web_search
+    const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company";
+    let endpointWebSearchOff = false;
     // Where the browser sign-in cannot call back, an added ChatGPT account is Codex's own login in a Codex home of its own.
     const deviceHome = chatgptAccountSignsInByDevice(config, process.env, instanceId) ? chatgptAccountHome(instanceId) : null;
     const plan = config.authMode === "chatgpt-plan" && !deviceHome, planDirectory = chatgptAccountDirectory(instanceId);
@@ -831,7 +832,6 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ) || undefined,
         });
       };
-
       const seenReviews = new Set<string>();
       let reviewWarning = false; const changedPlan = planChanges("step");
       let teamToolsNoticed = false;
