@@ -733,6 +733,8 @@ describe("OpenAI-compatible computer images", () => {
 
   it.each([
     ["Dynamo, inside an HTTP 200 stream", 200, "Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag to enable multimodal processing."],
+    ["long JSON error", 400, "context ".repeat(90) + "image input is not supported"],
+    ["long stream error", 200, "context ".repeat(90) + "image input is not supported"],
     ["vLLM", 400, "fixture-model is not a multimodal model"],
     ["SGLang", 400, "image input is not supported for this model"],
     ["llama.cpp", 500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"],
@@ -776,6 +778,20 @@ describe("OpenAI-compatible computer images", () => {
     [403, "This key may not send images: fixture-model is not a multimodal model"],
   ])("does not drop an image for an unrelated HTTP %s refusal", async (status, message) => {
     const f = await fixture((_body, response) => refuseImage(response, status, message));
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests.map(hasImage)).toEqual([true]);
+  });
+
+  it.each([200, 400])("respects a structured permission denial over a capability hint on HTTP %i", async status => {
+    const f = await fixture((_body, response) => {
+      const error = { message: "image input is not supported", code: "permission_denied", type: "permission_error" };
+      if (status === 200) return sse(response, [{ error }]);
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error }));
+    });
     const imagePath = join(f.directory, "input.png");
     writeFileSync(imagePath, Buffer.from(png, "base64"));
     await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });

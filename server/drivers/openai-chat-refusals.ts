@@ -37,11 +37,30 @@ export function httpErrorDetail(body: string, limit = 500): string {
 
 export class UnsupportedChatToolsError extends Error {}
 
+const imageRefusals = new WeakSet<Error>();
+
+function classifyImageError(error: Error, detail: unknown): void {
+  const fields = object(detail);
+  const code = fields?.code;
+  if (code != null && ![400, 422, 500, "400", "422", "500", "invalid_request_error", "unsupported_image_input"].includes(code as string | number)) return;
+  if (fields?.type != null && !["BadRequestError", "invalid_request_error", "invalid_request", "bad_request_error"].includes(String(fields.type))) return;
+  const message = fields?.message ?? detail;
+  if (typeof message === "string" && IMAGE_REFUSALS.some(pattern => pattern.test(message))) imageRefusals.add(error);
+}
+
 export class ChatHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body?: string) {
     super(message);
     this.status = status;
+    if (body && IMAGE_REFUSAL_STATUSES.has(status)) {
+      try {
+        const value = JSON.parse(body);
+        classifyImageError(this, value?.error ?? value);
+      } catch {
+        if (!/^\s*[\[{]/.test(body)) classifyImageError(this, body);
+      }
+    }
   }
 }
 
@@ -100,7 +119,7 @@ const IMAGE_REFUSAL_STATUSES = new Set([400, 422, 500]);
 export function dropRefusedImages(error: Error, messages: readonly OpenAIChatMessage[], request: OpenAIChatMessage | undefined, record: { sent: string } | undefined): boolean {
   if (!(error instanceof ChatHttpError || error instanceof ChatProtocolError)) return false;
   if ("status" in error && !IMAGE_REFUSAL_STATUSES.has(error.status as number)) return false;
-  if (!IMAGE_REFUSALS.some((refusal) => refusal.test(error.message))) return false;
+  if (!imageRefusals.has(error)) return false;
   let dropped = false;
   for (const message of messages) {
     if (!Array.isArray(message.content) || !message.content.some((part) => part.type === "image_url")) continue;
@@ -155,7 +174,9 @@ export function completionError(json: ProviderBody, label: string): ChatProtocol
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;
   const status = code === "rate_limit_exceeded" ? 429 : code;
-  return typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
+  const error = typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
+  classifyImageError(error, json.error);
+  return error;
 }
 
 /** The joined data of an SSE event, or undefined when it has no data. llama.cpp before b7200 (seen on b6500) refuses a
