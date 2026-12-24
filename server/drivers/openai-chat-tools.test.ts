@@ -773,6 +773,7 @@ describe("OpenAI-compatible computer images", () => {
   it.each([
     [400, "Invalid image: could not decode the attached data."],
     [401, "Invalid API key."],
+    [403, "This key may not send images: fixture-model is not a multimodal model"],
   ])("does not drop an image for an unrelated HTTP %s refusal", async (status, message) => {
     const f = await fixture((_body, response) => refuseImage(response, status, message));
     const imagePath = join(f.directory, "input.png");

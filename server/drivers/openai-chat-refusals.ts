@@ -91,10 +91,15 @@ const IMAGE_REFUSALS = [
   /\bmessages\.content\.type is invalid, allowed values: \[['"]text['"]\]/i,
 ];
 
+/** llama.cpp answers 500, the others 400 or 422. A refusal inside a stream may carry no status. */
+const IMAGE_REFUSAL_STATUSES = new Set([400, 422, 500]);
+
 /** Puts the notes a known text-only model gets in place of a refused request's images, so it may go again: the refusal ran
  * nothing. `record` keeps what the person's message was sent as. False, with nothing changed, when the error is no such
  * refusal or the request carries no image. */
 export function dropRefusedImages(error: Error, messages: readonly OpenAIChatMessage[], request: OpenAIChatMessage | undefined, record: { sent: string } | undefined): boolean {
+  if (!(error instanceof ChatHttpError || error instanceof ChatProtocolError)) return false;
+  if ("status" in error && !IMAGE_REFUSAL_STATUSES.has(error.status as number)) return false;
   if (!IMAGE_REFUSALS.some((refusal) => refusal.test(error.message))) return false;
   let dropped = false;
   for (const message of messages) {
