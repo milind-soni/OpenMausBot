@@ -18,7 +18,7 @@ The MausBot SDK plan is bought online: you accept the partner agreement, pay and
 | Visitor | Next step | What they receive |
 | --- | --- | --- |
 | Evaluating or using the open-source core | Try locally | Versioned server and SDK, example and deployment guide |
-| Running standard enterprise features internally | Self-hosted checkout once available | Organisation licence, install instructions, renewal date and support contact |
+| Running standard enterprise features internally | Buy the [Server plan](../apps/docs/content/docs/self-hosting/server-plan.mdx) online | Organisation licence, install instructions, renewal date and support contact |
 | Embedding under your own brand in your product | Buy the MausBot SDK plan | Licence for 25 tenants, partner agreement accepted when buying, setup guide |
 | Needing custom terms or managed infrastructure | Talk to the team | Agreed rights, hosting responsibilities, limits and pilot acceptance criteria |
 

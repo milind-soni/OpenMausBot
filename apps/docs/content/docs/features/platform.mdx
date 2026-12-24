@@ -31,7 +31,7 @@ Run `pnpm demo:team` in the same checkout to create two bots, delegate a questio
 
 ## Choose how to deploy
 
-Self-host the open-source core on your own infrastructure. For production enterprise features, request a licence. To embed MausBot under your own brand in your product, buy the MausBot SDK: you accept its partner agreement when you buy, and [Set up the MausBot SDK](/docs/self-hosting/sdk-setup) takes it from there. For other white-labelling or hosting, [contact the team](https://mausbot.com/enterprise). See [self-hosted onboarding](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md) for the steps from evaluation through first deployment.
+Self-host the open-source core on your own infrastructure. For production enterprise features, request a licence. To embed MausBot under your own brand in your product, buy the MausBot SDK: you accept its partner agreement when you buy, and [Set up the MausBot SDK](/docs/self-hosting/sdk-setup) takes it from there. For other white-labelling or hosting, [contact the team](https://mausbot.com/enterprise). See [self-hosted onboarding](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-onboarding.md) for the steps from evaluation through first deployment.
 
 ## Connect your admin panel
 
@@ -64,11 +64,11 @@ const { bot, installation } = await admin.bots.provision({
 })
 ```
 
-Save the one-time keys separately. Return only display fields to the form. The receiving bot must allow the sender before a backend can delegate a completed reply within the same tenant. Use separate native bots for privileged tasks. The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) covers app consent, MCP, workspaces, native rooms, Boat, VM tasks and headless Chromium.
+Save the one-time keys separately. Return only display fields to the form. The receiving bot must allow the sender before a backend can delegate a completed reply within the same tenant. Use separate native bots for privileged tasks. The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md) covers app consent, MCP, workspaces, native rooms, Boat, VM tasks and headless Chromium.
 
 ## Start a conversation
 
-Follow the [tenant setup guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform.md) to enable a dedicated bot. Give each independent customer a separate workspace when they need separate operators or storage. Store the installation ID, endpoint and backend token in a private directory keyed by tenant.
+Follow the [tenant setup guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) to enable a dedicated bot. Give each independent customer a separate workspace when they need separate operators or storage. Store the installation ID, endpoint and backend token in a private directory keyed by tenant.
 
 ```ts
 import { createTenantRouter, createSessionClient } from "@mausbot/sdk"
@@ -95,4 +95,4 @@ In the server checkout, `pnpm demo:platform` starts a temporary bot, waits for a
 
 - [Complete MCP example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/embedded-platform.mjs)
 - [SDK and HTTP reference](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/packages/mausbot-sdk/README.md)
-- [Monitoring, encrypted backups and recovery drill](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operations.md)
+- [Monitoring, encrypted backups and recovery drill](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md)

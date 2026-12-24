@@ -212,7 +212,7 @@ On the server. It stops MausBot while it runs:
 cd /opt/openmausbot && sudo docker compose stop && sudo sh -c 'set -e; install -d -m 700 backups; f="backups/backup-$(date -u +%Y%m%dT%H%M%SZ).tgz"; (umask 077; tar --warning=no-file-ignored -czf "$f" data .env); chmod 600 "$f"'; sudo docker compose start
 ```
 
-Copy the archive from `/opt/openmausbot/backups` to another machine and keep it private. It holds every bot, chat and key and your licence, which is in `license.key` and, once renewed, in `license.last-good`. [Deploy on a VPS](/docs/self-hosting/deploy-vps#back-up) has the restore command. If you use the `monitorKey`, it reports `backup_due` until you also schedule the [journal backup](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md#back-up).
+Copy the archive from `/opt/openmausbot/backups` to another machine and keep it private. Its name is like `backup-20261224T205418Z.tgz`; `sudo ls /opt/openmausbot/backups` shows it. If you do not sign in as `root`, first run `sudo install -m 600 -o "$USER" /opt/openmausbot/backups/NAME.tgz ~/`, copy that file, then delete it from your home folder. The archive holds every bot, chat and key and your licence, which is in `license.key` and, once renewed, in `license.last-good`. [Deploy on a VPS](/docs/self-hosting/deploy-vps#back-up) has the restore command. If you use the `monitorKey`, it reports `backup_due` until you also schedule the [journal backup](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md#back-up).
 
 ### Remove a customer
 
@@ -222,6 +222,8 @@ For each of the customer's bots, on the server:
 sudo /opt/openmausbot/openmausbot platform disable north-sales --tenant north && sudo /opt/openmausbot/openmausbot bots delete north-sales --yes
 ```
 
-The first command ends the keys and deletes the platform history. The second deletes the bot with its conversations and files. This cannot be undone. It is not a full erase: older backups still hold the data, pieces of deleted messages can stay in the database files on the server's disk, and the usage and admin logs keep the bot's name and id.
+The first command ends the keys and deletes the platform history. The second deletes the bot with its conversations and its own files. This cannot be undone. If the first command says the bot has no tenant installation to turn off, that part is already done: run only the second command.
+
+It is not a full erase. Older backups, including the copy `update.sh` keeps, still hold the data. Files the bot made in a conversation's own folder can stay in `/opt/openmausbot/data/task-workspaces`, and pieces of deleted messages can stay in the database files. The usage and admin logs keep the bot's name and id.
 
 To pause a customer who has not paid, do neither: stop calling the bot from your backend.
