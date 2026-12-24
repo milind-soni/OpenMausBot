@@ -59,7 +59,7 @@ beforeEach(async () => {
 async function listen(extra: Partial<Parameters<typeof createWorkspaceBackupRoutes>[0]> = {}) {
   const authenticate = (req: IncomingMessage) => resolveRequestAuth(req, { sessions, cookieName: "fixture", streamPath: "/api/events", url: new URL(req.url!, url) });
   const routes = createWorkspaceBackupRoutes({
-    dataDir, appVersion: "0.1.71", restored: {},
+    dataDir, appVersion: "0.1.71", restored: {}, resumableExports: false,
     readBody: async (req, limit = 1_000_000) => {
       const chunks: Buffer[] = [];
       let bytes = 0;
