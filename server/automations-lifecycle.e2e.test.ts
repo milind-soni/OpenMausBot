@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { runControlOmb } from "../scripts/control-omb.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
 
 // Automations on a real server, through the calls the Automations page makes: switched off and back on, both kinds work
@@ -27,8 +28,9 @@ it("turns schedules and webhooks back on, removes a deleted bot's automations, a
     const scout = await newBot("Scout");
     const gone = await newBot("Gone");
     const old = await newBot("Old");
-    // One instant for every schedule, far enough ahead for everything below to happen first.
-    const dueAt = Date.now() + 50_000;
+    // One instant for every schedule, far enough ahead for everything below to happen first (asserted before step 6).
+    const madeAt = Date.now();
+    const dueAt = madeAt + hostTimeout(10_000);
     const every = (botId: string, name: string) => api("POST", "/api/routines", { name, prompt: `${name}: reply with one line.`, botId, schedule: { type: "interval", everyMinutes: 60, anchorAt: dueAt } }, 201);
     const hook = (botId: string, name: string) => api("POST", "/api/webhooks", { name, prompt: `${name}: reply with one line.`, botId }, 201);
     const { routine } = await every(scout, "Morning summary");
@@ -85,7 +87,8 @@ it("turns schedules and webhooks back on, removes a deleted bot's automations, a
     expect(readFileSync(join(server.dataDir, "webhooks.json"), "utf8")).not.toContain(oldHook.webhook.id);
 
     // 6. The schedule switched back on runs at its time, across the restart; nothing runs for either deleted bot.
-    await expect.poll(async () => (await state()).runs.find((run) => run.routineId === routine.id && !run.manual)?.status, { timeout: 90_000, interval: 1_000 }).toBe("completed");
+    expect(Date.now(), `steps 1-5 took ${Date.now() - madeAt} ms, past the schedule's time`).toBeLessThan(dueAt);
+    await expect.poll(async () => (await state()).runs.find((run) => run.routineId === routine.id && !run.manual)?.status, { timeout: hostTimeout(60_000), interval: 250 }).toBe("completed");
     now = await state();
     expect(now.runs.find((run) => run.routineId === routine.id && !run.manual)).toMatchObject({ scheduledFor: dueAt });
     expect(now.runs.filter((run) => run.botId === gone || run.botId === old)).toEqual([]);

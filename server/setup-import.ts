@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { SetupDetection, SetupImportRequest, SetupImportResult, SetupSource, SkillSkip, SkillSource, ToolSkip } from "../shared/setup-import.ts";
 import { holdsCredential } from "../shared/redact.ts";
 import { parseSkillMd, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
-import { importedSkillIntact, readImportedSkills, storeImportedSkills, type ImportedSkillEntry, type ImportedSkillInput } from "./imported-skills.ts";
+import { importedSkillIntact, readImportedSkills, sourceFolderGone, storeImportedSkills, type ImportedSkillEntry, type ImportedSkillInput } from "./imported-skills.ts";
 import { scanSkillFolder } from "./skill-folder.ts";
 import { importedMcpServerName, isRemoteMcpServer, mcpServerRoom, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer } from "./mcp-registry.ts";
 import { parse as parseYaml } from "yaml";
@@ -441,7 +441,7 @@ function importSkills(machine: SetupMachine): NonNullable<SetupImportResult["ski
       continue;
     }
     if (held && held.origin !== skill.origin) {
-      skip(skill.name, "conflict");
+      skip(skill.name, sourceFolderGone(held) ? "conflict-stale" : "conflict");
       continue;
     }
     const { input, leftOut } = skillInput(machine, skill, budget);

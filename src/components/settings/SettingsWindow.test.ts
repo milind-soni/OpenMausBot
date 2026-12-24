@@ -1,6 +1,6 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 import type { Switch } from "../SettingsPrimitives";
@@ -29,7 +29,10 @@ vi.mock("../SettingsPrimitives", async (importOriginal) => {
 });
 
 import { SettingsModal } from "../SettingsModal";
+import { preloadSettingsPages } from "./pages/SettingsPageBody";
 import { profileMenuItems } from "../SidebarProfileMenu";
+
+beforeAll(() => preloadSettingsPages());
 
 const COMPANION = { state: () => new Promise(() => {}) };
 const desktopHere = (extra: Record<string, unknown> = {}) => ({ ogb: { platform: "darwin", companion: COMPANION, environments: { state: () => new Promise(() => {}) }, ...extra } });
@@ -188,7 +191,8 @@ describe("the Settings window", () => {
     expect(html).toMatch(/data-settings-page-open="devices"/);
     expect(html).toMatch(/<h2[^>]*>Devices<\/h2>/);
     expect(html).toContain('data-settings-block="phones"');
-    expect(html).toContain('data-settings-block="reach"');
+    const remoteHtml = render("remote");
+    expect(remoteHtml).toContain('data-settings-block="reach"');
   });
 
   it("on My Cloud's page in the window: Devices keeps its name and lists the Cloud's phones, and This app rows it can't reach say so", () => {

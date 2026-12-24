@@ -327,23 +327,42 @@ describe("bounded action announcement recovery", () => {
     expect(f.effects()).toEqual([]);
   });
 
-  it("marks a turn whose final reply came back after a failed step as partly done, and no other stop", async () => {
-    const run = async (reply: (response: Parameters<typeof answer>[0]) => void) => {
-      const f = await fixture((_body, response, round) => round === 1
-        ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")])
-        : reply(response));
+  it("keeps the reply from the failed step's own message, not a preamble or one that followed it", async () => {
+    const run = async (first: (response: Parameters<typeof sse>[0]) => void, reply: (response: Parameters<typeof sse>[0]) => void) => {
+      const f = await fixture((_body, response, round) => round === 1 ? first(response) : reply(response));
       await f.start({ approvalMode: "full" });
       const completed = await f.completed();
       return { completed, errors: f.recorder.events.filter((event) => event.type === "runtime.error") };
     };
-    const done = await run((response) => answer(response, "Here is the summary; one file could not be read."));
+    const failCall = (response: Parameters<typeof sse>[0]) => sse(response, [chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]);
+    const done = await run(
+      (response) => sse(response, [chunk({ content: "Here is the summary." }), chunk({ tool_calls: [toolCall("audit_fail")] }, "tool_calls")]),
+      (response) => answer(response, "One file could not be read."),
+    );
     expect(done.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(done.errors).toEqual([expect.objectContaining({ partial: true, terminal: true, message: expect.stringContaining("Stopped because the tool call") })]);
+    expect(done.errors[0]).not.toHaveProperty("refusedAfterReply");
+    // A reply that only reports the failure came after it: the turn stops the same way, and nothing stands as its result.
+    const late = await run(failCall, (response) => answer(response, "One file could not be read."));
+    expect(late.completed).toMatchObject({ ok: false, stopReason: "tool_error" });
+    expect(late.errors[0]).toMatchObject({ partial: true });
+    expect(late.errors[0]).not.toHaveProperty("refusedAfterReply");
     // A reply the provider cut off is not a finished one, even after a failed step.
-    const cut = await run((response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
+    const cut = await run(failCall, (response) => sse(response, [chunk({ content: "Here is the sum" }, "length")]));
     expect(cut.completed).toMatchObject({ ok: false, stopReason: "error" });
     expect(cut.errors).toHaveLength(1);
     expect(cut.errors[0]).not.toHaveProperty("partial");
+    // A preamble from an earlier round is not the reply beside the failed step.
+    const preamble = await fixture((_body, response, round) => round === 1
+      ? sse(response, [chunk({ content: "I'll inspect the terminal." }), chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call-write")] }, "tool_calls")])
+      : round === 2 ? sse(response, [chunk({ tool_calls: [toolCall("audit_fail", '{"name":"receipt","value":"done"}', "call-fail")] }, "tool_calls")])
+      : answer(response, "One file could not be read."));
+    await preamble.start({ approvalMode: "full" });
+    expect(await preamble.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
+    const preambleErrors = preamble.recorder.events.filter((event) => event.type === "runtime.error");
+    expect(preambleErrors[0]).toMatchObject({ partial: true });
+    expect(preambleErrors[0]).not.toHaveProperty("refusedAfterReply");
+    expect(preambleErrors[0]).toMatchObject({ message: expect.stringContaining("isn't proof") });
   });
 
   // Whether to run an operation again is the model's call under the engine's own permissions: the nudge only asks it not to.
@@ -1782,6 +1801,46 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools up front this turn; the rest are reached through the tool search.`,
         `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.`]);
   });
+});
+
+describe("signature-bearing tool-call IDs", () => {
+  it.each([642, 5_286].flatMap((length) => ["indexed", "indexless", "json"].map((mode) => ({ length, mode }))))(
+    "executes a $length-character $mode call and preserves its ID on continuation and second-turn replay", async ({ length, mode }) => {
+      const signature = "YWJj".repeat((length - 34) / 4);
+      const id = `call_${"a".repeat(18)}__thought__${signature}`;
+      const extra_content = { google: { thought_signature: signature } };
+      const call = { id, type: "function", function: { name: "audit_write", arguments: '{"name":"receipt","value":"done"}' }, extra_content };
+      const f = await fixture((_body, response, round) => {
+        if (round !== 1) return answer(response);
+        if (mode === "json") {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] }));
+        } else {
+          const slot = mode === "indexed" ? { index: 0 } : {};
+          sse(response, [
+            chunk({ tool_calls: [{ ...call, ...slot, function: { name: "audit_write", arguments: '{"name":"receipt",' } }] }),
+            chunk({ tool_calls: [{ ...slot, id, function: { arguments: '"value":"done"}' } }] }, "tool_calls"),
+          ]);
+        }
+      });
+      await f.start({ approvalMode: "full" });
+      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[1].messages.find((message) => message.role === "tool")).toMatchObject({ tool_call_id: id, content: expect.stringContaining("Stored receipt=done") });
+      expect(f.recorder.events.filter((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool").map((event) => event.itemId)).toEqual([id, id]);
+      const { turnId } = await f.start({ approvalMode: "full", text: "Summarize the receipt.", transcript: [
+        { role: "user", text: "Store the synthetic receipt." },
+        { role: "assistant", text: "The operation is complete." },
+      ] });
+      expect(await f.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      expect(f.requests).toHaveLength(3);
+      expect(f.requests[2].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[2].messages.find((message) => message.role === "tool")?.tool_call_id).toBe(id);
+      expect(f.effects()).toHaveLength(1);
+    },
+  );
 });
 
 describe("a provider that streams whole tool calls without an index", () => {

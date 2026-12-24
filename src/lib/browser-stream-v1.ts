@@ -195,6 +195,7 @@ export function createLiveStreamClient(botId: string, events: PreviewStreamEvent
   let source: EventSource | null = null;
   let viewerId = "";
   let heardAt = 0;
+  let heardHeartbeat = false;
   let attempts = 0;
   let generation = 0;
   let control: PreviewStreamControl | null = null;
@@ -268,6 +269,7 @@ export function createLiveStreamClient(botId: string, events: PreviewStreamEvent
     const query = withBrowserScope(params.size ? `?${params.toString()}` : "", scope);
     const live = new EventSource(`/api/bots/${encodeURIComponent(botId)}/browser/live${query}`);
     source = live;
+    heardHeartbeat = false;
     heardAt = Date.now();
     const listen = (name: string, handler: (data: Record<string, unknown>) => void) => live.addEventListener(name, (event) => {
       if (source !== live) return;
@@ -285,7 +287,10 @@ export function createLiveStreamClient(botId: string, events: PreviewStreamEvent
       drops.kick();
       if (size !== opening) sendSize();
     });
-    listen("heartbeat", () => { attempts = 0; });
+    listen("heartbeat", () => {
+      heardHeartbeat = true;
+      if (viewerId) attempts = 0;
+    });
     listen("frame", (data) => {
       if (!viewerId || typeof data.data !== "string" || typeof data.seq !== "number") return;
       const binary = atob(data.data);
@@ -338,7 +343,7 @@ export function createLiveStreamClient(botId: string, events: PreviewStreamEvent
   // Switching apps, sleep or a network change can drop the stream unnoticed or outlast the retries: check again on return.
   const wake = (focused: boolean) => {
     if (closed) return;
-    if (source && viewerId && Date.now() - heardAt > SILENT_MS) dropped(source, true);
+    if (source && (viewerId || heardHeartbeat) && Date.now() - heardAt > SILENT_MS) dropped(source, true);
     if (!focused || (retry === null && !(stopped && revivable))) return;
     if (retry !== null) clearTimeout(retry);
     stopped = false;

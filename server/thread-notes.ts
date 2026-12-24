@@ -12,13 +12,11 @@ import { passageMatcher, withoutExpired } from "./memory-entries.ts";
 import { botMemoryUpdate, withoutMentions, type BotMemoryResult } from "./memory-forget.ts";
 import { clearForgotten } from "./profile-learned.ts";
 import { MemoryStoreError, readMemoryDoc, threadNotesPath, writeMemoryDoc } from "./memory-store.ts";
-import { editMemoryText, memoryDate, workspaceDir, type MemoryUpdate, type MemoryUpdateOptions, type MemoryUpdateResult } from "./workspace.ts";
+import { editMemoryText, MEMORY_MATCH_CONFLICT, memoryDate, workspaceDir, type MemoryUpdate, type MemoryUpdateOptions, type MemoryUpdateResult } from "./workspace.ts";
 import { join } from "node:path";
 
 export const THREAD_NOTES_MAX_LINES = 100;
 export const THREAD_NOTES_MAX_BYTES = 12_000;
-
-export type MemoryScopeChoice = "thread" | "everywhere";
 
 interface ScopeTask {
   threadId: string;
@@ -87,7 +85,7 @@ export function updateThreadNotes(botId: string, threadId: string, update: Memor
   const current = readMemoryDoc(botId, path).text;
   const edit = editMemoryText(current, update, opts, botId);
   if (!edit.ok) {
-    return edit.code === "conflict" && update.action !== "supersede"
+    return edit.code === "conflict" && (update.action !== "supersede" || edit.error === MEMORY_MATCH_CONFLICT)
       ? { ...edit, error: "old_text must match exactly once in this conversation's notes. Re-read them and retry with a current, unique passage." }
       : edit;
   }

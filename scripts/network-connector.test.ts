@@ -3,16 +3,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { networkConnectorScript } from "../server/network-connector-script.ts";
 import { hostTimeout } from "../server/testing/host-timeout.ts";
-import { acceptTarget, allowed, MAX_UNSENT, MESSAGE_COST, shown, unsentMeter } from "./network-connector.mjs";
+import { acceptTarget, allowed, lingeringLinks, link, MAX_UNSENT, MESSAGE_COST, saveConfig, shown, unsentMeter } from "./network-connector.mjs";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -75,7 +75,61 @@ it("prints a host the Cloud sent with its control characters escaped", () => {
   expect(shown("evil\n2026-01-01T00:00:00Z open snipeit.corp:443")).toBe("evil\\u000a2026-01-01T00:00:00Z open snipeit.corp:443");
   expect(shown("\u001b[31mred")).toBe("\\u001b[31mred");
   expect(shown("x".repeat(400))).toHaveLength(253);
+  expect(shown("é".repeat(300)), "escaping never takes it past a name's length").toHaveLength(253);
+  expect(shown("\n".repeat(100), 20)).toBe("\\u000a\\u000a\\u000a\\u");
 });
+
+it("saves the secret into a new file only its owner reads, which replaces the old one whatever its permissions", () => {
+  const dir = temp();
+  const file = join(dir, "network-connector.json");
+  writeFileSync(file, "{}\n");
+  if (process.platform !== "win32") chmodSync(file, 0o644);
+  const before = statSync(file).ino;
+  saveConfig(file, { id: "nc_aaaaaaaaaaaa", secret: "fresh-secret" });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ id: "nc_aaaaaaaaaaaa", secret: "fresh-secret" });
+  if (process.platform !== "win32") {
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(file).ino, "a new file took its place: the old one never held the secret").not.toBe(before);
+  }
+  expect(readdirSync(dir)).toEqual(["network-connector.json"]);
+  // A file it can't write ends the program with a line, and leaves nothing behind.
+  const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => { throw new Error(`exit ${code}`); }) as never);
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => saveConfig(join(dir, "missing", "network-connector.json"), { secret: "s" })).toThrow("exit 1");
+    expect(said).toHaveBeenCalledWith(expect.stringContaining("Could not save"));
+  } finally {
+    exit.mockRestore();
+    said.mockRestore();
+  }
+  expect(readdirSync(dir)).toEqual(["network-connector.json"]);
+});
+
+it("counts a link it ended for silence until its connection really closes", async () => {
+  // A Cloud that answers the handshake, then neither sends nor reads anything.
+  const held: Socket[] = [];
+  const server = createHttpServer();
+  server.on("upgrade", (req, socket: Socket) => {
+    held.push(socket);
+    const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.pause();
+    socket.on("error", () => {});
+  });
+  cleanup.push(() => { for (const socket of held) socket.destroy(); });
+  const port = await listening(server);
+  const config = { cloud: `http://127.0.0.1:${port}`, id: "nc_aaaaaaaaaaaa", secret: "s", name: "Silent", allow: ["127.0.0.1:9"] };
+  expect(await link(config, { silentMs: 300, pingMs: 50 })).toEqual({ code: 1006, opened: true });
+  expect(lingeringLinks(), "its close was never read, so the connection is still open").toBe(1);
+  held[0]!.destroy();
+  await expect.poll(lingeringLinks, { timeout: 5_000 }).toBe(0);
+  // A link whose connection closes on its own is never counted.
+  const ended = link(config, { silentMs: 60_000, pingMs: 60_000 });
+  await expect.poll(() => held.length, { timeout: 5_000 }).toBe(2);
+  held[1]!.destroy();
+  expect((await ended).opened).toBe(true);
+  expect(lingeringLinks()).toBe(0);
+}, hostTimeout(30_000));
 
 // glibc reads a leading zero as octal: `127.0.010.1` is 127.0.8.1 there, outside the 127.0.10.0/24 that is listed. Only
 // Linux answers on every 127/8 address, so the real connection is tried there.
@@ -162,8 +216,10 @@ it("enrols without following a redirect, and leaves the saved secret readable on
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      if (JSON.parse(body).code === "ncc_moved") { res.writeHead(307, { location: `http://127.0.0.1:${otherPort}/steal` }).end(); return; }
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "nc_aaaaaaaaaaaa", secret: "fresh-secret", name: "Head office", sites: ["127.0.0.1:9"] }));
+      const { code } = JSON.parse(body);
+      if (code === "ncc_moved") { res.writeHead(307, { location: `http://127.0.0.1:${otherPort}/steal` }).end(); return; }
+      if (code === "ncc_bad") { res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "No such code\n2026-01-01T00:00:00.000Z enrolled as \"x\"" })); return; }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "nc_aaaaaaaaaaaa", secret: "fresh-secret", name: "Head\noffice", sites: ["127.0.0.1:9"] }));
     });
   });
   const port = await listening(cloud);
@@ -174,12 +230,17 @@ it("enrols without following a redirect, and leaves the saved secret readable on
   expect(moved.output()).toContain("The Cloud answered 307.");
   expect(elsewhere, "the code never went where the redirect pointed").toEqual([]);
 
+  // What the Cloud says is printed with its control characters escaped: it can't fake a line of this program's output.
+  const bad = await program(dir, ["--cloud", `http://127.0.0.1:${port}`, "--code", "ncc_bad"]);
+  expect(await bad.exited).toBe(1);
+  expect(bad.output()).toContain('No such code\\u000a2026-01-01T00:00:00.000Z enrolled as "x"');
+
   // An older config already there, readable by everyone: enrolling again narrows it as it writes the new secret.
   const file = join(dir, "network-connector.json");
   writeFileSync(file, "{}\n");
   if (process.platform !== "win32") chmodSync(file, 0o644);
   const enrolled = await program(dir, ["--cloud", `http://127.0.0.1:${port}`, "--code", "ncc_good"]);
-  await expect.poll(enrolled.output, { timeout: 20_000 }).toContain('enrolled as "Head office"');
+  await expect.poll(enrolled.output, { timeout: 20_000 }).toContain('enrolled as "Head\\u000aoffice"');
   expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ secret: "fresh-secret" });
   if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
 }, hostTimeout(60_000));

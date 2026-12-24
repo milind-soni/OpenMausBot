@@ -144,6 +144,16 @@ describe("the row before its frame runs", () => {
     expect(markup).toContain("Cups of coffee today");
   });
 
+  it("says why a live page stopped updating, and that its bot was asked to fix it, only while it is live", () => {
+    const held = { reason: "page-too-large" as const, detail: "index.html is 3000000 bytes", since: 1 };
+    const strip = (app: AppPayload) => /data-app-strip[^>]*>(.*?)<\/div>/.exec(renderToStaticMarkup(view(row(app))))?.[1] ?? "";
+    expect(strip(htmlPayload({ live: true, liveHeld: held }))).toContain("This page stopped updating: its index.html is over 2 MB.");
+    expect(strip(htmlPayload({ live: true, liveHeld: held }))).not.toContain("Pepper");
+    expect(strip(htmlPayload({ live: true, liveHeld: { ...held, reason: "missing", told: 2 } })))
+      .toContain("This page stopped updating: its folder was moved or deleted. Pepper was asked to fix it.");
+    expect(renderToStaticMarkup(view(row(htmlPayload({ liveHeld: held }))))).not.toContain("stopped updating");
+  });
+
   it("shows its text and why when nothing could be stored", () => {
     const markup = renderToStaticMarkup(view(row(htmlPayload({ doc: "", blocked: "too-large" }))));
     expect(markup).toContain('data-app-state="unavailable"');

@@ -13,8 +13,8 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
  * The bot box hides the data folder, uploads included, so an `<attached-file>` path would be unreadable there.
  * Each upload the text names is linked into the conversation's uploads folder (plan.ts boxUploadsDir), which the server
  * owns and every box of the conversation sees read-only, and the path is rewritten to it. The bot can read the upload but
- * never write it or swap the folder for a link. Only the text sent to the engine changes; with the box off, or a working
- * folder that is neither a conversation's own nor `turn`'s bot's own folder (a room's), nothing does.
+ * never write it or swap the folder for a link. Only the text sent to the engine changes, and only when the box is on
+ * and the workspace or server turn identifies the conversation.
  */
 export function attachmentsForBox(text: string, cwd: string | undefined, turn?: { botId: string; threadId: string }, boxed = botBox.enabled(), dataDir = DATA_DIR, attachmentsDir = ATTACHMENTS_DIR): string {
   if (!boxed || !cwd || !text.includes("<attached-")) return text;

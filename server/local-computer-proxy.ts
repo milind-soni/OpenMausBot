@@ -1,6 +1,7 @@
 // The descriptor and turn token travel in environment variables, never argv or logs.
 import { homedir } from "node:os";
 import { runMcpBridge } from "./mcp-bridge.ts";
+import { LIST_CACHE_ENV } from "./mcp-list-front.ts";
 import { augmentedPath } from "./env-path.ts";
 import { HOST_FILE_TOOLS, hostFileRelay } from "./host-file-tools.ts";
 import { localComputerCallQuery, localComputerRelay, localComputerResultLine } from "./local-computer-guidance.ts";
@@ -15,6 +16,7 @@ const {
   OMB_CONTROL_TOKEN: token,
   OMB_COMPUTER_JOURNAL: journal,
   OMB_HOST_FILES: hostFiles,
+  [LIST_CACHE_ENV]: listCache,
   ...childEnv
 } = process.env;
 
@@ -49,4 +51,5 @@ runMcpBridge({
   relay: fileRelay ? (call, child) => fileRelay(call) ?? screenRelay(call, child) : screenRelay,
   ...(fileRelay ? { ownTools: HOST_FILE_TOOLS } : {}),
   respawn: { stopped: COMPUTER_HELPER_STOPPED },
+  ...(listCache ? { listCache } : {}),
 });

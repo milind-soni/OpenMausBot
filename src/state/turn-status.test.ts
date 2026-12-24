@@ -163,3 +163,31 @@ describe("a thread's live turn", () => {
     expect(turnLive("y")).toEqual({ ended: false, status: null });
   });
 });
+
+describe("a turn's stages before its first word", () => {
+  it("says tools are connecting while a new engine starts, thinking once it is up, and gives way to the reply", () => {
+    note({ type: "turn.started", engineStart: "cold" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toEqual({ activity: "connecting" });
+    note({ type: "session.started", sessionId: "s" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toEqual({ activity: "thinking" });
+    note({ type: "content.delta", streamKind: "assistant_text", delta: "Hi" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toEqual({ activity: "reply" });
+  });
+
+  it("goes straight to thinking on an engine that was already up, and never covers a running step", () => {
+    note({ type: "turn.started", engineStart: "prestarted" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toBeNull();
+    note({ type: "session.started", sessionId: "s" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toEqual({ activity: "thinking" });
+    note({ type: "turn.progress", activity: "command", itemId: "c1" } as Partial<RuntimeEvent>);
+    note({ type: "session.started", sessionId: "s" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toMatchObject({ activity: "command" });
+  });
+});
+
+describe("an engine's start with no turn shown", () => {
+  it("says nothing of thinking for a thread whose turn it never saw start", () => {
+    note({ type: "session.started", sessionId: "s" } as Partial<RuntimeEvent>, "quiet");
+    expect(turnLive("quiet").status).toBeNull();
+  });
+});

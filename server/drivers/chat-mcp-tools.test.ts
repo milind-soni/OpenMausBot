@@ -453,7 +453,7 @@ describe("Chat MCP session", () => {
         const { failing, session, signal } = await pair(`if (message.method === "tools/call") { process.stderr.write("early line\\nboom with " + process.env.API_TOKEN + " and sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123\\n"); setTimeout(() => process.exit(3), 20); return; }`, { API_TOKEN: token });
         const result = await session.execute("audit_write", { value: "x" }, signal);
         expect(result.ok).toBe(false);
-        expect(result.text).toContain("MCP server exited before the session closed.");
+        expect(result.text).toContain("MCP server exited before the session closed (code 3).");
         expect(result.text).toContain("It last said: boom with [redacted]");
         expect(result.text).toContain('That was the MCP server "audit". It is stopped for the rest of this turn');
         expect(result.text).not.toContain(token);
@@ -465,6 +465,17 @@ describe("Chat MCP session", () => {
       } finally { warn.mockRestore(); }
     });
 
+    it("names the signal when the server is killed from outside", async () => {
+      const warn = warnings();
+      try {
+        const { session, signal } = await pair(`if (message.method === "tools/call") { process.kill(process.pid, "SIGKILL"); return; }`);
+        const result = await session.execute("audit_write", { value: "x" }, signal);
+        expect(result.ok).toBe(false);
+        // Windows has no signals: a process that kills itself there exits with code 1.
+        expect(result.text).toContain(`MCP server exited before the session closed (${process.platform === "win32" ? "code 1" : "SIGKILL"}).`);
+      } finally { warn.mockRestore(); }
+    });
+
     it("never runs a call again on a server that stopped, and says why", async () => {
       const warn = warnings();
       try {
@@ -472,7 +483,7 @@ describe("Chat MCP session", () => {
         await session.execute("audit_write", { value: "x" }, signal);
         const again = await session.execute("audit_write", { value: "x" }, signal);
         expect(again.ok).toBe(false);
-        expect(again.text).toContain('MCP server exited before the session closed. That was the MCP server "audit"');
+        expect(again.text).toContain('MCP server exited before the session closed (code 3). That was the MCP server "audit"');
         expect(failing.read().calls.filter((call) => call.method === "tools/call")).toHaveLength(1);
       } finally { warn.mockRestore(); }
     });
@@ -1804,6 +1815,21 @@ describe("Chat MCP servers starting in the background", () => {
     expect(names(session)).toEqual(["agents_write", "slow_write"]);
     expect(session.listedServers().sort()).toEqual(["agents", "slow"]);
     expect(await session.join()).toBeUndefined();
+  });
+
+  it("gives a conversation's first turn a grace for the other servers, and lets one still starting past it join later", async () => {
+    const agents = fixture();
+    const quick = fixture();
+    const go = gate();
+    const late = fixture(startsAfter(go));
+    const session = await mountChatTools({ agents: agents.server, custom: { quick: quick.server, late: late.server } }, agents.controller.signal, false, undefined, undefined,
+      undefined, undefined, undefined, undefined, { background: true, graceMs: 3_000 });
+    sessions.push(session);
+    session.definitions.push(ask);
+    expect(names(session)).toEqual(["agents_write", "quick_write", "ask_user"]);
+    writeFileSync(go, "");
+    expect(await joined(session)).toEqual([]);
+    expect(names(session)).toEqual(["agents_write", "quick_write", "late_write", "ask_user"]);
   });
 
   it("says when a server that was still starting is skipped", async () => {

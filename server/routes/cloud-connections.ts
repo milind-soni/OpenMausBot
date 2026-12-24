@@ -27,6 +27,8 @@ export interface ConnectionsAnswer {
   /** This server's own computer, which an MCP server that needs it is marked as running on. */
   computer: McpRunsOn;
   connections: ConnectionListing[];
+  /** Every key provider this server has a key for, by connection id, also one that is not listed because it stays here. */
+  heldKeys?: string[];
   /** The engines (instance ids) ready to run here now. */
   engines: string[];
   /** Programs a command-line MCP server may start that this server has. */

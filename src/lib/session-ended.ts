@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import { readSessionState } from "./session";
 import { forgetSharedSession } from "./session-reuse";
 
-export const SESSION_ENDED_REASON = "Your session ended. Pair this device again to keep using it.";
 const ENDED_KEY = "omb.session-ended";
 
 let ended = false;

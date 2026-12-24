@@ -35,7 +35,8 @@ export function useBotHasThreads(botId: string): boolean {
 export function HeaderThreadTabs({ bot }: { bot: Bot }) {
   const on = useFeature("threadTabs");
   if (!on) return null;
-  return <Strip bot={bot} tabs={stripTabs(bot)} active={openTabId(bot)} />;
+  // One strip per bot: another bot's tabs are not this one's closing and opening, so they must not fold away and widen in.
+  return <Strip key={bot.id} bot={bot} tabs={stripTabs(bot)} active={openTabId(bot)} />;
 }
 
 /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */

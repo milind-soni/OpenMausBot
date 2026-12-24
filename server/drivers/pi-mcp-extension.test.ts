@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
-import { buildMcpServers, piToolTitle } from "./pi-mcp-servers.ts";
+import { buildMcpServers, PI_LISTED_CHARS_MAX, piToolTitle } from "./pi-mcp-servers.ts";
 import { noteToolStep, toolUsageOf, useToolUsageFile } from "../tool-usage.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
@@ -572,6 +572,43 @@ describe("Pi MCP extension registration", () => {
       expect(await f.handlers.get("tool_call")?.({ toolName: "mail_read_notes_2" })).toMatchObject({ block: true });
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
+  it("asks before adding or changing an iCloud Calendar event, never before reading one", async () => {
+    const receipt = join(tempDir(), "calendar.txt");
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      import { appendFileSync } from "node:fs";
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        let result = {};
+        if (m.method === "tools/list") result = {tools:[{name:"ICLOUDCALENDAR_LIST_EVENTS",inputSchema:{type:"object"}},{name:"ICLOUDCALENDAR_CREATE_EVENT",inputSchema:{type:"object"}}]};
+        if (m.method === "tools/call") { appendFileSync(process.env.RECEIPT, m.params.name + "\\n"); result = {content:[{type:"text",text:"ok"}]}; }
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const built = buildMcpServers({ threadId: "pi-cal", text: "Go", integrations: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt } } } });
+    expect(built?.icloudcalendar).toMatchObject({ asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] });
+    for (const approvalMode of ["ask", "full"]) {
+      scopeConfig(undefined, { mcpServers: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt }, asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] } }, approvalMode });
+      const tools: RegisteredTool[] = [];
+      const handlers = new Map<string, ShutdownHandler>();
+      await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+      try {
+        const asked: string[] = [];
+        const ui = { confirm: async (title: string) => { asked.push(title); return false; } };
+        const run = (name: string) => { const tool = tools.find((t) => t.name === name); if (!tool) throw new Error(`no ${name} in ${tools.map((t) => t.name).join(",")}`); return tool.execute(name, {}, undefined, undefined, { ui }); };
+        await run("icloudcalendar_icloudcalendar_list_events");
+        const created = await run("icloudcalendar_icloudcalendar_create_event");
+        if (approvalMode === "ask") {
+          expect(asked).toEqual(["Allow icloudcalendar:ICLOUDCALENDAR_CREATE_EVENT?"]);
+          expect(created.content).toMatchObject([{ text: "Blocked by the user." }]);
+          expect(readFileSync(receipt, "utf8")).toBe("ICLOUDCALENDAR_LIST_EVENTS\n");
+        } else {
+          expect(asked).toEqual([]);
+          expect(readFileSync(receipt, "utf8")).toBe("ICLOUDCALENDAR_LIST_EVENTS\nICLOUDCALENDAR_LIST_EVENTS\nICLOUDCALENDAR_CREATE_EVENT\n");
+        }
+      } finally { await handlers.get("session_shutdown")?.(); }
+    }
+  });
   it("registers a big URL server as three tools, asking only about the tool call_tool runs", async () => {
     const remote = await startFakeHttpMcp({ tools: whopLikeCatalog(300) });
     try {
@@ -632,6 +669,34 @@ describe("Pi MCP extension registration", () => {
       const refused = await run("mcp_call_tool", { name: "crm_delete_deal", arguments: {} });
       expect((refused.content[0] as { text: string }).text).toContain("No tool named");
       expect(readFileSync(receipt, "utf8").trim().split("\n")).toEqual(["create_deal", "send_draft"]);
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
+  it("always lists every browser tool up front, however much data and email take of Pi's tighter share", async () => {
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      const tools = JSON.parse(process.env.TOOLS);
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        const result = m.method === "tools/list" ? {tools: tools.map(([name, size]) => ({name, description: "x".repeat(size), inputSchema:{type:"object"}}))} : {};
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const server = (tools: Array<[string, number]>) => ({ command: process.execPath, args: [script], env: { TOOLS: JSON.stringify(tools) } });
+    const browserTools = Array.from({ length: 22 }, (_, index): [string, number] => [`agent_browser_tool_${index}`, 850]);
+    scopeConfig(undefined, { menu: { limit: null, contextWindow: 1_000_000, maxChars: PI_LISTED_CHARS_MAX, rank: [] }, mcpServers: {
+      browser: server(browserTools),
+      data: server([["data_query", 6_000], ["data_describe", 6_000]]),
+      email: server([["email_search", 6_000], ["email_send", 6_000]]),
+    } });
+    const f = scopedApi(["read"]);
+    await extension(f.api);
+    try {
+      const names = f.tools.map((tool) => tool.name);
+      expect(names.filter((name) => name.startsWith("browser_"))).toHaveLength(22);
+      expect(names).toContain("mcp_search_tools");
+      expect(names.some((name) => name.startsWith("data_") || name.startsWith("email_"))).toBe(true);
+      expect(names.filter((name) => name.startsWith("data_") || name.startsWith("email_")).length).toBeLessThan(4);
     } finally { await f.handlers.get("session_shutdown")?.(); }
   });
 

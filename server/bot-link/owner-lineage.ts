@@ -1,6 +1,5 @@
-// What may be sent across a link (server/bot-link/link.ts) once a person's places work together
-// (`features.placesWorkTogether` on this place; off, everything here answers "send", as before): only work whose lineage
-// started with the person who owns these places. The receiving place takes what a link carries as that person's own
+// What may be sent across a link (server/bot-link/link.ts) between a person's places, which always work together: only
+// work whose lineage started with the person who owns these places. The receiving place takes what a link carries as that person's own
 // work, so work that a webhook, a Bot API key, an outside runtime or someone else's sign-in started stays in the place it
 // started in.
 //
@@ -27,8 +26,6 @@ type Run = Pick<RoutineRun, "triggerSource" | "eventSource" | "waitSetBy">;
 export interface StartingLine { role?: string; kind?: string; webhookPost?: unknown; via?: string; relayed?: boolean }
 
 export interface OwnerLineageDeps {
-  /** The person's places work together here (`features.placesWorkTogether`). Off: nothing is kept back. */
-  on(): boolean;
   /** Nobody but the owner can sign in to this place now. Off a Cloud a guest's line is not told apart from the owner's,
    * so while someone else can, nothing is sent. */
   single(): boolean;
@@ -50,18 +47,14 @@ const ownersWait = (run: Run | null | undefined): boolean => Boolean(run) && run
 export function createOwnerLineage(deps: OwnerLineageDeps) {
   const placeWide = (): string | null => (deps.single() ? null : LINK_OTHERS_SIGN_IN);
   return {
-    /** The rules for what is sent hold here now. */
-    on: (): boolean => deps.on(),
     /** A bot's turn in `threadId` hands work to a bot of another place: why it stays, or null. `external`: the caller is
      * an outside runtime, not one of this place's own turns. */
     turn(input: { threadId: string; handoffId?: string; external?: boolean }): string | null {
-      if (!deps.on()) return null;
       if (input.external || outsideRun(deps.run(input.threadId)) || deps.guest(input.threadId, input.handoffId) || deps.api(input.threadId)) return LINK_NOT_OWNERS;
       return placeWide();
     },
     /** A room's turn for a member of another place, for what was just said in `threadId`: why it stays, or null. */
     room(threadId: string): string | null {
-      if (!deps.on()) return null;
       const line = deps.lastLine(threadId);
       if (line?.webhookPost || line?.via === "api" || line?.relayed || outsideRun(deps.run(threadId)) || deps.guest(threadId)) return LINK_NOT_OWNERS;
       return placeWide();
@@ -69,7 +62,7 @@ export function createOwnerLineage(deps: OwnerLineageDeps) {
     /** As a hand-off leaves, whoever queued it: the origin the runtime recorded for it, and the conversation its root
      * runs in. Why it stays, or null. */
     recorded(source: string | undefined, rootThreadId: string | undefined): string | null {
-      if (!deps.on() || !notOwnersSource(source)) return null;
+      if (!notOwnersSource(source)) return null;
       return source === "webhook" && rootThreadId !== undefined && ownersWait(deps.run(rootThreadId)) ? null : LINK_NOT_OWNERS;
     },
   };

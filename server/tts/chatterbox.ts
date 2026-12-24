@@ -2,6 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { Audio, Voice } from "./elevenlabs.ts";
+import { readAudioBody } from "./audio-body.ts";
 
 export const DEFAULT_MODEL = "chatterbox-turbo";
 
@@ -131,5 +132,5 @@ export async function synthesizeChatterbox(
         : header.startsWith("audio/")
           ? header
           : "audio/wav";
-  return { bytes: new Uint8Array(await res.arrayBuffer()), mime };
+  return { bytes: await readAudioBody(res, "speech"), mime };
 }

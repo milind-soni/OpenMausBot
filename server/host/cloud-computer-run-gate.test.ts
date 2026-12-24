@@ -1,9 +1,21 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { RUN_COMPUTER_LINES, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
+import { RUN_COMPUTER_LINES, RUN_WAKE_PASSING_LIMITS, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
+import type { WakeMiss } from "../boat-wake.ts";
+import { createCloudComputerLifecycle } from "./cloud-computer-lifecycle.ts";
 import { createRunComputerGate, RUN_COMPUTER_WAIT_MS } from "./cloud-computer-run-gate.ts";
+
+/** A wait that read the computer asleep for its whole budget, resumes answered "not yet". */
+const ASLEEP: WakeMiss = { boxId: "bx_23456789", began: 0, at: Date.now() + 60_000, state: "archived", stateMs: 150_000, resumes: 60, resume: { status: 409, code: "resume_in_progress" } };
+/** The lifecycle's wake around a fake provider wake (`ready`), with what its wait saw (`miss`). */
+const wakeWith = (ready: () => Promise<{ id: string; state: string } | null>, miss: WakeMiss | null = ASLEEP) =>
+  createCloudComputerLifecycle({ cfg: () => ({}) as never, log: () => {}, ready: async () => ready(), missOf: () => miss,
+    file: join(mkdtempSync(join(tmpdir(), "omb-gate-")), "cloud-computer-lifecycle.json") }).wake;
 
 const RUN = { routineId: "routine-1", botId: "bot-1", target: "bot", runOn: "cloud" };
 
@@ -14,7 +26,7 @@ function harness(over: { state?: string; answers?: (wait: number) => boolean; wa
   const gate = createRunComputerGate({
     computerOf: () => "bot-1",
     find: async () => { seen.finds++; if (over.findThrows !== undefined) throw over.findThrows; return world.machine; },
-    wake: async () => { seen.wakes++; if (over.wakeThrows !== undefined) throw over.wakeThrows; return over.wakes === false ? null : { id: "bx_23456789", state: "idle" }; },
+    wake: wakeWith(async () => { seen.wakes++; if (over.wakeThrows !== undefined) throw over.wakeThrows; return over.wakes === false ? null : { id: "bx_23456789", state: "idle" }; }),
     awaitAnswer: async (_boxId, opts): Promise<BoatAnswer> => {
       seen.waits.push(opts.woke);
       seen.signals.push(opts.signal);
@@ -214,7 +226,7 @@ describe("an unattended run and its cloud computer", () => {
   it("reads the verdict once more when the recovery has ended, so a reason written a moment later is not missed", async () => {
     let reads = 0;
     const gate = createRunComputerGate({
-      computerOf: () => "bot-1", find: async () => ({ id: "bx_23456789", state: "idle" }), wake: async () => null,
+      computerOf: () => "bot-1", find: async () => ({ id: "bx_23456789", state: "idle" }), wake: wakeWith(async () => null),
       awaitAnswer: async () => ({ ok: false, phase: "waking", waitedMs: 90_000 }),
       // Nothing at the first read; written by the time the state reads as ended.
       verdict: () => (++reads >= 2 ? "restart-failed" : null), recoveryState: () => "needs-person",
@@ -264,5 +276,50 @@ describe("an unattended run and its cloud computer", () => {
     h.world.routine = null;
     h.gate.callSettled("bot-1", "thread-2", false);
     expect(h.gate.turnEnded("thread-2", true)).toBeNull();
+  });
+});
+
+describe("a run whose cloud computer did not wake, by why", () => {
+  const gateWith = (wake: ReturnType<typeof wakeWith>, lines: string[] = []) => {
+    const gate = createRunComputerGate({
+      computerOf: () => "bot-1", find: async () => ({ id: "bx_23456789", state: "archiving" }), wake,
+      awaitAnswer: async (): Promise<BoatAnswer> => ({ ok: true, waitedMs: 0 }), verdict: () => null, recoveryState: () => null, used: () => {},
+      routineOf: () => "routine-1", log: (line) => { lines.push(line); }, now: () => 0,
+    });
+    gate.callSettled("bot-1", "thread-1", true);
+    return gate;
+  };
+  const refusal = (status: number, body: Record<string, unknown>) =>
+    Object.assign(new Error(String(body.message ?? "refused")), { boatStatus: status, boatLimit: body, wakeAnswer: { status, ...body } });
+
+  it("keeps the plain line for a computer that stayed stopping, and logs what the wait saw and why", async () => {
+    const lines: string[] = [];
+    const stuck: WakeMiss = { ...ASLEEP, state: "archiving", resumes: 1, takeBack: true };
+    await expect(gateWith(wakeWith(async () => null, stuck), lines).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
+    expect(lines).toEqual([`routine routine-1: its cloud computer (bot-1) was not ready: ${RUN_COMPUTER_LINES.noWake} [still_stopping (retry later): the provider read it archiving for 150 s; 1 resume sent (one taken back while archiving), the last answered 409 resume_in_progress]`]);
+  });
+
+  it("says the plan's own limit, from a relay with typed reasons and from one without, and does not try again", async () => {
+    const body = { code: "limit_reached", reason: "hours_used", plan: "Team", limit: 300, used: 300.2, resetsAt: "2027-01-01T00:00:00.000Z", message: "Your Team plan's 300 cloud computer hours for December are used up." };
+    const line = runWakeLimitedLine("This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
+    expect(line).toBe("The cloud computer did not wake, so this run did not start. This Cloud's cloud computer hours for this month are used up; they reset on 1 January.");
+    await expect(gateWith(wakeWith(async () => { throw refusal(429, body); })).prepare(RUN)).resolves.toBe(line);
+    await expect(gateWith(wakeWith(async () => { throw refusal(429, { ...body, wake: { reason: "plan_hours", retry: "later", newComputerHelps: false } }); })).prepare(RUN)).resolves.toBe(line);
+    // The plan's computers all in use, or its use not checkable: said as that limit, and tried again (RUN_WAKE_PASSING_LIMITS).
+    await expect(gateWith(wakeWith(async () => { throw refusal(429, { code: "limit_reached", reason: "at_once", plan: "Personal", limit: 1, used: 1 }); })).prepare(RUN)).resolves.toBe(RUN_WAKE_PASSING_LIMITS[0]);
+    await expect(gateWith(wakeWith(async () => { throw refusal(503, { code: "usage_unavailable", reason: "usage_unavailable" }); })).prepare(RUN)).resolves.toBe(RUN_WAKE_PASSING_LIMITS[1]);
+    // Starts made too often lift in minutes: the plain line, which is tried again.
+    await expect(gateWith(wakeWith(async () => { throw refusal(429, { code: "limit_reached", reason: "too_many_starts", window: "minute" }); })).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
+  });
+
+  it("says the plan's limit, and does not try again, when only the take-back's answer said it (no refusal ended the wait)", async () => {
+    const limited: WakeMiss = { ...ASLEEP, state: "archiving", resumes: 1, takeBack: true, resume: { status: 429, code: "limit_reached", reason: "hours_used" } };
+    await expect(gateWith(wakeWith(async () => null, limited)).prepare(RUN)).resolves.toBe(runWakeLimitedLine("This Cloud's cloud computer hours for this month are used up."));
+  });
+
+  it("says the provider refused a computer that cannot wake as it is, and lets the run's turn make a new one when it is gone", async () => {
+    const cannot: WakeMiss = { ...ASLEEP, resumes: 4, resume: { status: 409, code: "resume_failed", cannotWake: true } };
+    await expect(gateWith(wakeWith(async () => null, cannot)).prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.wakeRefused);
+    await expect(gateWith(wakeWith(async () => null, null)).prepare(RUN)).resolves.toBeNull();
   });
 });

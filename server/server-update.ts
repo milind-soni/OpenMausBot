@@ -141,6 +141,7 @@ export function runOf(pending: PendingUpdate | null, last: HostRun | null, versi
 
 export function serverUpdateStatus(input: {
   install: InstallKind;
+  serverRoot?: string;
   check: UpdateCheck | null;
   facts: HostFacts;
   pending: PendingUpdate | null;
@@ -167,7 +168,7 @@ export function serverUpdateStatus(input: {
     };
     return { ...base, ...own, ...extra, mode: runner.held ? "held" : "button" };
   }
-  const command = check?.command ?? updateCommand(install)?.command;
+  const command = check?.command ?? updateCommand(install, undefined, undefined, input)?.command;
   return { ...base, ...extra, mode: "command", ...(command ? { command } : {}) };
 }
 
@@ -181,6 +182,7 @@ export function createServerUpdater(options: {
   dir: string | undefined;
   dataDir: string;
   install: InstallKind;
+  serverRoot?: string;
   version: string;
   check(): Promise<UpdateCheck>;
   activeTurns(): number;
@@ -195,7 +197,7 @@ export function createServerUpdater(options: {
     const check = await options.check().catch(() => null);
     const facts = readHostFacts(options.dir);
     const pending = readPending(options.dataDir);
-    const answer = serverUpdateStatus({ install: options.install, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable });
+    const answer = serverUpdateStatus({ install: options.install, serverRoot: options.serverRoot, check, facts, pending, version: options.version, activeTurns: options.activeTurns(), now: now(), followsStable: options.followsStable });
     // A request the host never took is withdrawn, so a runner switched on later does not act on an old press.
     if (answer.run?.outcome === "not-started" && requestFile) rmSync(requestFile, { force: true, recursive: true });
     return answer;

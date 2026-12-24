@@ -136,6 +136,11 @@ describe("turnNowPhrases: what the status line says is happening now", () => {
     expect(turnNowPhrases({ activity: "thinking" }, waiting)?.phrases[0]).toBe("Thinking");
   });
 
+  it("says a new engine is connecting its tools, in both looks of the line", () => {
+    expect(turnNowPhrases({ activity: "connecting" })?.phrases).toEqual(["Connecting tools…"]);
+    expect(friendlyNowPhrases({ activity: "connecting" }).phrases).toEqual(["Connecting tools…"]);
+  });
+
   it("names the file being written and how much, from the engine's own report", () => {
     expect(turnNowPhrases({ activity: "write", itemId: "w", file: "index.html", bytes: 14 * 1024 + 9 })).toMatchObject({ phrases: ["Writing index.html"], size: "14 KB" });
     expect(turnNowPhrases({ activity: "edit", file: "app.ts", bytes: 3 * 1024 * 1024 + 300_000 })).toMatchObject({ phrases: ["Editing app.ts"], size: "3.2 MB" });

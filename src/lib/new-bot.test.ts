@@ -10,7 +10,7 @@ import type { Action, Bot } from "@/state/store";
 import { setTeamChats } from "@/state/team-chats";
 import { setTeamPeople, type TeamPeople } from "@/state/team-people";
 import { botLimitReason, closeBotLimit, createdPausedBot } from "./bot-limit";
-import { makeNewBot, setNewBotNameAsker, type BotDefaultsAnswer, type NewBotAnswer } from "./new-bot";
+import { startingTemplate, makeNewBot, setNewBotNameAsker, type BotDefaultsAnswer, type NewBotAnswer } from "./new-bot";
 import { teamSide } from "@/state/team-side";
 
 const ME = { email: "ada@acme.test", name: "Ada", role: "member", you: true as const };
@@ -228,4 +228,27 @@ describe("New bot", () => {
     expect(calls).toEqual([{ method: "POST", path: "/api/bots", body: { section: "Sales" } }]);
     expect(sent.map((action) => action.type)).toEqual(["botAdded"]);
   });
+});
+
+it("omits persistent only when seeding the defaults editor", () => {
+  const model = { instanceId: "codex", model: "astra" };
+  const answer: BotDefaultsAnswer = { defaults: { profile: {}, memory: {}, skills: [], routines: [] },
+    modelSelection: { ...model, effort: "persistent" }, suggestedName: "Scout" };
+  expect(startingTemplate(answer, false).profile.modelSelection).toEqual(model);
+  expect(startingTemplate(answer, true).profile.modelSelection).toEqual({ ...model, effort: "persistent" });
+});
+
+it("restores Persistent on creation from the mirrored template without changing the editor", async () => {
+  const model = { instanceId: "codex", model: "astra" };
+  const answer: BotDefaultsAnswer = { defaults: { profile: { modelSelection: model }, memory: {}, skills: [], routines: [] },
+    modelSelection: { ...model, effort: "persistent" }, suggestedName: "Scout" };
+  const { request, created } = server(answer);
+  await newBot(request);
+  expect(created()).toMatchObject({ modelSelection: answer.modelSelection });
+  expect(startingTemplate(answer, false).profile.modelSelection).toEqual(model);
+  for (const override of [{ ...model, effort: "high" as const }, { ...model, variant: "fast" },
+    { ...model, instanceId: "other" }, { ...model, model: "other" }]) {
+    answer.defaults.profile.modelSelection = override;
+    expect(startingTemplate(answer, true).profile.modelSelection).toEqual(override);
+  }
 });

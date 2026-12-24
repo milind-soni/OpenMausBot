@@ -156,7 +156,7 @@ export function createPerfHost(deps: PerfHostDeps) {
     footprints,
     /** Every bot's footprint at the last sample, for the admin's read (routes/perf-diagnostics.ts). */
     bots: (): BotFootprintReport | null => (windows ? null : guarded("bots", () => botReport(), null)),
-    noteHeld: (threadId: string, why: "plan-limit" | "memory") => guarded("held", () => timings.noteHeld(threadId, why), undefined),
+    noteHeld: (threadId: string, why: "plan-limit" | "cloud-limit" | "memory") => guarded("held", () => timings.noteHeld(threadId, why), undefined),
     noteFailover: (threadId: string, why: FailoverWhy) => guarded("failover", () => timings.noteFailover(threadId, why), undefined),
     noteNotStarted: (threadId: string, turnId: string | null, refusal?: Refusal) => guarded("refused", () => timings.noteNotStarted(threadId, turnId, refusal), undefined),
     /** Times one direct turn's setup; its laps go to `noteSetup` just before the engine is asked. */

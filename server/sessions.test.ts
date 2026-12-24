@@ -16,14 +16,16 @@ import {
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_MAX_TTL_MS,
   PAIRING_CODE_TTL_MS,
-  pairingRequest,
   SESSION_TTL_MS,
   SessionRegistry,
   STREAM_TICKET_TTL_MS,
   SESSION_MAX_AGE_MS,
   cookieMaxAgeSeconds,
   daysMs,
+  ENDED_KEEP_MS,
+  ENDED_MAX,
 } from "./sessions.ts";
+import { pairingRequest } from "./pairing-request.ts";
 import { userError } from "./user-errors.ts";
 
 let dir: string;
@@ -90,6 +92,20 @@ describe("the native-app encoding of a pairing window", () => {
   it("mints a fresh credential for every window", () => {
     const seen = new Set([...Array(20)].map(() => registry.openPairing().credential));
     expect(seen.size).toBe(20);
+  });
+});
+
+describe("a sign-in issued for a few minutes", () => {
+  it("ends when its minutes are up, however often it is used, and says so on disk", () => {
+    const issued = registry.issue({ label: "Pairing Box", scopes: ["admin", "client"], userId: "bot-link-invite:box", expiresInMs: 10 * 60_000 });
+    const token = issued.token;
+    expect(issued.session.expiresAt).toBe(clock + 10 * 60_000);
+    clock += 9 * 60_000;
+    expect(registry.authenticate(token)?.id).toBe(issued.session.id);
+    expect(registry.renew(issued.session.id)).toBe(false);
+    expect(JSON.parse(readFileSync(file(), "utf8")).sessions.find((one: { id: string }) => one.id === issued.session.id)).toMatchObject({ fixedTerm: true, expiresAt: issued.session.expiresAt });
+    clock += 60_001;
+    expect(registry.authenticate(token)).toBeNull();
   });
 });
 
@@ -920,5 +936,199 @@ describe("whether someone other than the server's own person has signed in", () 
   it("counts a guest who opened their link", () => {
     pair({ scopes: ["client"], label: "Guest", audience: "guest" });
     expect(registry.hasOtherPeople()).toBe(true);
+  });
+
+  it("says a guest may sign in while a link made for one is open, but not for the person's own link", () => {
+    registry.openPairing({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.guestMaySignIn()).toBe(false);
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasGuests(), "nobody has signed in yet").toBe(false);
+    expect(registry.guestMaySignIn()).toBe(true);
+  });
+
+  it("says a guest may sign in through a chat-only code or device not marked as the person's own", () => {
+    registry.openPairing({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    expect(registry.guestMaySignIn(), "a full-access code is the person's own").toBe(false);
+    const opened = registry.openPairing({ scopes: ["client"], label: "CLI client" });
+    expect(registry.guestMaySignIn(), "an open chat-only code").toBe(true);
+    registry.exchange({ code: opened.code, label: "CLI client", source: "cli" });
+    expect(registry.guestMaySignIn(), "a chat-only device that signed in").toBe(true);
+  });
+
+  it("does not count a team member's chat-only code as a guest", () => {
+    registry.openPairing({ scopes: ["client"], label: "Ben's phone", member: { email: "ben@acme.test", role: "member" } });
+    expect(registry.guestMaySignIn()).toBe(false);
+  });
+});
+
+describe("a copy of MausBot (an installation)", () => {
+  const MBX = "mbx_" + "A".repeat(22), OTHER = "mbx_" + "B".repeat(22);
+  type Open = Parameters<SessionRegistry["openPairing"]>[0];
+  /** `presents`: the installation the exchange names; null names none. */
+  const pair = (opts: Open = {}, presents: string | null = opts.installation ?? null) => {
+    const { code } = registry.openPairing({ label: "MausBot (Chrome)", ...opts });
+    return registry.exchange({ code, label: "", source: "a", ...(presents === null ? {} : { installation: presents }) });
+  };
+  const token = (result: ReturnType<typeof pair>) => { if (!result.ok) throw new Error(result.error); return result.token; };
+  const refusedAsRemoved = (open: () => unknown) => {
+    try { open(); } catch (error) { return (error as { code?: unknown; status?: unknown }).code === "installation_removed" && (error as { status?: unknown }).status === 403; }
+    return false;
+  };
+
+  it("redeems a bound code only for its own installation, and an ordinary code never makes a MausBot session", () => {
+    expect(pair({ installation: MBX }, OTHER)).toMatchObject({ ok: false, status: 401, code: "pairing_code_wrong" });
+    expect(pair({ installation: MBX }, null)).toMatchObject({ ok: false, code: "pairing_code_wrong" });
+    const paired = pair({ installation: MBX });
+    expect(paired.ok && paired.session.installation).toBe(MBX);
+    const unbound = pair({}, OTHER);
+    expect(unbound.ok, "the device pairs").toBe(true);
+    expect(unbound.ok && unbound.session.installation, "but claiming a copy's ID on redeem makes it no copy of MausBot").toBeUndefined();
+    const { code } = registry.openPairing({ label: "Pasted" });
+    const pasted = registry.exchange({ code, label: "", source: "a", installation: MBX, fromExtension: true });
+    expect(pasted.ok && pasted.session.installation, "a pasted code redeemed from MausBot's own origin is that copy's, so its gate holds").toBe(MBX);
+    registry.revokeInstallation(OTHER);
+    const again = registry.openPairing({ label: "Pasted" });
+    expect(registry.exchange({ code: again.code, label: "", source: "a", installation: OTHER, fromExtension: true }), "and a removed copy can't come back that way").toMatchObject({ ok: false, code: "installation_removed" });
+  });
+
+  it("refuses an installation that is not one, and renewal without an installation", () => {
+    expect(pairingRequest({ installation: "mbx_nope" })).toHaveProperty("error");
+    expect(pairingRequest({ renewal: true })).toHaveProperty("error");
+    expect(pairingRequest({ installation: MBX, renewal: true })).toEqual({ installation: MBX, renewal: true });
+    expect(pairingRequest({ installation: MBX, restore: true }), "no HTTP body lifts a removal").toEqual({ installation: MBX });
+  });
+
+  it("a removal sticks: no code, renewal or not, pairs the copy again until a fresh sign-in this place trusts", () => {
+    const one = token(pair({ installation: MBX })), two = token(pair({ installation: MBX }));
+    const kept = token(pair({ installation: OTHER }));
+    const open = registry.openPairing({ installation: MBX });
+    expect(registry.revokeInstallation(MBX)).toBe(2);
+    expect(registry.authenticate(one)).toBeNull();
+    expect(registry.authenticate(two)).toBeNull();
+    expect(registry.authenticate(kept)).not.toBeNull();
+    expect(registry.exchange({ code: open.code, label: "", source: "b", installation: MBX }).ok, "its open codes closed").toBe(false);
+    expect(registry.sessionEnd(one)).toBe("installation_removed");
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "a renewal").toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX })), "an unmarked code").toBe(true);
+    registry.close();
+    registry = new SessionRegistry({ file: file(), now: () => clock });
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "the removal survives a restart").toBe(true);
+    expect(registry.sessionEnd(one), "and so does why its sessions ended").toBe("installation_removed");
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true, restore: true })), "a renewal never restores").toBe(true);
+    expect(pair({ installation: MBX, restore: true }).ok, "a fresh sign-in this place trusts lifts it").toBe(true);
+    expect(pair({ installation: MBX, renewal: true }).ok).toBe(true);
+  });
+
+  it("refuses at redeem a code for a copy removed after the code was made, and never lifts the removal there", () => {
+    const { code } = registry.openPairing({ installation: MBX, member: { email: "a@example.com", role: "member" } });
+    registry.revokeInstallation(MBX, "b@example.com");
+    expect(registry.exchange({ code, label: "", source: "a", installation: MBX }).ok, "another member's removal leaves this code").toBe(true);
+    const later = registry.openPairing({ installation: MBX, member: { email: "a@example.com", role: "member" } });
+    registry.revokeInstallation(MBX);
+    expect(registry.exchange({ code: later.code, label: "", source: "a", installation: MBX }).ok, "the removal closed it").toBe(false);
+  });
+
+  it("removes a copy for one Team Cloud member only, so a teammate who learns the ID ends nobody else's", () => {
+    const ada = { email: "ada@example.com", role: "member" as const }, bo = { email: "bo@example.com", role: "member" as const };
+    const adas = token(pair({ installation: MBX, member: ada })), bos = token(pair({ installation: MBX, member: bo }));
+    expect(registry.revokeInstallation(MBX, "ADA@example.com ")).toBe(1);
+    expect(registry.authenticate(adas)).toBeNull();
+    expect(registry.authenticate(bos), "the teammate's session of the same ID lives on").not.toBeNull();
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, member: ada, renewal: true }))).toBe(true);
+    expect(pair({ installation: MBX, member: bo, renewal: true }).ok, "and their renewals still pair").toBe(true);
+    expect(pair({ installation: MBX, member: ada, restore: true }).ok, "the member's own fresh sign-in lifts theirs").toBe(true);
+  });
+
+  it("one person's fresh sign-in lifts a removal for them alone: the owner's removal still holds for everyone else", () => {
+    const bob = { email: "bob@example.com", role: "member" as const };
+    registry.revokeInstallation(MBX);
+    expect(pair({ installation: MBX, member: bob, restore: true }).ok, "Bob signed this copy in again himself").toBe(true);
+    expect(pair({ installation: MBX, member: bob, renewal: true }).ok, "so it renews for him").toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "the owner's removal still holds for the owner").toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, member: { email: "cy@example.com", role: "member" }, renewal: true })), "and for anyone else").toBe(true);
+    registry.close();
+    registry = new SessionRegistry({ file: file(), now: () => clock });
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "after a restart too").toBe(true);
+    expect(pair({ installation: MBX, member: bob, renewal: true }).ok).toBe(true);
+    expect(pair({ installation: MBX, restore: true }).ok, "the owner's own fresh sign-in lifts it for everyone").toBe(true);
+    expect(pair({ installation: MBX, renewal: true }).ok).toBe(true);
+  });
+
+  it("an account sign-in this place makes itself lifts the removal for that person", () => {
+    registry.revokeInstallation(MBX);
+    registry.issue({ label: "MausBot (Chrome)", scopes: ["client"], email: "a@example.com", installation: MBX });
+    expect(pair({ installation: MBX, account: { email: "A@example.com" }, renewal: true }).ok).toBe(true);
+    expect(refusedAsRemoved(() => registry.openPairing({ installation: MBX, renewal: true })), "not for anyone else").toBe(true);
+  });
+
+  it("lists a copy by an opaque key, never its installation ID, and Devices removes the whole copy", () => {
+    const first = pair({ installation: MBX });
+    pair({ installation: MBX });
+    expect(first.ok && first.session.installation, "the copy that redeemed learns its own").toBe(MBX);
+    const listed = registry.list().filter((s) => s.installation);
+    expect(listed).toHaveLength(2);
+    expect(JSON.stringify(registry.list())).not.toContain(MBX);
+    expect(listed[0]!.installation).toMatch(/^mbg_[\w-]{22}$/);
+    expect(listed[1]!.installation, "one copy shows as one device").toBe(listed[0]!.installation);
+    const plain = registry.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    expect(registry.removeDevice(first.ok ? first.session.id : "")).toBe(true);
+    expect(registry.list().some((s) => s.installation), "both of the copy's sessions ended").toBe(false);
+    expect(registry.removeDevice(plain.session.id)).toBe(true);
+  });
+});
+
+describe("why a session credential stopped working", () => {
+  it("tells expired, signed out, unknown, and team changes apart", () => {
+    const { code } = registry.openPairing({ label: "Phone", tokenTtlMs: 60_000 });
+    const short = registry.exchange({ code, label: "", source: "a" });
+    if (!short.ok) throw new Error(short.error);
+    clock += 60_001;
+    expect(registry.authenticate(short.token)).toBeNull();
+    expect(registry.sessionEnd(short.token), "still on file, past its time").toBe("session_expired");
+    registry.openPairings();
+    expect(registry.sessionEnd(short.token), "pruned, remembered").toBe("session_expired");
+    const signedOut = registry.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    registry.revoke(signedOut.session.id);
+    expect(registry.sessionEnd(signedOut.token)).toBe("session_revoked");
+    expect(registry.sessionEnd("omb_sess_never")).toBe("session_unknown");
+
+    const ada = { email: "ada@acme.test", role: "member" as const };
+    const paired = (member: { email: string; role: "member" | "admin" }) => {
+      const opened = registry.openPairing({ scopes: ["client"], member });
+      const result = registry.exchange({ code: opened.code, label: "Desktop", source: "a" });
+      if (!result.ok) throw new Error(result.error);
+      return result.token;
+    };
+    const asMember = paired(ada);
+    registry.revokeMember(ada.email, "admin");
+    expect(registry.sessionEnd(asMember)).toBe("session_role_changed");
+    const again = paired(ada);
+    registry.revokeMember(ada.email);
+    expect(registry.sessionEnd(again)).toBe("team_left");
+    const bo = { email: "bo@acme.test", role: "member" as const };
+    const lapsed = paired(bo);
+    clock += 400 * 24 * 3_600_000;
+    registry.revokeMember(bo.email);
+    expect(registry.sessionEnd(lapsed), "a session that had already run out, then its person left: the team-left page").toBe("team_left");
+  });
+
+  it("forgets an end after thirty days, and keeps at most the newest ten thousand", () => {
+    const old = registry.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    registry.revoke(old.session.id);
+    clock += ENDED_KEEP_MS;
+    expect(registry.sessionEnd(old.token)).toBe("session_unknown");
+    const first = registry.issue({ label: "First", scopes: ["client"] });
+    registry.revoke(first.session.id);
+    const newest = registry.issue({ label: "Newest", scopes: ["client"] });
+    registry.close();
+    const stored = JSON.parse(readFileSync(file(), "utf8"));
+    expect(JSON.stringify(stored), "digests only, never a token").not.toContain("omb_sess_");
+    const filler = Array.from({ length: ENDED_MAX }, (_, i) => ({ tokenHash: i.toString(16).padStart(64, "0"), reason: "session_revoked", at: clock }));
+    writeFileSync(file(), JSON.stringify({ ...stored, ended: [...stored.ended, ...filler] }));
+    registry = new SessionRegistry({ file: file(), now: () => clock });
+    registry.revoke(newest.session.id);
+    expect(JSON.parse(readFileSync(file(), "utf8")).ended).toHaveLength(ENDED_MAX);
+    expect(registry.sessionEnd(first.token), "the oldest went first").toBe("session_unknown");
+    expect(registry.sessionEnd(newest.token)).toBe("session_revoked");
   });
 });

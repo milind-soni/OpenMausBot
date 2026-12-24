@@ -12,11 +12,9 @@ import { UsbPhoneTakeoverSettings } from "./UsbPhoneTakeoverSettings";
 import { MoreText, SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
 import { LearnedSkillsSettings } from "./ShareLearnedSkillsSettings";
 import { effortLabel } from "./ModelPicker";
-import { EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
+import { GLOBAL_EFFORT_LEVELS, isEffortLevel } from "../../shared/wire";
 import { setColorUserBubbles, useColorUserBubbles } from "@/lib/user-bubble-preference";
 import { setShowThreads, useShowThreadsChoice } from "@/lib/thread-preferences";
-import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
-import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
@@ -128,7 +126,7 @@ function NewBotEffortSelect({ effort, className }: { effort: ReturnType<typeof u
       onChange={(event) => void effort.save(event.target.value)}
     >
       <option value="">{t("settings.newBotEffort.default")}</option>
-      {EFFORT_LEVELS.map((level) => (
+      {GLOBAL_EFFORT_LEVELS.map((level) => (
         <option key={level} value={level}>
           {effortLabel(level)}
         </option>
@@ -146,22 +144,6 @@ export function NewBotEffortRow() {
       message={effort.error ? <p role="alert" className="text-danger">{effort.error}</p> : null}
     >
       <NewBotEffortSelect effort={effort} className="w-full max-w-[240px]" />
-    </SettingRow>
-  );
-}
-
-export function NewBotDefaultsRow({ onEdit }: { onEdit: () => void }) {
-  const effort = useNewBotEffort();
-  return (
-    <SettingRow
-      title={t("newBot.defaults")}
-      subtitle={t("settings.newBotEffort.title")}
-      message={effort.error ? <p role="alert" className="text-danger">{effort.error}</p> : null}
-    >
-      <div className="flex items-center gap-2">
-        <NewBotEffortSelect effort={effort} className="w-auto" />
-        <button type="button" className="ui-button" data-new-bot-defaults onClick={onEdit}>{t("newBot.edit")}</button>
-      </div>
     </SettingRow>
   );
 }
@@ -281,21 +263,6 @@ export function ColorUserBubblesRow({ simple = false }: { simple?: boolean }) {
         checked={enabled}
         aria-label={t("settings.userBubbles.aria")}
         onClick={() => setColorUserBubbles(!enabled)}
-      />
-    </SettingRow>
-  );
-}
-
-export function AdvancedModeRow({ simple = false }: { simple?: boolean }) {
-  const enabled = useAdvancedMode();
-  if (SIMPLE_ONLY) return null;
-  return (
-    <SettingRow className={simple ? undefined : "rounded-2xl border border-accent-border/40 bg-raised-hover/40 py-4"} title={t("settings.advancedMode.title")}
-      subtitle={t(simple ? "settings.simple.advancedMode" : "settings.advancedMode.subtitle")}>
-      <Switch
-        checked={enabled}
-        aria-label={t("settings.advancedMode.title")}
-        onClick={() => setAdvancedMode(!enabled)}
       />
     </SettingRow>
   );

@@ -1,12 +1,10 @@
 // This computer links a server of the person's own, end to end: this computer's server as the desktop app starts it and
 // a real `openmausbot serve` (scripts/testing/own-home-fixture.ts), with main's own link wiring between them
-// (electron/bot-link-main.mjs, electron/own-server-links.mjs) behind `features.placesWorkTogether`. The server is reached
+// (electron/bot-link-main.mjs, electron/own-server-links.mjs). The server is reached
 // through a stand-in for its SSH tunnel: a TCP forwarder on this machine's loopback that the test drops and brings back,
 // with something else listening on that port while it is down. Disposable homes; no network.
-import { readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createTcpServer, connect, type Socket } from "node:net";
-import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { placeKey } from "../electron/bot-link-address.mjs";
 import { createBotLinkMain } from "../electron/bot-link-main.mjs";
@@ -46,10 +44,6 @@ const tunnelOrigin = () => `http://127.0.0.1:${tunnelPort}`;
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  // The flags, on in this computer's own config, as its owner would set them; read when its server starts.
-  const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
-  await fx.relaunch({ kill: false });
   box = await fx.addServer("Box");
   boxId = ((await (await fetch(`${box.base}${IDENTITY}`)).json()) as { environmentId: string }).environmentId;
   tunnelPort = await freePortBlock([0]);

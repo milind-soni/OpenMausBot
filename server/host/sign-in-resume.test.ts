@@ -17,6 +17,7 @@ function world(options: { file?: string } = {}) {
   const offBranch = new Map<string, Message[]>();
   const models = new Map<string, ModelSelection>();
   const busy = new Set<string>();
+  const activities = new Map<string, string>();
   let full = false;
   let signedIn = true;
   let probe: Promise<boolean> | null = null;
@@ -35,13 +36,17 @@ function world(options: { file?: string } = {}) {
     store: {
       activePath: (threadId: string) => paths.get(threadId) ?? [],
       messagesFor: (threadId: string) => [...(paths.get(threadId) ?? []), ...(offBranch.get(threadId) ?? [])],
-      taskByThread: (_botId: string, threadId: string) => (paths.has(threadId) ? { threadId } : undefined),
+      taskByThread: (_botId: string, threadId: string) => (paths.has(threadId) ? { threadId, activity: activities.get(threadId) } : undefined),
       projectBotForTask: (_botId: string, threadId: string) => (paths.has(threadId) ? { modelSelection: models.get(threadId) ?? claude } : null),
       patchMessage: (threadId: string, id: string, patch: Partial<Message>) => {
         const path = paths.get(threadId)!;
         const at = path.findIndex((message) => message.id === id);
         path[at] = { ...path[at]!, ...patch };
         return path[at]!;
+      },
+      setTaskActivity: (_botId: string, threadId: string, activity: string) => {
+        activities.set(threadId, activity);
+        return null;
       },
     } as unknown as SignInResumeDeps["store"],
     signedInNow: async () => {
@@ -70,7 +75,7 @@ function world(options: { file?: string } = {}) {
     return { asked, notice, wait, noticed: { instanceId: "claude", threadId, messageId: notice.id, at: notice.at } };
   };
   return {
-    deps, sent, paths, offBranch, models, busy, row, stuck, timers,
+    deps, sent, paths, offBranch, models, busy, activities, row, stuck, timers,
     tick: (ms: number) => { clock += ms; },
     set full(value: boolean) { full = value; },
     set signedIn(value: boolean) { signedIn = value; },
@@ -93,6 +98,77 @@ describe("createSignInResume", () => {
     expect(w.noticeTool("t-kai", kai.notice.id)).toEqual({ name: "notice: Claude is signed in again.", nameCode: "chat.notice.signedInAgain", nameParams: { engine: "Claude" }, ok: true });
     await resume.signedIn("claude");
     expect(w.sent, "a second sign-in event has nothing left to send").toHaveLength(2);
+  });
+
+  it("says which message it holds to send again, and when it lets one go unsent", async () => {
+    const w = world();
+    const held = vi.fn(), released = vi.fn();
+    const resume = createSignInResume({ ...w.deps, held, released });
+    const first = w.stuck("t-kai");
+    resume.waiting(first.wait);
+    expect(held).toHaveBeenLastCalledWith(first.wait);
+    w.tick(10);
+    const again = { ...first.wait, failedAt: first.wait.failedAt + 10 };
+    resume.waiting(again);
+    expect(released).toHaveBeenCalledWith(first.wait);
+    expect(held).toHaveBeenLastCalledWith(again);
+    w.row("t-kai", { role: "user", kind: "text", text: "never mind" });
+    w.tick(10);
+    await resume.signedIn("claude");
+    expect(w.sent).toEqual([]);
+    expect(released).toHaveBeenLastCalledWith(again);
+
+    const sent = vi.fn();
+    const rosa = w.stuck("t-rosa");
+    const quiet = createSignInResume({ ...w.deps, held, released: sent });
+    quiet.waiting(rosa.wait);
+    w.tick(10);
+    await quiet.signedIn("claude");
+    expect(w.sent).toHaveLength(1);
+    expect(sent, "a message sent again was never let go").not.toHaveBeenCalled();
+
+    const broken = w.stuck("t-broken");
+    const failing = createSignInResume({ ...w.deps, held, released, retry: async () => { throw new Error("no room"); } });
+    failing.waiting(broken.wait);
+    w.tick(10);
+    await failing.signedIn("claude");
+    expect(released, "a message that could not be sent again is let go").toHaveBeenLastCalledWith(broken.wait);
+
+    const late = w.stuck("t-late");
+    const expiring = createSignInResume({ ...w.deps, held, released });
+    expiring.waiting(late.wait);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await expiring.signedIn("claude");
+    expect(released).toHaveBeenLastCalledWith(late.wait);
+
+    const ends: Array<{ ms: number; run: () => void }> = [];
+    const quietly = w.stuck("t-quiet");
+    const unattended = createSignInResume({ ...w.deps, held, released, expireAfter: (ms, run) => { ends.push({ ms, run }); } });
+    unattended.waiting(quietly.wait);
+    expect(ends.map((end) => end.ms)).toEqual([RESUME_WINDOW_MS]);
+    w.tick(RESUME_WINDOW_MS + 1);
+    ends[0]!.run();
+    expect(released, "the resume window ends with no sign-in at all").toHaveBeenLastCalledWith(quietly.wait);
+    expect(unattended.holds("t-quiet")).toBe(false);
+  });
+
+  it("still holds, sends and forgets messages when marking their rows fails", async () => {
+    const w = world();
+    const lines: string[] = [];
+    const broken = () => { throw new Error("disk full"); };
+    const resume = createSignInResume({ ...w.deps, held: broken, released: broken, log: (line) => lines.push(line) });
+    const kai = w.stuck("t-kai");
+    expect(() => resume.waiting(kai.wait)).not.toThrow();
+    expect(resume.holds("t-kai")).toBe(true);
+    w.tick(10);
+    await resume.signedIn("claude");
+    expect(w.sent.map(({ message }) => message.text)).toEqual(["Draft the plan"]);
+    const late = w.stuck("t-late");
+    resume.waiting(late.wait);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(resume.holds("t-late"), "an expired wait is dropped though its row could not be marked").toBe(false);
+    expect(lines.some((line) => line.includes("disk full"))).toBe(true);
   });
 
   it("does nothing while the AI itself does not say it is signed in, and acts on the next sign-in", async () => {
@@ -135,10 +211,50 @@ describe("createSignInResume", () => {
     const resume = createSignInResume(w.deps);
     const kai = w.stuck("t-kai");
     w.paths.get("t-kai")!.find((message) => message.id === kai.asked.id)!.via = "call";
+    w.activities.set("t-kai", "waiting-on-you");
     resume.waiting(kai.wait);
     w.tick(10);
     await resume.signedIn("claude");
     expect(w.sent).toEqual([]);
+    expect(w.activities.get("t-kai")).toBe("idle");
+  });
+
+  it("clears waiting-on-you when a wait expires past the resume window on sign-in", async () => {
+    const w = world();
+    const resume = createSignInResume(w.deps);
+    const kai = w.stuck("t-kai");
+    w.activities.set("t-kai", "waiting-on-you");
+    resume.waiting(kai.wait); resume.noticed(kai.noticed);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(w.sent).toEqual([]);
+    expect(w.activities.get("t-kai")).toBe("idle");
+    expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
+  });
+
+  it("keeps waiting-on-you on expire when a person-wait still rests on the thread", async () => {
+    const w = world();
+    const resting = new Set(["t-kai"]);
+    const resume = createSignInResume({ ...w.deps, personWaiting: (threadId) => resting.has(threadId) });
+    const kai = w.stuck("t-kai");
+    w.activities.set("t-kai", "waiting-on-you");
+    resume.waiting(kai.wait); resume.noticed(kai.noticed);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(w.sent).toEqual([]);
+    expect(w.activities.get("t-kai")).toBe("waiting-on-you");
+    expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
+  });
+
+  it("says which conversation a message still waits on its AI's sign-in in, until the resume window passes", () => {
+    const w = world();
+    const resume = createSignInResume(w.deps);
+    const kai = w.stuck("t-kai");
+    resume.waiting(kai.wait);
+    expect(resume.holds("t-kai")).toBe(true);
+    expect(resume.holds("t-rosa")).toBe(false);
+    w.tick(RESUME_WINDOW_MS + 1);
+    expect(resume.holds("t-kai")).toBe(false);
   });
 
   it("a message sent again that meets a sign-out again waits for the next sign-in, not the one that sent it", async () => {

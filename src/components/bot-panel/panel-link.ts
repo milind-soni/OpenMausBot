@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { Action, BotSettingsSection } from "@/state/store";
-import { isSimplePage, PAGES, sectionTarget, type PageId, type PanelTarget, type SimplePageId } from "./page-registry";
+import { isSimplePage, PAGES, sectionTarget, type PageId, type PanelTarget, type SettingPopupId, type SimplePageId } from "./page-registry";
 
 /**
  * A named open of a bot's settings. The store keeps only the section, which the Simple bot panel maps to one tab or
@@ -51,11 +51,18 @@ export function usePanelLink(): PanelLink | null {
 /** Pages Advanced mode has that Simple mode folds into another page. */
 const SIMPLE_ALIAS: Partial<Record<PageId, SimplePageId>> = { mcp: "apps" };
 
+/** Pages Simple mode folds into a pop-up on Bot settings. */
+const FOLDED_INTO: Partial<Record<PageId, SettingPopupId>> = { where: "where", browser: "apps", visibility: "access", vault: "vault" };
+
 /** Where a named open of `section` lands: the link's page when it came with one for that section and Simple mode draws
- * that page, else the section's place, at the link's card when it named one. */
+ * that page or the pop-up holding it, else the section's place, at the link's card when it named one. */
 export function linkTarget(section: BotSettingsSection, link: PanelLink | null): PanelTarget {
   const ours = link?.section === section ? link : null;
+  const popup = ours?.page && FOLDED_INTO[ours.page];
+  if (popup) return { tab: "details", page: "settings", popup };
   const page = ours?.page && (SIMPLE_ALIAS[ours.page] ?? ours.page);
   if (page && isSimplePage(page)) return { tab: PAGES[page].home, page };
-  return ours?.anchor ? { ...sectionTarget(section), anchor: ours.anchor } : sectionTarget(section);
+  if (!ours?.anchor) return sectionTarget(section);
+  const { tab, page: home } = sectionTarget(section);
+  return { tab, page: home, anchor: ours.anchor };
 }

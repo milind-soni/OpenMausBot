@@ -21,7 +21,7 @@ describe("reading the host", () => {
       "/proc/pressure/memory": "some avg10=61.20 avg60=40.00 avg300=12.00 total=99\nfull avg10=47.50 avg60=30.00 avg300=9.00 total=88\n",
     };
     expect(readHostMemory((path) => files[path] ?? (() => { throw new Error("ENOENT"); })())).toEqual({
-      totalBytes: 4022248 * 1024, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 3, fullStall10: 47.5 });
+      totalBytes: 4022248 * 1024, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 3, fullStall10: 47.5, someStall10: 61.2 });
     expect(readHostMemory((path) => { if (path === "/proc/meminfo") return files[path]!; throw new Error("ENOENT"); }))
       .toMatchObject({ oomKills: null, fullStall10: null });
     expect(readHostMemory(() => { throw new Error("ENOENT"); })).toBeNull();
@@ -106,14 +106,14 @@ class FakeChild extends EventEmitter {
 function host(options: { available?: number; perEngine?: number; tickMs?: number } = {}) {
   let clock = 1_800_000_000_000, oomKills = 0;
   const perEngine = options.perEngine ?? 700 * MB;
-  const state: { available: number; fullStall10: number; swapFree: number; stallScope?: "host" } = { available: options.available ?? 3.4 * GB, fullStall10: 0, swapFree: 0 };
+  const state: { available: number; fullStall10: number; someStall10: number; swapFree: number; stallScope?: "host" } = { available: options.available ?? 3.4 * GB, fullStall10: 0, someStall10: 0, swapFree: 0 };
   const children = new Map<number, FakeChild>();
   const signals: string[] = [];
   const logs: string[] = [];
   const memory = new EngineMemory({
     enabled: true, tickMs: options.tickMs ?? 5,
     read: (): HostMemory => ({ totalBytes: 4 * GB, availableBytes: Math.max(0, state.available - children.size * perEngine), swapFreeBytes: state.swapFree, oomKills, fullStall10: state.fullStall10,
-      ...(state.stallScope ? { stallScope: state.stallScope } : {}) }),
+      someStall10: state.someStall10, ...(state.stallScope ? { stallScope: state.stallScope } : {}) }),
     groups: () => new Map([...children.keys()].map((pid) => [pid, perEngine])),
     now: () => clock,
     signal: (pid, signal) => {
@@ -217,6 +217,51 @@ describe("admitting engines", () => {
   });
 });
 
+describe("memory pressure, reported only", () => {
+  it("still starts a new engine beside a running one under high pressure, and counts that a gate would have held it", async () => {
+    const h = host();
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    h.state.someStall10 = 70;
+    h.state.fullStall10 = 30;
+    h.memory.tick();
+    expect(h.logs.filter((line) => line.startsWith("pressure high"))).toEqual(["pressure high (some 70%, full 30% of the last 10s); new engines still start (report only)"]);
+    const noNotice = () => { throw new Error("waited on pressure"); };
+    expect(await h.memory.admit("b", new AbortController().signal, noNotice)).toBe(true);
+    h.memory.turnStarted("b");
+    h.spawn("b");
+    h.memory.tick();
+    await settle();
+    expect(h.signals).toEqual([]);
+    expect(h.memory.counts()).toMatchObject({ queuedEver: 0 });
+    h.advance(30_000);
+    expect(h.memory.pressureReport()).toEqual({ some10: 70, full10: 30, scope: "own", held: true, heldForMs: 30_000, idleEngines: 0,
+      since: { held: 1, heldMs: 30_000, wouldWait: 1 } });
+    // Below the line but not below half of it: still held. Under half of both: it lets go, and says how many started.
+    h.state.someStall10 = 30;
+    h.state.fullStall10 = 12;
+    expect(h.memory.pressureReport().held).toBe(true);
+    h.state.someStall10 = 20;
+    h.state.fullStall10 = 5;
+    h.advance(10_000);
+    expect(h.memory.pressureReport()).toMatchObject({ held: false, heldForMs: 0, since: { held: 1, heldMs: 40_000, wouldWait: 1 } });
+    expect(h.logs.filter((line) => line.startsWith("pressure eased"))).toEqual(["pressure eased after 40s (some 20%, full 5% of the last 10s); 1 new engines started meanwhile beside other work"]);
+  });
+
+  it("counts nothing for the only task, and ignores the whole machine's pressure in a container without its own", async () => {
+    const h = host();
+    h.state.someStall10 = 90;
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    expect(h.memory.pressureReport().since.wouldWait).toBe(0);
+    const n = host();
+    n.state.someStall10 = 90;
+    n.state.fullStall10 = 80;
+    n.state.stallScope = "host";
+    expect(n.memory.pressureReport()).toMatchObject({ held: false, scope: "host", some10: 90 });
+  });
+});
+
 describe("who goes first when memory holds several", () => {
   const waiting = (h: ReturnType<typeof host>, threadId: string, order: string[]) =>
     h.memory.admit(threadId, new AbortController().signal, () => {}).then((admitted) => { if (admitted) order.push(threadId); h.memory.turnStarted(threadId); h.spawn(threadId); });
@@ -282,11 +327,13 @@ describe("who goes first when memory holds several", () => {
     let changes = 0;
     h.memory.useWaits({ text: (threadId, wait) => `${threadId} ${wait.first ? "first" : "again"} ${wait.running} ${wait.ahead}`, began: (threadId, wait) => began.push(`${threadId} ${wait.ahead}`), changed: () => { changes += 1; } });
     const order: string[] = [];
-    void h.memory.admit("handoff", new AbortController().signal, (text) => said.push(text)).then(() => order.push("handoff"));
+    const codes: Array<string | undefined> = [];
+    void h.memory.admit("handoff", new AbortController().signal, (text, code) => { said.push(text); codes.push(code); }).then(() => order.push("handoff"));
     await settle();
     void h.memory.admit("person", new AbortController().signal, (text) => said.push(text)).then(() => order.push("person"));
     await settle();
     expect(said).toEqual(["handoff first 1 0", "person first 1 0"]);
+    expect(codes, "the first line of a wait carries its code, whatever language its words are in").toEqual(["server.memory.wait"]);
     expect(began).toEqual(["handoff 0", "person 0"]);
     expect(h.memory.waiting()).toBe(true);
     expect(changes).toBe(1);
@@ -1068,7 +1115,7 @@ describe("engines that run several threads' sessions", () => {
     expect(fake.sent).toEqual(["t1"]);
     const waiting = admission!("process");
     await settle();
-    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1) })]);
+    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1), text: { key: "server.memory.wait" } })]);
     await decorated.adapter.interruptTurn("t1");
     await expect(waiting).rejects.toBeInstanceOf(TurnNotStartedError);
   });

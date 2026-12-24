@@ -26,7 +26,7 @@ const live = (n: HandoffView) => n.parentId !== undefined && (n.status === "queu
 
 export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf, laneRoomThread }: RoomJobsDeps) {
   /** Where a member runs now outside this room, if anywhere: a turn in another room, else a busy thread of its own.
-   *  The host holds a room hand-off while the member runs (bot.busy), so a turn in another room that has not reached it yet is not busy. */
+   *  A room hand-off waits only while the member runs a 1:1 thread, works in this room thread, or is at its thread limit. */
   function busyElsewhere(botId: string, roomId: string): RoomQueueEntry["busyIn"] {
     if (!store.bot(botId)?.busy) return undefined;
     for (const other of store.groups) {

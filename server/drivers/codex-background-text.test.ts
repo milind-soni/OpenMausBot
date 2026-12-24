@@ -155,12 +155,41 @@ describe("codexBackgroundProviderArgs", () => {
 
   it("reads inline and dotted provider tables, and a profile file's", () => {
     expect(argsFor('[model_providers]\nmygw = { name = "GW", base_url = "https://gw.example/v1" }\n').overrides)
-      .toEqual(['model_providers.mygw={ name = "GW", base_url = "https://gw.example/v1" }']);
+      .toEqual(['model_providers.mygw.name="GW"', 'model_providers.mygw.base_url="https://gw.example/v1"']);
+    expect(argsFor('model_providers = { mygw = { base_url = "https://gw.example/v1" } }\n').overrides)
+      .toEqual(['model_providers.mygw.base_url="https://gw.example/v1"']);
     expect(argsFor('model_providers.mygw.base_url = "https://gw.example/v1"\nmodel_providers.mygw.env_key = "GW_KEY"\n').overrides)
       .toEqual(['model_providers.mygw.base_url="https://gw.example/v1"', 'model_providers.mygw.env_key="GW_KEY"']);
     writeFileSync(join(home, "config.toml"), 'model_provider = "mygw"\n');
     expect(argsFor('[model_providers.mygw]\nbase_url = "https://work.example/v1"\n', "mygw::glm-5", "work.config.toml").overrides)
       .toEqual(['model_providers.mygw.base_url="https://work.example/v1"']);
+  });
+
+  it("keeps a token or header written in an inline table out of argv", () => {
+    const headers = argsFor([
+      "[model_providers.mygw]", 'base_url = "https://gw.example/v1"',
+      'http_headers = { Authorization = "Bearer sk-inline-secret", "X-Team" = \'team, {secret}\' }',
+    ].join("\n"));
+    expect(headers.overrides).toEqual([
+      'model_providers.mygw.base_url="https://gw.example/v1"',
+      'model_providers.mygw.env_http_headers.Authorization="OPENMAUSBOT_CODEX_MYGW_HEADER_1"',
+      'model_providers.mygw.env_http_headers.X-Team="OPENMAUSBOT_CODEX_MYGW_HEADER_2"',
+    ]);
+    expect(headers.args.join(" ")).not.toContain("secret");
+    expect(headers.env.OPENMAUSBOT_CODEX_MYGW_HEADER_1).toBe("Bearer sk-inline-secret");
+    expect(headers.env.OPENMAUSBOT_CODEX_MYGW_HEADER_2).toBe("team, {secret}");
+
+    const provider = argsFor('[model_providers]\nmygw = { base_url = "https://gw.example/v1", experimental_bearer_token = "sk-inline-token" }\n');
+    expect(provider.overrides).toEqual(['model_providers.mygw.base_url="https://gw.example/v1"', 'model_providers.mygw.env_key="OPENMAUSBOT_CODEX_MYGW_TOKEN"']);
+    expect(provider.args.join(" ")).not.toContain("sk-inline-token");
+    expect(provider.env.OPENMAUSBOT_CODEX_MYGW_TOKEN).toBe("sk-inline-token");
+  });
+
+  it("leaves out a header it cannot read as a string, and an inline table it cannot parse, rather than copy either into argv", () => {
+    const odd = argsFor('[model_providers.mygw]\nbase_url = "https://gw.example/v1"\nhttp_headers = { Authorization = ["sk-odd-secret"] }\n');
+    expect(odd.overrides).toEqual(['model_providers.mygw.base_url="https://gw.example/v1"']);
+    const broken = argsFor('[model_providers]\nmygw = { base_url = "https://gw.example/v1", experimental_bearer_token "sk-broken-secret" }\n');
+    expect(broken.args.join(" ")).not.toContain("sk-broken-secret");
   });
 
   it("adds nothing for OpenAI, Codex's own providers or a provider config.toml does not declare", () => {
@@ -280,11 +309,72 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("uses the selected model for meetings, preserving both explicit and provider-default reasoning", async () => {
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "xhigh" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: null });
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
+    expect(calls()[0]!.argv).toContain('model_reasoning_effort="xhigh"');
+    expect(calls()[1]!.argv.join(" ")).not.toContain("model_reasoning_effort");
+  });
+
+  it("keeps a bot's own Fast tier in its meeting, and never makes other background work fast", async () => {
+    const codex = await create();
+    const usage: TextGenerationUsage[] = [];
+    const onUsage = (entry: TextGenerationUsage) => usage.push(entry);
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high", onUsage });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high", onUsage });
+    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback, onUsage });
+    expect(usage.map(entry => entry.model)).toEqual(["gpt-fake-default+priority", "gpt-fake-default", "gpt-fake-default"]);
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
+    expect(calls().map(call => call.argv.filter(arg => arg.startsWith("service_tier=")))).toEqual([['service_tier="priority"'], [], []]);
+  });
+
   it("falls back to the account's default model when no small one is listed", async () => {
     const codex = await create();
     await codex.generateMemoryText!("hello");
     const [call] = calls();
     expect(call!.argv[call!.argv.indexOf("--model") + 1]).toBe(codex.models.default);
+  });
+
+  const pendingCatalog = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+
+  it("keeps the latest endpoint labels and resets them when discovery fails", async () => {
+    const startup = pendingCatalog();
+    const catalog = (display_name: string) => Response.json({ models: [{ slug: "gateway-model", display_name }] });
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise)
+      .mockResolvedValueOnce(catalog("Current")).mockResolvedValueOnce(new Response(null, { status: 502 }));
+    try {
+      const codex = await create({}, false, true);
+      const raw = { default: "gateway-model", options: [{ id: "gateway-model", label: "gateway-model", custom: true }] };
+      expect(codex.models).toEqual(raw);
+      await codex.refreshModels!();
+      startup.resolve(catalog("Stale"));
+      await codex.startupModelRefresh;
+      expect(codex.models.options[0]?.label).toBe("Current");
+      await codex.refreshModels!();
+      expect(codex.models).toEqual(raw);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("runs endpoint background calls without waiting for labels", async () => {
+    const startup = pendingCatalog();
+    const request = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(startup.promise);
+    try {
+      const codex = await create({}, false, true);
+      expect(codex.startupModelRefresh).toBeDefined();
+      await codex.generateMemoryText!("hello");
+      expect(modelsRun()).toEqual(["gateway-model"]);
+    } finally {
+      startup.resolve(Response.json({ models: [] }));
+      request.mockRestore();
+    }
   });
 
   it("uses only the direct endpoint for background calls and refuses a missing key", async () => {

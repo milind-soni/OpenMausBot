@@ -98,6 +98,9 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
 
   const attach = (entry, socket, early = []) => {
     entry.socket = socket;
+    // The socket's end is the peer's to give: one whose own side ended keeps writing what is still waiting here, and
+    // pump() ends it once the peer ended and nothing waits. (Node would otherwise end it with the readable side.)
+    socket.allowHalfOpen = true;
     socket.on("data", (chunk) => { entry.pending.push(chunk); flush(entry); });
     socket.on("end", () => { entry.ended = true; flush(entry); });
     socket.on("close", () => forget(entry, true));

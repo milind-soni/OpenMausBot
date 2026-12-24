@@ -64,7 +64,8 @@ export function installTwoPlacesMain({ ipcMain, guard, localRequest, fetch: fetc
           if (cloud().asleep || !(await awakeNow())) throw new Error(`${t("cloudSetup.myCloud")} is asleep`);
           return sent(await request(ROUTE, { ...put(payload), headers: { "content-type": "application/json" } }), t("cloudSetup.myCloud"));
         } }),
-        ...(keep.on && !keep.moved && !mine.asleep && !together() ? { bring: () => oneHome.keep.set(false) } : {}) });
+        // Never for bots taken as home in a profile (one-home-stayed.mjs): bringing them would freeze the folder they live in.
+        ...(keep.on && !keep.moved && !keep.stayed && !mine.asleep && !together() ? { bring: () => oneHome.keep.set(false) } : {}) });
     }
     for (const place of environments().filter((entry) => handSaved(entry) && ownHome.owns(entry))) {
       const server = serverRequests(place, fetchImpl);

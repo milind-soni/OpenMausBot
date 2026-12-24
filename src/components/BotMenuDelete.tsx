@@ -23,13 +23,13 @@ export function BotDeleteMenuItem({ deleting, onClick, className = "flex w-full 
       )}
     >
       {deleting ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-      {deleting ? t("sidebar.bot.deleteChecking") : t("common.delete")}
+      {deleting ? t("sidebar.bot.deleteChecking") : t("sidebar.bot.delete")}
     </button>
   );
 }
 
 export function allThreadRows(bot: Bot) {
-  return (bot.tasks ?? []).filter((task) => !task.routineRunId).map((task) => {
+  return (bot.tasks ?? []).map((task) => {
     // A closed thread keeps its own state: the bot working in another thread must not make it look running.
     if (task.closedBy) return { ...task, busy: task.busy ?? (task.activity === "working" || task.activity === "waiting-on-you"), activity: task.activity };
     const thread = currentTaskBot(bot, task.threadId);

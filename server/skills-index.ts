@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { libraryDescriptionsAt, librarySkillFilePath, type LibraryBot } from "./skill-library.ts";
 import { holdsPersonRules } from "./skill-patch.ts";
+import { modelInvocableSkills } from "./skill-model-invocation.ts";
 import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, listSkills, readManifest, readSkillFile, resolveBotSkills, skillTarget, syncSkillLinks, type SkillListing } from "./skills.ts";
 import { workspaceDir } from "./workspace.ts";
 
@@ -27,7 +28,7 @@ const section = (intro: string, rule: string, lines: readonly string[]) => (line
 export function skillsSystemPrompt(bot: LibraryBot, assignedLibrary?: readonly string[], startedAt?: number): string {
   const botId = bot.id;
   syncSkillLinks(botId);
-  const enabled = resolveBotSkills(bot, assignedLibrary).filter((skill) => skill.enabled);
+  const enabled = modelInvocableSkills(resolveBotSkills(bot, assignedLibrary).filter((skill) => skill.enabled));
   if (!enabled.length) {
     loggedIndexOmissions.delete(botId);
     return "";

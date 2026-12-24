@@ -27,13 +27,13 @@ describe("chat width", () => {
     expect(readChatWidth()).toBe("standard");
   });
 
-  it("sizes the standard width like Grok Bot: a 960px column and bubbles of min(80%, 560px)", () => {
+  it("sizes the standard width as one 720px column, the welcome composer's, with bubbles of min(80%, 560px)", () => {
     const body = css.match(/:root\s*\{\s*(--chat-bubble-max[^}]*)\}/)?.[1] ?? "";
     expect(body).toMatch(/--chat-bubble-max:\s*35rem/);
     expect(body).toMatch(/--chat-bubble-pct:\s*80%/);
     expect(body).toMatch(/--chat-bubble-inset:\s*82px/);
     expect(body).toMatch(/--chat-card-pct:\s*88%/);
-    expect(body).toMatch(/--chat-column-max:\s*60rem/);
+    expect(body).toMatch(/--chat-column-max:\s*45rem/);
   });
 
   it("widens phone bubbles and formatted replies below 768px while keeping user bubbles indented", () => {
@@ -67,13 +67,38 @@ describe("chat width", () => {
     }
   });
 
+  function simpleBubbleCap(id: (typeof CHAT_WIDTH_IDS)[number], columnPx: number): number {
+    const rootBody = css.match(/:root\s*\{\s*(--chat-bubble-max[^}]*)\}/)?.[1] ?? "";
+    const ownBody = id === DEFAULT_CHAT_WIDTH ? "" : css.match(new RegExp(`:root\\[data-chat-width="${id}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    const narrowBody = columnPx <= 720 && id !== DEFAULT_CHAT_WIDTH
+      ? css.match(/@container chat-column \(max-width: 720px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ""
+      : "";
+    const declared = (body: string, name: string) => body.match(new RegExp(`--${name}\\s*:\\s*([^;]+);`))?.[1]?.trim();
+    const token = (name: string) => (narrowBody.includes(`data-chat-width="${id}"`) ? declared(narrowBody, name) : undefined) ?? declared(ownBody, name) ?? declared(rootBody, name);
+    const px = (value: string | undefined) => {
+      if (!value) return columnPx;
+      if (value.endsWith("%")) return columnPx * Number.parseFloat(value) / 100;
+      if (value.endsWith("rem")) return Number.parseFloat(value) * 16;
+      if (value.endsWith("px")) return Number.parseFloat(value);
+      return columnPx;
+    };
+    return Math.min(px(token("chat-bubble-max")), px(token("chat-bubble-pct")), columnPx - px(token("chat-bubble-inset")));
+  }
+
+  it("keeps Full width ahead of Standard in a thread opened beside the chat", () => {
+    const beside = 440;
+    expect(simpleBubbleCap("full", beside)).toBeGreaterThan(simpleBubbleCap("standard", beside) + 40);
+    expect(simpleBubbleCap("wide", beside)).toBeGreaterThan(simpleBubbleCap("standard", beside) + 40);
+    expect(simpleBubbleCap("full", 1100)).toBe(Math.min(1100, 1100 * 0.96, 1100 - 82));
+  });
+
   it("centers the transcript and the composer in one column, in a chat and in a room", () => {
     expect(css).toMatch(/\.chat-column \{[^}]*margin-inline: auto;[^}]*max-width: var\(--chat-column-max\);/);
     expect(css).toMatch(/\.chat-column-dock \{[^}]*margin-inline: auto;[^}]*max-width: calc\(var\(--chat-column-max\) \+ 2rem\);/);
     for (const f of ["ChatView", "GroupView"]) {
       const source = readFileSync(join(root, "components", `${f}.tsx`), "utf8");
       expect(source, f).toMatch(/className="glass-scroller-content chat-column /);
-      expect(source, f).toMatch(/ref=\{composerDockRef\} className="[^"]* chat-column-dock"/);
+      expect(source, f).toMatch(/ref=\{composerDockRef\}[^>]* chat-column-dock"/);
     }
   });
 

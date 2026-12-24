@@ -402,20 +402,20 @@ describe("DecisionModelSettings", () => {
     });
 
     it("Test names OpenRouter, and warns when the answer is slower than a room may wait", async () => {
-      fixture.config = openrouter({ configured: true, enabled: true });
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 342 });
+      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_500 });
       click(render().test);
       await flush();
       expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", { method: "POST", body: "{}" });
       let html = render().html;
-      expect(html).toContain("OpenRouter answered in 342 ms.");
+      expect(html).toContain("OpenRouter answered in 2500 ms.");
       expect(html).not.toContain("slower than");
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2100 });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_501 });
       click(render().test);
       await flush();
       html = render().html;
-      expect(html).toContain("OpenRouter answered in 2100 ms.");
-      expect(html).toContain("slower than the 1.5 s a room decision may take");
+      expect(html).toContain("OpenRouter answered in 2501 ms.");
+      expect(html).toContain("slower than the 2500 ms room routing timeout");
       fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 401 });
       type(render().input, "sk-or-draft");
       click(render().test);
