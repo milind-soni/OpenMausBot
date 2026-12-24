@@ -420,9 +420,9 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const { source } = input;
   const kind = input.kind ?? "auto";
   const warnings: string[] = [];
-  const database = kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source);
-  const servedElsewhere = database || /^(?:https?|s3|gs|az|azure|r2|hf):\/\//i.test(source);
-  if ((servedElsewhere || kind === "url") && !hasPublicFetchHost(source, database)) {
+  const databaseSource = kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source);
+  const servedElsewhere = databaseSource || /^(?:https?|s3|gs|az|azure|r2|hf):\/\//i.test(source);
+  if ((servedElsewhere || kind === "url") && !hasPublicFetchHost(source, databaseSource)) {
     throw fail("source_unsupported", "Choose a data source with an explicit, public network host.");
   }
   const localForm = servedElsewhere ? null : localSource(source, cwd);
