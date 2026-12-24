@@ -308,7 +308,7 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
   return (
     <div role="listitem">
     <button {...rowProps} type="button" data-conversation={task.threadId} aria-current={current || undefined}
-      onClick={(event) => onSelect(task, event.detail)} onDoubleClick={onStartRename}
+      onClick={(event) => onSelect(task, "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch" ? 0 : event.detail)} onDoubleClick={onStartRename}
       className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">

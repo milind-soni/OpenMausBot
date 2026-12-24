@@ -436,7 +436,7 @@ describe("a bot's conversations in its panel", () => {
   it("closes the panel after opening or starting a conversation at phone width", () => {
     fixture.wide = false;
     render(research());
-    click(row("launch"));
+    flushSync(() => { row("launch").dispatchEvent(new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true })); });
     expect(fixture.dispatch.mock.calls).toEqual([
       [{ type: "switchTask", botId: "research", threadId: "launch" }],
       [{ type: "toggleSettings", open: false }],
