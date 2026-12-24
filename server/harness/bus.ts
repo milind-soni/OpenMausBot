@@ -6,7 +6,7 @@ import { EVENTS_DIR } from "../config.ts";
 import { flushNativeLog } from "../drivers/native.ts";
 import { redactSecrets } from "../redact.ts";
 import { batchSaves } from "../save-batch.ts";
-import { capThreadLog, currentThreadLogCap } from "../thread-log-rotation.ts";
+import { capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "../thread-log-rotation.ts";
 import { newId, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "../contracts.ts";
 import { LiveSteps } from "./live-steps.ts";
 import { ProgressGate } from "./progress-gate.ts";
@@ -311,6 +311,7 @@ export class EventBus {
       if (warning) this.pendingLogWarnings.delete(threadId);
       capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
     } catch (error) {
+      forgetThreadLogSize(file);
       this.noteDiskFailure(events[0], error);
     } finally {
       const queuedWarning = this.queuedLogWarnings.get(threadId);
