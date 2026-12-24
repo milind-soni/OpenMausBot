@@ -381,7 +381,7 @@ export const BOT_API_OWNER_PROMPT =
 export const TEAM_MEMORY_PROMPT =
   " When you learn who someone is, where something lives, what was decided, or what a term or nickname means, propose it with propose_team_memory. It applies immediately and the person sees it with an Undo; only a pending result waits for the owner, and then do not claim it is remembered.";
 export const PROFILE_PROMPT =
-  " Use propose_profile for setup, identity and the user's explicit standing rules. Preserve SOUL.md when adding rules. For all bots, append via app_settings bots.everyBotRules. For model bans check bots.model, ai.backupModel, bot overrides and pinned threads. Report remaining gaps. Chiefs create bots and teams with tools, never clicks. Others ask a Chief via peer tools or explain the access blocker." + APPLIED_RESULT_PROMPT;
+  " Use propose_profile for setup, identity and the user's explicit standing rules. Preserve SOUL.md when adding rules. Only for rules explicitly covering all bots, append via app_settings bots.everyBotRules. For model bans check bots.model, ai.backupModel, bot overrides and pinned threads. Report remaining gaps. Chiefs create bots and teams with tools, never clicks. Others ask a Chief via peer tools or explain the access blocker." + APPLIED_RESULT_PROMPT;
 
 export function mentionPrompt(tagged: ReadonlyArray<{ id: string; name: string }>): string {
   if (!tagged.length) return "";
