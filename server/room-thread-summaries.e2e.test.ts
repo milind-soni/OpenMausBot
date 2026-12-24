@@ -111,6 +111,32 @@ describe("a room's thread summaries", () => {
     expect((await bobsTasks()).map((task) => task.unread ?? false)).toEqual([false, false]);
   }, hostTimeout(90_000));
 
+  it("marks only the chosen room thread unread for the person who asked, until opened", async () => {
+    const created = await as("bob", "POST", `/api/groups/${room}/tasks`, { activate: false });
+    expect(created.status).toBe(201);
+    const threadId = created.body.task.threadId as string;
+    const path = `/api/groups/${room}/read`;
+    const mark = { threadId, unread: true };
+    expect((await as("eve", "POST", path, mark)).status).toBe(404);
+    expect((await as("bob", "POST", path, { unread: true })).status).toBe(400);
+    expect((await as("bob", "POST", path, { ...mark, threadId: "missing" })).status).toBe(404);
+    const marked = await as("bob", "POST", path, mark);
+    expect(marked.status).toBe(200);
+    expect(marked.body.group.threadId).toBe(roomThread);
+    const unread = async (who: string) => {
+      const groups = (await as(who, "GET", "/api/bots")).body.groups as Array<{ id: string; tasks: Array<{ threadId: string; unread?: boolean }> }>;
+      return groups.find((group) => group.id === room)?.tasks.find((task) => task.threadId === threadId)?.unread;
+    };
+    expect(await unread("bob")).toBe(true);
+    expect(await unread("ada")).toBeFalsy();
+    expect((await as("bob", "POST", path, { threadId, reason: "seen" })).status).toBe(200);
+    expect(await unread("bob")).toBe(true);
+    expect((await as("bob", "POST", path, { threadIds: [threadId] })).body.read).toBe(0);
+    expect(await unread("bob")).toBe(true);
+    expect((await as("bob", "POST", path, { threadId })).status).toBe(200);
+    expect(await unread("bob")).toBeFalsy();
+  });
+
   it("answers someone who cannot see the room as if it did not exist", async () => {
     expect((await as("eve", "GET", `/api/groups/${room}/threads/summary`)).status).toBe(404);
     expect((await as("bob", "GET", "/api/groups/no-such-room/threads/summary")).status).toBe(404);

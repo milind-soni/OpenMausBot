@@ -4,6 +4,7 @@ import type {
   BackendRequest, BackendResult, ChoiceAnswer, DeciderAnswer, DeciderBackend, DeciderQuestion, ScoreAnswer, YesNoAnswer,
 } from "./types.ts";
 import { keySafeUrl } from "../provider-key-check.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 
 export const JEV_DEFAULT_BASE_URL = "https://api.typesafe.ai";
 export const JEV_MODEL = "jev-latest";
@@ -161,7 +162,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
   }
   let body: unknown;
   try {
-    body = await response.json();
+    body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
   } catch {
     return { ok: false, reason: "malformed" };
   }

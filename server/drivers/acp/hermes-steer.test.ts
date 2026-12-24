@@ -96,6 +96,19 @@ describe("Hermes steering", () => {
     expect(instance!.adapter.steer).toBeTypeOf("function");
   });
 
+  it("steers a picture by its saved path when the command cannot take image bytes", async () => {
+    await start(HermesAgentDriver, { FAKE_ACP_GATE_FILE: gate() });
+    expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
+    expect(instance!.adapter.capabilities.steerImagePaths).toBe(true);
+    const turnId = await runningTurn();
+    const imagePath = join(scratch, "shot.png");
+    writeFileSync(imagePath, "png");
+    const text = `look\n\n<attached-file path="${imagePath}" name="shot.png" />`;
+    expect(await instance!.adapter.steer!(threadId, text)).toBe("steered");
+    expect(await finished(turnId)).toMatchObject({ ok: true });
+    expect(replyOf(turnId).join("")).toContain(imagePath);
+  });
+
   it("steers a message into the running turn with /steer, and keeps Hermes's answer out of the reply", async () => {
     await start(HermesAgentDriver, { FAKE_ACP_GATE_FILE: gate() });
     const turnId = await runningTurn();
@@ -195,7 +208,7 @@ describe("other ACP engines", () => {
   // Each runs against an agent that offers /steer: an engine whose own support is unproven still never steers.
   it.each([
     GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, QwenAgentDriver, ClineAgentDriver,
-    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver, DeepSeekAgentDriver,
+    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
   ] as AnyProviderDriver[])("$driverKind does not steer", async (driver) => {
     await start(driver);
     expect(instance!.adapter.capabilities.queueing).toBeUndefined();
@@ -206,6 +219,15 @@ describe("other ACP engines", () => {
   it("Antigravity offers its own second-prompt steer, not the /steer command", async () => {
     await start(AntigravityDriver);
     expect(instance!.adapter.steer).toBeTypeOf("function");
+  });
+
+  it("DeepSeek Harness refuses a steer when the agent offers only Hermes's /steer command", async () => {
+    await start(DeepSeekAgentDriver, { DSH_HOME: join(scratch, "dsh"), FAKE_ACP_GATE_FILE: gate() });
+    const turnId = await runningTurn();
+    expect(await instance!.adapter.steer!(threadId, "Use pytest.")).toBe("refused");
+    await finished(turnId);
+    expect(sentPrompts()).toEqual(["session/prompt"]);
+    expect(replyOf(turnId)).toEqual(["working. done"]);
   });
 
   it("a turn of another engine never receives /steer while the agent offers it", async () => {
@@ -228,6 +250,8 @@ describe("Custom ACP steering, opted in with \"steer\": true", () => {
   it("steers through the agent's /steer like Hermes, and keeps its line out of the reply", async () => {
     await start(CustomAcpDriver, { FAKE_ACP_GATE_FILE: gate() }, { steer: true });
     expect(instance!.adapter.capabilities.queueing).toBe(true);
+    expect(instance!.adapter.capabilities.steerImagePaths).toBeUndefined();
+    expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
     const turnId = await runningTurn();
     expect(await instance!.adapter.steer!(threadId, "Use pytest.")).toBe("steered");
     expect(sentPrompts()).toEqual(["session/prompt", "session/prompt", "session/prompt.steer"]);

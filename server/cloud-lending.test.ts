@@ -117,6 +117,21 @@ describe("who may use a Mac lent to a Cloud home (review: guests, webhooks)", ()
     expect(mayLend(turn({ request: request("m1", { automation: "manual" }), thread: routineThread, routineRun: run({ triggerSource: "manual", ownerStarted: true }) }))).toBe(true);
     expect(mayLend(turn({ request: request("m1", { automation: "manual" }), thread: routineThread, routineRun: run({ triggerSource: "manual", ownerStarted: false }) }))).toBe(false);
   });
+  it("a routine kept in one conversation: an earlier run's prompt line of the owner's own routine is theirs too", () => {
+    const ownersRoutine = (routineId: string) => routineId === "rt-owner";
+    const earlier = (id: string, routineId?: string) => said(id, undefined, { automated: true, ...(routineId ? { ownerRoutineId: routineId } : {}) });
+    const secondRun = (thread: ReturnType<typeof said>[]) => turn({ request: request("m2", { automation: "schedule" }), thread: [...thread, reply("r1"), said("m2"), reply("r2")], routineRun: run(), ownersRoutine });
+    expect(mayLend(secondRun([earlier("m1", "rt-owner")]))).toBe(true);
+    expect(cloudHomeOwnTurnRefusal(secondRun([earlier("m1", "rt-owner")]))).toBeNull();
+    expect(ownerOnlyConversation([earlier("m1", "rt-owner"), reply("r1")], ownerPerson, cardAnswerer, undefined, ownersRoutine)).toBe(true);
+    // An untagged line, a routine that is not (or no longer) the owner's, a person's or a bot's line still refuse.
+    expect(cloudHomeLendingRefusal(secondRun([earlier("m1")]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([earlier("m1", "rt-guest")]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", undefined, { ownerRoutineId: "rt-owner" })]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", GUEST, { automated: true, ownerRoutineId: "rt-owner" })]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", undefined, { automated: true, ownerRoutineId: "rt-owner", peerAsk: { botId: "b" } })]))).toBe("someone-else");
+    expect(ownerOnlyConversation([earlier("m1", "rt-owner")], ownerPerson, cardAnswerer)).toBe(false);
+  });
 });
 
 describe("work handed on inherits the lent computer only from an owner-started root (review: hand-offs)", () => {

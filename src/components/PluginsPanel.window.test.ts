@@ -41,7 +41,9 @@ vi.mock("./XCard", async () => {
   return { X_CARD_SEARCH: "x", XCard: () => fixture.xTile ? element("div", { "data-app-tile": "x" }, "X") : null };
 });
 vi.mock("./PostizCard", () => ({ PostizCard: () => null }));
+vi.mock("./GoogleCard", () => ({ GOOGLE_CARD_SEARCH: "google gmail calendar drive", GoogleCard: () => null }));
 vi.mock("./EmailCard", () => ({ EmailCard: () => null }));
+vi.mock("./ICloudCalendarCard", () => ({ ICloudCalendarCard: () => null }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 const { PluginsPanel } = await import("./PluginsPanel");

@@ -3,7 +3,7 @@ import type { ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import { vpsServerId, type BotComputerRow } from "../../shared/bot-computers";
 import { withBots } from "./device-bots";
-import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, type DeviceSources } from "./devices";
+import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, removeSources, type Device, type DeviceSources } from "./devices";
 import { setLocale } from "./i18n";
 import { networkLine, networkShort } from "../components/devices/device-words";
 import type { PublicPhone } from "./phones";
@@ -128,6 +128,19 @@ describe("the device list", () => {
     expect(devices[4]).toMatchObject({ kind: "phone" });
   });
 
+  it("shows a copy of MausBot's sessions as one device with one Remove", () => {
+    const installation = "mbx_" + "A".repeat(22);
+    const sessions = [
+      { id: "m1", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 86_400_000, installation },
+      { id: "laptop", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },
+      { id: "m2", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 1_000, installation },
+    ];
+    const devices = build({ sessions: { current: null, sessions } });
+    expect(devices.map((device) => device.id)).toEqual(["here", `mausbot:${installation}`, "session:laptop"]);
+    expect(devices[1]).toMatchObject({ name: "MausBot (Chrome)", status: "online", sources: [{ type: "session", id: "m1" }, { type: "session", id: "m2" }] });
+    expect(devices[1]!.actions).toEqual([{ type: "remove", source: { type: "session", id: "m1" } }]);
+  });
+
   it("leaves out this browser, script tokens and, on a Cloud, chat-only sessions", () => {
     const sessions = [
       { id: "me", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },
@@ -178,6 +191,25 @@ describe("the device list", () => {
     expect(devices[1]).toMatchObject({ route: "cloud", canHostComputer: true, canRunBots: false, status: "online" });
     expect(devices[2]).toMatchObject({ kind: "server", route: "ssh", status: "unknown", canHostComputer: true, actions: [] });
     expect(devices[1]!.live).toBe(true);
+  });
+
+  it("offers Remove for a lent computer that is away, and none for one online, which still lends", () => {
+    const devices = buildDevices({
+      here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
+      lent: [{ id: "on", name: "Ada's MacBook", platform: "darwin", online: true, lent: true, lastSeenAt: NOW }, { id: "away", name: "Ada's NUC", platform: "linux", online: false, lent: true, lastSeenAt: NOW - 60_000 }],
+    });
+    expect(devices.find((device) => device.id === "lent:on")!.actions).toEqual([]);
+    expect(devices.find((device) => device.id === "lent:away")!.actions).toEqual([{ type: "remove", source: { type: "lent", id: "away" } }]);
+  });
+
+  it("a lent computer's Remove also ends the sign-in its row shows, and any other Remove takes only its own source", () => {
+    const lentRemove = { type: "remove" as const, source: { type: "lent" as const, id: "away" } };
+    const sessionRemove = { type: "remove" as const, source: { type: "session" as const, id: "s1" } };
+    const laptop = { kind: "laptop", actions: [lentRemove, sessionRemove] } as unknown as Device;
+    expect(removeSources(laptop, lentRemove)).toEqual([lentRemove.source, sessionRemove.source]);
+    expect(removeSources(laptop, sessionRemove)).toEqual([sessionRemove.source]);
+    const alone = { kind: "laptop", actions: [lentRemove] } as unknown as Device;
+    expect(removeSources(alone, lentRemove)).toEqual([lentRemove.source]);
   });
 
   it("marks live only what is connected at this moment: a phone on its link, a place this app is connected to", () => {

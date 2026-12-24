@@ -107,11 +107,43 @@ second Grok engine next to Grok Build. It runs xAI's official `grok` CLI over
 ACP on the person's own grok.com (SuperGrok) sign-in, which the app starts only
 with `grok login --device-auth`. It exists because a SuperGrok subscriber's
 linked Grok Build account is Free, and Grok Build's backend refuses Free
-accounts. MausBot never opens the CLI's sign-in file (`~/.grok/auth.json`): it
-only checks that the file is there and asks `grok models` whether the login
-still works, and it reads no usage for this engine. Saved `grok` instances and
-their bots work again as they were, with their sessions. Grok Build stays the
-default for new setups.
+accounts.
+
+By default, MausBot checks for the CLI's sign-in file at `~/.grok/auth.json`.
+If `GROK_HOME` has a value, it checks `$GROK_HOME/auth.json` instead. MausBot
+checks that the file exists without reading its contents and asks `grok models`
+whether the login still works.
+
+For an enabled SuperGrok account with usage metering on and a sign-in file
+present, MausBot reads the plan's weekly pool the way Grok's own `/usage` does
+(`server/grok-usage.ts`). It starts `grok agent --no-leader stdio`, sends ACP
+`initialize` and then the `_x.ai/billing` extension request, and stops the
+process after the reply. The CLI makes the signed-in call itself. No session
+opens and no prompt is sent. The reply carries `config.creditUsagePercent` and
+`config.currentPeriod` (`type` `USAGE_PERIOD_TYPE_WEEKLY` and an `end` time),
+plus `subscription_tier` (xai-org/grok-build
+`crates/codegen/xai-grok-shell/src/extensions/billing.rs`). The reply leaves
+zeros out, so a weekly period with no percent counts as 0% used. That applies
+only when `isUnifiedBillingUser` is true.
+
+When the bot box makes the server home untrusted, MausBot skips this probe.
+The CLI could otherwise load bot-writable settings outside the box. Concurrent
+reads share a probe per account, and only one billing agent runs at a time.
+If cleanup times out, later probes stay off until the agent exits. A queued
+probe checks that its account and CLI are still current before launch and
+again before saving the result. The panel loads pending readings separately,
+even when Grok is the only provider. The usage limits tool reports pending
+readings as unknown without a check time.
+
+**Settings → Spending → Plan usage** shows the weekly allowance left, its
+reset time and the plan name. SuperGrok has one weekly pool shared across Grok
+products and no five-hour window. The panel omits the account when the CLI is
+too old to answer, the request fails, or the reply has no weekly period, as on
+a legacy monthly plan. `grok usage <session-id>` is a different command: it
+prints one session's token counts. The reading never holds a turn.
+
+Saved `grok` instances and their bots keep their sessions. Grok Build stays
+the default for new setups.
 
 A saved instance on the removed `cursorAgent` driver shows unavailable, saying
 Cursor is now part of Grok Build (`server/harness/registry.ts`). Nothing moves

@@ -100,6 +100,27 @@ describe("secretRef", () => {
   });
 });
 
+it("expires each Vault copy independently when a turn moves from host to guest", () => {
+  const vault = new SecretVault(clock);
+  const host = join(root, "workspaces", "atlas");
+  const guest = join(root, "vm-home");
+  const original = vault.mintFile(ATLAS, "item-1", "fixture", { host, shown: host });
+  now += SECRET_FILE_TTL_MS / 2;
+  vault.mintFile(ATLAS, "item-1", "fixture", { host: guest, shown: "/workspace" });
+  const later = join(guest, SECRET_FOLDER, ATLAS.threadId, "vault-item-1");
+  const sweep = () => vault.sweep([host, guest], () => null, () => true);
+  now += SECRET_FILE_TTL_MS / 2 - 1;
+  sweep();
+  expect(existsSync(original)).toBe(true);
+  now++;
+  sweep();
+  expect(existsSync(original)).toBe(false);
+  expect(existsSync(later)).toBe(true);
+  now += SECRET_FILE_TTL_MS / 2;
+  sweep();
+  expect(existsSync(later)).toBe(false);
+});
+
 posix("secret files", () => {
   const home = () => ({ host: join(root, "workspaces", "atlas"), shown: join(root, "workspaces", "atlas") });
 
@@ -191,6 +212,19 @@ posix("secret files", () => {
     expect(lstatSync(base).isDirectory()).toBe(true);
     expect(existsSync(join(base, "thread-1"))).toBe(false);
     expect(readFileSync(join(keep, "important"), "utf8")).toBe("x");
+  });
+});
+
+describe("held-secret redaction when one live value starts like another", () => {
+  it("masks the longer value whole, whichever of the two was held first", () => {
+    const vault = new SecretVault(clock);
+    vault.saveRef(ATLAS, "card-short", "short", "secret123");
+    vault.saveRef(ATLAS, "card-long", "long", "secret123456");
+
+    // The short value must not eat the front of the longer one and leave its tail readable.
+    expect(vault.scrub("code secret123456")).toBe(`code ${HELD_SECRET_MASK}`);
+    expect(vault.scrub("code secret123456")).not.toContain("456");
+    expect(vault.scrub("code secret123")).toBe(`code ${HELD_SECRET_MASK}`);
   });
 });
 

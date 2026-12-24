@@ -35,7 +35,7 @@ export interface EngineLimitInstance {
   enabled: boolean;
 }
 
-const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo"]);
+const REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "antigravityAgent", "grokAgent"]);
 const UNSUPPORTED_WHY = "This AI does not report usage limits to this app.";
 const CHATGPT_PLAN_UNSUPPORTED_WHY = "OpenAI does not expose remaining ChatGPT plan usage to apps signed in with Continue with ChatGPT. ChatGPT shows it on its own Usage page: https://chatgpt.com/#settings/Usage";
 const GROK_BUILD_UNSUPPORTED_WHY = "Grok Build does not report usage limits to this app. Cursor shows the account's usage on its own dashboard: https://cursor.com/dashboard";
@@ -93,29 +93,32 @@ export function engineLimitsFor(input: {
   report: PlanUsageReport | null;
   turn: Audience;
   dataDir: string;
+  changed?: ReadonlySet<string>;
 }): EngineLimitAccount[] {
   const { report } = input;
   const seen = new Map<string, number>();
   return input.instances.flatMap((instance): EngineLimitAccount[] => {
     const snapshot = input.status(instance.instanceId);
     if (!instance.enabled || snapshot?.state !== "available") return [];
+    if (instance.driverKind === "grokAgent" && snapshot.authenticated === false) return [];
     if (!accountReadableFrom(input.configs[instance.instanceId], input.turn, input.dataDir)) return [];
     const base = (() => {
       const name = shownName(instance), count = (seen.get(name) ?? 0) + 1;
       seen.set(name, count);
       return { account: count > 1 ? `${name} ${count}` : name, engine: instance.driverKind };
     })();
-    if (!REPORTING_DRIVERS.has(instance.driverKind) || snapshot.billing === "metered") {
+    if (!REPORTING_DRIVERS.has(instance.driverKind) || snapshot.billing === "metered" || snapshot.billing === "local") {
       return snapshot.authenticated === false ? [] : [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: instance.driverKind === "grokBuild" ? GROK_BUILD_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
     }
-    if (!report) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
+    if (!report || input.changed?.has(instance.instanceId)) return [{ ...base, status: "unknown", checkedAt: null, windows: [], why: NOT_CHECKED_WHY }];
     const row = report.providers.find((candidate) => candidate.id === instance.instanceId);
     if (!row) return [{ ...base, status: "unsupported", checkedAt: null, windows: [], why: snapshot.chatgptPlan ? CHATGPT_PLAN_UNSUPPORTED_WHY : UNSUPPORTED_WHY }];
-    if (!row.ok) return [{ ...base, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
+    const checkedAt = row.fetchedAt ?? (row.driver === "grok" && report.grokPending ? null : report.fetchedAt);
+    if (!row.ok) return [{ ...base, status: "unknown", checkedAt, windows: [], why: row.error ?? NOT_CHECKED_WHY }];
     const windows = rowWindows(row);
     const plan = row.plan ? { plan: row.plan } : {};
     return [windows.length
-      ? { ...base, ...plan, status: "ok", checkedAt: report.fetchedAt, windows }
-      : { ...base, ...plan, status: "unknown", checkedAt: report.fetchedAt, windows: [], why: NO_WINDOWS_WHY }];
+      ? { ...base, ...plan, status: "ok", checkedAt, windows }
+      : { ...base, ...plan, status: "unknown", checkedAt, windows: [], why: NO_WINDOWS_WHY }];
   });
 }

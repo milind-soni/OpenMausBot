@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLocale } from "./i18n";
 import { layPlaceGroup } from "./one-list";
-import { listedPlaces, placeHealth, placeName, placesListed, resetPlaceListForTest, setPlaceFilter } from "./place-list";
+import { forgetPlaceFilter, listedPlaces, placeHealth, placeName, placesListed, resetPlaceListForTest } from "./place-list";
 import type { OwnPlace, PlacesTogetherState } from "./places-together";
 
 const place = (key: string, over: Partial<OwnPlace> = {}): OwnPlace => ({ key: key as OwnPlace["key"], kind: key === "computer" ? "this-computer" : key === "cloud" ? "my-cloud" : "own-server",
@@ -58,13 +58,10 @@ describe("how a place is doing", () => {
   });
 });
 
-describe("the pill's choice", () => {
-  it("is kept for this window, and read back after a reload", () => {
-    setPlaceFilter("s1a2b3c4d");
-    expect(sessionStorage.getItem("omb.sidebar.place")).toBe("s1a2b3c4d");
-    resetPlaceListForTest();
-    expect(sessionStorage.getItem("omb.sidebar.place")).toBe("s1a2b3c4d");
-    setPlaceFilter(null);
+describe("a choice kept from the pill the sidebar once had", () => {
+  it("is dropped from the window's session", () => {
+    sessionStorage.setItem("omb.sidebar.place", "s1a2b3c4d");
+    forgetPlaceFilter();
     expect(sessionStorage.getItem("omb.sidebar.place")).toBeNull();
   });
 });

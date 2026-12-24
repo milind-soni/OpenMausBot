@@ -3,7 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import formats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 
-import { announcementProblems, lf, MAX_DAYS_AHEAD, MAX_FILE_BYTES, MAX_IMAGE_BYTES, schemaText } from "./check-announcements.mjs";
+import { announcementProblems, lf, MAX_DAYS_AHEAD, MAX_FILE_BYTES, MAX_IMAGE_BYTES, promptsProblems, schemaText } from "./check-announcements.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const committed = read("announcements/announcements.json");
@@ -32,6 +32,32 @@ describe("the committed file", () => {
     expect(validate(JSON.parse(committed)), JSON.stringify(validate.errors)).toBe(true);
     expect(validate(example), JSON.stringify(validate.errors)).toBe(true);
     expect(validate(withCards(tip({ kind: "survey" })))).toBe(false);
+  });
+
+  it("the JSON Schema an editor reads refuses what the app refuses: a link that is not https, and a picture from outside the folder", () => {
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    (formats.default ?? formats)(ajv);
+    const validate = ajv.compile(JSON.parse(schemaText()));
+    const withImage = (url) => withCards({ ...structuredClone(example.cards[0]), image: { url, alt: { en: "A picture" } } });
+    // A card that opens a plain http page, or a page with a user name in it: the app skips both.
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "http://example.com" } } }))), "an http link").toBe(false);
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "https://user:pass@example.com" } } }))), "a link with credentials").toBe(false);
+    // The URL parser the app reads the link with lowercases the scheme, so an uppercase one is the same link.
+    expect(validate(withCards(tip({ primary: { label: { en: "Go" }, action: { open_url: "HTTPS://example.com" } } }))), "an uppercase scheme").toBe(true);
+    // A picture from somewhere other than this repository's announcements folder.
+    expect(validate(withImage("https://example.com/picture.png")), "a picture from another host").toBe(false);
+    expect(validate(withImage("https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/docs/kit.png")), "a picture from another folder").toBe(false);
+    // A path the app refuses: an empty segment, or one that is `.` or `..`.
+    const folder = "https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/announcements/";
+    for (const path of ["a/_kit.png", "a/-kit.png", "a/.assets/kit.png", "a/.png"]) {
+      expect(validate(withImage(folder + path)), path).toBe(true);
+    }
+    for (const path of ["a/../kit.png", "a/./kit.png", "a//kit.png"]) {
+      expect(validate(withImage(folder + path)), `a picture at ${path}`).toBe(false);
+    }
+    // The one the app accepts.
+    expect(validate(withImage(folder + "kit.png")), "a picture in the folder").toBe(true);
+    expect(validate(withImage(folder + "a/kit.png")), "a picture in a subfolder").toBe(true);
   });
 });
 
@@ -85,5 +111,32 @@ describe("what the check refuses", () => {
     expect(problems(edited, { previous: before })[0]).toMatch(/updatedAt did not move forward/);
     expect(problems({ ...edited, updatedAt: "2026-12-01T09:30:00Z" }, { previous: before })).toEqual([]);
     expect(problems(example, { previous: before }), "an unchanged file").toEqual([]);
+  });
+});
+
+describe("the upgrade prompts' switch", () => {
+  const flag = (off, updatedAt = "2026-12-09T00:00:00Z") => JSON.stringify({ updatedAt, off });
+
+  it("the committed file is valid", () => {
+    expect(promptsProblems(read("announcements/prompts.json"))).toEqual([]);
+  });
+
+  it("refuses a name no install knows, which would switch nothing off, and a shape an install would refuse", () => {
+    expect(promptsProblems(flag(["upgrade-cards", "cloud-popup"]), { now: NOW + 10 * DAY })).toEqual([]);
+    expect(promptsProblems(flag(["upgrade-card"]), { now: NOW + 10 * DAY })).toEqual(['announcements/prompts.json: off entry "upgrade-card" names no prompt']);
+    expect(promptsProblems("{")).toEqual(["announcements/prompts.json is not valid JSON"]);
+    expect(promptsProblems(JSON.stringify({ off: [] }))).toEqual(["announcements/prompts.json: updatedAt is not a date"]);
+  });
+
+  it("a change must move updatedAt forward, or installs keep the copy they have", () => {
+    const before = flag([]);
+    expect(promptsProblems(before, { previous: before, now: NOW + 10 * DAY })).toEqual([]);
+    expect(promptsProblems(flag(["cloud-popup"]), { previous: before, now: NOW + 10 * DAY })).toEqual(["announcements/prompts.json changed but updatedAt did not move forward; installs keep the copy with the newest updatedAt"]);
+    expect(promptsProblems(flag(["cloud-popup"], "2026-12-10T00:00:00Z"), { previous: before, now: NOW + 10 * DAY })).toEqual([]);
+  });
+
+  it("refuses an updatedAt in the future, which would hold every later edit back until then", () => {
+    expect(promptsProblems(flag([], "2027-12-09T00:00:00Z"), { now: NOW })).toEqual(["announcements/prompts.json: updatedAt is in the future; installs would refuse every later edit until then"]);
+    expect(promptsProblems(flag([], "2026-12-01T12:00:00Z"), { now: NOW }), "the day it is written").toEqual([]);
   });
 });

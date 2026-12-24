@@ -134,6 +134,7 @@ describe("the update card", () => {
     await act(async () => button()!.click());
     const bar = card()!.querySelector('[role="progressbar"]')!;
     expect(bar.getAttribute("aria-valuenow")).toBe("45");
+    expect(bar.querySelector<HTMLElement>(".ui-progress-value")?.style.transform).toBe("scaleX(0.45)");
     const primary = [...card()!.querySelectorAll("button")].find((node) => node.textContent?.includes("Downloading 45%"))!;
     expect(primary.disabled).toBe(true);
     await emit({ status: "downloaded", version: "0.2.0", percent: 100 });

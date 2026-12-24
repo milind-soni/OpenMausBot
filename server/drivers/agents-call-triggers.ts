@@ -9,6 +9,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import { WEEKDAYS, fullInputSchema } from "./agents-catalog.ts";
 import type { Json } from "./agents-client.ts";
 import { argumentNames } from "./agents-schema.ts";
+import { SCRIPT_API } from "../routine-script-api.ts";
 
 export const TRIGGER_TOOL_NAMES: ReadonlySet<string> = new Set(["trigger_info", "trigger", "delete_trigger"]);
 
@@ -18,7 +19,7 @@ const APP_ONLY = ["app", "event", "account"] as const;
 const SAME_CONVERSATION_ONLY = "same_conversation applies only to when=app_event, when=webhook or when=schedule.";
 const REQUEST_ROUTE = "/api/internal/trigger-requests";
 const TAKES = () => ` trigger takes ${argumentNames(fullInputSchema("trigger"))}.`;
-const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "runOnStartup"] as const;
+const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "runOnStartup", "script", "script_args", "clear_script"] as const;
 
 function jsonRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -38,7 +39,7 @@ const SHORT_WEEKDAYS = {
 } as const satisfies Record<string, (typeof WEEKDAYS)[number]>;
 
 const SUPPORTED_SCHEDULES =
-  'Supported schedules: {"type":"once","at":"2026-09-01T09:00:00+05:30"} (future RFC3339 with explicit offset), ' +
+  'Supported schedules: {"type":"event"} (requires a script; no timed ticks), {"type":"once","at":"2026-09-01T09:00:00+05:30"} (future RFC3339 with explicit offset), ' +
   '{"type":"weekly","time":"09:00","weekdays":["monday","friday"]}, {"type":"daily","time":"09:00"} (the computer\'s local time), ' +
   '{"type":"interval","every_minutes":15,"weekdays":["monday","friday"],"window_start":"09:00","window_end":"17:00"} (every_minutes 5 to 1440; optional starts_at and ends_at), ' +
   'or {"type":"cron","expression":"0 9 1 * *","timeZone":"Asia/Kolkata"} (monthly at 09:00 on day 1; five fields, L for the last day, MON#2 for the second Monday, ' +
@@ -61,7 +62,7 @@ function normalizeScheduleInput(args: Json): NormalizedSchedule {
   }
   if (!jsonRecord(raw)) return { error: `The schedule must be a JSON object. ${SUPPORTED_SCHEDULES}` };
   const type = typeof raw.type === "string" ? raw.type.trim().toLowerCase() : "";
-  const fields = type === "once"
+  const fields = type === "event" ? ["type"] : type === "once"
     ? ["type", "at"]
     : type === "weekly" || type === "daily"
       ? ["type", "time", "weekdays"]
@@ -80,6 +81,7 @@ function normalizeScheduleInput(args: Json): NormalizedSchedule {
       : "Weekly and daily times use the computer's timezone from trigger_info.";
     return { error: `Unsupported ${type} schedule field "${unsupported}". ${hint} ${SUPPORTED_SCHEDULES}` };
   }
+  if (type === "event") return { schedule: { type: "event" } };
   if (type === "cron") {
     try {
       return { schedule: { ...normalizeCronSchedule({ type, expression: raw.expression, timeZone: raw.timeZone }) } };
@@ -258,6 +260,9 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   if (args.clear_timeout === true && timeoutMinutes != null) {
     return { fields, error: "Choose timeout_minutes or clear_timeout, not both." };
   }
+  const script = scriptField(args);
+  if (typeof script === "string") return { fields, error: script };
+  if (script !== undefined) fields.script = script;
   if (typeof args.name === "string") fields.name = args.name.trim();
   if (typeof args.instructions === "string") fields.instructions = args.instructions.trim();
   if (args.schedule !== undefined && args.schedule !== null) {
@@ -274,6 +279,20 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   return { fields };
 }
 
+
+/** The script fields as the routine request takes them: { code, args }, null to remove it, or why not. */
+function scriptField(args: Json): Json | null | undefined | string {
+  if (args.clear_script != null && typeof args.clear_script !== "boolean") return "clear_script must be true or false.";
+  if (args.clear_script === true) return args.script != null || args.script_args != null ? "Choose script or clear_script, not both." : null;
+  if (args.script == null) {
+    if (args.script_args == null) return undefined;
+    // Args alone keep the saved code, which the bot reads with its secrets hidden and so can't send back.
+    return jsonRecord(args.script_args) ? { args: args.script_args } : "script_args must be a JSON object.";
+  }
+  if (typeof args.script !== "string" || !args.script.trim()) return "script must be the program's JavaScript as text. trigger_info action=script shows how to write one.";
+  if (args.script_args != null && !jsonRecord(args.script_args)) return "script_args must be a JSON object.";
+  return { code: args.script, ...(args.script_args != null ? { args: args.script_args } : {}) };
+}
 
 const FILTER_KEYS = { from: "from", subject_contains: "subject", label: "label", contains: "text" } as const;
 
@@ -350,6 +369,12 @@ function closingWords(r: Json, action: string): string {
   return "Tell the person in one sentence what will happen.";
 }
 
+/** A script routine waiting for the person to approve its script on its card. */
+function pendingText(r: Json): ToolCallResult {
+  const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
+  return { text: `Nothing runs yet: a script's tools run without you, so the person approves it first on the card in this chat, which shows the whole script and the tools it uses, with Confirm and Cancel.${detail}\n\nTell the person in one or two plain sentences what it checks, how often, when it wakes you, and that it starts once they confirm the card.` };
+}
+
 function appliedText(r: Json, done: string, action: string): ToolCallResult {
   const summary = typeof r.summary === "string" && r.summary.trim() ? `\n\n${r.summary.trim()}` : "";
   const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
@@ -370,7 +395,7 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
     const error = typeof r.error === "string" ? r.error : `HTTP ${status}`;
     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
   }
-  return appliedText(r, done, String(body.action ?? ""));
+  return r.state === "pending" ? pendingText(r) : appliedText(r, done, String(body.action ?? ""));
 }
 
 /** Everything a trigger call may carry beyond the fields it sets. */
@@ -381,7 +406,8 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
   const forBotId = typeof args.for_bot_id === "string" && args.for_bot_id.trim() ? args.for_bot_id.trim() : undefined;
   if (name === "trigger_info") {
     if (args.action === "events") return listEvents(args, context);
-    if (args.action !== undefined && args.action !== null && args.action !== "list") return { text: "trigger_info action is list or events.", isError: true };
+    if (args.action === "script") return { text: SCRIPT_API };
+    if (args.action !== undefined && args.action !== null && args.action !== "list") return { text: "trigger_info action is list, events or script.", isError: true };
     return listTriggers(args, forBotId, context);
   }
   if (name === "trigger" && args.action === "create") {
@@ -396,6 +422,7 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
   if (!triggerId) return { text: `${name === "delete_trigger" ? "delete_trigger" : `trigger action=${action}`} needs the trigger_id from trigger_info.`, isError: true };
   const createOnly = CREATE_ONLY.find((key) => args[key] !== undefined && args[key] !== null);
   if (createOnly) return { text: `${createOnly} applies only to action=create.`, isError: true };
+  if (args.automation_id != null) return { text: "Choose automation_id only when creating an app or webhook trigger.", isError: true };
   const { fields, error } = triggerFields(Object.fromEntries(Object.entries(args).filter(([key]) => !CALL_KEYS.has(key))));
   if (error) return { text: error, isError: true };
   const body: Json = { action, triggerId, ...(forBotId ? { forBotId } : {}) };
@@ -457,6 +484,10 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
     const limitOnly = ["engine", "repeat"].find((key) => args[key] !== undefined && args[key] !== null);
     if (limitOnly) return { text: `${limitOnly} applies only to when=limit_reset.`, isError: true };
   }
+  const destination = args.automation_id;
+  if (destination != null && (typeof destination !== "string" || !destination.trim() || (when !== "app_event" && when !== "webhook") || forBotId))
+    return { text: "Use automation_id with a webhook or app event for your own bot.", isError: true };
+  const route = destination ? { automationId: destination } : {};
   const { fields, error } = triggerFields(args);
   if (error) return { text: error, isError: true };
   if (!fields.name || !fields.instructions) return { text: `trigger action=create needs name and instructions.${TAKES()}`, isError: true };
@@ -472,7 +503,7 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
     const event = typeof args.event === "string" ? args.event.trim() : "";
     if (!app || !event) return { text: "An app_event trigger needs app and event from trigger_info action=events. Call trigger_info action=events first.", isError: true };
     const trigger = {
-      name: fields.name, instructions: fields.instructions, app, event,
+      ...route, name: fields.name, instructions: fields.instructions, app, event,
       ...(typeof args.account === "string" && args.account.trim() ? { account: args.account.trim() } : {}),
       ...(fields.filter ? { filter: fields.filter } : {}), ...(fields.config ? { config: fields.config } : {}), ...(fields.runOn ? { runOn: fields.runOn } : {}),
       ...(fields.sameConversation !== undefined ? { sameConversation: fields.sameConversation } : {}),
@@ -498,7 +529,7 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
   }
   const misplaced = SCHEDULE_ONLY.find((key) => args[key] !== undefined && args[key] !== null);
   if (misplaced) return { text: `A webhook trigger fires when its link is called, so it takes no ${misplaced}.`, isError: true };
-  const webhook = { name: fields.name, instructions: fields.instructions, ...(fields.runOn ? { runOn: fields.runOn } : {}), ...(fields.eventTypes ? { eventTypes: fields.eventTypes } : {}),
+  const webhook = { ...route, name: fields.name, instructions: fields.instructions, ...(fields.runOn ? { runOn: fields.runOn } : {}), ...(fields.eventTypes ? { eventTypes: fields.eventTypes } : {}),
     ...(fields.payloadFilter ? { payloadFilter: fields.payloadFilter } : {}),
     ...(fields.sameConversation !== undefined ? { sameConversation: fields.sameConversation } : {}) };
   return request({ action: "create", kind: "webhook", webhook, ...(forBotId ? { forBotId } : {}) }, context, `Created ${label}`);

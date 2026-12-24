@@ -55,6 +55,10 @@ export interface TeamConnectionsHostDeps {
   /** A `connectors` capability for this turn; `connectorsFor` makes it the member's own bridge's. */
   mint(capability: { botId: string; threadId: string; generation: string; connectorsFor?: string }): string;
   mcpOAuth: McpOAuthManager;
+  /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+  clientMetadataOrigin?(): string | null;
+  /** Candidate https origins, in priority order, where this server may publish its app ID. */
+  clientMetadataOrigins?(): ReadonlyArray<string | null | undefined>;
   /** The bot's enabled MCP servers, as policy allows them, before any sign-in is attached. */
   botMcp(bot: McpBot): Record<string, McpServerSpec>;
   /** An admin's OAuth app as a member's sign-in uses it: its client secret read from the Vault when it is kept there. */
@@ -71,6 +75,8 @@ export interface TeamConnectionsHostDeps {
   /** Whether this bot's turn in this conversation runs at Full access: its tools/list then offers the apps' sandbox, unless its
    * scopes limit its apps. */
   fullAccess?(botId: string, threadId: string): boolean;
+  /** Called once during a turn when an oversized connector allowlist leaves tools/list unfiltered. */
+  onAllowlistOversized?(botId: string, threadId: string): void;
   composio: Pick<typeof Composio, "configured" | "mcpIntegration" | "connectedServices" | "verifiedConnectedServiceSlugs" | "authorizeService" | "removeService" | "listToolkits">;
 }
 
@@ -96,6 +102,8 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     brokerUrl: deps.brokerUrl,
     ...(team ? { teamId: team.id, projectKey: () => projectApiKey(deps.cfg()) } : {}),
     clients: (name, url) => { const server = teamServer(name); return server && isRemoteMcpServer(server) && server.url === url ? (server.oauth && deps.oauthClient ? deps.oauthClient(name, server.oauth) : server.oauth) : undefined; },
+    ...(deps.clientMetadataOrigin ? { clientMetadataOrigin: deps.clientMetadataOrigin } : {}),
+    ...(deps.clientMetadataOrigins ? { clientMetadataOrigins: deps.clientMetadataOrigins } : {}),
     isOwnerLive: deps.isOwnerLive,
     ...(deps.onSettled ? { onSettled: deps.onSettled } : {}),
     ...(deps.onRefresh ? { onRefresh: deps.onRefresh } : {}),
@@ -318,10 +326,17 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
 
     /** The connected-apps bridges of a turn: the team's, and in a turn that acts for a member their own beside it.
      * `names`: how the engine spells the app tools' names. */
-    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain"): Promise<{ composio?: Integration; composioOwn?: Integration }> {
+    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain", onOversized?: () => void): Promise<{ composio?: Integration; composioOwn?: Integration }> {
       const cfg = deps.cfg();
       const out: { composio?: Integration; composioOwn?: Integration } = {};
-      const base = { harnessUrl: deps.harnessUrl, botId: bot.id, threadId, connectorTools: advertisedGrants(bot.connectorTools, appSandboxAllowed(bot) && deps.fullAccess?.(bot.id, threadId) === true) };
+      let warned = false;
+      const onAllowlistOversized = () => {
+        if (warned) return;
+        warned = true;
+        if (onOversized) onOversized();
+        else deps.onAllowlistOversized?.(bot.id, threadId);
+      };
+      const base = { harnessUrl: deps.harnessUrl, botId: bot.id, threadId, connectorTools: advertisedGrants(bot.connectorTools, appSandboxAllowed(bot) && deps.fullAccess?.(bot.id, threadId) === true), onAllowlistOversized };
       const shared = await deps.composio.mcpIntegration(cfg, { ...base, commsToken: deps.mint({ botId: bot.id, threadId, generation }) });
       if (shared) out.composio = await withAppTools(shared, bot, names);
       const person = personApps().length ? turnPerson(threadId, generation) : null;

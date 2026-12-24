@@ -63,7 +63,7 @@ describe("full backup Settings in the real renderer", () => {
         if (!path.startsWith('/api/workspace-backup/')) return originalFetch(input, init);
         const fixture = window.backupFixture;
         const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
-        fixture.calls.push({ path, body, rawFile: init.body instanceof File, type: init.headers?.['content-type'] });
+        fixture.calls.push({ path, body, rawFile: init.body instanceof Blob, type: init.headers?.['content-type'] });
         const reply = (value, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }));
         if (path.endsWith('/status')) return reply({ busy: false, pendingRestore: fixture.pending });
         if (path.includes('/export-jobs/')) {
@@ -72,10 +72,10 @@ describe("full backup Settings in the real renderer", () => {
             ? { state: 'ready', id: 'download-stage', filename: 'fixture.ombbackup', expiresInMs: 60 * 60_000 }
             : { state: 'running' });
         }
-        if (path.endsWith('/upload')) return reply({ id: 'uploaded-file' });
-        if (path.endsWith('/preview')) {
-          if (body.password !== 'fixture password 123') return reply({ error: 'Fixture password rejected' }, 400);
-          return reply({ id: 'validated-stage', summary: { format: 'openmaus.workspace-backup', version: 1, id: 'archive-id', createdAt: '2026-09-11T00:00:00Z', appVersion: '0.1.71', files: 12, directories: 4, bytes: 4321, bots: 3, groups: 2, threads: 7, messages: 21, warnings: ['Fixture warning: routines will be paused'], exclusions: ['Saved account credentials and connections', 'External CLI sign-ins', 'Remote VM disks'] } });
+        if (path.includes('/uploads/')) { const total = Number(new URL(path, location.origin).searchParams.get('total')); return reply({ received: total, total, complete: true }); }
+        if (path.includes('/preview-jobs/')) {
+          if (body.password !== 'fixture password 123') return reply({ state: 'failed', error: 'Fixture password rejected' }, 202);
+          return reply({ state: 'ready', id: 'validated-stage', summary: { format: 'openmaus.workspace-backup', version: 1, id: 'archive-id', createdAt: '2026-09-11T00:00:00Z', appVersion: '0.1.71', files: 12, directories: 4, bytes: 4321, bots: 3, groups: 2, threads: 7, messages: 21, warnings: ['Fixture warning: routines will be paused'], exclusions: ['Saved account credentials and connections', 'External CLI sign-ins', 'Remote VM disks'] } });
         }
         if (path.endsWith('/restore')) { fixture.pending = true; return reply({ restartRequired: true, restoreId: 'validated-stage' }); }
         return reply({ error: 'Unexpected fixture route' }, 404);
@@ -146,7 +146,7 @@ describe("full backup Settings in the real renderer", () => {
     await click("Replace installation");
     await expect.poll(snapshot, { timeout: 10_000 }).toContain("and reopen it to finish");
     expect(await evaluate("window.backupFixture.calls.find(call => call.path.endsWith('/restore')).body")).toEqual({ id: "validated-stage", confirmation: "REPLACE" });
-    expect(await evaluate("window.backupFixture.calls.find(call => call.path.endsWith('/upload')).rawFile")).toBe(true);
+    expect(await evaluate("window.backupFixture.calls.find(call => call.path.includes('/uploads/')).rawFile")).toBe(true);
     expect(await evaluate("localStorage.getItem('omb-pending-workspace-restore')")).toBe("validated-stage");
     console.log(JSON.stringify({ fixture: info, screenshot: evidence, archiveApi: "simulated; renderer controls real" }));
     await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });

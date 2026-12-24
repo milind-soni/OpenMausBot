@@ -4,6 +4,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -15,6 +16,9 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
 const PORT = workerPort(24000, 5000);
 const HOST = "agentada.test";
+const EXTENSION_ID = "gphcbacmfpoamenenhjhmpfdhikhghak";
+const EXTENSION = `chrome-extension://${EXTENSION_ID}`;
+const MBX = "mbx_" + "M".repeat(22);
 
 let home: string;
 let child: ChildProcess;
@@ -99,6 +103,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -111,6 +116,7 @@ beforeAll(async () => {
       OMB_BROWSER_CONNECTION: join(home, "browser-test-connection.json"),
       OMB_CONTROL_PLANE_URL: stub.url,
       OMB_SSE_HEARTBEAT_MS: "50",
+      OMB_EXTENSION_IDS: EXTENSION_ID,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -268,5 +274,92 @@ describe("sign in with your email on a hosted server", () => {
       writeFileSync(configPath, JSON.stringify(config));
       expect((await call("/api/bots", { headers: { cookie } })).status).toBe(401);
     } finally { stream.close(); writeFileSync(configPath, JSON.stringify(config)); }
+  });
+});
+
+describe("MausBot's app sign-in for a self-hosted member", () => {
+  const app = { origin: EXTENSION };
+  const from = "198.51.100.77";
+  const appVerify = async (email: string, headers: Record<string, string> = app, extra: Record<string, unknown> = {}) => {
+    expect((await call("/api/auth/email/start", { body: { email }, from })).status).toBe(200);
+    return call("/api/auth/email/app-verify", { body: { email, code: stub.otp, label: "MausBot (Chrome)", installation: MBX, platform: "chrome", ...extra }, headers, from });
+  };
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+  it("advertises the app sign-in, and gives MausBot a bearer token in the body and never a cookie", async () => {
+    const probe = await call("/.well-known/openmausbot/environment");
+    expect(probe.body.capabilities.extension).toMatchObject({ login: false, emailApp: true, hostedApp: false });
+    const signedIn = await appVerify("staff@example.test");
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers["set-cookie"]).toBeUndefined();
+    expect(signedIn.body).toMatchObject({ token: expect.stringMatching(/^omb_sess_/), role: "member", session: { scopes: ["client"], email: "staff@example.test", installation: MBX } });
+    expect(signedIn.body.environment.environmentId).toBeTruthy();
+    expect((await call("/api/bots", { headers: bearer(signedIn.body.token) })).status).toBe(200);
+  });
+
+  it("refuses a web page, a bad installation, and keeps each existing refusal with a code", async () => {
+    const page = await call("/api/auth/email/app-verify", { body: { email: "staff@example.test", code: stub.otp, installation: MBX, platform: "chrome" }, headers: { origin: `https://${HOST}` }, from });
+    expect(page).toMatchObject({ status: 403, body: { code: "email_app_not_extension" } });
+    expect((await appVerify("staff@example.test", app, { installation: "mbx_short" }))).toMatchObject({ status: 400, body: { code: "email_app_bad_request" } });
+    const wrong = await call("/api/auth/email/app-verify", { body: { email: "staff@example.test", code: "00000000", installation: MBX, platform: "chrome" }, headers: app, from: "198.51.100.78" });
+    expect(wrong).toMatchObject({ status: 401, body: { code: "email_code_wrong" } });
+    expect((await call("/api/auth/email/start", { body: { email: "stranger@else.test" }, from: "198.51.100.79" }))).toMatchObject({ status: 403, body: { code: "email_not_allowed" } });
+  });
+
+  it("lets a member's own session make a code for itself, with the member's address and scopes and never more", async () => {
+    const member = (await appVerify("staff@example.test")).body.token as string;
+    const made = await call("/api/auth/member-code", { body: { scopes: ["admin", "client"], installation: MBX, renewal: true }, headers: bearer(member) });
+    expect(made).toMatchObject({ status: 200, body: { member: true } });
+    const paired = await call("/api/auth/pair", { body: { code: made.body.credential, label: "MausBot (Chrome)", installation: MBX } });
+    expect(paired.status).toBe(200);
+    expect(paired.body.session).toMatchObject({ scopes: ["client"], email: "staff@example.test", installation: MBX });
+    expect((await call("/api/auth/member-code", { body: { installation: "mbx_" + "Q".repeat(22) }, headers: bearer(member) })).status, "a copy makes a code for itself only").toBe(403);
+    expect((await call("/api/auth/member-code", { body: {}, headers: bearer(member) })).status, "and always names it").toBe(400);
+  });
+
+  it("ends an app session with session_revoked when the member leaves the sign-in list", async () => {
+    const token = (await appVerify("staff@example.test")).body.token as string;
+    const configPath = join(home, ".openmausbot", "config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    try {
+      writeFileSync(configPath, JSON.stringify({ ...config, signIn: { ...config.signIn, members: [] } }));
+      await expect.poll(async () => (await call("/api/bots", { headers: bearer(token) })).body.code, { timeout: 5_000 }).toBe("session_revoked");
+    } finally { writeFileSync(configPath, JSON.stringify(config)); }
+  });
+});
+
+describe("the one-click page for MausBot", () => {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const query = new URLSearchParams({ challenge, id: EXTENSION_ID, installation: MBX }).toString();
+  const form = (cookie: string, body: string, origin = `https://${HOST}`) => new Promise<Reply>((resolve, reject) => {
+    const req = httpRequest({ hostname: "127.0.0.1", port: PORT, path: "/pair/extension", method: "POST", headers: {
+      host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin, cookie, "content-type": "application/x-www-form-urlencoded",
+    } }, (res) => { let raw = ""; res.on("data", (c) => (raw += c)); res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: raw })); });
+    req.on("error", reject); req.end(body);
+  });
+
+  it("asks a signed-in person, then sends a code bound to the challenge to MausBot's own address", async () => {
+    expect((await call(`/pair/extension?${query}`)).status).toBe(401);
+    expect((await call(`/pair/extension?${new URLSearchParams({ challenge, id: "a".repeat(32), installation: MBX })}`)).status, "an extension ID not let in").toBe(400);
+    const cookie = await signIn("her@example.test");
+    const shown = await call(`/pair/extension?${query}`, { headers: { cookie } });
+    expect(shown.status).toBe(200);
+    expect(shown.body).toContain("Connect MausBot?");
+    expect(String(shown.headers["content-security-policy"])).toContain("frame-ancestors 'none'");
+    expect((await form(cookie, `${query}&answer=connect`, "https://evil.test")).status, "a cross-site form").toBe(403);
+    const target = (reply: Reply) => String(reply.body).match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1]?.replace(/&#35;/g, "#") ?? "";
+    expect(target(await form(cookie, `${query}&answer=cancel`))).toBe(`https://${EXTENSION_ID}.chromiumapp.org/#error=denied`);
+    const sent = await form(cookie, `${query}&answer=connect`);
+    expect(sent.status).toBe(200);
+    expect(String(sent.headers["content-security-policy"])).toContain(`form-action 'self' https://${EXTENSION_ID}.chromiumapp.org/`);
+    const location = new URL(target(sent));
+    expect(location.origin).toBe(`https://${EXTENSION_ID}.chromiumapp.org`);
+    const code = new URLSearchParams(location.hash.slice(1)).get("code")!;
+    const without = await call("/api/auth/pair", { body: { code, label: "MausBot (Chrome)", installation: MBX }, from: "198.51.100.90" });
+    expect(without.status, "no verifier, no session").toBe(401);
+    const traded = await call("/api/auth/pair", { body: { code, label: "MausBot (Chrome)", installation: MBX, verifier }, from: "198.51.100.90" });
+    expect(traded.status).toBe(200);
+    expect(traded.body.session).toMatchObject({ label: "MausBot (Chrome)", installation: MBX, scopes: ["admin", "client"] });
   });
 });

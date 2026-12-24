@@ -153,7 +153,7 @@ describe("the Published apps page", () => {
     act(() => button(card(SITE.id), "Preview").click());
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "switchTask", botId: "mira", threadId: "ada-chat" },
-      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false },
+      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false }, { type: "toggleNotifications", open: false },
     ]);
     expect(fixture.previews).toEqual([{ url: SITE.url, title: "Bakery order page" }]);
     act(() => button(card(TEAM_ONLY.id), "Preview Staff rota").click());

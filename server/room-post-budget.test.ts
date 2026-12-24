@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideRoomPost,
   emptyRoomPostBudget,
+  lastHumanRoomMessageAt,
   type RoomPostBudget,
   type RoomPostRefusal,
 } from "./room-post-budget.ts";
@@ -16,17 +17,18 @@ const post = (
   text: string,
   now: number,
   lastHumanAt?: number,
+  scheduled?: boolean,
 ) => {
-  const attempt = { botId, botName: botId, text, now };
+  const attempt = { botId, botName: botId, text, now, ...(scheduled ? { scheduled } : {}) };
   return decideRoomPost(budget, lastHumanAt === undefined ? attempt : { ...attempt, lastHumanAt });
 };
 
 const seed = (
-  entries: Array<{ botId: string; text: string; now: number; lastHumanAt?: number }>,
+  entries: Array<{ botId: string; text: string; now: number; lastHumanAt?: number; scheduled?: boolean }>,
 ): RoomPostBudget => {
   let budget = emptyRoomPostBudget();
   for (const entry of entries) {
-    const decision = post(budget, entry.botId, entry.text, entry.now, entry.lastHumanAt);
+    const decision = post(budget, entry.botId, entry.text, entry.now, entry.lastHumanAt, entry.scheduled);
     if (!decision.allowed) throw new Error(`seed post was refused: ${decision.refusal}`);
     budget = decision.budget;
   }
@@ -99,6 +101,48 @@ describe("decideRoomPost", () => {
 
     const answered = post(budget, "a", "three", T0 + 2_000, T0 + 1_500);
     expect(answered.allowed).toBe(true);
+  });
+
+  it("lets a chain of scheduled reports through with nobody answering", () => {
+    const budget = seed(["a", "b", "c", "d", "e"].map((botId, i) => ({ botId, text: `report ${i}`, now: T0 + i * 1_000, scheduled: true })));
+    expect(budget.posts).toHaveLength(5);
+  });
+
+  it("lets a scheduled report into a room its bots have already filled", () => {
+    const full = seed([
+      { botId: "a", text: "one", now: T0 },
+      { botId: "b", text: "two", now: T0 + 1_000 },
+    ]);
+    expect(post(full, "c", "three", T0 + 2_000).allowed).toBe(false);
+    expect(post(full, "c", "three", T0 + 2_000, undefined, true).allowed).toBe(true);
+  });
+
+  it("gives bots their own two unanswered posts after scheduled reports, and no more", () => {
+    const budget = seed([
+      { botId: "a", text: "report one", now: T0, scheduled: true },
+      { botId: "b", text: "report two", now: T0 + 1_000, scheduled: true },
+      { botId: "c", text: "reply one", now: T0 + 2_000 },
+      { botId: "d", text: "reply two", now: T0 + 3_000 },
+    ]);
+    const third = post(budget, "e", "reply three", T0 + 4_000);
+    expect(third.allowed === false && third.refusal).toBe("escalate");
+    expect(third.allowed === false && third.message).toContain("already taken 2 bot posts");
+  });
+
+  it("still stops scheduled posts that repeat, loop or flood", () => {
+    const one = seed([{ botId: "a", text: "same", now: T0, scheduled: true }]);
+    const repeated = post(one, "a", "same", T0 + 1_000, undefined, true);
+    expect(repeated.allowed === false && repeated.refusal).toBe("duplicate");
+
+    const ring = seed(["a", "b", "c"].map((botId, i) => ({ botId, text: `report ${i}`, now: T0 + i * 1_000, scheduled: true })));
+    const looped = post(ring, "a", "report again", T0 + 3_000, undefined, true);
+    expect(looped.allowed === false && looped.refusal).toBe("ring");
+    const shut = post(looped.budget, "d", "late report", T0 + 4_000, undefined, true);
+    expect(shut.allowed === false && shut.refusal).toBe("breaker");
+
+    const flood = seed(Array.from({ length: 10 }, (_, i) => ({ botId: "a", text: `flood ${i}`, now: T0 + i * 100, scheduled: true })));
+    const eleventh = post(flood, "a", "flood 10", T0 + 1_500, undefined, true);
+    expect(eleventh.allowed === false && eleventh.refusal).toBe("sender-rate");
   });
 
   it("sends the room to the human on its third unanswered bot post", () => {
@@ -188,5 +232,39 @@ describe("decideRoomPost", () => {
     const decision = post(budget, "a", "fresh", T0 + 5 * 60_000 + 1);
     expect(decision.allowed).toBe(true);
     expect(decision.budget.posts.map((entry) => entry.text)).toEqual(["fresh"]);
+  });
+});
+
+describe("lastHumanRoomMessageAt", () => {
+  const person = (at: number, via?: string) => ({ role: "user", kind: "text", at, ...(via ? { via } : {}) });
+  const roomPost = (at: number) => ({ role: "bot", kind: "text", at, peerPost: {} });
+  const roomStore = (tasks: Array<{ threadId: string; updatedAt: number; messages: object[] }>) => ({
+    groupTasks: () => tasks.map(({ threadId, updatedAt }) => ({ threadId, updatedAt, createdAt: T0 - 60 * 60_000, title: "" })),
+    messagesFor: (threadId: string) => tasks.find((task) => task.threadId === threadId)?.messages ?? [],
+  });
+  const room = { id: "room", threadId: "current" };
+
+  it("counts a person's reply in a post's own thread, not only in the current one", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
+      { threadId: "post", updatedAt: T0 - 1_000, messages: [roomPost(T0 - 2_000), person(T0 - 1_000)] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 1_000);
+  });
+
+  it("reads the current thread whatever its age, and skips lines stamped through the HTTP API", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 10 * 60_000, messages: [person(T0 - 10 * 60_000)] },
+      { threadId: "api", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000, "api")] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 10 * 60_000);
+  });
+
+  it("skips a scheduled run's prompt that opens its own room thread", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
+      { threadId: "routine", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000)] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 60_000);
   });
 });

@@ -454,6 +454,27 @@ describe("a v1 live view whose stream dropped", () => {
     client.stop();
   });
 
+  it("recovers a silent wait before ready without interrupting a slow launch or a legacy server", () => {
+    const { client, handlers } = open();
+    const source = latest();
+    source.emit("heartbeat", {});
+    source.emit("waiting", { reason: "busy" });
+    vi.advanceTimersByTime(20_000);
+    source.emit("heartbeat", {});
+    vi.advanceTimersByTime(24_000);
+    expect(source.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(7_000);
+    expect(source.close).toHaveBeenCalledOnce();
+    expect(handlers.onConnectedChange).not.toHaveBeenCalled();
+    expect(latest()).not.toBe(source);
+    latest().emit("waiting", { reason: "starting" });
+    vi.advanceTimersByTime(40_000);
+    expect(FixtureEventSource.instances).toHaveLength(2);
+    latest().emit("ready", { viewerId: "new" });
+    expect(handlers.onConnectedChange).toHaveBeenCalledWith(true);
+    client.stop();
+  });
+
   it("treats a stream that went silent as dropped", () => {
     const { client, handlers } = open();
     const source = latest();

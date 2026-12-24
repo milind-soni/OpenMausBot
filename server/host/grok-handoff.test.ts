@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { HandoffRefused } from "../grok-move-mcp.ts";
-import { OUTSIDE } from "../peer-provenance.ts";
+import { OUTSIDE_EVENT, type WorkOrigin } from "../peer-provenance.ts";
 import { PROVENANCE_PROMPT } from "../provenance-label.ts";
 import type { Assignment } from "../runtime/types.ts";
 import { Store } from "../store.ts";
@@ -19,7 +19,7 @@ beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
 type Turn = { botId: string; text: string; opts: { threadId: string; automationSource: string; unattended: boolean; origin: unknown }; outsideAtStart: boolean };
 
-/** A real store and the real outside-lineage record; the engine is the test's: a turn runs until the test ends it. */
+/** A real store and the real outside lineage; the engine is the test's: a turn runs until the test ends it. */
 function place(options: { main?: "default" | "chief" | "none"; startTurn?: () => Promise<unknown> } = {}) {
   const store = new Store(() => sonnet);
   const main = store.createBot({ name: "MausBot", title: "Chief of Staff" });
@@ -29,18 +29,19 @@ function place(options: { main?: "default" | "chief" | "none"; startTurn?: () =>
   const scout = store.createBot({ name: "Scout", description: "Finds things out\non the web" });
   store.patchBot(store.createBot({ name: "Old" }).id, { hidden: true });
   const rows: Assignment[] = [];
+  const origins = new Map<string, WorkOrigin>();
   const lineage = createOutsideLineage({
-    home: false, team: false, solo: () => true, store, confinedNow: () => false, activeRun: () => null, writer: () => undefined, starters: () => [],
-    guestOpened: () => false, ownerPerson: () => true, node: () => undefined, active: () => [], language: () => undefined,
+    home: false, team: false, solo: () => true, store, confinedNow: () => false, activeRun: () => null, requestOrigin: (threadId) => origins.get(threadId), writer: () => undefined, lastRun: () => null, keyWrote: () => false,
+    guestOpened: () => false, ownerPerson: () => true, node: () => undefined, inThread: () => [], language: () => undefined,
   });
   const turns: Turn[] = [];
   let clock = 1_000;
   const host = createGrokHandoff({
     store,
     coordinator: { job: () => ({ scopes: rows.filter((row) => !row.parentId).map((row) => row.id), rows }) },
-    markOutside: lineage.mark,
     startTurn: options.startTurn ?? (async (botId, text, opts) => {
-      turns.push({ botId, text, opts, outsideAtStart: lineage.outsideDrivenThread(opts.threadId) });
+      origins.set(opts.threadId, opts.origin);
+      turns.push({ botId, text, opts, outsideAtStart: lineage.eventTurn(opts.threadId) });
       store.appendMessage(opts.threadId, { role: "user", kind: "text", text, automated: true });
       store.setTaskActivity(botId, opts.threadId, "working");
     }),
@@ -63,16 +64,17 @@ describe("a task an outside agent hands off", () => {
     const [turn] = turns;
     expect(turn!.botId).toBe(main.id);
     expect(turn!.opts.threadId).not.toBe(main.threadId);
-    expect(store.taskByThread(main.id, turn!.opts.threadId)).toMatchObject({ title: made.title, outside: true });
-    // The same start a webhook's run gets, in a conversation already on record as outside-driven.
-    expect(turn!.opts).toMatchObject({ automationSource: "webhook", unattended: true, origin: OUTSIDE });
+    expect(store.taskByThread(main.id, turn!.opts.threadId)).toMatchObject({ title: made.title });
+    expect(store.taskByThread(main.id, turn!.opts.threadId)?.outside).toBeUndefined();
+    // The same start a webhook's run gets: the turn's own origin says an outside event started it.
+    expect(turn!.opts).toMatchObject({ automationSource: "webhook", unattended: true, origin: OUTSIDE_EVENT });
     expect(turn!.outsideAtStart).toBe(true);
 
-    // What that record means: no automation's address, and no level handed down, now and after the turn ends.
-    expect(lineage.handsNoLevel(turn!.opts.threadId)).toBe(true);
-    expect(addressRefusal({ from: main, owner: main, guestDriven: false, outsideDriven: lineage.outsideDrivenThread(turn!.opts.threadId) }))
+    // No automation's address; off a Cloud its level is the owner's, so it hands that down as their own work would.
+    expect(lineage.handsNoLevel(turn!.opts.threadId)).toBe(false);
+    expect(addressRefusal({ from: main, owner: main, guestDriven: false, outsideDriven: lineage.eventTurn(turn!.opts.threadId) }))
       .toBe("A run that an outside event started never gets an automation's address. If it is needed, the person can ask in their own chat.");
-    expect(lineage.outsideDrivenThread(main.threadId)).toBe(false);
+    expect(lineage.eventTurn(main.threadId)).toBe(false);
   });
 
   it("is read by the bot as information only from an outside agent, in words that cannot pass for the person or for a note", () => {
@@ -129,7 +131,7 @@ describe("a task an outside agent hands off", () => {
   });
 
   it("reads back as working, then done with the bot's latest reply, and names the teammates on it", async () => {
-    const { store, main, scout, rows, turns, host, reply } = place();
+    const { main, scout, rows, turns, host, reply } = place();
     const made = await host.handOff({ task: "Find three venues" });
     const threadId = turns[0]!.opts.threadId;
     expect(await host.status(made.taskId, 0)).toEqual({ title: made.title, state: "working", on: ["MausBot"] });
@@ -148,7 +150,6 @@ describe("a task an outside agent hands off", () => {
     reply(threadId, "Three venues: A, B and C.");
     expect(await host.status(made.taskId, 0)).toEqual({ title: made.title, state: "done", on: ["MausBot", "Scout"], result: "Three venues: A, B and C." });
     expect(host.recent()).toEqual([{ title: made.title, state: "done", botId: main.id, threadId, at: 1_000 }]);
-    expect(store.taskByThread(main.id, threadId)?.outside).toBe(true);
   });
 
   it("holds a read of a working task until it changes, and no longer than asked", async () => {

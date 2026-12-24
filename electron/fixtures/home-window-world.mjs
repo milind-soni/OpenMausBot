@@ -76,8 +76,10 @@ export function world({ clean = null, journal = done(), marker = null, state = c
       if (w.state?.status !== "connected" || w.team.down) throw new Error("Cloud request failed.");
       return { origin: TEAM, code: "TTTT-EEEE-AAAA", expiresAt: w.clock + 60_000 };
     },
-    signInAgain: async () => { w.signIns.push("again"); },
-    begin: async () => { w.signIns.push("begin"); },
+    /** A sign-in started: the browser is open on it until `w.clock + 600_000`; `w.beginBlocked`: the account can't start one
+     * now (cloud-account.mjs `begin` answers its state as it was, a sign-out's storage that failed). */
+    signInAgain: async () => { w.signIns.push("again"); if (!w.beginBlocked) w.state = { status: "connecting", enrollment: { userCode: "12345678", expiresAt: w.clock + 600_000 } }; },
+    begin: async () => { w.signIns.push("begin"); if (!w.beginBlocked) w.state = { status: "connecting", enrollment: { userCode: "12345678", expiresAt: w.clock + 600_000 } }; },
     signOut: async () => { w.signIns.push("out"); w.state = { status: "signed-out" }; },
     reopen: async () => { w.signIns.push("reopen"); },
     async hideCloud(cloudId) {

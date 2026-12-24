@@ -11,6 +11,7 @@ const PANES = Object.freeze({
  * asks again for a permission that was denied, so its pane is the only way to grant it. False where there is none. */
 export function openPrivacySettings(pane, { available, openExternal }) {
   if (!available) return false;
+  if (pane === "dictation") return openExternal("x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation");
   // Own-property lookup: "__proto__" or "constructor" must not resolve up the prototype chain.
   const anchor = Object.hasOwn(PANES, pane) ? PANES[pane] : "Privacy";
   return openExternal(`x-apple.systempreferences:com.apple.preference.security?${anchor}`);

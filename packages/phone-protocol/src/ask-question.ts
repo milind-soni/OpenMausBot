@@ -52,13 +52,14 @@ export function isPersistentQuestionCard(card?: {
   tool?: string;
   routineRequest?: unknown;
   skillRequest?: unknown;
+  skillBatch?: unknown;
   profileRequest?: unknown;
   modelRequest?: unknown;
   teamSetupRequest?: unknown;
 } | null): boolean {
   return Boolean(card && (
     card.requestType === "question" || card.questionRequest ||
-    (!card.requestType && !card.tool && !card.routineRequest && !card.skillRequest && !card.profileRequest &&
+    (!card.requestType && !card.tool && !card.routineRequest && !card.skillRequest && !card.skillBatch && !card.profileRequest &&
       !card.modelRequest && !card.teamSetupRequest)
   ));
 }

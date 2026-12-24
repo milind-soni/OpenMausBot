@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLocale } from "@/lib/i18n";
+import { setLocale, t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { NewTaskFolderDialog } from "./NewTaskFolderDialog";
 
@@ -16,6 +16,7 @@ let host: HTMLDivElement;
 let root: Root;
 const onClose = vi.fn<() => void>();
 const field = () => document.querySelector<HTMLInputElement>('input')!;
+const picker = () => document.querySelector<HTMLButtonElement>(`button[aria-label="${t("botAccess.folder.choose")}"]`);
 const submit = () => flushSync(() => document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 const type = (value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
@@ -34,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
+  delete (window as { ogb?: unknown }).ogb;
 });
 
 describe("new thread working folder", () => {
@@ -75,5 +77,35 @@ describe("new thread working folder", () => {
     expect(dispatch).not.toHaveBeenCalled();
     flushSync(() => field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("hides the folder picker without a desktop bridge or on a remote client", () => {
+    expect(picker()).toBeNull();
+    (window as { ogb?: unknown }).ogb = { pickFolder: vi.fn(), remoteClient: { active: true } };
+    flushSync(() => root.render(createElement(NewTaskFolderDialog, { bot, onClose })));
+    expect(picker()).toBeNull();
+  });
+
+  it("fills the path and clears errors when a folder is chosen from the desktop picker", async () => {
+    const pickFolder = vi.fn<(_?: string) => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("/projects/picked");
+    (window as { ogb?: unknown }).ogb = { pickFolder };
+    flushSync(() => root.render(createElement(NewTaskFolderDialog, { bot, onClose })));
+    expect(picker()).not.toBeNull();
+
+    type("/missing");
+    submit();
+    flushSync(() => dispatch.mock.calls[0]![0].onError("that folder doesn't exist: /missing"));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+
+    picker()!.click();
+    await vi.waitFor(() => expect(pickFolder).toHaveBeenCalledWith("/missing"));
+    expect(field().value).toBe("/missing");
+
+    picker()!.click();
+    await vi.waitFor(() => expect(field().value).toBe("/projects/picked"));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(dispatch).toHaveBeenCalledOnce();
   });
 });

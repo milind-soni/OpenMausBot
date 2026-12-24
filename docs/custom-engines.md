@@ -289,3 +289,19 @@ URL instead.
   as plaintext in that file. Prefer keys scoped to the one engine.
 - A typo'd `driver` or invalid `config` never breaks the app: the instance
   shows as unavailable with the reason, and the rest of the fleet loads.
+
+### Existing Hermes profile and rollback
+
+A named Hermes engine can opt in to an existing identity with an absolute
+`config.profileHome` and the absolute path to the installed executable in
+`config.cli`. Both services must run as the same non-root Unix user. Keep the
+profile separate from the MausBot data directory and outside paths hidden or
+made private by the bot box. The installed executable and its dependencies
+must also be visible inside an active bot box. If not, select an installation
+of the same Hermes CLI that the box can reach; keep the box enabled.
+
+Before downgrading to a version without `profileHome` support, stop the server
+and remove the named engine entry from the server configuration. Keep a copy
+of the entry if you plan to restore it after upgrading. Do not delete the
+Hermes profile. Older versions ignore `profileHome` and can start model
+discovery from the default profile even when the entry is disabled.
