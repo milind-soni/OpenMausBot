@@ -70,14 +70,50 @@ describe("a Codex app-server's launch contract", () => {
   });
 
   it("holds one login across a renewed token, and tells accounts and sign-in kinds apart", () => {
-    const login = (tokens: Record<string, string>, extra: Record<string, unknown> = {}) => JSON.stringify({ auth_mode: "chatgpt", tokens, last_refresh: tokens.access_token, ...extra });
-    const first = codexLoginIdentity(login({ account_id: "account-1", access_token: "one" }));
-    expect(codexLoginIdentity(login({ account_id: "account-1", access_token: "two" }))).toBe(first);
-    expect(codexLoginIdentity(login({ account_id: "account-2", access_token: "one" }))).not.toBe(first);
-    expect(codexLoginIdentity(JSON.stringify({ OPENAI_API_KEY: "key-1" }))).not.toBe(codexLoginIdentity(JSON.stringify({ OPENAI_API_KEY: "key-2" })));
-    expect(codexLoginIdentity(login({ access_token: "one" }))).not.toBe(codexLoginIdentity(login({ access_token: "two" })));
-    expect(codexLoginIdentity("{ half written")).not.toBe(first);
-    expect(codexLoginIdentity(null)).toBeNull();
+    const chatgpt = (account: string, email = "ada@example.test") => ({ type: "chatgpt", email, plan: "pro", workspace: null, user: "user-1", account });
+    const first = codexLoginIdentity("stamp-1", chatgpt("account-1"));
+    // A renewal rewrites the file (a new stamp); Codex still names the same account.
+    expect(codexLoginIdentity("stamp-2", chatgpt("account-1"))).toBe(first);
+    expect(codexLoginIdentity("stamp-1", { ...chatgpt("account-1"), plan: "plus" })).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", chatgpt("account-2"))).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", chatgpt("account-1", "grace@example.test"))).not.toBe(first);
+    // Codex does not tell two API keys apart, nor is a login it was not asked about yet known: the file stands for them.
+    const apiKey = { type: "apiKey", email: null, plan: null, workspace: null, user: null, account: null };
+    expect(codexLoginIdentity("stamp-1", apiKey)).not.toBe(codexLoginIdentity("stamp-2", apiKey));
+    expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(codexLoginIdentity("stamp-2", undefined));
+    expect(codexLoginIdentity("stamp-1", undefined)).not.toBe(first);
+    expect(codexLoginIdentity("stamp-1", null)).not.toBe(codexLoginIdentity("stamp-1", undefined));
+    expect(codexLoginIdentity(null, chatgpt("account-1"))).toBeNull();
+  });
+});
+
+describe("a Codex app-server's replies", () => {
+  it("reads a reply split across many chunks, and several replies in one chunk", async () => {
+    const child = spawn(process.execPath, ["-e", `let pending = ""; process.stdin.on("data", (chunk) => { pending += chunk; let at;
+      while ((at = pending.indexOf("\\n")) !== -1) { const message = JSON.parse(pending.slice(0, at)); pending = pending.slice(at + 1);
+        if (message.method === "big") { const reply = JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { text: "x".repeat(message.params.size) } }) + "\\n";
+          for (let i = 0; i < reply.length; i += 65536) process.stdout.write(reply.slice(i, i + 65536)); }
+        else process.stdout.write("\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id, result: 1 }) + "\\n" + JSON.stringify({ jsonrpc: "2.0", id: message.id + 1, result: 2 }) + "\\n"); } });
+      setInterval(() => {}, 1000);`], { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    const connection = new CodexConnection(child);
+    const big = await connection.ask("big", { size: 32 * 1024 * 1024 }) as { text: string };
+    expect(big.text.length).toBe(32 * 1024 * 1024);
+    expect(await Promise.all([connection.ask("pair", null), connection.ask("second", null)])).toEqual([1, 2]);
+  }, 20_000);
+
+  it("keeps the replies after one whose handler threw, and reads them with the next chunk", () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
+    children.push(child);
+    const connection = new CodexConnection(child) as unknown as { asked: Map<number, (result: unknown) => void>; read(chunk: string): void };
+    const got: unknown[] = [];
+    connection.asked.set(1, () => { throw new Error("handler failed"); });
+    connection.asked.set(2, (result) => got.push(result));
+    connection.asked.set(3, (result) => got.push(result));
+    expect(() => connection.read('{"id":1,"result":"a"}\n{"id":2,"result":"b"}\n{"id":3,')).toThrow("handler failed");
+    expect(got).toEqual([]);
+    connection.read('"result":"c"}\n');
+    expect(got).toEqual(["b", "c"]);
   });
 });
 

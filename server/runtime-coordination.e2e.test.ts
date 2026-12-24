@@ -41,6 +41,9 @@ function readRuntimeDb(dataDir: string): RuntimeDb {
   }
 }
 
+// Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
+// not on Clive.
+const ASKED = "which repository?";
 const chipText = (message: any): string => [message.tool?.name, message.tool?.output, message.text].filter(Boolean).join("\n");
 
 async function scenario(test: (f: any) => Promise<void>) {
@@ -187,7 +190,7 @@ it("S2 parks a teammate on NEEDS INPUT, passes her question to the Chief once, c
     { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "S2-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["S2-BRIEF", "The person answered"], reply: "S2-RESULT: tagged v1.2.0 in the main repository." },
-    { key: "M1", match: ["S2-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+    { key: "M1", match: ["S2-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, "S2-JOB: have Mira tag the release and own the result.");
 
@@ -229,7 +232,7 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   f.script(f.clive.id,
     { key: "C0", match: ["S2B-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is tagging it." },
     { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." });
-  f.script(f.mira.id, { key: "M1", match: ["S2B-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+  f.script(f.mira.id, { key: "M1", match: ["S2B-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, "S2B-JOB: have Mira tag the release and own the result.");
   await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");
@@ -277,7 +280,7 @@ it("S2c keeps a line that carries a page from the browser for the bot, not as th
     { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." });
   f.script(f.mira.id,
     { key: "M-PAGE", match: ["S2C-PAGE-TEXT", "Is this the repository?"], reply: "M-PAGE: that page lists the release notes." },
-    { key: "M1", match: ["S2C-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+    { key: "M1", match: ["S2C-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, "S2C-JOB: have Mira tag the release and own the result.");
   await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");

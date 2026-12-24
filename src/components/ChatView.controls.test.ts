@@ -101,7 +101,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "publish", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -136,7 +136,7 @@ describe("the header's right side", () => {
     expect(markup).toContain('data-tour="computer"');
     expect(markup).toContain('data-testid="chat-more"');
     const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     const inspector = more.items.find((item) => item.key === "inspector")!;
     expect(inspector.disabled).toBeFalsy();
     expect(inspector.heading).toBeUndefined();
@@ -144,9 +144,10 @@ describe("the header's right side", () => {
 });
 
 describe("the Simple header", () => {
-  it("is one pill: the avatar and name, a dot for another busy conversation, and a menu of its conversations, with no title, role or way back", () => {
+  it("is one pill: the avatar and name, the conversation away from the main one, a dot for another busy conversation, and a menu of its conversations, with no title, role or way back", () => {
     const busyElsewhere: Bot = { ...bot, title: "Research", mainThreadId: "other", tasks: [...bot.tasks!, { threadId: "other", title: "Other", createdAt: 0, busy: true, activity: "working" }] };
     fixture.advanced = false;
+    fixture.menus = [];
     try {
       const simple = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
       const identity = simple.slice(simple.indexOf("data-chathead-identity"), simple.indexOf("data-chathead-controls"));
@@ -154,10 +155,11 @@ describe("the Simple header", () => {
       expect(pill).toContain(">Pepper</span>");
       expect(pill).toContain('data-chathead-elsewhere="true"');
       expect(pill).toContain("lucide-chevron-down");
-      for (const gone of ["data-chathead-switch", "data-chathead-threads", "data-chathead-conversation"]) expect(pill, gone).not.toContain(gone);
-      // The pill's menu lists the bot's conversations, then archiving the open side one, a new one and the bot panel.
+      expect(pill).toMatch(/data-chathead-conversation="true"[^>]*>Selected<\/span>/);
+      for (const gone of ["data-chathead-switch", "data-chathead-threads"]) expect(pill, gone).not.toContain(gone);
+      // The pill's menu lists the bot's conversations, then pinning and archiving the open side one, a new one and the bot panel.
       const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Conversations")!;
-      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("archive-thread", "new-thread", "about"));
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("pin-thread", "archive-thread", "new-thread", "about"));
       expect(switcher.items[0]!.heading).toBe("Conversations");
       // The one real button beside the (mocked) menu is the face, which opens the bot panel.
       expect(identity.match(/<(button|a)[\s>]/g)).toHaveLength(1);
@@ -168,6 +170,8 @@ describe("the Simple header", () => {
       window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
       try {
         const remote = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
+        // The same pill, its face and its menu, on a remote client: the activity row below stands in for the dot.
+        expect(remote).toContain("data-chathead-avatar");
         expect(remote).not.toContain("data-chathead-elsewhere");
         expect(remote).toContain("data-background-activity");
       } finally {
@@ -178,6 +182,7 @@ describe("the Simple header", () => {
     }
     fixture.showThreads = false;
     const advanced = renderToStaticMarkup(createElement(ChatView, { bot: busyElsewhere }));
+    expect(advanced, "Advanced draws the same pill").toContain("data-chathead-avatar");
     expect(advanced).not.toContain("data-chathead-elsewhere");
     expect(advanced).toContain("data-background-activity");
     expect(advanced).toContain("data-chathead-back");
@@ -211,7 +216,7 @@ describe("header name", () => {
     }
   });
 
-  it("keeps the rename pencil in Advanced mode, inside the same pill as the avatar and name", () => {
+  it("keeps the rename pencil in Advanced mode, right beside the pill with the avatar and name", () => {
     fixture.advanced = true;
     const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
     const start = markup.indexOf('<div data-chathead-pill="true"');
@@ -219,6 +224,8 @@ describe("header name", () => {
     const pill = markup.slice(start, markup.indexOf("data-chathead-controls"));
     expect(pill).toContain('aria-label="Open Pepper&#x27;s profile"');
     expect(pill).toContain("Rename Pepper");
+    // The pencil is a button of its own beside the pill's menu button, never inside it.
+    expect(pill.indexOf('aria-label="Rename Pepper"')).toBeGreaterThan(pill.indexOf("lucide-chevron-down"));
   });
 
   it("shows the bot's role beside the pill in Advanced mode, taking only the room the name leaves, and leaves it to the bot panel in Simple", () => {
@@ -245,7 +252,7 @@ describe("header name", () => {
     expect(renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, title: "Chief of Staff" } }))).toContain("data-chathead-role");
   });
 
-  it("draws no working dots in the header pill, which says it in words in Simple mode, while a status still tells a screen reader", () => {
+  it("draws no working dots in the header pill, which says it in words in both modes, while a status still tells a screen reader", () => {
     for (const advanced of [true, false]) {
       fixture.advanced = advanced;
       const busyMarkup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: true, tasks: (bot.tasks ?? []).map((task) => ({ ...task, busy: true })) } }));
@@ -256,7 +263,7 @@ describe("header name", () => {
       };
       expect(pillOf(busyMarkup)).not.toContain("animate-status-pulse");
       expect(pillOf(busyMarkup).replace(/<span data-chathead-working[^>]*>· Working<\/span>/, "")).toBe(pillOf(idleMarkup));
-      expect(/<span data-chathead-working="true" class="[^"]*lowercase text-ink-secondary">· Working<\/span>/.test(pillOf(busyMarkup))).toBe(!advanced);
+      expect(/<span data-chathead-working="true" class="[^"]*lowercase text-ink-secondary">· Working<\/span>/.test(pillOf(busyMarkup))).toBe(true);
       expect(busyMarkup).toMatch(/<span role="status" class="sr-only" data-chathead-status="true">Working…<\/span>/);
       expect(idleMarkup).toMatch(/<span role="status" class="sr-only" data-chathead-status="true"><\/span>/);
       expect(busyMarkup).toContain(advanced ? 'title="Stop this turn"' : 'aria-label="Stop this turn"');

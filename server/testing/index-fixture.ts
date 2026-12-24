@@ -18,6 +18,7 @@ import { removeTempDir, waitForExit } from "./cleanup.ts";
 import { PHONE_SECRET_INFO, phoneSecretAAD, type PhoneSecretContext } from "../phone-secret.ts";
 import { workerPort } from "./worker-port.ts";
 import { freePortBlock } from "./ports.ts";
+import { hostTimeout } from "./host-timeout.ts";
 
 /** The stubs' state the tests set: one object, since a test file cannot assign another module's `let`. */
 export const fx = {
@@ -40,6 +41,7 @@ export const fx = {
   managedBoatDeleteRemovesRow: true,
   connectorAccounts: [] as Array<{ id: string; alias?: string; status: string; toolkit: { slug: string } }>,
   connectorAccountsGate: null as DeferredGate | null,
+  connectorBrokerConnectedGate: null as DeferredGate | null,
   // Project keys served by the stubbed marketplace catalog; empty means composio falls back to its curated list.
   connectorCatalogToolkits: [] as Array<{ slug: string; name: string }>,
   // The ak_good project's own auth configs (a Xero OAuth app), and the auth_configs each new Session named.
@@ -204,7 +206,8 @@ export const waitForIsolatedServer = async (
   port: number,
   capturedStderr: () => string,
 ): Promise<void> => {
-  const deadline = Date.now() + 20_000;
+  // A guard against a hung boot, not a measure of it: a cold Windows start of the server can pass 20 s.
+  const deadline = Date.now() + hostTimeout(20_000);
   let lastObservedHealth = "none";
   for (;;) {
     if (serverChild.exitCode !== null || serverChild.signalCode !== null) {
@@ -402,7 +405,7 @@ export const statusWithHeaders = (headers: Record<string, string>): Promise<numb
  * adopts every new section. When this suite was one file, an early test (a team-goal lead in index.test.ts) moved the
  * Chief role to a bot it then deleted, and every later test ran with no Chief. Each file starts that way too, unless it
  * asks for the starter as it comes (`starterChief`), as index.test.ts does since that test is its own. */
-export function useIndexServer(options: { starterChief?: boolean } = {}): void {
+export function useIndexServer(options: { starterChief?: boolean; hooks?: string[] } = {}): void {
   beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), "omb-api-test-"));
     writeFileSync(join(home, "fake-agent-browser"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -979,6 +982,14 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
           config: { user_id: body.user_id },
         }));
       }
+      if (req.url?.startsWith("/broker/v1/connectors/connected") && fx.connectorBrokerConnectedGate) {
+        const gate = fx.connectorBrokerConnectedGate;
+        fx.connectorBrokerConnectedGate = null;
+        gate.enter();
+        await gate.wait;
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ services: {}, complete: true }));
+      }
       if (req.url?.startsWith("/broker/v1/mcp")) {
         let raw = "";
         for await (const chunk of req) raw += chunk;
@@ -1271,7 +1282,7 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
       }, Object.getOwnPropertyDescriptors(read));
       syncBuiltinESMExports();
     `)}`;
-    const start = () => spawn(process.execPath, ["--import", browserPrelude, join(SERVER_DIR, "index.ts")], {
+    const start = () => spawn(process.execPath, ["--import", browserPrelude, ...(options.hooks ?? []).flatMap((hook) => ["--import", pathToFileURL(join(SERVER_DIR, "testing", hook)).href]), join(SERVER_DIR, "index.ts")], {
       cwd: ROOT,
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
@@ -1320,7 +1331,8 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
       stderr = "";
       child = start();
       child.stderr!.on("data", (c) => (stderr += c));
-      const deadline = Date.now() + 20_000;
+      // A guard against a hung boot (one that crashed exits and is seen at once): a cold Windows start can pass 20 s.
+      const deadline = Date.now() + hostTimeout(options.hooks?.length ? 60_000 : 20_000);
       let up = false;
       while (!up) {
         try {
@@ -1349,7 +1361,7 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
         if (bot.chiefOfStaff) expect((await api("PATCH", `/api/bots/${bot.id}`, { chiefOfStaff: false })).status).toBe(200);
       }
     }
-  }, 90_000);
+  }, hostTimeout(90_000));
 
   afterAll(async () => {
     boatStub?.close();
@@ -1367,6 +1379,8 @@ export async function drainSharedServer(): Promise<void> {
     fx.managedBoatCreateGate = null;
     fx.managedBoatDeleteGate?.release();
     fx.managedBoatDeleteGate = null;
+    fx.connectorBrokerConnectedGate?.release();
+    fx.connectorBrokerConnectedGate = null;
     const deadline = Date.now() + 15_000;
     let stuck = { bots: [] as string[], groups: [] as string[], computers: [] as string[] };
     while (Date.now() < deadline) {

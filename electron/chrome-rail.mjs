@@ -31,6 +31,7 @@
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
 // few seconds to offer it, and the rail comes back beside one that doesn't, or that stops responding.
 
+import { fromPageOf, pageOf } from "./place-page.mjs";
 import { isKnownSkin } from "./skin-overlay.cjs";
 import { FRAME_BAR_HEIGHT, TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
@@ -144,7 +145,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (tabs && !expanded) view.setBounds({ x: Math.min(tabs.x, width), y: 0, width: Math.max(0, Math.min(tabs.width, width - tabs.x)), height: Math.min(tabs.height, height) });
     else view.setBounds({ x: 0, y: 0, width: expanded ? width : Math.min(CHROME_RAIL_WIDTH, width), height });
   };
-  const page = () => (alive() && !win.webContents.isDestroyed() ? win.webContents : null);
+  const page = () => (alive() && !pageOf(win).isDestroyed() ? pageOf(win) : null);
   /** The page beside the rail moves over by its width (0: it has the whole window again). */
   const tellPage = () => page()?.send("rail:beside", shown && !tabs ? CHROME_RAIL_WIDTH : 0, framed);
   const choseHidden = () => prefs()?.railHidden() === true;
@@ -221,8 +222,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (tabs) awaitTabs();
     rail.refresh();
   };
-  /** The page beside the rail asks: the window's own page, in its main frame (never a frame inside it). */
-  const pageBeside = (event) => Boolean(page() && event?.sender === win.webContents && event.senderFrame === win.webContents.mainFrame);
+  /** The page beside the rail asks: the window's place page, in its main frame (never a frame inside it). */
+  const pageBeside = (event) => Boolean(page()) && fromPageOf(event, win);
   const load = (contents) => { void contents.loadURL(url()).catch((error) => log(`chrome rail: ${error?.message ?? error}`)); };
   const ensureView = () => {
     if (view) return view;
@@ -254,7 +255,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       awaitFrame();
       if (framed) awaitTabs(); else stopTabsGrace();
       win.on("resize", layout);
-      const contents = win.webContents;
+      const contents = pageOf(win);
       // Each new document is told again, once it is ready.
       contents.on("dom-ready", () => {
         void contents.insertCSS?.(TABS_ROOM_CSS)?.catch?.((error) => log(`chrome rail: ${error?.message ?? error}`));
@@ -362,7 +363,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       });
       ipcMain.handle("rail:tabs", (event, room) => {
         if (!pageBeside(event)) throw new Error("rail:tabs is only available to the page beside the window's rail");
-        roomSaid(room, win.webContents.getZoomFactor?.() ?? 1);
+        roomSaid(room, pageOf(win).getZoomFactor?.() ?? 1);
       });
     },
     /** The page beside the rail wears this skin: the rail's page wears it now, and whenever it loads again, unless that

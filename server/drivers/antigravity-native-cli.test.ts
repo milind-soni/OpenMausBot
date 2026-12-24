@@ -444,6 +444,23 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
 
+  // The CLI refuses every read under its app-data folder, so a skill staged there could never be read.
+  it("stages a turn's skills outside the CLI's app-data folder, from the first turn on", async () => {
+    const fake = cli();
+    const skill = join(fake.directory, "skills", "report");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Reviewed instructions");
+    const instance = await create("antigravity-cli-skills", fake.executable, { FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: fake.dump, FAKE_ACP_DUMP_PROMPT: "1" });
+    const recorder = recordEvents(instance.adapter);
+    const file = join(skill, "SKILL.md");
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "cli-skills", text: "Read " + JSON.stringify(file), skillFiles: [file], approvalMode: "full", cwd: fake.directory });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    const staged = JSON.parse((JSON.parse(readFileSync(`${fake.dump}.prompt.json`, "utf8"))[0].text as string).slice(5)) as string;
+    const profile = realpathSync.native(JSON.parse(readFileSync(fake.dump, "utf8")).argv[2] as string);
+    expect(dirname(dirname(staged))).toBe(join(profile, "omb-skills"));
+    expect(readFileSync(staged, "utf8")).toBe("Reviewed instructions");
+  }, 90_000);
+
   describe("a message sent during a turn", () => {
     const gateOf = (fake: { directory: string }) => join(fake.directory, "finish.gate");
     async function running(version: string) {
@@ -476,6 +493,37 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
       expect(await turn.finished()).toMatchObject({ ok: true });
       expect(turn.reply().join("")).toContain("done; steered: Use the March figures.");
       expect(await turn.instance.adapter.steer!(turn.threadId, "too late")).toBe("refused");
+    }, 90_000);
+
+    it("steers an attached picture into the running turn as an image block", async () => {
+      const fake = cli();
+      const imagePath = join(fake.directory, "shot.png");
+      const bytes = Buffer.from("steer-png");
+      writeFileSync(imagePath, bytes);
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create("antigravity-cli-steer-image", fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "agy-steer", FAKE_ACP_AGENT_VERSION: "1.5.7",
+        FAKE_ACP_GATE_FILE: gateOf(fake), FAKE_ACP_RPC_APPEND_FILE: rpc,
+        FAKE_ACP_IMAGE_CAPABILITY: "1", FAKE_ACP_DUMP: fake.dump, FAKE_ACP_DUMP_PROMPT: "1",
+      });
+      const recorder = recordEvents(instance.adapter);
+      const threadId = "cli-steer-image";
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "Build the report.", cwd: fake.directory });
+      await recorder.until((event) => event.turnId === turnId && event.type === "content.delta" && event.delta.includes("working"));
+      expect(instance.adapter.capabilities.steerImages).toBe(true);
+      const text = `look\n\n<attached-file path="${imagePath}" name="shot.png" />`;
+      expect(await instance.adapter.steer!(threadId, text, [{ path: imagePath, mime: "image/png", bytes: bytes.length }])).toBe("steered");
+      const methods = () => existsSync(rpc) ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string) : [];
+      for (let tries = 0; !methods().includes("session/prompt.steer"); tries += 1) {
+        if (tries > 200) throw new Error("the CLI never received the picture steer");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(JSON.parse(readFileSync(`${fake.dump}.prompt.json`, "utf8"))).toEqual([
+        { type: "text", text: text.trim() },
+        { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
+      ]);
+      writeFileSync(gateOf(fake), "finish");
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
     }, 90_000);
 
     it("is refused, and waits for the next turn, on a CLI whose initialize names no release", async () => {

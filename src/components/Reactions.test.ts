@@ -183,6 +183,46 @@ describe("the react button on a bot's message", () => {
     await act(async () => answers[0]!({ message: { ...ASKED, reactions: [{ emoji: "👍", by: "user", at: 10 }] } }));
     expect(patched().at(-1)?.message).toEqual(no);
   });
+
+  it("opens leftward when the chat column that clips sideways ends before the window", async () => {
+    await render(createElement(ReactAction, { threadId: "t1", message: ASKED }));
+    host.style.overflowX = "hidden";
+    const rect = (left: number, width: number) => new DOMRect(left, 100, width, 30);
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(0, 600);
+      if (this.getAttribute("role") === "toolbar") return rect(0, 200);
+      return rect(500, 28);
+    });
+    try {
+      await click(button());
+      expect(toolbar()?.classList.contains("end-0")).toBe(true);
+      expect(toolbar()?.classList.contains("start-0")).toBe(false);
+    } finally {
+      spy.mockRestore();
+      host.style.overflowX = "";
+    }
+  });
+
+  it("opens rightward in RTL when the chat column clips the start side", async () => {
+    await render(createElement(ReactAction, { threadId: "t1", message: ASKED }));
+    host.style.overflowX = "hidden";
+    host.style.direction = "rtl";
+    const rect = (left: number, width: number) => new DOMRect(left, 100, width, 30);
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(0, 600);
+      if (this.getAttribute("role") === "toolbar") return rect(0, 200);
+      return rect(40, 28);
+    });
+    try {
+      await click(button());
+      expect(toolbar()?.classList.contains("end-0")).toBe(true);
+      expect(toolbar()?.classList.contains("start-0")).toBe(false);
+    } finally {
+      spy.mockRestore();
+      host.style.overflowX = "";
+      host.style.direction = "";
+    }
+  });
 });
 
 describe("reaction chips under a message", () => {

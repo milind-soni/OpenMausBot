@@ -1,8 +1,6 @@
 // Every place of the person's own in the sidebar: what main lists as `places`
 // (electron/own-places.mjs) as the sidebar draws it. Two or more places: the list is grouped under a small header per
-// place, with a pill above it that narrows it to one. With `places` absent, or one place, nothing here applies and the
-// sidebar is as it was.
-import { useSyncExternalStore } from "react";
+// place. With `places` absent, or one place, nothing here applies and the sidebar is as it was.
 import { activeLocale, t } from "./i18n";
 import type { OwnPlace, OwnPlaceState, PlacesTogetherState } from "./places-together";
 import { localizedRelativeTime } from "./relative-time";
@@ -54,32 +52,17 @@ export function placeHealth(place: Pick<OwnPlace, "kind" | "name" | "state" | "l
   }
 }
 
-/** The pill's choice is this window's own: kept for the window's life, reloads included, and never shared with another. */
-const FILTER_KEY = "omb.sidebar.place";
-const listeners = new Set<() => void>();
-let chosen: string | null | undefined;
-const stored = (): string | null => {
-  if (chosen !== undefined) return chosen;
-  try { chosen = window.sessionStorage.getItem(FILTER_KEY); } catch { chosen = null; }
-  return chosen;
-};
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-/** The place the list is narrowed to, or null for all places. */
-export function setPlaceFilter(key: string | null): void {
-  chosen = key;
-  try { if (key) window.sessionStorage.setItem(FILTER_KEY, key); else window.sessionStorage.removeItem(FILTER_KEY); } catch {}
-  for (const listener of listeners) listener();
-}
-
-/** The pill's choice among `places`: a place that is no longer listed is all places again. */
-export function usePlaceFilter(places: readonly Pick<OwnPlace, "key">[]): string | null {
-  const key = useSyncExternalStore(subscribe, stored, () => null);
-  return key && places.some((place) => place.key === key) ? key : null;
+/** The sidebar once had a pill that narrowed the list to one place, kept in the window's session storage. The list now
+ * always shows every place: a choice a window kept from before is dropped, never read. */
+const OLD_FILTER_KEY = "omb.sidebar.place";
+let forgotten = false;
+export function forgetPlaceFilter(): void {
+  if (forgotten) return;
+  forgotten = true;
+  try { window.sessionStorage.removeItem(OLD_FILTER_KEY); } catch {}
 }
 
 export function resetPlaceListForTest(): void {
-  chosen = undefined;
+  forgotten = false;
   last = { state: null, places: NONE };
-  listeners.clear();
 }

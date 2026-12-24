@@ -3,8 +3,6 @@ import { join, resolve } from "node:path";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { InspectorEntry, InspectorPage, NativeRecord } from "../shared/inspector.ts";
 
-export type { InspectorEntry, InspectorPage, NativeRecord } from "../shared/inspector.ts";
-
 const DEFAULT_LIMIT = 300;
 const MAX_LIMIT = 2000;
 const READ_CHUNK = 64 * 1024;
@@ -206,7 +204,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
     case "item.started":
       return (value.itemType === "tool" || value.itemType === "reasoning") && stringOrMissing(value.title);
     case "item.updated":
-      return (value.itemType === "tool" || value.itemType === "reasoning") && numberOrNullOrMissing(value.tokens);
+      return (
+        (value.itemType === "tool" || value.itemType === "reasoning") &&
+        numberOrNullOrMissing(value.tokens) &&
+        stringOrMissing(value.title) &&
+        stringOrMissing(value.summary) &&
+        stringOrMissing(value.input)
+      );
     case "item.completed":
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":

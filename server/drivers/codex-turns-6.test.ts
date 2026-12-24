@@ -8,6 +8,7 @@ import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRe
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import * as codexProcess from "./codex-process.ts";
 import * as procs from "../procs.ts";
+import * as windowsCliTree from "../windows-cli-tree.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
@@ -93,7 +94,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.create({ environment });
       expect(fx.instance.quickModelsUsable?.()).toBe(false);
       writeFileSync(join(environment.CODEX_HOME, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-fixture", tokens: null }));
-      expect(fx.instance.quickModelsUsable?.()).toBe(true);
+      // Codex is asked who the changed login is, and its answer stands from then on.
+      await vi.waitFor(() => expect(fx.instance.quickModelsUsable?.()).toBe(true), { timeout: 10_000 });
       await fx.instance.dispose();
       await fx.create({ managed: true });
       expect(fx.instance.quickModelsUsable?.()).toBe(true);
@@ -627,4 +629,32 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(turnStart.params).toMatchObject({ serviceTierForTurn: "default" });
     expect(turnStart.params).not.toHaveProperty("serviceTier");
   });
+  it("waits for a pending Windows worker capture before any Stop terminates the process", async () => {
+    await fx.create({ mode: "approval" });
+    await fx.instance.adapter.sendTurn({ threadId: "t-codex-capture-race", text: "one" });
+    await fx.recorder.until((e) => e.type === "request.opened");
+    let release!: () => void;
+    const captured = new Promise<void>((resolve) => { release = resolve; });
+    const capture = vi.spyOn(windowsCliTree, "captureWindowsChildren").mockReturnValue(captured);
+    vi.spyOn(windowsCliTree, "windowsCaptureSettled").mockImplementation(() => capture.mock.calls.length ? captured : Promise.resolve());
+    const kill = vi.spyOn(procs, "killCliTree");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let stops: Promise<void>[];
+    try {
+      const first = fx.instance.adapter.interruptTurn("t-codex-capture-race");
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+      // A second Stop while the capture is pending skips the protocol interrupt and goes straight to termination.
+      const second = fx.instance.adapter.interruptTurn("t-codex-capture-race");
+      stops = [first, second];
+      await new Promise((wake) => setTimeout(wake, 100));
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      release();
+    }
+    await Promise.all(stops!);
+    expect(kill).toHaveBeenCalled();
+    await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
+  }, 20_000);
 });

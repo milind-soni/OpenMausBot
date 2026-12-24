@@ -1,5 +1,5 @@
 // A stub harness, so a test can get exactly the pathological body it needs.
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { createServer, request, type Server, type ServerResponse } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createProxyHandler, proxyHeadersTimeoutMs } from "../src/proxy.ts";
@@ -75,13 +75,15 @@ afterAll(async () => {
 });
 
 describe("preparing a harness response for a device", () => {
-  it("gives only transactional phone credential saves and engine installs a longer deadline", () => {
+  it("gives only transactional phone credential saves, engine installs and voice memos a longer deadline", () => {
     expect(proxyHeadersTimeoutMs("/api/bots/b1/secret-cards/m1/provide")).toBe(105_000);
     expect(proxyHeadersTimeoutMs("/api/instances/antigravity/install")).toBe(660_000);
     expect(proxyHeadersTimeoutMs("/api/instances/antigravity/install/extra")).toBe(30_000);
     expect(proxyHeadersTimeoutMs("/api/instances/antigravity-0b6c/auth/complete")).toBe(105_000);
     expect(proxyHeadersTimeoutMs("/api/instances/antigravity/auth/start")).toBe(30_000);
     expect(proxyHeadersTimeoutMs("/api/bots/b1/messages")).toBe(30_000);
+    expect(proxyHeadersTimeoutMs("/api/tts/voice-memo?provider=openai")).toBe(105_000);
+    expect(proxyHeadersTimeoutMs("/api/tts/voice-memo/extra")).toBe(30_000);
     expect(proxyHeadersTimeoutMs("/api/bots/b1/secret-cards/m1/provide", 17)).toBe(17);
   });
 
@@ -344,4 +346,66 @@ describe("preparing a harness response for a device", () => {
     expect(companionRange).toBe("");
     expect(response.status).toBe(200);
   });
+});
+
+it("gives transcription a fresh deadline after a slow voice upload", async () => {
+  const target = createServer((req, res) => {
+    req.once("end", () => setTimeout(() => res.end("{}"), 600));
+    req.resume();
+  });
+  const proxy = createServer(createProxyHandler({
+    harnessPort: await listen(target),
+    headersTimeoutMs: 1000,
+    authenticate: () => ({ id: "phone-1", cloudDesktopAccess: false, browserControlAccess: false }),
+    redeem: () => ({ error: "unused", code: "pairing_code_wrong" }),
+    serverName: () => "Test",
+    endpoints: () => [],
+  }));
+  try {
+    const port = await listen(proxy);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${port}/api/tts/voice-memo?provider=fish`, {
+        method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "audio/wav", "content-length": 5 },
+      }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      req.on("error", reject);
+      req.write("au");
+      setTimeout(() => req.end("dio"), 600);
+    });
+    expect(status).toBe(200);
+  } finally {
+    await close(proxy);
+    await close(target);
+  }
+});
+
+it.each([true, false])("finishes a declared-length voice memo only with pairing still active (%s)", async (active) => {
+  let checks = 0;
+  let completed = false;
+  const target = createServer((req, res) => {
+    req.on("error", () => {});
+    req.on("end", () => { completed = true; res.end("{}"); });
+    req.resume();
+  });
+  const proxy = createServer(createProxyHandler({
+    harnessPort: await listen(target),
+    authenticate: () => ++checks === 1 || active ? { id: "phone-1", cloudDesktopAccess: false, browserControlAccess: false } : null,
+    redeem: () => ({ error: "unused", code: "pairing_code_wrong" }),
+    serverName: () => "Test",
+    endpoints: () => [],
+  }));
+  try {
+    const port = await listen(proxy);
+    const response = await fetch(`http://127.0.0.1:${port}/api/tts/voice-memo?provider=fish`, {
+      method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "audio/wav" }, body: "audio",
+    });
+    expect(response.status).toBe(active ? 200 : 401);
+    expect(completed).toBe(active);
+    expect(checks).toBe(2);
+  } finally {
+    await close(proxy);
+    await close(target);
+  }
 });

@@ -63,6 +63,8 @@ export interface DepartmentMetaSnapshot {
   colors?: Record<string, MausColor>;
   /** The strictest department rule the team's admin portal allows; the team runs the stricter of it and `coordination.reach`. */
   ruleFloor?: "chiefs" | "closed";
+  /** The team deleted its "Everyone" room: the sidebar stops offering it until someone opens it again on purpose. */
+  everyoneRemoved?: true;
 }
 
 export type DefaultGroupKind = "team" | "department";
@@ -240,5 +242,6 @@ export function filterDepartmentMeta(
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
     ...(Object.keys(colors).length > 0 ? { colors } : {}),
     ...(meta.ruleFloor ? { ruleFloor: meta.ruleFloor } : {}),
+    ...(meta.everyoneRemoved ? { everyoneRemoved: true } : {}),
   };
 }

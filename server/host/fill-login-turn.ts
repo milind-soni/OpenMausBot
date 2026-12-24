@@ -4,7 +4,8 @@ import type { BotLogins } from "../bot-logins.ts";
 import { productName } from "../brand.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
+import { CODE_FROM_PERSON } from "../browser/extension/fill-login.ts";
+import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginInput, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -38,6 +39,11 @@ export interface FillLoginTurnDeps {
   mailCodes?: Pick<LoginMailCodes, "find" | "offerConnect">;
   /** False once the turn that asked has ended. */
   turnActive?(turn: Turn): boolean;
+  /** Called as a fill starts, whatever its outcome. */
+  attempted?(botId: string, threadId: string): void;
+  /** This turn's browser is My Chrome (MausBot), the bot's own or a side-panel turn's: the fill runs there as one operation
+   * over the browser link, holding that browser session. Null otherwise. */
+  inChrome?(bot: BotRecord, turn: Turn): { session: string; fill(input: FillLoginInput, fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive">): Promise<FillLoginOutcome> } | null;
 }
 
 const onlyInBrowser = () => `Saved logins are filled only in your own browser, the one your browser tools drive, where ${productName()} checks the page's site before it types a password`;
@@ -67,14 +73,15 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     return { ok: false, text: `${onlyInBrowser()}${notHere}. ${productName()} is moving this conversation to your own browser${chrome}. End this turn now without using the screen tools: the request continues there with your browser tools. Open the site's sign-in page in that browser, then call fill_login.` };
   }
 
-  async function connectMailbox(bot: BotRecord, turn: Turn, outcome: FillLoginOutcome): Promise<Answer> {
+  async function connectMailbox(bot: BotRecord, turn: Turn, outcome: FillLoginOutcome, codeHelp: string): Promise<Answer> {
     const offer = await deps.mailCodes!.offerConnect(bot, turn).catch(() => ({ shown: false } as { shown: boolean; line?: string }));
     if (offer.shown) return { ok: outcome.ok, text: `${outcome.text} ${productName()} showed the person a secure Connect card for Gmail. End this turn now: you continue automatically once it is connected, then call fill_login again.` };
-    return { ok: outcome.ok, text: `${outcome.text} ${offer.line ?? CODE_FROM_INBOX}` };
+    return { ok: outcome.ok, text: `${outcome.text} ${offer.line ?? codeHelp}` };
   }
 
   async function fillLoginForTurn(bot: BotRecord, capability: Turn, rawUsername: unknown, rawSubmit: unknown, rawEmail?: unknown): Promise<Answer> {
     const threadId = capability.threadId;
+    deps.attempted?.(bot.id, threadId);
     const place = deps.place(bot, threadId);
     const email = typeof rawEmail === "string" && rawEmail.trim() ? rawEmail.trim().slice(0, 320) : undefined;
     if (place !== "browser") return elsewhere(bot, capability, place, email !== undefined);
@@ -82,30 +89,34 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
     if (current.browser === false || current.computer === "off" || !deps.builtInBrowserOn()) {
       return { ok: false, text: "The built-in browser is off for you here, so fill_login has nothing to fill. Call request_sign_in instead." };
     }
-    const browser = await deps.target(current, threadId);
-    if (!browser) return { ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." };
-    const { session, spec, env } = browser;
-    if (!deps.claim(capability, `browser:${session}`)) {
+    // A turn whose browser is the person's Chrome fills and holds that one, never the bot's own browser elsewhere.
+    const chrome = deps.inChrome?.(current, capability) ?? null;
+    const browser = chrome ? null : await deps.target(current, threadId);
+    if (!chrome && !browser) return { ok: false, text: "The browser is not available on this computer right now. Call request_sign_in instead." };
+    if (!deps.claim(capability, `browser:${chrome?.session ?? browser!.session}`)) {
       return { ok: false, text: "Another conversation is using this browser. Wait until it finishes, then call fill_login again." };
     }
     const username = typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined;
+    const input: FillLoginInput = {
+      username,
+      ...(email ? { email } : {}),
+      submit: rawSubmit !== false,
+      botId: bot.id,
+      candidates: (host, pageUrl) => deps.logins.candidates(bot.id, host, pageUrl),
+      available: async () => deps.logins.sitesFor(bot.id),
+      trouble: deps.onePasswordTrouble,
+    };
+    const fill: Pick<FillLoginDeps, "remember" | "emailCode" | "turnActive"> = {
+      remember: deps.remember,
+      turnActive: () => deps.turnActive?.(capability) !== false,
+      ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
+    };
     try {
-      const outcome = await deps.withSecretInput(session, spec, () => fillLogin({
-        username,
-        ...(email ? { email } : {}),
-        submit: rawSubmit !== false,
-        botId: bot.id,
-        candidates: (host, pageUrl) => deps.logins.candidates(bot.id, host, pageUrl),
-        available: async () => deps.logins.sitesFor(bot.id),
-        trouble: deps.onePasswordTrouble,
-      }, {
-        ...deps.loginInput(session, spec, env),
-        remember: deps.remember,
-        turnActive: () => deps.turnActive?.(capability) !== false,
-        ...(deps.mailCodes ? { emailCode: (ask) => deps.mailCodes!.find(current, capability, ask, () => deps.turnActive?.(capability) !== false) } : {}),
-      }), deps.stepContext(current, capability));
+      const outcome = chrome
+        ? await chrome.fill(input, fill)
+        : await deps.withSecretInput(browser!.session, browser!.spec, () => fillLogin(input, { ...deps.loginInput(browser!.session, browser!.spec, browser!.env), ...fill }), deps.stepContext(current, capability));
       if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
-      if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome);
+      if (outcome.wantsMailbox && deps.mailCodes) return await connectMailbox(current, capability, outcome, chrome ? CODE_FROM_PERSON : CODE_FROM_INBOX);
       return { ok: outcome.ok, text: outcome.text };
     } catch (error) {
       if (error instanceof Error && error.message === BROWSER_CONTROL_REFUSAL) {

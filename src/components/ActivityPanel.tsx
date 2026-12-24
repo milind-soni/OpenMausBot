@@ -1,5 +1,13 @@
 import { routineLineText } from "@/lib/activity-text";
-import { useStoreDispatch } from "@/state/store-select";
+import { useCloudFilesReady } from "@/lib/cloud-files";
+import { hiddenFromSidebar, useViewerEmail, useWelcomingBot } from "@/lib/default-bot";
+import { isPlaceId } from "@/lib/place-chat";
+import { sameJson } from "@/state/same-json";
+import { useStoreRef } from "@/state/store-ref";
+import { OpenFilesButton } from "./OpenFilesButton";
+import { attentionJump, AttentionThreadRows, crossBotAttentionThreads } from "./SidebarBotActivity";
+import { threadStatus } from "./inbox/thread-filter";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, RefreshCw, X } from "lucide-react";
 import { type Bot } from "@/state/store";
@@ -27,6 +35,32 @@ const TONE_CLASS: Record<ChipTone, string> = {
   accent: "bg-accent/12 text-accent",
   warn: "bg-warning/15 text-warning",
 };
+
+function ActivityLinks() {
+  const files = useCloudFilesReady();
+  const viewer = useViewerEmail();
+  const welcoming = useWelcomingBot();
+  const store = useStoreRef();
+  const entries = useStoreSelector((state) => crossBotAttentionThreads(
+    state.bots.filter((bot) => !isPlaceId(bot.id) && !hiddenFromSidebar(bot, viewer)),
+    state.pendingQueued, welcoming ?? undefined, state.groups,
+  ).filter(({ task }) => threadStatus(task) !== "finished"), sameJson);
+  if (!files && !entries.length) return null;
+  return (
+    <div className="border-b border-hairline/40 px-4 py-2">
+      {files && <OpenFilesButton label={t("sidebar.nav.files")} />}
+      {entries.length > 0 && (
+        <section className="py-1" aria-label={t("attention.title")}>
+          <h3 className="py-1 text-[12px] font-medium text-ink-secondary">{t("attention.title")}</h3>
+          <AttentionThreadRows inset entries={entries} onJump={(entry) => {
+            store.dispatch({ type: "toggleActivity", open: false });
+            attentionJump(store.dispatch, entry, store.state());
+          }} />
+        </section>
+      )}
+    </div>
+  );
+}
 
 export function ActivityPanel({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
@@ -76,7 +110,8 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
           runtime.type === "runtime.error" ||
           runtime.type === "request.opened" ||
           runtime.type === "request.resolved" ||
-          runtime.type === "item.completed"
+          runtime.type === "item.completed" ||
+          (runtime.type === "item.updated" && runtime.itemType === "tool")
         ) {
           if (settle) clearTimeout(settle);
           settle = setTimeout(() => void load(), 400);
@@ -134,6 +169,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       </p>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
+        <ActivityLinks />
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">

@@ -28,18 +28,18 @@ import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
 import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
-import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe";
+import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
 import { ThreadLink, ThreadRefsContext, threadLinkFromProps, type ThreadRefsValue } from "./ThreadRefs";
 import { MarkdownTable } from "./MarkdownTable";
 import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
-export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS, type CodeBlockProps } from "./CodeBlock";
+export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat";
 
-const mermaidCache = new Map<string, string>();
-const MERMAID_CACHE_MAX = 50;
+import { mermaidCache, rememberDiagram } from "./diagram-cache";
+export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
 // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
 let mermaidRenderId = 0;
 const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
@@ -274,11 +274,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       })
       .then((out) => {
         if (!alive) return;
-        if (mermaidCache.size >= MERMAID_CACHE_MAX) {
-          const first = mermaidCache.keys().next().value;
-          if (first) mermaidCache.delete(first);
-        }
-        mermaidCache.set(key, out.svg);
+        rememberDiagram(key, out.svg);
         setSvg(out.svg);
         setSvgCode(code);
         setError(null);
@@ -389,11 +385,12 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
 function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
   const save = useLocalFileSave(filePath, name, message);
   const revealMenu = useRevealOriginalMenu();
-  const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
+  const { outside: fileOutsideWorkspace, canOpenOutside: probedCanOpenOutside } = useMessageFileOutsideWorkspace(filePath, message);
   const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active && !isPlaceId(message?.threadId); // a My Cloud path is never one on this computer
   // A text or code file outside the chat's folder keeps Show in folder, so where the desktop app checks, the preview waits for it.
   const inReach = fileOutsideWorkspace === false || !(revealHere && canRevealHostPath(filePath)), preview = useHtmlPreview(filePath, shownName, message, shownPath, inReach, inReach);
   const revealOnClick = fileOutsideWorkspace === true && canRevealHostPath(shownPath) && revealHere;
+  const offersOutsideFile = revealOnClick && !preview.opens && probedCanOpenOutside;
   const [revealProblem, setRevealProblem] = useState("");
   if (!message) {
     return <span title={t("chat.file.legacy")} className="max-w-full min-w-0 break-all [overflow-wrap:anywhere] text-ink-secondary">{children}</span>;
@@ -418,7 +415,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
     ? t("common.saving")
     : save.state === "saved"
       ? t("common.saved")
-      : save.state === "failed" && (!revealOnClick || save.canOpenOutside)
+      : save.state === "failed" && (!revealOnClick || save.canOpenOutside || offersOutsideFile)
         ? t("chat.retry")
         : null;
   const pathTitle = preview.opens ? preview.label : revealOnClick ? t("attach.showInFolder") : t("chat.file.saveCopy");
@@ -453,6 +450,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
           <Download size={12} className="shrink-0" aria-hidden="true" />
         )}
       </button>
+      {offersOutsideFile && <OutsideFileSaveButton save={save} />}
       {revealProblem && <span role="alert" className="text-[12px] text-danger">{revealProblem}</span>}
       {label && (
         <span
@@ -654,6 +652,8 @@ export function messageNeedsKatex(text: string): boolean {
 interface MessageScope {
   message?: MessageAttachmentContext;
   imageOffsets?: Map<number, number>;
+  /** Where the rendered text starts in the message, when it is one part of it. */
+  sourceStart?: number;
   threads: ThreadRefsValue["threads"];
   currentBotId?: string;
   delivered?: DeliveredFiles;
@@ -690,7 +690,7 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
 }
 
 function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
-  const { message, imageOffsets } = useContext(MessageScopeContext);
+  const { message, imageOffsets, sourceStart = 0 } = useContext(MessageScopeContext);
   const { src, alt } = props;
   if (!src) {
     return <span className="text-[12px] text-danger" role="alert">{t("attach.imageUnavailable")}</span>;
@@ -704,7 +704,7 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
       openUrl={markdownImageOpenUrl(typeof (props as Record<string, unknown>)["data-open-url"] === "string" ? String((props as Record<string, unknown>)["data-open-url"]) : src)}
       filePath={filePath}
       message={message}
-      sourceOffset={sourceOffset === undefined ? undefined : imageOffsets?.get(sourceOffset) ?? sourceOffset}
+      sourceOffset={sourceOffset === undefined ? undefined : sourceStart + (imageOffsets?.get(sourceOffset) ?? sourceOffset)}
     />
   );
 }
@@ -888,8 +888,11 @@ function markdownParts(text: string, streaming: boolean, streamed: boolean): Mar
   });
 }
 
-function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
-  text: string; message?: MessageAttachmentContext;
+function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
+  text: string;
+  /** Where `text` starts in the message's text, when it is one part of the message. */
+  sourceStart?: number;
+  message?: MessageAttachmentContext;
   mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
   /** Delivered copies by file name, and the originals those copies came from (copy path -> original). */
   delivered?: DeliveredFiles; originals?: DeliveredFiles;
@@ -952,7 +955,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
   };
   // A message still streaming has no saved files to fetch yet.
-  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
+  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
@@ -975,7 +978,7 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
 }
 
 export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
-  previous.text === next.text
+  previous.text === next.text && previous.sourceStart === next.sourceStart
   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
   && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
   && previous.message?.threadId === next.message?.threadId

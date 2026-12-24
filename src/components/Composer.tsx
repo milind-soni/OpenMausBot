@@ -27,6 +27,7 @@ import {
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
   markDraftEdited,
+  saveDrafts,
   prependComposerDraft,
   recoverFailedComposerSend,
   rememberFailedComposerSend,
@@ -75,7 +76,7 @@ import {
   type PasteAttachment,
 } from "@/lib/composer-attachments";
 import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer, sameNameNotice, sideQuestionBotForComposer } from "@/lib/group-routing";
-import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
+import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu"; import { useDevsEmailAsk } from "./DevsEmailDialog";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
 import { GroupCallButton } from "./GroupCallView";
@@ -109,7 +110,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
-import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule";
+import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule"; import { useChatContextPick } from "./ChatContextMenu";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -152,7 +153,7 @@ export function Composer({
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
   const stacked = advanced && !singleRow;
   const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
-  const sendLabel = sendKeyLabel(sendKey);
+  const sendLabel = sendKeyLabel(sendKey); const devsEmail = useDevsEmailAsk();
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const threadId = group?.threadId ?? bot?.threadId ?? "";
   const currentGroupTask = group?.tasks?.find((task) => task.threadId === threadId);
@@ -323,7 +324,7 @@ export function Composer({
   const engineSupportsImages = imageTargetsSupport(effectiveText, effectiveChannelMode);
 
   const slash = composerSlashTrigger(text, caret);
-  const locale = activeLocale();
+  const locale = activeLocale(), chatPick = useChatContextPick({ text, caret, threadId, draftId, enabled: !isPlaceId(bot?.id), attachments, editText, setCaret, inputRef });
   const slashSkills = useSlashSkills((group ? (members ?? []).filter((member) => !isPlaceId(member.id)) : bot ? [bot] : []).map((member) => member.id), threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
   const canRefine = !group && skillReviewEnabled(state.config);
   const commandCandidates = useMemo(() => {
@@ -342,13 +343,13 @@ export function Composer({
       id: "setup",
       label: "/setup",
       description: t("composer.command.setupDesc"),
-    }, { kind: "command", id: "burst", label: "/burst", description: t("composer.command.burstDesc") });
+    }, { kind: "command", id: "swarm", label: "/swarm", description: t("composer.command.burstDesc") });
     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") }); if (builtIns && side.available) available.push({ kind: "command", id: "btw", label: "/btw", description: t("composer.command.btwDesc"), aliases: SIDE_QUESTION_ALIASES }); if (builtIns && canRefine) available.push({ kind: "command", id: "refine", label: "/refine", description: t("chat.reviewNow") });
-    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
+    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread)); if (chatPick.command) available.push(chatPick.command);
     available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine, chatPick.command]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail(); const appChoices = useMentionApps(bot, Boolean(bot && !group && !isPlaceId(bot.id)), text, bots, teammates.people);
@@ -442,7 +443,8 @@ export function Composer({
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
-      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+      // The Steer chip is a person's explicit override: force the queue head into the current speaker's turn.
+      if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, force: true, onError: settle, onSettled: settle });
       else settle();
     } else if (bot && canSteer && !queuedImagesNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
@@ -559,9 +561,10 @@ export function Composer({
       dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
     }
   };
-  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
+  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false, emailAsked = false) => {
     if (locked || attachmentPending) return;
     if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; } if (side.command && sideRoute?.sameName) return void dispatch({ type: "error", message: sameNameNotice(sideRoute.sameName) });
+    if (side.command && attachments.some((attachment) => attachment.kind === "paste" && attachment.chat)) return void dispatch({ type: "error", message: t("composer.chatContext.sideQuestion") });
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();
@@ -582,7 +585,7 @@ export function Composer({
     const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
     const { sent: sentAttachments, left: leftPictures } = picturesForSend(threadId, attachments, !bot || Boolean(group) || (effectiveChannelMode !== "goal" && sentThread === threadId));
     const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), sentAttachments);
-    if (!composed && !commentsQueued) return;
+    if (!composed && !commentsQueued) return; if (!emailAsked && devsEmail.asks(freshPrompt || effectiveText, [...bots.map((one) => one.name), ...(store.state().sections ?? [])], () => send(followUp, fromCiteCard, true))) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId: sentThread } : undefined);
@@ -628,6 +631,7 @@ export function Composer({
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
+    saveDrafts();
     setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
@@ -728,7 +732,7 @@ export function Composer({
         {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} forkable={!group} answerer={group ? members?.find((member) => member.id === side.target?.botId)?.name : undefined} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
-          onPick={pickCommand} onHighlight={setHighlight} />
+          onPick={pickCommand} onHighlight={setHighlight} />{chatPick.menu}
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={setHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
@@ -794,7 +798,7 @@ export function Composer({
         )}
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
-        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-1 gap-y-1.5" : "gap-1")}>
+        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-2 gap-y-2" : "gap-1")}>
           <input
             ref={fileInput}
             type="file"
@@ -817,7 +821,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef} {...composerFocus}
+          inputRef={inputRef} {...composerFocus} {...chatPick.inputAria}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members), ...appChoices]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
@@ -836,7 +840,7 @@ export function Composer({
           onClick={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
           onKeyDown={(e) => {
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
-            if (imeComposing(e.nativeEvent) || suggestion.onKeyDown(e)) return;
+            if (imeComposing(e.nativeEvent) || suggestion.onKeyDown(e) || chatPick.onKeyDown(e)) return;
             const submitsFork = ((fork.command && commandCandidates[highlight]?.id === "fork") || (side.command && commandCandidates[highlight]?.id === "btw")) && sendsMessage(e.nativeEvent, sendKey);
             const submitsThreadCommand = Boolean(threadCommand) && commandCandidates[highlight]?.id === threadCommand && sendsMessage(e.nativeEvent, sendKey);
             if (commandPickerOpen && !submitsFork && !submitsThreadCommand) {
@@ -934,7 +938,7 @@ export function Composer({
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} />
           )}
-          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
+          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto min-h-8 self-end touch:min-h-10")}>
           {(simpleDock ? stoppable : busy && mayStop) && !locked && (
           <button
             onClick={() => { tapHaptic(); interruptTurn(); }} data-composer-end="stop"
@@ -982,7 +986,7 @@ export function Composer({
         </div>
         </div>
       </div>
-      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && createPortal(<Suspense fallback={null}><RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} mentions={picks.ids(typedScheduleText ?? "")} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); picks.clear(); setScheduleOpen(false); }} /></Suspense>, document.body)}
+      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{devsEmail.dialog}{scheduleOpen && group && createPortal(<Suspense fallback={null}><RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} mentions={picks.ids(typedScheduleText ?? "")} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); picks.clear(); setScheduleOpen(false); }} /></Suspense>, document.body)}
     </div>
   );
 }

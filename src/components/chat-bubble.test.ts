@@ -53,3 +53,29 @@ describe("a bot's bubble finish", () => {
     expect(SIMPLE_BUBBLE_MAX).toBe("max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-var(--chat-bubble-inset,82px)))]");
   });
 });
+
+describe("the time under a run's last bubble", () => {
+  const base = new Date(2026, 11, 13, 9, 0).getTime();
+  const text = (id: string, second: number, extra: Partial<Message> = {}): Message => ({ id, role: "bot", kind: "text", text: `Line ${id}`, at: base + second * 1_000, ...extra });
+  const one = (message: Message): TranscriptItem => ({ kind: "message", message });
+
+  it("ends the run above the unread line when the first unread row is a hidden tool step", () => {
+    const step: Message = { id: "s1", role: "bot", kind: "activity", text: "Read a file", at: base + 2_000, tool: { name: "read_file" } } as Message;
+    const items: TranscriptItem[] = [one(text("b1", 1)), { kind: "run", id: "r1", messages: [step] }, one(text("b2", 3))];
+    const layout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: new Set(["s1", "b2"]) });
+    expect(layout.timeBelow[0]).toBe(true);
+    expect(layout.joins[0]).toEqual({ above: false, below: false });
+    expect(layout.joins[2]).toEqual({ above: false, below: false });
+  });
+
+  it("ends the run above a generated picture's card, without a time on the card's own row", () => {
+    const media = text("m1", 2, { text: "", media: { status: "done" } as Message["media"] });
+    const layout = simpleRowLayout([one(text("b1", 1)), one(media), one(text("b2", 3))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([true, false, true]);
+  });
+
+  it("keeps one time for a run of plain bubbles", () => {
+    const layout = simpleRowLayout([one(text("b1", 1)), one(text("b2", 2))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([false, true]);
+  });
+});

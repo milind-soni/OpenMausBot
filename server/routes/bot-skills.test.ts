@@ -56,6 +56,13 @@ async function serve(botId: string, cfg = {} as AppConfig) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+it("points an unscoped skills request to the per-bot listing", async () => {
+  const base = await serve("route-hint");
+  const response = await fetch(`${base}/api/skills`);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ error: expect.stringContaining("/api/bots/<bot-id>/skills") });
+});
+
 describe("importing a skill from GitHub into a bot", () => {
   it.each([
     ["a BOM at the repository root", `\uFEFF${SKILL}`, ""],

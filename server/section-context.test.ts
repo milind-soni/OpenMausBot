@@ -15,6 +15,8 @@ import {
   writeDepartmentColor,
   SECTION_CONTEXT_MAX_BYTES,
   SECTION_CONTEXTS_FILE,
+  readNoteReview,
+  writeNoteReview,
 } from "./section-context.ts";
 
 describe("section context", () => {
@@ -34,6 +36,25 @@ describe("section context", () => {
     expect(readSectionContext("")).toBeNull();
   });
 
+  it("keeps whether a team reviews bot notes through a rename, and not for a new team of the same name", () => {
+    ensureSections(["Dev"]);
+    expect(readNoteReview("Dev")).toBe(false);
+    expect(writeNoteReview("Dev", true)).toBe(true);
+    expect(readNoteReview("Dev")).toBe(true);
+    changeEmptySection("Dev", "Engineering");
+    expect(readNoteReview("Engineering")).toBe(true);
+    changeEmptySection("Engineering", null);
+    ensureSections(["Engineering"]);
+    expect(readNoteReview("Engineering")).toBe(false);
+  });
+
+  it("stores the note review setting for General too, and turns it off again", () => {
+    writeNoteReview("", true);
+    expect(readNoteReview("")).toBe(true);
+    writeNoteReview("", false);
+    expect(readNoteReview("")).toBe(false);
+  });
+
   it("injects only the selected team brief under an explicit trust boundary", () => {
     writeSectionContext("Work", "Launch date: Friday", 1);
     writeSectionContext("Personal", "Private appointment: Monday", 2);
@@ -50,6 +71,16 @@ describe("section context", () => {
     expect(writeSectionContext("Work", "   ", 2)).toBeNull();
     expect(readSectionContext("Work")).toBeNull();
     expect(() => writeSectionContext("Work", "é".repeat(SECTION_CONTEXT_MAX_BYTES))).toThrow("capped");
+  });
+
+  it("re-reads the file when something outside this module rewrites it", () => {
+    writeSectionContext("Work", "first", 1);
+    expect(readSections()).toEqual(["Work"]);
+    writeFileSync(SECTION_CONTEXTS_FILE, JSON.stringify({ version: 1, contexts: { Later: { text: "second", updatedAt: 2 } } }));
+    expect(readSections()).toEqual(["Later"]);
+    expect(readSectionContext("Later")).toEqual({ text: "second", updatedAt: 2 });
+    rmSync(SECTION_CONTEXTS_FILE, { force: true });
+    expect(readSections()).toEqual([]);
   });
 
   it("persists atomically in a private file and ignores malformed disk data", () => {

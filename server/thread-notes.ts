@@ -18,8 +18,6 @@ import { join } from "node:path";
 export const THREAD_NOTES_MAX_LINES = 100;
 export const THREAD_NOTES_MAX_BYTES = 12_000;
 
-export type MemoryScopeChoice = "thread" | "everywhere";
-
 interface ScopeTask {
   threadId: string;
   createdAt: number;

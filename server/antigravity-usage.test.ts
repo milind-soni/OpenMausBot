@@ -32,7 +32,7 @@ const deps = (antigravity: (account: PlanAccount) => Promise<unknown>) => ({
 describe("Antigravity usage", () => {
   it("reads the 5-hour and weekly buckets", () => {
     const parsed = parseAntigravityUsage(REPORT);
-    expect(parsed.fiveHour).toEqual({ available: true, usedPercent: 0, remainingPercent: 100, resetsAt: "2026-12-12T16:38:21.000Z" });
+    expect(parsed.fiveHour).toEqual({ available: true, usedPercent: 0, remainingPercent: 100, resetsAt: "2026-12-12T16:38:21.000Z", meter: "Gemini Models" });
     expect(parsed.weekly.remainingPercent).toBeCloseTo(36);
     expect(parsed.weekly.resetsAt).toBe("2026-12-13T01:55:31.000Z");
     expect(parsed.models).toEqual([]);

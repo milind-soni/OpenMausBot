@@ -15,7 +15,7 @@ function rule(selector: string, from = 0): string {
 }
 
 function skinBlocks(): string[] {
-  return [...css.matchAll(/\[data-skin="[a-z]+"\] \{[\s\S]*?\n\}/g)].map((match) => match[0]);
+  return [...css.matchAll(/\[data-skin="[a-z-]+"\] \{[\s\S]*?\n\}/g)].map((match) => match[0]);
 }
 
 describe("glass surface", () => {
@@ -36,8 +36,8 @@ describe("glass surface", () => {
     }
   });
 
-  it("is an opaque sheet for Settings in Midnight and Daylight in both modes, 920 by 720 at most with radius 16", () => {
-    const sheet = rule(':root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface');
+  it("is an opaque sheet for Settings in Midnight and Daylight (and their Classic colours) in both modes, 920 by 720 at most with radius 16", () => {
+    const sheet = rule(':root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface');
     expect(sheet).toContain("background: var(--color-app)");
     expect(sheet).toContain("backdrop-filter: none");
     expect(sheet).toContain("box-shadow: none");

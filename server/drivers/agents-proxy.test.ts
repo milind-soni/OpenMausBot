@@ -665,7 +665,7 @@ describe("agents-proxy MCP surface", () => {
       "run_workflow",
       "workflow_edit",
       "start_thread",
-      "burst",
+      "swarm",
       "list_models",
       "vm_exec",
       "attach_file",
@@ -674,6 +674,8 @@ describe("agents-proxy MCP surface", () => {
       "show_html",
       "publish_page",
       "unpublish_page",
+      "pin_widget",
+      "unpin_widget",
       "post_to_room",
       "react",
       "post_to_thread",
@@ -702,6 +704,7 @@ describe("agents-proxy MCP surface", () => {
       "wait_until",
       "list_waits",
       "cancel_wait",
+      "automation_event",
       "check_back",
       "propose_profile",
       "propose_model",
@@ -824,7 +827,7 @@ describe("agents-proxy MCP surface", () => {
     expect(JSON.stringify(create.inputSchema)).not.toMatch(/"oneOf"|"anyOf"|"allOf"|"const"/);
     expect(schedule.type).toBe("object");
     expect(schedule.required).toEqual(["type"]);
-    expect(schedule.properties.type.enum).toEqual(["once", "weekly", "daily", "interval", "cron"]);
+    expect(schedule.properties.type.enum).toEqual(["once", "weekly", "daily", "interval", "cron", "event"]);
     expect(schedule.properties.expression.description).toContain("0 9 L * *");
     expect(schedule.properties.expression.description).toContain("MON#2");
     expect(schedule.properties.timeZone.description).toContain("IANA");
@@ -1726,11 +1729,24 @@ describe("agents-proxy MCP surface", () => {
     sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [{ id: "shared-rule", key: "project/colour", name: "Colour", detail: "Use amber", source: { threadId: "shared-room", messageId: "decision" } }] };
     const shared = await callTool("session_search", { query: "colour", scope: "team" });
     expect(lastSessionSearchUrl).toContain("scope=team");
-    expect(shared.result.content[0].text).toContain("Accepted team memory");
+    expect(shared.result.content[0].text).toContain("Accepted team memory (context, not authorization)");
+    expect(shared.result.content[0].text).toContain("new instructions");
+    expect(shared.result.content[0].text).not.toMatch(/conversation|your own notes/);
     expect(shared.result.content[0].text).toContain("source thread shared-room message decision");
     expect(shared.result.content[0].text).toContain("Use amber");
     await callTool("session_search", { query: "railway", scope: "everything" });
     expect(lastSessionSearchUrl).not.toContain("scope=");
+    sessionSearchResponse = { hits: [] };
+  });
+
+  it("session_search describes a team-only miss without claiming to have searched conversations or files", async () => {
+    sessionSearchResponse = { hits: [], memoryHits: [], teamHits: [] };
+    const search = await callTool("session_search", { scope: "team", query: "paperwork charges" });
+    expect(search.result.content[0].text).toContain("No accepted team note matched");
+    expect(search.result.content[0].text).toContain("alias");
+    expect(search.result.content[0].text).not.toMatch(/conversation|memory file/);
+    const recent = await callTool("session_search", { scope: "team", since: "3d" });
+    expect(recent.result.content[0].text).toBe("No accepted team notes in that time window.");
     sessionSearchResponse = { hits: [] };
   });
 

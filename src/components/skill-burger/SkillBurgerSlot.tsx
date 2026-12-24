@@ -97,7 +97,7 @@ export function SkillBurgerSlot({ botId, threadId, busy, canWrite, messages, liv
     const view = runView(runnable.workflow, seen, seen?.name ?? edit!.name);
     return (
       <div className="flex justify-end px-4 pb-2">
-        <RunBurger key={key} view={view} summary={runnable.workflow.summary} botId={botId} threadId={threadId} busy={busy}
+        <RunBurger key={key} view={view} summary={runnable.workflow.summary} botId={botId} threadId={threadId} busy={busy} canWrite={canWrite}
           onDismiss={close(key)} {...(edit ? { edited: { undo: edit.undo } } : {})} />
       </div>
     );

@@ -87,6 +87,16 @@ function imagesBlockSteer(message: AdmissionMessage): boolean {
   return message.carriesImages === true && message.engineCanSteerImages !== true;
 }
 
+export function engineAcceptsImageSteer(instance: {
+  adapter: {
+    steer?: unknown;
+    capabilities: { queueing?: boolean; steerImages?: boolean; nativeImageInput?: boolean; steerImagePaths?: boolean };
+  };
+} | null | undefined): boolean {
+  const capabilities = instance?.adapter.capabilities;
+  return Boolean(capabilities?.queueing && instance?.adapter.steer && ((capabilities.steerImages && capabilities.nativeImageInput) || capabilities.steerImagePaths));
+}
+
 /** Whether a live room turn holds this work back. A person's own send (sent now, or queued earlier) waits only for a
  * room turn on its own thread; every other kind of work waits for any room turn of the bot. */
 export function roomTurnHolds(roomTurn: { threadId: string } | null | undefined, threadId: string, personSend: boolean): boolean {

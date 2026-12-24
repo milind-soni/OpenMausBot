@@ -34,7 +34,7 @@ describe.skipIf(process.platform === "win32")("legacy SSE through the credential
     credentials = await openCredentialBroker({ socketPath: join(dir, "b.sock") });
     bridge = await openBridge({ port: 0, socket: credentials.socketPath });
     const broker: BoxBroker = { port: (bridge.address() as AddressInfo).port, mintForThread: credentials.mintForThread,
-      touchThread: credentials.touchThread, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
+      touchThread: credentials.touchThread, updateThreadGrants: credentials.updateThreadGrants, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup };
     const spec = brokerRemoteMcp({ orders: { type: "sse", url: server.url, headers } },
       { botId: "bot", threadId: "thread" }, broker).orders as RemoteMcpSpec;
     expect(spec.headers).toEqual({});

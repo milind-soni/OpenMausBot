@@ -62,3 +62,8 @@ export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = 
     },
   };
 }
+
+/** A click on the place already recorded as active changes nothing only while the window shows that place. */
+export function samePlaceAlreadyShown({ sameId, asking, local, onThisComputer }) {
+  return sameId && !asking && (!local || onThisComputer);
+}

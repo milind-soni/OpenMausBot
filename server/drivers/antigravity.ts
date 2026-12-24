@@ -2,8 +2,9 @@
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { antigravityAgentsSkillsFingerprint, antigravitySpawnSkillsHome } from "./antigravity-agents-home.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -246,19 +247,25 @@ const support: AcpSupport = {
   promptNote: ANTIGRAVITY_WAIT_NOTE,
   quietConnection: "unknown",
 
-  resolveCommand: async (env, config, instanceId) => {
+  resolveCommand: async (env, config, instanceId, turn) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
     launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
-    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
+    const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, ...(turn?.botId ? { botId: turn.botId } : {}) });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
+    const box = antigravityProfileBox(profile.directory);
+    // The bot's own home and the folder its `~/.gemini/config` links to are inside the profile the box hides.
+    if (profile.agentsHome) box.rw.push(profile.agentsHome, join(profile.directory, "config"));
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
       env: profile.environment,
-      ...antigravityProfileBox(profile.directory),
+      ...box,
     };
   },
+
+  // The deny set lives outside the env: a pooled process that scanned `~/.agents/skills` must end when it changes.
+  spawnFingerprint: (env) => antigravityAgentsSkillsFingerprint(antigravitySpawnSkillsHome(env)),
 
   resolveModels: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
@@ -307,7 +314,7 @@ const support: AcpSupport = {
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
     && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
-  promptOutcome: (instanceId, sessionId) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId),
+  promptOutcome: (instanceId, sessionId, model) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId, undefined, model),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
   // question, and its refusal ends the turn as a sign-in request.
@@ -448,7 +455,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          // The runtime this turn's process starts with. One that cannot be found fails the turn's launch instead.
+          const runtime = await resolveAntigravityRuntime(input.config.cli, environmentNow()).catch(() => null);
+          const nativeCli = runtime === null || runtime.harnessPath === null;
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), nativeCli));
+        },
       },
       get models() {
         return base.models;

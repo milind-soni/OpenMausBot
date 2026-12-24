@@ -25,8 +25,8 @@ describe("the composer's lift", () => {
     expect(SIMPLE_COMPOSER).not.toContain("228_228_228");
   });
 
-  it("drops the resting ring in Daylight only", () => {
-    expect(flat).toContain(':root[data-skin="daylight"] .composer-shell:not(:hover, :focus-within) { --tw-ring-color: transparent; }');
+  it("drops the resting ring in Daylight (and Classic Daylight) only", () => {
+    expect(flat).toContain(':root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .composer-shell:not(:hover, :focus-within) { --tw-ring-color: transparent; }');
     expect(flat.match(/\.composer-shell[^{]*\{/g)).toHaveLength(1);
   });
 });

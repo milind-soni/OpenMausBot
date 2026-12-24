@@ -156,9 +156,43 @@ test("Sign in never dead-ends: another account's sign-in ends first, then the br
   await good.home.signIn();
   assert.deepEqual(good.signIns, [], "the same account never signs out");
   assert.deepEqual(good.home.current(), { kind: "cloud", origin: MOVED_TO }, "it looked again");
-  const opening = world({ state: { status: "connecting", account: null } });
+  const opening = world({ state: { status: "connecting", account: null, enrollment: { userCode: "12345678", expiresAt: 2_000_000 } } });
   await opening.home.signIn();
   assert.deepEqual(opening.signIns, ["reopen"]);
+});
+
+test("Sign in always does something: a sign-in with nothing left in the browser starts afresh, one still signed in that still reads as signed out signs in again, one that can't start says so", async () => {
+  // Signing in, with nothing open in the browser to go back to (it expired, or its start never got that far): a new one.
+  for (const enrollment of [undefined, { userCode: "12345678", expiresAt: 999_999 }]) {
+    const w = world({ state: { status: "connecting", ...(enrollment ? { enrollment } : {}) } });
+    await w.home.show();
+    await w.home.signIn();
+    assert.deepEqual(w.signIns, ["begin"], enrollment ? "expired" : "nothing to reopen");
+    assert.equal(w.state.status, "connecting");
+  }
+  // Signed in, but the Admin can't be asked and this computer's freeze names no address: the sign-in screen. Sign in reads
+  // the session first; when that opens My Cloud, nothing signs out.
+  const stillIn = { status: "unavailable", message: "unreachable", account: connected().account };
+  const back = world({ journal: null, marker: { frozen: true }, state: stillIn });
+  await back.home.show();
+  assert.deepEqual(back.home.view(), { screen: "signin" });
+  back.refreshed = connected();
+  await back.home.signIn();
+  assert.deepEqual([back.signIns, back.refreshes, back.home.current()], [[], 1, { kind: "cloud", origin: CLOUD }], "it read the session and opened My Cloud");
+  // When it still says sign in after that, this sign-in ends and the browser signs in afresh: never the same screen again.
+  const stuck = world({ journal: null, marker: { frozen: true }, state: stillIn });
+  await stuck.home.show();
+  await stuck.home.signIn();
+  assert.deepEqual([stuck.signIns, stuck.refreshes, stuck.state.status], [["out", "begin"], 1, "connecting"]);
+  // A sign-in that can't start (a sign-out whose storage failed, a saved sign-in still being read) rejects: the screen's error line.
+  const blocked = world({ state: { status: "signed-out" } });
+  blocked.beginBlocked = true;
+  await blocked.home.show();
+  await assert.rejects(blocked.home.signIn(), /could not start/);
+  const again = world({ state: { ...connected(), status: "reauth-required" } });
+  again.beginBlocked = true;
+  await assert.rejects(again.home.signIn(), /could not start/);
+  assert.deepEqual(again.signIns, ["again"]);
 });
 
 test("what a launch may open now, by the session's word alone: a running Cloud or team yes; one ended, set up, held, gone or without an address no; nothing while signed out", async () => {

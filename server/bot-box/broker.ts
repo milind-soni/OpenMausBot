@@ -5,13 +5,14 @@
 // the same shape. Tokens die with the process they were minted for, or when their conversation's turn ends, or at TTL.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 
-import { guardedHandler, trimmedHeaderValues, unsendableHeader, unusableCredentialBody } from "./broker-headers.ts";
-import { MAX_REFUSABLE_CALL_BYTES, refusedCallAnswer } from "./broker-mcp-refusal.ts";
-import { MCP_SSE_POST_PREFIX, McpSseEndpointError, rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
+import { guardedHandler, trimmedHeaderValues } from "./broker-headers.ts";
+import { BROKER_TOKEN_HEADER } from "./broker-shared.ts";
+import { serveBrokerGrant } from "./broker-serve.ts";
 import type { McpServerApp } from "../mcp-server-app.ts";
+
+export { BROKER_TOKEN_HEADER, forwardableHeaders, relayableHeaders, upstreamUrl } from "./broker-shared.ts";
 
 export const BROKER_TOKEN_PREFIX = "omb_t0_";
 /** A token minted for a process lives this long at most; the process's exit ends it sooner. */
@@ -58,28 +59,8 @@ export interface BrokerToken {
 
 interface Stored { hash: Buffer; botId: string | null; threadId: string | null; expiresAt: number; grants: Record<string, BrokerGrant>; bound: "process" | "thread" }
 
-/** Credential headers a client may send; the broker never forwards them. */
-/** The header a client sends its token in at `/g/<grant>`, where the token is kept out of the address (git writes the
- * address it fetched from into its own records: merge messages, FETCH_HEAD, error text). */
-export const BROKER_TOKEN_HEADER = "x-omb-broker";
-const CREDENTIAL_HEADERS = new Set(["authorization", "x-api-key", "x-goog-api-key", "proxy-authorization", "cookie", BROKER_TOKEN_HEADER]);
-const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-connection", "host"]);
 const TOKEN = /^omb_t0_[a-f0-9]{48}$/;
 const GRANT = /^[a-z][a-z0-9_-]{0,63}$/;
-
-/** A client's request headers as the broker forwards them: no hop-by-hop header and no credential the client sent. */
-export function forwardableHeaders(headers: IncomingMessage["headers"]): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
-  for (const [name, value] of Object.entries(headers)) if (value !== undefined && !HOP_BY_HOP.has(name) && !CREDENTIAL_HEADERS.has(name)) out[name] = value;
-  return out;
-}
-
-/** An upstream's answer headers as the broker relays them: no hop-by-hop header. */
-export function relayableHeaders(headers: IncomingMessage["headers"]): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
-  for (const [name, value] of Object.entries(headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) out[name] = value;
-  return out;
-}
 
 export interface CredentialBrokerOptions {
   socketPath: string;
@@ -96,6 +77,8 @@ export interface CredentialBroker {
   mintForThread(input: { botId?: string | null; threadId: string; grants: Record<string, BrokerGrant>; ttlMs?: number }): BrokerToken;
   /** Extends every thread-bound token of the conversation (a turn started). */
   touchThread(threadId: string): void;
+  /** Replaces the credentials of a conversation's existing grants without changing its token or addresses. */
+  updateThreadGrants(input: { botId?: string | null; threadId: string; grants: Record<string, BrokerGrant> }): boolean;
   revoke(token: string): void;
   revokeThread(threadId: string): void;
   /** Why a token is refused for `grant`, or the grant. */
@@ -113,30 +96,15 @@ export function brokerHeaderUrl(port: number, grant: string): string {
   return `http://127.0.0.1:${port}/g/${grant}`;
 }
 
-/** Where a request for `/b/<token>/<grant><path><query>` goes: the grant's upstream exactly as it was given when the
- * client asks for the grant itself (an MCP server at `/mcp` is not one at `/mcp/`: a Cloudflare Worker answers that 404),
- * the client's path below it otherwise, and the client's query beside the upstream's own. */
-export function upstreamUrl(upstream: string, path: string, query: string): URL | null {
-  let url: URL;
-  try { url = new URL(upstream); } catch { return null; }
-  const base = url.pathname.replace(/\/+$/, "");
-  if (path) {
-    url.pathname = `${base}${path}`;
-    // Security: assigning a pathname resolves `.` and `..` (and their `%2e` spellings), so without this a client
-    // path climbs out of the grant's own prefix and reaches a sibling endpoint on the same host, carrying the
-    // grant's credential. A grant names one upstream, not a host.
-    if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return null;
-  }
-  if (query.length > 1) url.search = url.search ? `${url.search}&${query.slice(1)}` : query;
-  return url;
-}
-
-/** Same scheme, host and port as the grant's configured upstream. */
-function sameOrigin(url: URL, upstream: string): boolean {
-  try { const configured = new URL(upstream); return url.protocol === configured.protocol && url.origin === configured.origin; } catch { return false; }
-}
-
 const hashToken = (token: string) => createHash("sha256").update(token).digest();
+const cleanGrant = (grant: BrokerGrant): BrokerGrant => ({
+  upstream: grant.upstream,
+  headers: trimmedHeaderValues(grant.headers),
+  ...(grant.mcpServer ? { mcpServer: grant.mcpServer } : {}),
+  ...(grant.mcpApp ? { mcpApp: { ...grant.mcpApp } } : {}),
+  ...(grant.mcpSse ? { mcpSse: true as const } : {}),
+  ...(grant.serve ? { serve: grant.serve } : {}),
+});
 
 export function openCredentialBroker(options: CredentialBrokerOptions): Promise<CredentialBroker> {
   const now = options.now ?? Date.now;
@@ -154,7 +122,7 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
     for (const name of Object.keys(input.grants)) if (!GRANT.test(name)) throw new Error(`Not a grant name: ${name.slice(0, 40)}`);
     const token = `${BROKER_TOKEN_PREFIX}${randomBytes(24).toString("hex")}`;
     const expiresAt = now() + (input.ttlMs ?? (bound === "process" ? BROKER_PROCESS_TTL_MS : BROKER_THREAD_TTL_MS));
-    const grants = Object.fromEntries(Object.entries(input.grants).map(([name, grant]) => [name, { upstream: grant.upstream, headers: trimmedHeaderValues(grant.headers), ...(grant.mcpServer ? { mcpServer: grant.mcpServer } : {}), ...(grant.mcpApp ? { mcpApp: { ...grant.mcpApp } } : {}), ...(grant.mcpSse ? { mcpSse: true as const } : {}), ...(grant.serve ? { serve: grant.serve } : {}) }]));
+    const grants = Object.fromEntries(Object.entries(input.grants).map(([name, grant]) => [name, cleanGrant(grant)]));
     tokens.set(hashToken(token).toString("hex"), { hash: hashToken(token), botId: input.botId ?? null, threadId: input.threadId ?? null, expiresAt, grants, bound });
     return { token, botId: input.botId ?? null, threadId: input.threadId ?? null, expiresAt, grants };
   };
@@ -184,86 +152,13 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
       stats.forwarded += 1;
       return verdict.grant.serve({ req, res, path, query, prefix, ...(requestFn ? { request: requestFn } : {}) });
     }
-    const ssePost = verdict.grant.mcpSse && path.startsWith(MCP_SSE_POST_PREFIX);
-    const upstream = ssePost ? sseEndpoints.get(verdict.grant)?.get(path) : upstreamUrl(verdict.grant.upstream, path, query);
-    if (ssePost && (!upstream || query || req.method !== "POST")) return refuse(404, "not_found");
-    if (!upstream) return refuse(502, "bad_upstream");
-    // Security: an announced POST address was checked when it was registered; check again before any header goes on.
-    if (ssePost && !sameOrigin(upstream, verdict.grant.upstream)) return refuse(404, "not_found");
-    // A saved key Node cannot put in a header (a control character, a character beyond Latin-1) fails this request
-    // with words naming it, never the process: the request would throw where it is built.
-    const unsendable = unsendableHeader(verdict.grant.headers);
-    const unusable = (header: string) => {
-      stats.refused += 1;
-      res.writeHead(502, { "content-type": "application/json", "cache-control": "no-store" }).end(unusableCredentialBody(verdict.grant.mcpServer ? `the MCP server ${verdict.grant.mcpServer}` : grant, header));
-      req.resume();
-    };
-    if (unsendable) return unusable(unsendable);
-    const headers = forwardableHeaders(req.headers);
-    for (const [name, value] of Object.entries(verdict.grant.headers)) headers[name.toLowerCase()] = value;
-    headers.host = upstream.host;
-    const sseOpening = verdict.grant.mcpSse && req.method === "GET" && !path;
-    if (sseOpening) headers["accept-encoding"] = "identity";
-    const send = requestFn ?? (upstream.protocol === "https:" ? httpsRequest : httpRequest);
-    const relay = (answer: IncomingMessage) => {
-      const rewrite = sseOpening && answer.statusCode === 200 && answer.headers["content-type"]?.toLowerCase().startsWith("text/event-stream");
-      const responseHeaders = relayableHeaders(answer.headers);
-      if (rewrite) delete responseHeaders["content-length"];
-      try {
-        // A rewritten stream sends its head with the checked announcement, so a refused one still answers 502.
-        if (!rewrite) res.writeHead(answer.statusCode ?? 502, responseHeaders);
-        else for (const [name, value] of Object.entries(responseHeaders)) res.setHeader(name, value);
-      } catch { answer.resume(); res.destroy(); return; }
-      if (rewrite) {
-        let endpoints = sseEndpoints.get(verdict.grant);
-        if (!endpoints) { endpoints = new Map(); sseEndpoints.set(verdict.grant, endpoints); }
-        let registered: string | undefined;
-        const rewritten = rewriteMcpSseEndpoint(upstream, (endpoint) => {
-          registered = `${MCP_SSE_POST_PREFIX}${randomBytes(16).toString("hex")}`;
-          endpoints.set(registered, endpoint);
-          return `${prefix}${registered}`;
-        });
-        res.once("close", () => { if (registered) endpoints.delete(registered); rewritten.destroy(); answer.destroy(); });
-        rewritten.once("error", (error) => {
-          answer.destroy();
-          if (!(error instanceof McpSseEndpointError) || res.headersSent) { res.destroy(); return; }
-          stats.refused += 1;
-          console.warn(`credential broker: refused the MCP server ${verdict.grant.mcpServer ?? grant}: ${error.message}`);
-          for (const name of res.getHeaderNames()) res.removeHeader(name);
-          res.writeHead(502, { "content-type": "application/json", "cache-control": "no-store" })
-            .end(JSON.stringify({ error: "mcp_sse_endpoint_refused", message: error.message }));
-        });
-        answer.once("error", () => { rewritten.destroy(); res.destroy(); });
-        answer.pipe(rewritten).pipe(res);
-        return;
-      }
-      answer.pipe(res);
-    };
-    // Legacy SSE clients read RPC replies on the GET stream and discard successful POST response bodies.
-    const mcpServer = req.method === "POST" && !ssePost ? verdict.grant.mcpServer : undefined;
-    const sent: Buffer[] = [];
-    let sentBytes = 0;
-    if (mcpServer) req.on("data", (chunk: Buffer) => { sentBytes += chunk.length; if (sentBytes <= MAX_REFUSABLE_CALL_BYTES) sent.push(chunk); });
-    let forwarded: ReturnType<typeof httpRequest>;
-    try {
-      forwarded = send({ protocol: upstream.protocol, host: upstream.hostname, port: upstream.port || (upstream.protocol === "https:" ? 443 : 80), method: req.method, path: `${upstream.pathname}${upstream.search}`, headers }, (answer) => {
-        if (!mcpServer || answer.statusCode !== 401) return relay(answer);
-        const decide = () => {
-          const sentCredentials = Object.values(verdict.grant.headers).some((value) => value !== "");
-          const refusal = sentBytes <= MAX_REFUSABLE_CALL_BYTES ? refusedCallAnswer(mcpServer, sentCredentials, Buffer.concat(sent).toString("utf8"), verdict.grant.mcpApp) : null;
-          if (refusal === null) return relay(answer);
-          answer.resume();
-          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(refusal);
-        };
-        if (req.readableEnded) decide(); else req.once("end", decide);
-      });
-    } catch {
-      return unusable(unsendableHeader(headers) ?? "a header");
-    }
-    stats.forwarded += 1;
-    forwarded.on("error", () => { if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" }).end(JSON.stringify({ error: "upstream_unreachable" })); else res.destroy(); });
-    req.pipe(forwarded);
-    res.on("close", () => forwarded.destroy());
+    serveBrokerGrant({
+      req, res, grant: verdict.grant, grantName: grant, path, query, prefix, sseEndpoints,
+      ...(requestFn ? { request: requestFn } : {}),
+      onForwarded: () => { stats.forwarded += 1; },
+      onRefused: () => { stats.refused += 1; },
+      log: (line) => console.warn(`credential broker: ${line}`),
+    });
   }));
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -284,6 +179,19 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
         touchThread(threadId) {
           const at = now();
           for (const stored of tokens.values()) if (stored.bound === "thread" && stored.threadId === threadId) stored.expiresAt = Math.max(stored.expiresAt, at + BROKER_THREAD_TTL_MS);
+        },
+        updateThreadGrants(input) {
+          const at = now();
+          const botId = input.botId ?? null;
+          for (const stored of tokens.values()) {
+            if (stored.bound !== "thread" || stored.threadId !== input.threadId || stored.botId !== botId || stored.expiresAt <= at) continue;
+            for (const [name, grant] of Object.entries(input.grants)) {
+              const current = stored.grants[name];
+              if (current) current.headers = trimmedHeaderValues(grant.headers);
+            }
+            return true;
+          }
+          return false;
         },
         revoke(token) { tokens.delete(hashToken(token).toString("hex")); stats.tokens = tokens.size; },
         revokeThread(threadId) {

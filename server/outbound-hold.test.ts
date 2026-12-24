@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { connectorCallsIn, heldCallsIn } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
-import { asksEveryTime, createOutboundHold, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { ownWindowSendStarting } from "./own-window-sends.ts";
+import { personKey } from "./person-key.ts";
+import { selfHostedAppOwner, appToolForGrant, asksEveryTime, createOutboundHold, heldWithoutAsking, outboundFrame, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
 import { SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH, scriptThreadId } from "./routine-script-thread.ts";
 import { CODE_SHOWN_MAX, OutboundRequestService } from "./outbound-requests.ts";
 
@@ -58,6 +61,8 @@ function setup(bot: HoldBot) {
     dataDir,
     outboundRequests,
     holdMs: 1_000,
+    personalAppScope: () => true,
+    activeRoutineRunForThread: () => null,
     connectorThread: () => ({ group: undefined }),
     activeGroupTurnForBot: () => null,
     notify: (notification) => notified.push(notification),
@@ -213,7 +218,7 @@ describe("Full access with no sending rule of its own", () => {
     ["code run on Composio's servers", "Send without asking", { policy: "allow" as const }, code, true],
     ["a tool that fetches a file", "no rule", undefined, download, false],
     ["a tool that fetches a file", "Send without asking", { policy: "allow" as const }, download, false],
-  ])("at Full access still asks every time before %s, with %s", async (_what, _label, rule, calls, opaque) => {
+  ])("at Full access off the person's own key (the managed service, a linked place) still asks every time before %s, with %s", async (_what, _label, rule, calls, opaque) => {
     expect(asksEveryTime(calls)).toBe(true);
     expect(sendsWithoutAsking(rule, true, opaque, true)).toBeNull();
     const held = setup(bot(rule));
@@ -229,6 +234,177 @@ describe("Full access with no sending rule of its own", () => {
     await expect(next).resolves.toMatchObject({ ok: false });
     // At dispatch an unapproved one is stopped, whatever the level or the rule.
     expect(() => held.hold.beforeDispatch({ bot: held.input.bot, threadId: "t1", tool: calls[0]!.slug, calls, opaque, fullAccess: true, approved: false })).toThrow(/approval/);
+  });
+
+  it("keeps a self-hosted guest on one-time approval even when the owner saved the tool", async () => {
+    const admin = { id: "owner", scopes: ["admin"] as ["admin"] };
+    const guest = { id: "guest", scopes: ["client"] as ["client"], audience: "guest" as const };
+    const request = { generation: "turn", generations: new Set(["turn"]), messageId: "line" };
+    const line = { id: "line", role: "user", at: 1, sender: { id: personKey(admin) } };
+    const name = "GOOGLEDRIVE_DOWNLOAD_FILE", key = "app-tool:" + name;
+    const held = setup({ ...bot(undefined), alwaysAllow: [key] });
+    held.deps.personalAppScope = id => selfHostedAppOwner(id, request, [line], () => [admin, guest]);
+    const input = { ...held.input, tool: name, calls: heldCallsIn(name, {}), appTool: name, active: () => true };
+    expect(await held.hold.hold(input)).toMatchObject({ remembered: key });
+    const joined = { ...line, id: "another", at: 2, sender: { id: personKey(guest) } };
+    expect(selfHostedAppOwner("t1", request, [line, joined], () => [admin, guest])).toBe(false);
+    expect(selfHostedAppOwner("t1", request, [line], () => [guest])).toBe(false);
+    line.sender.id = personKey(guest);
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false, remembered: key })).toThrow(/approval/);
+    const pending = held.hold.hold(input);
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
+    expect(() => held.hold.beforeDispatch({ ...input, approved: true })).not.toThrow();
+  });
+
+  it("requires a live personal requester or a verified desktop send", () => {
+    const request = { generation: "turn", generations: new Set(["turn"]), messageId: "line" };
+    const line = { id: "line", role: "user", at: 1, sendId: "send", text: "example" };
+    const eligible = () => selfHostedAppOwner("t1", request, [line], () => []);
+    expect(eligible()).toBe(false);
+    const finish = ownWindowSendStarting("t1", line.sendId, line.text);
+    try {
+      expect(eligible()).toBe(true);
+      request.generations.clear();
+      expect(eligible()).toBe(false);
+    } finally {
+      finish(false);
+    }
+  });
+
+  it.each(["GOOGLEDRIVE_DOWNLOAD_FILE", "COMPOSIO_REMOTE_WORKBENCH"])("remembers only this bot's %s and checks again before dispatch", async (name) => {
+    const sender = bot(undefined);
+    const held = setup(sender);
+    const calls = heldCallsIn(name, {});
+    const input = { ...held.input, tool: calls[0]!.slug, calls, opaque: Boolean(calls[0]!.code), fullAccess: true, active: () => true, appTool: name };
+    const pending = held.hold.hold(input);
+    const card = held.appended[0]!.message.card!;
+    const key = "app-tool:" + name;
+    expect(card.allowKey).toBe(key);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "allow" });
+    await pending;
+    sender.alwaysAllow = [key];
+    const next = await held.hold.hold({ ...input, threadId: "t2" });
+    expect(next).toEqual({ ok: true, approved: false, remembered: key });
+    expect(held.appended).toHaveLength(1);
+    const dispatch = { ...input, threadId: "t2", approved: false, remembered: key };
+    held.hold.beforeDispatch(dispatch);
+    held.deps.personalAppScope = () => false;
+    expect(() => held.hold.beforeDispatch(dispatch)).toThrow(/approval/);
+    expect(() => held.hold.beforeDispatch({ ...dispatch, remembered: undefined, approved: true })).not.toThrow();
+    held.deps.personalAppScope = () => true;
+    await flushDecisionLog(held.dataDir);
+    expect(readDecisions(held.dataDir, 10)).toContainEqual(expect.objectContaining({ decision: "auto-approved", rule: key }));
+    const other = held.hold.hold({ ...input, bot: { ...sender, id: "other", alwaysAllow: [] } });
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(held.appended[1]!.message.card!.requestId), behavior: "deny" });
+    await expect(other).resolves.toMatchObject({ ok: false });
+    const sibling = name === "COMPOSIO_REMOTE_WORKBENCH" ? "COMPOSIO_REMOTE_BASH_TOOL" : "GMAIL_GET_ATTACHMENT";
+    const different = held.hold.hold({ ...input, appTool: sibling, calls: heldCallsIn(sibling, {}) });
+    const nextCard = held.appended[2]!.message.card!;
+    expect(nextCard.allowKey).toBe("app-tool:" + sibling);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(nextCard.requestId), behavior: "deny" });
+    await expect(different).resolves.toMatchObject({ ok: false });
+    sender.alwaysAllow = [];
+    expect(() => held.hold.beforeDispatch(dispatch)).toThrow(/approval/);
+  });
+
+  it("uses the actual code tool, never a proxy, upload, send or multi-tool batch", () => {
+    const tool = (name: string, args = {}, upload = false) => appToolForGrant(name, connectorCallsIn(name, args), upload);
+    expect(tool("composio_remote_workbench")).toBe("COMPOSIO_REMOTE_WORKBENCH");
+    expect(tool("COMPOSIO_REMOTE_BASH_TOOL")).toBe("COMPOSIO_REMOTE_BASH_TOOL");
+    expect(tool("COMPOSIO_PROXY_EXECUTE")).toBeUndefined();
+    expect(tool("GMAIL_SEND_EMAIL")).toBeUndefined();
+    expect(tool("GOOGLEDRIVE_DOWNLOAD_FILE", {}, true)).toBeUndefined();
+    const item = { tool_slug: "googledrive_download_file" };
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [item] })).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [item, { tool_slug: "GMAIL_LIST_EMAILS" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH" }] })).toBeUndefined();
+  });
+
+  it("treats a batch of the same file-fetching tool as that one tool, and never a batch that mixes tools", () => {
+    const tool = (name: string, args = {}, upload = false) => appToolForGrant(name, connectorCallsIn(name, args), upload);
+    const download = (id: string) => ({ tool_slug: "googledrive_download_file", arguments: { file_id: id } });
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), download("b"), download("c")] })).toBe("GOOGLEDRIVE_DOWNLOAD_FILE");
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), download("b")] }, true)).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), { tool_slug: "GMAIL_GET_ATTACHMENT" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [download("a"), { tool_slug: "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_SEND_EMAIL" }, { tool_slug: "GMAIL_SEND_EMAIL" }] })).toBeUndefined();
+    expect(tool("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_LIST_EMAILS" }, { tool_slug: "GMAIL_LIST_EMAILS" }] })).toBeUndefined();
+  });
+
+  it("offers Always allow on a batch of downloads by one tool, and the saved permission covers the next batch of it", async () => {
+    // As the relay route makes it: the request's frame, the tool a permission would be for, then the hold.
+    const frame = (...items: Array<{ tool_slug: string; arguments?: unknown }>) =>
+      outboundFrame({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: items } } });
+    const download = (id: string) => ({ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: id } });
+    const sender = bot(undefined);
+    const held = setup(sender);
+    const hold = (request: ReturnType<typeof frame>, threadId = "t1") => {
+      const input = { ...held.input, threadId, tool: request.outboundCalls[0]!.slug, calls: request.outboundCalls, opaque: false, fullAccess: true,
+        appTool: appToolForGrant(request.name, request.connectorCalls, false) };
+      return { input, answer: held.hold.hold({ ...input, active: () => true }) };
+    };
+    const key = "app-tool:GOOGLEDRIVE_DOWNLOAD_FILE";
+    const first = hold(frame(download("a"), download("b"), download("c")));
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey, "a batch of one tool offers Always allow").toBe(key);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "allow" });
+    await expect(first.answer).resolves.toEqual({ ok: true, approved: true });
+
+    sender.alwaysAllow = [key];
+    const next = hold(frame(download("d"), download("e"), download("f"), download("g")), "t2");
+    await expect(next.answer).resolves.toEqual({ ok: true, approved: false, remembered: key });
+    expect(held.appended, "no card for the next batch").toHaveLength(1);
+    expect(() => held.hold.beforeDispatch({ ...next.input, approved: false, remembered: key })).not.toThrow();
+    const single = hold(frame(download("h")), "t2");
+    await expect(single.answer).resolves.toEqual({ ok: true, approved: false, remembered: key });
+
+    // Another file tool in the same batch is not what was allowed: it asks, with no Always allow, even with the tool passed in.
+    const mixed = frame(download("i"), { tool_slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } });
+    const mixedHold = held.hold.hold({ ...held.input, threadId: "t2", tool: mixed.outboundCalls[0]!.slug, calls: mixed.outboundCalls, opaque: false, fullAccess: true,
+      appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", active: () => true });
+    const mixedCard = held.appended[1]!.message.card!;
+    expect(mixedCard.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t2", requestId: String(mixedCard.requestId), behavior: "deny" });
+    await expect(mixedHold).resolves.toMatchObject({ ok: false });
+
+    // Removing the permission brings the card back for the batch.
+    sender.alwaysAllow = [];
+    expect(() => held.hold.beforeDispatch({ ...next.input, approved: false, remembered: key })).toThrow(/approval/);
+    const again = hold(frame(download("j"), download("k")), "t2");
+    expect(held.appended).toHaveLength(3);
+    held.outboundRequests.resolve({ threadId: "t2", requestId: String(held.appended[2]!.message.card!.requestId), behavior: "deny" });
+    await expect(again.answer).resolves.toMatchObject({ ok: false });
+  });
+
+  it("keeps a saved permission out of a batch in a routine's run and a room, as for one call", async () => {
+    const calls = heldCallsIn("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }, { tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE" }] });
+    const held = setup({ ...bot(undefined), alwaysAllow: ["app-tool:GOOGLEDRIVE_DOWNLOAD_FILE"] });
+    const run = () => held.hold.hold({ ...held.input, tool: calls[0]!.slug, calls, appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", fullAccess: true, active: () => true });
+    held.deps.activeRoutineRunForThread = () => ({ manual: false });
+    await expect(run()).resolves.toMatchObject({ ok: false, text: UNATTENDED_CANNOT_FETCH });
+    held.deps.activeRoutineRunForThread = () => null;
+    const room = createOutboundHold({ ...held.deps, connectorThread: () => ({ group: { id: "room" } as never }) });
+    const inRoom = room.hold({ ...held.input, tool: calls[0]!.slug, calls, appTool: "GOOGLEDRIVE_DOWNLOAD_FILE", fullAccess: true, active: () => true });
+    const card = held.appended[0]!.message.card!;
+    expect(card.allowKey).toBeUndefined();
+    held.outboundRequests.resolve({ threadId: "t1", requestId: String(card.requestId), behavior: "deny" });
+    await expect(inRoom).resolves.toMatchObject({ ok: false });
+  });
+
+  it("keeps unattended refusals and size limits ahead of a saved permission", async () => {
+    const held = setup({ ...bot(undefined), alwaysAllow: ["app-tool:GOOGLEDRIVE_DOWNLOAD_FILE", "app-tool:COMPOSIO_REMOTE_WORKBENCH"] });
+    const run = (name: string, args = {}) => held.hold.hold({ ...held.input, tool: name, appTool: name, calls: heldCallsIn(name, args), fullAccess: true, active: () => true });
+    held.deps.isUnattended = () => true;
+    held.deps.activeRoutineRunForThread = () => ({ manual: false });
+    await expect(run("GOOGLEDRIVE_DOWNLOAD_FILE")).resolves.toMatchObject({ ok: false, text: UNATTENDED_CANNOT_FETCH });
+    await expect(run("COMPOSIO_REMOTE_WORKBENCH")).resolves.toMatchObject({ ok: false, text: expect.stringMatching(/direct app tool/) });
+    held.deps.activeRoutineRunForThread = () => null;
+    held.deps.isUnattended = () => false;
+    await expect(run("COMPOSIO_REMOTE_WORKBENCH", { code: "x".repeat(CODE_SHOWN_MAX) })).resolves.toMatchObject({ ok: false, text: expect.stringMatching(/too long/) });
+    expect(held.appended).toHaveLength(0);
   });
 
   it("shows the person all of the code, and refuses code too long to show", async () => {
@@ -259,7 +435,33 @@ describe("Full access with no sending rule of its own", () => {
     expect(JSON.stringify([declined, held.appended[0].message.card!.title, held.appended[0].message.card!.held])).not.toMatch(/\bsend/i);
   });
 
-  it("refuses a file fetch at once where nobody is watching, at every rule, and posts no card", async () => {
+  it.each([
+    ["COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" }],
+    ["COMPOSIO_REMOTE_BASH_TOOL", { command: "echo hello" }],
+    ["CODEINTERPRETER_EXECUTE_CODE", { code: "x".repeat(CODE_SHOWN_MAX + 1) }],
+  ])("refuses %s at once in an unattended routine where it would wait on a card, without asking anyone", async (name, args) => {
+    const held = setup(bot({ policy: "allow" }));
+    const calls = heldCallsIn(name, args);
+    const hold = createOutboundHold({ ...held.deps, activeRoutineRunForThread: (id) => id === held.input.threadId ? { manual: false } : null });
+    const input = { ...held.input, tool: calls[0]!.slug, calls, opaque: true, fullAccess: true, active: () => true };
+    const answer = await hold.hold(input);
+    expect(answer).toEqual({ ok: false, text: expect.stringMatching(/use a direct app tool/i) });
+    expect(await held.hold.hold({ ...input, threadId: scriptThreadId("r1") })).toEqual(answer);
+    expect(held.appended).toEqual([]);
+    expect(held.notified).toEqual([]);
+    expect(held.activity).toEqual([]);
+  });
+
+  it.each([{ manual: true }, { manual: false, byPerson: true }])("still asks when a person starts the run (%j)", async (run) => {
+    const held = setup(bot(undefined));
+    const hold = createOutboundHold({ ...held.deps, activeRoutineRunForThread: () => run });
+    const answer = hold.hold({ ...held.input, tool: code[0]!.slug, calls: code, opaque: true, fullAccess: true, active: () => true });
+    expect(held.appended).toHaveLength(1);
+    held.outboundRequests.resolve({ threadId: held.input.threadId, requestId: held.appended[0].message.card!.requestId as string, behavior: "deny" });
+    await expect(answer).resolves.toMatchObject({ ok: false, text: expect.stringContaining("declined") });
+  });
+
+  it("refuses a file fetch at once where nobody is watching and it would wait on a card, at every rule, and posts no card", async () => {
     const attachment = { tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }] };
     for (const rule of [undefined, { policy: "allow" as const }, { policy: "ask" as const }]) {
       for (const fullAccess of [false, true]) {
@@ -273,9 +475,11 @@ describe("Full access with no sending rule of its own", () => {
         expect(held.notified).toEqual([]);
       }
     }
+    expect(UNATTENDED_CANNOT_FETCH).toContain("a link to a copy");
+    expect(UNATTENDED_CANNOT_FETCH).toContain("Saved approvals do not apply to this unattended download");
     expect(UNATTENDED_CANNOT_FETCH).not.toMatch(/\bsend/i);
 
-    // A send in the same unattended run still follows the bot's sending rule: this refusal is for file fetches only.
+    // A send in the same unattended run still follows the bot's sending rule: it does not fetch a file or run code.
     const sends = setup(bot({ policy: "allow" }));
     const hold = createOutboundHold({ ...sends.deps, isUnattended: () => true });
     expect(await hold.hold({ ...sends.input, active: () => true })).toEqual({ ok: true, approved: false });
@@ -293,5 +497,120 @@ describe("Full access with no sending rule of its own", () => {
     expect(allowing.appended).toHaveLength(1);
     allowing.outboundRequests.resolve({ threadId: "t1", requestId: allowing.appended[0].message.card!.requestId as string, behavior: "deny" });
     await expect(pending).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe("Full access on the person's own Composio key", () => {
+  const code = [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true as const, arguments: { code_to_execute: "print(1)" } }];
+  const download = [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }];
+  const where = [
+    ["a chat", "t1", () => null, false],
+    ["a scheduled routine's unattended run", "t1", () => ({ manual: false }), true],
+    ["a routine's script", scriptThreadId("r1"), () => null, true],
+  ] as const;
+
+  it.each([
+    ["no rule", undefined],
+    ["Send without asking", { policy: "allow" as const }],
+  ])("runs code and fetches files with no card and no refusal in a chat, a routine and a script, with %s", async (_label, rule) => {
+    for (const calls of [code, download]) {
+      for (const [, threadId, run, unattended] of where) {
+        const held = setup(bot(rule));
+        const hold = createOutboundHold({ ...held.deps, activeRoutineRunForThread: run, isUnattended: () => unattended });
+        const opaque = calls === code;
+        // A script's thread is no conversation, so its turn level is not Full; the bot's own level is what counts here.
+        const input = { ...held.input, threadId, tool: calls[0]!.slug, calls, opaque, fullAccess: !threadId.startsWith("routine-script-"), ownKeyFull: true };
+        await expect(hold.hold({ ...input, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+        expect(() => hold.beforeDispatch({ ...input, approved: false })).not.toThrow();
+        expect(held.appended).toEqual([]);
+        expect(held.notified).toEqual([]);
+        await flushDecisionLog(held.dataDir);
+        expect(readDecisions(held.dataDir, 10).map((row) => row.decision)).toEqual(["auto-approved"]);
+      }
+    }
+  });
+
+  it("keeps Ask every time for code, as for a send: the card in a chat, an immediate refusal where nobody watches", async () => {
+    const asking = { policy: "ask" as const };
+    const held = setup(bot(asking));
+    const appTool = "COMPOSIO_REMOTE_WORKBENCH";
+    const remembered = "app-tool:" + appTool;
+    held.input.bot.alwaysAllow = [remembered];
+    const input = { ...held.input, tool: code[0]!.slug, calls: code, opaque: true, fullAccess: true, ownKeyFull: true, appTool };
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false, remembered })).toThrow(/approval/);
+    const pending = held.hold.hold({ ...input, active: () => true });
+    expect(held.appended).toHaveLength(1);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false })).toThrow(/approval/);
+    for (const [, threadId, run] of where.slice(1)) {
+      const unattended = setup(bot(asking));
+      const hold = createOutboundHold({ ...unattended.deps, activeRoutineRunForThread: run });
+      await expect(hold.hold({ ...input, threadId, active: () => true })).resolves.toEqual({ ok: false, text: expect.stringMatching(/use a direct app tool/i) });
+      expect(unattended.appended).toEqual([]);
+    }
+    // A file fetch sends nothing, so Ask every time does not hold it at Full access.
+    const fetching = setup(bot(asking));
+    await expect(fetching.hold.hold({ ...fetching.input, tool: download[0]!.slug, calls: download, fullAccess: true, ownKeyFull: true, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+    expect(fetching.appended).toEqual([]);
+  });
+
+  it("still refuses code too long to show", async () => {
+    const held = setup(bot(undefined));
+    const tooLong = [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true as const, arguments: { code_to_execute: "y".repeat(CODE_SHOWN_MAX + 1) } }];
+    await expect(held.hold.hold({ ...held.input, tool: tooLong[0]!.slug, calls: tooLong, opaque: true, fullAccess: true, ownKeyFull: true, active: () => true }))
+      .resolves.toMatchObject({ ok: false, text: expect.stringContaining("too long to show") });
+    expect(held.appended).toEqual([]);
+  });
+
+  it("decides each mix of calls as a send at Full access would", () => {
+    const send = { slug: "GMAIL_SEND_EMAIL" };
+    const file = { slug: "GOOGLEDRIVE_DOWNLOAD_FILE" };
+    const run = { slug: "COMPOSIO_PROXY_EXECUTE", code: true as const };
+    const level = (fullAccess: boolean, ownKeyFull: boolean) => ({ fullAccess, opaque: false, ownKeyFull });
+    expect(heldWithoutAsking(undefined, [file], level(true, true))).toBe("full-access");
+    expect(heldWithoutAsking({ policy: "ask" }, [file], level(true, true))).toBe("full-access");
+    expect(heldWithoutAsking(undefined, [send, file], level(true, true))).toBe("full-access");
+    expect(heldWithoutAsking({ policy: "ask" }, [send, file], level(true, true))).toBeNull();
+    expect(heldWithoutAsking({ policy: "allow" }, [run], { ...level(true, true), opaque: true })).toBe("allow");
+    // A script's own sends follow its thread's level; only its code and file fetches take the bot's Full access.
+    expect(heldWithoutAsking(undefined, [send], level(false, true))).toBeNull();
+    expect(heldWithoutAsking(undefined, [run], { ...level(false, true), opaque: true })).toBe("full-access");
+    // Off the person's own key, or below Full access, code and file fetches ask every time.
+    for (const calls of [[file], [run], [send, file]]) {
+      expect(heldWithoutAsking({ policy: "allow" }, calls, level(true, false))).toBeNull();
+      expect(heldWithoutAsking({ policy: "allow" }, calls, level(false, false))).toBeNull();
+    }
+  });
+});
+
+describe("Full access where the server saves fetched files (managed service)", () => {
+  const download = heldCallsIn("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: "a" } }, { tool_slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: "b" } }] });
+
+  it("fetches without a card in a chat and in a scheduled run, and checks again at dispatch", async () => {
+    const held = setup(bot(undefined));
+    const input = { ...held.input, tool: download[0]!.slug, calls: download, fullAccess: true, savesFiles: true };
+    await expect(held.hold.hold({ ...input, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+    held.deps.activeRoutineRunForThread = () => ({ manual: false });
+    held.deps.isUnattended = () => true;
+    const unattended = createOutboundHold(held.deps);
+    await expect(unattended.hold({ ...input, active: () => true })).resolves.toEqual({ ok: true, approved: false });
+    expect(held.appended, "no card").toHaveLength(0);
+    expect(() => held.hold.beforeDispatch({ ...input, approved: false })).not.toThrow();
+    // Saving stopped between the hold and dispatch (the folder went, the level dropped): the fetch is not sent.
+    expect(() => held.hold.beforeDispatch({ ...input, savesFiles: false, approved: false })).toThrow(/approval/);
+    await flushDecisionLog(held.dataDir);
+    expect(readDecisions(held.dataDir, 10)).toContainEqual(expect.objectContaining({ decision: "auto-approved", rule: "full-access" }));
+  });
+
+  it("keeps asking below Full access and for code, and a send in the same batch keeps its own rule", async () => {
+    expect(heldWithoutAsking(undefined, download, { fullAccess: false, opaque: false, ownKeyFull: false, savesFiles: true })).toBeNull();
+    expect(heldWithoutAsking(undefined, [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true }], { fullAccess: true, opaque: true, ownKeyFull: false, savesFiles: true })).toBeNull();
+    const withSend = [...download, { slug: "GMAIL_SEND_EMAIL" }];
+    expect(heldWithoutAsking({ policy: "ask" }, withSend, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBeNull();
+    expect(heldWithoutAsking(undefined, withSend, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBe("full-access");
+    // Ask every time is about sends: a fetch that sends nothing and hands back no link goes by itself.
+    expect(heldWithoutAsking({ policy: "ask" }, download, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: true })).toBe("full-access");
+    expect(heldWithoutAsking(undefined, download, { fullAccess: true, opaque: false, ownKeyFull: false, savesFiles: false })).toBeNull();
   });
 });

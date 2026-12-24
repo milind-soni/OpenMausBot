@@ -23,6 +23,7 @@ import {
   type MemoryJournalEntry,
 } from "../memory-journal.ts";
 import { upkeepEnabled, type MemoryUpkeep } from "../memory-upkeep.ts";
+import { refusalBody } from "../user-errors.ts";
 import { listLearnedFacts, removeLearned } from "../profile-learned.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -82,6 +83,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     let m: RegExpMatchArray | null = null;
     const write = async <T>(botId: string, change: () => T): Promise<T> => deps.ownersWrite ? deps.ownersWrite(auth, botId, change) : change();
+    const overviewFor = (id: string) => ({ ...memoryOverview(id), canOpenHere: auth.kind === "loopback" && auth.desktopViewer === true });
     /** One memory file of `id`, a bot's own folder or a layer of it. */
     const serveFile = async (id: string, guarded: <T>(change: () => T) => T | Promise<T>) => {
       if (isThreadNotes(url.searchParams.get("path") ?? "")) return json(res, 400, { error: "a conversation's notes are at /memory/thread/<thread id>", code: "path" });
@@ -104,7 +106,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
             via: "ui",
             expectedHash: parsed.data.expectedHash,
           }));
-          return json(res, 200, { ok: true, ...doc, entry: entry ? journalEntryForClient(id, entry) : null, overview: memoryOverview(id) });
+          return json(res, 200, { ok: true, ...doc, entry: entry ? journalEntryForClient(id, entry) : null, overview: overviewFor(id) });
         } catch (error) {
           return replyMemoryError(res, error);
         }
@@ -112,7 +114,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       const file = url.searchParams.get("path") ?? "";
       try {
         const entry = await guarded(() => journalMemoryDelete(id, file, { actor: "person", via: "ui" }));
-        return json(res, 200, { ok: true, path: file, entry: entry ? journalEntryForClient(id, entry) : null, overview: memoryOverview(id) });
+        return json(res, 200, { ok: true, path: file, entry: entry ? journalEntryForClient(id, entry) : null, overview: overviewFor(id) });
       } catch (error) {
         return replyMemoryError(res, error);
       }
@@ -121,7 +123,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
     if (m && method === "GET") {
       if (!deps.bot(m[1])) return json(res, 404, { error: "no such bot" });
       try {
-        const overview = memoryOverview(m[1]);
+        const overview = overviewFor(m[1]);
         // `text` and `truncated` stay one release for clients of the old whole-file shape.
         await deps.lendingReview?.ready?.(m[1]);
         const review = deps.lendingReview?.needed(m[1]);
@@ -220,8 +222,8 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       await flushMemoryJournal(m[1]);
       const botId = m[1], changeId = m[2];
       const result = await write(botId, () => revertMemoryChange(botId, changeId));
-      if (!result.ok) return json(res, result.status, { error: result.error });
-      return json(res, 200, { ok: true, ...result.doc, entry: result.entry ? journalEntryForClient(m[1], result.entry) : null, overview: memoryOverview(m[1]) });
+      if (!result.ok) return json(res, result.status, refusalBody(result));
+      return json(res, 200, { ok: true, ...result.doc, entry: result.entry ? journalEntryForClient(m[1], result.entry) : null, overview: overviewFor(m[1]) });
     }
     if (method === "GET" && path === "/api/profile/learned") {
       return json(res, 200, { learned: deps.ownAboutMe?.(auth) ? [] : listLearnedFacts() });
@@ -246,7 +248,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       if (!upkeepEnabled(bot)) return json(res, 409, { error: "Switch on Memory upkeep for this bot first." });
       const report = await deps.upkeep.tidy(bot.id);
       await flushMemoryJournal(bot.id);
-      return json(res, 200, { report, overview: memoryOverview(bot.id) });
+      return json(res, 200, { report, overview: overviewFor(bot.id) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/open$/);
     if (m && method === "POST") {

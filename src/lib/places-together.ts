@@ -6,9 +6,6 @@ import type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnP
 export type { ArrangedBot, BotHome, CommandsBetween, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
 type PlacesTogetherBridge = NonNullable<NonNullable<Window["ogb"]>["placesTogether"]>;
 
-/** A bot's key in a list that holds both places: ids are unique only within one. */
-export const placedKey = (home: BotHome, id: string): string => `${home}:${id}`;
-
 /** The other place's rows that match what the person typed in the sidebar's search. */
 export function matchingRows(rows: readonly PlaceBotRow[], query: string): PlaceBotRow[] {
   const wanted = query.trim().toLowerCase();

@@ -45,4 +45,20 @@ describe("coded start failures", () => {
       check(key);
     }
   });
+
+  it("carries a Linux unavailable diagnostic into the coded startup notice", () => {
+    const desktop = createDesktopComputer({ platform: "linux" });
+    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: {
+      schemaVersion: 1, mode: "unavailable", platform: "linux", enabled: false, status: "unavailable",
+      reasonCode: "linux-hyprland-plugin-required", message: "Install and enable cua-hyprland-plugin, then reload Hyprland.",
+      compositor: "hyprland", ownerPid: process.pid,
+    } });
+    const error = thisComputerNotReadyError(desktop, "linux");
+    expect(userErrorFields(error)).toEqual({ errorKey: "serverError.computer.notReadyDetail",
+      errorParams: { reason: "Install and enable cua-hyprland-plugin, then reload Hyprland." } });
+    expect(startFailureText(error)).toEqual({ key: "chat.notice.computerNotReadyDetail",
+      params: { reason: "Install and enable cua-hyprland-plugin, then reload Hyprland." } });
+    expect(error.message).toBe("OpenMausBot can't use this computer yet — Install and enable cua-hyprland-plugin, then reload Hyprland.");
+    expect(desktop.connection()).toBeNull();
+  });
 });

@@ -34,6 +34,7 @@ function harness(options: Partial<WaitManagerOptions> = {}) {
     pageDelayMs: 0,
     pageGate: null as Promise<void> | null,
     busy: new Map<string, boolean>(),
+    threads: new Map<string, boolean>(),
     alive: true,
     postOk: true,
     posts: [] as WaitNotice[],
@@ -78,6 +79,7 @@ function harness(options: Partial<WaitManagerOptions> = {}) {
       },
       sourceAlive: () => h.alive,
       botBusy: (id) => h.busy.get(id),
+      watchedThreadBusy: (_watcher, threadId) => h.threads.get(threadId),
       post: h.post,
       followUp: h.followUp,
       showCard: h.showCard,
@@ -107,7 +109,7 @@ describe("WaitManager", () => {
       method: "POST", path: "/api/internal/waits", res: {} as never, json,
       botId: "bot-1", threadId: "t-1",
       readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
-      sourceRefusal: () => null, continuationAllowed, hostRefusal: () => null, guest: () => false, peer: () => null,
+      sourceRefusal: () => null, continuationAllowed, hostRefusal: () => null, guest: () => false, peer: () => null, thread: () => null,
     });
     try {
       await expect.poll(() => h.pageInFlight).toBe(1);
@@ -133,7 +135,7 @@ describe("WaitManager", () => {
       method: "POST", path: "/api/internal/waits", res: {} as never, json,
       botId: "bot-1", threadId: "t-1",
       readBody: async () => ({ label: "the build", kind: "url_contains", url: "https://example.test/build", text: "done", follow_up: "Run tests." }),
-      sourceRefusal: () => null, continuationAllowed: () => continuation, hostRefusal: () => null, guest: () => false, peer: () => null,
+      sourceRefusal: () => null, continuationAllowed: () => continuation, hostRefusal: () => null, guest: () => false, peer: () => null, thread: () => null,
     });
     expect(json).toHaveBeenCalledWith(expect.anything(), 200, { text: expect.stringContaining("Carry out follow_up now in this turn: Run tests.") });
     expect(h.manager.list("bot-1")).toEqual([]);
@@ -267,7 +269,7 @@ describe("WaitManager", () => {
   it("refuses a program wait where this computer can't list its programs, and keeps one whose later listing fails", async () => {
     const h = harness();
     const processes = vi.fn(async (): Promise<ProcessEntry[]> => { throw new Error("spawn ps ENOENT"); });
-    h.manager = new WaitManager({ file: h.file, now: h.now, probes: { processes }, sourceAlive: () => true, botBusy: () => false, post: h.post, followUp: h.followUp, showCard: h.showCard, settleCard: h.settleCard });
+    h.manager = new WaitManager({ file: h.file, now: h.now, probes: { processes }, sourceAlive: () => true, botBusy: () => false, watchedThreadBusy: () => undefined, post: h.post, followUp: h.followUp, showCard: h.showCard, settleCard: h.settleCard });
     expect(await h.create({ kind: "process_gone", process: "make" })).toEqual({ state: "refused", status: 400, error: "This computer can't list its programs, so a program wait can't work here. Wait for a file or a page instead." });
     expect(h.manager.owners()).toEqual([]);
     processes.mockResolvedValueOnce([{ pid: 1, name: "make" }]);
@@ -500,6 +502,47 @@ describe("WaitManager", () => {
     expect(h.posts).toEqual([{ status: "fired", text: "Coder's review: done. Coder finished." }]);
   });
 
+  it("says at once that a thread with nothing running is idle already, and sets nothing up", async () => {
+    const h = harness();
+    h.threads.set("t-2", false);
+    expect(await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" }))
+      .toEqual({ state: "already", text: "#Release notes is idle already. Nothing was set up: tell the person now." });
+    expect(h.manager.owners()).toEqual([]);
+  });
+
+  it("waits for a busy thread to settle, across a restart, and says so in the asked chat", async () => {
+    const h = harness();
+    h.threads.set("t-2", true);
+    const created = await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" });
+    expect(created).toMatchObject({ state: "created", wait: { condition: { kind: "thread_idle", threadId: "t-2", title: "Release notes" } } });
+    expect(waitList(h.manager.list("bot-1"))).toContain("· the notes · until #Release notes is idle ·");
+    h.advance(5_000); await h.manager.tick(); expect(h.posts).toEqual([]);
+    h.reload();
+    h.threads.set("t-2", false); h.advance(5_000); await h.manager.tick();
+    expect(h.posts).toEqual([{ status: "fired", text: "the notes: done. #Release notes finished." }]);
+    expect(h.manager.owners()).toEqual([]);
+  });
+
+  it("asks about the watched thread as the bot and chat that wait", async () => {
+    const watchedThreadBusy = vi.fn(() => true);
+    const h = harness({ watchedThreadBusy });
+    await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { botId: "bot-7", threadId: "t-9" });
+    h.advance(5_000); await h.manager.tick();
+    expect(watchedThreadBusy.mock.calls).toEqual([[{ botId: "bot-7", threadId: "t-9" }, "t-2"], [{ botId: "bot-7", threadId: "t-9" }, "t-2"]]);
+  });
+
+  it("stops with a line when the thread it waits for is archived, deleted or out of reach, and refuses one already gone", async () => {
+    const h = harness();
+    h.threads.set("t-2", true);
+    await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" }, { label: "the notes" });
+    h.threads.delete("t-2"); h.advance(5_000); await h.manager.tick();
+    expect(h.posts).toEqual([{ status: "stopped", text: "Stopped waiting for the notes: #Release notes was archived or deleted, or is out of reach." }]);
+    expect(h.manager.owners()).toEqual([]);
+    expect(await h.create({ kind: "thread_idle", threadId: "t-2", title: "Release notes" })).toEqual({
+      state: "refused", status: 400, error: "#Release notes was archived or deleted, or is out of reach. Use a thread id from list_threads.",
+    });
+  });
+
   it("stops with a line when the bot it waits for is deleted", async () => {
     const h = harness();
     h.busy.set("coder", false);
@@ -564,6 +607,7 @@ describe("WaitManager", () => {
     expect(describeCondition({ kind: "url_missing", url: "https://x.test/", text: "beta" })).toBe("https://x.test/ no longer says “beta”");
     expect(describeCondition({ kind: "process_gone", process: "make" })).toBe("make has stopped");
     expect(describeCondition({ kind: "bot_idle", botId: "c", botName: "Coder", sawBusy: false })).toBe("Coder finishes its work");
+    expect(describeCondition({ kind: "thread_idle", threadId: "t-2", title: "Release notes" })).toBe("#Release notes is idle");
     const wait: WaitRecord = { id: "w1", botId: "b", threadId: "t", label: "L", condition: { kind: "file_exists", path: "/p" }, followUp: "Go", createdAt: 0, expiresAt: 3_600_000, nextCheckAt: 0, errors: 0 };
     expect(waitList([wait])).toBe("- w1 · L · until /p exists · made 1970-01-01T00:00:00.000Z · stops 1970-01-01T01:00:00.000Z · follow_up: Go");
   });

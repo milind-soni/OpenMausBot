@@ -266,10 +266,6 @@ export function poseTransform(pose: Pose, pixel = 0): string {
   return parts.join(" ");
 }
 
-export function bodyTransform(motion: BodyMotion, elapsed: number, strength: number, options?: PoseOptions): string {
-  return poseTransform(bodyPose(motion, elapsed, strength, options));
-}
-
 const zeroPose = (): Pose => ({ x: 0, y: 0, rotate: 0, scale: 0, sx: 0, sy: 0, fx: 0 });
 
 /** Blends a pose into whatever it is asked to show next; interrupting a blend starts the next one from where the body is and how fast it moves. */

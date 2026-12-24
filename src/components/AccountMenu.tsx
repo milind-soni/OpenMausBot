@@ -72,12 +72,6 @@ export function useAccounts(): AccountsAccess & { sheet: { email: string | null;
   };
 }
 
-/** The You menu's row for the MausBot Cloud page, on this app's own page: Sign in while nobody is signed in here, so whoever was
- * told to sign in finds the words. Any other page knows nothing of who is signed in. */
-export function cloudRowLabel(view: AccountsView | null): string {
-  return t(view && !view.active ? "accounts.signIn" : "settings.section.cloudAccount");
-}
-
 /** The You menu's last rows: who is signed in here and Sign out. The other accounts are on the rail, and so is Add another account,
  * in its ＋; with no rail beside this page (nothing to list but This computer, or the person hid it) it is here. On another page,
  * one row that opens the sheet, with no address. Signed out: nothing, as Settings has the sign-in. */
@@ -199,6 +193,8 @@ export function AccountsSheet({ onClose, adding = null, note: given = null }: { 
           {active && !given && <p data-accounts-active className="truncate text-[14px] text-ink" title={active.email}>{t("accounts.heading")} {active.email}</p>}
           {note && <p role="status" data-accounts-note className="text-[13px] leading-5 text-ink-secondary">{note}</p>}
           {active && !given && <button type="button" data-accounts-sign-out className={PRIMARY} onClick={() => signOut(active.id)}>{t("accounts.signOut")}</button>}
+          {/* Signed out (a server's page has no other sign-in): the sheet would be an empty pill without a way in. */}
+          {view !== null && !active && <button type="button" data-accounts-sign-in className={PRIMARY} onClick={() => setAdd("")}>{t("accounts.signIn")}</button>}
         </div>}
     </div>
   </div></Layer>;

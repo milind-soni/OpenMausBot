@@ -4,7 +4,7 @@ import { setAnalyticsEnabled, setEmailGateDone } from "../../src/lib/analytics";
 import { EDGE_PINS_KEY, setEdgePin } from "../../src/lib/edge-pull";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "../../src/lib/interface-mode";
 import { languageChoice, setLanguageChoice } from "../../src/lib/language-preference";
-import { CLOUD_OFFER_NOTICE, GROK_MOVE_NOTICE, MODELGO_CARD_NOTICE, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "../../src/lib/notices";
+import { ADPLUG_CARD_NOTICE, CLOUD_OFFER_NOTICE, GROK_MOVE_NOTICE, MODELGO_CARD_NOTICE, STAR_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "../../src/lib/notices";
 import { markSimpleModePromptSeen } from "../../src/lib/simple-mode-prompt";
 import { applySkinChoice, readSkinChoice } from "../../src/lib/skins";
 import "../../src/styles.css";
@@ -35,6 +35,8 @@ if (!new URLSearchParams(location.search).has("teamsPopup")) localStorage.setIte
 if (!new URLSearchParams(location.search).has("whatsNew")) localStorage.setItem(WHATS_NEW_NOTICE, "1");
 // And for the once-per-person ModelGo sponsor card, with ?modelgoCard=1: it sits over the sidebar's foot, where tests click.
 if (!new URLSearchParams(location.search).has("modelgoCard")) localStorage.setItem(MODELGO_CARD_NOTICE, "1");
+// And for the once-per-person AdPlug partner card, with ?adplugCard=1.
+if (!new URLSearchParams(location.search).has("adplugCard")) localStorage.setItem(ADPLUG_CARD_NOTICE, "1");
 // And for the once-per-desktop MausBot Cloud popup. ?cloudOffer=1 plays this computer's page in the desktop app for someone
 // signed out of MausBot Cloud (the popup due); ?cloudOffer=seen the same page with it closed before. The offer is a
 // stand-in for the Admin's public config, in its shape.

@@ -1,7 +1,7 @@
 // Packaged: an embedded cua-driver daemon, so macOS TCC grants attribute to OpenMausBot; dev attaches to CuaDriver.app.
 // Agents use the stdio MCP proxy, which executes nothing; the host-owned daemon does.
 
-import { app, ipcMain } from "electron";
+import { app, ipcMain, systemPreferences } from "electron";
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
@@ -98,7 +98,8 @@ function ensureLinuxRuntime({ recheck = false } = {}) {
 async function loadLinuxRuntime() {
   const hyprlandPlugin = await probeCuaHyprlandPlugin({ env: process.env });
   const support = linuxLocalControlSupport(process.platform, process.env, { hyprlandPlugin });
-  linuxRuntimeAwaitsPlugin = support.reasonCode === "linux-hyprland-plugin-required";
+  linuxRuntimeAwaitsPlugin =
+    support.reasonCode === "linux-hyprland-plugin-required" || support.reasonCode === "linux-hyprland-plugin-abi";
   if (!support.available) {
     linuxRuntime = createUnavailableLinuxRuntime({
       connectionStore,
@@ -268,13 +269,14 @@ function embeddedSocketPath() {
   return preferred.length < 100 ? preferred : `/tmp/cua-omb-${process.pid}.sock`;
 }
 
-async function startEmbedded(binary, signal) {
+async function startEmbedded(binary, signal, askPermissions) {
   // The packaged app ships no general node_modules, so a bare package import only works in dev.
   const sdk = await loadEmbeddedSdk();
   signal.throwIfAborted();
-  // CUA's embedding contract needs grants before the daemon starts, asked from Electron main so macOS attributes them here.
+  // CUA's embedding contract needs grants before the daemon starts; asked only on request, from Electron main so macOS attributes them here.
   if (process.platform === "darwin") {
-    const permissionStatus = sdk.requestMacOSPermissions();
+    const permissionStatus = askPermissions ? sdk.requestMacOSPermissions()
+      : { accessibility: systemPreferences.isTrustedAccessibilityClient(false), screenRecording: systemPreferences.getMediaAccessStatus("screen") === "granted" };
     if (!sdk.hasRequiredMacOSPermissions(permissionStatus)) {
       const missing = [
         !permissionStatus.accessibility && "Accessibility",
@@ -319,7 +321,7 @@ async function startEmbedded(binary, signal) {
   }
 }
 
-export async function startCua({ attempt = 0 } = {}) {
+export async function startCua({ attempt = 0, askPermissions = false } = {}) {
   if (process.platform === "linux") return (await ensureLinuxRuntime()).initialize();
   const tooOld = macDriverUnsupported(process.platform, os.release());
   if (tooOld) return persistAndNotify({ mode: "unavailable", ...tooOld });
@@ -343,7 +345,7 @@ export async function startCua({ attempt = 0 } = {}) {
 
   if (wantEmbedded) {
     try {
-      nextConnection = await startEmbedded(binary, signal);
+      nextConnection = await startEmbedded(binary, signal, askPermissions);
     } catch (err) {
       signal.throwIfAborted();
       try {
@@ -486,7 +488,7 @@ function restartCua() {
       const generation = lifecycleGeneration;
       await stopping;
       if (generation !== lifecycleGeneration) throw new Error("Computer use restart cancelled");
-      const connection = await startCua();
+      const connection = await startCua({ askPermissions: true });
       const ready = connection?.mode === "embedded" || connection?.mode === "standalone";
       return {
         enabled: ready,

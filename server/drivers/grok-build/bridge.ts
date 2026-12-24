@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
+import type { CursorConfigureOptions, SettingSource, StoredSdkCredentials } from "@cursor/sdk";
 import { readStdioLines } from "../../stdio-lines.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
@@ -17,14 +17,28 @@ export const LOGIN_LINK_PREFIX = "Open a browser and navigate to this link: ";
 
 interface SdkModule extends GrokBuildSdk {
   Cursor: NonNullable<GrokBuildSdk["Cursor"]> & { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+  configureCursorSdk(options: CursorConfigureOptions): void;
 }
+
+/** Node reads NODE_USE_ENV_PROXY for node:http and node:https from 24.5 on (fetch alone from 24.0). */
+const envProxyRoutes = (() => {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major > 24 || (major === 24 && minor >= 5);
+})();
 
 /** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
  * is only ever named by the test harness itself. */
 function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModule {
   if (fake) return createRequire(import.meta.url)(fake) as SdkModule;
   const anchor = sdkDir ? join(sdkDir, "node_modules", "openmausbot-grok-build-anchor.js") : import.meta.url;
-  return createRequire(anchor)("@cursor/sdk") as SdkModule;
+  const sdk = createRequire(anchor)("@cursor/sdk") as SdkModule;
+  // Cursor SDK 1.5.3's HTTP/2 transport ignores NODE_USE_ENV_PROXY; its public HTTP/1.1 switch uses Node's proxy-aware client.
+  if (process.env.NODE_USE_ENV_PROXY === "1") {
+    // An older Node would send the switch's requests straight out, past the box's gate: refuse rather than bypass it.
+    if (!envProxyRoutes) throw new Error(`Node ${process.versions.node} cannot route node:http through NODE_USE_ENV_PROXY; this engine needs Node 24.5 or later to stay inside the bot box's gate`);
+    sdk.configureCursorSdk({ local: { useHttp1ForAgent: true } });
+  }
+  return sdk;
 }
 
 function settingSources(value: string | undefined): SettingSource[] {

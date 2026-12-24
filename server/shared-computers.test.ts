@@ -403,6 +403,80 @@ describe("owner partition (audit H1, H2)", () => {
     expect(broker.list(bob.person)).toHaveLength(1);
     broker.close();
   });
+  it("a computer whose session ended is no longer lent, though its desktop never said goodbye", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-session-ended-"));
+    const lent = new LentComputers(join(dir, "lent.json"));
+    const live = new Set([alice.session, "owner2"]);
+    const broker = new SharedComputers(id => live.has(id), lent);
+    const laptop = { ...registration({ computer: true }), name: "Laptop" }, desk = { ...registration({ terminal: true }), name: "Desk" };
+    broker.register(laptop, alice, secret);
+    broker.register(desk, { session: "owner2", person: alice.person }, other);
+    const pending = broker.request({ computer_id: laptop.id, action: "computer_tools" }, alice.person, () => true);
+    expect(await broker.poll(laptop.id, alice.session, secret)).not.toBeNull();
+    const changed = vi.fn(); broker.changed = changed;
+    live.delete(alice.session);
+    broker.sessionEnded(alice.session);
+    await expect(pending).rejects.toThrow(/Computer disconnected/);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(broker.known(alice.person).map(computer => [computer.id, computer.lent])).toEqual(expect.arrayContaining([[laptop.id, false], [desk.id, true]]));
+    expect(new LentComputers(join(dir, "lent.json")).list(alice.person).find(record => record.id === laptop.id)?.stoppedAt).not.toBeNull();
+    broker.sessionEnded("never-lent");
+    expect(changed).toHaveBeenCalledTimes(1);
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("the person removes a computer of theirs that is away, never one online and never another person's", async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-forget-"));
+    const broker = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    const computer = registration({ computer: true });
+    broker.register(computer, alice, secret);
+    expect(broker.lenders(alice.person, computer.id)).toBe("online");
+    expect(broker.lenders(bob.person, computer.id)).toBe("unknown");
+    expect(broker.lenders(null, computer.id)).toBe("unknown");
+    await vi.advanceTimersByTimeAsync(40_001);
+    expect(broker.known(alice.person)).toMatchObject([{ id: computer.id, online: false, lent: true }]);
+    // The session it lent with is named, for the caller to end first: asleep, its desktop would otherwise connect again.
+    expect(broker.lenders(alice.person, computer.id)).toEqual({ sessions: [alice.session] });
+    expect(broker.known(alice.person)).toHaveLength(1);
+    expect(broker.forget(alice.person, computer.id)).toBe("forgotten");
+    expect(broker.known(alice.person)).toEqual([]);
+    await expect(broker.poll(computer.id, alice.session, secret)).rejects.toMatchObject({ status: 403 });
+    expect(broker.lenders(alice.person, computer.id)).toBe("unknown");
+    expect(new LentComputers(join(dir, "lent.json")).list(alice.person)).toEqual([]);
+    // After a restart only the record knows the session.
+    const again = registration({ computer: true });
+    broker.register(again, { session: "laptop", person: alice.person }, other);
+    const restarted = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    expect(restarted.lenders(alice.person, again.id)).toEqual({ sessions: ["laptop"] });
+    restarted.close();
+    // That session has since lent another computer: removing the old one leaves it alone.
+    const newer = { ...registration({ computer: true }), name: "Other desk" };
+    broker.register(newer, { session: "laptop", person: alice.person }, other);
+    expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
+    broker.disconnect(newer.id, "laptop", other, true);
+    expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
+    expect(broker.lenders(alice.person, newer.id)).toEqual({ sessions: [] });
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("a computer another live session still serves stays lent when one of its sessions ends", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-survivor-"));
+    const lent = new LentComputers(join(dir, "lent.json"));
+    const live = new Set(["window-a", "window-b"]);
+    const broker = new SharedComputers(id => live.has(id), lent);
+    const computer = registration({ computer: true });
+    broker.register(computer, { session: "window-a", person: alice.person }, secret);
+    broker.register(computer, { session: "window-b", person: alice.person }, other);
+    live.delete("window-b");
+    broker.sessionEnded("window-b");
+    expect(lent.list(alice.person)).toMatchObject([{ id: computer.id, stoppedAt: null, session: "window-a" }]);
+    live.delete("window-a");
+    broker.sessionEnded("window-a");
+    expect(lent.list(alice.person)[0]!.stoppedAt).not.toBeNull();
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe("a bot turn's principal fails closed (audit H1)", () => {

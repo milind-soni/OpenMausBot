@@ -21,26 +21,6 @@
   70%, 100% { transform: scale(1.04, 1.32); opacity: 0; }
 }
 
-/* Rows above the person's newest message are history: they step back until hovered (ChatView.tsx sets data-earlier).
-   The rows are display: contents, so the dimming sits on what they hold. */
-[data-earlier] > * {
-  opacity: 0.6;
-  transition: opacity 150ms ease-out;
-}
-[data-earlier]:is(:hover, :focus-within) > * {
-  opacity: 1;
-}
-
-/* Bot faces in the sidebar and its tiles rest dimmed; the open bot and one that needs the person stay at full strength,
-   and a hovered or focused row lights its face. Only the face dims: the status dots and the name keep their contrast. */
-[data-face-rest] > :first-child {
-  opacity: 0.55;
-  transition: opacity 150ms ease-out;
-}
-:is(:hover, :focus-visible) > [data-face-rest] > :first-child {
-  opacity: 1;
-}
-
 /* The header model's usage ring (EngineUsage.tsx UsageOutline): a status, not a button. Light green while every window has
    room; amber once any is at 30% or under, flashing twice as it turns; red at 10% or under. */
 [data-usage-outline] {
@@ -66,4 +46,33 @@
    belongs to, brings it to full ink. */
 :is([data-burger-pill]:is(:hover, :focus-within), main:has([role="log"] [data-mid]:not([data-earlier]):hover) [data-burger-pill]) :is([data-burger-quiet], .burger-action:enabled) {
   color: var(--color-ink);
+}
+
+/* Text stays selectable; only app chrome opts out, so a drag across the chat picks up message text alone. In
+   `@layer base` at zero specificity, so Tailwind v4's `select-text` / `select-all` (in `@layer utilities`) still win. */
+@layer base {
+  :where(
+    [data-look="sidebar"], [data-sidebar-bot-row], [data-sidebar-thread-row], [data-sidebar-phone-bar],
+    [data-look="chat-header"], [data-roomhead-row],
+    [data-look="rail"], [data-chrome-rail], [data-window-frame-bar], [data-page-frame-bar],
+    nav, [role="tab"], [role="toolbar"],
+    [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"],
+    :is([role="dialog"], [role="alertdialog"]) header :is(h1, h2, h3),
+    [data-message-actions], [data-message-time],
+    button
+  ) {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* Typing and copying come back inside chrome: fields, editable text, error lines, and the inline buttons a message's
+     own text is made of (file paths, thread links), so a drag across a sentence keeps every word. A tabled reply holds its
+     action tray, which stays out. */
+  :where(
+    input, textarea, [contenteditable]:not([contenteditable="false"]),
+    [role="alert"],
+    :is([data-citation-source], [data-point-line]) button:not([data-message-actions] button)
+  ) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
 }

@@ -5,8 +5,10 @@ import { composeMessage, type ImageAttachment } from "./composer-attachments";
 import { readLastConversation } from "./last-conversation";
 import { randomUuid } from "./random-uuid";
 import { sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import type { DemonstrationPick } from "../../shared/demonstration";
 import { t } from "./i18n";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
+import { pictureForUpload, pictureRegion } from "./point-picture";
 import { api } from "@/state/api";
 
 export const POINT_BOT_KEY = "openmausbot.pointBot.v1";
@@ -21,7 +23,7 @@ export interface PointBot {
   chiefOfStaff?: boolean;
   defaultBot?: { person?: string } | null;
   avatarUrl?: string | null;
-  tasks?: Array<{ threadId: string }>;
+  tasks?: Array<{ threadId: string; busy?: boolean; activity?: string }>;
   [key: string]: unknown;
 }
 
@@ -59,9 +61,19 @@ export interface PointCapture {
   pick: ScreenPick;
   app: string | null;
   icon?: string | null;
+  wholeScreen?: boolean;
   picture?: { bytes: Uint8Array; url: string; width: number; height: number };
   /** Why there is no picture: Screen Recording is off, or the capture failed. */
   missing?: "no-access" | "failed";
+}
+
+/** A finished screen recording waiting in the input: its pick, the frames its steps name, and its video to play. */
+export interface PointRecording {
+  id: number;
+  pick: DemonstrationPick;
+  frames: Array<{ name: string; bytes: Uint8Array; url: string }>;
+  video: string | null;
+  app: string | null;
 }
 
 /** Captures in the order they were made, at most as many as one message may point at. The same thing pointed at
@@ -95,13 +107,13 @@ function savedThreads(): Record<string, string> {
 
 /** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
  * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
-export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string): Promise<PointThread> {
+export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal): Promise<PointThread> {
   const saved = savedThreads()[bot.id];
   if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
     method: "POST",
     body: JSON.stringify({ select: false, quiet: true, sendId, title: t("point.thread.title") }),
-    timeoutMs: 15_000,
+    timeoutMs: 15_000, signal,
   });
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
@@ -113,26 +125,71 @@ export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId
   return { botId: bot.id, threadId };
 }
 
-async function upload(capture: PointCapture): Promise<ImageAttachment | null> {
-  if (!capture.picture) return null;
-  const saved = await api<{ path: string; mime: string; bytes: number }>(`/api/attachments?uploadId=${encodeURIComponent(randomUuid())}`, {
+async function upload(capture: PointCapture, uploadId: string, signal: AbortSignal): Promise<ImageAttachment | null> {
+  const picture = await pictureForUpload(capture);
+  if (!picture) return null;
+  const saved = await api<{ path: string; mime: string; bytes: number }>(`/api/attachments?uploadId=${encodeURIComponent(uploadId)}`, {
     method: "POST",
     headers: { "content-type": "image/jpeg" },
-    body: capture.picture.bytes as BodyInit,
-    timeoutMs: 30_000,
+    body: picture.bytes as BodyInit,
+    timeoutMs: 30_000, signal,
   });
   return { kind: "image", id: randomUuid(), path: saved.path, name: pictureName(capture), size: saved.bytes, mime: saved.mime };
 }
 
 /** The words and every capture as one message: each picture attached, each pick naming its picture. */
-export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], sendId: string): Promise<void> {
-  const images = await Promise.all(captures.map(upload));
-  const attached = images.filter((image): image is ImageAttachment => Boolean(image));
-  const pointed = captures.map((capture, index) => (images[index] ? { ...capture.pick, picture: images[index]!.name } : capture.pick));
+export interface PointDelivery {
+  id: string;
+  abort: AbortController;
+  uploads: Map<number, { id: string; image?: ImageAttachment | null }>;
+  frames: Map<string, { id: string; image?: ImageAttachment }>;
+}
+
+export function pointDelivery(): PointDelivery {
+  return { id: randomUuid(), abort: new AbortController(), uploads: new Map(), frames: new Map() };
+}
+
+async function uploadFrame(frame: PointRecording["frames"][number], uploadId: string, signal: AbortSignal): Promise<ImageAttachment> {
+  const saved = await api<{ path: string; mime: string; bytes: number }>(`/api/attachments?uploadId=${encodeURIComponent(uploadId)}`, {
+    method: "POST",
+    headers: { "content-type": "image/jpeg" },
+    body: frame.bytes as BodyInit,
+    timeoutMs: 30_000, signal,
+  });
+  return { kind: "image", id: randomUuid(), path: saved.path, name: frame.name, size: saved.bytes, mime: saved.mime };
+}
+
+/** A recording's frames, each uploaded once however often the send is tried, and its pick naming only those that
+ * went up. */
+async function recordingParts(recording: PointRecording, delivery: PointDelivery): Promise<{ images: ImageAttachment[]; pick: DemonstrationPick }> {
+  const images: ImageAttachment[] = [];
+  for (const frame of recording.frames) {
+    const key = `${recording.id}:${frame.name}`;
+    let saved = delivery.frames.get(key);
+    if (!saved) { saved = { id: randomUuid() }; delivery.frames.set(key, saved); }
+    saved.image ??= await uploadFrame(frame, saved.id, delivery.abort.signal);
+    images.push(saved.image);
+  }
+  const sent = new Set(images.map((image) => image.name));
+  return { images, pick: { ...recording.pick, steps: recording.pick.steps.map(({ picture, ...step }) => (picture && sent.has(picture) ? { ...step, picture } : step)) } };
+}
+
+export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null): Promise<void> {
+  const images = await Promise.all(captures.map(async capture => {
+    let saved = delivery.uploads.get(capture.id);
+    if (!saved) { saved = { id: randomUuid() }; delivery.uploads.set(capture.id, saved); }
+    if (saved.image === undefined) saved.image = await upload(capture, saved.id, delivery.abort.signal);
+    return saved.image;
+  }));
+  const shown = recording ? await recordingParts(recording, delivery) : null;
+  const attached = [...images.filter((image): image is ImageAttachment => Boolean(image)), ...(shown?.images ?? [])];
+  const pointed: Array<ScreenPick | DemonstrationPick> = captures.map((capture, index) => (images[index] ? { ...capture.pick, picture: images[index]!.name, ...(capture.wholeScreen === false ? { pictureRect: pictureRegion(capture.pick) } : {}) } : capture.pick));
+  if (shown) pointed.push(shown.pick);
+  delivery.abort.signal.throwIfAborted();
   await api(`/api/bots/${encodeURIComponent(thread.botId)}/messages`, {
     method: "POST",
-    body: JSON.stringify({ text: composeMessage(words, attached), threadId: thread.threadId, sendId, ...(pointed.length ? { pointed } : {}) }),
-    timeoutMs: 30_000,
+    body: JSON.stringify({ text: composeMessage(words, attached), threadId: thread.threadId, sendId: delivery.id, ...(pointed.length ? { pointed } : {}) }),
+    timeoutMs: 30_000, signal: delivery.abort.signal,
   });
 }
 
@@ -164,8 +221,8 @@ interface Frame {
 }
 
 /** The chat after one live frame of its conversation; frames of other conversations change nothing. */
-export function pointFrame(lines: readonly PointLine[], reply: PointReply, frame: Frame, threadId: string): { lines: PointLine[]; reply: PointReply } {
-  const same = { lines: [...lines], reply };
+export function pointFrame(lines: PointLine[], reply: PointReply, frame: Frame, threadId: string): { lines: PointLine[]; reply: PointReply } {
+  const same = { lines, reply };
   if (frame.kind === "runtime" && frame.event?.threadId === threadId) {
     const event = frame.event;
     if (event.type === "turn.started") return { lines: same.lines, reply: { state: "working", streaming: "" } };

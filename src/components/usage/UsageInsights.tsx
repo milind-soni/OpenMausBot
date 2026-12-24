@@ -59,6 +59,14 @@ const tokensOf = (value: Pick<InsightTotals, "input" | "cachedInput" | "output">
 const cacheRate = (value: Pick<InsightTotals, "input" | "cachedInput">) => value.input + value.cachedInput > 0 ? value.cachedInput / (value.input + value.cachedInput) : null;
 const percent = (share: number) => share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
 const metricText = (metric: InsightMetric, value: number) => metric === "cost" ? formatCost(value) : formatTokens(value);
+type CostValue = { costUsd: number | null; billedCostUsd?: number | null; planCostUsd?: number; localCostUsd?: number };
+const billedOf = (value: CostValue) => value.billedCostUsd !== undefined ? (value.billedCostUsd ?? 0) : (value.costUsd ?? 0);
+const planOf = (value: CostValue) => value.planCostUsd ?? 0;
+const localOf = (value: CostValue) => {
+  if (value.localCostUsd !== undefined) return Math.max(0, value.localCostUsd);
+  const remainder = (value.costUsd ?? 0) - billedOf(value) - planOf(value);
+  return remainder > 1e-12 ? remainder : 0;
+};
 const tickText = (metric: InsightMetric, tick: number, step: number) =>
   metric === "cost" && tick > 0 ? usdText(tick, Math.max(2, -Math.floor(Math.log10(step)))) : metricText(metric, tick);
 
@@ -141,6 +149,7 @@ interface Provider {
   costUsd: number;
   billedCostUsd: number;
   planCostUsd: number;
+  localCostUsd: number;
   tokens: number;
   turns: number;
   models: string[];
@@ -151,13 +160,14 @@ export function providersOf(models: readonly InsightEntry[], metric: InsightMetr
   for (const entry of models) {
     const family = modelFamily(entry.key);
     const provider = found.get(family.id) ?? {
-      key: family.id, label: family.label, color: family.color, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, tokens: 0, turns: 0, models: [],
+      key: family.id, label: family.label, color: family.color, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0, tokens: 0, turns: 0, models: [],
     };
     const plan = entry.planCostUsd ?? 0;
     const billed = entry.billedCostUsd !== undefined ? (entry.billedCostUsd ?? 0) : Math.max(0, (entry.costUsd ?? 0) - plan);
     provider.costUsd += entry.costUsd ?? 0;
     provider.billedCostUsd += billed;
     provider.planCostUsd += plan;
+    provider.localCostUsd += localOf(entry);
     provider.tokens += tokensOf(entry);
     provider.turns += entry.turns;
     provider.models.push(entry.key);
@@ -213,7 +223,7 @@ function axisAnchor(index: number, count: number): "start" | "end" | "middle" {
   return index === count - 1 ? "end" : "middle";
 }
 
-function ProviderChart({ data, metric, providers, includesPlan = false }: { data: UsageInsights; metric: InsightMetric; providers: readonly Provider[]; includesPlan?: boolean }) {
+function ProviderChart({ data, metric, providers, includesPlan = false, includesLocal = false }: { data: UsageInsights; metric: InsightMetric; providers: readonly Provider[]; includesPlan?: boolean; includesLocal?: boolean }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const buckets = data.buckets;
@@ -250,6 +260,9 @@ function ProviderChart({ data, metric, providers, includesPlan = false }: { data
         <h3 className="text-[13px] font-medium leading-[18px] text-ink">{title}</h3>
         {includesPlan && (
           <span className="text-[12px] leading-4 text-ink-tertiary">{t("insights.includesPlanValue")}</span>
+        )}
+        {includesLocal && (
+          <span className="text-[12px] leading-4 text-ink-tertiary">{t("insights.includesLocalValue")}</span>
         )}
       </div>
       <div ref={ref} tabIndex={0} role="group" aria-label={title} data-testid="insight-chart"
@@ -309,15 +322,18 @@ function ProviderChart({ data, metric, providers, includesPlan = false }: { data
 export function Overview({ data, metric }: { data: UsageInsights; metric: InsightMetric }) {
   const providers = useMemo(() => providersOf(data.models, metric), [data.models, metric]);
   const planTotal = data.totals.planCostUsd ?? 0;
+  const localTotal = localOf(data.totals);
   const hasPlan = metric === "cost" && planTotal > 0;
-  const hadPlan = metric === "cost" && (planTotal > 0 || (data.previous.planCostUsd ?? 0) > 0);
+  const hasLocal = metric === "cost" && localTotal > 0;
+  const hasNotBilled = hasPlan || hasLocal;
+  const hadNotBilled = metric === "cost" && (hasNotBilled || (data.previous.planCostUsd ?? 0) > 0 || localOf(data.previous) > 0);
   const billedTotal = data.totals.billedCostUsd !== undefined ? data.totals.billedCostUsd : data.totals.costUsd;
   const beforeBilled = data.previous.billedCostUsd !== undefined ? data.previous.billedCostUsd : data.previous.costUsd;
-  const heroCost = hasPlan ? billedTotal : data.totals.costUsd;
+  const heroCost = hasNotBilled ? billedTotal : data.totals.costUsd;
   const total = metric === "cost" ? heroCost ?? 0 : tokensOf(data.totals);
   const totalText = metric === "cost" ? formatCost(heroCost) : formatTokens(total);
-  const before = metric === "cost" ? (hadPlan ? beforeBilled ?? 0 : data.previous.costUsd ?? 0) : tokensOf(data.previous);
-  const size = (provider: Provider) => metric === "cost" ? (hasPlan ? provider.billedCostUsd : provider.costUsd) : provider.tokens;
+  const before = metric === "cost" ? (hadNotBilled ? beforeBilled ?? 0 : data.previous.costUsd ?? 0) : tokensOf(data.previous);
+  const size = (provider: Provider) => metric === "cost" ? (hasNotBilled ? provider.billedCostUsd : provider.costUsd) : provider.tokens;
   const whole = providers.reduce((sum, provider) => sum + size(provider), 0);
   return (
     <div className="grid gap-6 p-4 @min-[720px]/insights:grid-cols-[15rem_minmax(0,1fr)]">
@@ -330,6 +346,11 @@ export function Overview({ data, metric }: { data: UsageInsights; metric: Insigh
               {t("insights.planValue", { cost: formatCost(planTotal) })}
             </span>
           )}
+          {hasLocal && (
+            <span className="text-[12px] leading-4 text-ink-secondary">
+              {t("insights.localValue", { cost: formatCost(localTotal) })}
+            </span>
+          )}
           <span className="text-[12px] leading-4 text-ink-secondary">
             {t("insights.heroSub", { turns: data.totals.turns.toLocaleString(locale()), days: String(data.totals.days) })}
           </span>
@@ -337,25 +358,26 @@ export function Overview({ data, metric }: { data: UsageInsights; metric: Insigh
         </div>
         <ul className="flex flex-col gap-3" aria-label={t("insights.providers")}>
           {providers.map((provider) => {
-            const planOnly = metric === "cost" && provider.planCostUsd > 0 && provider.billedCostUsd === 0;
-            const mixedPlan = metric === "cost" && provider.planCostUsd > 0 && provider.billedCostUsd > 0;
-            const subtext = planOnly
-              ? t("insights.onPlanNotBilled")
-              : mixedPlan
-                ? `${t("insights.shareOfSpend", { share: whole > 0 ? percent(size(provider) / whole) : "0%" })} · ${t("insights.onPlanAmount", { cost: formatCost(provider.planCostUsd) })}`
-                : t(metric === "cost" ? "insights.shareOfSpend" : "insights.shareOfTokens", { share: whole > 0 ? percent(size(provider) / whole) : "0%" });
+            const planOnly = metric === "cost" && provider.planCostUsd > 0 && provider.localCostUsd === 0 && provider.billedCostUsd === 0;
+            const localOnly = metric === "cost" && provider.localCostUsd > 0 && provider.planCostUsd === 0 && provider.billedCostUsd === 0;
+            const notBilled = metric === "cost" ? [
+              provider.planCostUsd > 0 ? t("insights.onPlanAmount", { cost: formatCost(provider.planCostUsd) }) : null,
+              provider.localCostUsd > 0 ? t("insights.localAmount", { cost: formatCost(provider.localCostUsd) }) : null,
+            ].filter(Boolean).join(" · ") : "";
+            const share = t(metric === "cost" ? "insights.shareOfSpend" : "insights.shareOfTokens", { share: whole > 0 ? percent(size(provider) / whole) : "0%" });
+            const subtext = planOnly ? t("insights.onPlanNotBilled") : localOnly ? t("insights.localNotBilled") : notBilled ? `${share} · ${notBilled}` : share;
             return (
               <li key={provider.key} className="flex min-w-0 flex-col gap-0.5">
                 <span className="flex items-center gap-2 text-[13px] leading-5">
                   <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: provider.color }} />
                   <span className="min-w-0 flex-1 truncate text-ink">{provider.label}</span>
-                  {planOnly && (
+                  {(planOnly || localOnly) && (
                     <span className="ui-chip shrink-0 bg-ink/[0.06] text-ink-secondary">
-                      {t("insights.onPlan")}
+                      {t(planOnly ? "insights.onPlan" : "insights.local")}
                     </span>
                   )}
-                  <span className={cn("font-medium tabular-nums", planOnly ? "text-ink-secondary" : "text-ink")}>
-                    {planOnly ? formatCost(provider.planCostUsd) : metricText(metric, size(provider))}
+                  <span className={cn("font-medium tabular-nums", planOnly || localOnly ? "text-ink-secondary" : "text-ink")}>
+                    {planOnly ? formatCost(provider.planCostUsd) : localOnly ? formatCost(provider.localCostUsd) : metricText(metric, size(provider))}
                   </span>
                 </span>
                 <span className="pl-4 text-[11px] leading-4 tabular-nums text-ink-tertiary">
@@ -367,7 +389,7 @@ export function Overview({ data, metric }: { data: UsageInsights; metric: Insigh
           })}
         </ul>
       </div>
-      <ProviderChart data={data} metric={metric} providers={providers} includesPlan={hasPlan} />
+      <ProviderChart data={data} metric={metric} providers={providers} includesPlan={hasPlan} includesLocal={hasLocal} />
     </div>
   );
 }
@@ -521,20 +543,16 @@ function ActivityHeatmap({ data }: { data: UsageInsights }) {
   );
 }
 
-const billedOf = (value: { costUsd: number | null; billedCostUsd?: number | null }) =>
-  value.billedCostUsd !== undefined ? (value.billedCostUsd ?? 0) : (value.costUsd ?? 0);
-const planOf = (value: { planCostUsd?: number }) => value.planCostUsd ?? 0;
-
-function SpendValue({ value }: { value: { costUsd: number | null; billedCostUsd?: number | null; planCostUsd?: number } }) {
+function SpendValue({ value }: { value: CostValue }) {
   const plan = planOf(value);
+  const local = localOf(value);
   const billed = value.billedCostUsd !== undefined ? value.billedCostUsd : value.costUsd;
-  if (plan <= 0) return <>{formatCost(billed)}</>;
+  if (plan <= 0 && local <= 0) return <>{formatCost(billed)}</>;
   return (
     <span className="inline-flex flex-col items-end">
       <span>{formatCost(billed ?? 0)}</span>
-      <span className="text-[12px] font-normal leading-4 text-ink-tertiary">
-        {t("insights.onPlanAmount", { cost: formatCost(plan) })}
-      </span>
+      {plan > 0 && <span className="text-[12px] font-normal leading-4 text-ink-tertiary">{t("insights.onPlanAmount", { cost: formatCost(plan) })}</span>}
+      {local > 0 && <span className="text-[12px] font-normal leading-4 text-ink-tertiary">{t("insights.localAmount", { cost: formatCost(local) })}</span>}
     </span>
   );
 }
@@ -581,7 +599,12 @@ export function Shares({ data, metric, groupLabel }: { data: UsageInsights; metr
   const { totals } = data;
   const size = (entry: InsightEntry) => metric === "cost" ? billedOf(entry) : tokensOf(entry);
   const planPeople = metric === "cost" ? data.people.reduce((sum, entry) => sum + planOf(entry), 0) : 0;
+  const localPeople = metric === "cost" ? data.people.reduce((sum, entry) => sum + localOf(entry), 0) : 0;
   const billedPeople = metric === "cost" ? data.people.reduce((sum, entry) => sum + billedOf(entry), 0) : 0;
+  const notBilledPeople = [
+    planPeople > 0 ? t("insights.planValue", { cost: formatCost(planPeople) }) : null,
+    localPeople > 0 ? t("insights.localValue", { cost: formatCost(localPeople) }) : null,
+  ].filter(Boolean).join(" · ") || undefined;
   const people = [...data.people].sort((a, b) => size(b) - size(a));
   const shown = people.length > CATEGORICAL.length ? people.slice(0, CATEGORICAL.length - 1) : people;
   const rest = people.slice(shown.length).reduce((sum, entry) => sum + size(entry), 0);
@@ -593,8 +616,8 @@ export function Shares({ data, metric, groupLabel }: { data: UsageInsights; metr
         { key: "output", label: t("insights.output"), value: totals.output, color: TYPE_COLORS.output },
       ]} />
       <ShareBar title={t(metric === "cost" ? "insights.spendByPerson" : "insights.tokensByPerson")} format={(value) => metricText(metric, value)}
-        note={planPeople > 0 && billedPeople > 0 ? t("insights.planValue", { cost: formatCost(planPeople) }) : undefined}
-        empty={planPeople > 0 && billedPeople === 0 ? t("insights.planValue", { cost: formatCost(planPeople) }) : (totals.turns ? "—" : undefined)} parts={[
+        note={billedPeople > 0 ? notBilledPeople : undefined}
+        empty={billedPeople === 0 ? notBilledPeople ?? (totals.turns ? "—" : undefined) : undefined} parts={[
         ...shown.map((entry, index) => ({ key: entry.key, label: groupLabel("user", entry), value: size(entry), color: CATEGORICAL[index]! })),
         ...(rest > 0 ? [{ key: "rest", label: t("insights.other"), value: rest, color: OTHER_COLOR }] : []),
       ]} />
@@ -657,7 +680,7 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
     ));
   } else {
     const entries = [...data[board]]
-      .sort((a, b) => metric === "cost" ? (billedOf(b) - billedOf(a) || planOf(b) - planOf(a)) : (tokensOf(b) - tokensOf(a)))
+      .sort((a, b) => metric === "cost" ? (billedOf(b) - billedOf(a) || planOf(b) + localOf(b) - planOf(a) - localOf(a)) : (tokensOf(b) - tokensOf(a)))
       .slice(0, 10);
     const peak = Math.max(0, ...entries.map(size));
     const whole = data[board].reduce((sum, entry) => sum + size(entry), 0);

@@ -543,6 +543,17 @@ describe("orderedSidebarThreads", () => {
 });
 
 describe("archived threads", () => {
+  it("keeps running archived chats in the expanded tree until they settle", () => {
+    const rows = [
+      { threadId: "busy", title: "Busy", archivedAt: 1, busy: true },
+      { threadId: "working", title: "Working", archivedAt: 2, activity: "working" as const },
+      { threadId: "done", title: "Done", archivedAt: 3 },
+    ];
+    const aside = archivedAside(rows, "other", undefined, "", false);
+    expect(aside.archived.map((task) => task.threadId)).toEqual(["done"]);
+    const listed = rows.filter((task) => !aside.away(task));
+    expect(visibleSidebarThreads(listed, "other").map((task) => task.threadId).sort()).toEqual(["busy", "working"]);
+  });
   const render = (task: ThreadRowProps["task"]) => renderToStaticMarkup(createElement(SidebarThreadRow, {
     task, ownerId: "scout", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
   }));
@@ -561,7 +572,7 @@ describe("archived threads", () => {
       "pinned-closed", "newer", "mid", "also", "fourth", "fifth", "sixth",
     ]);
   });
-  it("keeps archived threads out of the default list until the person unarchives them, even when they need the person", () => {
+  it("keeps inactive archived threads out of the default list even when they need the person", () => {
     const rows = [
       { threadId: "0", title: "Current work" },
       { threadId: "1", title: "Put away", archivedAt: 5 },
@@ -571,7 +582,7 @@ describe("archived threads", () => {
       { threadId: "5", title: "Queued", archivedAt: 5, queued: true },
       { threadId: "6", title: "Teammates", archivedAt: 5, waitingForTeammates: true },
     ];
-    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0"]);
+    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0", "3"]);
     expect(visibleSidebarThreads(rows, "0", "", [], true).map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
     expect(visibleSidebarThreads(rows, "0", "put away").map((task) => task.threadId)).toEqual(["1"]);
   });

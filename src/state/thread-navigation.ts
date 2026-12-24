@@ -151,9 +151,10 @@ export function openBotThread(
   threadId: string,
   threadsShown: boolean,
   focusWait = false,
+  sidebar: "reveal" | "preserve" = "reveal",
 ) {
   if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
-  dispatch({ type: "switchTask", botId: bot.id, threadId, ...(focusWait ? { focusWait: true } : {}) });
+  dispatch({ type: "switchTask", botId: bot.id, threadId, ...(focusWait ? { focusWait: true } : {}), ...(sidebar === "preserve" ? { preserveSidebar: true } : {}) });
 }
 
 /** A hand-off's chip for work in a room: the thread it names while the room still has it, else the room. */
@@ -161,6 +162,27 @@ export function openRoomThread(dispatch: (action: Action) => void, comm: { group
   dispatch({ type: "select", id: comm.groupId });
   const room = groups.find((candidate) => candidate.id === comm.groupId);
   if (comm.threadId && room?.tasks?.some((task) => task.threadId === comm.threadId)) dispatch({ type: "switchGroupTask", groupId: comm.groupId, threadId: comm.threadId });
+}
+
+export function prepareThreadSwitch(state: AppState, action: Extract<Action, { type: "switchTask" }>): AppState {
+  const { botId, threadId, preserveSidebar } = action;
+  const next = dropPendingSwitch(closeTrayUnlessShown(state, botId, threadId), botId);
+  const { [threadId]: _old, ...backgroundThreadEvents } = next.backgroundThreadEvents;
+  return {
+    ...next,
+    backgroundThreadEvents,
+    selectedId: botId,
+    forkPanel: null,
+    activeView: "chat",
+    ...threadReveal(next, threadId, preserveSidebar),
+  };
+}
+
+export function threadReveal(state: AppState, threadId: string | null, preserveSidebar = false) {
+  if (threadId === null) return { revealThread: null };
+  if (preserveSidebar) return { revealThread: null, preserveFolderFor: threadId };
+  const nonce = state.revealNonce + 1;
+  return { preserveFolderFor: undefined, revealNonce: nonce, revealThread: { threadId, nonce } };
 }
 
 export interface ThreadTarget {
@@ -179,6 +201,7 @@ export function openThread(
   target: ThreadTarget,
   state: ThreadOpeningState,
   threadsShown: boolean,
+  sidebar: "reveal" | "preserve" = "reveal",
 ): boolean {
   const owns = (owner: NotificationThreadOwner) =>
     owner.threadId === target.threadId || (owner.tasks ?? []).some((task) => task.threadId === target.threadId);
@@ -189,9 +212,9 @@ export function openThread(
     dispatch({ type: "select", id: group.id });
     if (roomFeedShows(state.config, group)) dispatch(openFeedThread(group.id, target.threadId));
     else if (group.threadId !== target.threadId) dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId });
-  } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown);
+  } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown, false, sidebar);
   else if (named) openBot(dispatch, named, threadsShown);
-  dispatch({ type: "revealThread", threadId: target.threadId });
+  dispatch({ type: "revealThread", threadId: sidebar === "preserve" ? null : target.threadId });
   if (group || owner) return true;
   dispatch({ type: "notice", notice: { kind: "thread-gone", botName: named?.name ?? null } });
   return false;
@@ -201,6 +224,13 @@ type NotificationTray = Pick<AppState, "notificationsOpen" | "notificationsPinne
 
 export function closeUnpinnedTray<T extends NotificationTray>(state: T): T {
   return state.notificationsOpen && !state.notificationsPinned ? { ...state, notificationsOpen: false } : state;
+}
+
+export function dropPendingSwitch(state: AppState, botId: string, failedThread?: string): AppState {
+  const pending = state.bots.find((bot) => bot.id === botId)?.switchingTo;
+  if (!pending || (failedThread && failedThread !== pending)) return state;
+  const { [pending]: _discarded, ...backgroundThreadEvents } = state.backgroundThreadEvents;
+  return { ...state, backgroundThreadEvents, bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot)) };
 }
 
 /** Opening the chat already on screen is not leaving it. */

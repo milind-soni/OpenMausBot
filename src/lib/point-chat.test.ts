@@ -29,6 +29,17 @@ describe("addCapture", () => {
     for (let id = 1; id <= POINT_LIMITS.perMessage + 2; id += 1) full = addCapture(full, capture(id, { ...bare, point: { x: id * 20, y: 0 } }));
     expect(full).toHaveLength(POINT_LIMITS.perMessage);
   });
+
+  it("keeps two areas over the same element apart, and takes the same area marked again in its place", () => {
+    const area = { ...SAVE, what: "area" as const, area: { x: 100, y: 190, width: 200, height: 60 } };
+    let list = addCapture([], capture(1, area));
+    list = addCapture(list, capture(2, { ...area, area: { x: 100, y: 260, width: 200, height: 60 } }));
+    expect(list.map((each) => each.id)).toEqual([1, 2]);
+    list = addCapture(list, capture(3, { ...area, area: { x: 103, y: 188, width: 195, height: 64 } }));
+    expect(list.map((each) => each.id)).toEqual([3, 2]);
+    // A spot on the same element is another thing.
+    expect(addCapture(list, capture(4, SAVE)).map((each) => each.id)).toEqual([3, 2, 4]);
+  });
 });
 
 describe("pointBot", () => {
@@ -61,4 +72,11 @@ describe("pointFrame", () => {
 it("names a picture by its app and capture only", () => {
   expect(pictureName({ id: 3, app: "Google Chrome" })).toBe("Google-Chrome-3.jpg");
   expect(pictureName({ id: 4, app: null })).toBe("screen-4.jpg");
+});
+
+it("does not allocate a transcript copy for another conversation's events", () => {
+  const lines = [{ id: "m", role: "user" as const, text: "hello" }];
+  const reply = { state: "working" as const, streaming: "" };
+  const result = pointFrame(lines, reply, { kind: "runtime", event: { type: "turn.completed", threadId: "elsewhere" } }, "here");
+  expect(result.lines).toBe(lines); expect(result.reply).toBe(reply);
 });

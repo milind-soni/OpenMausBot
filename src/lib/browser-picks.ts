@@ -2,18 +2,21 @@
 // the page's own picks.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
-import { draftAttachmentNames, hasDraftComposer, offerDraftFiles, useDraftFileOffers } from "./drafts";
+import { draftAttachmentNames, hasDraftComposer, removeDraftPicture, changeDraftAttachmentPending, offerDraftFiles, useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
-import type { PointCaptureView, PointMainMessage, PointPictureView, PointWordsView } from "../../shared/point-and-ask";
+import type { PointCaptureView, PointMainMessage, PointPictureView, PointRecordingView, PointWordsView } from "../../shared/point-and-ask";
 import { clipSaid, sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import { clipDemonstration, demonstrationPictures, type DemonstrationPick } from "../../shared/demonstration";
+import { dropRecordingVideo, keepRecordingVideo } from "./recording-video";
 import { pictureName } from "./point-chat";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
-export type ComposerPick = BrowserPick | ScreenPick;
-export type BrowserPickChip = ComposerPick & { id: string };
+export type ComposerPick = BrowserPick | ScreenPick | DemonstrationPick;
+/** `picture`: a browser or screen pick's own picture; a recording names its pictures in its steps. */
+export type BrowserPickChip = ComposerPick & { id: string; picture?: string };
 
 let picks: Readonly<Record<string, readonly BrowserPickChip[]>> = {};
 const listeners = new Set<() => void>();
@@ -65,13 +68,26 @@ export function setBrowserPickNote(threadId: string, id: string, note: string): 
 export function removeBrowserPick(threadId: string, id: string): BrowserPickChip | null {
   const list = picks[threadId];
   const removed = list?.find((pick) => pick.id === id) ?? null;
-  if (removed) set({ ...picks, [threadId]: list!.filter((pick) => pick.id !== id) });
+  if (removed) {
+    dropRecordingVideo(id);
+    for (const [captureId, taken] of takenCaptures) if (taken.chip === id) finishCapture(captureId);
+    set({ ...picks, [threadId]: list!.filter((pick) => pick.id !== id) });
+  }
   return removed;
 }
 
 /** Whether a chip in this conversation still names the picture, so a picture whose chip was removed while it was
  * being added is dropped. */
-export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => pick.picture === name);
+export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => (pick.kind === "demonstration" ? demonstrationPictures(pick).includes(name) : pick.picture === name));
+
+/** Takes one step out of a recording's chip; the caller takes its picture, the name returned, out of the message. */
+export function removeRecordingStep(threadId: string, id: string, index: number): string | null {
+  const list = picks[threadId];
+  const pick = list?.find((each) => each.id === id);
+  if (!list || pick?.kind !== "demonstration" || !pick.steps[index]) return null;
+  set({ ...picks, [threadId]: list.map((each) => (each === pick ? { ...pick, steps: pick.steps.filter((_, at) => at !== index) } : each)) });
+  return pick.steps[index]!.picture ?? null;
+}
 
 /** A goal, or the first message of a new conversation, carries none of this one's browser picks, so each picked picture
  * waits beside its pick for the next message here. Returns what the message sends and what stays in the box. */
@@ -111,11 +127,14 @@ export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>
   if (!sent.length) return null;
   set({ ...picks, [threadId]: list.slice(sent.length) });
   return {
-    picks: sent.map(({ id: _id, picture, note, ...pick }) => ({
-      ...pick,
-      ...(picture && attached.has(picture) ? { picture } : {}),
-      ...(note?.trim() ? { note: note.trim() } : {}),
-    })),
+    picks: sent.map(({ id: _id, ...each }) => {
+      if (each.kind === "demonstration") {
+        const { note, picture: _none, ...pick } = each;
+        return { ...pick, steps: pick.steps.map(({ picture, ...step }) => (picture && attached.has(picture) ? { ...step, picture } : step)), ...(note?.trim() ? { note: note.trim() } : {}) };
+      }
+      const { picture, note, ...pick } = each;
+      return { ...pick, ...(picture && attached.has(picture) ? { picture } : {}), ...(note?.trim() ? { note: note.trim() } : {}) };
+    }),
     restore: () => set({ ...picks, [threadId]: [...sent, ...browserPicksFor(threadId)].slice(0, POINT_LIMITS.perMessage) }),
   };
 }
@@ -145,6 +164,14 @@ interface CaptureTarget {
 const captureTargets: CaptureTarget[] = [];
 /** A taken capture's chip, by the capture's number, until its picture arrives or the input takes it after all. */
 const takenCaptures = new Map<number, { target: CaptureTarget; chip: string; name: string }>();
+const captureWaits = new Map<number, { draftId: string; timer: ReturnType<typeof setTimeout> }>();
+function finishCapture(id: number) {
+  const waiting = captureWaits.get(id);
+  if (!waiting) return;
+  clearTimeout(waiting.timer);
+  captureWaits.delete(id);
+  changeDraftAttachmentPending(waiting.draftId, false);
+}
 let stopCaptures: (() => void) | null = null;
 
 const chipElement = (id: string) => (typeof document === "undefined" ? null : document.querySelector(`[data-pick-id="${CSS.escape(id)}"]`));
@@ -166,7 +193,13 @@ export async function takeCapture(view: PointCaptureView): Promise<boolean> {
   const target = [...captureTargets].reverse().find((each) => hasDraftComposer(each.draftId));
   if (!target) return false;
   const same = browserPicksFor(target.threadId).find((each) => each.kind === "screen" && sameScreenPick(each, view.pick));
-  if (same) return chipShown(same.id);
+  if (same) {
+    if (!chipShown(same.id)) return false;
+    if (same.picture) removeDraftPicture(target.draftId, same.picture);
+    removeBrowserPick(target.threadId, same.id);
+    for (const [id, taken] of takenCaptures) if (taken.chip === same.id) { finishCapture(id); takenCaptures.delete(id); }
+    for (const [id, spoken] of spokenChips) if (spoken.chip === same.id) spokenChips.delete(id);
+  }
   const name = pictureName({ id: view.id, app: `${view.app ?? ""}-${randomUuid().slice(0, 6)}` });
   const chip = addBrowserPick(target.threadId, { ...view.pick, picture: name });
   if (!chip) return false;
@@ -177,6 +210,9 @@ export async function takeCapture(view: PointCaptureView): Promise<boolean> {
     return false;
   }
   takenCaptures.set(view.id, { target, chip: chip.id, name });
+  changeDraftAttachmentPending(target.draftId, true);
+  captureWaits.set(view.id, { draftId: target.draftId, timer: setTimeout(() => finishCapture(view.id), 10_000) });
+  for (const old of [...takenCaptures.keys()].slice(0, -32)) { finishCapture(old); takenCaptures.delete(old); }
   spokenChips.set(view.id, { threadId: target.threadId, chip: chip.id });
   for (const old of [...spokenChips.keys()].slice(0, -32)) spokenChips.delete(old);
   return true;
@@ -198,19 +234,58 @@ export function takeCaptureWords({ id, said }: PointWordsView): void {
  * alone: a send names only the pictures the message carries. */
 export async function takeCapturePicture(picture: PointPictureView): Promise<void> {
   const taken = takenCaptures.get(picture.id);
-  takenCaptures.delete(picture.id);
-  if (!taken || !("bytes" in picture) || !browserPicksFor(taken.target.threadId).some((each) => each.id === taken.chip)) return;
-  await offerDraftFiles(taken.target.draftId, [new File([new Uint8Array(picture.bytes)], taken.name, { type: "image/jpeg" })]);
+
+  try {
+    if (!taken || !("bytes" in picture) || !browserPicksFor(taken.target.threadId).some(each => each.id === taken.chip)) return;
+    await offerDraftFiles(taken.target.draftId, [new File([new Uint8Array(picture.bytes)], taken.name, { type: "image/jpeg" })]);
+  } finally { finishCapture(picture.id); }
+}
+
+/** A taken recording's chip, by the recording's number, for the input taking it after all. */
+const takenRecordings = new Map<number, { target: CaptureTarget; chip: string }>();
+
+/** A finished recording lands as one chip in a single bot's message box that can be seen, its frames as the message's
+ * pictures and its video kept here to play. Anywhere else it goes to the input. */
+export async function takeRecording(view: PointRecordingView): Promise<boolean> {
+  const target = [...captureTargets].reverse().find((each) => hasDraftComposer(each.draftId));
+  if (!target) return false;
+  const chip = addBrowserPick(target.threadId, clipDemonstration(view.pick));
+  if (!chip) return false;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  if (!chipShown(chip.id)) {
+    removeBrowserPick(target.threadId, chip.id);
+    return false;
+  }
+  if (view.video) keepRecordingVideo(chip.id, view.video);
+  takenRecordings.set(view.id, { target, chip: chip.id });
+  for (const old of [...takenRecordings.keys()].slice(0, -32)) takenRecordings.delete(old);
+  const named = new Set(demonstrationPictures(view.pick));
+  const files = view.frames.filter((frame) => named.has(frame.name)).map((frame) => new File([new Uint8Array(frame.bytes)], frame.name, { type: "image/jpeg" }));
+  if (files.length) {
+    changeDraftAttachmentPending(target.draftId, true);
+    void offerDraftFiles(target.draftId, files).finally(() => changeDraftAttachmentPending(target.draftId, false));
+  }
+  return true;
 }
 
 function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
   if (message.kind === "capture") return takeCapture(message.value);
+  if (message.kind === "recording") return takeRecording(message.value);
   if (message.kind === "picture") void takeCapturePicture(message.value);
   else if (message.kind === "words") takeCaptureWords(message.value);
   else {
+    const recording = takenRecordings.get(message.value.id);
+    takenRecordings.delete(message.value.id);
+    const removed = recording ? removeBrowserPick(recording.target.threadId, recording.chip) : null;
+    if (recording && removed?.kind === "demonstration") for (const name of demonstrationPictures(removed)) removeDraftPicture(recording.target.draftId, name);
     const taken = takenCaptures.get(message.value.id);
     takenCaptures.delete(message.value.id);
-    if (taken) removeBrowserPick(taken.target.threadId, taken.chip);
+    finishCapture(message.value.id);
+    spokenChips.delete(message.value.id);
+    if (taken) {
+      removeBrowserPick(taken.target.threadId, taken.chip);
+      removeDraftPicture(taken.target.draftId, taken.name);
+    }
   }
   return false;
 }
@@ -225,6 +300,7 @@ export function usePointCaptureIntake(draftId: string, threadId: string): void {
     stopCaptures ??= bridge(heardCapture);
     return () => {
       captureTargets.splice(captureTargets.indexOf(target), 1);
+      for (const [id, taken] of takenCaptures) if (taken.target === target) { finishCapture(id); takenCaptures.delete(id); spokenChips.delete(id); }
       if (captureTargets.length) return;
       stopCaptures?.();
       stopCaptures = null;

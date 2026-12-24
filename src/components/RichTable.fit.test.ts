@@ -104,7 +104,7 @@ describe("a table in a reply", () => {
 
   it("draws Simple mode's prose as bubbles and each table or task list as a card of its own under them, with the files last", () => {
     const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
-      blocks: [{ kind: "prose", text: "Before" }, { kind: "table", text: markdown }, { kind: "tasks", text: "- [x] done" }, { kind: "prose", text: "After" }],
+      blocks: [{ kind: "prose", text: "Before", start: 0 }, { kind: "table", text: markdown, start: 8 }, { kind: "tasks", text: "- [x] done", start: 10 + markdown.length }, { kind: "prose", text: "After", start: 22 + markdown.length }],
       citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
       after: createElement("section", { "data-files": "" }),
       render: (text: string) => text,
@@ -119,7 +119,7 @@ describe("a table in a reply", () => {
 
   it("draws no bubble for a reply that is only a card", () => {
     const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
-      blocks: [{ kind: "table", text: markdown }],
+      blocks: [{ kind: "table", text: markdown, start: 0 }],
       citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
       render: (text: string) => text,
     })));

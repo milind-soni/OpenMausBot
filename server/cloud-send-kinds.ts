@@ -4,12 +4,13 @@
 // it under the same id, switched off, as its owner's, with this computer's folder named as its own; DELETE lets this
 // computer go of an app event My Cloud now collects. Admin scope; My Cloud takes an item only over its owner's session.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { EMPTY, MOVE_BOT_PARTS, itemKey } from "../electron/cloud-send-parts.mjs";
+import { BOT_PARTS, EMPTY, MOVE_BOT_PARTS, itemKey } from "../electron/cloud-send-parts.mjs";
+import { DEFAULT_BOT_COLOR } from "../shared/default-bot.ts";
 import type { MoveKind } from "../electron/cloud-send-parts.mjs";
 import type { AppTrigger } from "../shared/app-triggers.ts";
 import { canonicalJson } from "../shared/package-format.ts";
@@ -20,8 +21,10 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
 import type { CalendarCall, CalendarCallManager } from "./calendar-calls.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
-import type { CloudSendItem } from "./cloud-send.ts";
-import { keptDefaultBot, retireUnusedStarter, takeArrivingDefaultBot } from "./default-bot.ts";
+import { partHash, type CloudSendItem } from "./cloud-send.ts";
+import { keptDefaultBot, retireUnusedStarter, spokenTo, takeArrivingDefaultBot, unusedStarterChief } from "./default-bot.ts";
+import { journalIds, memoryFiles } from "./cloud-send-memory.ts";
+import { copiedBots } from "./cloud-send-lineage.ts";
 import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -31,7 +34,8 @@ import { routineOf, runsByRoutine } from "./routine-list.ts";
 import { routinePushLine } from "./routine-push-line.ts";
 import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import type { RouteContext } from "./routes/table.ts";
-import { installLibrarySkill, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
+import { copiedRoute } from "./cloud-send-lineage.ts";
+import { installLibrarySkill, librarySkillDirectory, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, skillsLibraryRoot, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
 import type { BotRecord, Store } from "./store.ts";
 import type { WebhookManager } from "./webhooks.ts";
 import { restorePaths, validRelative } from "./workspace-backup-paths.ts";
@@ -53,7 +57,7 @@ export const MOVE_BOT_FIELDS: readonly string[] = Object.values(MOVE_BOT_PARTS).
 
 export interface MoveKindsDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "bot" | "group" | "patchBot" | "setChiefOfStaff" | "appendMessage" | "messagesFor">;
+  store: Pick<Store, "bots" | "bot" | "group" | "patchBot" | "setChiefOfStaff" | "appendMessage" | "messagesFor"> & { groups?: Store["groups"] };
   routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "adopt"> | null;
   calls(): Pick<CalendarCallManager, "list" | "adopt"> | null;
   webhooks(): Pick<WebhookManager, "list" | "adopt"> | null;
@@ -183,9 +187,15 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   return items;
 }
 
-/** The bot has a routine here the person set up or changed: a move counts it as in use, so the routine goes with it. */
-export function automatedBot(deps: Pick<MoveKindsDeps, "routines">, botId: string): boolean {
-  return (deps.routines()?.listRoutines() ?? []).some((routine) => routine.botId === botId && !watchAsMade(routine));
+/** The bot has an automation here the person set up: a routine that names it (one of several bots included) other than
+ * the watch as it was made, a call it is in, a webhook or an app event of its own. A move or a copy counts it as in use,
+ * so the automation goes with all its bots; otherwise an automation of a bot nobody wrote to would never go, and
+ * nothing would say so. */
+export function automatedBot(deps: Pick<MoveKindsDeps, "routines"> & Partial<Pick<MoveKindsDeps, "calls" | "webhooks" | "appEvents">>, botId: string): boolean {
+  return (deps.routines()?.listRoutines() ?? []).some((routine) => routineBots(routine).includes(botId) && !watchAsMade(routine))
+    || (deps.calls?.()?.list() ?? []).some((call) => call.botIds.includes(botId))
+    || (deps.webhooks?.()?.list() ?? []).some((webhook) => webhook.botId === botId)
+    || (deps.appEvents?.()?.list() ?? []).some((trigger) => trigger.botId === botId);
 }
 
 /** Each automation here and whether it is on, for the switch that turns on there what was on here; `bot`: that bot's
@@ -275,6 +285,35 @@ const librarySkillSchema = z.object({ text: z.string().max(512 * 1024), entry: z
   source: z.string().max(2000), reviewState: z.enum(["approved", "disabled"]), license: z.string().max(400).optional(), compatibility: z.string().max(400).optional(),
   tags: z.array(z.string().max(80)).max(40).optional(), warnings: z.array(z.string().max(2000)).max(100).optional() }).passthrough() });
 
+/** Fields a new MausBot is made with (createDefaultBot): only its colour and its notifications are set. */
+const MADE_WITH: Record<string, unknown> = { color: DEFAULT_BOT_COLOR, notifications: true };
+/** Nothing of the starter was changed: its look, access, voice, tools, memory, team and habits are as it was made, and
+ * it has no projects, playbooks, package, library skills or fallback models. (Its name, words and picture are
+ * usedBot's; its model is whatever engines this place had then.) */
+function asMade(bot: BotRecord): boolean {
+  const fields = bot as unknown as Record<string, unknown>;
+  const names = [...Object.entries(BOT_PARTS).filter(([part]) => part !== "name" && part !== "model").flatMap(([, list]) => list),
+    "projects", "playbooks", "installedPackage", "assignedSkills", "fallback"];
+  return names.every((name) => (Object.hasOwn(MADE_WITH, name) ? fields[name] === MADE_WITH[name] || fields[name] === undefined : partHash(fields[name]) === EMPTY));
+}
+
+/** This place is as it was made: the bot it made for itself is its Chief under its first name, with no word from the
+ * person, no memory and no journal; there is no automation but the one that bot was made with; and no other bot is here
+ * except the one arriving and those a copy brought (`bringing`: the ones the copy under way made, which My Cloud has
+ * not recorded yet), none of which the person wrote to. Their chats arrive after their fields, so in a first copy they
+ * are still silent; once the person's chats with any of them are here, this place counts as in use. The starter is as it
+ * was made (asMade), and the copy found nothing else of the person's own here before it sent anything (`owns`). */
+function placeUntouched(deps: MoveKindsDeps, arriving: string, bringing: readonly string[], owns = false): boolean {
+  const starter = unusedStarterChief(deps.store, deps.dataDir);
+  if (owns || !starter || !asMade(starter) || memoryFiles(starter.id).length > 0 || journalIds(starter.id).length > 0) return false;
+  // A room the person made here is use too.
+  if ((deps.store.groups ?? []).some((group) => !group.dm)) return false;
+  if ((deps.routines()?.listRoutines() ?? []).some((routine) => !watchAsMade(routine)) || (deps.calls()?.list() ?? []).length > 0
+    || (deps.webhooks()?.list() ?? []).length > 0 || (deps.appEvents()?.list() ?? []).length > 0) return false;
+  const brought = new Set([...bringing, ...Object.keys(copiedBots(deps.dataDir))]);
+  return deps.store.bots.every((bot) => bot.id === starter.id || bot.id === arriving || (brought.has(bot.id) && !spokenTo(deps.store, bot)));
+}
+
 /** My Cloud sets a bot's move-only fields as they are on this computer: absent ones it clears, its own projects it keeps
  * beside the ones that arrive, and an engine, team or library skill it lacks it leaves out. */
 function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: ArrivingSource = {}): void {
@@ -282,6 +321,18 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
   const parsed = botFieldsSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the bot's fields as this computer holds them");
   const fields = parsed.data!;
+  // In a copy that leaves the Chief, this place's own MausBot stays the MausBot too, used or not.
+  let ownStays = false, crowned = false;
+  if (source.copy) {
+    // A copy never changes which bot is this place's Chief or what the Chief manages. The one exception: the other
+    // computer's own MausBot, arriving for the first time at a place where nothing was ever done (placeUntouched),
+    // takes the role from the bot this place made for itself. It becomes the MausBot here too, and the unused one is
+    // archived below, as in a move. Wherever anything was done here, the Chief stays.
+    const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && placeUntouched(deps, id, source.bringing ?? [], source.owns === true);
+    if (takes) { fields.chiefOfStaff = true; crowned = true; }
+    else { delete fields.chiefOfStaff; delete fields.managedSections; }
+    ownStays = !takes;
+  }
   const patch: Partial<BotRecord> = {};
   const set = <K extends keyof BotRecord>(key: K, value: BotRecord[K] | undefined) => { if (Object.hasOwn(fields, key)) patch[key] = value as BotRecord[K]; };
   set("hidden", fields.hidden ?? undefined);
@@ -302,7 +353,8 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
     patch.assignedSkills = fields.assignedSkills ? fields.assignedSkills.filter((name) => library[name]) : undefined;
   }
   if (Object.hasOwn(fields, "chiefOfStaff") && fields.chiefOfStaff !== true) patch.chiefOfStaff = fields.chiefOfStaff ?? undefined;
-  if (fields.chiefOfStaff === true) delete patch.hidden;
+  // The Chief is never archived; one a copy made (archived until filled) is shown as it takes the role.
+  if (fields.chiefOfStaff === true) { if (crowned) patch.hidden = undefined; else delete patch.hidden; }
   // A bot coming back here (bot-moves.ts) stays hidden until it arrived: its archived switch waits on its hold till then.
   // It never takes this place's Chief's crown or MausBot mark: those stay where they are (a Chief does not move back).
   const coming = (bot.movedTo as { back?: true } | undefined)?.back === true;
@@ -321,7 +373,7 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
     deps.store.setChiefOfStaff(id);
     if (patch.managedSections) deps.store.patchBot(id, { managedSections: patch.managedSections });
   }
-  if (fields.defaultBot) takeArrivingDefaultBot(deps.store, id, source.computer);
+  if (fields.defaultBot) takeArrivingDefaultBot(deps.store, id, source.computer, ownStays);
   retireUnusedStarter(deps.store, deps.dataDir);
 }
 
@@ -402,10 +454,25 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
   }
 }
 
-const putSchema = z.object({ v: z.literal(1), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
-  computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional() });
+/** This place holds an item under this id or name, whether or not its comparison lists it (an automation of a bot it
+ * does not list, a skill it cannot read): what a copy takes for new is refused over it (`absent`). */
+function holds(deps: MoveKindsDeps, kind: Kind, id: string): boolean {
+  if (kind === "routine") return (deps.routines()?.listRoutines() ?? []).some((routine) => routine.id === id);
+  if (kind === "call") return (deps.calls()?.list() ?? []).some((call) => call.id === id);
+  if (kind === "webhook") return (deps.webhooks()?.list() ?? []).some((webhook) => webhook.id === id);
+  if (kind === "app-event") return (deps.appEvents()?.list() ?? []).some((trigger) => trigger.id === id);
+  if (kind === "imported-skill") return Object.hasOwn(readImportedSkills(), id) || existsSync(join(IMPORTED_SKILLS_DIR, id));
+  if (kind === "library-skill") return Object.hasOwn(readSkillLibraryIndex(), id) || existsSync(librarySkillDirectory(skillsLibraryRoot(), id));
+  return false;
+}
 
-type ArrivingSource = { computer?: string; defaultBot?: boolean };
+const putSchema = z.object({ v: z.literal(1), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
+  absent: z.boolean().optional(), computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional(), copy: z.boolean().optional(), first: z.boolean().optional(),
+  bringing: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(10_000).optional(), owned: z.boolean().optional() });
+
+/** `copy`: a copy brings it, not a move; `first`: the bot is arriving for the first time; `bringing`: the bots that copy made here so far;
+ * `owns`: the copy found something of the person's own here before it sent anything (a login, a key, a skill...). */
+type ArrivingSource = { computer?: string; defaultBot?: boolean; copy?: boolean; first?: boolean; bringing?: string[]; owns?: boolean };
 
 /** This computer's name as a person knows it, which a MausBot that moves away is named for when the place it goes keeps its own. */
 function thisComputerName(): string {
@@ -413,7 +480,9 @@ function thisComputerName(): string {
 }
 
 /** False when the path is not this route. */
-export async function moveKindsRoute(deps: MoveKindsDeps, { req, res, path, method, url, auth, json, readBody }: RouteContext): Promise<boolean> {
+export async function moveKindsRoute(deps: MoveKindsDeps, context: RouteContext): Promise<boolean> {
+  const { req, res, path, method, url, auth, json, readBody } = context;
+  if (path === "/api/cloud-send/copied") return copiedRoute({ dataDir: deps.dataDir, hasBot: (id) => Boolean(deps.store.bot(id)), owner: deps.owner }, context);
   if (path !== "/api/cloud-send/kind") return false;
   res.setHeader("cache-control", "no-store");
   try {
@@ -430,7 +499,8 @@ export async function moveKindsRoute(deps: MoveKindsDeps, { req, res, path, meth
       const body = putSchema.safeParse(await readBody(req, KIND_BODY_MAX));
       const key = body.success ? parseKey(body.data.key) : null;
       if (!body.success || !key) { json(res, 400, { error: "send { v: 1, key, dataDir, record }" }); return true; }
-      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault });
+      if (body.data.absent && holds(deps, key.kind, key.id)) { json(res, 409, { error: "My Cloud has its own of this already.", held: true }); return true; }
+      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault, copy: body.data.copy, first: body.data.first, bringing: body.data.bringing, owns: body.data.owned === true });
       json(res, 200, { v: 1, ok: true });
       return true;
     }

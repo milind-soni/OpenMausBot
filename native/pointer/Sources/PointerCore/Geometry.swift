@@ -17,6 +17,17 @@ public enum PointGeometry {
         return box
     }
 
+    /// A dragged box smaller than this either way is a click, not a box.
+    public static let smallestArea: CGFloat = 8
+
+    /// The box dragged from `start` to `end`, kept inside the display it began on, or nil when it is too small to be one.
+    public static func area(from start: CGPoint, to end: CGPoint, in display: CGRect) -> CGRect? {
+        let box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+        let kept = display.isEmpty ? box : box.intersection(display)
+        guard !kept.isNull, kept.width >= smallestArea, kept.height >= smallestArea else { return nil }
+        return kept
+    }
+
     public static func isGeneric(role: String?, rect: CGRect, window: CGRect?) -> Bool {
         if rect.width < 1 || rect.height < 1 { return true }
         guard let role, genericRoles.contains(role) else { return false }

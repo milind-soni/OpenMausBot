@@ -96,7 +96,7 @@ describe("switching this computer's automations off for a move", () => {
     const posts: WaitNotice[] = [], followUps: string[] = [], cards: string[][] = [];
     const waits = new WaitManager({
       file: join(dataDir(), "waits.json"), now: () => clock, probes: { stamp: async (path) => (present.has(path) ? { size: 1, mtimeMs: 1 } : null) },
-      sourceAlive: () => true, botBusy: () => false,
+      sourceAlive: () => true, botBusy: () => false, watchedThreadBusy: () => undefined,
       post: (_wait, notice) => { if (chatBusy) return false; posts.push(notice); return true; },
       followUp: (wait) => { followUps.push(wait.label); },
       showCard: (wait) => `card-${wait.id}`,

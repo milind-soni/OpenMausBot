@@ -106,7 +106,7 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
     script(fuchs.id, handOn("JD1", dachs, "JD1-BRIEF: Exportiere den Monatsbericht."), done("JD1"),
       { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], reply: "JD1-L-ASKED: keine Vorgabe von mir." });
     script(dachs.id,
-      { key: "JD1-B2", match: ["JD1-BRIEF", "Nobody was asked"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
+      { key: "JD1-B2", match: ["JD1-BRIEF", "No answer was received"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
       { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
     const before = (await notes()).length;
     await say(fuchs, inbox, "JD1-JOB: Lass Dachs den Monatsbericht exportieren.");
@@ -116,7 +116,7 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
     expect(told(fuchs.id, "JD1-L-ASKED")).toContain('It asks: \\"CSV oder Excel?\\". Its default: \\"CSV\\".');
     expect(told(fuchs.id, "JD1-L-ASKED")).toContain("is not asked: answer it yourself from what you know, by sending your answer to @Dachs with coordinate_bots");
     expect(told(dachs.id, "JD1-B"), "Dachs was told to decide, and whom to hand a real choice to").toMatch(/At this level do not stop to ask .*the question and `Default:` your pick, and @Fuchs decides/);
-    expect(told(dachs.id, "JD1-B2")).toContain('Nobody was asked, at this level: go on with your default, \\"CSV\\", and say in one plain line what you chose.');
+    expect(told(dachs.id, "JD1-B2")).toContain('No answer was received (at this level the person is not asked): go on with your default, \\"CSV\\", and say in one plain line what you chose.');
     expect(told(fuchs.id, "JD1-L-DONE")).toContain("CSV war die Vorgabe");
 
     const work = (await workThread())!;
@@ -189,7 +189,9 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
   }, hostTimeout(180_000));
 });
 
-describe("Ask for approval: a question waits for the person, and an answer counts wherever they give it", () => {
+// At Ask the bot that handed the work on answers what it could decide itself (the last test); a question that asks to send
+// something outside, which only the person may authorize below Full access, still waits for them.
+describe("Ask for approval: a question only the person may authorize waits for them, and an answer counts wherever they give it", () => {
   beforeAll(async () => {
     for (const bot of [fuchs, dachs]) expect((await team.as(marco, "PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
   });
@@ -258,7 +260,7 @@ describe("Ask for approval: a question waits for the person, and an answer count
   }, hostTimeout(240_000));
 
   it("drops a question whose asking turn is gone from Needs you and the inbox once the work goes on without it", async () => {
-    const question = "Nur den Abschlusstext oder auch den Einladungstext?";
+    const question = "Soll ich nur den Abschlusstext oder auch den Einladungstext an den Kunden senden?";
     script(fuchs.id, handOn("AF3", dachs, "AF3-BRIEF: Setz den Fix um."), done("AF3"));
     script(dachs.id,
       { key: "AF3-B2", match: ["AF3-BRIEF", "OpenMausBot restarted"], reply: "AF3-B2: Beides angepasst, wie im Auftrag." },
@@ -280,4 +282,29 @@ describe("Ask for approval: a question waits for the person, and an answer count
     expect((await inboxRows()).filter((row) => row.tab === "needs-you" && row.card?.subtitle === question)).toEqual([]);
     await until(idle);
   }, hostTimeout(240_000));
+
+  it("puts Dachs's question, asked with its question tool, to Fuchs, not Marco, when Fuchs could decide it itself: Fuchs's answer settles it, the card says Fuchs answered, and Marco is asked nothing", async () => {
+    const question = "Welche Formulierung soll der Abschlusstext bekommen?";
+    script(fuchs.id, handOn("DQ1", dachs, "DQ1-BRIEF: Prüfe den Abschlusstext."), done("DQ1"),
+      { key: "DQ1-L-ASKED", match: ["yours to answer", "DQ1-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Kurz und freundlich." } }], reply: "DQ1-L-ASKED: weitergegeben." });
+    script(dachs.id,
+      { key: "DQ1-B2", match: ["DQ1-BRIEF", "@Fuchs answered"], reply: "DQ1-B2: erledigt." },
+      { key: "DQ1-B", match: ["DQ1-BRIEF"], timeoutMs: 120_000, steps: [{ server: "ogb", tool: "ask_user", arguments: { question } }],
+        reply: `Geprüft.\nNEEDS INPUT: ${question}` });
+    const before = (await notes()).length;
+    await say(fuchs, inbox, "DQ1-JOB: Lass Dachs den Abschlusstext prüfen.");
+    await until(async () => (await messages(inbox)).some((line) => line.text === "DQ1-L-DONE: fertig."), 90_000);
+
+    expect(keys(fuchs.id, "DQ1"), "Fuchs hears the question once, then the result").toEqual(["DQ1-L", "DQ1-L-ASKED", "DQ1-L-DONE"]);
+    expect(told(dachs.id, "DQ1-B2")).toContain('@Fuchs answered: \\"Kurz und freundlich.\\"');
+    expect((await messages((await workThread())!)).some((line) => [`Asked Fuchs, not you: ${question}`, `Fuchs gefragt, nicht dich: ${question}`].includes(line.tool?.name ?? "")),
+      "the ask went to Fuchs, not to a card").toBe(true);
+    const card = (await messages((await workThread())!)).findLast((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!;
+    expect(card, "the thread shows who decided").toMatchObject({ subtitle: question, answered: "answer", answeredText: "Kurz und freundlich.", answeredBy: { kind: "bot", name: "Fuchs" } });
+    const since = (await notes()).slice(0, (await notes()).length - before);
+    expect(since.filter((note) => note.kind === "question" || note.kind === "approval"), "no question reached Marco").toEqual([]);
+    expect((await inboxRows()).filter((row) => row.tab === "needs-you")).toEqual([]);
+    expect((await needsYou()).filter((item) => item.kind === "question")).toEqual([]);
+    await until(idle);
+  }, hostTimeout(180_000));
 });

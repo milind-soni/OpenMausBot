@@ -1,3 +1,4 @@
+import { sameEngineEntry } from "../engine-entry.ts";
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -18,6 +19,7 @@ import {
   claudeEndpointUpdateSchema,
   newClaudeEndpoint,
   isClaudeEndpoint,
+  refreshClaudeGateway,
   updateClaudeEndpoint,
   withClaudeEndpointInfo,
 } from "../claude-endpoints.ts";
@@ -75,7 +77,8 @@ export interface InstanceRouteDeps {
   cliProbeEnvironment(): NodeJS.ProcessEnv;
   threadBusy(botId: string, threadId: string): boolean;
   botForThread(botId: string, threadId: string): Pick<{ modelSelection: ModelSelection }, "modelSelection"> | null;
-  activeGroupTurnForBot(botId: string): { threadId: string } | null;
+  groupTurnsForBot(botId: string): { threadId: string }[];
+  runningInstanceId(botId: string, threadId: string): string | undefined;
   /** The server's tested-AI record (server/tested-ai.ts): a check there also settles the new-bot default. */
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
@@ -123,7 +126,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, providerAuthSessions, hostedModels, providerConfigBusy, providerInstancesChanging,
     persistProviderInstance, configStatus, broadcast, testCliBinary, cliProbeEnvironment, threadBusy,
-    botForThread, activeGroupTurnForBot,
+    botForThread, groupTurnsForBot, runningInstanceId,
   } = deps;
   const detectModels = deps.endpointModelsReadable ?? endpointModelsReadable;
   const describeInstances = async () => hostedModels ? deps.describeInstances()
@@ -147,7 +150,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const more = threads.length > 5 ? ` and ${threads.length - 5} more` : "";
     return `These conversations are set to this ${action === "removing" ? "account" : "provider"}: ${threads.slice(0, 5).join(", ")}${more}. Pick another model in them first, then try ${action} it again.`;
   };
-  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, activeGroupTurnForBot }).map(({ selection }) => selection);
+  const refreshEndpoint = (entry: InstanceConfigMap[string]) =>
+    isClaudeEndpoint(entry) ? refreshClaudeGateway(entry) : discoverAgentEndpointModels(entry);
+  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, groupTurnsForBot, runningInstanceId }).map(({ selection }) => selection);
   /** After the app installed its own copy of an engine whose CLI found a copy that does not start: point the engine at the
    * app's copy, as Set CLI would. Not while provider settings are changing or a bot is using the engine. */
   const useAppCopy = async (instanceId: string, cli: string): Promise<boolean> => {
@@ -293,7 +298,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       providerConfigBusy.set(true);
       try {
         const { instanceId, instances } = (codex ? newCodexEndpoint : newClaudeEndpoint)(cfg, parsed.data);
-        if (!parsed.data.model) await discoverAgentEndpointModels(instances[instanceId]);
+        if (!parsed.data.model) await refreshEndpoint(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
         return json(res, 201, { instanceId, instances: await describeInstances() });
       } catch (error) {
@@ -325,7 +330,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         if (addressChanged && fromPairedDevice(req, auth) && !phoneMayName(agentEndpointAddress(instances[instanceId]))) {
           return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
         }
-        if (!parsed.data.model && !hasExplicitModel(previous) && (parsed.data.token !== undefined || addressChanged)) await discoverAgentEndpointModels(instances[instanceId]);
+        if (!parsed.data.model && !hasExplicitModel(previous) && (parsed.data.token !== undefined || addressChanged)) await refreshEndpoint(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
         return json(res, 200, { instances: await describeInstances() });
       } catch (error) {
@@ -451,14 +456,39 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
-          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint)) && isGatewayEndpoint(endpoint) && !hasExplicitModel(endpoint)) {
+          if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint))
+            && (!hasExplicitModel(endpoint) || (isClaudeEndpoint(endpoint) && isGatewayEndpoint(endpoint) && url.searchParams.get("discover") === "1"))) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
+            if (busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
+              return json(res, 409, { error: "Wait for bots using this endpoint to finish before refreshing its models." });
+            }
             providerConfigBusy.set(true);
+            providerInstancesChanging.add(instanceId);
             try {
+              const before = persistableInstanceConfigs(cfg);
+              const wasLive = Boolean(registry.get(instanceId));
               const instances = persistableInstanceConfigs(cfg);
-              await discoverAgentEndpointModels(instances[instanceId]);
-              await persistProviderInstance(instanceId, instances);
-            } finally { providerConfigBusy.set(false); }
+              await refreshEndpoint(instances[instanceId]);
+              if (!wasLive || !sameEngineEntry(endpoint, instances[instanceId])) await persistProviderInstance(instanceId, instances);
+              if (wasLive && !registry.get(instanceId)) {
+                let restored = true;
+                try {
+                  await persistProviderInstance(instanceId, before);
+                } catch {
+                  restored = false;
+                }
+                if (!restored) {
+                  return json(res, 500, { error: "Refreshing the models could not restart this endpoint, and restoring its previous model list failed too, so the new list is still saved and the endpoint may be unavailable. Check the endpoint settings, then try again." });
+                }
+                if (!registry.get(instanceId)) {
+                  return json(res, 500, { error: "Refreshing the models could not restart this endpoint. Its previous model list was restored, but the endpoint still could not restart. Try again once the endpoint starts cleanly." });
+                }
+                return json(res, 500, { error: "Refreshing the models could not restart this endpoint, so its previous model list was restored. Try again once the endpoint starts cleanly." });
+              }
+            } finally {
+              providerInstancesChanging.delete(instanceId);
+              providerConfigBusy.set(false);
+            }
           }
           if (!(await registry.refreshModels(instanceId))) return json(res, 404, { error: "unknown instance" });
           return json(res, 200, { instances: await describeInstances() });
@@ -476,6 +506,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           if ((instance.authenticationMethod === "browser-pkce" || instance.authenticationMethod === "browser")
             && (isProxied(req) || !isLoopbackHost(req.socket.remoteAddress) || fromPairedDevice(req, auth))) {
             if (instance.authenticationMethod === "browser") {
+              if (instance.driverKind === "mistralVibeAgent") {
+                return json(res, 403, { error: `Mistral Vibe opens a browser on the computer running ${productName()}. Sign in there. If it has no browser, ask the workspace owner about a Mistral API key. API usage may be billed separately.` });
+              }
               return json(res, 403, { error: `This sign-in happens in a browser on the computer running ${productName()}. Open ${productName()} there to sign in.` });
             }
             return json(res, 403, { error: `Continue with ChatGPT on the computer running ${productName()}: this sign-in finishes in a browser there. Open ${productName()} on that computer to sign in.` });

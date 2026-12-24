@@ -25,7 +25,8 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { nextMenuIndex, SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import type { ApprovalChoice } from "./thread-approval";
 import { SIMPLE_CONTROL } from "./composer-simple";
-import { ShowAndTellHint, useShowAndTell } from "./ShowAndTell";
+import { KeyHint } from "./ShortcutHint";
+import { SHOW_AND_TELL_KEYS, ShowAndTellHint, useShowAndTell } from "./ShowAndTell";
 
 /** Finish together (Work until done for one bot), shown while it is on: its name and a × that turns it off. */
 export function GoalToggle({ onToggle, solo = false }: { on: boolean; onToggle: () => void; solo?: boolean }) {
@@ -183,7 +184,8 @@ export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, c
       label: t("composer.showAndTell"),
       icon: <MousePointerClick size={16} />,
       active: showAndTell.on,
-      trailing: showAndTell.on ? check : undefined,
+      // The keys to hold, so the gesture is learned where it is turned on.
+      trailing: <span className="flex items-center gap-2"><KeyHint keys={SHOW_AND_TELL_KEYS} />{showAndTell.on ? check : null}</span>,
       onSelect: showAndTell.select,
     } satisfies SidebarMenuItem] : []),
     ...extraItems,
@@ -208,7 +210,7 @@ export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, c
     <span
       data-composer-plus
       className={cn(
-        "flex size-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-control hover:text-ink",
+        "flex size-8 items-center justify-center rounded-full bg-ink/[0.06] text-ink-secondary transition-colors hover:bg-ink/[0.1] hover:text-ink aria-expanded:text-ink touch:size-10 motion-reduce:transition-none",
         open && "bg-control text-ink",
       )}
     >

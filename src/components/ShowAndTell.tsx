@@ -6,11 +6,13 @@ import { rememberPointBot } from "@/lib/point-chat";
 const HINT_MS = 6_000;
 
 /**
- * Show and tell in the composer's +: on this Mac app's own page, where it can run (the bridge says so; a remote page,
- * another system or a computer whose bots moved has no such entry). Choosing it while it is off turns it on, as the
+ * Show and tell in the composer's +: on this Mac or the owner's My Cloud, where the bridge offers it. Choosing it while it is off turns it on, as the
  * Settings switch does, makes this conversation's bot the one a point asks, and shows the gesture once; choosing it
  * while it is on turns it off. Null where it cannot run.
  */
+/** The keys held to point, as macOS writes them. */
+export const SHOW_AND_TELL_KEYS = "⌃⌥";
+
 export function useShowAndTell(botId: string | undefined): { select: () => void; hint: boolean; on: boolean } | null {
   const bridge = typeof window === "undefined" ? undefined : window.ogb?.pointAndAsk;
   const [available, setAvailable] = useState(false);

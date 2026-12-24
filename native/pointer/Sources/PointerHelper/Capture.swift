@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 
 /// The picture of a capture: the display the gesture ended on, as it was when the keys were let go, without this
 /// helper's windows (the overlay) or the windows Electron named (the input and its chat), with the trail (or a pointer
-/// mark at a spot) drawn on it. The app's other windows are pictured like any other app's. Written as a JPEG at most
-/// `widest` pixels wide into the folder Electron named.
+/// mark at a spot) drawn on it; for a box dragged with the area keys, that box alone, with nothing drawn on it. The app's
+/// other windows are pictured like any other app's. Written as a JPEG at most `widest` pixels wide into the folder
+/// Electron named.
 final class Capturer {
     static let widest = 1_600
     private static let quality = 0.8
@@ -44,15 +45,25 @@ final class Capturer {
             }
             let filter = SCContentFilter(display: display, excludingWindows: left)
             let pixelsWide = CGFloat(CGDisplayPixelsWide(display.displayID))
-            let width = min(CGFloat(widest), pixelsWide > 0 ? pixelsWide : bounds.width * 2)
-            let height = (width * bounds.height / max(bounds.width, 1)).rounded()
+            var width = min(CGFloat(widest), pixelsWide > 0 ? pixelsWide : bounds.width * 2)
+            var height = (width * bounds.height / max(bounds.width, 1)).rounded()
             let configuration = SCStreamConfiguration()
+            // A box's picture is the box alone, at the display's own pixels, from the display's top left in points.
+            if let area = capture.area {
+                let source = area.offsetBy(dx: -bounds.minX, dy: -bounds.minY).intersection(CGRect(origin: .zero, size: bounds.size))
+                guard !source.isNull, source.width >= 1, source.height >= 1 else { return .failed }
+                let pixels = CGFloat(CGDisplayCopyDisplayMode(display.displayID)?.pixelWidth ?? 0)
+                let perPoint = pixels > 0 ? pixels / max(bounds.width, 1) : 2
+                width = max(1, min(CGFloat(widest), (source.width * perPoint).rounded()))
+                height = max(1, (width * source.height / source.width).rounded())
+                configuration.sourceRect = source
+            }
             configuration.width = Int(width)
             configuration.height = Int(height)
             configuration.showsCursor = false
             configuration.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-            guard let annotated = annotate(image, capture: capture, display: bounds, look: look) else { return .failed }
+            guard let annotated = capture.area == nil ? annotate(image, capture: capture, display: bounds, look: look) : image else { return .failed }
             let file = directory.appendingPathComponent("screen-\(capture.id)-\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
             guard write(annotated, to: file) else { return .failed }
             return .file(path: file.path, width: annotated.width, height: annotated.height)

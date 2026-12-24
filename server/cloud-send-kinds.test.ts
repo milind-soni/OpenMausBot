@@ -1,11 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
 import { CalendarCallManager } from "./calendar-calls.ts";
-import { importedSkillHash, kindRecord, moveItems, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
-import { readImportedSkills } from "./imported-skills.ts";
+import { automatedBot, importedSkillHash, kindRecord, moveItems, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
+import { IMPORTED_SKILLS_DIR, readImportedSkills } from "./imported-skills.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import { installLibrarySkill, readSkillLibraryIndex } from "./skill-library.ts";
 import { WebhookManager } from "./webhooks.ts";
@@ -227,5 +227,42 @@ describe("skill extras", () => {
     expect(readSkillLibraryIndex().weekly).toMatchObject({ reviewState: "approved" });
     expect((await take(deps("/data"), itemKey.moved("library-skill", "weekly"), record("Weekly, shorter.", "approved"))).status).toBe(200);
     expect(readSkillLibraryIndex().weekly).toMatchObject({ description: "Weekly, shorter.", reviewState: "approved" });
+  });
+});
+
+describe("what a copy takes for new", () => {
+  it("is refused over one My Cloud holds under its id or name, listed or not, and taken where it holds none", async () => {
+    const held = routinesHeld([routine({ name: "My Cloud's own" })]);
+    const d = deps("/data", { routines: () => held });
+    // Its bot is one nobody used: My Cloud's summary leaves the routine out, and it still holds it.
+    expect(moveItems(d, new Set()).filter((item) => item.kind === "routine")).toEqual([]);
+    const sent = { ...kindRecord(deps(HERE, { routines: () => routinesHeld([routine()]) }), "routine", "r1")!.record as object, name: "This computer's" };
+    expect(await ask(d, "PUT", "", { v: 1, key: "routine:r1", dataDir: HERE, record: sent, absent: true })).toMatchObject({ status: 409, body: { held: true } });
+    expect(held.routines[0]).toMatchObject({ name: "My Cloud's own" });
+    const empty = routinesHeld();
+    expect((await ask(deps("/data", { routines: () => empty }), "PUT", "", { v: 1, key: "routine:r1", dataDir: HERE, record: sent, absent: true })).status).toBe(200);
+    expect(empty.routines.map((entry) => entry.name)).toEqual(["This computer's"]);
+    // A library skill My Cloud holds is its own too, whatever it can read of it.
+    const library = { entry: { name: "notes-held", description: "Here.", source: "here", reviewState: "approved", warnings: [] }, text: "---\nname: notes-held\ndescription: Here.\n---\n\nHere.\n" };
+    expect("error" in installLibrarySkill({ name: "notes-held", description: "Mine.", instructions: "---\nname: notes-held\ndescription: Mine.\n---\n\nMine.\n", source: "cloud", reviewState: "disabled" })).toBe(false);
+    expect(await ask(deps("/data"), "PUT", "", { v: 1, key: "library-skill:notes-held", dataDir: HERE, record: library, absent: true })).toMatchObject({ status: 409, body: { held: true } });
+    expect(readSkillLibraryIndex()["notes-held"]).toMatchObject({ description: "Mine.", reviewState: "disabled" });
+    // An imported skill's folder My Cloud holds and does not list (no entry, nothing it can read) is its own too.
+    mkdirSync(join(IMPORTED_SKILLS_DIR, "loose-held"), { recursive: true });
+    writeFileSync(join(IMPORTED_SKILLS_DIR, "loose-held", "notes.md"), "Mine.\n");
+    expect(moveItems(deps("/data"), new Set()).map((item) => item.key)).not.toContain("imported-skill:loose-held");
+    const skill = { name: "loose-held", skillMd: "---\nname: loose-held\ndescription: Here.\n---\n\nHere.\n", files: [],
+      entry: { description: "Here.", source: "claudeCode", root: "~/.claude/skills", origin: "~/.claude/skills/loose-held", label: "Claude Code/loose-held", sha256: "b".repeat(64), warnings: [] } };
+    expect(await ask(deps("/data"), "PUT", "", { v: 1, key: "imported-skill:loose-held", dataDir: HERE, record: skill, absent: true })).toMatchObject({ status: 409, body: { held: true } });
+    expect(readImportedSkills()["loose-held"]).toBeUndefined();
+  });
+
+  it("a bot is in use once any automation names it: a routine among its bots, a call, a webhook, an app event; the watch as made is not use", () => {
+    const pair = routinesHeld([routine({ botId: "b1", botIds: ["b1", "quiet"] })]);
+    expect(automatedBot({ routines: () => pair }, "quiet")).toBe(true);
+    expect(automatedBot({ routines: () => routinesHeld() }, "quiet")).toBe(false);
+    expect(automatedBot({ routines: () => routinesHeld(), webhooks: () => ({ list: () => [{ botId: "quiet" }] }) as never }, "quiet")).toBe(true);
+    expect(automatedBot({ routines: () => routinesHeld(), calls: () => ({ list: () => [{ botIds: ["b1", "quiet"] }] }) as never }, "quiet")).toBe(true);
+    expect(automatedBot({ routines: () => routinesHeld(), appEvents: () => ({ list: () => [{ botId: "quiet" }] }) as never }, "quiet")).toBe(true);
   });
 });

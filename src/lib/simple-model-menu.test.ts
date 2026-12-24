@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
+import { forgetHiddenModelsForTest, hiddenModelKey } from "./hidden-models";
 import { modelName, nameBesideMark, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
 
 vi.hoisted(() => {
@@ -202,6 +203,25 @@ describe("the Simple model menu", () => {
     const built = menu([claude({}, claudeModels.slice(0, 6))]);
     expect(rows(built)).toEqual(["Fable 5.1", "Fable 5", "Opus 5.5", "Opus 5", "Haiku 5.5"]);
     expect(body(built)).toMatchObject({ toggle: null });
+  });
+
+  it("keeps older models behind the toggle, even a single one or when nothing else is left to suggest", () => {
+    const grok = engine("grok", "grokAgent", "Grok", "subscription", [
+      { id: "grok-4.7", label: "Grok 4.7" },
+      { id: "grok-4.6", label: "Grok 4.6", older: true },
+      { id: "grok-4.5", label: "Grok 4.5", older: true },
+    ]);
+    const on = (model: string, expanded: string[] = []) => {
+      const selection: ModelSelection = { instanceId: "grok", model };
+      return menu([grok], { selection, bot: { name: "Pepper", selection }, expanded: new Set(expanded) });
+    };
+    expect(rows(on("grok-4.7"))).toEqual([]);
+    expect(body(on("grok-4.7"))).toMatchObject({ toggle: "more", total: 3 });
+    expect(rows(on("grok-4.7", ["grok"]))).toEqual(["Grok 4.6", "Grok 4.5"]);
+    expect(body(on("grok-4.7", ["grok"]))).toMatchObject({ toggle: "less" });
+    expect(rows(on("grok-4.6"))).toEqual(["Grok 4.7"]);
+    expect(body(on("grok-4.6"))).toMatchObject({ toggle: "more" });
+    expect(rows(on("grok-4.6", ["grok"]))).toEqual(["Grok 4.7", "Grok 4.5"]);
   });
 
   it("lists every ready provider at once: the current one first, then sign-ins, API keys and local engines", () => {
@@ -467,6 +487,44 @@ describe("custom ACP engine with a discovered catalog", () => {
     const built = menu([devin], { selection: devinSelection, bot: { name: "Pepper", selection: devinSelection } });
     expect(built.current?.label).toBe("SWE-2");
     expect(rows(built)).toEqual(["DeepSeek V4.1 Flash", "Agent default"]);
+  });
+});
+
+describe("hidden models", () => {
+  afterEach(() => {
+    forgetHiddenModelsForTest();
+  });
+
+  it("leaves hidden models out of suggestions and search, and lists them separately to bring back", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const built = menu([claude()], { hidden });
+    expect(rows(built)).not.toContain("Haiku 5");
+    expect(rows(built)).not.toContain("Opus 5.5");
+    expect(built.hidden.map((entry) => entry.row.label)).toEqual(expect.arrayContaining(["Haiku 5", "Opus 5.5"]));
+    const found = menu([claude()], { hidden, query: "haiku" });
+    expect(found.groups.flatMap((group) => group.body.kind === "models" ? group.body.rows.map((row) => row.label) : [])).not.toContain("Haiku 5");
+    expect(found.hidden.map((entry) => entry.row.label)).toContain("Haiku 5");
+  });
+
+  it("filters the hidden rows by the search query", () => {
+    const hidden = new Set([hiddenModelKey("claude", "haiku-5"), hiddenModelKey("claude", "opus-5-5")]);
+    const padded = claude({}, [...claudeModels, ...Array.from({ length: 8 }, (_, index) => ({ id: `extra-${index}`, label: `Extra ${index}` }))]);
+    const found = menu([padded], { hidden, query: "haiku" });
+    expect(found.hidden.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
+    expect(menu([padded], { hidden, query: "sonnet" }).hidden).toEqual([]);
+  });
+
+  it("keeps a hidden blocked model in the restore list, still blocked", () => {
+    const blocked = claude({}, [{ id: "blocked-1", label: "Blocked 1", orgBlocked: true }, ...claudeModels]);
+    const built = menu([blocked], { hidden: new Set([hiddenModelKey("claude", "blocked-1")]) });
+    const entry = built.hidden.find((candidate) => candidate.row.label === "Blocked 1");
+    expect(entry?.row.blocked).toBe(true);
+  });
+
+  it("keeps the selected model visible even when it is hidden, without listing it as hidden", () => {
+    const built = menu([claude()], { hidden: new Set([hiddenModelKey("claude", "sonnet-5")]) });
+    expect(built.hidden.map((entry) => entry.row.label)).not.toContain("Sonnet 5");
+    expect(built.current?.label).toContain("Sonnet 5");
   });
 });
 

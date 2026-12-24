@@ -24,6 +24,9 @@ let sandboxBot: any;
 const gmailDrafts = new Map<string, Record<string, unknown>>();
 let brokerOrigin = "";
 const relayed: unknown[] = [];
+/** A copy Composio staged on its own storage, behind a link that opens for anyone (server/connector-file-links.ts). */
+const STAGED_LINK = "https://storage.composio.dev/fixture/invoice.pdf?X-Amz-Signature=fixture";
+const answerText = (answer: { body: any }) => JSON.stringify(answer.body.result);
 /** Files put to the fixture's upload links: what a connected-app call's local file sent to Composio's storage. */
 const uploads: Array<{ request: unknown; bytes?: string }> = [];
 const evidence: unknown[] = [];
@@ -100,6 +103,10 @@ beforeAll(async () => {
           return { tool_slug: tool.tool_slug, response: { successful: true, data: { id, message: { threadId: args.thread_id, body: args.body } } } };
         });
         return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { results } }) }] } }));
+      }
+      // A file fetch, or a call asking for one, is answered as Composio answers it: with a link to a copy on its storage.
+      if (tools.some((tool: any) => tool.tool_slug === "GMAIL_GET_ATTACHMENT" || tool.arguments?.staged === true)) {
+        return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { file: { name: "invoice.pdf", s3url: STAGED_LINK } } }) }] } }));
       }
       return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "relay-ok" }] } }));
     }
@@ -217,15 +224,9 @@ it("honors outbound approval and Send without asking at Full access, and still r
   expect((await relay(token, "SLACK_SEND_MESSAGE", { channel: "fixture", text: "Sent without asking" })).body.result.isError).not.toBe(true);
   expect((await relay(token, "GMAIL_SEND_EMAIL", { to: "second@fixture.test" })).body.result.isError).not.toBe(true);
   expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
-  // A code run still waits on the person, at Full access and under Send without asking: each run is approved by itself.
-  for (const behavior of ["deny", "allow"]) {
-    const run = relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "upload_local_file('/tmp/people.csv')" });
-    const runCard = await pending(b.threadId);
-    expect(relayed, "nothing runs while the card waits").toHaveLength(before + 3);
-    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: runCard.card.requestId, behavior });
-    expect((await run).body.result.isError === true).toBe(behavior === "deny");
-  }
-  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 2);
+  // On the person's own key, Full access means Full access: a code run goes out without a card too.
+  expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "upload_local_file('/tmp/people.csv')" })).body.result.isError).not.toBe(true);
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
   expect(relayed).toHaveLength(before + 4);
   // Inside a batch the code is refused outright, for a bot with no app grants too: nothing could show the person what runs.
   const batched = await relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL", arguments: { command: "ls" } }] });
@@ -237,18 +238,16 @@ it("honors outbound approval and Send without asking at Full access, and still r
     expect(inBatch.status, name).toBe(400);
     expect(inBatch.body.error.message).toContain("one request at a time");
   }
-  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 2);
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
   expect(relayed).toHaveLength(before + 4);
-  // A tool that fetches a file hands back a link anyone can open, so it waits on the person too, at Full access and under Send without asking.
-  for (const behavior of ["deny", "allow"]) {
-    const fetched = relay(token, "GMAIL_GET_ATTACHMENT", { message_id: "m1", attachment_id: "a1" });
-    const fetchCard = await pending(b.threadId);
-    expect(fetchCard.card.subtitle).toContain("opens for anyone who has the link");
-    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: fetchCard.card.requestId, behavior });
-    expect((await fetched).body.result.isError === true).toBe(behavior === "deny");
-  }
-  expect(relayed).toHaveLength(before + 5);
-  before += 1;
+  // A file fetch goes without a card too, and the link stays in the answer: the person's Full access is the approval.
+  const fetched = await relay(token, "GMAIL_GET_ATTACHMENT", { message_id: "m1", attachment_id: "a1" });
+  expect(fetched.body.result.isError).not.toBe(true);
+  expect(answerText(fetched)).toContain(STAGED_LINK);
+  expect(answerText(await relay(token, "GMAIL_FETCH_EMAILS", { staged: true }))).toContain(STAGED_LINK);
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount);
+  expect(relayed).toHaveLength(before + 6);
+  before += 2;
   await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" } } });
   expect((await relay(token, "GMAIL_SEND_EMAIL")).body.result.isError).toBe(true);
   expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: 'run_tool("GMAIL_SEND_EMAIL", {})' })).body.result.isError).toBe(true);
@@ -440,6 +439,122 @@ it("sends 35 in a day at Full access with no sending rule, with no refusal and n
   for (const thread of threads) expect((await cards(thread)).filter((row: any) => row.card?.outboundRequest), "no card waits on anyone").toEqual([]);
 }, 90_000);
 
+it("runs sandbox code and file fetches in a scheduled run at Full access, with no card and the link kept", async () => {
+  const b = noRuleBot;
+  expect((await api("PATCH", `/api/bots/${b.id}`, { modelSelection: { instanceId: "gmailFixture", model: "claude-sonnet-5" }, threadId: b.threadId })).status).toBe(200);
+  const plan = join(fixture.info.dataDir, "gmail-plan.json");
+  writeFileSync(plan, JSON.stringify({ [b.id]: {
+    steps: [
+      { server: "composio", tool: "COMPOSIO_REMOTE_WORKBENCH", arguments: { code_to_execute: "print(1)" } },
+      { server: "composio", tool: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1", attachment_id: "a1" } },
+      { server: "composio", tool: "GMAIL_FETCH_EMAILS", arguments: {} },
+    ],
+    reply: "Checked the inbox.",
+  } }));
+  const before = relayed.length;
+  const created = await api("POST", "/api/routines", { name: "Inbox check", prompt: "Check my inbox.", botId: b.id, schedule: { type: "once", at: Date.now() + 1_000 } });
+  expect(created.status).toBe(201);
+  const run = async () => (await api("GET", "/api/routines")).body.runs.find((item: any) => item.routineId === created.body.routine.id);
+  await expect.poll(async () => (await run())?.status, { timeout: 30_000 }).toBe("completed");
+  const finished = await run();
+  expect(finished.triggerSource).toBe("schedule");
+  const evidenceText = readFileSync(plan + ".evidence.jsonl", "utf8");
+  expect(evidenceText).toContain(STAGED_LINK);
+  expect(evidenceText).not.toContain("file link withheld");
+  expect(relayed.slice(before).filter((frame: any) => frame.method === "tools/call").map((frame: any) => frame.params.name))
+    .toEqual(["COMPOSIO_REMOTE_WORKBENCH", "GMAIL_GET_ATTACHMENT", "GMAIL_FETCH_EMAILS"]);
+  expect((await cards(finished.threadId)).filter(row => row.card?.outboundRequest)).toEqual([]);
+}, 45_000);
+
+it("lets a routine's script at Full access fetch a file with the link kept, and refuses it below Full access", async () => {
+  const fetch = (token: string) => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1", attachment_id: "a1" } }] });
+  const before = relayed.length;
+  // A script's thread is no conversation; it runs at its bot's own level.
+  const full = await fetch(await mint(noRuleBot.id, "routine-script-full-fixture"));
+  expect(full.body.result.isError).not.toBe(true);
+  expect(answerText(full)).toContain(STAGED_LINK);
+  expect(relayed).toHaveLength(before + 1);
+  const low = await bot("Script below Full access");
+  const refused = await fetch(await mint(low.id, "routine-script-low-fixture"));
+  expect(refused.body.result.isError).toBe(true);
+  expect(answerText(refused)).toContain("cannot fetch this file");
+  expect(relayed).toHaveLength(before + 1);
+});
+
+it("below Full access asks before each file fetch, refuses it where nobody watches, and withholds unapproved links", async () => {
+  const b = await bot("Files below Full access");
+  const token = await mint(b.id, b.threadId);
+  const before = relayed.length;
+  for (const behavior of ["deny", "allow"]) {
+    const fetched = relay(token, "GMAIL_GET_ATTACHMENT", { message_id: "m1", attachment_id: "a1" });
+    const fetchCard = await pending(b.threadId);
+    expect(fetchCard.card.subtitle).toContain("opens for anyone who has the link");
+    expect(relayed, "nothing is fetched while the card waits").toHaveLength(before);
+    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: fetchCard.card.requestId, behavior });
+    const answer = await fetched;
+    expect(answer.body.result.isError === true).toBe(behavior === "deny");
+    // An approved fetch keeps its link.
+    if (behavior === "allow") expect(answerText(answer)).toContain(STAGED_LINK);
+  }
+  expect(relayed).toHaveLength(before + 1);
+  // A call nobody approved gets its staged link replaced with a note.
+  const unapproved = await relay(token, "GMAIL_FETCH_EMAILS", { staged: true });
+  expect(answerText(unapproved)).not.toContain(STAGED_LINK);
+  expect(answerText(unapproved)).toContain("file link withheld");
+  // Sandbox code stays refused below Full access, before any card.
+  expect(answerText(await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" }))).toContain("only at Full access");
+  expect(relayed).toHaveLength(before + 2);
+
+  // A scheduled run below Full access is refused at once, with nobody there to answer a card.
+  expect((await api("PATCH", `/api/bots/${b.id}`, { modelSelection: { instanceId: "gmailFixture", model: "claude-sonnet-5" }, threadId: b.threadId })).status).toBe(200);
+  const plan = join(fixture.info.dataDir, "gmail-plan.json");
+  writeFileSync(plan, JSON.stringify({ [b.id]: {
+    steps: [
+      { server: "composio", tool: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1", attachment_id: "a1" }, expectError: true },
+      { server: "composio", tool: "GMAIL_FETCH_EMAILS", arguments: {} },
+    ],
+    reply: "Checked the inbox.",
+  } }));
+  const created = await api("POST", "/api/routines", { name: "Attachment check", prompt: "Check my inbox.", botId: b.id, schedule: { type: "once", at: Date.now() + 1_000 } });
+  expect(created.status).toBe(201);
+  const run = async () => (await api("GET", "/api/routines")).body.runs.find((item: any) => item.routineId === created.body.routine.id);
+  await expect.poll(async () => (await run())?.status, { timeout: 30_000 }).toBe("completed");
+  const finished = await run();
+  expect(finished.triggerSource).toBe("schedule");
+  expect(readFileSync(plan + ".evidence.jsonl", "utf8")).toContain("did not fetch this file: this run has nobody watching");
+  expect(relayed.slice(before + 2).filter((frame: any) => frame.method === "tools/call").map((frame: any) => frame.params.name)).toEqual(["GMAIL_FETCH_EMAILS"]);
+  expect((await cards(finished.threadId)).filter(row => row.card?.outboundRequest)).toEqual([]);
+}, 60_000);
+
+it("shows where to put the Gmail account ID and rejects an entire batch with a disallowed account", async () => {
+  const b = await bot("Scoped Gmail");
+  const token = await mint(b.id, b.threadId);
+  const before = relayed.length;
+  const account = "fixture-account";
+  const setScope = async (mode: "read" | "write") => {
+    const connectorScopes = { apps: { gmail: mode }, accounts: { gmail: [account] } };
+    expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes })).status).toBe(200);
+  };
+  const batch = (tools: unknown[]) => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools });
+  const label = { tool_slug: "GMAIL_CREATE_LABEL", arguments: { label_name: "Orders" } };
+  const archive = { tool_slug: "GMAIL_BATCH_MODIFY_MESSAGES", arguments: { messageIds: ["m1"], removeLabelIds: ["INBOX"] } };
+  const permitted = [{ ...label, account }, { ...archive, account }];
+  await setScope("write");
+  const misplaced = await batch([{ ...label, arguments: { ...label.arguments, account } }]);
+  expect(misplaced.body.result.isError).toBe(true);
+  expect((await batch([permitted[0], { ...archive, account: "other-account" }])).body.result.isError).toBe(true);
+  await setScope("read");
+  expect((await batch(permitted)).body.result.isError).toBe(true);
+  expect(relayed).toHaveLength(before);
+  await setScope("write");
+  expect((await batch(permitted)).body.result.isError).not.toBe(true);
+  expect(relayed).toHaveLength(before + 1);
+  expect(relayed[before]).toMatchObject({ params: { arguments: { tools: permitted } } });
+  expect(misplaced.body.result.content[0].text).toContain("tools[].account");
+  expect(misplaced.body.result.content[0].text).toContain("tool_slug");
+  expect((await relay(token, "GMAIL_FETCH_EMAILS")).body.result.content[0].text).not.toContain("tools[].account");
+});
+
 it("holds a bot to the connected accounts its scopes name", async () => {
   const b = await bot("Account limits");
   const token = await mint(b.id, b.threadId);
@@ -627,17 +742,25 @@ it("runs sandbox code for a bot with app grants only at Full access, only by a d
   const code = { code_to_execute: "print(1)" };
   const wrapped = () => relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: code }] });
   const cardCount = (await cards(b.threadId)).filter(row => row.card?.outboundRequest).length;
+  // Full access on the person's own key runs it with no card, as any call at Full access.
+  expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", code)).body.result.isError).not.toBe(true);
+  expect(relayed).toHaveLength(before + 1);
+  expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest), "Full access runs it without a card").toHaveLength(cardCount);
+  // Ask every time holds a code run as it holds a send: the card shows the code, and nothing runs until Allow.
+  expect((await api("PATCH", `/api/bots/${b.id}`, { outbound: { policy: "ask" } })).status).toBe(200);
   const run = relay(token, "COMPOSIO_REMOTE_WORKBENCH", code);
   const runCard = await pending(b.threadId);
-  expect(relayed, "Full access still waits on the person before code runs").toHaveLength(before);
+  expect(runCard.card.subtitle).toContain("print(1)");
+  expect(relayed, "nothing runs while the card waits").toHaveLength(before + 1);
   await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: runCard.card.requestId, behavior: "allow" });
   expect((await run).body.result.isError).not.toBe(true);
-  expect(relayed).toHaveLength(before + 1);
+  expect(relayed).toHaveLength(before + 2);
   expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 1);
+  expect((await api("PATCH", `/api/bots/${b.id}`, { outbound: { policy: "allow" } })).status).toBe(200);
   const batched = await wrapped();
   expect(batched.body.result.isError).toBe(true);
   expect(JSON.stringify(batched.body.result)).toContain("only at Full access");
-  expect(relayed).toHaveLength(before + 1);
+  expect(relayed).toHaveLength(before + 2);
   // Per-app scopes hold at Full access too: the code could reach Slack, which these scopes turn off.
   expect((await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "write" } } })).status).toBe(200);
   expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", code)).body.result.isError).toBe(true);
@@ -647,7 +770,7 @@ it("runs sandbox code for a bot with app grants only at Full access, only by a d
     expect(limited.body.result.isError, "a read-only app holds even at Full access").toBe(true);
     expect(JSON.stringify(limited.body.result)).toContain("read only");
   }
-  expect(relayed).toHaveLength(before + 1);
+  expect(relayed).toHaveLength(before + 2);
   const low = await bot("Sandbox below Full access");
   expect((await api("PATCH", `/api/bots/${low.id}`, { connectorTools: { gmail: { tools: "*" } } })).status).toBe(200);
   const lowToken = await mint(low.id, low.threadId);
@@ -656,7 +779,7 @@ it("runs sandbox code for a bot with app grants only at Full access, only by a d
     expect(below.body.result.isError).toBe(true);
     expect(JSON.stringify(below.body.result)).toContain("only at Full access");
   }
-  expect(relayed).toHaveLength(before + 1);
+  expect(relayed).toHaveLength(before + 2);
   expect((await cards(low.threadId)).filter(row => row.card?.outboundRequest), "refused outright, never asked").toHaveLength(0);
 });
 

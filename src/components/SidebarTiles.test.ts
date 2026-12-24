@@ -1,4 +1,6 @@
 import { Children, createElement, isValidElement, type KeyboardEvent, type MemoExoticComponent, type ReactElement, type ReactNode } from "react";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +20,7 @@ const bot = (extra: Partial<Bot> = {}): Bot => ({
   id: "mausbot", threadId: "t", name: "MausBot", title: "", description: "", notifications: true, color: "chrome",
   unread: false, modelSelection: { instanceId: "fake", model: "m" }, messages: [], ...extra,
 });
+const STYLES = join(import.meta.dirname, "..");
 const dispatch = vi.fn();
 const onMenu = vi.fn();
 const props = (candidate: Bot, selected = false) => botRowProps({ ...initialState, bots: [candidate], selectedId: selected ? candidate.id : "", activeView: "chat" }, dispatch, candidate, { density: "comfortable", query: "", onMenu });
@@ -59,24 +62,39 @@ describe("the sidebar tiles", () => {
     expect(tileHtml({}, true)).not.toContain('data-testid="chief-badge"');
   });
 
-  it("fills the selected tile and marks it current, shows working and waiting as a dot on the avatar, and unread only in its name", () => {
+  it("fills the selected tile and marks it current and shows working and waiting as a dot on the avatar", () => {
     const selected = renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true }));
     expect(selected).toContain('aria-current="page"');
     expect(selected).toContain("[--tile:var(--color-raised)]");
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ busy: true }))))).toContain('data-testid="working-dot"');
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ activity: "waiting-on-you" }))))).toContain('data-testid="waiting-dot"');
-    const unread = renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ unread: true }))));
-    expect(unread).not.toContain('data-testid="unread-dot"');
-    expect(unread).toContain('aria-label="MausBot · Unread"');
   });
 
-  it("rests a face that is neither open nor needs the person, on a tile and on a row", () => {
-    const rests = (html: string) => html.includes("data-face-rest");
-    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, props(bot()))))).toBe(true);
-    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true })))).toBe(false);
-    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ activity: "waiting-on-you" })))))).toBe(false);
-    expect(rests(renderToStaticMarkup(createElement(BotListItem, props(bot()))))).toBe(true);
-    expect(rests(renderToStaticMarkup(createElement(BotListItem, props(bot({ activity: "waiting-on-you" })))))).toBe(false);
+  it("marks unread on pinned tiles and keeps it in the main tile's accessible name only", () => {
+    const render = (primary: boolean, extra: Partial<Bot> = {}) =>
+      renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot({ unread: true, pinned: !primary, ...extra })), primary }));
+    const pinned = render(false);
+    expect(pinned).toMatch(/data-testid="unread-dot" aria-hidden="true" class="[^"]*\bbg-accent\b/);
+    expect(pinned).toContain('aria-label="MausBot · Unread"');
+    const main = render(true);
+    expect(main).not.toContain('data-testid="unread-dot"');
+    expect(main).toContain('aria-label="MausBot · Unread"');
+    expect(render(false, { unread: false })).not.toContain('data-testid="unread-dot"');
+    expect(render(false, { activity: "waiting-on-you" })).toContain('data-testid="waiting-dot"');
+    expect(render(false, { busy: true })).toContain('data-testid="working-dot"');
+    expect(render(false, { waitingForTeammates: true })).toContain('data-testid="teammate-wait-dot"');
+  });
+
+  it("shows every bot face at full strength on a tile and on a row, open or not", () => {
+    const faded = /data-face-rest|\b(?:grayscale|saturate-\d+)\b/;
+    for (const html of [
+      renderToStaticMarkup(createElement(SidebarBotTile, props(bot()))),
+      renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true })),
+      renderToStaticMarkup(createElement(BotListItem, props(bot()))),
+      renderToStaticMarkup(createElement(BotListItem, props(bot(), true))),
+    ]) expect(html).not.toMatch(faded);
+    const css = readdirSync(STYLES).filter((name) => name.endsWith(".css")).map((name) => readFileSync(join(STYLES, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+    expect(css, "no stylesheet rests bot faces").not.toMatch(/\[data-[\w-]*face[\w-]*\][^{}]*\{[^}]*\b(?:opacity|filter)\s*:/);
   });
 
   it("shows a failed last turn as a red dot on the tile and on a Simple row, never the orange waiting one", () => {

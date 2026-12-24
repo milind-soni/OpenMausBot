@@ -268,7 +268,7 @@ export function UpdateCard({
             aria-valuemax={100}
             aria-valuenow={percent}
           >
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${percent}%` }} />
+            <div className="ui-progress-value h-full rounded-full bg-accent" style={{ transform: `scaleX(${percent / 100})` }} />
           </div>
         )}
 

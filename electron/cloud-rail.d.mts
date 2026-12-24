@@ -14,6 +14,8 @@ export interface RailPlace {
   named?: true;
   /** It opens once this bot, in the workspace that runs now, finishes what it is doing (empty: the bot isn't named). */
   settling?: string;
+  /** Its server installs a restored backup as it starts. */
+  restoring?: true;
   /** With several accounts signed in here: which group it is in (a divider stands between groups). None with one account. */
   group?: string;
   /** With several accounts signed in here: the address of the account it belongs to. Only the rail's own page gets this. */
@@ -87,6 +89,7 @@ export type AddCloudView =
     supported: boolean;
     canAdd: boolean;
     blocked?: import("./cloud-account.mjs").CloudAddBlock;
+    /** What may be bought, a team plan's trial as adding one starts it (see `trialUnknown`). */
     offer: import("./cloud-home.mjs").CloudOffer | null;
     /** How many Clouds of their own they have: the next one is suggested as "Cloud {count + 1}". */
     count: number;
@@ -101,5 +104,5 @@ export type AddCloudView =
   };
 export declare const PROFILE_PLACE: "profile:";
 /** main's own circles: each as the page sees it, plus the Cloud main acts on for it (never sent to a page). */
-export declare function railPlaces(input: { saved: { environments: any[]; activeId: string }; home?: string | null; mine?: string | null; state?: unknown; offers?: (entry: any) => boolean; waiting?: (id: string) => boolean; accounts?: any[]; profiles?: Array<{ id: string; name?: string | null; color?: string | null; swatch?: string | null; active?: boolean; settling?: string }>; computerSettling?: string | null }): Array<RailPlace & { cloudId?: string }>;
+export declare function railPlaces(input: { saved: { environments: any[]; activeId: string }; home?: string | null; mine?: string | null; state?: unknown; offers?: (entry: any) => boolean; waiting?: (id: string) => boolean; accounts?: any[]; profiles?: Array<{ id: string; name?: string | null; color?: string | null; swatch?: string | null; active?: boolean; settling?: string }>; computerSettling?: string | null; restoring?: string | null }): Array<RailPlace & { cloudId?: string }>;
 export declare function addCloudView(state: unknown, offer: import("./cloud-home.mjs").CloudOffer | null): AddCloudView;

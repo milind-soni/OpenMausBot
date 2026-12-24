@@ -5,13 +5,10 @@ import type { PrivacyConfig } from "../../shared/privacy";
 import type { ConfigStatus } from "@/state/config-status";
 import { api } from "@/state/api";
 import { setAnalyticsEnabled } from "./analytics";
-import { onUsageDataChange, remoteIconsAllowed, usageDataOn } from "./usage-data";
+import { onUsageDataChange, usageDataOn } from "./usage-data";
 
-/** "Share usage data and fetch website icons" as it stands on this page, kept current. */
+/** "Share usage data" as it stands on this page, kept current. */
 export const useUsageDataOn = (): boolean => useSyncExternalStore(onUsageDataChange, usageDataOn, usageDataOn);
-
-/** Website icons may be fetched now, kept current. */
-export const useRemoteIcons = (): boolean => useSyncExternalStore(onUsageDataChange, remoteIconsAllowed, remoteIconsAllowed);
 
 async function savePrivacy(privacy: PrivacyConfig): Promise<ConfigStatus> {
   return api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ privacy }), signal: AbortSignal.timeout(10_000) });

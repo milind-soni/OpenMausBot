@@ -37,9 +37,9 @@ On Starter the plan's own limit of 2 still applies; the lower of the two wins.
 ### What `on` holds
 
 1. Every turn asks for a place, also one whose engine is still running from the
-   turn before, and also a burst's.
+   turn before, and also a swarm's.
 2. Work that is not a person's own (a routine, a webhook, a bot handing work to
-   a bot, a burst) holds at most N-1 places. With N = 2 that is one.
+   a bot, a swarm) holds at most N-1 places. With N = 2 that is one.
 3. A person's own turn goes ahead of all such work that is waiting, however
    long that work has waited. Without this limit, a bot's turn that has waited
    five minutes takes its place by arrival; under it, it does not.
@@ -67,10 +67,10 @@ was added.
 - **At N = 2 one stuck bot turn holds the only bot place.** A bot turn that is
   parked, for example on an approval nobody answers, keeps every routine,
   webhook and hand-off on that Cloud waiting until it ends.
-- **A burst is cut to N-1 at once.** On 8 GB with 8 CPUs that is 7 where the
+- **A swarm is cut to N-1 at once.** On 8 GB with 8 CPUs that is 7 where the
   plan allows 25.
 - **Starter and Personal are stricter than today.** On a small Cloud N is low
-  (2 on 2 GB): bot work gets one place, bursts count, and a running engine no
+  (2 on 2 GB): bot work gets one place, swarms count, and a running engine no
   longer lets a turn in.
 - The line has no length limit and work in it is never dropped. A later change
   adds both for work that is not a person's own.
@@ -78,7 +78,7 @@ was added.
   report's `room`.
 - A turn held only by rule 2 reads "this server runs N tasks at once": the
   whole number, not the N-1 its kind may hold.
-- On Starter, a burst's turns now count against the plan's 2, and work that is
+- On Starter, a swarm's turns now count against the plan's 2, and work that is
   not a person's own gets one of the two.
 - Engine kinds the memory gate does not wrap are neither counted nor held.
 
@@ -105,7 +105,7 @@ The signed health report carries one more key, `turnCap`, beside `room`. It is
 | `hour` | The clock hour so far; `at` is its start. |
 | `last` | The clock hour before, or `null` if the home did not run through it. |
 | `boot` | The same counts since the server started. They never fall, so the difference between two reads is what happened between them. |
-| `peak` | The most turns at once in the hour. Bursts and turns on a running engine are counted. |
+| `peak` | The most turns at once in the hour. Swarms and turns on a running engine are counted. |
 | `turns` | Turns started. |
 | `personWaits`, `botWaits` | Turns that started when all N places were taken: a person's own, and the rest. |
 | `botHeld` | Turns that started with a place free that only a person's turn may take. These are not in `botWaits`. |

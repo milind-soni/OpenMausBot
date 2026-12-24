@@ -591,7 +591,9 @@ describe("files on this computer while the bot works elsewhere", () => {
 
   it("tells a bot that can switch to offer it in one line and call select_computer, with the person's own way if that is refused", () => {
     const text = thisComputerSwitch({ place: "vm", bot: "Ada", canSelect: true });
-    expect(text).toBe("This bot works on its Private desktop, not on this computer. To use files on this computer, switch it to This computer: "
+    expect(text).toBe("This bot works on its Private desktop, not on this computer. "
+      + "For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. "
+      + "To use this computer's OpenMausBot desktop or file tools, switch it to This computer: "
       + "say so in one line, call select_computer with surface \"local\", then end your turn; the request continues on this computer by itself, "
       + "and the person allows it with one tap unless they gave you Full access. "
       + "If select_computer refuses, ask the person to open Bot's screen in this chat and choose This computer under “Where Ada works”. "
@@ -637,6 +639,42 @@ describe("files on this computer while the bot works elsewhere", () => {
     expect(surfacePrompt({ computer: "cloud", browser: true }, { canSelect: true, cloudHome: true, ...ON_PRIVATE_DESKTOP })).not.toContain(sentence);
     expect(surfacePrompt({ computer: "vm", browser: false }, { botOpened: true, ...ON_PRIVATE_DESKTOP })).not.toContain(sentence);
     expect(surfacePrompt({ computer: "vm", browser: true }, { canSelect: true })).not.toContain(sentence);
+  });
+
+  it.each(["linux", "darwin", "win32"] as const)("keeps authorized native file access separate from computer selection on %s", (platform) => {
+    for (const canSelect of [false, true]) {
+      for (const computer of [null, "vm", "cloud"] as const) {
+        for (const browser of [false, true]) {
+          for (const lentToServer of [undefined, [{ name: "Studio", platform: "darwin" as const }]]) {
+            const text = surfacePrompt({ computer, browser }, {
+              canSelect, pinned: computer ?? (browser ? "browser" : undefined),
+              thisComputer: { bot: "Ada", platform }, lentToServer,
+            });
+            expect(text).toContain("when they can already access the requested files within their existing sandbox and permissions");
+            expect(text).toContain("a local path alone does not require switching computers");
+            expect(text).toContain("To use this computer's OpenMausBot desktop or file tools, switch it to This computer:");
+            expect(text).not.toContain("To use files on this computer, switch");
+            if (canSelect) expect(text).toContain('call select_computer with surface "local", then end your turn');
+            else expect(text).not.toContain('call select_computer with surface "local"');
+            if (computer) expect(text).toContain(`This conversation is pinned to ${computer === "vm" ? "the Local VM" : "the cloud computer"}`);
+            if (lentToServer) expect(text).toContain("reach it only through shared_computer");
+            if (!computer && browser) expect(text).toContain("your own shell and file tools still work for ordinary code and file tasks");
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps native-file switch advice out of local, Cloud-home and report-back prompts", () => {
+    for (const browser of [false, true]) {
+      for (const opts of [{}, { cloudHome: true }, { botOpened: true }]) {
+        const text = surfacePrompt({ computer: opts.cloudHome ? "cloud" : opts.botOpened ? "vm" : "local", browser }, { ...ON_PRIVATE_DESKTOP, ...opts });
+        expect(text).not.toContain("a local path alone does not require switching computers");
+        expect(text).not.toContain("To use this computer's OpenMausBot desktop or file tools");
+        if (opts.botOpened) expect(text).toContain("tell the bot that gave you this job which place you need and end your turn");
+        if (opts.cloudHome) expect(text).toContain("the user's own computer cannot be reached from here");
+      }
+    }
   });
 
   it("recognises a path only this computer's own disk has, by the platform it runs on", () => {

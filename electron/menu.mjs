@@ -1,8 +1,26 @@
 // Electron has no role for the macOS Preferences… item, so it is built explicitly.
 import { Menu, app } from "electron";
 import nativeText from "./native-text.cjs";
+import { menuPage } from "./place-page.mjs";
 
 const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
+
+// Reload, Developer Tools and zoom are not roles: a role acts on whatever page has focus, and the place's page must stay
+// reachable when the window's own page is not it. Each item does what Electron 43's role does (menu-item-roles.ts), with
+// its accelerator, on the page place-page.mjs names; `owner`: a focused DevTools acts on the page it inspects.
+// They read the focused page through main's installPlacePage: a menu built without it (a script) does nothing there.
+const PAGE_COMMANDS = {
+  reload: { accelerator: () => "CmdOrCtrl+R", owner: true, act: (page) => page.reload() },
+  forceReload: { accelerator: () => "Shift+CmdOrCtrl+R", owner: true, act: (page) => page.reloadIgnoringCache() },
+  toggleDevTools: { accelerator: (isMac) => (isMac ? "Alt+Command+I" : "Ctrl+Shift+I"), owner: true, act: (page) => page.toggleDevTools() },
+  resetZoom: { accelerator: () => "CommandOrControl+0", owner: false, act: (page) => { page.zoomLevel = 0; } },
+  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { page.zoomLevel += 0.5; } },
+  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { page.zoomLevel -= 0.5; } },
+};
+const pageCommand = (t, name, key, isMac) => {
+  const { accelerator, owner, act } = PAGE_COMMANDS[name];
+  return { id: name, label: t(key), accelerator: accelerator(isMac), click: () => { const page = menuPage(owner); if (page) act(page); } };
+};
 
 // Electron 43's role labels are English only (lib/browser/api/menu-item-roles.ts), so each role menu is written out
 // with Electron's own items and order, and a label on every item.
@@ -40,15 +58,15 @@ function roleMenus(t, isMac) {
     role: "viewMenu",
     label: t("native.role.view"),
     submenu: [
-      role(t, "reload", "native.role.reload"),
-      role(t, "forceReload", "native.role.forceReload"),
-      role(t, "toggleDevTools", "native.role.toggleDevTools"),
+      pageCommand(t, "reload", "native.role.reload", isMac),
+      pageCommand(t, "forceReload", "native.role.forceReload", isMac),
+      pageCommand(t, "toggleDevTools", "native.role.toggleDevTools", isMac),
       { type: "separator" },
-      role(t, "resetZoom", "native.role.actualSize"),
-      role(t, "zoomIn", "native.role.zoomIn"),
+      pageCommand(t, "resetZoom", "native.role.actualSize", isMac),
+      pageCommand(t, "zoomIn", "native.role.zoomIn", isMac),
       // Electron's Zoom In key is Ctrl+Plus (Ctrl+Shift+=), so the unshifted =/+ key needs its own hidden item off macOS.
-      ...(isMac ? [] : [{ ...role(t, "zoomIn", "native.role.zoomIn"), accelerator: "CommandOrControl+=", visible: false }]),
-      role(t, "zoomOut", "native.role.zoomOut"),
+      ...(isMac ? [] : [{ ...pageCommand(t, "zoomIn", "native.role.zoomIn", isMac), id: "zoomInEquals", accelerator: "CommandOrControl+=", visible: false }]),
+      pageCommand(t, "zoomOut", "native.role.zoomOut", isMac),
       { type: "separator" },
       role(t, "togglefullscreen", "native.role.toggleFullScreen"),
     ],
@@ -115,7 +133,7 @@ const serverRows = (places, folders, how) => {
  * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
  *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, pointAt = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const saved = (id) => environments.find((e) => e.id === id) ?? null;
@@ -177,6 +195,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     submenu: [
       role(t, "about", "native.role.about", { app: app.name }),
       settings,
+      // Show and tell, while it runs: the crosshair without the keys.
+      ...(pointAt ? [{ id: "point-at-something", label: t("native.menu.pointAt"), click: () => pointAt() }] : []),
       ...fileItems,
       ...atLogin,
       { type: "separator" },

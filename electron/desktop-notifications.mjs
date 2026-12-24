@@ -5,6 +5,7 @@
 
 import { execFile as nodeExecFile } from "node:child_process";
 import nodeFs from "node:fs";
+import { pageOf } from "./place-page.mjs";
 
 const ID = /^[\w-]{1,128}$/;
 const TEXT_LIMIT = 1024;
@@ -120,7 +121,7 @@ export function installDesktopNotifications({
     settings: Object.hasOwn(SETTINGS_URL, platform),
   });
 
-  const page = () => { const win = window(); return win && !win.isDestroyed() ? win.webContents : null; };
+  const page = () => { const win = window(); return win && !win.isDestroyed() ? pageOf(win) : null; };
   /** The origin of the page on screen, null while one is loading. */
   const shownOrigin = () => { const contents = page(); return contents && !contents.isLoadingMainFrame() ? originOf(contents.getURL()) : null; };
   /** The window's own page may ask, in its main frame: never the rail, a viewer or a frame inside a page. */
@@ -156,13 +157,33 @@ export function installDesktopNotifications({
     const { title, body, tag, silent, picture, botId, threadId } = note;
     if (!text(title) || !ID.test(String(botId)) || !ID.test(String(threadId))) return false;
     const key = `${origin}\n${text(tag) || threadId}`;
+    const frame = event.senderFrame;
     const image = await pictureOf(origin, picture);
-    const shown = new Notification({ title: text(title), body: text(body), silent: silent === true, ...(image ? { icon: image } : {}) });
+    const denial = note.denial;
+    const canDeny = (platform === "darwin" || platform === "win32") && denial && denial.threadId === threadId
+      && typeof threadId === "string" && typeof denial.messageId === "string" && ID.test(denial.messageId)
+      && typeof denial.requestId === "string" && /^[\x21-\x7e]{1,256}$/.test(denial.requestId) && text(denial.label).trim();
+    const shown = new Notification({
+      title: text(title), body: text(body), silent: silent === true, ...(image ? { icon: image } : {}),
+      ...(canDeny ? { actions: [{ type: "button", text: text(denial.label).trim().slice(0, 40) }] } : {}),
+    });
     const replaced = live.get(key);
     live.set(key, shown);
     replaced?.close();
-    shown.on("close", () => { if (live.get(key) === shown) live.delete(key); });
+    shown.on("close", (details) => {
+      // Electron 43 can emit timedOut while the toast is still actionable in Windows Action Center.
+      if (canDeny && platform === "win32" && details?.reason === "timedOut") return;
+      if (live.get(key) === shown) live.delete(key);
+    });
     shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId }); });
+    if (canDeny) {
+      shown.on("action", (details, legacyIndex) => {
+        if (live.get(key) !== shown || (details?.actionIndex ?? legacyIndex) !== 0) return;
+        live.delete(key);
+        if (shownOrigin() !== origin || page()?.mainFrame !== frame) return bring(origin, { botId, threadId });
+        page()?.send("desktop-notifications:deny", { threadId, requestId: denial.requestId, messageId: denial.messageId });
+      });
+    }
     watch(shown);
     shown.show();
     return true;

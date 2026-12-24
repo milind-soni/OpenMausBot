@@ -149,6 +149,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   const settings = () => {
     try {
       const saved = JSON.parse(readFileSync(settingsFile(), "utf8"));
+      if (saved.external) return { external: saved.external };
       return { inUse: typeof saved.inUse === "string" && voiceModel(saved.inUse) ? saved.inUse : null };
     } catch {
       return { inUse: null };
@@ -160,8 +161,9 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
   };
 
   function state() {
-    const { inUse } = settings();
+    const { inUse, external } = settings();
     return {
+      ...(external ? { external: external.engine === "whisper" ? "whisper" : external.engine === "parakeet" ? "parakeet" : "unknown" } : {}),
       inUse: inUse && installed(voiceModel(inUse)) ? inUse : null,
       models: VOICE_MODELS.map((model) => {
         const job = installs.get(model.id);
@@ -206,10 +208,9 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     installed: (id) => Boolean(voiceModel(id) && installed(voiceModel(id))),
     /** Whether the person, or a first use, has ever installed, chosen or deleted a model here. */
     chosen: () => existsSync(settingsFile()),
-    /** The model in use and its folder, if one is installed. */
     inUse() {
-      const { inUse } = state();
-      return inUse ? { ...voiceModel(inUse), folder: path.join(dir, inUse) } : null;
+      const { inUse } = settings();
+      return inUse && installed(voiceModel(inUse)) ? { ...voiceModel(inUse), folder: path.join(dir, inUse) } : null;
     },
     /** Downloads the model; the promise ends when it is in, cancelled or failed. A cancelled or cut-off download keeps
      * what it fetched, and the next install goes on from there. */
@@ -224,7 +225,8 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
         tick: () => { const now = Date.now(); if (now - last > 250) { last = now; onChange(); } } };
       job.promise = run(model, job).then(() => {
         installs.delete(id);
-        if (use || !settings().inUse) save({ ...settings(), inUse: id });
+        const current = settings();
+        if (!current.external && (use || !current.inUse)) save({ inUse: id });
         log(`voice model ${id} installed`);
         onChange();
         return true;
@@ -269,7 +271,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     /** `null`: the system's own recognizer for every mic. */
     use(id) {
       if (id !== null && !(voiceModel(id) && installed(voiceModel(id)))) return;
-      save({ ...settings(), inUse: id });
+      save({ inUse: id });
       onChange();
     },
     close() {

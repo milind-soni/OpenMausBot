@@ -70,11 +70,13 @@ function profiles(): Record<string, Record<string, string>> {
   for (const name of ["default", "skills+shared+voice"]) all[`${name}+mausbot`] = { ...all[name]!, OMB_MAUSBOT: "1" };
   all["default+no-computer-pick"] = { ...all.default!, OMB_COMPUTER_SELECTION: "0" };
   for (const name of ["default", "non-chief"]) all[`${name}+room`] = { ...all[name]!, OMB_COMPUTER_SELECTION: "0", OMB_ROOM: "1" };
+  all["default+room+meeting"] = { ...all["default+room"]!, OMB_ROOM_MEETING: "1" };
   all["default+images"] = { ...all.default!, OMB_IMAGE_GENERATION: "1" };
   all["skills+shared+voice+x+team+images+hosting"] = { ...all["skills+shared+voice+x+team+images"]!, OMB_APP_HOSTING: "1" };
   all["default+hosting"] = { ...all.default!, OMB_APP_HOSTING: "1" };
-  all["skills+shared+voice+x+team+images+hosting+video"] = { ...all["skills+shared+voice+x+team+images+hosting"]!, OMB_VIDEO_GENERATION: "1" };
+  all["skills+shared+voice+x+team+images+hosting+video"] = { ...all["skills+shared+voice+x+team+images+hosting"]!, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1" };
   all["default+video"] = { ...all.default!, OMB_VIDEO_GENERATION: "1" };
+  all["default+hindsight"] = { ...all.default!, OMB_HINDSIGHT: "1" };
   all["skills+shared+voice+x+team+board"] = { ...all["skills+shared+voice+x+team"]!, OMB_TEAM_BOARD: "1" };
   all["default+room+board"] = { ...all["default+room"]!, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" };
   all["default+tools-off"] = { ...all.default!, OMB_TOOLS_OFF: "pages,meetings" };
@@ -94,39 +96,41 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
   "default": 18977,
-  "voice": 19383,
+  "voice": 19833,
   "shared": 19017,
-  "shared+voice": 19423,
-  "skills": 22981,
-  "skills+voice": 23736,
-  "skills+shared": 23021,
-  "skills+shared+voice": 23776,
+  "shared+voice": 19873,
+  "skills": 23013,
+  "skills+voice": 23768,
+  "skills+shared": 23053,
+  "skills+shared+voice": 23808,
   "non-chief": 18860,
-  "voice+non-chief": 19266,
+  "voice+non-chief": 19716,
   "shared+non-chief": 18900,
-  "shared+voice+non-chief": 19306,
+  "shared+voice+non-chief": 19756,
   "skills+non-chief": 22476,
   "skills+voice+non-chief": 23231,
   "skills+shared+non-chief": 22516,
   "skills+shared+voice+non-chief": 23271,
-  "skills+shared+voice+cloud-home": 23792,
+  "skills+shared+voice+cloud-home": 23824,
   "skills+shared+voice+non-chief+cloud-home": 23287,
-  "skills+shared+voice+x": 23837,
-  "skills+shared+voice+x+team": 23837,
+  "skills+shared+voice+x": 23869,
+  "skills+shared+voice+x+team": 23869,
   "default+legacy-switches": 18977,
   "default+mausbot": 19029,
-  "skills+shared+voice+mausbot": 23828,
+  "skills+shared+voice+mausbot": 23860,
   "default+no-computer-pick": 17765,
   "default+room": 17663,
+  "default+room+meeting": 17683,
   "non-chief+room": 17546,
-  "skills+shared+voice+x+team+images": 23865,
+  "skills+shared+voice+x+team+images": 23897,
   "default+images": 19005,
-  "skills+shared+voice+x+team+images+hosting": 25184,
-  "default+hosting": 19865,
-  "skills+shared+voice+x+team+images+hosting+video": 25200,
+  "skills+shared+voice+x+team+images+hosting": 25216,
+  "default+hosting": 20341,
+  "skills+shared+voice+x+team+images+hosting+video": 25285,
+  "default+hindsight": 19030,
   "default+video": 18937,
   "default+tools-off": 17103,
-  "skills+shared+voice+x+team+board": 23874,
+  "skills+shared+voice+x+team+board": 23906,
   "default+room+board": 17700,
   "skills+teammates-off": 22593,
 };

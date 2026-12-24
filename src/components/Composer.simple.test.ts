@@ -125,7 +125,8 @@ describe("the Simple composer in a bot chat", () => {
     render({ bot });
     await settle();
     openPlus();
-    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Show and tell"]);
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Show and tell⌃⌥"]);
+    expect(item("show-and-tell")!.querySelector("kbd")?.textContent).toBe("⌃⌥");
     click(item("show-and-tell"));
     await settle();
     expect(bridge.set).toHaveBeenCalledWith(true);

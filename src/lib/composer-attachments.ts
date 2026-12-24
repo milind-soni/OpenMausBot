@@ -10,7 +10,16 @@ export type PasteAttachment = {
   text: string;
   size: number;
   lines: number;
+  chat?: ChatContextOrigin;
 };
+
+export type ChatContextOrigin = { threadId: string; title: string; ownerName: string; messages: number };
+
+function isChatContextOrigin(value: unknown): value is ChatContextOrigin {
+  const chat = value as Record<string, unknown> | null;
+  return Boolean(chat) && typeof chat === "object" && typeof chat!.threadId === "string" && typeof chat!.title === "string" &&
+    typeof chat!.ownerName === "string" && Number.isInteger(chat!.messages);
+}
 
 export type FileAttachment = {
   kind: "file";
@@ -40,6 +49,7 @@ export function isAttachment(value: unknown): value is Attachment {
   if (typeof attachment.id !== "string" || !validSize(attachment.size)) return false;
   if (attachment.kind === "paste") {
     return (
+      (attachment.chat === undefined || isChatContextOrigin(attachment.chat)) &&
       typeof attachment.text === "string" &&
       typeof attachment.lines === "number" &&
       Number.isInteger(attachment.lines) &&
@@ -475,8 +485,9 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   return fileAttachment(saved.name || file.name, saved.path, saved.bytes);
 }
 
-export function pasteAttachment(text: string): PasteAttachment {
+export function pasteAttachment(raw: string): PasteAttachment {
   const id = newId();
+  const text = raw.replace(/\r\n?/g, "\n");
   return { kind: "paste", id, text, size: byteLength(text), lines: countLines(text) };
 }
 

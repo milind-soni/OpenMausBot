@@ -2,7 +2,8 @@
 // overloaded or failing service, or any other HTTP refusal names the provider and keeps its own short reason. Each
 // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
 import type { ServerText } from "../../shared/server-text.ts";
-import { chatNotice, noticeFailure } from "../chat-notices.ts";
+import { TRIAL_CREDIT_NAME } from "../../shared/trial-credit.ts";
+import { noticeFailure, noticePlan } from "../chat-notices.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { hostTimeZone } from "../turn-clock.ts";
 import { toolCountLimitFromError } from "../tool-count-limit.ts";
@@ -118,7 +119,7 @@ export function engineFailureMessage(
 export function engineFailure(
   provider: string,
   text: string,
-  { kind, status, resetsAt, timeZone }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string } = {},
+  { kind, status, resetsAt, timeZone, allowance }: { kind?: EngineFailureKind | null; status?: number | null; resetsAt?: number; timeZone?: string; allowance?: string } = {},
 ): { message: string; text?: ServerText } | null {
   const http = status === undefined ? httpStatusOf(text) : status;
   const what = kind ?? engineFailureKind(text, http);
@@ -128,14 +129,21 @@ export function engineFailure(
   const detail = (...parts: Array<string | null>) => parts.some(Boolean) ? ` (${parts.filter(Boolean).join("; ")})` : "";
   const code = http ? `HTTP ${http}` : null;
   if (what === "usage_limit") {
-    const params = { provider, detail: detail(says) };
+    const params = { provider, detail: detail(says), ...(allowance ? { allowance } : {}) };
+    const ours = provider === TRIAL_CREDIT_NAME || !noticePlan();
     if (resetsAt) {
       let zone = timeZone ?? hostTimeZone();
       try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
       const resets = limitResetTime(resetsAt, timeZone);
-      return noticeFailure("chat.notice.usageLimitResets", { ...params, resetsAt, timeZone: zone, resets });
+      const key = allowance
+        ? (ours ? "chat.notice.usageLimitNoPlanAllowanceResets" : "chat.notice.usageLimitAllowanceResets")
+        : (ours ? "chat.notice.usageLimitNoPlanResets" : "chat.notice.usageLimitResets");
+      return noticeFailure(key, { ...params, resetsAt, timeZone: zone, resets });
     }
-    return { message: chatNotice("chat.notice.usageLimit", params), text: { key: "chat.notice.usageLimit", params } };
+    const key = allowance
+      ? (ours ? "chat.notice.usageLimitNoPlanAllowance" : "chat.notice.usageLimitAllowance")
+      : (ours ? "chat.notice.usageLimitNoPlan" : "chat.notice.usageLimit");
+    return noticeFailure(key, params);
   }
   switch (what) {
     case "credits": return { message: `Your ${provider} account is out of credits${detail(says)}. Add credits with ${provider}, then run it again.` };
@@ -175,6 +183,45 @@ export function limitResetTime(epochMs: number, timeZone = hostTimeZone()): stri
  * it as message text and ends with end_turn): the status, an Anthropic `{"type":"error",…}` or OpenAI `{"error":{…}}`
  * body, and omp's ` retry-after-ms=<n>` when the provider named a wait. */
 const ERROR_REPLY = /^([45]\d\d) (\{[\s\S]*\})(?: retry-after-ms=(\d+))?$/;
+
+/** The wait a refusal names in its own words: omp's `retry-after-ms=3600000` (milliseconds), or a plain
+ * `retry-after: 60` (seconds). */
+const RETRY_AFTER = /\bretry[-_ ]?after[-_ ]?ms\s*[=:]\s*(\d+)|\bretry[-_ ]?after\s*[=:]\s*(\d+)\b/i;
+
+/** When a refusal that names a wait resets, from the words the engine gave; undefined when it names none. */
+export function refusalResetsAt(text: string, now = Date.now()): number | undefined {
+  const match = RETRY_AFTER.exec(text);
+  const ms = Number(match?.[1]);
+  if (Number.isFinite(ms) && ms > 0) return now + ms;
+  const seconds = Number(match?.[2]);
+  return Number.isFinite(seconds) && seconds > 0 ? now + seconds * 1000 : undefined;
+}
+
+/** What a driver knows about a failure besides its words: what kind of refusal it is, how far a usage limit reaches, and
+ * when it resets. Every path that holds an engine, moves a turn to a backup or schedules a retry reads these facts, so a
+ * driver fills them once at its boundary instead of each path re-reading the message. */
+export interface FailureFacts {
+  kind: EngineFailureKind;
+  provider: string;
+  /** A usage limit's reach: the engine's whole account, or one model's own allowance. */
+  scope?: "engine" | "model";
+  /** The models a "model" limit holds, when one allowance is shared. */
+  limitModels?: string[];
+  /** Epoch ms when the limit resets, when the engine named it. */
+  resetsAt?: number;
+  model?: string;
+}
+
+/** A failure's facts from its words, for a driver whose engine reports nothing more; null when the words are no failure
+ * this app knows. A usage limit reaches the whole engine unless the driver narrows it. */
+export function failureFacts(provider: string, text: string, options: { model?: string; status?: number | null; now?: number } = {}): FailureFacts | null {
+  const kind = engineFailureKind(text, options.status ?? httpStatusOf(text));
+  if (!kind) return null;
+  const model = options.model ? { model: options.model } : {};
+  if (kind !== "usage_limit") return { kind, provider, ...model };
+  const resetsAt = refusalResetsAt(text, options.now);
+  return { kind, provider, scope: "engine", ...model, ...(resetsAt ? { resetsAt } : {}) };
+}
 
 function isErrorBody(body: string): boolean {
   try {

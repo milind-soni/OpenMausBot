@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
+import { imeComposing } from "@/lib/send-key";
+import { opensPopupNow } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { glassPopupFrameStyle, glassPopupTopInset, GLASS_POPUP_GUTTER } from "@/lib/glass-popup";
@@ -86,7 +88,13 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
     (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place]);
 
   const keyHits = useMemo(() => (ctx.client || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, config) && keyMatches(entry, query.trim().toLowerCase(), config)).slice(0, 8)), [ctx.client, query, config]);
-  const openKey = (entry: KeyEntry) => { setQuery(""); setNarrowPage(true); dispatch(entry.uses ? openKeySettings(entry.uses, entry.id) : openKeySettings(entry.id)); };
+  const lastHit = useRef<string | null>(null);
+  const openKey = (entry: KeyEntry) => {
+    if (narrow) lastHit.current = entry.id;
+    else setQuery("");
+    setNarrowPage(true);
+    dispatch(entry.uses ? openKeySettings(entry.uses, entry.id) : openKeySettings(entry.id));
+  };
   const computer = useSwitchToComputer();
   const close = () => dispatch({ type: "toggleAppSettings", open: false });
   const go = (next: SettingsPageId, nextAnchor?: string) => {
@@ -102,10 +110,12 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
     if (entry.jump === "shortcuts") { close(); dispatch({ type: "toggleShortcuts", open: true }); return; }
     if (entry.jump === "bot") { close(); return; }
     if (hit.elsewhere) { computer.open?.(); return; }
+    lastHit.current = entry.id;
     go(entry.page, entry.anchor);
   };
   /** Clearing the search puts away an Advanced setting it showed in Simple. */
   const search = (next: string) => {
+    lastHit.current = null;
     setQuery(next);
     if (next.trim() || ctx.advanced) return;
     if (!page.when(ctx)) dispatch({ type: "toggleAppSettings", open: true, section: "overview" });
@@ -124,7 +134,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
     if (search?.checkVisibility()) search.focus({ preventScroll: true });
     else dialog?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (!isTop() || !dialog) return;
+      if (!isTop() || !dialog || imeComposing(event)) return;
       if (event.defaultPrevented || [...dialog.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].some((child) => child.getClientRects().length)) return;
       const field = dialog.querySelector<HTMLInputElement>("[data-settings-search]");
       const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
@@ -135,12 +145,22 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
         field.select();
         return;
       }
-      if (event.key === "Escape") { event.preventDefault(); close(); return; }
+      if (event.key === "Escape") {
+        if (opensPopupNow(event.target)) return;
+        event.preventDefault();
+        if (field?.value && event.target instanceof Element && event.target.closest("nav")) {
+          field.focus();
+          field.select();
+          return;
+        }
+        close();
+        return;
+      }
       if (event.key !== "Tab") return;
-      const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.checkVisibility());
+      const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && !element.closest("[hidden], [inert]") && element.checkVisibility());
       if (focusable.length === 0) { event.preventDefault(); dialog.focus(); return; }
       const first = focusable[0]!, last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
     window.addEventListener("keydown", onKey);
@@ -150,15 +170,19 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const shell: SettingsShell = { ctx, place, page: target.page, anchor, go, narrow, setSub, setHeaderAction };
   const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx.desktop) : undefined;
   const showList = narrow && !narrowPage;
-  // Narrow header: the back label and the centred page title share 48 px of height; when the pair can't fit (half the
-  // width each side of the centre), the back button says only "Back", and keeps only its chevron when even that can't.
   const backFull = sub ? sub.back : t("settings.title");
   const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx.desktop);
-  const backFits = (label: string) => typeof window === "undefined" || window.innerWidth / 2 - 16 - (30 + label.length * 7) >= (headTitle.length * 9) / 2;
-  const backLabel = !narrow || backFits(backFull) ? backFull : backFits(t("rail.back")) ? t("rail.back") : null;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!narrow || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
+    const selector = !showList ? "[data-settings-back]"
+      : query.trim() && lastHit.current ? `[data-settings-hit="${CSS.escape(lastHit.current)}"], [data-settings-key-result="${CSS.escape(lastHit.current)}"]`
+      : `[data-settings-page="${target.page}"]`;
+    (dialog.querySelector<HTMLElement>(selector) ?? dialog).focus();
+  }, [narrow, showList, query, target.page, isTop]);
   const closeButton = (
     <button type="button" onClick={close} aria-label={t("settings.close")} title={`${t("settings.close")} (${shortcutLabel("close-panel")})`}
-      className={cn("ui-icon-button z-20 size-8 shrink-0 cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>
+      className={cn("ui-icon-button z-20 size-8 shrink-0 justify-self-end cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>
       <X size={16} aria-hidden="true" />
     </button>
   );
@@ -177,16 +201,16 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
             {narrow && (
               <div className="flex shrink-0 flex-col">
                 <span aria-hidden="true" className="mx-auto mt-2 h-1 w-8 rounded-full bg-ink/15" />
-                <div className="relative flex h-12 items-center justify-between gap-2 px-2">
-                  {showList ? <h2 className="flex-1 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
+                <div className="grid h-12 grid-cols-[minmax(40px,1fr)_auto_minmax(40px,1fr)] items-center gap-1 px-2">
+                  {showList ? <h2 className="col-span-2 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
-                      <button type="button" data-settings-back="" aria-label={backLabel === null ? sub?.back ?? t("settings.backTo") : undefined} title={backLabel === backFull ? undefined : backFull}
-                        onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); setQuery(""); }}
-                        className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", backLabel === null ? "w-8 justify-center" : "ps-1 pe-2")}>
-                        <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />{backLabel}
+                      <button type="button" data-settings-back="" aria-label={sub?.back ?? t("settings.backTo")} title={backFull}
+                        onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); }}
+                        className="flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
+                        <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
+                        <span className="truncate max-[359px]:hidden">{backFull}</span>
                       </button>
-                      <h2 className={cn("pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 truncate text-center text-[17px] font-semibold leading-[22px] text-ink",
-                        backLabel === null ? "max-w-[calc(100%-96px)]" : backLabel === backFull ? "max-w-[calc(100%-224px)]" : "max-w-[calc(100%-160px)]")}>{headTitle}</h2>
+                      <h2 className="min-w-0 truncate text-center text-[17px] font-semibold leading-[22px] tracking-[-0.01em] text-ink" title={headTitle}>{headTitle}</h2>
                     </>
                   )}
                   {closeButton}

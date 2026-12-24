@@ -12,6 +12,7 @@ import environments from "./environments.cjs";
 import { CHECKOUT_SOURCES } from "./cloud-account.mjs";
 import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, olderRelease, otherOwnClouds, ownCloud, signedInServers, stepProgress, swatchColor } from "./cloud-list.mjs";
 import { machineSetup } from "./cloud-home.mjs";
+import { CLOUD_TEAM_TIERS } from "./cloud-team-plan.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
 import { placeReach } from "./place-reach.mjs";
@@ -77,13 +78,13 @@ const unlisted = (entry, { clouds, home, mine }) => Array.isArray(clouds) && (en
  * device, each with its places as they were kept: grouped by account after these (withAccounts). `profiles`: the workspaces
  * of this computer's own it may open (local-profiles.mjs; `active`: the one on screen, `settling`: it opens once that bot
  * finishes): first once My Cloud is home, as This computer was, else right after This computer. `computerSettling`: This
- * computer opens once that bot finishes. `reach(id)`: a server saved by hand, as this computer's checks last found it
+ * computer opens once that bot finishes. `restoring`: the circle whose server installs a restored backup as it starts. `reach(id)`: a server saved by hand, as this computer's checks last found it
  * (server-status.mjs; null before Devices asked). `together`: "This computer and My Cloud together" where it is offered (null
  * elsewhere): whether it is on, and the workspace of this computer's own that joins while My Cloud is home (`profile`);
  * This computer's circle (or that workspace's) and My Cloud's then offer Show bots together in their menu.
  * @param {{ saved: { environments: any[], activeId: string }, home?: string | null, mine?: string | null, state?: any, offers?: (entry: any) => boolean, waiting?: (id: string) => boolean, reach?: (id: string) => any, accounts?: any[], profiles?: Array<{ id: string, name?: string | null, color?: string | null, swatch?: string | null, active?: boolean, settling?: string }>, computerSettling?: string | null, together?: { on: boolean, profile?: string | null } | null }} input
  */
-export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, reach = () => null, accounts = [], profiles = [], computerSettling = null, together = null }) {
+export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, reach = () => null, accounts = [], profiles = [], computerSettling = null, restoring = null, together = null }) {
   const connected = state?.status === "connected" ? state : null;
   const clouds = Array.isArray(connected?.clouds) ? connected.clouds : [];
   const order = entry => { const at = clouds.findIndex(cloud => cloud.origin === entry.origin); return at === -1 ? clouds.length : at; };
@@ -109,8 +110,25 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
   const all = home ? [...own, ...places] : [{ id: computer.id, name: computer.name, color, kind: "computer", opens: true, paint: railPaint(placeLook(computer), color),
     ...(saved.activeId === environments.LOCAL_ID && !profileShown ? { active: true } : {}), ...(waiting(computer.id) ? { attention: true } : {}),
     ...(typeof computerSettling === "string" ? { settling: computerSettling } : {}), ...(together ? { together: together.on } : {}) }, ...own, ...places];
-  if (accounts.length) return withAccounts(all, { saved, accounts, email: state?.account?.email ?? null });
-  return all;
+  const marked = restoring ? all.map(place => (place.id === restoring ? { ...place, restoring: true } : place)) : all;
+  if (accounts.length) return withAccounts(marked, { saved, accounts, email: state?.account?.email ?? null });
+  return marked;
+}
+
+/**
+ * The plans as ＋ sells another Cloud, whatever trial the offer said (an offer is a first Cloud's): a plan of one's own has
+ * none, as the Admin gives none on a Cloud added beside one; a team plan's is the Admin's word on what adding one starts now
+ * for this account (`trialDays` from its session's `addTrialDays`; none: charged from today). A team plan it doesn't name (an
+ * older Admin names none) has no trial and says nothing of one or of today (`trialUnknown`).
+ */
+function addPlans(offer, trialDays) {
+  if (!offer) return null;
+  return { ...offer, plans: offer.plans.map(plan => {
+    const { trialDays: _offered, ...rest } = plan;
+    if (!CLOUD_TEAM_TIERS.includes(plan.tier)) return rest;
+    if (!trialDays || !Object.hasOwn(trialDays, plan.tier)) return { ...rest, trialUnknown: true };
+    return { ...rest, ...(trialDays[plan.tier] > 0 ? { trialDays: trialDays[plan.tier] } : {}) };
+  }) };
 }
 
 /** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
@@ -128,7 +146,7 @@ export function addCloudView(state, offer) {
     signedIn: true, hasCloud: has, supported: Boolean(clouds),
     canAdd: Boolean(clouds) && connected.addCloud?.canAdd !== false,
     ...(connected.addCloud?.canAdd === false ? { blocked: connected.addCloud.blocked } : {}),
-    offer: offer ?? null, count: Math.max(owned.length, has ? 1 : 0),
+    offer: addPlans(offer ?? null, connected.addCloud?.trialDays ?? null), count: Math.max(owned.length, has ? 1 : 0),
     ...(connected.organizations ? { organizations: { canAdd: connected.organizations.canAdd, count: connected.organizations.count, max: connected.organizations.max,
       ...(connected.organizations.blocked ? { blocked: connected.organizations.blocked } : {}) } } : {}),
     ...(home ? { home: { name: home.name, color: swatchColor(home.color) } } : {}),

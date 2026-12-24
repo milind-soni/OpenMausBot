@@ -9,6 +9,7 @@ import { PHONE_STEP_TOOLS, type PhoneStepTool } from "../../shared/phone-steps.t
 import { CONTROL_ACT_WITHIN_MS, CONTROL_WAIT_MS } from "../control-client.ts";
 import { noteToolsListed } from "../mcp-start-clock.ts";
 import { readStdioLines } from "../stdio-lines.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 type Json = Record<string, unknown>;
 type Device = { serial: string; state: string; model: string; connection: "usb" | "network" | "emulator" };
@@ -542,7 +543,7 @@ export function createPhoneClaim(
       if (response.ok) return Date.now() - asked > CONTROL_ACT_WITHIN_MS ? { ok: false, message: PHONE_WAITED_TEXT } : { ok: true };
       if (response.status === 409) return { ok: false, message: PHONE_BUSY_TEXT };
       if (response.status === 423) {
-        const reason = ((await response.json().catch(() => null)) as { reason?: unknown } | null)?.reason;
+        const reason = ((await readBoundedJson(response, JSON_BODY_LIMIT_BYTES).catch(() => null)) as { reason?: unknown } | null)?.reason;
         if (reason === "person") return { ok: false, message: PHONE_PERSON_TEXT };
         if (reason === "handed-back") return { ok: false, message: PHONE_HANDED_BACK_TEXT };
       }

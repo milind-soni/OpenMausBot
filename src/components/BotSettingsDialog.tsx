@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ChevronDown, ExternalLink, Search, X } from "lucide-react";
 
 import { type Bot } from "@/state/store";
+import { imeComposing } from "@/lib/send-key";
 import { cn } from "@/lib/cn";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { BOT_SECTIONS, appSearchPhase, searchEmptyText, sectionLabel, sectionMatches } from "./bot-settings/sections";
@@ -58,6 +59,12 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   useSidePanelLeave(dialogRef);
   const { dragProps } = useCaptionChrome();
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const sectionButtons = () => Array.from(dialogRef.current?.querySelectorAll<HTMLButtonElement>("[data-bot-settings-section]:not([hidden]) > button") ?? []);
+  const clearSearch = () => {
+    setQuery("");
+    searchRef.current?.focus();
+  };
   const collapsed = !state.botSettingsExpandAccordion;
   const q = query.trim().toLowerCase();
   const advanced = useAdvancedMode();
@@ -78,6 +85,13 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const searchApps = useBotApps(bot, q !== "");
   const appNames = searchApps.apps.flatMap((app) => [app.label, app.slug]);
   const visibleSections = sections.filter((entry) => sectionMatches(entry, q, appNames));
+  if (q) {
+    const rank = (entry: typeof sections[number]) => {
+      const label = sectionLabel(entry).toLowerCase();
+      return label === q ? 0 : label.includes(q) ? 1 : 2;
+    };
+    sections.sort((a, b) => rank(a) - rank(b));
+  }
 
   const { overview, overviewError, prompt, promptError } = useBotOverview(bot, {
     overview: section === "overview" && !simpleView,
@@ -108,7 +122,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       // BotInstructionsDialog portals to document.body: a key pressed with focus outside this dialog is not ours.
       if (dialog && event.target instanceof Node && !dialog.contains(event.target)) return;
       // A popover or field inside that already handled this Escape keeps the panel open.
-      if (event.key === "Escape" && !event.defaultPrevented) {
+      if (event.key === "Escape" && !event.defaultPrevented && !imeComposing(event)) {
         event.preventDefault();
         dispatch({ type: "toggleSettings", open: false });
       }
@@ -216,17 +230,17 @@ export function BotSettingsDialog({ bot, overlay = false }: {
             onClose={() => dispatch({ type: "toggleSettings", open: false })}
           />
         ) : <>
-        <div {...dragProps} className="flex shrink-0 items-center justify-between px-4 py-3">
-          <span id="bot-settings-title" className="truncate text-[15px] font-semibold text-ink">
+        <div {...dragProps} className="flex shrink-0 items-center justify-between gap-2 ps-4 pe-3 py-3">
+          <span id="bot-settings-title" title={bot.name} className="truncate text-[17px] font-semibold leading-[22px] tracking-[-0.01em] text-ink">
             {bot.name}
           </span>
           <span className="flex shrink-0 items-center gap-1">
-            <ShareBotButton bot={bot} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink" />
+            <ShareBotButton bot={bot} className="flex size-8 items-center justify-center rounded-full text-ink-secondary hover:bg-control hover:text-ink touch:size-10" />
             <button
               type="button"
               onClick={() => dispatch({ type: "toggleSettings", open: false })}
               aria-label={t("botSettings.simple.close")}
-              className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"
+              className="flex size-8 items-center justify-center rounded-full text-ink-secondary hover:bg-control hover:text-ink touch:size-10"
             >
               <X size={18} className="pointer-events-none" />
             </button>
@@ -234,43 +248,58 @@ export function BotSettingsDialog({ bot, overlay = false }: {
         </div>
 
         <div className="-mt-1.5 mb-3 shrink-0 px-4 empty:hidden"><LivesOnLine bot={bot} align="start" /></div>
-        <div className="mx-4 mb-4 flex shrink-0 items-center gap-2 rounded-lg border border-transparent bg-control/70 px-2.5 py-2 focus-within:border-focus">
-          <Search size={14} className="shrink-0 text-ink-secondary" />
+        <div className="mx-4 mb-3 flex h-9 shrink-0 items-center gap-2 rounded-lg bg-ink/[0.06] ps-3 pe-1 focus-within:ring-2 focus-within:ring-focus touch:h-11">
+          <Search size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
           <input
+            ref={searchRef}
+            dir={query ? "auto" : undefined}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               dispatch({ type: "toggleSettings", open: true });
             }}
             onKeyDown={(e) => {
+              if (imeComposing(e.nativeEvent)) return;
+              if (e.key === "ArrowDown" || (e.key === "Enter" && q)) {
+                e.preventDefault();
+                const first = sectionButtons()[0];
+                first?.focus();
+                if (e.key === "Enter") first?.click();
+                return;
+              }
               if (e.key !== "Escape") return;
+              e.preventDefault();
               e.stopPropagation();
-              if (query) setQuery("");
+              if (query) clearSearch();
               else dispatch({ type: "toggleSettings", open: false });
             }}
             placeholder={t("botSettings.search")}
             aria-label={t("botSettings.searchAria")}
-            className="w-full bg-transparent text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
           />
+          {query && <button type="button" aria-label={t("settings.search.clear")} title={t("settings.search.clear")} onClick={clearSearch}
+            className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.06] hover:text-ink touch:size-10">
+            <X size={15} aria-hidden="true" />
+          </button>}
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pb-4">
           {visibleSections.length === 0 && (
-            <div className="px-4 py-4 text-[13px] leading-relaxed text-ink-secondary">
+            <div role="status" className="px-4 py-6 text-center text-[13px] leading-[18px] text-ink-secondary [overflow-wrap:anywhere]">
               {searchEmptyText(query.trim(), appSearchPhase(searchApps))}
             </div>
           )}
           {sections.map((entry) => {
             const { id, icon: Icon } = entry;
             const label = sectionLabel(entry);
-            const matched = sectionMatches(entry, q, appNames);
+            const matched = visibleSections.includes(entry);
             if (!matched && id !== "memory") return null;
             const open = !collapsed && section === id;
             return (
               <div
                 key={id}
                 data-bot-settings-section={id}
-                className="border-b border-hairline/30"
+                className="shrink-0"
                 hidden={!matched}
               >
                 <button
@@ -283,31 +312,38 @@ export function BotSettingsDialog({ bot, overlay = false }: {
                     dispatch({ type: "toggleSettings", open: true, section: id });
                   }}
                   aria-expanded={open}
+                  aria-controls={`bot-section-${id}`}
+                  title={label}
+                  onKeyDown={(event) => {
+                    if (imeComposing(event.nativeEvent) || event.altKey || event.metaKey || event.ctrlKey) return;
+                    if (event.key === "Escape" && query) { event.preventDefault(); clearSearch(); return; }
+                    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+                    event.preventDefault();
+                    const buttons = sectionButtons();
+                    const index = buttons.indexOf(event.currentTarget);
+                    if (event.key === "ArrowUp" && index === 0) { searchRef.current?.focus(); return; }
+                    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : index + (event.key === "ArrowDown" ? 1 : -1);
+                    buttons[next]?.focus();
+                  }}
                   className={cn(
-                    "flex w-full shrink-0 items-center gap-2.5 px-4 py-2.5 text-left text-[14px]",
-                    open ? "bg-control/60 text-ink" : "text-ink-secondary hover:bg-control/40 hover:text-ink",
+                    "mx-2 flex min-h-10 w-[calc(100%-1rem)] items-center gap-3 rounded-lg px-2 text-start text-[14px] leading-5 text-ink touch:min-h-11",
+                    open ? "bg-ink/[0.08] font-medium" : "hover:bg-ink/[0.06]",
                   )}
                 >
-                  <Icon size={15} className="shrink-0" />
+                  <Icon size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
                   <span className="min-w-0 flex-1 truncate">{label}</span>
                   <ChevronDown
-                    size={16}
+                    size={14}
+                    aria-hidden="true"
                     className={cn(
-                      "shrink-0 text-ink-secondary transition-transform",
-                      open && "rotate-180",
+                      "shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none",
+                      !open && "-rotate-90 rtl:rotate-90",
                     )}
                   />
                 </button>
-                {/* Memory stays mounted (hidden when collapsed) so its unsaved draft survives a collapse. The body is keyed by bot:
-                    a switch remounts it, so no draft, row or request of the previous bot lives on under the new one. The dialog
-                    itself is not remounted, so its slide-in does not replay. */}
-                {id === "memory" ? (
-                  <div key={bot.id} hidden={!open} className={sidePanelSectionBodyCls}>
-                    {renderSectionBody("memory")}
-                  </div>
-                ) : (
-                  open && <div key={bot.id} className={sidePanelSectionBodyCls}>{renderSectionBody(id)}</div>
-                )}
+                <div id={`bot-section-${id}`} key={bot.id} hidden={!open} className={sidePanelSectionBodyCls}>
+                  {(open || id === "memory") && renderSectionBody(id)}
+                </div>
               </div>
             );
           })}

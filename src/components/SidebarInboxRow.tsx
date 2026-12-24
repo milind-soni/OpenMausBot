@@ -67,9 +67,9 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
   }
   const { count, activity, shown, label, open, toggle } = entry;
   return (
-    <div className="px-3 pb-1">
+    <div className={large ? "px-3 pb-1" : "px-2 pb-1"}>
       <button type="button" data-sidebar-inbox={count} data-inbox-activity={activity ? "" : undefined} aria-label={label} title={label} aria-pressed={open} onClick={toggle}
-        className={cn("flex w-full min-w-0 items-center gap-2.5 rounded-xl p-2 text-start outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent/60")}>
+        className={cn("flex w-full min-w-0 items-center rounded-xl text-start outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent/60", large ? "gap-2.5 p-2" : "gap-2 ps-6 pe-3 py-1.5", !large && open && "bg-raised")}>
         <span className={cn("relative grid shrink-0 place-items-center rounded-full", open ? "bg-ink/[0.16] text-ink" : "bg-raised text-ink-secondary", large ? "size-9" : "size-8")}>
           <Inbox size={16} aria-hidden="true" />
           {running && <RunningDot big={false} />}
