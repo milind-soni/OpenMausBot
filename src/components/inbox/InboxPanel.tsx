@@ -165,7 +165,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{tabs && queueTab === "my-work" ? t("inbox.myWork.tab") : onlyWork ? t("inbox.panel.title") : count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
   const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(onlyWork ? "inbox.myWork.hint" : count ? "inbox.headline.hint" : threads.unread ? "inbox.headline.unreadHint" : "inbox.headline.noneHint")}</p>;
   const headlineLeads = simpleDesk && !reading && !teamWork;
-  const markAll = (className?: string) => view?.rows.some((row) => row.unread) && (
+  const markAll = (className?: string) => !waitingOnly && view?.rows.some((row) => row.unread) && (
     <button type="button" data-inbox-mark-all onClick={markAllInboxRead} disabled={markingAll}
       className={cn("shrink-0 whitespace-nowrap text-[12px] text-accent hover:underline disabled:opacity-50 disabled:hover:no-underline", className)}>
       {t("inbox.markAllRead")}
