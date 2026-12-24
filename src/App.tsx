@@ -309,7 +309,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       const historyStep = viewHistoryStep(e);
       if (historyStep !== null) {
         e.preventDefault();
-        if (!e.repeat) stepViewHistory(historyStep);
+        if (historyStep !== 0 && !e.repeat) stepViewHistory(historyStep);
         return;
       }
       const mod = e.metaKey || e.ctrlKey;

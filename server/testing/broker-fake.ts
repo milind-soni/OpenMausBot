@@ -150,6 +150,7 @@ export async function startBrokerFake(): Promise<BrokerFake> {
       ws.on("close", () => link.closed());
     });
   }));
+  server.keepAliveTimeout = 60_000;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let accounts = 0;

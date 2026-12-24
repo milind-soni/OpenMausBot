@@ -428,6 +428,15 @@ const BLOCKED: Case[] = [
   ["taskset 0x1 rm -rf /usr", "delete-system-directory"],
   ["caffeinate -i -t 60 rm -rf ~", "delete-home"],
   ["nice -n 5 ionice -c3 stdbuf -oL rm -rf ~", "delete-home"],
+  // time's and env's own options may take the next word, which is not the command
+  ["/usr/bin/time -f %e rm -rf /", "delete-root"],
+  ["/usr/bin/time -o time.log rm -rf ~", "delete-home"],
+  ["/usr/bin/time -ao time.log rm -rf /etc", "delete-system-directory"],
+  ["/usr/bin/time --format %e --output time.log rm -rf /", "delete-root"],
+  ["/usr/bin/time --output-file time.log rm -rf /", "delete-root"],
+  ["env -a worker rm -rf /", "delete-root"],
+  ["env --argv0 worker rm -rf ~", "delete-home"],
+  ["env -P /bin:/usr/bin rm -rf /", "delete-root"],
   ["sudo -E env PATH=/x rm -rf /", "delete-root"],
   ["while true; do rm -rf /; done", "delete-root"],
   ["case x in x) rm -rf / ;; esac", "delete-root"],
@@ -644,6 +653,9 @@ const ALLOWED: Array<[command: string, on?: Platform | "posix"]> = [
   ["chrt -o ' 0' ls /"],
   ["taskset -pc 0 1234"],
   ["stdbuf -oL make build"],
+  ["/usr/bin/time -f %e -o time.log make build"],
+  ["/usr/bin/time -o time.log rm -rf ./build"],
+  ["env -a worker node server.js"],
   ["sudo --list rm -rf /"],
   ["sudo -nl rm -rf /"],
   // review round 1: the devices a disk image is built on, and a name only a variable knows
@@ -793,6 +805,7 @@ const NOT_CLEAR: Array<[command: string, on: Platform | "posix" | "all", outcome
   ["sudo --us root rm -rf /", "all", "unreadable"],
   ["timeout --sig KILL 5 rm -rf /", "all", "unreadable"],
   ["env --uns FOO rm -rf /", "all", "unreadable"],
+  ["/usr/bin/time --form %e rm -rf /", "all", "unreadable"],
   ["sudo --us rm -rf /", "all", "delete-root"],
   // a wrapper nested deeper than is followed was not read
   ["eval eval eval eval eval rm -rf /", "all", "unreadable"],
