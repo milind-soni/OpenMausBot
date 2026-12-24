@@ -40,7 +40,7 @@ export const BROWSER_ASLEEP_ERROR = { type: "error", retryable: false, asleep: t
 export const BROWSER_WAITING = { type: "waiting", reason: "busy" };
 /** What a view hears while its browser is slow to start: it keeps waiting, and is not told a bot is busy. */
 const BROWSER_STARTING = { type: "waiting", reason: "starting" };
-export { BrowserLiveError, INPUT_BATCH_LIMIT, parseBrowserLiveAction } from "./browser/live-action.ts";
+export { BrowserLiveError, parseBrowserLiveAction } from "./browser/live-action.ts";
 
 export class BrowserActionFailedError extends BrowserLiveError {
   readonly settled = true;

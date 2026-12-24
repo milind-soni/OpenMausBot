@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
 import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
+import { telegramFormat } from "./telegram-format.ts";
+import { telegramReply } from "./host/telegram-reply.ts";
+import type { Message } from "./store.ts";
 import { telegramMessage } from "./telegram-messages.ts";
 import { voiceWav, MAX_VOICE_BYTES } from "./telegram-voice.ts";
 import { telegramStore, type TelegramAccount } from "./telegram-store.ts";
@@ -27,6 +30,10 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   const disk = telegramStore(dir);
   if (saved) disk.save(saved);
   const sent: string[] = [];
+  const parts: Array<{ text: string; entities?: unknown }> = [];
+  const typing: Array<{ chat_id: number; message_thread_id?: number }> = [];
+  const drafts: Array<{ chat_id: number; draft_id: number; text: string; entities?: unknown }> = [];
+  const sendDraft = vi.fn(() => ok(true));
   const send = vi.fn((text: string) => { sent.push(text); return ok(true); });
   const rich = vi.fn((_markdown: string) => error(400));
   const offsets: number[] = [];
@@ -35,7 +42,9 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
     switch (String(url).split("/").at(-1)) {
       case "getMe": return ok({ id: 4567, is_bot: true, username: "TestMausBot" });
       case "getWebhookInfo": return ok({ url: "" });
-      case "sendMessage": return send(data.text);
+      case "sendMessage": parts.push(data); return send(data.text);
+      case "sendChatAction": typing.push(data); return ok(true);
+      case "sendMessageDraft": drafts.push(data); return sendDraft();
       case "sendRichMessage": return rich(data.rich_message.markdown);
       case "getUpdates":
         offsets.push(data.offset);
@@ -50,7 +59,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   };
   const telegram = createTelegram(chat, disk, request);
   cleanup.push(() => { telegram.stop(); rmSync(dir, { recursive: true, force: true }); });
-  return { telegram, send, rich, sent, offsets, dir, disk, chat };
+  return { telegram, send, rich, sent, offsets, dir, disk, chat, typing, drafts, parts, sendDraft };
 }
 
 it("rejects invalid tokens, rate limits, conflicts and existing webhooks without exposing the token", async () => {
@@ -142,6 +151,15 @@ it("sends a reply once as a rich message and as plain text only when Telegram re
   await expect.poll(() => refused.disk.load()?.members[0]!.pending).toEqual([]);
   expect(refused.rich).toHaveBeenCalledTimes(1);
   expect(refused.sent).toEqual(telegramChunks(reply.trim()));
+});
+
+it("falls back to the original text if Telegram refuses both rich and entity formatting", async () => {
+  const { telegram, send, parts, disk } = fixture(() => ({ state: "ended", text: "**hello**" }), account());
+  send.mockImplementationOnce(() => error(400));
+  telegram.start();
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
+  expect(parts.map(part => part.text)).toEqual(["hello", "**hello**"]);
+  expect(parts[1]?.entities).toBeUndefined();
 });
 
 it("sends HTML tags outside code as text, so Telegram neither applies nor drops them", async () => {
@@ -251,4 +269,111 @@ it("removes a departing team member and their pending work from encrypted storag
   telegram.forgetPerson("owner");
   expect(disk.load()?.members).toEqual([]);
   expect(telegram.pending()).toBe(false);
+});
+
+
+it("renders only bold entities with UTF-16 offsets and leaves code and unmatched markup alone", () => {
+  expect(telegramFormat("🧀 **你好** and __bold__")).toEqual({
+    text: "🧀 你好 and bold",
+    entities: [{ type: "bold", offset: 3, length: 2 }, { type: "bold", offset: 10, length: 4 }],
+  });
+  expect(telegramFormat("`**literal**`, **unfinished")).toEqual({ text: "`**literal**`, **unfinished" });
+  expect(telegramFormat("**with <angle brackets>**")).toEqual({
+    text: "with <angle brackets>", entities: [{ type: "bold", offset: 0, length: 21 }],
+  });
+});
+
+it("renews typing, previews private progress under one draft ID, and sends the durable final once", async () => {
+  vi.useFakeTimers();
+  let result: ReturnType<TelegramChat["result"]> = { state: "working" };
+  const { telegram, typing, drafts, parts, disk } = fixture(() => result, account());
+  telegram.start();
+  await vi.advanceTimersByTimeAsync(3801);
+  expect(typing).toHaveLength(2);
+  expect(drafts).toEqual([]);
+  result = { state: "working", delegated: true };
+  telegram.changed("task");
+  await vi.advanceTimersByTimeAsync(3800);
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]).toMatchObject({ chat_id: 55, text: "MausBot is coordinating work." });
+  result = { state: "working", preview: "**Found it**" };
+  telegram.changed("task");
+  await vi.advanceTimersByTimeAsync(3800);
+  expect(drafts[1]).toMatchObject({ draft_id: drafts[0]!.draft_id, text: "Found it", entities: [{ type: "bold", offset: 0, length: 8 }] });
+  expect(drafts[0]!.draft_id).toBeGreaterThan(0);
+  result = { state: "ended", text: "**Done**" };
+  telegram.changed("task");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(drafts).toHaveLength(2);
+  expect(typing).toHaveLength(2);
+  expect(parts).toMatchObject([{ chat_id: 55, text: "Done", entities: [{ type: "bold", offset: 0, length: 4 }] }]);
+  expect(disk.load()?.members[0]!.pending).toEqual([]);
+});
+
+it("falls back to typing on servers that do not support private drafts; never drafts to a group", async () => {
+  vi.useFakeTimers();
+  const saved = account();
+  saved.groups.push({ chatId: -7, topic: 41, key: "k", title: "Group", since: 1, botId: "bot", threadId: "shared",
+    pending: [{ id: "second", person: "owner" }] });
+  const { telegram, chat, sendDraft, parts, typing, drafts } = fixture(() => ({ state: "working", delegated: true, preview: "Parent answer" }), saved);
+  sendDraft.mockImplementation(() => error(404));
+  telegram.start();
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(drafts.map(draft => draft.chat_id)).toEqual([55]);
+  expect(typing.filter(call => call.chat_id === -7)).toHaveLength(3);
+  expect(typing.filter(call => call.chat_id === -7).every(call => call.message_thread_id === 41)).toBe(true);
+  expect(typing.filter(call => call.chat_id === 55)).toHaveLength(2);
+  chat.result = () => ({ state: "ended", text: "Final answer" });
+  telegram.changed();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(parts).toHaveLength(2);
+  expect(parts.every(part => part.text === "Final answer")).toBe(true);
+  expect(drafts).toHaveLength(1);
+  expect(typing).toHaveLength(5);
+});
+
+it("stops ephemeral updates after consent is revoked or the bot needs input", async () => {
+  vi.useFakeTimers();
+  let result: ReturnType<TelegramChat["result"]> = { state: "working", preview: "Before revocation" };
+  const { telegram, chat, parts, typing, drafts } = fixture(() => result, account());
+  telegram.start();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(drafts).toHaveLength(1);
+  result = { state: "waiting" };
+  telegram.changed();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(parts).toHaveLength(1);
+  expect(parts[0]?.text).toContain("needs your input");
+  expect(typing).toEqual([]);
+  result = { state: "working", preview: "After input" };
+  telegram.changed();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(drafts).toHaveLength(2);
+  chat.allowed = () => false;
+  result = { state: "working", preview: "No longer allowed" };
+  await vi.advanceTimersByTimeAsync(8000);
+  telegram.changed();
+  expect(drafts).toHaveLength(2);
+  expect(typing).toEqual([]);
+});
+
+it("previews only stored parent replies explicitly attached to the current Telegram request", () => {
+  const request: Message = { id: "parent", at: 0, role: "user", kind: "text", sendId: "tg", requestPending: true };
+  const line: Message = { id: "reply", at: 1, role: "bot", kind: "text", requestMessageId: request.id, itemId: "completed-item", text: "Allowed parent prose" };
+  const live = { busy: true, queued: false, handedOn: false, preview: true };
+  const pending = [{ id: "tg", person: "owner" }];
+  const records: Message[] = [request, line,
+    { ...line, id: "not-an-item", itemId: undefined, text: "Stored route note" },
+    { ...line, id: "stranger", requestMessageId: "other", text: "Unrelated reply" },
+    { ...line, id: "tool", kind: "activity", tool: { name: "child", output: "Private result" } },
+    { ...line, id: "attachment", text: '<attached-image path="/local-only" />' },
+    { ...line, id: "child", threadRef: { botId: "other", threadId: "elsewhere", title: "Private child" }, text: "Child result" }];
+  expect(telegramReply("bot", records, "tg", live, pending)).toEqual({ state: "working", preview: "Allowed parent prose", delegated: false });
+  expect(telegramReply("bot", records, "tg", { ...live, preview: false }, pending)).toEqual({ state: "working", preview: undefined, delegated: false });
+  expect(telegramReply("bot", records, "tg", { ...live, handedOn: true }, pending)).toEqual({ state: "working", preview: undefined, delegated: true });
+  expect(telegramReply("bot", records, "not-tg", live, pending)).toEqual({ state: "ended" });
+  const next: Message = { ...request, id: "next", sendId: "next-tg" };
+  const final: Message = { ...line, id: "final", turnTerminal: true, text: "Original parent result" };
+  const settled = [{ ...request, requestPending: false }, ...records.slice(1), next, { ...final, requestMessageId: next.id }, final];
+  expect(telegramReply("bot", settled, "tg", live, pending)).toEqual({ state: "ended", text: "Original parent result" });
 });

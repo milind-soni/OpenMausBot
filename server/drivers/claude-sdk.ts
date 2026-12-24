@@ -14,7 +14,7 @@ import type { Options, Query, SDKMessage, SDKUserMessage, SpawnOptions } from "@
 import { nativeRequire } from "../data/engine.ts";
 import { killCliTree, spawnCli, type CliOwner, type CliSpawnOptions } from "../procs.ts";
 
-export type { Options as ClaudeQueryOptions, Query as ClaudeQuery, SDKMessage, SDKUserMessage };
+export type { Options as ClaudeQueryOptions, Query as ClaudeQuery, SDKUserMessage };
 export type ClaudeSdkModule = typeof ClaudeSdk;
 
 export const CLAUDE_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";

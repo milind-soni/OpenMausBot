@@ -70,10 +70,11 @@ export function createCloudLook({ store, accountId, homeEntry, saveEntry, listed
       return current();
     },
     /** The name My Cloud's entry carries while the Admin lists it as `listed`: the one chosen here, until the Admin's
-     * name differs from the one it had when it was chosen (renamed there), which from then on is the one answer. */
+     * name differs from the one it had when it was chosen (renamed there), which from then on is the one answer. The
+     * setup sheet saves its preview even untouched: that My Cloud was chosen by nobody, so the Admin's name is shown. */
     homeName(listed) {
       const saved = store.read();
-      if (!saved || saved.accountId !== accountId() || !("listed" in saved)) return listed;
+      if (!saved || saved.accountId !== accountId() || !("listed" in saved) || saved.name === CLOUD_HOME_NAME) return listed;
       if (saved.listed === listed) return saved.name;
       if (saved.listed === null) { store.write({ ...saved, listed }); return saved.name; }
       const { listed: _before, ...chosen } = saved;

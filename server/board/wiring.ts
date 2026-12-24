@@ -226,5 +226,3 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     poke: () => dispatcher.poke(),
   };
 }
-
-export type TeamBoard = ReturnType<typeof createTeamBoard>;

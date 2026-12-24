@@ -17,11 +17,11 @@ import { promptWithReply } from "../replies.ts";
 import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } from "../your-computer-consent.ts";
 import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { acceptedSendMatch, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
+import { acceptedSendMatch, directSendKey, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
 import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
-import { ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
+import { ownersLine, ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
 import { typedWords } from "../typed-sends.ts";
 import { USER_ERROR } from "../user-errors.ts";
 import { BROWSER_PAGE_SOURCE, BROWSER_TAB_SOURCE } from "../browser-page.ts";
@@ -75,7 +75,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     state.accepted.push(input);
     if (guardedStart) return guardedStart(store.projectBotForTask(input.botId, input.threadId)!);
     state.prompts.push(promptWithReply(input.text, input.replyTo));
-    return sequencer.run(input.sendId ? `bot:${input.botId}:${input.threadId}:${input.sendId}` : undefined, sendFingerprint(input.text, input.replyTo?.id), async () => {
+    return sequencer.run(input.sendId ? directSendKey(input.botId, input.threadId, input.sendId) : undefined, sendFingerprint(input.text, input.replyTo?.id), async () => {
       if (state.hold) await state.hold;
       if (state.refuse) throw state.refuse;
       if (input.sendId) {
@@ -132,6 +132,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     relayedReaction: (...args: Parameters<BotMessageRouteDeps["relayedReaction"]>) => { state.relayed.push(args); },
     fromPhone: () => state.fromPhone,
     notePhoneSend: (sendId: string) => { state.phoneSends.push(sendId); },
+    directSendPending: (botId: string, thread: string, sendId: string) => sequencer.pending(directSendKey(botId, thread, sendId)),
     pressRecords: () => state.records,
     serverPress: (_bot: unknown, thread: string, messageId: string, action: { type: string }) => {
       state.serverPresses.push({ threadId: thread, messageId, type: action.type });
@@ -144,7 +145,9 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
       const session = req.headers["x-test-session"];
-      const auth = (typeof session === "string" ? { kind: "session", session: { id: session }, scopes: ["admin"] } : { kind: "loopback", scopes: ["admin"] }) as RequestAuth;
+      const companion = req.headers["x-test-companion"];
+      const auth = (typeof session === "string" ? { kind: "session", session: { id: session }, scopes: ["admin"] }
+        : { kind: "loopback", scopes: ["admin"], ...(typeof companion === "string" ? { companionDevice: companion } : {}) }) as RequestAuth;
       const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
       if (!handled) json(res, 404, { from: "inline routes" });
     } catch (error) {
@@ -198,7 +201,7 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { base, store, bot, threadId, state, post, respond, edit, cancelQueued, reorderQueued, steerQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 describe("reordering the bot queue", () => {
@@ -570,6 +573,28 @@ describe("Retry on a line a caller sent through the Bot API", () => {
     const answer = await edit(sent.id, { threadId, text: "Sum up the report", sendId: SEND });
     expect(answer).toMatchObject({ status: 202, body: { ok: true, message: { text: "Sum up the report", via: "api", sendId: SEND } } });
     expect(calls).toEqual([[bot.id, threadId, expect.objectContaining({ id: sent.id }), SEND]]);
+    expect(state.started).toEqual([]);
+  });
+
+  it("keeps the active branch pinned while an owner API call awaits teammates", async () => {
+    let working = true;
+    const { base, store, bot, threadId } = await fixture({ botApiWorking: () => working });
+    const earlier = store.appendMessage(threadId, { role: "user", kind: "text", text: "earlier" });
+    const sent = store.branchMessage(threadId, earlier.id, "delegate", undefined, undefined, undefined, { via: "api" })!;
+    const select = () => fetch(`${base}/api/bots/${bot.id}/active-branch`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, messageId: earlier.id }),
+    });
+    expect((await select()).status).toBe(409);
+    expect(store.activeLeaf(threadId)).toBe(sent.id);
+    working = false;
+    expect((await select()).status).toBe(200);
+    expect(store.activeLeaf(threadId)).toBe(earlier.id);
+  });
+
+  it("refuses a changed API message while the owner request awaits teammates", async () => {
+    const { store, threadId, state, edit } = await fixture({ botApiWorking: () => true });
+    const sent = store.appendMessage(threadId, { role: "user", kind: "text", text: "original", via: "api" });
+    expect((await edit(sent.id, { threadId, text: "replacement" })).status).toBe(409);
     expect(state.started).toEqual([]);
   });
 
@@ -1261,6 +1286,47 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     expect(ownWindowLine(threadId, line)).toBe(false);
   });
 
+  it("notes a send from a phone paired with the desktop's companion as the owner's for lent computers only", async () => {
+    const { threadId, post } = await fixture();
+    const sent = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-companion": "phone-1" });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(ownersLine(threadId, sent.body.message)).toBe(true);
+    expect(ownWindowLine(threadId, sent.body.message), "not the window's linked Chrome or standing approvals").toBe(false);
+  });
+
+  it("gives a companion phone's send without an id one, so its line is still known as the owner's", async () => {
+    const { threadId, post } = await fixture();
+    const sent = await post({ threadId, text: words }, "", { "x-test-companion": "phone-1" });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(sent.body.message.sendId).toEqual(expect.any(String));
+    expect(ownersLine(threadId, sent.body.message)).toBe(true);
+  });
+
+  it("notes no proof for a send that only joins a press still being accepted", async () => {
+    for (const headers of [{ "x-test-companion": "phone-1" }, {}] as Record<string, string>[]) {
+      const { threadId, state, post, show } = await fixture();
+      const widgetId = show("routineForm");
+      let release = () => {};
+      state.hold = new Promise<void>((done) => { release = done; });
+      const pressing = post({ threadId, sendId: SEND, widgetAction: { messageId: widgetId, ref: "confirm", values: { days: "mon,tue,wed,thu,fri,sat,sun", report: "discord:releases" } } });
+      await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+      const joining = post({ threadId, sendId: SEND, text: state.accepted[0]!.text, replyToId: widgetId }, "", headers);
+      await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+      release();
+      const [pressed, joined] = await Promise.all([pressing, joining]);
+      expect([pressed.status, joined.status], JSON.stringify(joined.body)).toEqual([202, 202]);
+      expect(joined.body.message.id, "one line, the press's").toBe(pressed.body.message.id);
+      expect(ownersLine(threadId, pressed.body.message), JSON.stringify(headers)).toBe(false);
+    }
+  });
+
+  it("does not note a companion send on a headless server", async () => {
+    const { threadId, post } = await fixture({}, false);
+    const sent = await post({ threadId, sendId: SEND, text: words }, "", { "x-test-companion": "phone-1" });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    expect(ownersLine(threadId, sent.body.message)).toBe(false);
+  });
+
   it("does not note a bare loopback send on a headless server, where it may be a bot's shell", async () => {
     const { threadId, post } = await fixture({}, false);
     const plain = await post({ threadId, sendId: SEND, text: words });
@@ -1426,6 +1492,24 @@ describe("POST /api/bots/:id/messages with tagged apps", () => {
     const refused = await post({ threadId, text: "@Gmail hi", sendId: SEND, apps });
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe("apps must be a list of up to 5 app slugs");
+    expect(state.accepted).toEqual([]);
+  });
+});
+
+describe("POST /api/bots/:id/messages letting tagged teammates answer", () => {
+  it("hands tagAnswers to the turn only when the person allowed it", async () => {
+    const { threadId, state, post } = await fixture();
+    expect((await post({ threadId, text: "@Pepper how far along are the notes?", sendId: SEND, tagAnswers: true })).status).toBe(202);
+    expect(state.accepted.at(-1)?.tagAnswers).toBe(true);
+    expect((await post({ threadId, text: "@Pepper and the slides?", sendId: "send-tag-answers-off-0001", tagAnswers: false })).status).toBe(202);
+    expect(state.accepted.at(-1)).not.toHaveProperty("tagAnswers");
+  });
+
+  it.each([["a string", "true"], ["a number", 1], ["a list", [true]]])("refuses %s", async (_case, tagAnswers) => {
+    const { threadId, state, post } = await fixture();
+    const refused = await post({ threadId, text: "@Pepper hi", sendId: SEND, tagAnswers });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("tagAnswers must be true or false");
     expect(state.accepted).toEqual([]);
   });
 });

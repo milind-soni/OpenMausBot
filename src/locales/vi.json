@@ -1,4 +1,5 @@
 {
+  "room.topics": "Chủ đề",
   "serverError.secret.conversationOwnerOnly": "Tài khoản này không thể nhập thông tin bí mật này. Hãy đăng nhập bằng tài khoản nhận được yêu cầu. Đừng bao giờ dán thông tin bí mật vào cuộc trò chuyện.",
   "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
   "settings.voice.external": "{engine} (thư mục đã liên kết)",
@@ -2051,6 +2052,9 @@
   "attach.downloading": "Đang tải xuống…",
   "attach.downloaded": "Đã tải xuống",
   "attach.showInFolder": "Hiển thị trong thư mục",
+  "attach.openInApp": "Mở bằng ứng dụng mặc định",
+  "attach.openBlocked": "Không thể mở loại tệp này từ đây. Hãy dùng Hiện trong thư mục.",
+  "attach.openFailed": "Không mở được tệp đó. Có thể tệp đã bị di chuyển hoặc xóa.",
   "attach.folderEmpty": "Thư mục này không có tệp nào để mở ở đây",
   "attach.folderFilesAria": "Các tệp trong {name}",
   "attach.folderTruncated": "Chỉ các tệp đầu tiên được liệt kê",
@@ -2770,6 +2774,7 @@
   "decider.jobs.title": "Phạm vi quyết định",
   "decider.jobs.roomRouting": "Ai trả lời trong phòng",
   "decider.jobs.roomRoutingDetail": "Trong các phòng được đặt thành Tự động, mô hình sẽ chọn bot phù hợp cho mỗi tin nhắn không có ai được @nhắc đến. Khi mô hình quyết định không chắc chắn hoặc không thể kết nối, bot trưởng phòng sẽ trả lời.",
+  "decider.meetings.title": "Ai trả lời trong cuộc họp",
   "decider.jobs.turnEffort": "Mức suy luận cho từng tin nhắn",
   "decider.jobs.turnEffortDetail": "Với các bot có mức nỗ lực là Tự động, chọn mức AI suy nghĩ cho từng tin nhắn của bạn trong các mức mà mô hình cung cấp. Dùng khóa của riêng bạn, có thể thêm tối đa một giây rưỡi trước khi câu trả lời bắt đầu, và trên Claude, mức mới sẽ khởi động lại phiên.",
   "decider.jobs.browserClicks": "Thao tác nhấp trên trình duyệt",
@@ -4655,6 +4660,8 @@
   "botAccess.phone.cap.location": "Vị trí",
   "botAccess.phone.cap.home": "Nhà",
   "botAccess.phone.cap.messages": "Tin nhắn",
+  "botAccess.phone.cap.alarms": "Báo thức",
+  "botAccess.phone.cap.shortcuts": "Phím tắt",
   "botAccess.teams.title": "Cũng phụ trách",
   "botAccess.teams.description": "{name} đã có thể nói chuyện với mọi bot ở bất kỳ phòng ban nào. Hãy chọn các phòng ban khác mà nó cũng phụ trách với vai trò Chief of Staff: nó trông coi các bot ở đó, được báo về sự cố của chúng và có thể đề xuất thay đổi cách thiết lập. Phòng ban của chính nó luôn được tính.",
   "botAccess.teams.legend": "Các phòng ban {name} phụ trách",
@@ -7373,5 +7380,6 @@
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
   "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
   "hindsightOffer.setUp": "Thiết lập",
-  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng."
+  "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng.",
+  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi."
 }

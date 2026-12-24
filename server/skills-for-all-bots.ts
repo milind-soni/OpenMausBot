@@ -14,7 +14,7 @@ import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
-import { readLibrarySkillFile, readSkillLibraryIndex, type SkillLibraryEntry } from "./skill-library.ts";
+import { readSkillLibraryIndex, type SkillLibraryEntry } from "./skill-library.ts";
 import type { SharedSkillMark } from "./skills.ts";
 
 export const SKILLS_FOR_ALL_BOTS_DIR = "skills-for-all-bots";
@@ -114,9 +114,4 @@ export function forgetAllBotsStore(scope: string): void {
 export function sharedMarkCurrent(botId: string, mark: SharedSkillMark): boolean {
   const scope = allBotsScopeOfBot(wiring?.bot(botId));
   return Boolean(scope && allBotsStore(scope).id === mark.store);
-}
-
-/** The store's SKILL.md while it still hashes as stored. */
-export function readAllBotsSkill(scope: string, name: string): string | null {
-  return readLibrarySkillFile(name, allBotsRoot(scope));
 }

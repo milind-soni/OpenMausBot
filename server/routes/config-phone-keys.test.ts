@@ -20,7 +20,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
-const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer.";
+const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {
   it.each<Record<string, unknown>>([
@@ -147,6 +147,30 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { videoGen: { dailyUsd: 5 }, mistral: { key: "k" } },
     { videoGen: { dailyUsd: 5 }, signIn: { admins: [] } },
   ])("refuses anything else: %j", async (body) => {
+    expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+});
+
+describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("Hindsight writes from a paired phone %s", (_name, phone) => {
+  it.each<Record<string, unknown>>([
+    { hindsight: { enabled: true } },
+    { hindsight: { enabled: false } },
+  ])("lets only the switch past the guard: %j", async (body) => {
+    expect((await put(phone, body, "PATCH"))?.status).toBe(409);
+  });
+
+  it.each<Record<string, unknown>>([
+    { hindsight: { key: "hsk_k" } },
+    { hindsight: { key: "" } },
+    { hindsight: { enabled: true, key: "hsk_k" } },
+    { hindsight: {} },
+    { hindsight: { enabled: "yes" } },
+    { hindsight: { key: 5 } },
+    { hindsight: { enabled: true, url: "https://evil.test" } },
+    { hindsight: true },
+    { hindsight: { enabled: true }, signIn: { admins: [] } },
+    { hindsight: { enabled: true }, mistral: { key: "k" } },
+  ])("refuses any other Hindsight change: %j", async (body) => {
     expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
   });
 });

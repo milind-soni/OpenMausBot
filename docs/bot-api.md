@@ -57,7 +57,38 @@ Answers:
   is at its limit of conversations at once, or 50 API calls are being answered,
   `413` body over 256 KB, `415` not JSON, `429` more than ten calls in a minute for
   this key, `502` the bot could not answer (the reason is on the card, not in the
-  response).
+  response). If a turn stalls on a thread opened with a key acting as the owner,
+  the `502` includes `thread` while the original key still acts as the owner.
+  A teammate may still be working. Save the `X-Bot-Api-Request` header and check
+  `GET …/messages?thread=<id>&request_id=<header value>` with the same key.
+  Use the response only if it echoes that header. If either header is missing,
+  check the original work in the app before sending anything again.
+  While the thread waits for a teammate, a status check returns `202` and another
+  message to that thread returns `409`. If the resumed work fails, the status
+  check returns `502`. A remote teammate saves the thread from a stalled request
+  and checks it without sending the work again.
+
+### Reading a particular reply
+
+Save the `X-Bot-Api-Request` response header with the thread ID from the POST.
+For a delayed reply, use `GET …/messages?thread=<id>&request_id=<header value>`
+with the same key. Include both parameters when downloading a reply attachment.
+Check that the response echoes the same header before using the reply. A read
+without `request_id` follows the latest API message in the conversation.
+
+The thread retains up to 64 request references. An unknown reference returns
+`404`. A verified reply and its attachments remain readable after assignment cleanup
+while the original request and reply are unchanged and the reference is retained.
+Failed, cancelled or unverified work returns `502`. Pending work returns
+`202`. A remote teammate that cannot verify a delayed reply stops without
+resending the work. Before sending work, remote teammates check for request ID
+support with an authenticated read. If the check fails, no work is sent.
+Update the receiving server before sending new handoffs.
+
+Before upgrading or rolling back either server, pause new handoffs and let
+pending replies finish on the current versions. Check both conversations for
+any interrupted work. If the request ID is missing or the server cannot verify
+it, confirm the outcome with the recipient before submitting the work again.
 
 ## What a call may do
 

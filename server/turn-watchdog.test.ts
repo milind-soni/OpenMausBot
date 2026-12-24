@@ -639,6 +639,24 @@ describe("the stall handler", () => {
     return { context, settled, delegations };
   }
 
+  it.each([false, true])("releases only the stalled engine after interruption (replacement %s)", (replaced) => {
+    const { context } = load();
+    let release!: () => void;
+    context.setTimeout = (callback: () => void) => { release = callback; return {}; };
+    context.runningTurnEngines = new Map([["t1", "gateway"]]);
+    context.goalTurns = { hasUnboundDiscarded: () => false };
+    context.store.groupByThread = () => undefined;
+    context.store.bot = () => undefined;
+    context.groupSpeakers = new Map();
+    context.forgetTurnCheckpoint = () => {};
+    context.releaseTurnResources = () => {};
+    context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
+    expect(context.runningTurnEngines.get("t1")).toBe("gateway");
+    if (replaced) context.directTurnGenerationByThread.set("t1", "gen-2");
+    release();
+    expect(context.runningTurnEngines.has("t1")).toBe(replaced);
+  });
+
   it("tells a stalled turn's requester why it stopped and what it did", () => {
     const { context, settled, delegations } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
@@ -765,5 +783,25 @@ describe("a turn the crash guard stops", () => {
     expect(dog.fail("never")).toBe(false);
     expect(stalls).toEqual([["t1", "server-error"]]);
     expect(dog.watching("t2")).toBe(true);
+  });
+});
+
+describe("room engine cleanup without a terminal event", () => {
+  it.each(["current", "replacement", "setup"])("releases only the dispatched owner's engine (%s)", (state) => {
+    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("const releaseRoomVmLease =");
+    const end = source.indexOf("let roomOutcome:", start);
+    const instance = { instanceId: "gateway" };
+    const runningTurnEngines = new Map([["room", instance]]);
+    const resourceOwner = { generation: "original" };
+    const turnResourceOwners = new Map([["room", state === "replacement" ? { generation: "next" } : resourceOwner]]);
+    const code = ts.transpileModule(source.slice(start, end) + "\nreleaseRoomVmLease();",
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    vm.runInNewContext(code, {
+      threadId: "room", instance, resourceOwner, turnResourceOwners, runningTurnEngines,
+      roomVmTarget: null, roomScreenBotId: null, roomVpsBotId: null,
+      providerDispatched: state !== "setup", releaseTurnResources: vi.fn(),
+    });
+    expect(runningTurnEngines.has("room")).toBe(state !== "current");
   });
 });

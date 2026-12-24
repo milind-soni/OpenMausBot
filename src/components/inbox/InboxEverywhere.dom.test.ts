@@ -23,7 +23,7 @@ import { NeedsYouButton } from "../TeamOwner";
 import { SidebarInboxButton, SidebarInboxRow } from "../SidebarInboxRow";
 import { setAttentionPinned } from "./attention-pinned";
 import { InboxPanel } from "./InboxPanel";
-import { senderLabel, waitingCount } from "./inbox-view";
+import { senderLabel } from "./inbox-view";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,7 +83,6 @@ describe("the Inbox row", () => {
     await mount(row());
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("3");
     expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 3 waiting");
-    expect(waitingCount(placeView([approval, question, news, read, settled]))).toBe(3);
   });
 
   it("stays with no count when nothing waits, and before the list arrives", async () => {

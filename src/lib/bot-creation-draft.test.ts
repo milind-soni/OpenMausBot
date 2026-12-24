@@ -34,6 +34,28 @@ describe("isolated creation draft", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it("treats a null catch-up limit as the default rather than keeping the stored one", async () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id,
+      name: "Status", prompt: "Check status", schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: "catch_up", catchUpMaxMinutes: 30 }) });
+    expect(draft.export().routines[0]).toMatchObject({ catchUpMaxMinutes: 30 });
+    await draft.request(`/api/routines/${draft.routines[0].id}`, { method: "PATCH", body: JSON.stringify({ botId: draft.id,
+      schedule: { type: "daily", time: "09:00", weekdays: [1] }, catchUpMaxMinutes: null }) });
+    expect(draft.export().routines[0]).not.toHaveProperty("catchUpMaxMinutes");
+    draft.dispose();
+  });
+
+  it("treats a null misfire choice as the default rather than keeping the stored one", async () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    await draft.request("/api/routines", { method: "POST", body: JSON.stringify({ botId: draft.id,
+      name: "Status", prompt: "Check status", schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: "skip" }) });
+    expect(draft.export().routines[0]).toMatchObject({ misfire: "skip" });
+    await draft.request(`/api/routines/${draft.routines[0].id}`, { method: "PATCH", body: JSON.stringify({ botId: draft.id,
+      schedule: { type: "daily", time: "09:00", weekdays: [1] }, misfire: null }) });
+    expect(draft.export().routines[0]).not.toHaveProperty("misfire");
+    draft.dispose();
+  });
+
   it("makes independent copies and new routine identities for every draft", () => {
     const defaults = { ...EMPTY_BOT_DEFAULTS, profile: { name: "Default" }, routines: [{
       name: "Status", prompt: "Check status", enabled: false, schedule: { type: "once" as const, at: 123456789 },
