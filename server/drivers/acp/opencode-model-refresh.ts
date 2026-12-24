@@ -203,12 +203,15 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
   let retryAt = 0;
   let startupAwaited = false;
   let startupPending: Promise<void> | null = null;
+  let startupCoverage = Number.NEGATIVE_INFINITY;
 
   const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
 
+  let diskCheckedAt: number | null | undefined;
   const savedCheckedAt = () => {
     const noted = notedStartupModelCheckedAt(instanceId);
-    const checkedAt = noted !== undefined ? noted : readStartupModelCacheEntry(instanceId)?.checkedAt;
+    if (noted === undefined && diskCheckedAt === undefined) diskCheckedAt = readStartupModelCacheEntry(instanceId)?.checkedAt ?? null;
+    const checkedAt = noted !== undefined ? noted : diskCheckedAt;
     return typeof checkedAt === "number" && checkedAt > 0 ? checkedAt : null;
   };
 
@@ -256,25 +259,27 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
   const refreshIfEdited = async (allowFollowUp = true, priorReadThrough?: number): Promise<void> => {
     if (disposed) return;
     const edited = mtime();
+    if (!Number.isFinite(edited)) return;
+    const running = inflight;
+    if (running) return followUpIfEdited(running, allowFollowUp);
     if (coveredConfigMtime !== null && edited === coveredConfigMtime) return;
     includeSavedReadTime();
     // A save dated on the read's own stamp can still be newer than the mtime that read began with.
     const changedSinceRead = priorReadThrough !== undefined && edited > priorReadThrough;
-    if (catalogCoveredThrough !== null && !(edited > catalogCoveredThrough) && !changedSinceRead) return;
+    if (catalogCoveredThrough !== null && edited <= catalogCoveredThrough && !changedSinceRead && !(startupPending && edited > startupCoverage)) return;
     if (startupPending) {
-      const readThrough = priorReadThrough ?? readCoverageThrough(edited);
+      const readThrough = priorReadThrough ?? startupCoverage;
       await startupPending;
       if (disposed) return;
       return refreshIfEdited(allowFollowUp, readThrough);
     }
     if (now() < retryAt) return;
-    const running = inflight;
-    if (running) return followUpIfEdited(running, allowFollowUp);
     if (!startupAwaited && instance.startupModelRefresh) {
       // The start-up read is not in `inflight`: judge it by when it began. A list inside that read waits on the
       // gate the refresh itself waits on, so a queued refresh starts before this await.
       startupAwaited = true;
       const startupReadThrough = readCoverageThrough(edited);
+      startupCoverage = startupReadThrough;
       const pending = startupRefreshNow(instance.startupModelRefresh).catch(() => {});
       startupPending = pending;
       try {

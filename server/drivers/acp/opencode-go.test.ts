@@ -177,6 +177,27 @@ describe("OpenCode catalog", () => {
     ]);
   });
 
+  it("skips edit discovery when opencode.json is absent", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-no-opencode-config-"));
+    let calls = 0;
+    const driver = createOpenCodeDriver(async () => {
+      calls++;
+      return catalog("opencode/big-pickle");
+    }, { everyMs: Infinity, liveLists: [] });
+    const instance = await driver.create({
+      instanceId: "opencode-missing-config", displayName: "OpenCode",
+      environment: { XDG_CONFIG_HOME: home }, enabled: true, config: driver.defaultConfig(),
+    });
+    try {
+      const before = calls;
+      await Promise.all([instance.prepareModelList!(), instance.prepareModelList!()]);
+      expect(calls).toBe(before);
+    } finally {
+      await instance.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("refreshes the same instance catalog on each explicit refresh", async () => {
     let calls = 0;
     const driver = createOpenCodeDriver(async () => {
