@@ -679,7 +679,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (workspaceRestore.restored) restoredAtStart = workspaceRestore.id;
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion(), { listening: whenListening }); // the first start of a version: safe repairs, before anything reads the data; SQLite's check of messages.db once it listens
-const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.OMB_CLOUD_ROLE === "home" || process.env.OMB_CLOUD_ROLE === "team") && process.env.OMB_CLOUD_EXPORT_ONLY === "1" }), restartHold = createRestartHold({ busy: () => Math.max(liveTurnByThread.size, store.bots.filter((bot) => botHasActiveTurn(bot.id)).length + store.groups.filter(groupIsWorking).length + (routines?.hasActiveRuns() ? 1 : 0)) });
+const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.OMB_CLOUD_ROLE === "home" || process.env.OMB_CLOUD_ROLE === "team") && process.env.OMB_CLOUD_EXPORT_ONLY === "1" }), restartHold = createRestartHold({ onReleased: () => scheduleFailoverRestore(0), busy: () => Math.max(liveTurnByThread.size, store.bots.filter((bot) => botHasActiveTurn(bot.id)).length + store.groups.filter(groupIsWorking).length + (routines?.hasActiveRuns() ? 1 : 0)) });
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.openmausbot already there.
 const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
 const signInAllowList = cacheUntilConfigChanges((config) => ({
@@ -2366,7 +2366,7 @@ function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): Dir
   if (!claim || claim.botId !== botId) return null;
   const compacting = compactionControllers.get(threadId);
   if (compacting?.generation === claim.id) compacting.controller.abort(new DirectTurnSetupCancelled("context summarization stopped"));
-  directTurnDispatchClaims.delete(threadId);
+  directTurnDispatchClaims.delete(threadId); scheduleFailoverRestore(0);
   if (directTurnGenerationByThread.get(threadId) === claim.id) clearTurnDigestState(threadId);
   if (claim.phase === "dispatching") {
     markCancelledProviderHandshake(claim.threadId, `direct:${claim.id}`);
