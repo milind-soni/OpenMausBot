@@ -6,6 +6,8 @@ import { api } from "@/state/api";
 export interface LicenceState {
   valid: boolean;
   source: "file" | "env" | "last-good" | null;
+  /** The kept copy is an automatic renewal, not a stand-in for a broken or missing file. */
+  renewed: boolean;
   plan: string | null;
   seats: number | null;
   expiresAt: string | null;
@@ -37,6 +39,7 @@ export function readLicenceState(value: unknown): LicenceState | null {
   return {
     valid: said.valid,
     source: said.source === "file" || said.source === "env" || said.source === "last-good" ? said.source : null,
+    renewed: said.renewed === true,
     plan: text(said.plan), seats: count(said.seats), expiresAt: text(said.expiresAt), expiresInDays: count(said.expiresInDays),
     graceEndsAt: text(said.graceEndsAt), graceDaysLeft: count(said.graceDaysLeft), seatsUsed: count(said.seatsUsed),
     seatDomains: Array.isArray(said.seatDomains) ? said.seatDomains.filter((entry): entry is string => typeof entry === "string" && entry.startsWith("@")) : [],

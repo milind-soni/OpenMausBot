@@ -10,7 +10,7 @@ import type { FeedThread } from "./use-room-threads";
 export function sameFeedBots(previous: readonly Bot[], next: readonly Bot[]): boolean {
   return previous.length === next.length && previous.every((bot, i) => {
     const current = next[i]!;
-    return bot === current || (bot.activity === current.activity && sameDrawnBot(bot, current));
+    return bot === current || (bot.activity === current.activity && bot.yourAccess === current.yourAccess && sameDrawnBot(bot, current));
   });
 }
 
