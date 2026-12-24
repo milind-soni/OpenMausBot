@@ -1,4 +1,5 @@
 {
+  "room.topics": "विषय",
   "serverError.secret.conversationOwnerOnly": "इस खाते से यह गोपनीय जानकारी दर्ज नहीं की जा सकती। जिस खाते के लिए अनुरोध है, उससे साइन इन करें। चैट में कभी भी गोपनीय जानकारी पेस्ट न करें।",
   "native.voice.missing": "डिक्टेशन रुक गया। सेटिंग में एडवांस्ड मोड चालू करें। फिर वॉइस में कोई दूसरा पहचान इंजन चुनें।",
   "settings.voice.external": "{engine} (लिंक किया गया फ़ोल्डर)",
@@ -2394,6 +2395,8 @@
   "botAccess.phone.cap.location": "लोकेशन",
   "botAccess.phone.cap.home": "होम",
   "botAccess.phone.cap.messages": "मैसेज",
+  "botAccess.phone.cap.alarms": "अलार्म",
+  "botAccess.phone.cap.shortcuts": "शॉर्टकट",
   "botAccess.teams.title": "इनका भी ज़िम्मा",
   "botAccess.teams.description": "{name} पहले से किसी भी विभाग के हर बॉट से बात कर सकता है। वे दूसरे विभाग चुनें जिनका ज़िम्मा भी चीफ़ ऑफ़ स्टाफ़ के रूप में उसके पास हो: वह उनके बॉट की देखभाल करता है, उनकी समस्याओं की जानकारी पाता है, और उनकी सेटिंग में बदलाव सुझा सकता है। उसका अपना विभाग हमेशा शामिल रहता है।",
   "botAccess.teams.legend": "वे विभाग जिनका ज़िम्मा {name} के पास है",
@@ -3831,6 +3834,7 @@
   "decider.introShort": "छोटे, तेज़ मॉडल जो आपके बॉट्स के लिए चीज़ें छाँटते और पढ़ते हैं।",
   "decider.provider.title": "प्रदाता",
   "decider.status.notSetUpShort": "सेट अप नहीं",
+  "decider.meetings.title": "मीटिंग में कौन जवाब देता है",
   "imageGen.introShort": "जब आप तस्वीर माँगते हैं तब बॉट्स इसका उपयोग करते हैं, और बॉट अवतार भी।",
   "keys.row.pasteKey": "अपनी कुंजी पेस्ट करें",
   "settings.ai.needsAccountOrKey": "अपना खाता या कुंजी इस्तेमाल करें",
@@ -4980,5 +4984,6 @@
   "hostedMcp.partner": "पार्टनर",
   "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
   "approval.action.allowTurnHint": "मौजूदा टर्न पूरा होने तक इस टूल को अनुमति दें; कुछ भी सेव नहीं होगा",
-  "routines.event.botsOwnRuns": "इन {count} बॉट में से हर एक इसे अलग से चलाता है।"
+  "routines.event.botsOwnRuns": "इन {count} बॉट में से हर एक इसे अलग से चलाता है।",
+  "voice.microphone.lost": "आपका चुना माइक्रोफ़ोन डिस्कनेक्ट हो गया, इसलिए कॉल आपको नहीं सुन सकती। उसे फिर से जोड़ें, या सेटिंग्स में दूसरा माइक्रोफ़ोन चुनें, फिर कॉल दोबारा शुरू करें।"
 }

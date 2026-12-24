@@ -49,17 +49,15 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { api, type Action, type AppSettingsSection } from "@/state/store";
+import { api, type AppSettingsSection } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
-import type { CloudAccountBridge } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
 import { cn } from "@/lib/cn";
-import { includedUsePercent, meterPercent, resetLine } from "@/lib/usage-meter";
-import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
-import { activeLocale, t } from "@/lib/i18n";
+import { includedUsePercent } from "@/lib/usage-meter";
+import { t } from "@/lib/i18n";
 import { profileInitials, profileLabel } from "@/lib/profile-name";
 import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
 import { createTeamAction } from "@/lib/teams-whats-new";
@@ -76,7 +74,6 @@ import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState 
 import {
   phonePairingSettingsAction,
   phonePairNowAction,
-  type PhoneDestination,
 } from "@/lib/phone-pairing";
 
 export { profileInitials, profileLabel };
@@ -262,14 +259,6 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   };
 }
 
-export function selectPhoneDestination(destination: PhoneDestination, { bridge, dispatch }: { bridge?: Pick<CloudAccountBridge, "connectHomeForPhone">; dispatch: (action: Action) => void }): void {
-  if (destination.id !== "cloud" || !bridge) {
-    dispatch(phonePairingSettingsAction());
-    return;
-  }
-  void bridge.connectHomeForPhone().catch(() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" }));
-}
-
 /** The menu row's line under Devices: where a phone goes and how it is doing there, in a few words. */
 export function phoneDevicesSubtitle(state: PhonePlaceState, place: string): string {
   switch (state.kind) {
@@ -373,42 +362,6 @@ export function placeMenuItems(place: Pick<WorkspacePlace, "bridge" | "current" 
     ...(current ? [{ key: "place", label: current.name, ...(place.cloudHome && place.onLine ? { subtitle: place.onLine } : {}), icon, trailing: here, onSelect: place.openMenu }] : []),
     ...(besideRail ? [] : [{ key: "switch-place", label: t("sidebar.menu.switchTo"), icon: <ArrowLeftRight size={16} />, onSelect: place.openMenu }]),
   ];
-}
-
-type PlanWindowUse = { available: boolean; usedPercent: number | null; resetsAt: string | null };
-export type PlanUsageWindows = { providers: Array<{ ok: boolean; plan: string | null; weekly: PlanWindowUse; fiveHour: PlanWindowUse; extra?: Array<{ label: string; usedPercent: number }> }> };
-
-export interface UsageSummary {
-  value: string;
-  weekly?: boolean;
-  resets?: string;
-}
-
-export function resetsIn(at: number | null, now: number): string | undefined {
-  if (at === null || !Number.isFinite(at) || at <= now) return undefined;
-  const hours = (at - now) / 3_600_000;
-  const format = new Intl.RelativeTimeFormat(activeLocale(), { numeric: "auto" });
-  return t("sidebar.menu.resets", { when: hours < 24 ? format.format(Math.max(1, Math.round(hours)), "hour") : format.format(Math.round(hours / 24), "day") });
-}
-
-export function planUsageSummary(report: PlanUsageWindows | null, now = Date.now()): UsageSummary | null {
-  const signedIn = report?.providers.filter((provider) => provider.ok) ?? [];
-  for (const window of ["weekly", "fiveHour"] as const) {
-    const known = signedIn.map((provider) => provider[window]).filter((entry) => entry.available && entry.usedPercent !== null);
-    if (known.length === 0) continue;
-    const tightest = known.reduce((most, entry) => (entry.usedPercent! > most.usedPercent! ? entry : most));
-    const resets = resetsIn(tightest.resetsAt ? Date.parse(tightest.resetsAt) : null, now);
-    return { value: t("sidebar.menu.usageUsed", { percent: Math.round(tightest.usedPercent!) }), weekly: window === "weekly", ...(resets ? { resets } : {}) };
-  }
-  const budgets = signedIn.flatMap((provider) => provider.extra?.filter((extra) => extra.label === "Monthly spend") ?? []);
-  return budgets.length ? { value: t("sidebar.menu.usageUsed", { percent: Math.round(Math.max(...budgets.map((budget) => budget.usedPercent))) }) } : null;
-}
-
-export function cloudUsageSummary(plan: CloudPlanSnapshot | null): UsageSummary | null {
-  if (plan?.status !== "paid") return null;
-  const usage = plan.usage;
-  if (usage?.meters.length) return { value: t("sidebar.menu.usageUsed", { percent: Math.max(...usage.meters.map(meterPercent)) }), resets: resetLine(usage) };
-  return null;
 }
 
 /** A key hint at a menu row's end: plain 12/16 tertiary text, the same for every row. */

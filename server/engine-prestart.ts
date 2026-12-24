@@ -233,4 +233,3 @@ export function createEnginePrestart(deps: EnginePrestartDeps) {
     waiting: (): string[] => [...reserved.keys()],
   };
 }
-export type EnginePrestart = ReturnType<typeof createEnginePrestart>;

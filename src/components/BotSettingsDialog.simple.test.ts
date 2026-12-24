@@ -600,6 +600,7 @@ describe("the avatar editor", () => {
     expect(rendered.html.match(/aria-label="Use \w+ mascot color"/g)).toHaveLength(12);
     expect(rendered.html).not.toContain(">Halloween<");
     expect(rendered.html).not.toContain(">Diwali<");
+    expect(rendered.html).not.toContain(">Christmas<");
     expect(rendered.html).not.toContain(">Winkfold<");
     expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
     expect(find(rendered, "aria-label", "Use the Cursor body").props["aria-pressed"]).toBe(true);
@@ -621,13 +622,14 @@ describe("the avatar editor", () => {
     const open = editor(bot);
     expect(find(open, "data-avatar-more").props["aria-expanded"]).toBe(true);
     expect(open.html.match(/aria-label="Use the [^"]+ body"/g)).toHaveLength(
-      EVERYDAY_BODY_IDS.length + 20 + winkfoldPackBodies("doodles").length,
+      EVERYDAY_BODY_IDS.length + 30 + winkfoldPackBodies("doodles").length,
     );
     expect(open.html).toContain(">Winkfold<");
     expect(open.html).toMatch(/aria-pressed="true"[^>]*data-winkfold-pack="doodles"|data-winkfold-pack="doodles"[^>]*aria-pressed="true"/);
     expect(open.html).toContain('aria-label="Use the Side-Eye body"');
     expect(open.html).toContain(">Halloween<");
     expect(open.html).toContain(">Diwali<");
+    expect(open.html).toContain(">Christmas<");
     click(find(open, "aria-label", "Use the Pumpkin body"));
     expect(patch).toHaveBeenLastCalledWith({ mascotBody: "pumpkin" });
     click(find(open, "aria-label", "Use the Kaju katli body"));

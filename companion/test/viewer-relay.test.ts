@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { createConnection, type Socket } from "node:net";
+import { createConnection, Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -316,8 +316,15 @@ describe("VPS companion viewer relay", () => {
     const viewer = await upstream;
     await once(stream, "data");
     stream.pause();
-    viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
-    await vi.waitFor(() => expect(viewer.writableLength).toBeGreaterThan(0));
+    // How much the system buffers for `viewer` differs by platform, so wait for the relay itself to stop reading.
+    const paused = vi.spyOn(Socket.prototype, "pause");
+    try {
+      viewer.resume().end(Buffer.alloc(32 * 1024 * 1024));
+      const { localPort } = viewer as Socket;
+      await vi.waitFor(() => expect(paused.mock.contexts.some((socket) => (socket as Socket).remotePort === localPort)).toBe(true));
+    } finally {
+      paused.mockRestore();
+    }
     stream.destroy();
     await vi.waitFor(() => expect(viewer.destroyed).toBe(true));
   });

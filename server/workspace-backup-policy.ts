@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { cpSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
@@ -78,6 +78,9 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
   // aside: a sealed file another key wrote, a plain file that did not parse.
   if (/^mcp-oauth\.(?:json(?:\.unparsed-\d+)?|sealed(?:\.unreadable-\d+)?)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Who uploaded each stored file (host/member-uploads.ts): it names private conversations' uploads, and a restored file is
+  // a new file with a new time, which that record no longer fits.
+  if (/^upload-senders\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
@@ -104,7 +107,101 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^config\.json\.(?:bak\.\d{8}-\d{6}(?:-\d+)?|unreadable-[0-9a-f]{12})(?:\.\d+\.[0-9a-f-]+\.tmp)?$/.test(path)) return true;
   return /^(?:(?:providers|caddy|chrome-profile|\.agent-browser)(?:\/|$)|workspace-credentials\.json$|external-runtimes\.json$|browser-engine-key$)/.test(path) ||
     /^(?:config\.json|webhooks\.json|workspace-credentials\.json|external-runtimes\.json|browser-engine-key|sessions\.json|tunnel-account\.json)\.\d+(?:\.[0-9a-f-]+)?\.tmp$/.test(path) ||
-    /^(?:vm-home|vm-homes\/[^/]+)\/\.browser-profiles(?:\/|$)/.test(path);
+    /^(?:vm-home|vm-homes\/[^/]+)\/\.(?:browser|app)-profiles(?:\/|$)/.test(path);
+}
+
+/** Pre-exclusion backups could carry vm-home(s)/.app-profiles; accept canonical lowercase on restore, never install. */
+export function legacyVmAppProfilePath(path: string): boolean {
+  return /^(?:vm-home|vm-homes\/[^/]+)\/\.app-profiles(?:\/|$)/.test(path);
+}
+
+/** Local VM installed binaries and disposable runtime caches under vm-home(s)/ that stay on this computer. */
+export function excludedVmHomeRuntimePath(path: string): boolean {
+  return /^(?:vm-home|vm-homes\/[^/]+)\/(?:apps|\.cache|\.dbus|\.local\/share\/Trash)(?:\/|$)/.test(path);
+}
+
+/** Symlinks to nothing or outside the backup under bot workspaces or local VM homes are omitted with a warning. */
+export function canOmitRuntimeLink(path: string): boolean {
+  return /^(?:workspaces|vm-home|vm-homes)\//.test(path);
+}
+
+/** Live UNIX domain sockets or FIFOs (such as Chromium SingletonSocket) under workspace or local VM folders. */
+export function canOmitSpecialFile(path: string, stat: Stats): boolean {
+  return (stat.isSocket() || stat.isFIFO()) && /^(?:workspaces|vm-home|vm-homes|task-workspaces)\//.test(path);
+}
+
+/** Opt-in core-only backup scope: omits per-thread task workspaces and private desktop home folders. */
+export function backupScopeExcluded(path: string, coreOnly?: boolean): boolean {
+  return Boolean(coreOnly) && /^(?:task-workspaces|vm-home|vm-homes)(?:\/|$)/i.test(path);
+}
+
+/** True when a walk path (archive-relative or physical source-relative) is excluded from export. */
+export function excludedWalkPath(path: string, coreOnly?: boolean): boolean {
+  return excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) ||
+    backupScopeExcluded(path, coreOnly) || ephemeralWorkspaceTokenPath(path) ||
+    redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
+}
+
+/** Top-level directories preserved in place when restoring a core-only backup onto an existing installation. */
+export function coreOnlyKeptDir(name: string): boolean {
+  return /^(?:task-workspaces|vm-home|vm-homes)$/i.test(name);
+}
+
+/** True when a dereferenced symlink target points into an excluded, runtime, dependency, auth, or out-of-scope path. */
+export function excludedSymlinkTargetPath(portableRel: string, coreOnly?: boolean): boolean {
+  const folded = portableRel.toLowerCase();
+  if (/(?:^|\/)(?:node_modules|__pycache__)(?:\/|$)/.test(folded)) return true;
+  return excludedWorkspaceAuthPath(portableRel) || excludedWorkspaceAuthPath(folded) ||
+    excludedVmHomeRuntimePath(portableRel) || excludedVmHomeRuntimePath(folded) ||
+    backupScopeExcluded(portableRel, coreOnly) || backupScopeExcluded(folded, coreOnly) ||
+    ephemeralWorkspaceTokenPath(portableRel) || ephemeralWorkspaceTokenPath(folded) ||
+    redownloadedOrgLibraryPath(portableRel) || redownloadedOrgLibraryPath(folded) ||
+    dataEngineSpillPath(portableRel) || dataEngineSpillPath(folded);
+}
+
+const VM_HOME_PRESERVED_DIRS = [".browser-profiles", ".app-profiles", "apps"] as const;
+
+/** Preserves destination local VM profiles and installed desktop apps when preparing a full restore. */
+export function preserveDestinationVmHomeDirs(
+  dataDir: string,
+  prepared: string,
+  validName: (name: string) => boolean,
+  ensureFolder: (path: string) => void,
+): void {
+  const exists = (target: string) => {
+    try { lstatSync(target); return true; } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return false;
+      throw error;
+    }
+  };
+  const copyFilter = (src: string) => {
+    try {
+      const stat = lstatSync(src);
+      return !stat.isSocket() && !stat.isFIFO();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return false;
+      throw error;
+    }
+  };
+  const homes = ["vm-home"];
+  const vmHomes = join(dataDir, "vm-homes");
+  if (exists(vmHomes)) {
+    if (!lstatSync(vmHomes).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
+    for (const name of readdirSync(vmHomes)) if (validName(name) && !excludedWorkspaceAuthPath(`vm-homes/${name}`)) homes.push(`vm-homes/${name}`);
+  }
+  for (const home of homes) {
+    const homePath = join(dataDir, home);
+    if (!exists(homePath)) continue;
+    if (!lstatSync(homePath).isDirectory()) throw new Error("Stop managed desktops and repair the VM home directory before restoring.");
+    for (const preservedDir of VM_HOME_PRESERVED_DIRS) {
+      const source = join(dataDir, home, preservedDir);
+      if (!exists(source)) continue;
+      ensureFolder(join(prepared, home));
+      const dest = join(prepared, home, preservedDir);
+      if (exists(dest)) rmSync(dest, { recursive: true, force: true });
+      cpSync(source, dest, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false, filter: copyFilter });
+    }
+  }
 }
 
 export function redownloadedOrgLibraryPath(path: string): boolean {
@@ -134,13 +231,20 @@ export function managedTaskSkillLink(source: string, path: string, roots: string
   });
 }
 
-/** A folder a project installs and can install again, never carried: node_modules, and a Python virtual environment (any
- * folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them), whose bin/python links to the
- * Python it was made with, outside the workspace. Either may itself be a link. */
+/** A folder a project installs and can install again, never carried: node_modules, conversation-local .pnpm-store, and a
+ * Python virtual environment (any folder holding pyvenv.cfg, as `python -m venv`, virtualenv, uv and Poetry make them),
+ * whose bin/python links to the Python it was made with, outside the workspace. Either may itself be a link. */
 export function installedDependencyFolder(source: string, name: string, stat: Stats): boolean {
   if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
-  if (name === "node_modules") return true;
+  if (name === "node_modules" || name === ".pnpm-store") return true;
   try { return lstatSync(join(source, "pyvenv.cfg")).isFile(); } catch { return false; }
+}
+
+/** Disposable cache directories nested inside bot, conversation, or Linux VM home trees (top-level `.cache` is in EXCLUDED). */
+export function nestedCacheFolder(path: string, name: string, stat: Stats): boolean {
+  if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
+  if (name === ".cache" && /^(?:workspaces|task-workspaces|vm-home|vm-homes)\//.test(path)) return true;
+  return /^(?:vm-home|vm-homes\/[^/]+)\/(?:\.dbus|\.local\/share\/Trash)(?:\/|$)/.test(path);
 }
 
 /** A Chromium browser's own profile folder (it holds "Local State"), as a bot's project may keep one: its sign-ins and

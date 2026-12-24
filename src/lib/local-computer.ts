@@ -168,17 +168,3 @@ export function persistedComputerSelectionMatches({
   return persistedBot.computer === computer
     && (persistedBot.cloudBackend ?? "box") === cloudBackend;
 }
-
-export function autoSelectsLocalComputer({
-  platform,
-  computer,
-  capabilitiesReady,
-  localSelectable,
-}: {
-  platform: DesktopCapabilities["host"]["platform"];
-  computer: Bot["computer"];
-  capabilitiesReady: boolean;
-  localSelectable: boolean;
-}): boolean {
-  return platform !== "linux" && computer !== "cloud" && capabilitiesReady && localSelectable;
-}

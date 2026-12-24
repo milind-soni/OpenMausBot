@@ -13,6 +13,8 @@ describe("festival dress-up", () => {
     expect(wornBody(undefined, "purple", "halloween")).toBe("ghost");
     expect(wornBody("star", "orange", "diwali")).toBe("laddu");
     expect(wornBody(undefined, "red", "diwali")).toBe("rocket");
+    expect(wornBody(undefined, "red", "christmas")).toBe("santa");
+    expect(wornBody("star", "orange", "christmas")).toBe("reindeer");
   });
 
   it("leaves a silver bot in its own body while dressed", () => {

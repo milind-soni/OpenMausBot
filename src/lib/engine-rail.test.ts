@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InstanceInfo } from "@/state/store";
-import { backupNote, configuredModelInstances, hidesSignInForOwn, isClaudeAccount, modelsAwaitEngine, pickerModelInstances, signInFamily, splitEngineRail, usedInstanceIds } from "./engine-rail";
+import { backupNote, configuredModelInstances, hidesSignInForOwn, isClaudeAccount, modelsAwaitEngine, pickerModelInstances, signInFamily, splitEngineRail, usedInstanceIds, warnedInstanceIds } from "./engine-rail";
 
 describe("splitEngineRail", () => {
   it("groups sign-in plans, pasted provider keys and Local engines", () => {
@@ -211,6 +211,28 @@ describe("usedInstanceIds", () => {
     expect([...used].sort()).toEqual(["claude", "codex", "department", "grok", "images", "new-thread", "recovery", "routine", "titles"]);
     expect(used.has("off")).toBe(false);
     expect([...usedInstanceIds({ bots: [], config: { automaticRecovery: { enabled: false, backup: { instanceId: "recovery", model: "m" } } } })]).toEqual([]);
+  });
+});
+
+describe("warnedInstanceIds", () => {
+  const on = (instanceId: string) => ({ modelSelection: { instanceId, model: "m" } });
+  const archived = { ...on("claude"), tasks: [
+    { threadId: "open", title: "Open", createdAt: 1, modelSelection: { instanceId: "codex", model: "m" } },
+    { threadId: "put-away", title: "Put away", createdAt: 1, archivedAt: 2, modelSelection: { instanceId: "grok", model: "m" } },
+  ] };
+
+  it("leaves out an engine only an archived thread is on, which the picker's list still counts", () => {
+    expect([...warnedInstanceIds({ bots: [archived] })]).toEqual(["claude", "codex"]);
+    expect(usedInstanceIds({ bots: [archived] }).has("grok")).toBe(true);
+  });
+
+  it("counts the engines the server itself relies on", () => {
+    expect([...warnedInstanceIds({ bots: [], config: { reliedOnEngines: ["helper", "new-bots"] } })]).toEqual(["helper", "new-bots"]);
+    expect([...warnedInstanceIds({ bots: [], config: null })]).toEqual([]);
+  });
+
+  it("leaves out a bot of another place opened in place: its engines are that place's, whatever their ids", () => {
+    expect([...warnedInstanceIds({ bots: [{ id: "atlas", ...on("claude") }, { id: "cloud:scout", ...on("grok") }] })]).toEqual(["claude"]);
   });
 });
 

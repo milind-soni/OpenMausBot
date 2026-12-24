@@ -306,6 +306,37 @@ describe("fill_login in the person's Chrome", () => {
     expect((await fillLoginInChrome(input, { link: held, botId: "b1", threadId: "t1", tab: () => null, remember: () => undefined })).text).toContain("No tab is open for you");
     expect(sent).toEqual([]);
   });
+
+  it("uses the live username and rules when re-read before filling, and sends no fillLogin op on a mismatch", async () => {
+    const { link, sent } = chrome(() => ({ filled: ["username", "password"], submitted: true, url: "https://example.com/home", title: "Home" }));
+    const updated: FillCandidate = {
+      ...login, username: "old@example.com", source: "bitwarden",
+      prepare: async () => ({
+        login: { ...login, hosts: ["login.example.com"], exactHost: true, username: "fresh@example.com", source: "bitwarden" },
+        secrets: { password: "fake-fresh-chrome-pass", totp: null },
+      }),
+    };
+    const remembered: string[] = [];
+    const ok = await fillLoginInChrome({ candidates: async () => [updated], available: async () => [updated] },
+      { link, botId: "b1", threadId: "t1", tab: () => grant, remember: (value) => remembered.push(value) });
+    const fill = sent.find((frame): frame is OpRequest => frame.t === "op" && frame.op === "fillLogin");
+    expect(fill?.args).toMatchObject({ hosts: ["login.example.com"], exact: true, username: "fresh@example.com", password: "fake-fresh-chrome-pass" });
+    expect(remembered).toEqual(["fake-fresh-chrome-pass"]);
+    expect(ok.ok).toBe(true);
+    expect(ok.text).toContain("fresh@example.com");
+    const blocked = chrome(() => ({ filled: [], submitted: false, url: "https://login.example.com/sign-in", title: "Sign in" }));
+    const rejected: FillCandidate = { ...login, source: "bitwarden", prepare: async () => null };
+    const denied = await fillLoginInChrome({ candidates: async () => [rejected], available: async () => [rejected] },
+      { link: blocked.link, botId: "b1", threadId: "t1", tab: () => grant, remember: () => undefined });
+    expect(denied.ok).toBe(false);
+    expect(blocked.sent.filter((frame): frame is OpRequest => frame.t === "op" && frame.op === "fillLogin")).toEqual([]);
+    const mismatch = chrome(() => ({ filled: [], submitted: false, url: "https://login.example.com/sign-in", title: "Sign in" }));
+    const renamed = await fillLoginInChrome({ username: "old@example.com", candidates: async () => [updated], available: async () => [updated] },
+      { link: mismatch.link, botId: "b1", threadId: "t1", tab: () => grant, remember: () => undefined });
+    expect(renamed.ok).toBe(false);
+    expect(renamed.text).toContain("has the username");
+    expect(mismatch.sent.filter((frame): frame is OpRequest => frame.t === "op" && frame.op === "fillLogin")).toEqual([]);
+  });
 });
 
 describe("the login site check shared with MausBot", () => {

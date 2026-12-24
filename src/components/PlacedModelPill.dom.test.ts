@@ -263,6 +263,21 @@ describe("a My Cloud bot's model button", () => {
     }));
   });
 
+  it("dots a signed-out engine of the place in Advanced only where the bot open here is set to run on it", async () => {
+    fixture.advanced = true;
+    const out = cloudEngines.map((entry) => ({ ...entry, snapshot: { state: "available" as const, authenticated: false } }));
+    fixture.api.mockImplementation(async () => ({ instances: structuredClone(out) }));
+    const dotted = () => [...menu()!.querySelectorAll("button[aria-pressed]")].filter((button) => button.querySelector(".bg-warning.ring-menu")).map((button) => button.getAttribute("aria-label"));
+    fixture.bots = [scout()];
+    render();
+    await settle();
+    await open();
+    expect(dotted()).toEqual(["Claude"]);
+    fixture.bots = [scout({ fallback: [{ instanceId: "codex", model: "cloud-gpt" }] })];
+    render(scout({ fallback: [{ instanceId: "codex", model: "cloud-gpt" }] }));
+    expect(dotted(), "its backup counts too").toEqual(["Claude", "OpenAI"]);
+  });
+
   it("offers only the same kind of engine under Custom approvals, where another kind needs My Cloud's own confirmation", async () => {
     render(scout({ approvalMode: "custom" } as Partial<Bot>));
     await settle();

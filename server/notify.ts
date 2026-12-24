@@ -3,7 +3,7 @@ import { personMentionExcerpt } from "../shared/person-mention.ts";
 import { plainPreviewText } from "../shared/plain-preview.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "./server-lines.ts";
 
-export type { Notification, NotifyKind } from "../shared/notification.ts";
+export type { Notification } from "../shared/notification.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

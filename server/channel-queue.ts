@@ -25,6 +25,8 @@ export interface ChannelQueueItem {
   widgetPress?: Message["widgetPress"];
   /** What the person pointed at in a member's page; only that page's bot reads it. */
   pointed?: RoomPick;
+  /** Spoken in this room meeting: it runs as its own turn and is never steered into another. */
+  meetingId?: string;
   queuedAt: number;
 }
 
@@ -104,6 +106,7 @@ export function queueChannelMessage(
     widgetBotId?: string;
     widgetPress?: Message["widgetPress"];
     pointed?: RoomPick;
+    meetingId?: string;
   } = {},
 ): QueuedChannelMessage {
   const entry = queues.get(threadId) ?? { groupId, items: [] };
@@ -122,6 +125,7 @@ export function queueChannelMessage(
     ...(options.widgetBotId ? { widgetBotId: options.widgetBotId } : {}),
     ...(options.widgetPress ? { widgetPress: options.widgetPress } : {}),
     ...(options.pointed ? { pointed: options.pointed } : {}),
+    ...(options.meetingId ? { meetingId: options.meetingId } : {}),
     queuedAt: Date.now(),
   };
   saveChatFollowup({ id: item.id, kind: "channel", ownerId: groupId, threadId, payload: item });
@@ -162,7 +166,7 @@ export function cancelChannelMessage(groupId: string, queueId: string): boolean 
   return false;
 }
 
-export type ChannelQueueDrainResult = "started" | "failed" | "missing";
+export type ChannelQueueDrainResult = "started" | "failed" | "missing" | "ended";
 export const QUEUED_CHANNEL_START_FAILURE = "queued channel message could not start";
 
 export function reportedQueueFailure(messages: readonly Message[], queueId: string): boolean {
@@ -340,15 +344,33 @@ export function settleHeldChannelQueueHead(
   }
 }
 
+/** Drops the leading lines of meetings that are over, where dropping them at the end failed. The rows never count as
+ * dispatched, so a restart does not bring their words back. */
+function dropEndedHead(entry: ChannelQueueEntry, over: (meetingId: string) => boolean): boolean {
+  const next = entry.items.findIndex((item) => !item.meetingId || !over(item.meetingId));
+  const count = next === -1 ? entry.items.length : next;
+  if (count === 0) return false;
+  settleChatFollowups(entry.items.slice(0, count).map((item) => item.id), "cancelled");
+  entry.items.splice(0, count);
+  return true;
+}
+
 /** Removing first makes repeated settle notifications harmless. */
 export function drainChannelMessages(
   isWorking: (groupId: string, threadId: string) => boolean,
   run: (input: { groupId: string; threadId: string; items: ChannelQueueItem[] }) => void | Promise<void>,
+  ended?: { over(meetingId: string): boolean; dropped(threadId: string): void },
 ): void {
   retryHeldChannelQueueRestores();
   for (const [threadId, entry] of queues) {
     if (heldQueues.has(heldQueueKey(entry.groupId, threadId))) continue;
     if (isWorking(entry.groupId, threadId)) continue;
+    try {
+      if (ended && dropEndedHead(entry, ended.over)) ended.dropped(threadId);
+    } catch (error) {
+      console.warn("channel-queue: could not drop an ended meeting's line; its thread waits", error);
+      continue;
+    }
     if (entry.items.length === 0) {
       queues.delete(threadId);
       continue;
@@ -376,10 +398,24 @@ export function headChannelGroup(items: readonly ChannelQueueItem[]): ChannelQue
 
 function coalesceIdentity(item: ChannelQueueItem): string {
   if (item.via === "api") return `api:${item.id}`;
+  if (item.meetingId) return `meeting:${item.id}`;
   if (item.mode !== "chat") return `mode:${item.mode}:${item.id}`;
   if (item.widgetBotId) return `widget:${item.id}`;
   if (item.pointed) return `pointed:${item.id}`;
   return item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+}
+
+/** A meeting that ends drops the lines it still had waiting. */
+export function cancelMeetingLines(threadId: string, meetingId: string): number {
+  const entry = queues.get(threadId);
+  if (!entry) return 0;
+  const dropped = entry.items.filter((item) => item.meetingId === meetingId).map((item) => item.id);
+  if (!dropped.length) return 0;
+  settleChatFollowups(dropped, "cancelled");
+  const items = entry.items.filter((item) => item.meetingId !== meetingId);
+  if (items.length) queues.set(threadId, { groupId: entry.groupId, items });
+  else queues.delete(threadId);
+  return dropped.length;
 }
 
 export function queuedChannelSends(threadId: string): number {
