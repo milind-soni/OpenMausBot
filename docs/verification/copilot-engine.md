@@ -3,6 +3,7 @@
 ```sh
 pnpm exec vitest run server/drivers/acp/copilot.test.ts server/drivers/acp/custom-model-catalog.test.ts
 pnpm exec vitest run server/copilot-engine.e2e.test.ts src/components/CopilotModelPicker.test.ts
+pnpm exec vitest run server/drivers/acp/copilot-device-auth.test.ts src/components/EngineSetup.copilot.test.ts
 ```
 
 The driver tests run `copilotAgent` against the repository's `fake-acp-cli.ts`.
@@ -32,6 +33,25 @@ approval card and answered with the person's choice, the fallback to Auto with a
 no longer offers a saved model, and a missing login reported as a sign-in step.
 They also check that `COPILOT_ALLOW_ALL` and a server-wide `GITHUB_TOKEN` never
 reach the child, while a token set on the engine itself does.
+
+On a Linux server that the desktop app did not start, Settings signs in with
+`copilot login`'s device code. The sign-in tests run an offline fake CLI in a
+disposable home. They cover the one line that carries both GitHub's page and
+the code, pages that must never become a link, a login confirmed at once after
+the engine was seen signed out, a declined login, settings kept in
+`settings.json`, a file that does not parse left alone, and no such sign-in on
+macOS or under the desktop app.
+
+The server prepares two of the CLI's files first, because of what the real
+Linux CLI (1.0.103, 1.0.106 and 1.0.129) does against a local stand-in for
+github.com:
+
+- With no keychain, a finished login is dropped unless `settings.json` has
+  `storeTokenPlaintext`. The token then goes to `config.json` with mode 600.
+- The first start adds `firstLaunchAt` to `config.json` by renaming a new file
+  over it. A bot box binds that file, so the rename fails, and 1.0.103 and
+  1.0.106 exit before they answer. With the field already there, sessions leave
+  the file unchanged.
 
 Copilot CLI 1.0.105 rejects stdio servers in ACP `session/new` and
 `session/load` with `Rejecting non-http/sse MCP server "agents" from client`.
