@@ -256,13 +256,17 @@ function stepLine(step: WorkflowStep, args: Workflow["args"], fileTargets: FileT
 
 /** SKILL.md for a saved burger: the steps in words, so a bot can follow them even where nothing replays workflow.json. */
 export function renderWorkflowSkillMd(name: string, workflow: Workflow, fileTargets: FileTargetBindings = {}, workflowSha256?: string): string {
+  // Keep JSON on one frontmatter line even for Unicode line and paragraph separators.
+  const marker = Object.keys(fileTargets).length && workflowSha256
+    ? JSON.stringify({ version: 1, workflowSha256, targets: fileTargets }).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")
+    : undefined;
   const title = workflow.summary.replace(/[.!?]+$/, "");
   const lines = [
     "---",
     `name: ${name}`,
     `description: ${yamlScalar(workflow.summary)}`,
     `tags: ${WORKFLOW_TAG}`,
-    ...(Object.keys(fileTargets).length && workflowSha256 ? [`file-targets-v1: ${yamlFrontmatterValue(JSON.stringify({ version: 1, workflowSha256, targets: fileTargets }))}`] : []),
+    ...(marker ? [`file-targets-v1: ${yamlFrontmatterValue(marker)}`] : []),
     "---",
     "",
     `# ${title}`,

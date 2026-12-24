@@ -24,6 +24,16 @@ const fileTargets: FileTargetBindings = { s1: [{ $arg: "file" }] };
 const hash = createHash("sha256").update(JSON.stringify(workflow)).digest("hex");
 const marker = { version: 1, workflowSha256: hash, targets: fileTargets };
 
+it.each(["\u2028", "\u2029"])("round-trips a Unicode separator in a file target (case %#)", (separator) => {
+  const root = fixture();
+  const prefix = "dir" + separator + "/";
+  const targets = { s1: [prefix, { $arg: "file" }] };
+  const steps = [{ ...workflow.steps[0]!, path: prefix + "report.txt" }];
+  const saved = saveWorkflowSkill({ workflow: { ...workflow, steps }, fileTargets: targets, name: "bound", botIds: [], root });
+  if ("error" in saved) throw new Error(saved.error);
+  expect(readWorkflowSkill(saved.name, root)?.fileTargets).toEqual(targets);
+});
+
 it("stores explicit bindings separately from strict v1 JSON and keeps legacy defaults literal", () => {
   const root = fixture();
   const bound = saveWorkflowSkill({ workflow, fileTargets, name: "bound", botIds: [], root });
