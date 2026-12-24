@@ -177,7 +177,7 @@ test("Windows update: a synchronous installer error still reaches the coordinato
 
 test("the packaged NSIS check waits for exit without closing the app, even without --updated", () => {
   const config = readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
-  assert.match(config, /^nsis:\n  include: build\/installer\.nsh$/m);
+  assert.match(config, /^nsis:\r?\n  include: build\/installer\.nsh$/m);
   const script = readFileSync(new URL("../build/installer.nsh", import.meta.url), "utf8");
   assert.match(script, /^!macro customCheckAppRunning$/m);
   assert.match(script, /OpenProcess\(i 0x00101000,/);
