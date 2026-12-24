@@ -26,7 +26,7 @@ const settings = {
 };
 /** What the server says about the place itself; GET /api/config, a PATCH answer and a config frame all carry it. */
 const place = {
-  computerName: "Studio", newBots: { effort: "high" }, signIn: { admins: ["ada@example.com"], members: [] },
+  computerName: "Studio", newBots: { effort: "high" }, reliedOnEngines: ["claude"], signIn: { admins: ["ada@example.com"], members: [] },
   membership: { authority: "local", pairingCodes: true }, cloudStarter: true, waitingForRoom: true,
   planTurns: { running: 1, waiting: 2, refusedAt: 5, refused: "tasks" }, decisions: { retentionDays: 30 }, safetyFloor: { enabled: true },
   routinesUnreadable: true, botLimit: 3,
@@ -118,5 +118,21 @@ describe("a config frame", () => {
     await configFrame({ ...settings, ...offStarter, cloudStarter: false });
     expect(seen.config?.planTurns).toBeUndefined();
     expect(seen.config?.cloudStarter).toBe(false);
+  });
+});
+
+describe("the privacy switches", () => {
+  const privacy = { offTheGrid: false, usageDataChoice: false, dailyCheckinChoice: false, usageData: false, dailyCheckin: false };
+
+  it("keep the server's saved choice when a config frame lands", async () => {
+    flushSync(() => dispatch({ type: "configStatus", config: { ...settings, ...place, privacy } as unknown as ConfigStatus }));
+    await configFrame({ ...settings, ...place, privacy });
+    expect(seen.config?.privacy).toEqual(privacy);
+  });
+
+  it("take the new choice a config frame carries", async () => {
+    flushSync(() => dispatch({ type: "configStatus", config: { ...settings, ...place, privacy } as unknown as ConfigStatus }));
+    await configFrame({ ...settings, ...place, privacy: { ...privacy, dailyCheckinChoice: true, dailyCheckin: true } });
+    expect(seen.config?.privacy?.dailyCheckin).toBe(true);
   });
 });

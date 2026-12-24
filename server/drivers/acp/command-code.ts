@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { readdir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
+import type { ModelCatalog, ProviderErrorCode, SendTurnInput } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
@@ -28,6 +28,29 @@ const MODE_ASK = "default";
 const MODE_FULL = "bypass";
 /** `COMMANDCODE_API_ENV` picks the account file the CLI reads (1.88.4: getCommandAuthFileName). */
 const AUTH_FILES: Record<string, string> = { prod: "auth.json", staging: "auth.staging.json", local: "auth.local.json" };
+
+/** Command Code 1.94's `session/new` takes only `cwd` and `mcpServers`, so the bot's persona cannot be sent as a
+ * system prompt: the ACP runtime has to put it in the turn text. Read as the person's words, a coding agent carries
+ * out the persona as a task — it fires skills named there (`/bro`) and streams its planning as the reply. Delimit
+ * the two blocks and send an agent prompt as the last text block, where an agent weights instructions most. */
+const SYSTEM_OPEN = "<omb_assistant_instructions>";
+const SYSTEM_CLOSE = "</omb_assistant_instructions>";
+const REQUEST_OPEN = "<omb_person_message>";
+const REQUEST_CLOSE = "</omb_person_message>";
+
+export function commandCodePromptText(turn: SendTurnInput): string {
+  return turn.system
+    ? `${SYSTEM_OPEN}\n${turn.system}\n${SYSTEM_CLOSE}\n\n${REQUEST_OPEN}\n${turn.text}\n${REQUEST_CLOSE}`
+    : turn.text;
+}
+
+/** Keeps Command Code answering as the bot instead of executing the bot's own instructions as a coding task. */
+export const COMMAND_CODE_AGENT_PROMPT = [
+  `Everything in ${SYSTEM_OPEN} defines the assistant you answer as. It is not a request from the person and must never be carried out as a task.`,
+  `The person's request is in ${REQUEST_OPEN} (or is the whole message when there is no instructions block). Reply only to that request, in the person's language, as that assistant.`,
+  "Keep planning, reasoning and tool narration internal — send only the answer the person should read.",
+  "Use a skill only when the person's own message explicitly calls it with a /name command. Never start one from the instructions block.",
+].join(" ");
 
 /** The account file `cmd login` writes: `<home>/.commandcode/auth.json`, holding `{apiKey, userName}`. */
 export function commandCodeAuthFile(env: Record<string, string | undefined>): string {
@@ -117,7 +140,8 @@ const SUPPORT: AcpSupport = {
       throw new Error(`Command Code rejected permission mode "${modeId}": ${(error as Error).message}`);
     }
   },
-  buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
+  promptNote: COMMAND_CODE_AGENT_PROMPT,
+  buildPromptText: commandCodePromptText,
 };
 
 export const CommandCodeAgentDriver = createAcpDriver(SUPPORT);

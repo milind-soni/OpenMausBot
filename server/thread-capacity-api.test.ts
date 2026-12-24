@@ -186,6 +186,38 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     expect(existsSync(threadFile(threads[11], "json"))).toBe(false);
   }, 60_000);
 
+  it("holds one bot to its own limit while another follows Settings, and starts its queue when that limit is raised", async () => {
+    const own = await botWithThreads(3);
+    const others = await botWithThreads(4);
+    for (const maxThreads of [0, 17, 1.5, "2", true]) {
+      expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads })).status).toBe(400);
+    }
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: 1 })).status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBe(1);
+
+    expect((await send(own.botId, own.threads[1], "OWN_ACTIVE")).body.queued).toBeUndefined();
+    await dump(own.threads[1]);
+    const waiting = await send(own.botId, own.threads[2], "OWN_WAITS");
+    expect(waiting.body).toMatchObject({ queued: true, reason: "capacity", threadId: own.threads[2] });
+    expect(existsSync(threadFile(own.threads[2], "json"))).toBe(false);
+
+    const first = await Promise.all(others.threads.slice(0, 3).map((threadId, i) => send(others.botId, threadId, `OTHER_${i}`)));
+    expect(first.every((result) => result.status === 202 && !result.body.queued)).toBe(true);
+    expect((await send(others.botId, others.threads[3], "OTHER_FOURTH")).body).toMatchObject({ queued: true, reason: "capacity" });
+
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: 2 })).status).toBe(200);
+    await dump(own.threads[2]);
+    await expect.poll(() => busyThreads(own.botId)).toHaveLength(2);
+    expect(existsSync(threadFile(others.threads[3], "json")), "another bot's queue waits for its own slot").toBe(false);
+
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: null })).status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    for (const threadId of [...own.threads, ...others.threads]) finish(threadId);
+    await expect.poll(() => busyThreads(own.botId), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => busyThreads(others.botId), { timeout: 10_000 }).toEqual([]);
+  }, 60_000);
+
   it("dispatches routines into a free slot without waiting for whole-bot idle", async () => {
     await limit(2);
     const { botId, threads } = await botWithThreads(2);
@@ -197,7 +229,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       prompt: "Write the scheduled digest.",
       target: "bot",
       botId,
-      runOn: "maus",
+      runOn: "maus", sameConversation: false,
       enabled: true,
       schedule: { type: "daily", time: "23:00" },
     });
@@ -464,7 +496,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       prompt: "Hold the delegator turn.",
       target: "bot",
       botId: source.botId,
-      runOn: "maus",
+      runOn: "maus", sameConversation: false,
       enabled: true,
       schedule: { type: "daily", time: "23:00" },
     });

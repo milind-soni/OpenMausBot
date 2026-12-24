@@ -17,8 +17,6 @@ import type { TaskRecord } from "../store.ts";
 import { NO_SUCH_TRIGGER } from "../trigger-tools.ts";
 import type { TeamMemberLeftDeps } from "./team-member-left.ts";
 
-export { NO_SUCH_TRIGGER };
-
 export interface TeamRoutinesDeps extends RoutineHomeDeps {
   team: boolean;
   /** index.ts's routines, made after this host. */
@@ -109,5 +107,3 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
   };
 }
-
-export type TeamRoutines = ReturnType<typeof createTeamRoutines>;

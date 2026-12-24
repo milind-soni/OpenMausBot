@@ -58,6 +58,17 @@ export const KNOWN_READ_SLUGS: ReadonlySet<string> = new Set([
   "GOOGLECALENDAR_LIST_CALENDARS",
 ]);
 
+/** The words of an action, as upper-case tokens: the camel-case break, the upper case, and the words themselves.
+ * A `mcp__<server>__<tool>` name's action is its tool part, tokenized whole — the bare-name branch below drops a
+ * leading word only for a built-in's own name, where that word names the family and not the verb. */
+function actionWords(action: string): string[] {
+  return action
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+}
+
 /** The action part of a tool name, as upper-case word tokens. Composio's
  * TOOLKIT_ACTION drops its toolkit; an MCP server's mcp__server__action
  * drops its server; a bare built-in like Bash stays as it is. */
@@ -80,11 +91,7 @@ function actionTokens(name: string): string[] {
     const start = name.startsWith("_") ? 1 : 0;
     action = name.slice(name.indexOf("_", start) + 1);
   }
-  return action
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .toUpperCase()
-    .split(/[^A-Z0-9]+/)
-    .filter(Boolean);
+  return actionWords(action);
 }
 
 /** Does the tool name describe a read-only action? This is deliberately
@@ -127,6 +134,25 @@ export function isOutboundTool(name: string, summary?: string): boolean {
   return tokens.some((token) => CREATE_VERBS.has(token)) && tokens.some((token) => SENT_NOUNS.has(token));
 }
 
+/** The same check as `isOutboundTool` for a tool whose MCP server boundary is already known — a flattened or
+ * summary-resolved report matched against the turn's mountable inventory. The boundary is never re-derived, so a
+ * `__` inside the server name (a legal MCP_NAME character pair) cannot leak its verbs into the action. */
+export function isOutboundMcpTool(server: string, tool: string): boolean {
+  if (tool === "COMPOSIO_PROXY_EXECUTE" || tool.endsWith("_COMPOSIO_PROXY_EXECUTE")
+    || tool === "invoke_api_endpoint" || tool.endsWith("_invoke_api_endpoint")) return true;
+  if (server === "agents" && /^x_(?:search|user_posts|post|profile)$/.test(tool)) return false;
+  // The action of an `mcp__<server>__<tool>` name is its tool part: the server's own `__` is never re-derived from
+  // it, and the tool keeps every word of its own name — a bare ALL-CAPS tool name would lose its leading word.
+  const action = tool.split("__").join("_");
+  const tokens = isConnectedAppsServer(server) ? actionTokens(action) : actionWords(action);
+  if (tokens.length === 0) return false;
+  if (isConnectedAppsServer(server) && KNOWN_READ_SLUGS.has(tool)) return false;
+  if (READ_VERBS.has(tokens[0]!)) return false;
+  if (tokens.some((token) => SEND_VERBS.has(token))) return true;
+  if (tokens.includes("DRAFT")) return false;
+  return tokens.some((token) => CREATE_VERBS.has(token)) && tokens.some((token) => SENT_NOUNS.has(token));
+}
+
 /** The stored shape, or null when the value is not one. Fields other than `policy` are dropped. */
 export function normalizeOutboundPolicy(value: unknown): OutboundPolicy | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -156,6 +182,8 @@ export function trimOutboundPolicy(bot: { outbound?: OutboundPolicy }): boolean 
 export interface ConnectorCall {
   slug: string;
   arguments?: unknown;
+  /** The call runs code on Composio's servers (its sandbox). Below Full access on the person's own key, the person approves each such run. */
+  code?: true;
   /** The connected account a multi-execute item names (its id or alias). */
   account?: string;
 }
@@ -169,6 +197,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * explicit unrestricted approval, never an inferred app or send count.
  * Search, schema lookup, and connection management run no app tools. */
 export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
+  name = canonicalToolName(name);
   if (name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
     const tools = isRecord(args) && Array.isArray(args.tools) ? args.tools
       : isRecord(args) && typeof args.tool_slug === "string" ? [args] : [];
@@ -176,8 +205,11 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
     const calls: ConnectorCall[] = [];
     for (const item of tools) {
       if (!isRecord(item)) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
-      const slug = [item.tool_slug, item.slug, item.name, item.tool].find((value) => typeof value === "string" && value);
-      if (typeof slug !== "string") return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      const named = [item.tool_slug, item.slug, item.name, item.tool].find((value) => typeof value === "string" && value);
+      if (typeof named !== "string") return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      const slug = canonicalToolName(named);
+      // Code tools named inside a batch are as opaque as a direct call to them.
+      if (isCodeTool(slug)) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args, code: true }];
       calls.push({
         slug,
         ...(item.arguments !== undefined ? { arguments: item.arguments } : {}),
@@ -186,14 +218,46 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
     }
     return calls;
   }
-  if (name === "COMPOSIO_REMOTE_WORKBENCH" || name === "COMPOSIO_REMOTE_BASH_TOOL") {
+  if (isCodeTool(name)) {
     // Arbitrary code can compute tool names and repeat calls. Its app and
     // outbound count cannot be inferred from literals in the source.
-    return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+    return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args, code: true }];
   }
   if (["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MANAGE_CONNECTIONS", "COMPOSIO_WAIT_FOR_CONNECTIONS"].includes(name)) return [];
   if (name.startsWith("COMPOSIO_")) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
   return [{ slug: name, ...(args !== undefined ? { arguments: args } : {}) }];
+}
+
+/** Composio matches a tool's name in any letter case, so every check reads the name as Composio will: `gmail_send_email`
+ * is GMAIL_SEND_EMAIL. A name that is not a plain tool name is left as it is. */
+export function canonicalToolName(name: string): string {
+  const trimmed = name.trim();
+  return /^[A-Za-z0-9_]+$/.test(trimmed) && !/^mcp_/i.test(trimmed) ? trimmed.toUpperCase() : name;
+}
+
+/** A tool that runs code on Composio's servers: its sandbox tools and its code-interpreter toolkit (the same test as
+ * shared/app-sandbox.ts, which the connection service shares). */
+function isCodeTool(name: string): boolean {
+  if (!/^\s*[\w.:/-]{1,200}\s*$/.test(name)) return false;
+  const upper = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  return /(?:^|_)COMPOSIO_REMOTE_(?:WORKBENCH|BASH|BASH_TOOL)$/.test(upper) || /(?:^|_)CODEINTERPRETER_[A-Z0-9_]+$/.test(upper);
+}
+
+const FILE_FETCH_READS = new Set(["GET", "FETCH", "READ", "RETRIEVE"]);
+
+/** Does the tool, by its name, fetch a file (a download, an export, a mail attachment)? Composio answers such a call
+ * with a link to a copy on its storage that opens without signing in, so the person approves each one below Full access
+ * on their own Composio key. Names only: a tool not caught here still has its link withheld (server/connector-file-links.ts). */
+export function returnsFileLink(name: string): boolean {
+  const tokens = actionTokens(canonicalToolName(name));
+  if (tokens.includes("DOWNLOAD") || tokens.includes("EXPORT")) return true;
+  return FILE_FETCH_READS.has(tokens[0] ?? "") && tokens.some((token) => token === "ATTACHMENT" || token === "ATTACHMENTS");
+}
+
+/** The subset of a request's app tools that wait on the person's approval card unless a rule lets them go: those that
+ * would send something, and those that hand back a file link. */
+export function heldCallsIn(name: string, args: unknown): ConnectorCall[] {
+  return connectorCallsIn(name, args).filter((call) => isOutboundTool(call.slug) || returnsFileLink(call.slug));
 }
 
 /** The subset of a request's app tools that would send something. */

@@ -35,8 +35,14 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 vi.mock("./GroupCallView", () => ({ GroupCallButton: () => null }));
+const sideApi = vi.hoisted(() => vi.fn());
+vi.mock("@/state/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/state/api")>();
+  return { ...actual, api: (path: string, init?: Parameters<typeof actual.api>[1]) => path.startsWith("/api/side-question") ? sideApi(path, init) : actual.api(path, init) };
+});
 
 import { Composer } from "./Composer";
+import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
 
 const scout: Bot = {
   id: "scout", threadId: "scout-thread", name: "Scout", title: "Support agent", description: "",
@@ -68,12 +74,13 @@ afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
   for (const id of drafts) restoreComposerDraft(id, { text: "", attachments: [] });
+  resetSideQuestion();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-const input = () => container.querySelector("textarea")!;
+const input = () => [...container.querySelectorAll("textarea")].find((field) => !field.closest("[data-side-question]"))!;
 function type(draftId: string, text: string) {
   flushSync(() => restoreComposerDraft(draftId, { text, attachments: [] }));
   input().setSelectionRange(text.length, text.length);
@@ -119,6 +126,28 @@ describe("a room's @ list", () => {
     expect(input().value).toBe("@Quill ");
     send();
     expect(sent().map((action) => action.mentions)).toEqual([[chief.id], [chief.id]]);
+  });
+});
+
+describe("a room's /btw", () => {
+  beforeEach(() => flushSync(() => root.render(createElement(Composer, { group: room, members: [scout, analyst, chief] }))));
+
+  it("forgets a pick once a side question takes its line", async () => {
+    sideApi.mockImplementation(async (_path: string, init?: { method?: string; body?: string }) =>
+      init?.method === "POST" ? { sideId: `side-${JSON.parse(init.body!).botId}`, text: "Done." } : {});
+    const asked = () => sideApi.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(init.body).botId);
+    type(drafts[0]!, "/btw @Qu");
+    pick("Quill", "Analyst");
+    type(drafts[0]!, "/btw @Quill what changed?");
+    send();
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    type(drafts[0]!, "/btw and @Qu");
+    pick("Quill", "Chief of Staff");
+    type(drafts[0]!, "/btw and @Quill, the plan?");
+    send();
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    expect(asked()).toEqual([analyst.id, chief.id]);
+    expect(sent()).toEqual([]);
   });
 });
 

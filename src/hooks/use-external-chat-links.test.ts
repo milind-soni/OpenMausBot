@@ -138,6 +138,18 @@ describe("useDesktopNotificationOpens", () => {
     return fixture.effects.map((effect) => effect());
   };
 
+  it("dispatches the card's denial for the original task even when another task is selected", () => {
+    const onDeny = vi.fn();
+    vi.stubGlobal("window", { ogb: { desktopNotifications: { onOpen: vi.fn(), onDeny } } });
+    const dispatch = vi.fn();
+    opens(ready, dispatch);
+    onDeny.mock.calls[0][0]({ threadId: "scout-work", requestId: "req", messageId: "card" });
+    expect(dispatch.mock.calls).toEqual([[{
+      type: "decideRequest", threadId: "scout-work", requestId: "req", notificationMessageId: "card",
+      behavior: "deny", message: "Denied by the user.",
+    }]]);
+  });
+
   it("holds a click until a page just loaded for it has its bots, then opens that thread once", () => {
     let deliver: ((target: unknown) => void) | undefined;
     const unsubscribe = vi.fn();

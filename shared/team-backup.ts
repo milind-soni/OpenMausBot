@@ -9,8 +9,6 @@ import {
 import { parseToolScope, type ToolScope } from "./tool-scope.ts";
 
 export const MAX_TEAM_BACKUP_BYTES = 50 * 1024 * 1024;
-export const TEAM_BACKUP_CONTENTS = "Bot profiles, instructions, sections, rooms, playbooks, routines, each bot's memory (MEMORY.md, topic notes and daily logs) and conversation text (all tasks and branches).";
-export const TEAM_BACKUP_EXCLUSIONS = "Files, images, custom avatars, account connections, model settings and permissions are not included. Action cards are saved as text. Memory is saved with secrets removed. Imported routines start paused.";
 
 const key = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(200);
@@ -162,13 +160,15 @@ const backupSchema = z.object({
   }))).max(2_000),
   routines: z.array(z.object({
     name, prompt: z.string().trim().min(1).max(200_000),
-    target: z.enum(["bot", "room-goal"]), botId: key, botIds: z.array(key).max(10).optional(), groupId: key.optional(),
+    target: z.enum(["bot", "room-goal", "room-message"]), botId: key, botIds: z.array(key).max(10).optional(), groupId: key.optional(),
     runOn: z.enum(["maus", "cloud"]), schedule,
     durationMinutes: z.number().finite().positive(),
     timeoutMinutes: z.number().int().min(5).max(1_440).optional(),
     checks: z.array(z.enum(["calendar", "mail", "runs"])).max(3).optional(),
     access: z.literal("read-and-draft").optional(),
     deliver: z.literal("brief").optional(),
+    // Code and args only: the import reads the code again and approves it, or leaves the routine out where scripts don't run.
+    script: z.object({ code: z.string().min(1).max(32 * 1024), args: z.unknown().optional() }).strict().optional(),
   })).max(2_000),
 });
 
@@ -211,12 +211,13 @@ export function parseTeamBackup(input: unknown): TeamBackup {
   }
   for (const routine of backup.routines) {
     if (!bots.has(routine.botId) || routine.botIds?.some((botId) => !bots.has(botId))) throw new Error("Invalid backup: unknown routine bot");
-    if (routine.target === "room-goal") {
-      if (routine.runOn !== "maus") throw new Error("Invalid backup: room goals must run on this computer");
+    if (routine.target !== "bot") {
+      if (routine.runOn !== "maus") throw new Error("Invalid backup: room routines must run on this computer");
       const group = backup.groups.find((candidate) => candidate.key === routine.groupId);
       if (routine.groupId !== undefined && (!groups.has(routine.groupId) || !group || group.dm || !group.memberIds.includes(routine.botId))) {
-        throw new Error("Invalid backup: unknown routine room or coordinator");
+        throw new Error("Invalid backup: unknown routine room or responder");
       }
+      if (routine.target === "room-message" && routine.groupId === undefined) throw new Error("Invalid backup: room message needs a room");
     }
   }
   for (const entry of [...backup.bots, ...backup.groups]) {

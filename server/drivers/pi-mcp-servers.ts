@@ -10,6 +10,10 @@ import type { MenuOptions } from "../mcp-tool-menu.ts";
 import { modelContextWindow } from "../model-context-window.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { CHAT_TOOL_LIMIT } from "../../shared/tool-budget.ts";
+import { ICLOUD_CALENDAR_READ_TOOL_NAMES, ICLOUD_CALENDAR_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
+
+// Adding or changing an event asks first, as it does on every other engine.
+const ICLOUD_CALENDAR_ASKS = ICLOUD_CALENDAR_TOOL_NAMES.filter((tool) => !(ICLOUD_CALENDAR_READ_TOOL_NAMES as readonly string[]).includes(tool));
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
 
 const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
@@ -62,7 +66,7 @@ export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | 
     };
   }
   if (turn.integrations?.browser) servers.browser = { ...turn.integrations.browser };
-  for (const name of ["data", "email", "device"] as const) if (turn.integrations?.[name]) servers[name] = { ...turn.integrations[name] };
+  for (const name of ["data", "email", "device", "icloudcalendar"] as const) if (turn.integrations?.[name]) servers[name] = { ...turn.integrations[name] };
   for (const [name, server] of Object.entries(turn.integrations?.custom ?? {})) servers[name] = { ...server, scope: "custom" };
   for (const [name, server] of Object.entries(servers)) {
     if (parsed.scope !== undefined && !canUseMcpServer(parsed.scope, name)) { delete servers[name]; continue; }
@@ -74,7 +78,7 @@ export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | 
     const original = server as { scope?: string };
     // A turn can't run without the agents server: give it the start time every other engine gives it. No other server
     // carries a start time of its own, so a custom server's config can't set one.
-    servers[name] = { ...stdio, ...(original.scope ? { scope: original.scope } : {}), ...(name === "agents" ? { startupMs: agentsStartupMs() } : {}), ...(directory ? { directory: true } : {}) };
+    servers[name] = { ...stdio, ...(original.scope ? { scope: original.scope } : {}), ...(name === "agents" ? { startupMs: agentsStartupMs() } : {}), ...(name === "icloudcalendar" ? { asks: ICLOUD_CALENDAR_ASKS } : {}), ...(directory ? { directory: true } : {}) };
   }
   return Object.keys(servers).length ? servers : null;
 }

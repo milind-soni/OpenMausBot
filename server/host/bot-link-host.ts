@@ -107,7 +107,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person, peer) => link.wanted(person, peer),
     personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.lineage ? { stays: deps.lineage.room } : {}) });
   const link = createBotLink({
-    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
+    dataDir: deps.dataDir, environmentId: deps.environmentId, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     bots: () => store.bots, bot: (id) => store.bot(id),
     refusal: (bot) => deps.refusal(bot as BotRecord),
     acceptRefusal: (bot, peer) => deps.acceptRefusal?.(bot as BotRecord, peer) ?? null,

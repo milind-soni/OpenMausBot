@@ -5,6 +5,7 @@ import { Pin } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { groupDisplayBulletin } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { type Group } from "@/state/store";
 
 export function useBulletinEditor(group: Group) {
@@ -32,6 +33,10 @@ export function useBulletinEditor(group: Group) {
     setOpen(false);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (imeComposing(event.nativeEvent)) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
     if (event.key === "Escape") cancel();
   };

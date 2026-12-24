@@ -118,15 +118,26 @@ function together(inPlace, over = {}) {
 }
 
 test("only a bot main listed, and only from this computer's page: neither asks for a session", async () => {
-  const calls = { ensure: 0 };
-  const f = together({ ensure: async () => { calls.ensure += 1; return { ok: true }; }, close: () => {} });
+  const calls = { ensure: 0, opened: [] };
+  const f = together({ ensure: async () => { calls.ensure += 1; return { ok: true }; }, close: () => {}, openBot: (bot, place) => calls.opened.push([bot, place]) });
   f.together.state("computer");
   await f.together.refresh("cloud");
   assert.deepEqual(await f.together.openInPlace("computer", "atlas"), { ok: false }, "not a bot main listed");
   assert.deepEqual(await f.together.openInPlace("cloud", "scout"), { ok: false }, "My Cloud's own page has nothing to open in place");
   assert.equal(calls.ensure, 0);
+  assert.deepEqual(calls.opened, [], "no bot is said open before its session is ready");
   assert.deepEqual(await f.together.openInPlace("computer", "scout"), { ok: true }, "a listed bot from this computer's page does");
   assert.equal(calls.ensure, 1);
+  assert.deepEqual(calls.opened, [["scout", undefined]], "and the server is told that one bot, once its session is ready");
+});
+
+test("the server is told which bot is open, after the session and over the private port alone", async () => {
+  const f = setup();
+  assert.equal(f.chat.openBot("../x"), false);
+  assert.deepEqual(f.told, []);
+  await f.chat.ensure();
+  assert.equal(f.chat.openBot("scout"), true);
+  assert.deepEqual(f.told.at(-1), { type: "openmausbot:place-bot", place: "cloud", bot: "scout" });
 });
 
 test("the row says My Cloud is waking while the click readies it, and the session goes with the lists", async () => {

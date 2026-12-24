@@ -75,7 +75,7 @@ export interface AdmissionState {
   threadWorking?: boolean;
 }
 
-export type AdmissionSteerBlock = "images" | "addressee";
+export type AdmissionSteerBlock = "images" | "addressee" | "speaker" | "engine";
 
 export type AdmissionDecision =
   | { action: "steer" }
@@ -85,6 +85,16 @@ export type AdmissionDecision =
 
 function imagesBlockSteer(message: AdmissionMessage): boolean {
   return message.carriesImages === true && message.engineCanSteerImages !== true;
+}
+
+export function engineAcceptsImageSteer(instance: {
+  adapter: {
+    steer?: unknown;
+    capabilities: { queueing?: boolean; steerImages?: boolean; nativeImageInput?: boolean; steerImagePaths?: boolean };
+  };
+} | null | undefined): boolean {
+  const capabilities = instance?.adapter.capabilities;
+  return Boolean(capabilities?.queueing && instance?.adapter.steer && ((capabilities.steerImages && capabilities.nativeImageInput) || capabilities.steerImagePaths));
 }
 
 /** Whether a live room turn holds this work back. A person's own send (sent now, or queued earlier) waits only for a
@@ -120,9 +130,8 @@ export function admit(
     case "room":
       return (state.threadWorking ?? state.roomWorking) ? { action: "queue" } : { action: "start" };
     case "room-steer": {
-      if (!message.speakerPresent || message.engineCanSteer !== true) {
-        return { action: "queue" };
-      }
+      if (!message.speakerPresent) return { action: "queue", blockedBy: "speaker" };
+      if (message.engineCanSteer !== true) return { action: "queue", blockedBy: "engine" };
       if (message.speakerAddressed === false) return { action: "queue", blockedBy: "addressee" };
       if (imagesBlockSteer(message)) return { action: "queue", blockedBy: "images" };
       if (!message.isQueueHead) {

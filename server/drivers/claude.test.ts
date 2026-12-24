@@ -6,6 +6,7 @@ import { DATA_DIR, ensureDirs, instanceConfigs, type AppConfig } from "../config
 import { type ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
+import { turnModelShares } from "./claude-cost-history.ts";
 import { ClaudeDriver, hookTokenFile, claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude.ts";
 import { spawnContractDiff } from "./claude-spawn-contract.ts";
 import { sumNativeTurnResults } from "./claude-turn-result.ts";
@@ -104,6 +105,28 @@ describe("ClaudeDriver.decodeConfig", () => {
     expect(restoredCostBase([beforeInterrupt], afterInterrupt, { input: 48, cacheRead: 2873716, cacheWrite: 142479, output: 3805 })).toBe(0.8265352);
     expect(restoredCostBase([], resumed, { input: 26, cacheRead: 1860343, cacheWrite: 26783, output: 18508 })).toBe(0);
     expect(claudeCostSnapshot(null, {})).toBeNull();
+  });
+
+  it("splits a turn that ran two models into each model's own tokens and cost", () => {
+    const state = (total: number, models: Record<string, { tokens: [number, number, number, number]; cost: number }>) => claudeCostSnapshot(total, Object.fromEntries(
+      Object.entries(models).map(([model, one]) => [model, {
+        inputTokens: one.tokens[0], cacheReadInputTokens: one.tokens[1], cacheCreationInputTokens: one.tokens[2], outputTokens: one.tokens[3], costUSD: one.cost,
+      }]),
+    ))!;
+    const before = state(0.01, { sonnet: { tokens: [10, 2, 0, 5], cost: 0.01 } });
+    const after = state(0.04, { sonnet: { tokens: [20, 4, 0, 10], cost: 0.02 }, haiku: { tokens: [100, 20, 0, 20], cost: 0.02 } });
+    const usage = { input: 132, output: 25, cachedInput: 22 };
+    expect(turnModelShares(before, after, usage, 0.03)).toEqual({
+      sonnet: { input: 12, output: 5, cachedInput: 2, costUsd: 0.01 },
+      haiku: { input: 120, output: 20, cachedInput: 20, costUsd: 0.02 },
+    });
+    const shares = turnModelShares(before, after, usage, 0.06)!;
+    expect(Object.values(shares).reduce((sum, share) => sum + share.costUsd!, 0)).toBeCloseTo(0.06, 10);
+    expect(shares.haiku!.costUsd).toBe(0.04);
+    expect(turnModelShares(null, state(0.01, { sonnet: { tokens: [10, 2, 0, 5], cost: 0.01 } }), { input: 12, output: 5, cachedInput: 2 }, 0.01)).toBeNull();
+    expect(turnModelShares(before, after, { ...usage, input: 133 }, 0.03)).toBeNull();
+    expect(turnModelShares(after, before, { input: 12, output: 5, cachedInput: 2 }, 0.03)).toBeNull();
+    expect(turnModelShares(before, after, undefined, 0.03)).toBeNull();
   });
 
   it("matches a resumed turn split over two models by the sum of its growth", () => {

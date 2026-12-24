@@ -81,6 +81,7 @@ describe("what a bridged turn is listed", () => {
       "attach_file",
       "publish_page",
       "post_to_room",
+      "react",
       "post_to_thread",
       "request_credential",
       "request_sign_in",
@@ -103,6 +104,7 @@ describe("what a bridged turn is listed", () => {
       "attach_file",
       "publish_page",
       "post_to_room",
+      "react",
       "post_to_thread",
       "request_credential",
       "request_sign_in",
@@ -125,7 +127,7 @@ describe("what a bridged turn is listed", () => {
       const tools = availableTools(turn);
       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
       expect(hot, name).toBeGreaterThanOrEqual(12);
-      expect(hot, name).toBeLessThanOrEqual(18);
+      expect(hot, name).toBeLessThanOrEqual(19);
       expect(hot, name).toBeLessThan(tools.length / 2);
     }
   });

@@ -96,3 +96,96 @@ it("turns named skills on and off across a Chief's teammates with one call, and 
     await waitForExit(fixture.child, { signal: "SIGTERM" });
   }
 }, 120_000);
+
+it("lets a Chief switch approved library skills for teammates in its own department, and the person's choice wins", async () => {
+  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
+  const { url, dataDir } = fixture.info;
+  const planPath = join(dataDir, "room-plan.json");
+  const plans: Record<string, { turns: unknown[] }> = {};
+  const providerTurns = (): Array<{ evidence: Array<{ step?: unknown; response: any }> }> => existsSync(`${planPath}.evidence.jsonl`)
+    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${url}${path}`, { method, headers: { "content-type": "application/json", origin: url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const api = async (method: string, path: string, body?: unknown) => {
+    const result = await call(method, path, body);
+    expect(result.status, `${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(300);
+    return result.body;
+  };
+  const cli = (...args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
+  const has = async (bot: { id: string }, name: string) =>
+    ((await api("GET", `/api/bots/${bot.id}/skills`)).skills as any[]).some((skill) => skill.name === name && skill.enabled);
+  let chief: { id: string; activeTaskId: string };
+  const ask = async (changes: unknown[], expectError: boolean) => {
+    const before = providerTurns().length;
+    (plans[chief.id] ??= { turns: [] }).turns.push({ steps: [{ tool: "skill_manage", arguments: { action: "teammates", changes }, expectError }], reply: "Done." });
+    writeFileSync(planPath, JSON.stringify(plans));
+    await cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Change my teammates' library skills.");
+    await expect.poll(() => providerTurns().length, { timeout: 25_000 }).toBe(before + 1);
+    expect((await cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "25")).status).toBe("settled");
+    return providerTurns().slice(before)[0]!.evidence.filter((entry) => entry.step).map((entry) => entry.response.result.content[0].text as string)[0]!;
+  };
+  const receipts = async () => ((await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=50`)).messages as any[]).filter((message) => message.card?.skillRequest);
+  const skillMd = (name: string) => `---\nname: ${name}\ndescription: Writes the ${name} the way this team does.\n---\n\n# ${name}\n\nFollow the team's steps.\n`;
+  try {
+    chief = (await cli("new-bot", "--name", "Clive", "--section", "Operations")).bot;
+    await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
+    const ada = (await cli("new-bot", "--name", "Ada", "--section", "Operations")).bot;
+    const zed = (await cli("new-bot", "--name", "Zed", "--section", "Sales")).bot;
+    await api("PATCH", "/api/config", { features: { skillsLibrary: true } });
+    for (const name of ["brief", "draft"]) await api("POST", "/api/skills-library", { text: skillMd(name) });
+    await api("PATCH", "/api/skills-library/brief", { enabled: true });
+
+    // On by default: the Chief turns an approved library skill on for a teammate, with a receipt naming it and the teammate.
+    expect(await ask([{ bot_id: ada.id, skill_name: "brief", on: true }], false)).not.toContain("confirmation card");
+    expect(await has(ada, "brief")).toBe(true);
+    const [receipt] = await receipts();
+    expect(receipt.from).toMatchObject({ botId: chief.id, name: "Clive" });
+    expect(receipt.card).toMatchObject({ autoApplied: true, skillRequest: { teammates: [{ botId: ada.id, botName: "Ada", name: "brief", action: "enable" }] } });
+    expect(receipt.card.skillRequest.preview).toContain("Ada");
+    expect(receipt.card.skillRequest.preview).toContain("brief");
+    // The person's Skills settings show it like any assignment, without making it one of theirs.
+    const listing = await api("GET", `/api/bots/${ada.id}/skills`);
+    expect(listing.skills.find((skill: any) => skill.name === "brief")).toMatchObject({ origin: "library", via: "assigned" });
+    expect(listing.assignedSkills ?? []).not.toContain("brief");
+
+    // Undo puts it back.
+    expect(await api("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: receipt.card.requestId })).toMatchObject({ ok: true, undone: true });
+    expect(await has(ada, "brief")).toBe(false);
+
+    // A skill Ada has from her department: the Chief turns it off for her alone, and Undo gives it back.
+    await api("PATCH", "/api/skills-library/brief", { departments: ["Operations"] });
+    expect(await has(ada, "brief")).toBe(true);
+    await ask([{ bot_id: ada.id, skill_name: "brief", on: false }], false);
+    expect([await has(ada, "brief"), await has(chief, "brief")]).toEqual([false, true]);
+    expect(await api("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: (await receipts()).at(-1)!.card.requestId })).toMatchObject({ ok: true, undone: true });
+    expect(await has(ada, "brief")).toBe(true);
+    await api("PATCH", "/api/skills-library/brief", { departments: [] });
+    expect(await has(ada, "brief")).toBe(false);
+
+    // Only its own department, only approved library skills: refused, nothing changed.
+    expect(await ask([{ bot_id: zed.id, skill_name: "brief", on: true }], true)).toContain("Nothing was changed");
+    expect(await has(zed, "brief")).toBe(false);
+    expect(await ask([{ bot_id: ada.id, skill_name: "draft", on: true }], true)).toContain('no skill named "draft"');
+    expect(await ask([{ bot_id: ada.id, skill_name: "made-up", on: true }], true)).toContain('no skill named "made-up"');
+    expect(await has(ada, "draft")).toBe(false);
+
+    // The person takes it off Ada after the Chief turned it on: theirs wins, Undo is stale, and the Chief can't turn it back.
+    await ask([{ bot_id: ada.id, skill_name: "brief", on: true }], false);
+    const latest = (await receipts()).at(-1)!.card;
+    await api("DELETE", `/api/bots/${ada.id}/skills-library/brief`);
+    expect(await has(ada, "brief")).toBe(false);
+    expect((await call("POST", `/api/threads/${chief.activeTaskId}/undo`, { requestId: latest.requestId })).status).toBe(409);
+    expect(await ask([{ bot_id: ada.id, skill_name: "brief", on: true }], true)).toContain("only the person can change it");
+    expect(await has(ada, "brief")).toBe(false);
+
+    // The person assigns it: the Chief can't turn it off.
+    await api("PUT", `/api/bots/${ada.id}/skills-library`, { skills: ["brief"] });
+    expect(await ask([{ bot_id: ada.id, skill_name: "brief", on: false }], true)).toContain("only the person can change it");
+    expect(await has(ada, "brief")).toBe(true);
+  } finally {
+    await waitForExit(fixture.child, { signal: "SIGTERM" });
+  }
+}, 180_000);

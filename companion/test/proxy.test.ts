@@ -253,7 +253,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(await fetch(`${HARNESS}/api/health`).then((reply) => reply.json())).toMatchObject({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health")).body).toEqual({ app: "openmausbot", version: DESKTOP_VERSION });
     expect((await device("GET", "/api/health", { token: "omb_wrong" })).body).toEqual({ app: "openmausbot" });
-    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION });
+    expect((await device("GET", "/api/companion/endpoints")).body).toEqual({ serverName: "Test computer", endpoints: [], version: DESKTOP_VERSION, capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 } });
   });
 
   it("refuses what a device has no business doing, by default", async () => {
@@ -304,6 +304,54 @@ describe("the sidecar in front of an unmodified harness", () => {
       .toMatchObject(appearance);
   });
 
+  it("saves the bot access and settings the companion advertises, through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const bot = body.bots[0];
+    const settings = { recordBrowserSteps: true, xResearch: true, visibility: "admins", maxThreads: 2 };
+    const saved = await device("PATCH", `/api/bots/${bot.id}`, { body: settings });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.bot).toMatchObject({ recordBrowserSteps: true, visibility: "admins", maxThreads: 2 });
+    expect((await device("PATCH", `/api/bots/${bot.id}`, { body: { computer: "local" } })).status).toBe(403);
+  });
+
+  it("reads a bot's settings history through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const history = await device("GET", `/api/bots/${body.bots[0].id}/history?limit=100`);
+    expect(history.status, JSON.stringify(history.body)).toBe(200);
+    expect(history.body).toMatchObject({ rows: expect.any(Array), revision: expect.any(String) });
+  });
+
+  it("reads a bot's prompt preview through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const prompt = await device("GET", `/api/bots/${body.bots[0].id}/system-prompt`);
+    expect(prompt.status, JSON.stringify(prompt.body)).toBe(200);
+    expect(prompt.body.sections.length).toBeGreaterThan(0);
+  });
+
+  it("reads a bot's Bot API without a key, and refuses making the key act as the owner", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const api = await device("GET", `/api/bots/${body.bots[0].id}/bot-api`);
+    expect(api.status, JSON.stringify(api.body)).toBe(200);
+    expect(api.body).toMatchObject({ enabled: false, canManage: true });
+    expect(api.body.key).toBeUndefined();
+    const asOwner = await device("POST", `/api/bots/${body.bots[0].id}/bot-api/acts-as-owner`, { body: { enabled: true } });
+    expect(asOwner.status).toBe(404);
+    expect(asOwner.body.error).toMatch(/^no route/);
+  });
+
+  it("refuses a library skill the library does not have, through the real harness", async () => {
+    const { body } = await device("GET", "/api/bots");
+    const added = await device("PUT", `/api/bots/${body.bots[0].id}/skills-library`, { body: { skills: ["not-in-the-library"] } });
+    expect([404, 422], JSON.stringify(added.body)).toContain(added.status);
+    expect(added.body.error).not.toMatch(/^no route/);
+  });
+
+  it("lists Skill Burgers through the real harness", async () => {
+    const burgers = await device("GET", "/api/skill-burgers");
+    expect(burgers.status, JSON.stringify(burgers.body)).toBe(200);
+    expect(burgers.body.skills).toEqual(expect.any(Array));
+  });
+
   it("refuses unauthenticated appearance saves and protected fields without changing the bot", async () => {
     const { body } = await device("GET", "/api/bots");
     const bot = body.bots[0];
@@ -314,8 +362,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     }
     for (const protectedPatch of [
       { autoApprove: true },
-      // The approval level, backup AIs and MCP servers are the owner's phone's to set; its folder and tools are not.
-      { cwd: "/" },
+      // The approval level, backup AIs, MCP servers, folder and access are the owner's phone's to set; its tools are not.
       { toolsOff: ["browser"] },
       { soul: "not permitted" },
       { computer: "local" },
@@ -718,6 +765,7 @@ describe("live companion endpoint refresh", () => {
       expect(await direct.json()).toEqual({
         serverName: "Test computer",
         endpoints: [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }],
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 },
       });
       expect(direct.headers.get("cache-control")).toBe("private, no-store");
 
@@ -728,12 +776,14 @@ describe("live companion endpoint refresh", () => {
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 },
       });
 
       endpoints = [{ kind: "lan", priority: 200, url: "http://192.168.1.42:8810" }];
       expect(await (await load(TOKEN)).json()).toEqual({
         serverName: "Test computer",
         endpoints,
+        capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 },
       });
 
       endpoints = Array.from({ length: 12 }, (_unused, index) => ({

@@ -7,6 +7,7 @@ import { botBox } from "../bot-box/box.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 
 const MAX_OUTPUT = 16_384;
+const RATE_LIMITS_MAX_OUTPUT = 262_144;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function codexHome(env: Record<string, string | undefined>): string | null {
@@ -35,21 +36,66 @@ export async function codexAccountEmail(
   env: Record<string, string | undefined>,
   timeoutMs = 3_000,
 ): Promise<string | null> {
+  const email = (await readCodexAccount(cli, env, timeoutMs))?.email;
+  return typeof email === "string" && email.length <= 254 && EMAIL.test(email) && !/[\p{Cc}\p{Cf}]/u.test(email) ? email : null;
+}
+
+/** Who Codex says it is signed in as (codex-cli 0.174.0 `account/read`: `apiKey`, or `chatgpt` with its email, plan, workspace,
+ * user id and, in `workspaceRouting`, the ChatGPT account id), resolved by Codex itself, keyring included. Null when Codex
+ * reports no account, undefined when it could not tell (no Codex home, no answer, an error such as an unsupported CLI). */
+export interface CodexAccount { type: string; email: string | null; plan: string | null; workspace: string | null; user: string | null; account: string | null }
+export async function readCodexAccount(cli: string, env: Record<string, string | undefined>, timeoutMs = 3_000): Promise<CodexAccount | null | undefined> {
+  const answer = await askCodexAppServer(cli, env, "account/read", { refreshToken: false }, timeoutMs, MAX_OUTPUT);
+  if (!answer || !("result" in answer)) return undefined;
+  const result = answer.result as { account?: Record<string, unknown> | null; userId?: unknown; workspaceRouting?: { chatgptAccountId?: unknown } | null } | null;
+  const account = result?.account;
+  if (account === null) return null;
+  if (!account || typeof account.type !== "string") return undefined;
+  const text = (value: unknown) => typeof value === "string" ? value : null;
+  return account.type === "chatgpt"
+    ? { type: "chatgpt", email: text(account.email), plan: text(account.planType), workspace: text(account.workspaceName), user: text(result?.userId), account: text(result?.workspaceRouting?.chatgptAccountId) }
+    : { type: account.type, email: null, plan: null, workspace: null, user: null, account: null };
+}
+
+/** `account/rateLimits/read` (openai/codex app-server-protocol v2): Codex reads its own sign-in's limits from OpenAI. Null
+ * when there are none to read: no Codex home, a CLI without the method (-32601), or an invalid request (-32600: no login,
+ * an API-key login, a provider with no usage). Rejects when it does not answer or fails to fetch them. */
+export async function readCodexRateLimits(cli: string, env: Record<string, string | undefined>, timeoutMs = 15_000): Promise<unknown> {
+  const answer = await askCodexAppServer(cli, env, "account/rateLimits/read", undefined, timeoutMs, RATE_LIMITS_MAX_OUTPUT);
+  if (answer === undefined) return null;
+  if (answer === null) throw new Error("Codex did not answer the usage read");
+  if ("result" in answer) return answer.result;
+  const code = (answer.error as { code?: unknown } | null)?.code;
+  if (code === -32601 || code === -32600) return null;
+  throw new Error("Codex could not read its usage");
+}
+
+/** One request to a `codex app-server` started for it, which is stopped before this answers: its result or error, null when
+ * it gave neither (no CLI, a timeout, bad output, a process that would not stop), undefined when there is no Codex home to
+ * ask about. */
+async function askCodexAppServer(
+  cli: string,
+  env: Record<string, string | undefined>,
+  method: string,
+  params: Record<string, unknown> | undefined,
+  timeoutMs: number,
+  maxOutput: number,
+): Promise<{ result: unknown } | { error: unknown } | null | undefined> {
   const cwd = env.HOME || env.USERPROFILE || homedir();
-  if (!isAbsolute(cwd) || !codexHome(env)) return null;
-  return new Promise((resolveEmail) => {
+  if (!isAbsolute(cwd) || !codexHome(env)) return undefined;
+  return new Promise((resolveAnswer) => {
     let child: ReturnType<typeof spawnCli>;
     try {
       child = spawnCli(cli, codexReadArgs(), { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     } catch {
-      resolveEmail(null);
+      resolveAnswer(null);
       return;
     }
     let finishing = false;
     let buffer = "";
     let outputBytes = 0;
     let initialized = false;
-    const finish = async (email: string | null) => {
+    const finish = async (answer: { result: unknown } | { error: unknown } | null) => {
       if (finishing) return;
       finishing = true;
       clearTimeout(timer);
@@ -63,7 +109,7 @@ export async function codexAccountEmail(
         }
         stopped = await killCliTree(child, 1_000);
       }
-      resolveEmail(stopped ? email : null);
+      resolveAnswer(stopped ? answer : null);
     };
     const timer = setTimeout(() => { void finish(null); }, timeoutMs);
     timer.unref();
@@ -78,7 +124,7 @@ export async function codexAccountEmail(
     child.stdout.on("data", (chunk: string) => {
       if (finishing) return;
       outputBytes += Buffer.byteLength(chunk);
-      if (outputBytes > MAX_OUTPUT) { void finish(null); return; }
+      if (outputBytes > maxOutput) { void finish(null); return; }
       buffer += chunk;
       let newline: number;
       while (!finishing && (newline = buffer.indexOf("\n")) !== -1) {
@@ -91,11 +137,9 @@ export async function codexAccountEmail(
           if (message.error || !message.result) { void finish(null); return; }
           initialized = true;
           send({ method: "initialized", params: {} });
-          send({ id: 2, method: "account/read", params: { refreshToken: false } });
+          send({ id: 2, method, ...(params ? { params } : {}) });
         } else if (initialized && message?.id === 2) {
-          const account = message.error ? null : message.result?.account;
-          const email = account?.type === "chatgpt" ? account.email : null;
-          void finish(typeof email === "string" && email.length <= 254 && EMAIL.test(email) && !/[\p{Cc}\p{Cf}]/u.test(email) ? email : null);
+          void finish(message.error ? { error: message.error } : { result: message.result ?? null });
         }
       }
     });

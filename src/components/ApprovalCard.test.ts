@@ -44,13 +44,13 @@ describe("ApprovalCard decided by voice", () => {
   });
 
   it("says a card was decided by voice on a Live call", () => {
-    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("allow", "call") }))).toMatch(/Allowed.*by voice/);
-    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("deny", "call") }))).toMatch(/Denied.*by voice/);
+    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("allow", "call") }))).toMatch(/Approved.*by voice/);
+    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("deny", "call") }))).toMatch(/Declined.*by voice/);
   });
 
   it("says a card was decided by a 👍 or 👎 on it", () => {
-    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("allow", "reaction") }))).toMatch(/Allowed.*by reaction/);
-    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("deny", "reaction") }))).toMatch(/Denied.*by reaction/);
+    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("allow", "reaction") }))).toMatch(/Approved.*by reaction/);
+    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("deny", "reaction") }))).toMatch(/Declined.*by reaction/);
     expect(renderToStaticMarkup(createElement(ApprovalCard, { message: bash("allow", "reaction") }))).not.toContain("by voice");
   });
 
@@ -87,8 +87,22 @@ describe("ApprovalCard: the card that lifts a lock on the lent computer", () => 
     expect(actions).toContain(">Not now</button>");
     expect(actions).not.toContain("Always allow");
   });
+  const panel = (message: Message) => renderToStaticMarkup(createElement(StoreProvider, null,
+    createElement(PendingApprovalPanel, { pending: pendingApprovals([message])[0]!, count: 1, index: 0, botName: "Postmeister" })));
+  it("says why changed notes need a look, above the change, with a way to read more", () => {
+    const markup = panel(lift());
+    const why = "Notes steer what a bot does later, and someone else&#x27;s words may have got into these. Check them before you let it use your computer.";
+    expect(markup).toContain(why);
+    expect(markup.indexOf(why)).toBeLessThan(markup.indexOf("MEMORY.md"));
+    expect(markup).toContain(">Learn more</button>");
+  });
+  it("says nothing about notes on a card that is only about who wrote in the conversation", () => {
+    const markup = panel(lift({ subtitle: "A bot opened this conversation with work for this bot.", lendingLift: { requestMessageId: "m1", outside: true, botOpened: true } }));
+    expect(markup).not.toContain("Notes steer");
+    expect(markup).not.toContain("Learn more");
+  });
   it("settles like any other card", () => {
-    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: lift({ answered: "allow" }) }))).toContain("Allowed");
+    expect(renderToStaticMarkup(createElement(ApprovalCard, { message: lift({ answered: "allow" }) }))).toContain("Approved");
     expect(pendingApprovals([lift({ answered: "allow" })])).toEqual([]);
     expect(pendingApprovals([lift({ answered: "deny" })])).toEqual([]);
   });
@@ -632,7 +646,7 @@ describe("ApprovalCard outbound holds", () => {
     expect(html).toContain('data-approval-row="settled"');
     expect(html).toContain("Send to Linear</span>");
     expect(html).toContain("· Create linear comment ×2");
-    expect(html).toContain("· Allowed");
+    expect(html).toContain("· Approved");
     expect(html).not.toContain("issueId");
     expect(html).not.toContain("always asks first");
   });
@@ -865,13 +879,13 @@ describe("one approval, one card", () => {
   it("settles a command into a quiet line with the outcome", () => {
     const line = renderToStaticMarkup(createElement(ApprovalCard, { bot: { name: "Dev" }, message: command("deny") }));
     expect(line).toContain('data-approval-row="settled"');
-    expect(line).toContain("· Denied");
+    expect(line).toContain("· Declined");
   });
 
   it("names code run on Composio plainly and keeps the code behind Details", () => {
     const line = renderToStaticMarkup(createElement(ApprovalCard, { bot: { name: "Ursa" }, message: proxy("allow") }));
     expect(line).toContain("Run code on Composio</span>");
-    expect(line).toContain("· Allowed");
+    expect(line).toContain("· Approved");
     expect(line).not.toContain("Proxy execute");
     expect(line).not.toContain("code_to_execute");
     expect(line).not.toContain("always asks first");

@@ -2,6 +2,7 @@
 // server that doesn't answer in time leaves the app on This computer only until it answers again.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { pageOf } from "./place-page.mjs";
 
 const LOCAL_ID = "local";
 export const LAUNCH_WAIT_MS = 15_000;
@@ -104,7 +105,7 @@ export function createSshLaunch({ tunnels, entries, activeId, showingLocal = () 
   };
   const save = () => store.write(fallen);
   const up = (id) => tunnels.view()[id]?.state === "up";
-  const onOwnPage = (win) => !win.isDestroyed() && (win.webContents?.getURL?.() ?? "").startsWith("data:");
+  const onOwnPage = (win) => !win.isDestroyed() && (pageOf(win)?.getURL?.() ?? "").startsWith("data:");
 
   async function fallBack(win, entry) {
     const reason = reasonOf(tunnels.view()[entry.id], t);
@@ -112,7 +113,7 @@ export function createSshLaunch({ tunnels, entries, activeId, showingLocal = () 
     await switchTo(LOCAL_ID);
     if (activeId() !== LOCAL_ID) {
       log(`ssh launch: the switch to This computer didn't happen (on ${activeId()})`);
-      if (onOwnPage(win)) { stranded = { win, entry }; await win.loadURL(unreachablePage(entry.name, reason, t)).catch(() => {}); }
+      if (onOwnPage(win)) { stranded = { win, entry }; await pageOf(win).loadURL(unreachablePage(entry.name, reason, t)).catch(() => {}); }
       return;
     }
     fallen = { id: entry.id, chose: false, at: now() };
@@ -178,10 +179,10 @@ export function createSshLaunch({ tunnels, entries, activeId, showingLocal = () 
   return {
     /** At launch, for the window showing a server set up over ssh: connecting, then its page or the fallback. */
     async open(win, entry) {
-      await win.loadURL(connectingPage(entry.name, t)).catch(() => {});
+      await pageOf(win).loadURL(connectingPage(entry.name, t)).catch(() => {});
       const answers = await tunnels.ready(entry.id, waitMs);
       if (win.isDestroyed() || activeId() !== entry.id) return;
-      if (answers) { await win.loadURL(entry.origin).catch(() => {}); return; }
+      if (answers) { await pageOf(win).loadURL(entry.origin).catch(() => {}); return; }
       await fallBack(win, entry);
     },
     /** Each change to the tunnels: the server it fell back from opening again. */
@@ -190,7 +191,7 @@ export function createSshLaunch({ tunnels, entries, activeId, showingLocal = () 
         const { win, entry } = stranded;
         stranded = null;
         // Main's own switch does nothing for the place it already has, so the window goes there from here.
-        if (activeId() === entry.id && onOwnPage(win)) void win.loadURL(entry.origin).catch(() => {});
+        if (activeId() === entry.id && onOwnPage(win)) void pageOf(win).loadURL(entry.origin).catch(() => {});
       }
       if (fallen && view[fallen.id]?.state === "up") look();
     },

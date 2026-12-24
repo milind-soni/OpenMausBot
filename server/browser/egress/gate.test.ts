@@ -607,3 +607,26 @@ describe("the order addresses are tried in", () => {
     expect(familiesInTurn([])).toEqual([]);
   });
 });
+
+describe("an earlier port", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const refusing = (code: string) => function (this: NodeNet.Server) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error(`listen ${code}`), { code })));
+    return this;
+  };
+
+  it.each(["EADDRINUSE", "EACCES"])("gives way to any free one when the system answers %s", async (code) => {
+    const listen = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementationOnce(refusing(code));
+    const opened = await openGate({ decide: async () => null, port: 60406 });
+    gates.push(opened);
+    expect(listen.mock.calls).toEqual([[60406, "127.0.0.1"], [0, "127.0.0.1"]]);
+    expect(opened.port).toBeGreaterThan(0);
+  });
+
+  it("still fails when the system refuses any port at all", async () => {
+    const listen = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(refusing("EACCES"));
+    await expect(openGate({ decide: async () => null, port: 60406 })).rejects.toMatchObject({ code: "EACCES" });
+    expect(listen).toHaveBeenCalledTimes(2);
+  });
+});

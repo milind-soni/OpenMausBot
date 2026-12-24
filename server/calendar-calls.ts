@@ -342,10 +342,13 @@ export class CalendarCallManager {
       const now = this.now();
       for (const call of this.calls) {
         if (call.nextRunAt == null || call.nextRunAt > now) continue;
-        const scheduledFor = call.nextRunAt;
-        if (now - scheduledFor < call.durationMinutes * 60_000) {
+        const windowStart = now - call.durationMinutes * 60_000;
+        const scheduledFor = call.schedule.type === "daily" && call.nextRunAt <= windowStart
+          ? nextOccurrence(call.schedule, windowStart)
+          : call.nextRunAt;
+        if (scheduledFor !== null && scheduledFor <= now && scheduledFor > windowStart) {
           try {
-            await this.onDue?.(cloneCall(call), scheduledFor);
+            await this.onDue?.({ ...cloneCall(call), nextRunAt: scheduledFor }, scheduledFor);
           } catch (error) {
             console.error(`calendar call ${call.id}: scheduled room kickoff failed`, error);
             continue;
@@ -353,7 +356,7 @@ export class CalendarCallManager {
         }
         call.nextRunAt = call.schedule.type === "once"
           ? null
-          : nextOccurrence(call.schedule, Math.max(now, scheduledFor));
+          : nextOccurrence(call.schedule, now);
         this.save();
       }
     } finally {

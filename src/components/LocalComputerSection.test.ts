@@ -295,6 +295,42 @@ describe("cloud computer inventory UI", () => {
     expect(markup).not.toMatch(/provider-id-must-not-render|another-provider-id|desktopUrl|password|token=/);
   });
 
+  it("shows a computer set aside from a bot that still exists as that bot's, with Open desktop and Use again beside Delete", () => {
+    const setAside: CloudComputerInventoryInstance = {
+      boxId: "set-aside-provider-id", name: "ogb-current0-a1b2c3-set-aside-2026-12-16", state: "archived",
+      ownerBotId: null, ownerName: null, orphaned: true, inUse: false, asideFor: { botId: "current-owner", name: "Research" },
+      asideUntil: Date.UTC(2026, 11, 25, 12),
+    };
+    const markup = renderCard({ instances: [setAside], onOpen: vi.fn(), onTakeBack: vi.fn() });
+    expect(markup).toContain("Research");
+    expect(markup).toContain("Set aside from this bot, with its files");
+    // Its date to be deleted, beside it.
+    expect(markup).toContain("Kept with its files until Dec 25, then deleted");
+    expect(markup).not.toContain("Its bot no longer exists");
+    expect(markup).not.toContain("Left-behind desktop");
+    expect(markup).toContain("Open desktop");
+    expect(markup).toContain("Use again");
+    expect(markup).toContain("Delete");
+    // Asleep, it opens; Sleep comes back once it is awake, and the opened desktop's link is an https link only.
+    expect(markup).not.toContain(">Sleep<");
+    const awake = renderCard({ instances: [{ ...setAside, state: "ready" }], onOpen: vi.fn(), onTakeBack: vi.fn(), opened: { boxId: setAside.boxId, url: "https://desktop.test/view" } });
+    expect(awake).toContain("Sleep");
+    expect(awake).not.toContain("Open desktop<");
+    expect(awake).toContain("Open secure desktop");
+    expect(awake).toContain("Kept at least seven more days. MausBot puts it back to sleep an hour after you opened it; open it again to keep working.");
+    expect(awake).toContain('href="https://desktop.test/view"');
+    expect(renderCard({ instances: [setAside], onOpen: vi.fn(), onTakeBack: vi.fn(), opened: { boxId: setAside.boxId, url: "http://desktop.test/view" } })).not.toContain("desktop.test");
+    // One the provider reports broken cannot be used again.
+    const broken = renderCard({ instances: [{ ...setAside, state: "error" }], onOpen: vi.fn(), onTakeBack: vi.fn() });
+    expect(broken).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Use again<\/button>/);
+    expect(markup).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Use again<\/button>/);
+    // A left-behind desktop whose bot is gone keeps only Sleep and Delete.
+    const gone = renderCard({ instances: [{ ...setAside, asideFor: undefined }], onOpen: vi.fn(), onTakeBack: vi.fn() });
+    expect(gone).toContain("Its bot no longer exists");
+    expect(gone).not.toContain("Use again");
+    expect(gone).not.toContain("Open desktop");
+  });
+
   it("disables destructive actions while the owner is working", () => {
     const markup = renderCard({ instances: [{ ...ownedCloudComputer, inUse: true }] });
 

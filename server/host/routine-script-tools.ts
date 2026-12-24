@@ -30,6 +30,8 @@ export interface RoutineScriptToolsDeps {
   browser: BurgerHostDeps["browser"];
   /** Where the bot's commands start. */
   folder(botId: string): string;
+  /** The connected apps' toolkits, to tell which app a tool belongs to (routine-script-runner.ts). */
+  toolkits?(): Promise<readonly string[]>;
   /** For tests: in place of the public-only fetch (routine-script-fetch.ts). */
   fetch?: ScriptTools["fetch"];
 }
@@ -103,12 +105,15 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
       },
       async shell({ command, cwd, where, signal }) {
         if (where === "vm") throw new Error(NO_VM);
-        const limit = AbortSignal.any([signal, AbortSignal.timeout(SHELL_TIMEOUT_MS)]);
+        const deadline = AbortSignal.timeout(SHELL_TIMEOUT_MS);
+        const limit = AbortSignal.any([signal, deadline]);
         const done = await executors().shell({ command, ...(cwd ? { cwd } : {}), env: {}, where: "bot", tool: "shell", signal: limit, maxBytes: OUTPUT_BYTES });
+        if (deadline.aborted && limit.reason === deadline.reason) return { ok: false, output: `tools.shell timed out after ${SHELL_TIMEOUT_MS} ms` };
         return done.ok ? { ok: true, output: typeof done.output === "string" ? done.output : JSON.stringify(done.output) } : { ok: false, output: done.error };
       },
       browser,
       fetch: (input) => (deps.fetch ?? publicFetch)(input),
+      ...(deps.toolkits ? { toolkits: deps.toolkits } : {}),
       close() {
         if (turn) deps.close(turn);
         turn = null; host = null;

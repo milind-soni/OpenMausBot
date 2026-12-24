@@ -1,13 +1,11 @@
 // Pictures an engine makes with its own tool under the person's sign-in (Codex's image_gen on its ChatGPT login, Grok's
 // image_gen on grok.com): what the bot is told, when the tool is off, and whether a picture it made lands in the reply.
-// They are held to the same limits as generate_image: only for a person's own message, the images per reply, and
-// the daily cap.
+// They are held to the same limits as generate_image: only for a person's own message and the images per reply.
 import { IMAGE_MAX_PER_TURN_DEFAULT } from "../shared/image-generation.ts";
 import { allowsTool } from "../shared/tool-scope.ts";
 import type { ToolScope } from "../shared/tool-scope.ts";
 import { engineImageTool, type EngineImageFacts, type EngineImageTool } from "../shared/engine-images.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./drivers/codex-catalog.ts";
-import type { ImageDailyCap } from "./image-daily-cap.ts";
 
 const PAID_BY: Record<EngineImageTool["engine"], string> = { codex: "it is counted against the person's ChatGPT plan", grok: "it works only if the person's Grok account has SuperGrok" };
 
@@ -40,13 +38,11 @@ export function engineImagesPrompt({ appTools, engine }: { appTools: boolean; en
 export const ENGINE_IMAGE_DROPPED = {
   notPerson: "image not attached: images are made only for a person's own message",
   perReply: (limit: number) => `image not attached: this reply already has ${limit} ${limit === 1 ? "image" : "images"}, the most allowed per reply`,
-  daily: (cap: number) => `image not attached: bots made ${cap} images today, the most allowed in one day`,
 } as const;
 
 export class EngineImageRefused extends Error {}
 
 export interface EngineImagesDeps {
-  daily: ImageDailyCap;
   /** The person's "Images per reply", when set. */
   maxPerTurn: () => number | undefined;
   /** Whether a person's own message started the turn running on this thread, for a turn dispatched before this host knew of it. */
@@ -67,11 +63,11 @@ export function createEngineImages(deps: EngineImagesDeps) {
       const appTools = agentsTools && deps.appReady() && !bot.toolsOff?.includes("images");
       return { id: "images", label: "Pictures", text: engineImagesPrompt({ appTools, engine }) };
     },
-    /** Spread into a turn's input: the engine's own picture tools are off unless a person started it, the bot keeps
-     * pictures on, and today's cap has room. */
+    /** Spread into a turn's input: the engine's own picture tools are off unless a person started it and the bot keeps
+     * pictures on. */
     turn(threadId: string, personTurn: boolean, toolsOff?: readonly string[]): { noEngineImages?: true } {
       person.set(threadId, personTurn);
-      return personTurn && !toolsOff?.includes("images") && !deps.daily.full() ? {} : { noEngineImages: true };
+      return personTurn && !toolsOff?.includes("images") ? {} : { noEngineImages: true };
     },
     /** Throws EngineImageRefused when a picture the engine made may not land in the reply; `inReply` is the pictures the
      * reply already has. A refused picture was made already, so it is dropped with the line saying why. */
@@ -79,8 +75,6 @@ export function createEngineImages(deps: EngineImagesDeps) {
       if (!(person.get(threadId) ?? deps.personTurn(threadId))) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.notPerson);
       const limit = deps.maxPerTurn() ?? IMAGE_MAX_PER_TURN_DEFAULT;
       if (inReply >= limit) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.perReply(limit));
-      if (!deps.daily.reserve()) throw new EngineImageRefused(ENGINE_IMAGE_DROPPED.daily(deps.daily.cap));
-      deps.daily.settle(true);
     },
   };
 }

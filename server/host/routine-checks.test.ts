@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type ReadApp } from "../connected-reads.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
@@ -31,12 +31,14 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   const sessions: AppAccounts[] = [];
   /** The Gmail account each mail read named. */
   const mailAccounts: Array<string | undefined> = [];
+  const held = new Map<string, Promise<void>>();
   const reads: ConnectedReads = {
     connected: async () => { if (lookup.fails) throw new Error("the connected-apps service did not answer"); return lookup.unset ? null : connected; },
     session: (_botId, named = {}) => ({
-      async address() { sessions.push(named); calls.push("address"); if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail")); return named.gmail ? `${named.gmail}@x.test` : "me@x.test"; },
+      async address() { await held.get(`address:${named.gmail}`); sessions.push(named); calls.push("address"); if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail")); return named.gmail ? `${named.gmail}@x.test` : "me@x.test"; },
       async events() { calls.push("events"); if (failing.googlecalendar) throw new SourceError("googlecalendar", failing.googlecalendar, several.has("googlecalendar")); return events; },
       async emails(since, limit) {
+        await held.get(`emails:${named.gmail}`);
         calls.push("emails");
         mailAccounts.push(named.gmail);
         if (failing.gmail) throw new SourceError("gmail", failing.gmail, several.has("gmail"));
@@ -81,7 +83,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     events.push(event);
     return event;
   };
-  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, sessions, mailAccounts, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
+  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, sessions, mailAccounts, held, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
 }
 
 const run = (key: string, status: RoutineRun["status"], deliver?: "brief"): RoutineRun => ({
@@ -413,9 +415,9 @@ describe("the account each app's checks read", () => {
     const here = { apps: { gmail: accounts(["first"]), googlecalendar: accounts(["cal"]) } };
     const s = setup({ here });
     await s.checks.check(s.routine(), { manual: true });
-    // One account: none named, as before, but it is the one remembered.
-    expect(s.sessions.at(-1)).toEqual({});
-    expect(saved(s)).toMatchObject({ accounts: { gmail: "first", googlecalendar: "cal" }, address: "me@x.test", addressAccount: "first" });
+    // One account: the read names it, but the routine's run is not held to it.
+    expect(s.sessions.at(-1)).toEqual({ gmail: "first" });
+    expect(saved(s)).toMatchObject({ accounts: { gmail: "first", googlecalendar: "cal" }, address: "first@x.test", addressAccount: "first" });
     expect(s.checks.inUse("watch")).toEqual({});
     here.apps.gmail = accounts(["newer", "newest-signed-in", "first"]);
     s.sessions.length = 0;
@@ -423,9 +425,9 @@ describe("the account each app's checks read", () => {
     expect(later.read).toEqual(["calendar", "mail", "runs"]);
     // Still the same account, now named since the app has others; its address is not read again.
     expect(s.checks.inUse("watch")).toEqual({ gmail: "first" });
-    expect(s.mailAccounts).toEqual([undefined, "first"]);
+    expect(s.mailAccounts).toEqual(["first", "first"]);
     expect(s.sessions).toEqual([]);
-    expect(saved(s)).toMatchObject({ accounts: { gmail: "first" }, address: "me@x.test", addressAccount: "first" });
+    expect(saved(s)).toMatchObject({ accounts: { gmail: "first" }, address: "first@x.test", addressAccount: "first" });
     here.apps.gmail = accounts(["newer", "newest-signed-in"]);
     await s.checks.check(s.routine(), { manual: true });
     expect(s.sessions).toEqual([{ gmail: "newer" }]);
@@ -444,6 +446,43 @@ describe("the account each app's checks read", () => {
     expect(result.run!.prompt).toContain('Gmail account id "chosen"');
     expect(result.run!.prompt).toContain('Google Calendar account id "cal-a"');
     expect(s.checks.accountsOf("chk-unknown")).toBeNull();
+  });
+
+  it("keeps the Gmail address a run read with its items when the routine moves to another account", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a", "b"]), googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    const first = await s.checks.check(s.routine({ accounts: { gmail: "a" } }), { manual: true });
+    expect(s.checks.addressOf(first.run!.key)).toBe("a@x.test");
+    await s.checks.check(s.routine({ accounts: { gmail: "b" } }), { manual: true });
+    expect(saved(s)).toMatchObject({ address: "b@x.test", addressAccount: "b" });
+    expect(s.checks.addressOf(first.run!.key)).toBe("a@x.test");
+    expect(s.checks.addressOf("chk-unknown")).toBeUndefined();
+  });
+
+  it("names the only Gmail account in the read, so the run's address and mail are that account's", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a"]), googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    const result = await s.checks.check(s.routine(), { manual: true });
+    expect(s.sessions).toEqual([{ gmail: "a" }]);
+    expect(s.mailAccounts).toEqual(["a"]);
+    expect(s.checks.addressOf(result.run!.key)).toBe("a@x.test");
+    expect(s.checks.accountsOf(result.run!.key)).toBeNull();
+  });
+
+  it("keeps the Gmail address its own check read when another check of the routine overlaps it", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a", "b"]), googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    let answerA!: () => void, answerB!: () => void;
+    s.held.set("address:a", new Promise((resolve) => { answerA = resolve; }));
+    s.held.set("emails:b", new Promise((resolve) => { answerB = resolve; }));
+    const checkA = s.checks.check(s.routine({ checks: ["calendar"], accounts: { gmail: "a" } }), { manual: false });
+    const checkB = s.checks.check(s.routine({ accounts: { gmail: "b" } }), { manual: true });
+    await vi.waitFor(() => expect(s.calls.filter((call) => call === "address")).toHaveLength(1));
+    answerA();
+    await checkA;
+    answerB();
+    const b = await checkB;
+    expect(s.checks.addressOf(b.run!.key)).toBe("b@x.test");
   });
 
   it("never reads another account in place of a chosen one that is signed out or not the bot's to use", async () => {
