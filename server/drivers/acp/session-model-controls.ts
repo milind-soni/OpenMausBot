@@ -39,7 +39,7 @@ export function receiveConfigOptionUpdate(
 
   session.appliedConfig.clear();
   if (Array.isArray(update.configOptions)) {
-    session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: update.configOptions };
+    session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: update.configOptions, notifiedModeId: undefined };
   }
 }
 
@@ -63,7 +63,9 @@ export class SessionModelControls {
 
   receive(result: any, replace = false): void {
     if (!replace && !Array.isArray(result?.configOptions) && !result?.models) return;
-    const state = replace ? result : { ...this.input.state(), ...result };
+    const state = replace
+      ? result
+      : { ...this.input.state(), ...result, ...(Array.isArray(result?.configOptions) ? { notifiedModeId: undefined } : {}) };
     this.input.store(state);
     this.revision++;
     this.reportVariants(state);

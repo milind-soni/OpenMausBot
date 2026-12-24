@@ -1221,12 +1221,17 @@ describe("the Bot settings page", () => {
     },
   );
 
-  it("shows legacy Antigravity Auto as Ask without a third pill or a change to the saved mode", () => {
+  it("shows Antigravity Auto as Approve for me in a third selected pill without changing the saved mode", () => {
     fixture.derived.engine = engine({ driverKind: "antigravityAgent" });
     fixture.derived.approvalMode = "auto";
     const rendered = opened(makeBot({ approvalMode: "auto" }), "access");
-    expect(segment(rendered, "data-approval-choice").options).toHaveLength(2);
-    expect(pressed(rendered.html, "data-approval-choice")).toEqual(["ask"]);
+    const acts = segment(rendered, "data-approval-choice");
+    expect(acts.options.map((option) => [option.value, option.label, Boolean(option.disabled)])).toEqual([
+      ["ask", "Ask for approval", false],
+      ["full", "Full access", false],
+      ["auto", "Approve for me", true],
+    ]);
+    expect(pressed(rendered.html, "data-approval-choice")).toEqual(["auto"]);
     expect(patch).not.toHaveBeenCalled();
   });
 
