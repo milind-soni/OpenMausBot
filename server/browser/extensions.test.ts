@@ -183,6 +183,17 @@ describe("installed extensions", () => {
     expect(await installedExtensions(dir)).toEqual([{ id: B, name: B, url: `chrome-extension://${B}/o.html` }]);
   });
 
+  it.skipIf(process.platform === "win32")("ignores a locale directory linked outside the installed extension", async () => {
+    const dir = profile({ [B]: { "1.0": { name: "__MSG_appName__", default_locale: "en", options_page: "o.html" } } });
+    const root = join(dir, "Default", "Extensions", B, "1.0");
+    const outside = join(dir, "other");
+    mkdirSync(outside);
+    mkdirSync(join(root, "_locales"));
+    writeFileSync(join(outside, "messages.json"), JSON.stringify({ appName: { message: "unrelated" } }));
+    symlinkSync(outside, join(root, "_locales", "en"));
+    expect(await installedExtensions(dir)).toEqual([{ id: B, name: B, url: `chrome-extension://${B}/o.html` }]);
+  });
+
   it("lists only what Chrome has installed and enabled, from the folder Chrome runs it from", async () => {
     const E = "e".repeat(32);
     const F = "f".repeat(32);

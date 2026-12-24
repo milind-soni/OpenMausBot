@@ -59,15 +59,15 @@ async function readJson(path: string): Promise<Record<string, unknown> | null> {
 
 /** The bytes of a regular file of at most `max` bytes, else null. A pipe or a device is never read, and the open does not
  * wait on one. */
-async function regularFileBytes(file: string, max: number, iconRoot?: string): Promise<Buffer | null> {
+async function regularFileBytes(file: string, max: number, extensionRoot?: string): Promise<Buffer | null> {
   const fd = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
   try {
     const info = await fd.stat({ bigint: true });
     if (!info.isFile() || info.size > max) return null;
-    if (iconRoot) {
+    if (extensionRoot) {
       // Check the opened file before reading it. A parent directory can change after the first realpath.
       const actual = process.platform === "linux" ? await fs.readlink(`/proc/self/fd/${fd.fd}`) : await fs.realpath(file);
-      if (!actual.startsWith(iconRoot + sep)) return null;
+      if (!actual.startsWith(extensionRoot + sep)) return null;
       const current = await fs.stat(actual, { bigint: true });
       if (current.dev !== info.dev || current.ino !== info.ino) return null;
     }
@@ -80,9 +80,9 @@ async function regularFileBytes(file: string, max: number, iconRoot?: string): P
 
 /** A JSON object from an extension's own folder, which can be an unpacked folder anywhere on disk: only a regular file
  * of at most MANIFEST_BYTES is read. */
-async function readExtensionJson(path: string): Promise<Record<string, unknown> | null> {
+async function readExtensionJson(root: string, path: string): Promise<Record<string, unknown> | null> {
   try {
-    const bytes = await regularFileBytes(path, MANIFEST_BYTES);
+    const bytes = await regularFileBytes(path, MANIFEST_BYTES, await fs.realpath(root));
     return bytes ? readJsonText(bytes.toString("utf8")) : null;
   } catch {
     return null;
@@ -98,7 +98,7 @@ async function localized(name: string, dir: string, manifest: Record<string, unk
   if (!key) return name;
   const locale = text(manifest.default_locale);
   if (!locale || !/^[\w-]{1,20}$/u.test(locale)) return null;
-  const messages = await readExtensionJson(join(dir, "_locales", locale, "messages.json"));
+  const messages = await readExtensionJson(dir, join(dir, "_locales", locale, "messages.json"));
   const entry = messages && Object.entries(messages).find(([candidate]) => candidate.toLowerCase() === key.toLowerCase())?.[1];
   return text(field(entry, "message"));
 }
@@ -245,7 +245,7 @@ export async function installedExtensions(userDataDir: string, { icons = true }:
   const found: InstalledExtension[] = [];
   for (const [id, dir] of await enabledExtensions(userDataDir)) {
     try {
-      const manifest = await readExtensionJson(join(dir, "manifest.json"));
+      const manifest = await readExtensionJson(dir, join(dir, "manifest.json"));
       if (!manifest) continue;
       const url = addressOf(id, pageOf(manifest));
       if (!url) continue;
