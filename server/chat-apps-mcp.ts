@@ -103,6 +103,7 @@ async function linkedMcpAudio(content: unknown[], read: (uri: string) => Promise
     && typeof block.uri === "string" && block.uri.length > 0 && block.uri.length <= 2_048);
   if (!link) return undefined;
   const uri = link.uri as string;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(uri) || /^(?:https?|file|ftp|data|javascript|smb):/i.test(uri) || /[\s\\]/.test(uri)) return undefined;
   const result = await read(uri).catch(() => undefined);
   const contents = isRecord(result) && Array.isArray(result.contents) ? result.contents.filter(isRecord) : [];
   const item = contents.find((entry) => entry.uri === uri);
