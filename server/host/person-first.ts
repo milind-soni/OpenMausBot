@@ -21,6 +21,8 @@ export interface PersonWait {
    * (what was stopped, for the model; on every read one and the newest unread one) after the person's words.
    * Absent when it already waits in the queue. */
   requeue?(note?: string): void;
+  /** Already waiting in the queue: adds `note` after the person's words, for the turn that runs them. */
+  note?(note: string): void;
   /** A tool call returned since it was steered, so the engine may have read it. */
   read?: boolean;
 }
@@ -116,9 +118,11 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       }
       const waits = watch.waits.splice(0).filter(current);
       if (!waits.length) { watch.acted = false; return; }
-      const noted = waits.findLast((wait) => wait.requeue && !wait.read);
+      // A steered message runs ahead of what already waited, so a queued one carries the note only when none is requeued.
+      const noted = waits.findLast((wait) => wait.requeue && !wait.read) ?? (waits.some((wait) => wait.requeue) ? undefined : waits.find((wait) => wait.note));
       for (const wait of waits) {
         if (watches.get(threadId) !== watch || !current(wait)) continue;
+        if (wait === noted) wait.note?.(stoppedNote(tool.label, ran));
         wait.requeue?.(wait.read ? readNote(tool.label, ran) : wait === noted ? stoppedNote(tool.label, ran) : undefined);
       }
       if (watches.get(threadId) === watch && waits.some(current)) return deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)));

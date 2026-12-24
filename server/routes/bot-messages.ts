@@ -468,17 +468,20 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      // Hold the whole queue atomically: a racing settle drains it or this request steers it, never both.
-      const held = holdSteeredQueue(bot.id, bot.threadId, m[2]);
+      const currentAtStart = store.projectBotForTask(bot.id, bot.threadId);
+      const instance = currentAtStart?.busy ? runningTurnInstance(currentAtStart, bot.threadId) : undefined;
+      // Hold what steers atomically: a racing settle drains it or this request steers it, never both. A command keeps
+      // waiting for its own turn, and never keeps the messages around it from joining this one.
+      const held = holdSteeredQueue(bot.id, bot.threadId, m[2],
+        (item) => instance?.adapter.capabilities.agentsMcp === true && !item.peerAsk && isTurnCommand(item.text));
       if (!held) return json(res, 404, { error: "no such queued message" });
+      if (!held.items.length) return json(res, 200, { ok: true, queued: true, threadId: bot.threadId });
       const senders = held.items.map((item) => item.sender);
       const waitsItsTurn = owners.joinRefusal(auth, bot.threadId, senders);
       if (waitsItsTurn) {
         restoreHeldSteeredQueue(held);
         return json(res, 403, { error: waitsItsTurn, code: "waits_its_turn" });
       }
-      const currentAtStart = store.projectBotForTask(bot.id, bot.threadId);
-      const instance = currentAtStart?.busy ? runningTurnInstance(currentAtStart, bot.threadId) : undefined;
       const engineCanSteer = Boolean(currentAtStart?.busy && instance?.adapter.capabilities.queueing && instance.adapter.steer);
       const steerInput = extractSteerImages(held.items.map((item) => item.prompt));
       const steerAdmission = admit("direct-busy", {
@@ -486,7 +489,6 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
         pendingComputerSelection: pendingComputerSelection(bot.threadId),
         engineCanSteer,
-        ownTurn: instance?.adapter.capabilities.agentsMcp === true && held.items.some((item) => !item.peerAsk && isTurnCommand(item.text)),
       });
       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
         restoreHeldSteeredQueue(held);

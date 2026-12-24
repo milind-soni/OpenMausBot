@@ -254,7 +254,7 @@ import {
   onSteeredQueueChange,
   queuedSteerSnapshot,
   queuedPointed, queuedThreadPosition,
-  queueSteeredMessage,
+  queueSteeredMessage, noteQueuedMessage,
   restoreSteeredMessages,
 } from "./steer-queue.ts"; import { createDoneNotice } from "./done-notice.ts";
 import { cancelMeetingLines, channelQueueRecoveryPending, reportedQueueFailure, restoreChannelMessages, type ChannelQueueItem } from "./channel-queue.ts"; import { createRoomQueueDrain } from "./host/room-queue-drain.ts";
@@ -7110,7 +7110,7 @@ async function acceptDirectSend(
           callId,
           first: priority || chose === "restart", aheadOfOthers: runOwners.askerFirst(threadId),
         });
-        if (priority && !chose) personFirst.wait(threadId, { current: stillCurrent });
+        if (priority && !chose) personFirst.wait(threadId, { current: stillCurrent, note: (note) => noteQueuedMessage(threadId, queued.id, note) });
         if (chose === "restart") await restartForPerson(botId, threadId, trigger);
         return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}) };
       }
@@ -7607,7 +7607,7 @@ async function beginTurn(
         ? skillsHost.expandSkillCommand(bot, threadId, providerText, instance, personLine ? activeMessages.filter((line) => skipTranscript.has(line.id)) : [], (personLine && !userMessage.relayed && !startedOutside(threadId)) || ["schedule", "manual", "startup"].includes(opts?.automationSource ?? ""), cloudGuestOpened(threadId) || botApiThread(threadId))
         : providerText;
       const userTurnText = (opts?.app?.context ?? "") + appMentionPrompt(opts?.apps) + (opts?.cardContinuation ? "" : routineRunNote(threadId, opts?.automationSource)) + labelledLine(personLine && !opts?.excludeMessageIds ? userMessage : {}, withReactionNotes(promptWithReply(
-        agentsMounted ? expandTurnCommand(skillCommandText, personLine ? userMessage.text : undefined, skillAuthoring) : skillCommandText,
+        agentsMounted ? expandTurnCommand(skillCommandText, personLine ? (usesNativeImageInput ? extractTurnImages(userMessage.text ?? "").text : userMessage.text) : undefined, skillAuthoring) : skillCommandText,
         opts?.replyTo,
         userNameFor(threadId),
       ), personLine ? activeMessages : [], skipTranscript, userNameFor(threadId)), lineLabels(threadId));

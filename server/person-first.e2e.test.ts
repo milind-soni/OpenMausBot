@@ -143,7 +143,12 @@ async function heldScout(markers: Record<string, string>, script: unknown[] = [P
           .map((row) => JSON.parse(row.payload) as { text: string; first?: boolean }).find((payload) => payload.text === text);
       } finally { db.close(); }
     };
-    return { send, transcript, busy, queued, close };
+    /** The text of the last prompt the engine was handed. */
+    const prompt = () => {
+      const content = JSON.parse(readFileSync(fixture!.fixtureDumpPath, "utf8")).prompt?.message?.content;
+      return typeof content === "string" ? content : (content as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
+    };
+    return { send, transcript, busy, queued, prompt, close };
   } catch (error) {
     await close();
     throw error;
@@ -166,6 +171,22 @@ it("keeps a line with a page from the browser the person's own: it queues first 
     await expect.poll(async () => (await scout.transcript()).some((message) => message.role === "bot" && message.text === PAGE_ANSWER),
       { timeout: hostTimeout(30_000) }).toBe(true);
     await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
+  } finally {
+    await scout.close();
+  }
+}, hostTimeout(90_000));
+
+it("tells the model which step was stopped for a command that waited in the queue", async () => {
+  const scout = await heldScout({ "The person used /swarm": "Press Run." });
+  try {
+    expect((await scout.send({ text: "/swarm check both shops" })).body).toMatchObject({ queued: true });
+    await expect.poll(async () => (await scout.transcript()).some((message) => message.role === "bot" && message.text === "Press Run."),
+      { timeout: hostTimeout(30_000) }).toBe(true);
+    const prompt = scout.prompt();
+    expect(prompt).toContain("The person used /swarm for this request: check both shops\n\nCall the swarm tool");
+    expect(prompt).toContain('[OpenMausBot: your step "Bash: gh run view 42; sleep 30" had run for');
+    expect((await scout.transcript()).filter((message) => message.role === "user").map((message) => message.text), "the note is for the model only")
+      .toEqual(["Open the PR and watch CI", "/swarm check both shops"]);
   } finally {
     await scout.close();
   }

@@ -559,6 +559,28 @@ describe("steer-queue module", () => {
     }
   });
 
+  it("leaves the lines that stay in the queue, and puts refused ones back in their places", () => {
+    const botId = "bot-hold-some", threadId = "thread-hold-some";
+    const ids = ["one", "/swarm two", "three"].map((text) => queueSteeredMessage(botId, threadId, text).id);
+    const texts = () => (queuedSteerSnapshot(() => true)[threadId] ?? []).map((item) => item.text);
+    const command = (item: { text: string }) => item.text.startsWith("/swarm");
+    try {
+      const held = holdSteeredQueue(botId, threadId, ids[1]!, command)!;
+      expect(held.items.map((item) => item.text)).toEqual(["one", "three"]);
+      expect(texts()).toEqual(["/swarm two"]);
+      ids.push(queueSteeredMessage(botId, threadId, "four").id);
+      restoreHeldSteeredQueue(held);
+      expect(texts()).toEqual(["one", "/swarm two", "three", "four"]);
+
+      const none = holdSteeredQueue(botId, threadId, ids[0]!, () => true)!;
+      expect(none.items).toEqual([]);
+      restoreHeldSteeredQueue(none);
+      expect(texts()).toEqual(["one", "/swarm two", "three", "four"]);
+    } finally {
+      for (const id of ids) cancelSteeredMessage(botId, id);
+    }
+  });
+
   it("a restart cannot replay held words while awaiting a steer reply or after settlement", () => {
     const bot = fakeBot("bot-hold-settle", "thread-hold-settle", true);
     const first = queueSteeredMessage(bot.id, bot.threadId, "folded into the running turn");

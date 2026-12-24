@@ -185,6 +185,31 @@ describe("the person's message goes first", () => {
     expect(h.requeued).toEqual([stoppedNote("Bash: npm test", PERSON_FIRST_MS)]);
   });
 
+  it("tells the turn of a message that waited in the queue what was stopped, and never that it may have read it", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, { note: (note) => notes.push(note) });
+    h.toolDone("first");
+    h.toolStarted("second", "npm test");
+    await h.advance(MIN);
+    expect(h.stops).toHaveLength(1);
+    expect(notes).toEqual([stoppedNote("Bash: npm test", MIN)]);
+  });
+
+  it("notes only the steered message, which runs first, when another waits in the queue", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("poll");
+    h.first.wait(T, { note: (note) => notes.push(note) });
+    h.first.wait(T, h.steered());
+    await h.advance(MIN);
+    expect(h.requeued).toEqual([stoppedNote("Bash: gh run view 42; sleep 30", MIN)]);
+    expect(notes).toEqual([]);
+  });
+
   it("notes a read message and an unread one separately when both are queued", async () => {
     const h = harness();
     h.turnStarted();
