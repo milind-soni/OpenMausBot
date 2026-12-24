@@ -23,8 +23,8 @@ export function packageLinuxArch(platform = process.platform, arch = process.arc
   if (platform !== "linux" || !["x64", "arm64"].includes(target)) {
     throw new Error("OMB_PACKAGE_LINUX_ARCH must be x64 or arm64 on Linux");
   }
-  if (target === "arm64" && arch !== "arm64") {
-    throw new Error("Linux arm64 packaging must run on a native arm64 host: browser, Electron and native modules need architecture-specific artifacts");
+  if (target !== arch) {
+    throw new Error(`Linux ${target} packaging must run on a native ${target} host: browser, Electron and native modules need architecture-specific artifacts`);
   }
   return target;
 }

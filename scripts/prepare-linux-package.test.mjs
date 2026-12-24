@@ -10,7 +10,7 @@ afterEach(() => {
   for (const directory of created.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-describe.skipIf(process.platform !== "linux")("native Linux arm64 package preparation", () => {
+describe("native Linux arm64 package preparation", () => {
   it("rejects an x64 host before staging target resources", () => {
     const spawn = vi.fn();
     expect(() => prepareLinuxPackage({ platform: "linux", arch: "x64", env: {}, spawn })).toThrow(/native arm64 host/);

@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import afterPack from "./after-pack.mjs";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
 import { verifyCloudflaredExecutable } from "./prepare-cloudflared.mjs";
-import { pinnedClaudeSdkVersion, pinnedCursorSdkVersion } from "./prepare-duckdb.mjs";
+import { pinnedClaudeSdkVersion, pinnedCursorSdkVersion, pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion } from "./prepare-duckdb.mjs";
 import { duckdbInstall } from "./testing/duckdb-fixture.mjs";
 import { verifyBrowserBundle } from "./prepare-browser.mjs";
 
@@ -136,7 +136,7 @@ describe("desktop browser package gate", () => {
   });
 });
 
-describe.skipIf(process.platform !== "linux")("Linux arm64 package resources", () => {
+describe.skipIf(process.platform === "win32")("Linux arm64 package resources", () => {
   it("rejects missing and wrong-architecture cloudflared resources", async () => {
     const { appOutDir, resources, cua } = fixture();
     fs.rmSync(cua, { recursive: true });
@@ -183,7 +183,7 @@ describe.skipIf(process.platform !== "linux")("Linux arm64 package resources", (
     const duckdbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omb-arm64-duckdb-"));
     temporaryDirectories.push(duckdbRoot);
     const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-    const nodeModules = duckdbInstall(duckdbRoot, { version: "1.5.6-r.1", platform: "linux", arch: "arm64", resvgVersion: "2.6.2", onePasswordVersion: "0.5.0", cursorSdkVersion: pinnedCursorSdkVersion(repoRoot), claudeSdkVersion: pinnedClaudeSdkVersion(repoRoot) });
+    const nodeModules = duckdbInstall(duckdbRoot, { version: pinnedDuckdbVersion(repoRoot), platform: "linux", arch: "arm64", resvgVersion: pinnedResvgVersion(repoRoot), onePasswordVersion: pinnedOnePasswordVersion(repoRoot), cursorSdkVersion: pinnedCursorSdkVersion(repoRoot), claudeSdkVersion: pinnedClaudeSdkVersion(repoRoot) });
     fs.cpSync(nodeModules, path.join(resources, "duckdb", "node_modules"), { recursive: true });
     await expect(afterPack(context)).resolves.toBeUndefined();
   });
