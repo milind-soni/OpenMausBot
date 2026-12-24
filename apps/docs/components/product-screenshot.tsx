@@ -1,3 +1,4 @@
+import { staticRoute } from '@/lib/shared';
 const screenshotNames = [
   'hero',
   'byo-vps-0.1.151',
@@ -38,7 +39,7 @@ export function ProductScreenshot({
     <figure className="omb-product-shot">
       <div className="omb-product-shot-frame">
         <img
-          src={`/screenshots/${name}.png`}
+          src={`${staticRoute}/screenshots/${name}.png`}
           alt={alt}
           loading="lazy"
           className={position === 'top' ? 'object-top' : 'object-center'}
