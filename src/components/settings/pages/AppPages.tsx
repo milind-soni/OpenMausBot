@@ -93,6 +93,8 @@ export function AppPage() {
   </>;
 }
 
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$/i;
+
 /** A Cloud's page in the desktop window: the places list reads the rail through the workspaces bridge, which works on
  * every page; only the environments on this computer need This computer's own page. */
 function PlacesFromHere() {
@@ -106,7 +108,7 @@ function PlacesFromHere() {
   return <>
     <SettingsGroup label={t("settings.app.computers")} description={t("settings.app.computersLine")} block="your-computers">
       <SettingsRows icons>
-        <SettingRow title={place.name} leading={<PlaceBadge place={place} size={24} />} subtitle={t("servers.managed")}>
+        <SettingRow title={place.name} leading={<PlaceBadge place={place} size={24} />} subtitle={place.kind !== "server" ? t("servers.managed") : LOOPBACK.test(location.hostname) ? undefined : location.host}>
           <span className="text-[13px] leading-5 text-ink-secondary">{t("servers.current")}</span>
         </SettingRow>
         {/* On a server's own page: the same switch its row has on This computer's page. */}

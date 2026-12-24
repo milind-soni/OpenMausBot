@@ -19,6 +19,8 @@ describe("extractMcpImages", () => {
     expect(extractMcpImages([{ type: "text", text: "ok" }])).toEqual([]);
     expect(extractMcpImages(undefined)).toEqual([]);
     expect(extractMcpImages({ content: [{ type: "image", data: 5, mimeType: "image/png" }] })).toEqual([]);
+    expect(extractMcpImages([{ type: "image", data: "   ", mimeType: "image/png" }])).toEqual([]);
+    expect(extractMcpImages([{ type: "image", source: { type: "base64", media_type: "image/png", data: " " } }])).toEqual([]);
   });
 
   it("normalizes Anthropic API image blocks (Claude CLI's tool_result shape)", () => {
@@ -27,6 +29,23 @@ describe("extractMcpImages", () => {
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "def456" } },
     ];
     expect(extractMcpImages(content)).toEqual([{ data: "def456", mimeType: "image/jpeg" }]);
+  });
+
+  it("unwraps ACP ToolCallContent blocks carrying MCP or Anthropic images", () => {
+    const content = [
+      { type: "content", content: { type: "text", text: "ok" } },
+      { type: "diff", path: "/tmp/a.txt", oldText: "", newText: "hi" },
+      { type: "content", content: { type: "image", data: "abc123", mimeType: "image/png" } },
+      { type: "content", content: { type: "image", source: { type: "base64", media_type: "image/webp", data: "xyz789" } } },
+      { type: "content", content: { type: "image", data: "", mimeType: "image/png" } },
+      { type: "content", content: null },
+    ];
+    expect(extractMcpImages(content)).toEqual([
+      { type: "image", data: "abc123", mimeType: "image/png" },
+      { data: "xyz789", mimeType: "image/webp" },
+    ]);
+    expect(extractMcpImages({ content: [{ type: "content", content: { type: "image", data: "nested", mimeType: "image/png" } }] }))
+      .toEqual([{ type: "image", data: "nested", mimeType: "image/png" }]);
   });
 });
 
@@ -40,6 +59,14 @@ describe("isOwnScreenTool", () => {
     expect(isOwnScreenToolName("mcp__computer__screenshot", own)).toBe(true);
     expect(isOwnScreenToolName("mcp__browser__agent_browser_click", own)).toBe(true);
     expect(isOwnScreenToolName("mcp__agents__shared_computer", own)).toBe(true);
+    expect(isOwnScreenToolName("computer__screenshot", own)).toBe(true);
+    expect(isOwnScreenToolName("computer__foo__bar", own)).toBe(true);
+    expect(isOwnScreenToolName("browser__agent_browser_screenshot", own)).toBe(true);
+    expect(isOwnScreenToolName("browser__v1.screenshot", own)).toBe(true);
+    expect(isOwnScreenToolName("agents__shared_computer", own)).toBe(true);
+    expect(isOwnScreenToolName("computer.screenshot", own)).toBe(true);
+    expect(isOwnScreenToolName("browser.agent_browser_screenshot", own)).toBe(true);
+    expect(isOwnScreenToolName("agents.shared_computer", own)).toBe(true);
   });
 
   it("leaves custom tools and the app's other tools out", () => {
@@ -48,6 +75,10 @@ describe("isOwnScreenTool", () => {
     expect(isOwnScreenTool("agents", "attach_file", own)).toBe(false);
     expect(isOwnScreenToolName("mcp__omarchy-bridge__screenshot", own)).toBe(false);
     expect(isOwnScreenToolName("mcp__mcp-computer__screenshot", own)).toBe(false);
+    expect(isOwnScreenToolName("omarchy-bridge.screenshot", own)).toBe(false);
+    expect(isOwnScreenToolName("agents.attach_file", own)).toBe(false);
+    expect(isOwnScreenToolName("agents__attach_file", own)).toBe(false);
+    expect(isOwnScreenToolName("read computer.ts", own)).toBe(false);
     expect(isOwnScreenToolName("screenshot", own)).toBe(false);
     expect(isOwnScreenToolName("Read", own)).toBe(false);
     expect(isOwnScreenToolName(undefined, own)).toBe(false);
@@ -57,5 +88,6 @@ describe("isOwnScreenTool", () => {
     expect(ownScreenMounts(["omarchy-bridge", "data", "computer"])).toEqual(new Set(["computer"]));
     expect(isOwnScreenTool("computer", "screenshot", new Set())).toBe(false);
     expect(isOwnScreenToolName("mcp__browser__agent_browser_screenshot", new Set(["computer"]))).toBe(false);
+    expect(isOwnScreenToolName("browser.screenshot", new Set(["computer"]))).toBe(false);
   });
 });

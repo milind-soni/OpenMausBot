@@ -12,10 +12,8 @@ import type { CompanionState } from "./PhoneSetupFlow";
 import {
   companionAccountActionError,
   companionPairingMode,
-  deriveCompanionPanelStatus,
   deriveTailscalePairingStatus,
   loadCompanionBridgeState,
-  pairingSurfaceCopy,
   RouteNotices,
   shouldHydrateCompanionEmail,
   showTunnelRetiredNotice,
@@ -47,21 +45,6 @@ describe("companion account action errors", () => {
 });
 
 describe("companion status refresh", () => {
-  it("omits the redundant status pill when device access is ready for its first pairing", () => {
-    expect(deriveCompanionPanelStatus({
-      enabled: true,
-      devices: [],
-    })).toBeNull();
-  });
-
-  it("does not show a healthy status when the enabled sidecar reports an error", () => {
-    expect(deriveCompanionPanelStatus({
-      enabled: true,
-      devices: [],
-      error: "sidecar stopped responding",
-    })).toEqual({ label: "Remote access needs attention", good: false });
-  });
-
   it("keeps account refreshes when the local Companion status fails", async () => {
     const remoteAccount = account("signed-out", "Email a code");
     const refreshed = await loadCompanionBridgeState(
@@ -200,16 +183,6 @@ describe("companion pairing availability", () => {
 });
 
 describe("Tailscale pairing onboarding", () => {
-  it("keeps HTTPS as the recommended default surface", () => {
-    expect(pairingSurfaceCopy({ localFallback: false, tailscaleFallback: false })).toEqual({
-      title: "Secure HTTPS pairing",
-      subtitle: "Recommended. The simplest setup, and it keeps working when the paired device leaves this Wi-Fi.",
-    });
-    expect(pairingSurfaceCopy({ localFallback: false, tailscaleFallback: true }).title).toBe(
-      "Tailscale pairing",
-    );
-  });
-
   it("explains every step from off to ready", () => {
     const tailscale = (route: { on: boolean; since: number | null; name?: string | null }) => ({
       wifi: { on: false, since: null }, relay: { on: false, since: null }, https: { on: false, since: null }, tailscale: route,

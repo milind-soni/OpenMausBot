@@ -1,15 +1,16 @@
-// Plan usage comes only from each engine's own CLI: Claude through the Agent SDK's `get_usage`, Codex through
-// `codex app-server`'s `account/rateLimits/read`, OpenCode Go through `opencode api --standalone GET
+// Plan usage comes only from each engine's own CLI: Grok through ACP billing, Claude through the Agent SDK's `get_usage`, Codex
+// through `codex app-server`'s `account/rateLimits/read`, OpenCode Go through `opencode api --standalone GET
 // /api/experimental/usage/limits`, Antigravity through `agy usage`. Security: nothing here reads a provider's stored login
 // (a credentials file, the keychain, an auth.json) or sends its token anywhere; OpenCode Go is also read with the key
 // saved in OpenMausBot's own settings.
+import { createGrokUsageCache } from "./plan-usage-cache.ts";
 import type { InstanceConfigMap, ProviderInstance } from "./contracts.ts";
 import { chatgptAccountHome, chatgptAccountSignsInByDevice } from "./drivers/codex-account-home.ts";
 import { codexHasCredits } from "./codex-credits.ts";
 import { claudeExtraLabel, claudeModelWindow, claudeScopedWeekly } from "./claude-usage-models.ts";
 import { AntigravityUsageSignedOut, readAntigravityUsage } from "./antigravity-usage.ts";
 
-export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity";
+export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity" | "grok";
 
 export interface PlanWindow {
   available: boolean;
@@ -62,17 +63,19 @@ export interface PlanProviderRow extends PlanWindows {
 }
 
 export interface PlanUsageReport {
+  grokPending?: boolean;
   fetchedAt: string;
   providers: PlanProviderRow[];
 }
 
 export interface PlanAccount {
+  stillCurrent?: () => boolean;
   id: string;
   name: string;
   driver: PlanDriver;
   environment: Record<string, string | undefined>;
   configDir?: string;
-  /** Antigravity only: the account's saved CLI path, resolved as its turns resolve it. */
+  /** Antigravity and Grok only: the account's saved CLI path, resolved as its turns resolve it. */
   cli?: string;
   /** No usage reading: a ChatGPT plan signed in through OpenMausBot has no CLI login of its own, a Claude instance that runs on its own API key has no plan to read, and a Claude instance whose config sets `usageMeter: false` is never asked (a refused turn still fails over). */
   noUsage?: true;
@@ -99,6 +102,7 @@ export function planUsageFromEngines(engine: (id: string) => Pick<ProviderInstan
 }
 
 export interface PlanUsageDeps {
+  grok?: PlanUsageCli;
   fetch: PlanFetch;
   /** The engines' CLI readings (OpenCode's when no key is saved); without it those rows are left out. */
   cli?: PlanUsageCli;
@@ -142,13 +146,14 @@ const FIVE_HOUR_MAX_SECONDS = 8 * 3600;
 const WEEK_MIN_SECONDS = 5 * 86400;
 const WEEK_MAX_SECONDS = 9 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity", grokAgent: "grok" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
   claude: "Claude",
   codex: "Codex",
   opencode: "OpenCode",
   antigravity: "Antigravity",
+  grok: "Grok",
 };
 
 export function planAccountsFromInstances(instances: InstanceConfigMap, env: NodeJS.ProcessEnv = process.env): PlanAccount[] {
@@ -157,6 +162,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
     const driver = DRIVER_OF[entry.driver];
     if (!driver) continue;
     const config = asRecord(entry.config), configDir = typeof config?.configDir === "string" ? config.configDir : undefined;
+    if (driver === "grok" && (entry.enabled === false || config?.usageMeter === false)) continue;
     const ownCodexHome = driver === "codex" && chatgptAccountSignsInByDevice(config, env, id);
     accounts.push({
       id,
@@ -164,7 +170,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       driver,
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
-      ...((driver === "antigravity" || driver === "opencode") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
+      ...((driver === "antigravity" || driver === "grok" || driver === "opencode") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
       // A browser-signed ChatGPT plan has no Codex login of its own: the shared one's limit would be another account's.
       ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || (driver === "claude" && (config?.usageMeter === false || config?.requireApiKey === true)) ? { noUsage: true as const } : {}),
     });
@@ -285,15 +291,19 @@ export async function fetchPlanUsage(accounts: PlanAccount[], deps: PlanUsageDep
   return { fetchedAt: new Date(now).toISOString(), providers };
 }
 
+const grokCache = createGrokUsageCache(loadOtherPlans, fetchGrok, grokUnavailable);
 let cachedReport: { at: number; key: string; accounts: Set<string>; background: boolean; report: PlanUsageReport } | null = null;
 
 export function clearPlanUsageCache(): void {
+  grokCache.clear();
   cachedReport = null;
   cliReadings.clear();
   cliReadsRunning.clear();
 }
 
 export async function loadPlanUsage(input: {
+  grok?: PlanUsageCli;
+  waitForGrok?: boolean;
   accounts: PlanAccount[];
   refresh?: boolean;
   background?: boolean;
@@ -306,14 +316,7 @@ export async function loadPlanUsage(input: {
   antigravity?: PlanUsageDeps["antigravity"];
 }): Promise<PlanUsageReport> {
   const now = input.now ?? Date.now();
-  const key = planUsageCacheKey(input.accounts);
-  // A read of more accounts serves a caller that asks for some of them (the limit clock); a background read's report,
-  // made of kept readings, serves only another background read.
-  if (!input.refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS && (input.background || !cachedReport.background)) {
-    if (cachedReport.key === key) return cachedReport.report;
-    if (input.accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => input.accounts.some((account) => account.id === row.id)) };
-  }
-  const report = await fetchPlanUsage(input.accounts, {
+  const deps: PlanUsageDeps = {
     fetch: input.fetch ?? ((url, init) => globalThis.fetch(url, init)),
     cli: input.cli,
     now: input.now === undefined ? Date.now : () => now,
@@ -323,8 +326,25 @@ export async function loadPlanUsage(input: {
     env: input.env,
     signIn: input.signIn,
     antigravity: input.antigravity ?? ((account) => readAntigravityUsage(account.id, account.cli, { ...(input.env ?? process.env), ...account.environment })),
-  });
-  cachedReport = { at: now, key, accounts: new Set(input.accounts.map((account) => planUsageCacheKey([account]))), background: input.background === true, report };
+    grok: input.grok ?? (async (account) => {
+      const { readGrokUsage } = await import("./grok-usage.ts");
+      if (account.stillCurrent && !account.stillCurrent()) return null;
+      return readGrokUsage(account.cli ?? "grok", { ...(input.env ?? process.env), ...account.environment }, input.timeoutMs);
+    }),
+  };
+  return grokCache.load(input, deps, now);
+}
+
+async function loadOtherPlans(accounts: PlanAccount[], deps: PlanUsageDeps, now: number): Promise<PlanUsageReport> {
+  const key = planUsageCacheKey(accounts);
+  // A read of more accounts serves a caller that asks for some of them (the limit clock); a background read's report,
+  // made of kept readings, serves only another background read.
+  if (!deps.refresh && cachedReport && now - cachedReport.at < PLAN_USAGE_CACHE_MS && (deps.background || !cachedReport.background)) {
+    if (cachedReport.key === key) return cachedReport.report;
+    if (accounts.every((account) => cachedReport!.accounts.has(planUsageCacheKey([account])))) return { ...cachedReport.report, providers: cachedReport.report.providers.filter((row) => accounts.some((account) => account.id === row.id)) };
+  }
+  const report = await fetchPlanUsage(accounts, deps);
+  cachedReport = { at: now, key, accounts: new Set(accounts.map((account) => planUsageCacheKey([account]))), background: deps.background === true, report };
   return report;
 }
 
@@ -612,6 +632,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
 }
 
 async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: number): Promise<PlanProviderRow | null> { // null: nothing to report
+  if (account.driver === "grok") return fetchGrok(account, deps);
   if (account.driver === "antigravity") return fetchAntigravity(account, deps);
   if (account.driver === "opencode") {
     const key = secretString({ ...(deps.env ?? process.env), ...account.environment }.OPENCODE_API_KEY);
@@ -645,6 +666,30 @@ function claudeRow(account: PlanAccount, body: unknown): PlanProviderRow | null 
 function codexRow(account: PlanAccount, body: unknown): PlanProviderRow | null {
   const windows = parseCodexUsage(body);
   return windows.fiveHour.available || windows.weekly.available || windows.extra.length || windows.models.length ? okRow(account, windows) : null;
+}
+
+function grokUnavailable(account: PlanAccount): PlanProviderRow {
+  return errorRow(account, "Grok usage could not be checked just now. Try again later.");
+}
+
+/** SuperGrok's `x.ai/billing` reply (xai-org/grok-build extensions/billing.rs): `config.creditUsagePercent` of the pool and
+ * `config.currentPeriod` {type: "USAGE_PERIOD_TYPE_WEEKLY", start, end}, with `subscription_tier` beside `config`. Proto3
+ * JSON leaves a zero out, so a unified-billing weekly period with no percent is 0% used, as Grok's own `/usage` reads it. SuperGrok has
+ * one weekly pool and no five-hour window; a monthly (legacy) or unrecognized period leaves the account out. */
+async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<PlanProviderRow | null> {
+  try {
+    const reply = asRecord(await deps.grok?.(account));
+    if (!reply) return grokUnavailable(account);
+    // Grok's own client also accepts the reply wrapped once more in `result`.
+    const body = asRecord(reply?.config) ? reply : asRecord(reply?.result);
+    const config = asRecord(body?.config), period = asRecord(config?.currentPeriod);
+    if (!config || period?.type !== "USAGE_PERIOD_TYPE_WEEKLY") return null;
+    const used = config.creditUsagePercent ?? (config.isUnifiedBillingUser === true ? 0 : null);
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return null;
+    return okRow(account, { plan: planLabel(body?.subscription_tier), weekly: openWindow(used, isoOrNull(period.end)), fiveHour: closedWindow(), extra: [], models: [] });
+  } catch {
+    return grokUnavailable(account);
+  }
 }
 
 /** A CLI login without a Go plan (or an older CLI with no usage route) has no row; one with Go meters reads as Go. */

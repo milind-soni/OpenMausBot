@@ -3,24 +3,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  cloudUsageSummary,
   connectPhoneItem,
   helpMenuItems,
   phoneDevicesItem,
   phoneDevicesSubtitle,
   placeMenuItems,
-  planUsageSummary,
   profileInitials,
   profileMenuItems,
   railFootBeside,
   switchPlaceOffered,
-  resetsIn,
   simpleUpdateTop,
   accountDot,
   accountLabel,
   toolMenuItems,
-  type PlanUsageWindows,
-  selectPhoneDestination,
   profileLabel,
   updateBusy,
   updateNoteworthy,
@@ -29,13 +24,6 @@ import {
 } from "./SidebarProfileMenu";
 import { DOCS_URL, FEEDBACK_URL, HELP_CENTER_URL, platformLabel } from "@/lib/app-links";
 import { profileForSession } from "@/lib/session";
-import {
-  cloudPhoneDestination,
-  connectPhoneEntry,
-  phoneDestinations,
-  phonePairingSettingsAction,
-} from "@/lib/phone-pairing";
-import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import { PhoneAppDialog, type PhoneAppConnect } from "./PhoneAppDialog";
 import type { UpdaterState } from "@/lib/updater";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -244,37 +232,6 @@ describe("the Devices row", () => {
     expect(connectPhoneItem({ kind: "none" }, open)).not.toBeNull();
     for (const kind of ["chat-only", "portal"] as const) expect(connectPhoneItem({ kind }, open)).toBeNull();
     expect(connectPhoneItem({ kind: "managed", organization: "Acme" }, open)).toBeNull();
-  });
-});
-
-describe("choosing where the phone connects", () => {
-  const destinations = (account: CloudAccountState | null) => phoneDestinations(connectPhoneEntry("computer", null), cloudPhoneDestination(account));
-  const readyCloud: CloudAccountState = { status: "connected", entitlement: { plan: "pro", status: "active", expiresAt: null, version: 1 }, machine: { status: "ready", origin: "https://home-7f3k2.fly.dev" } };
-  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
-
-  it("to My Cloud opens the Cloud on its phone pairing, as Use the Cloud on your phone does, sending nothing", async () => {
-    const bridge = { connectHomeForPhone: vi.fn().mockResolvedValue({ status: "connected" }) };
-    const dispatch = vi.fn();
-    selectPhoneDestination(destinations(readyCloud)[0]!, { bridge, dispatch });
-    await flush();
-    expect(bridge.connectHomeForPhone).toHaveBeenCalledExactlyOnceWith();
-    expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it("when the Cloud cannot be opened, lands on Settings → MausBot Cloud, which says what to do", async () => {
-    const bridge = { connectHomeForPhone: vi.fn().mockRejectedValue(new Error("offline")) };
-    const dispatch = vi.fn();
-    selectPhoneDestination(destinations(readyCloud)[0]!, { bridge, dispatch });
-    await flush();
-    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
-  });
-
-  it("to this computer opens this computer's phone pairing and never touches the Cloud", () => {
-    const bridge = { connectHomeForPhone: vi.fn() };
-    const dispatch = vi.fn();
-    selectPhoneDestination(destinations(readyCloud)[1]!, { bridge, dispatch });
-    expect(dispatch).toHaveBeenCalledExactlyOnceWith(phonePairingSettingsAction());
-    expect(bridge.connectHomeForPhone).not.toHaveBeenCalled();
   });
 });
 
@@ -626,42 +583,5 @@ describe("Simple mode's account menu", () => {
   it("names a team's Cloud by the team", () => {
     const team = placeMenuItems(place({ switchable: false, cloudHome: true, onLine: "" }), { owner: null, name: "Acme Labs", onCloudSettings: noop });
     expect(team.map((item) => item.label)).toEqual(["Acme Labs"]);
-  });
-});
-
-describe("the usage meta", () => {
-  const now = Date.parse("2026-10-27T12:00:00Z");
-  const window = (usedPercent: number | null, resetsAt: string | null = null) => ({ available: usedPercent !== null, usedPercent, resetsAt });
-  const provider = (patch: Partial<PlanUsageWindows["providers"][number]> = {}) => ({ ok: true, plan: null, weekly: window(null), fiveHour: window(null), ...patch });
-
-  it("reads the tightest weekly window, then the 5-hour one, with when it resets", () => {
-    const report = { providers: [provider({ weekly: window(12, "2026-10-30T12:00:00Z") }), provider({ weekly: window(31.6, "2026-10-28T12:00:00Z") }), provider({ ok: false, weekly: window(90) })] };
-    expect(planUsageSummary(report, now)).toEqual({ value: "32% used", weekly: true, resets: "Resets tomorrow" });
-    expect(planUsageSummary({ providers: [provider({ fiveHour: window(40, "2026-10-27T15:00:00Z") })] }, now)).toEqual({ value: "40% used", weekly: false, resets: "Resets in 3 hours" });
-  });
-
-  it("falls back to a plan's monthly budget when it has no rolling window", () => {
-    const report = { providers: [provider({ extra: [{ label: "Monthly spend", usedPercent: 9.3 }, { label: "Other", usedPercent: 80 }] })] };
-    expect(planUsageSummary(report, now)).toEqual({ value: "9% used" });
-    expect(planUsageSummary({ providers: [provider({ extra: [{ label: "Other", usedPercent: 80 }] })] }, now)).toBeNull();
-  });
-
-  it("shows nothing without a percent, not even the plan's name", () => {
-    expect(planUsageSummary({ providers: [provider({ plan: "Max" })] }, now)).toBeNull();
-    expect(planUsageSummary({ providers: [provider()] }, now)).toBeNull();
-    expect(planUsageSummary(null, now)).toBeNull();
-  });
-
-  it("says when a reset is days away, and nothing once it has passed", () => {
-    expect(resetsIn(now + 3 * 86_400_000, now)).toBe("Resets in 3 days");
-    expect(resetsIn(now - 1, now)).toBeUndefined();
-    expect(resetsIn(null, now)).toBeUndefined();
-  });
-
-  it("reads a paid Cloud's tightest meter, and nothing without one", () => {
-    const usage = { tier: "pro", resetsAt: Date.parse("2026-11-01T00:00:00Z"), meters: [{ kind: "voice", used: 30, max: 100 }, { kind: "decisions", used: 85, max: 100 }] };
-    expect(cloudUsageSummary({ status: "paid", tier: "pro", usage } as never)).toMatchObject({ value: "85% used" });
-    expect(cloudUsageSummary({ status: "paid", tier: "pro" } as never)).toBeNull();
-    expect(cloudUsageSummary({ status: "none" } as never)).toBeNull();
   });
 });

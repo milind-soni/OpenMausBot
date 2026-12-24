@@ -24,6 +24,8 @@ const OWN_PAGES = {
   "browser-pane-main.mjs": { "options": 2, "(popup ?? view)": 1 },
   // The rail of places: this app's /rail page in a view of its own over the window.
   "chrome-rail.mjs": { "view": 9 },
+  // One private location document per consent, separate from the place window.
+  "desktop-location.mjs": { "view": 1 },
   // The Local VM desktops: views of their own over the page.
   "desktop-workspace.cjs": { "entry.view": 5, "view": 1 },
   // The desktop viewer: a separate top-level window for a provider's desktop page (VNC token exchange), never a place.

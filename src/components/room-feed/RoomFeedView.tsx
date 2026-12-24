@@ -8,7 +8,7 @@ import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/l
 import { foldClosedRuns, threadRowCloser, unfoldStep } from "@/lib/room-thread-close";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { sameDrawnBots } from "@/lib/drawn-bots";
-import type { Bot, Group } from "@/state/store";
+import { api, type Bot, type Group } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ChatErrorBanner, ChatNotice } from "../ChatErrorBanner";
@@ -104,6 +104,11 @@ export function RoomFeedView({ group }: { group: Group }) {
     const leave = (threadId: string) => { if (store.state().forkPanel?.threadId === threadId) dispatch({ type: "closeForkPanel" }); };
     return {
       ...room,
+      onMarkUnread: (threadId) => {
+        leave(threadId);
+        void api(`/api/groups/${group.id}/read`, { method: "POST", body: JSON.stringify({ threadId, unread: true }) })
+          .catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
+      },
       onDelete: (task) => { leave(task.threadId); room.onDelete(task); },
       onArchive: (task, archivedAt) => { if (archivedAt !== null) leave(task.threadId); room.onArchive(task, archivedAt); },
       deletable,

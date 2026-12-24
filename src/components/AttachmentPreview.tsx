@@ -1,6 +1,6 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Check,
   Download,
@@ -15,7 +15,6 @@ import {
   attachmentBasename,
   attachmentImageUrl,
   type TranscriptFileAttachment,
-  type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { cn } from "@/lib/cn";
@@ -63,12 +62,6 @@ export function previewKeyAction(key: string, count: number): PreviewKeyAction {
   if (count > 1 && key === "ArrowLeft") return "previous";
   if (count > 1 && key === "ArrowRight") return "next";
   return null;
-}
-
-export function imageGalleryLayout(count: number): string {
-  if (count <= 1) return "w-[min(32rem,70vw)] grid-cols-1";
-  if (count === 2) return "w-[min(36rem,70vw)] grid-cols-2";
-  return "w-[min(38rem,70vw)] grid-cols-2 sm:grid-cols-3";
 }
 
 const IMAGE_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
@@ -568,60 +561,6 @@ export function AttachmentThumbnail({
         </button>
       )}
     </span>
-  );
-}
-
-export function AttachedImageGallery({
-  paths,
-  className,
-  eager = false,
-}: {
-  paths: Array<string | TranscriptImageAttachment>;
-  className?: string;
-  eager?: boolean;
-}) {
-  const images = useMemo(() => paths.flatMap((reference) => {
-    if (typeof reference !== "string" && !reference.private) return [];
-    const path = typeof reference === "string" ? reference : reference.path;
-    const name = typeof reference === "string" ? undefined : reference.name;
-    const image = previewImage(path, name);
-    return image ? [image] : [];
-  }), [paths]);
-  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
-  const besideChat = useMediaBesideChat();
-  const transcriptQueue = useTranscriptImageQueue();
-  if (images.length === 0) return null;
-  const queueFor = (index: number) => {
-    const target = images[index];
-    return resolvePreviewQueue(transcriptQueue, {
-      kind: "attach",
-      matchKey: target.src,
-      image: target,
-      fallbackImages: images,
-    });
-  };
-  const open = (index: number, opener: HTMLElement, full: boolean) => {
-    const queue = queueFor(index);
-    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? images[index], images: queue.images, initialIndex: queue.initialIndex }, opener, full)) {
-      setDialogQueue(queue);
-    }
-  };
-  return (
-    <>
-      <div className={cn("mb-2 grid max-w-full gap-2", imageGalleryLayout(images.length), className)}>
-        {images.map((image, index) => (
-          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener, full) => open(index, opener, full)} fullButton eager={eager} />
-        ))}
-      </div>
-      {dialogQueue && dialogQueue.images.length > 0 && (
-        <LazyAttachmentPreviewDialog
-          image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
-          images={dialogQueue.images}
-          initialIndex={dialogQueue.initialIndex}
-          onClose={() => setDialogQueue(null)}
-        />
-      )}
-    </>
   );
 }
 

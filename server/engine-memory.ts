@@ -201,6 +201,8 @@ interface Waiter { wake: () => void; threadId: string; since: number }
 
 export interface EngineMemoryOptions {
   enabled: boolean;
+  /** An explicit limit on desktop turns, independent of memory and process admission. */
+  desktopTurns?: number;
   /** A self-hosted server also holds turns to a number of its own and to its container's pids limit; a Cloud home, the
    * default, keeps to memory and its plan. */
   host?: Exclude<GateHost, null>;
@@ -219,6 +221,8 @@ export interface EngineMemoryOptions {
 
 export class EngineMemory {
   readonly enabled: boolean;
+  readonly gatesTurns: boolean;
+  private readonly desktopTurns: number | undefined;
   private readonly read: () => HostMemory | null;
   private readonly groups: () => Map<number, number>;
   private readonly now: () => number;
@@ -276,6 +280,8 @@ export class EngineMemory {
 
   constructor(options: EngineMemoryOptions) {
     this.enabled = options.enabled;
+    this.desktopTurns = options.desktopTurns;
+    this.gatesTurns = this.enabled || this.desktopTurns !== undefined;
     this.server = options.host === "server";
     this.turns = options.turns ?? "auto";
     this.processes = this.server ? options.processes ?? processBudget : null;
@@ -305,7 +311,7 @@ export class EngineMemory {
   selfHosted(): boolean { return this.enabled && this.server; }
 
   /** Whether every turn here waits for a place under a limit on turns, not only one that starts an engine. */
-  limited(): boolean { return this.enabled && this.most() !== undefined; }
+  limited(): boolean { return this.gatesTurns && this.most() !== undefined; }
 
   /** The most turns at once: the plan's, and on a self-hosted server the operator's number, or else what its memory and
    * its pids limit hold at an engine's usual size. */
@@ -315,7 +321,7 @@ export class EngineMemory {
   }
 
   private serverMost(): number | undefined {
-    if (!this.server) return undefined;
+    if (!this.server) return this.desktopTurns;
     if (typeof this.turns === "number") return this.turns;
     const at = this.now();
     if (this.serverTurns && at - this.serverTurns.at < SERVER_TURNS_FOR_MS && at >= this.serverTurns.at) return this.serverTurns.most;
@@ -328,7 +334,7 @@ export class EngineMemory {
 
   /** The plan's limit when it is what this thread's turn must wait for now; undefined when there is a place. */
   private capped(threadId: string): number | undefined {
-    const most = this.most(), strict = this.cap?.strict?.() === true, lane = (other: string) => !strict && this.cap?.laneOwned?.(other) === true;
+    const most = this.most(), strict = this.cap?.strict?.() === true, lane = (other: string) => this.desktopTurns === undefined && !strict && this.cap?.laneOwned?.(other) === true;
     if (most === undefined || lane(threadId)) return undefined;
     let running = 0, bots = 0;
     const own = strict && this.personsOwn(threadId);
@@ -342,7 +348,7 @@ export class EngineMemory {
   /** Whether a lane may start one more turn: nobody's own work is waiting, and under a plan's limit the whole machine, the
    * lane's own turns counted, has a place. Linear in the turns running and the ones waiting. */
   laneHasRoom(): boolean {
-    if (!this.enabled) return true;
+    if (!this.gatesTurns) return true;
     if (this.queue.some((waiter) => this.personsOwn(waiter.threadId))) return false;
     const most = this.most();
     if (most === undefined) return true;
@@ -435,7 +441,7 @@ export class EngineMemory {
 
   /** A turn starts with nothing from an earlier one: what stopped or starved that turn's engine is not this one's cause. */
   turnStarted(threadId: string): void {
-    if (!this.enabled) return;
+    if (!this.gatesTurns) return;
     this.active.add(threadId);
     this.forget(threadId);
     this.tell(() => this.watch?.started(threadId, this.personsOwn(threadId)));
@@ -454,7 +460,7 @@ export class EngineMemory {
   }
 
   turnEnded(threadId: string): void {
-    if (!this.enabled) return;
+    if (!this.gatesTurns) return;
     this.active.delete(threadId);
     this.reserved.delete(threadId);
     this.pressure.delete(threadId);
@@ -496,7 +502,7 @@ export class EngineMemory {
   counts(): { running: number; queued: number; longestWaitMs: number; most: number | null; queuedEver: number; starvedEver: number } {
     const at = this.now();
     return { running: this.active.size, queued: this.waitingSince.size, longestWaitMs: Math.max(0, ...[...this.waitingSince.values()].map((since) => at - since)),
-      most: this.enabled ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
+      most: this.gatesTurns ? this.most() ?? null : null, queuedEver: this.queuedEver, starvedEver: this.starvedEver };
   }
 
   /** Tasks running on engines here now, or about to (admitted, not yet started); `also` counts one more thread. */
@@ -513,6 +519,7 @@ export class EngineMemory {
   }
 
   private busyThreads(): Set<string> {
+    if (this.desktopTurns !== undefined) return new Set(this.active);
     const threads = new Set(this.reserved.keys());
     for (const engine of this.engines.values()) if (!engine.stopping) for (const threadId of this.working(engine)) threads.add(threadId);
     return threads;
@@ -524,7 +531,7 @@ export class EngineMemory {
    * own new session. `tasks`: what a new process of this engine holds against the pids limit. */
   async admit(threadId: string, abort: AbortSignal, notify: (text: string, began?: RoomWaitCode) => void, start: "process" | "session" | "turn" = "process",
     joining?: number, tasks = ENGINE_TASKS): Promise<boolean> {
-    if (!this.enabled) return true;
+    if (!this.gatesTurns || (!this.enabled && start !== "turn")) return true;
     if (joining !== undefined) this.engines.get(joining)?.threads.add(threadId);
     const waiter: Waiter = { wake: () => {}, threadId, since: this.now() };
     this.queue.push(waiter);
@@ -547,7 +554,8 @@ export class EngineMemory {
         }
         if (announced === null || this.now() - announced >= NOTICE_REPEAT_MS) {
           const others = this.othersBusy(threadId), first = announced === null, ahead = this.order().indexOf(waiter);
-          const limit = this.capped(threadId), wait = { running: others, ahead, ...(limit === undefined ? {} : { limit }), ...(this.server ? { server: true } : {}) };
+          const limit = this.desktopTurns ?? this.capped(threadId);
+          const wait = { running: others, ahead, ...(limit === undefined ? {} : { limit }), ...(this.server || this.desktopTurns !== undefined ? { server: true } : {}) };
           if (first) {
             this.waitingSince.set(waiter, this.now());
             this.queuedEver += 1;
@@ -866,24 +874,26 @@ export class EngineMemory {
   }
 }
 
-const HOST = gateHost();
-export const engineMemory = new EngineMemory({ enabled: HOST !== null, host: HOST ?? "cloud", turns: turnsSetting(process.env.OMB_TURNS_MAX_RUNNING) });
+export function engineMemoryOptions(env: NodeJS.ProcessEnv, platform = process.platform, log: (line: string) => void = console.warn): EngineMemoryOptions {
+  const host = gateHost(env, platform), turns = turnsSetting(env.OMB_TURNS_MAX_RUNNING);
+  if (host === null && env.OMB_DESKTOP_PARENT === "1" && env.OMB_TURNS_MAX_RUNNING !== undefined) {
+    const limit = typeof turns === "number" && Number.isSafeInteger(turns) && turns > 0 ? turns : undefined;
+    log(`desktop: OMB_TURNS_MAX_RUNNING ${limit === undefined ? "inactive" : `limits turns to ${limit} at once`}`);
+    if (limit !== undefined) return { enabled: false, desktopTurns: limit };
+  }
+  return { enabled: host !== null, host: host ?? "cloud", turns };
+}
+export const engineMemory = new EngineMemory(engineMemoryOptions(process.env));
 
-/** Engines that keep a session over stdout and answer first (stream-json's init, JSON-RPC's initialize); every driver
- * that admits its own engines (ACP) does too. */
 const SESSION_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
-/**
- * One engine's adapter on a Cloud home: a turn that needs a new engine process waits for memory first (saying so in the
- * chat, and again every ten minutes, which also keeps both stall checks from firing), and a turn whose engine was stopped
- * for memory fails with that reason. The instance is changed in place: its `models` may be a getter a copy would freeze.
- */
 export function withEngineMemory(instance: ProviderInstance, memory: EngineMemory = engineMemory): ProviderInstance {
-  if (!memory.enabled || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
-  const adapter = instance.adapter;
+  if (!memory.gatesTurns || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
+  const adapter = instance.adapter, turnsOnly = !memory.enabled;
   const listeners = new Set<RuntimeEventListener>();
-  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean };
+  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean; interrupted?: boolean };
   const owners = new Map<string, Owner>();
+  const displaced = new Set<string>();
   const tasks = engineTasks(instance.driverKind);
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
@@ -909,9 +919,12 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   };
   adapter.onEvent((item) => {
     const owner = owners.get(item.threadId);
-    if (item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    const key = turnsOnly && displaced.size ? JSON.stringify([item.threadId, item.turnId]) : "";
+    const stale = item.type === "turn.completed" ? displaced.delete(key) : displaced.has(key);
+    const awaitingDispatch = turnsOnly && owner?.controller !== undefined;
+    if (!stale && !awaitingDispatch && item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
     const shown = present(item);
-    if (item.type === "turn.completed" && (owner?.turnId === undefined || item.turnId === undefined || owner.turnId === item.turnId)) {
+    if (!stale && !awaitingDispatch && item.type === "turn.completed" && (!item.turnId || !owner?.turnId || owner.turnId === item.turnId)) {
       if (owner) { owner.terminal = true; owner.controller?.abort(); }
       queueMicrotask(() => finish(item.threadId, owner));
     }
@@ -919,7 +932,6 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   });
   (instance as { adapter: ProviderAdapter }).adapter = {
     ...adapter,
-    // Admission counts the engines turns start: none starts ahead of one here.
     prestart: undefined,
     onEvent: (listener) => {
       listeners.add(listener);
@@ -928,11 +940,14 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     sendTurn: async (input) => {
       const { threadId } = input;
       const previous = owners.get(threadId);
-      // A newer turn takes the thread over: an end the wrapper missed must never hold it, and the driver refuses a real overlap.
+      // A duplicate must not release a live turn's place. After an interrupt Claude can accept the next send
+      // while the old result is in flight. That result belongs to the previous turn, even before the new one starts.
+      if (turnsOnly && previous && !previous.terminal && !previous.interrupted && (previous.turnId === undefined || adapter.hasSession(threadId))) throw new Error("a turn is already running on this thread");
+      if (turnsOnly && previous?.turnId && !previous.terminal) displaced.add(JSON.stringify([threadId, previous.turnId]));
       if (previous) finish(threadId, previous);
       const owner: Owner = { terminal: false }; owners.set(threadId, owner);
       const current = () => owners.get(threadId) === owner && !owner.terminal;
-      const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), "stopped while waiting for memory");
+      const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), turnsOnly ? "stopped while waiting for a turn" : "stopped while waiting for memory");
       const admit = async (start: "process" | "session" | "turn", joining?: number) => {
         if (!current()) throw cancelled();
         const controller = new AbortController();
@@ -943,13 +958,17 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
           }, start, joining, tasks);
           if (!admitted || !current()) throw cancelled();
         } finally {
-          if (owner.controller === controller) delete owner.controller;
+          if (!turnsOnly && owner.controller === controller) delete owner.controller;
         }
       };
-      const driverAdmits = adapter.capabilities.engineAdmission === true;
+      const driverAdmits = memory.enabled && adapter.capabilities.engineAdmission === true;
       try {
         if (memory.limited()) await admit("turn");
-        if (!driverAdmits && !memory.hasEngine(threadId)) await admit("process");
+        if (memory.enabled && !driverAdmits && !memory.hasEngine(threadId)) await admit("process");
+        if (turnsOnly) {
+          if (!current() || owner.controller?.signal.aborted) throw cancelled();
+          delete owner.controller;
+        }
         memory.turnStarted(threadId);
         if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
         const result = await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
@@ -966,10 +985,11 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     },
     interruptTurn: async (threadId, turnId) => {
       const owner = owners.get(threadId);
-      if (owner && (turnId === undefined || owner.turnId === undefined || owner.turnId === turnId)) owner.controller?.abort();
+      if (owner && (turnId === undefined || owner.turnId === undefined || owner.turnId === turnId)) { owner.interrupted = true; owner.controller?.abort(); }
       return adapter.interruptTurn(threadId, turnId);
     },
     stopAll: async () => {
+      displaced.clear();
       for (const owner of owners.values()) owner.controller?.abort();
       return adapter.stopAll();
     },

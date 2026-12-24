@@ -3,8 +3,9 @@
 // Security: values are never logged or put in the bot's text; they leave this process only inside the one op.
 import { loginLabel, loginSite } from "../../../shared/logins.ts";
 import { refusalText, type FillLoginResult } from "../../../shared/browser-link.ts";
+import { chooseLogin, prepareFillLogin } from "../../login-choose.ts";
 import {
-  chooseLogin, CODE_MISS, EMAIL_LOGIN, FIELD_WORDS, FROM_MAILBOX, joinWords, NO_PAGE, pageAddress, SECRET_HOLD_MS, TURN_ENDED,
+  CODE_MISS, EMAIL_LOGIN, FIELD_WORDS, FROM_MAILBOX, joinWords, NO_PAGE, pageAddress, SECRET_HOLD_MS, TURN_ENDED,
   type EmailCodeAnswer, type EmailCodeAsk, type FillCandidate, type FilledField, type FillLoginDeps, type FillLoginInput, type FillLoginOutcome,
 } from "../../login-fill.ts";
 import { totpCode } from "../../totp.ts";
@@ -50,9 +51,13 @@ export async function fillLoginInChrome(input: FillLoginInput, deps: ChromeFillD
   if (typeof pageUrl !== "string" || !pageUrl || pageUrl === "about:blank") return { ok: false, text: NO_PAGE };
   const choice = await chooseLogin(input, pageUrl);
   if (choice.kind === "done") return choice.outcome;
-  const { login, pageHost, addressOnly } = choice;
-  const secrets = addressOnly ? { password: "", totp: null } : await login.secrets();
+  const { pageHost, addressOnly, wantedUsername } = choice;
+  const prepared = addressOnly
+    ? { ok: true as const, login: choice.login, secrets: { password: "", totp: null } }
+    : await prepareFillLogin(choice.login, { host: pageHost, topUrl: pageUrl, wantedUsername });
   if (deps.turnActive?.() === false) return { ok: false, host: pageHost, text: TURN_ENDED };
+  if (!prepared.ok) return { ok: false, host: pageHost, text: prepared.text };
+  const { login, secrets } = prepared;
   if (secrets.password) deps.remember(secrets.password, "password", login.bots);
   if (secrets.totp) deps.remember(secrets.totp.secret, "password", login.bots);
   let otp: string | undefined;

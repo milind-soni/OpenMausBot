@@ -38,6 +38,7 @@ const FILES = [
   "src/components/LiveProviderSettings.tsx",
   "src/components/LocalComputerSection.tsx",
   "src/components/MacLocalControl.tsx",
+  "src/components/MaskedWords.tsx",
   "src/components/McpCallTimeoutSettings.tsx",
   "src/components/NewBotDialog.tsx",
   "src/components/OllamaServer.tsx",

@@ -59,7 +59,7 @@ beforeEach(async () => {
 async function listen(extra: Partial<Parameters<typeof createWorkspaceBackupRoutes>[0]> = {}) {
   const authenticate = (req: IncomingMessage) => resolveRequestAuth(req, { sessions, cookieName: "fixture", streamPath: "/api/events", url: new URL(req.url!, url) });
   const routes = createWorkspaceBackupRoutes({
-    dataDir, appVersion: "0.1.71", restored: {},
+    dataDir, appVersion: "0.1.71", restored: {}, resumableExports: false,
     readBody: async (req, limit = 1_000_000) => {
       const chunks: Buffer[] = [];
       let bytes = 0;
@@ -553,4 +553,22 @@ it("ends a refused export job failed with the English, the code and the reasons"
   expect((await post(path, { password: PASSWORD })).status).toBe(202);
   await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: OLD_BUSY_LINE, code: "workspace-busy", reasons: [{ kind: "background" }] });
   expect(maintenance.active).toBe(false);
+});
+
+it("forwards coreOnly only when requested on export", async () => {
+  const normal = await post("/api/workspace-backup/export", { password: PASSWORD });
+  expect(normal.status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(
+    dataDir,
+    expect.not.objectContaining({ coreOnly: true }),
+    expect.any(AbortSignal),
+  );
+
+  const coreOnly = await post("/api/workspace-backup/export", { password: PASSWORD, coreOnly: true });
+  expect(coreOnly.status).toBe(200);
+  expect(archive.create).toHaveBeenLastCalledWith(
+    dataDir,
+    expect.objectContaining({ coreOnly: true }),
+    expect.any(AbortSignal),
+  );
 });
