@@ -122,7 +122,7 @@ export function createMeetings(deps: MeetingDeps) {
     return record.joinedAt ? Math.max(0, Math.round(((record.endedAt ?? now()) - record.joinedAt) / 60_000)) : 0;
   }
 
-  function end(record: MeetingRecord, reason: MeetingEndReason, detail?: string): void {
+  function end(record: MeetingRecord, reason: MeetingEndReason, detail = record.endDetail): void {
     if (record.phase === "ended") return;
     record.phase = "ended";
     record.endedAt = now();
@@ -209,6 +209,9 @@ export function createMeetings(deps: MeetingDeps) {
         break;
       case "signed_in":
         deps.log(`meeting ${record.id}: joining with the Google account signed in on the computer`);
+        break;
+      case "signed_out":
+        record.endDetail = "The Google sign-in on the cloud computer has expired or was never finished. Sign in again there, then ask me to join again.";
         break;
       case "guest":
         if (deps.signedIn?.()) deps.log(`meeting ${record.id}: no Google account is signed in on the computer; joining as a guest`);

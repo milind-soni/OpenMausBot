@@ -53,7 +53,11 @@ Experimental: no live meeting has been joined this way yet, and Google may still
 itself. It is off by default and has no row in Settings.
 
 **Use a spare Google account made for this.** Everything on the cloud computer, the bot included, can use the account
-once it is signed in there.
+once it is signed in there. Two things that should help, going by other notetakers' docs rather than our own tests:
+
+- **Use a paid Google Workspace account** rather than a free Gmail one.
+- **Set the account's language to English** (Google Account > Personal info > Language). The bot finds Meet's buttons by
+  their English names. It asks Meet for English, but the account's own language may win.
 
 1. On the bot's cloud computer, run this in the desktop's terminal (or ask the bot to run it in the background):
 
@@ -71,8 +75,9 @@ once it is signed in there.
 
 The bot then joins under the account's name, not "<Bot name> (notes)"; the line it posts in the chat still says which
 bot it is and who it takes notes for. The server's log says for each meeting whether it joined with the account or as a
-guest: on a computer where nobody signed in, or when the sign-in has expired, it joins as a guest as before. One
-computer can be in one signed-in meeting at a time. Teams and Jitsi calls are not affected.
+guest: on a computer where nobody has opened that sign-in window, it joins as a guest as before. When the sign-in has
+expired or was never finished, it does not join: it says so in the chat, and you repeat steps 1 and 2. One computer can
+be in one signed-in meeting at a time. Teams and Jitsi calls are not affected.
 
 To stop, remove the setting. To remove the account, sign out in that window or delete `~/.mausbot-meet/google-profile`
 on the computer.

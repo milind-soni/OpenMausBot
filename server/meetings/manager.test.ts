@@ -110,6 +110,14 @@ describe("meetings", () => {
     expect(record.notes).toBe("none");
   });
 
+  it("says to sign in again when the computer's Google sign-in is gone", async () => {
+    const { meetings, said } = setup(scriptedEngine([[{ ...at(1), type: "signed_out" }, { ...at(2), type: "ended", reason: "join_failed" }]]));
+    const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
+    await until(() => record.phase === "ended");
+    expect(record.endDetail).toContain("Sign in again");
+    expect(said).toEqual([JSON.stringify({ reason: "join_failed", joined: false, detail: record.endDetail })]);
+  });
+
   it("keeps the computer awake only while a meeting runs, and joins a running meeting once", async () => {
     const engine = scriptedEngine([[{ ...at(1), type: "phase", phase: "in_meeting" }], [], [], []]);
     const { meetings } = setup(engine);

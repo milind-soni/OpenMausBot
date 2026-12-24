@@ -395,7 +395,7 @@ export class CallPage {
 interface Adapter {
   url(link: string, signedIn: boolean): string;
   /** Fills the pre-join screen and asks to join; the lobby wait is the caller's. */
-  prejoin(page: CallPage, name: string, until: number, emit: SessionParts["emit"]): Promise<void | EndReason>;
+  prejoin(page: CallPage, name: string, until: number, emit: SessionParts["emit"], ownProfile: boolean): Promise<void | EndReason>;
   /** Clicks through notices that sit over a call just joined. */
   settle(page: CallPage): Promise<void>;
   chatToggle: Spec;
@@ -431,15 +431,19 @@ export const ADAPTERS: Record<MeetbotPlatform, Adapter> = {
       if (signedIn && !url.searchParams.has("authuser")) url.searchParams.set("authuser", "0");
       return url.toString();
     },
-    async prejoin(page, name, until, emit) {
+    async prejoin(page, name, until, emit, ownProfile) {
       const nameField: Spec = { css: 'input[type="text"][aria-label="Your name"], input[type="text"][placeholder="Your name"], input[type="text"][aria-label*="your name" i]' };
       const join: Spec = { css: "button", text: "^(ask to join|join now|switch here)\\b" };
       let signedIn = false, nameless = 0;
       while (Date.now() < until) {
-        const probe = await page.probe();
+        const probe = await page.probe(), asksName = await page.exists(nameField);
+        if (ownProfile && (asksName || String(await page.op({ op: "url" })).startsWith("https://accounts.google."))) {
+          emit("signed_out");
+          return "join_failed";
+        }
         if (probe.notFound || probe.home) return "not_found";
         if (probe.blocked) return "meet_refused";
-        if (await page.exists(nameField)) break;
+        if (asksName) break;
         const account: string | null = await page.op({ op: "account" });
         // Meet always asks a guest for a name, so a join button that stays without the name box is an account's.
         if ((await page.exists(join)) && (account !== null || ++nameless >= 5)) {
@@ -450,8 +454,8 @@ export const ADAPTERS: Record<MeetbotPlatform, Adapter> = {
         }
         await sleep(1_000);
       }
-      if (!signedIn) emit("guest");
       if (!signedIn && !(await page.type(nameField, name))) return "join_failed";
+      if (!signedIn) emit("guest");
       for (const toggle of KEEP_MUTED) await page.click(toggle);
       await sleep(500);
       if (!(await page.click(join))) await page.enter();
@@ -524,15 +528,13 @@ export interface SessionParts {
 /** Joins, posts the consent line, then captures until the meeting ends for one of the EndReasons. */
 export async function runSession(parts: SessionParts): Promise<EndReason> {
   const { config, emit, page, adapter } = parts;
-  const now = parts.now ?? Date.now;
-  const pause = parts.pause ?? sleep;
+  const now = parts.now ?? Date.now, pause = parts.pause ?? sleep;
   emit("phase", { phase: "joining" });
   await page.goto(adapter.url(config.url, Boolean(config.profileDir)));
   const lobbyUntil = now() + config.lobbyMs;
-  const refused = await adapter.prejoin(page, config.name, Date.now() + 90_000, emit);
+  const refused = await adapter.prejoin(page, config.name, Date.now() + 90_000, emit, Boolean(config.profileDir));
   if (refused) return refused;
-  let knocks = 1;
-  let lobbyShown = false;
+  let knocks = 1, lobbyShown = false;
   for (;;) {
     const probe = await page.probe();
     if (probe.inMeeting) break;
@@ -979,8 +981,7 @@ async function run(dir: string): Promise<void> {
     log(`ended: ${reason}${detail ? ` (${detail})` : ""}`);
   };
   const crash = (error: unknown) => {
-    const detail = error instanceof Error ? error.message : String(error);
-    void finish("crashed", detail).finally(() => process.exit(1));
+    void finish("crashed", error instanceof Error ? error.message : String(error)).finally(() => process.exit(1));
   };
   process.on("uncaughtException", crash);
   process.on("unhandledRejection", crash);
@@ -988,8 +989,7 @@ async function run(dir: string): Promise<void> {
   const audio = nullSink(dir);
   cleanup = async () => audio.unload();
   const { chrome, cdp } = await launchChrome(dir, config, audio.sink);
-  const page = new CallPage(cdp, config.platform, config.name);
-  const adapter = ADAPTERS[config.platform];
+  const page = new CallPage(cdp, config.platform, config.name), adapter = ADAPTERS[config.platform];
   cleanup = async () => {
     await page.screenshot(join(dir, "end.png"));
     if (!cdp.closed) await page.click(adapter.leave).catch(() => false);

@@ -152,13 +152,13 @@ describe("the meeting bot on Google Meet", () => {
     expect(sent[0]).toBe(config.consent);
   });
 
-  const meetParts = (page: CallPage, pageOps: { account: string | null; nameBox: boolean; chat?: Array<{ key: string; from: string; text: string }> }, profileDir?: string) => {
+  const meetParts = (page: CallPage, pageOps: { account: string | null; nameBox: boolean; url?: string; chat?: Array<{ key: string; from: string; text: string }> }, profileDir?: string) => {
     const exists = page.exists as unknown as ReturnType<typeof vi.fn>;
     exists.mockImplementation(async (spec: { css?: string }) => pageOps.nameBox || !String(spec.css ?? "").includes("name"));
     const op = page.op as unknown as ReturnType<typeof vi.fn>;
     const base = op.getMockImplementation() as (a: { op: string }) => Promise<unknown>;
     let reads = 0;
-    op.mockImplementation(async (a: { op: string }) => a.op === "account" ? pageOps.account : a.op === "chat" && pageOps.chat ? (reads++ ? pageOps.chat : []) : base(a));
+    op.mockImplementation(async (a: { op: string }) => a.op === "account" ? pageOps.account : a.op === "url" ? pageOps.url ?? "https://meet.google.com/abc-defg-hij" : a.op === "chat" && pageOps.chat ? (reads++ ? pageOps.chat : []) : base(a));
     return parts(page, { config: { ...config, platform: "meet", url: "https://meet.google.com/abc-defg-hij", ...(profileDir ? { profileDir } : {}) }, adapter: ADAPTERS.meet });
   };
 
@@ -178,12 +178,24 @@ describe("the meeting bot on Google Meet", () => {
     expect(sent).not.toContain(config.name);
   }, 15_000);
 
-  it("joins as a guest, and says so, when the profile's sign-in is gone", async () => {
+  it("joins as a guest when it has no profile", async () => {
     const { page, sent } = fakePage({ probes: [{ inMeeting: false }, {}, { inMeeting: false }, { inMeeting: false }] });
-    const run = meetParts(page, { account: null, nameBox: true }, "/p");
+    const run = meetParts(page, { account: null, nameBox: true });
     await runSession(run.session);
     expect(run.order).toContain("guest");
     expect(sent[0]).toBe(config.name);
+  });
+
+  it.each([
+    ["Meet asks for a name", { nameBox: true }, { inMeeting: false }],
+    ["Google sends it to the sign-in page", { nameBox: false, url: "https://accounts.google.com/v3/signin/identifier" }, { inMeeting: false, home: true }],
+  ])("stops instead of joining as a guest when the profile's sign-in is gone: %s", async (_case, ops, probe) => {
+    const { page, sent } = fakePage({ probes: [probe] });
+    const run = meetParts(page, { account: null, ...ops }, "/p");
+    expect(await runSession(run.session)).toBe("join_failed");
+    expect(run.order).toEqual(["phase", "signed_out"]);
+    expect(sent).toEqual([]);
+    expect(page.click).not.toHaveBeenCalled();
   });
 });
 

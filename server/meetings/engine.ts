@@ -26,6 +26,7 @@ export interface MeetingStart {
 export type MeetingEvent = { seq: number; at: number } & (
   | { type: "phase"; phase: "joining" | "lobby" | "in_meeting" }
   | { type: "signed_in"; as: string }
+  | { type: "signed_out" }
   | { type: "guest" }
   | { type: "consent"; text: string }
   | { type: "participants"; others: number; names: string[] }
