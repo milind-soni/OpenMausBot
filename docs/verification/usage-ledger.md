@@ -23,6 +23,14 @@
   outputs, prompts or replies). Span lines older than 90 days are pruned; the
   per-turn totals on the usage row stay. Rows from before traces show as
   untimed runs.
+- POST a turn's settled record once to the `postTurnHook` callback in
+  `config.json` (`{ "url": "https://…", "timeoutMs"?: 100–60000 }`, five
+  seconds when absent) when its usage settles as `complete`: botId, threadId,
+  turnId, runId (a routine run's id), usageStatus, input, cachedInput, output,
+  reasoning, costUsd, costSource, billing, model, driverKind and outcome, each
+  `null` where the row has none. A `partial` or `unavailable` turn never
+  reaches it. The ledger never waits for the answer: a call that fails or
+  times out is only logged.
 
 ## User path
 
@@ -41,6 +49,7 @@ CSV** stays one line per turn.
 ```sh
 pnpm exec vitest run --no-file-parallelism server/usage-ledger-api.test.ts server/usage-attribution.e2e.test.ts
 pnpm exec vitest run --no-file-parallelism server/local-model-usage.e2e.test.ts
+pnpm exec vitest run server/post-turn-hook.test.ts
 ```
 
 The test launches a fresh `control-omb` fixture with the repository's fake
@@ -63,6 +72,16 @@ this machine, and a chat-only device cannot reach the route at all. It also
 sends two turns to a Claude bot whose fake CLI restores the session's running
 cost on `--resume` (`FAKE_CLAUDE_COST_STATE`), the way the real CLI does: the
 second turn's result says 0.02, and both rows must still read 0.01.
+
+The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
+whose `postTurnHook` names a loopback callback that acknowledges the first
+call, resets the second and never answers the third. Three turns settle, the
+callback is sent one record per turn that equals its ledger row, and all three
+rows are written although two calls failed.
+
+A second test in the same file stops the fixture while a callback is still in
+flight: the callback answers a second and a half later, and the shutdown waits
+for it, so its answer is delivered and nothing is logged as failed.
 
 For the same by hand:
 

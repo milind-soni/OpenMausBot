@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { forgetThreadLogSize } from "./thread-log-rotation.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts";
@@ -848,9 +849,8 @@ export class Store {
       join(EVENTS_DIR, `${threadId}.ndjson`),
       join(NATIVE_DIR, `${threadId}.ndjson`),
     ]) {
-      try {
-        unlinkSync(file);
-      } catch {}
+      forgetThreadLogSize(file);
+      try { unlinkSync(file); } catch {}
     }
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
@@ -1175,8 +1175,8 @@ export class Store {
       ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
       ...(dataContext ? { dataContext } : {}), ...from,
     };
-    t.messages.push(full); this.threads.grew(threadId, full);
-    t.activeLeafId = full.id; mdb.appendMessage(threadId, full);
+    mdb.appendMessage(threadId, full);
+    t.messages.push(full); this.threads.grew(threadId, full); t.activeLeafId = full.id;
     this.noteThreadActivity(threadId, full.at, true);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
     // A client adopts a new message as its leaf only when it chains onto its leaf; a sibling needs this pointer.
@@ -1188,8 +1188,8 @@ export class Store {
     const t = this.thread(threadId);
     if (!t.messages.some((m) => m.id === messageId)) return null;
     const cur = branchLeafFrom(t.messages, messageId);
-    t.activeLeafId = cur;
     mdb.setActiveLeaf(threadId, cur);
+    t.activeLeafId = cur;
     this.emit({ type: "thread", threadId, activeLeafId: cur });
     return cur;
   }

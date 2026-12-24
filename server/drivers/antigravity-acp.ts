@@ -848,9 +848,11 @@ export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harness
   return platform === "linux" ? ["--uid="] : [];
 }
 
-/** The agy CLI rejects the pinned runtime's `yolo` and `auto_edit`. It stays in `default`, where it asks before acting
- * and the app answers by the turn's own approval level. */
-export function antigravityCliSessionMode(mode: string): string {
+/** The agy CLI rejects the pinned runtime's `yolo` and `auto_edit`, and sessions without native `auto` reject `auto`.
+ * Those stay in `default`, where it asks before acting and the app answers by the turn's own approval level. */
+export function antigravityCliSessionMode(mode: string, options?: { autoAvailable?: boolean } | number): string {
+  const autoAvailable = typeof options === "object" && options !== null && options.autoAvailable === true;
+  if (mode === "auto") return autoAvailable ? "auto" : "default";
   return mode === "yolo" || mode === "auto_edit" ? "default" : mode;
 }
 

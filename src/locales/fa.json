@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "راه‌اندازی مجدد متوقف شد. پیش از راه‌اندازی مجدد برنامه برای تلاش دوباره، صبر کنید تا گفت‌وگوها تمام شوند.",
   "serverError.secret.conversationOwnerOnly": "این حساب اجازه وارد کردن اطلاعات محرمانه را ندارد. با حسابی وارد شوید که درخواست برای آن است. هرگز اطلاعات محرمانه را در چت قرار ندهید.",
   "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
   "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
@@ -2856,6 +2857,7 @@
   "settings.externalMemory.hindsight.needsKey": "برای روشن کردن، کلید Hindsight خود را در پایین اضافه کنید.",
   "voice.microphone.default": "پیش‌فرض سیستم",
   "keys.hindsight.label": "کلید Hindsight",
+  "decider.meetings.title": "چه کسی در جلسه‌ها پاسخ می‌دهد",
   "voice.microphone.fishUnsupported": "تماس‌های Fish Audio هنوز نمی‌توانند از میکروفون انتخاب‌شده استفاده کنند. در تنظیمات میکروفون را روی پیش‌فرض سیستم بگذارید و دوباره امتحان کنید.",
   "settings.externalMemory.hindsight.line": "حافظهٔ بلندمدت برای همهٔ بات‌ها. بات‌ها پیش از پاسخ به آن نگاه می‌کنند و هر گفتگو را به آن می‌افزایند.",
   "settings.externalMemory.hindsight.on": "برای همهٔ بات‌ها روشن است.",

@@ -206,6 +206,8 @@ export interface SignedInSessionResponse {
   email?: string;
   owner?: string;
   hosted?: true;
+  speechPortal?: true;
+  speechOwner?: true;
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;

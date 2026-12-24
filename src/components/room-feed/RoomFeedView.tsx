@@ -4,10 +4,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { catchUpOldMarks, openFeedThread } from "@/lib/room-feed";
 import { simpleRoomHeader } from "@/lib/room-panel";
-import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
-import { foldClosedRuns, threadRowCloser, unfoldStep } from "@/lib/room-thread-close";
+import { foldClosedRuns, unfoldStep } from "@/lib/room-thread-close";
 import { useComposerDockPad } from "@/lib/composer-dock";
-import { sameDrawnBots } from "@/lib/drawn-bots";
 import { api, type Bot, type Group } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -25,52 +23,21 @@ import { JumpToLatestButton } from "../JumpToLatestButton";
 import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
-import { useRoomThreads, type FeedThread } from "./use-room-threads";
+import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
+import { useRoomThreads } from "./use-room-threads";
 import { useRoomWorkStatuses } from "./use-room-work";
-import type { WorkStatus } from "@/lib/room-work";
 
 /** How near the foot the feed counts as being read there, so a new thread keeps it at the foot. */
 const FOOT_PX = 48;
 /** Only the person scrolling takes the feed off its foot; a row opening beside it or a window resize never does. */
 const INTENT_MS = 1_000;
 
-function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[], work: WorkStatus | undefined): FeedRowData {
-  const { waiting, unread } = roomThreadAttention(group, task, bots);
-  return {
-    threadId: task.threadId,
-    speaker: summary.first.speaker,
-    text: summary.first.text,
-    clipped: summary.first.clipped,
-    at: summary.first.at,
-    replies: summary.replies,
-    lastReplyAt: summary.lastReplyAt,
-    repliers: summary.repliers,
-    latest: summary.latest,
-    // A piece of work waiting on someone else does not wait on the viewer.
-    mark: waiting && !work?.someoneElse ? "waiting" : unread ? "unread" : null,
-    working: roomThreadWorking(group, task.threadId),
-    workingBotId: roomThreadSpeakerId(group, task.threadId),
-    title: task.title,
-    named: task.titleMode === "manual",
-    pinned: task.pinned === true,
-    archived: isArchived(task),
-    closedBy: threadRowCloser(task),
-    owner: task.owner,
-    work,
-  };
-}
-
-/** A closed thread folds away once nothing in it waits to be seen: not unread, not waiting, not running, not pinned and
- * not the one open beside the feed. */
-const folds = (row: FeedRowData, openThread: string | null) =>
-  Boolean(row.closedBy) && row.mark === null && !row.working && !row.pinned && row.threadId !== openThread;
-
 /** A room as one feed of its threads, oldest at the top and the newest last, nearest the composer, where a line starts a
  * new thread. A row opens its thread beside the feed; the room's current thread, which is everyone's, never moves. */
 export function RoomFeedView({ group }: { group: Group }) {
   const dispatch = useStoreDispatch();
   const store = useStoreRef();
-  const bots = useStoreSelector((state) => state.bots, sameDrawnBots);
+  const bots = useStoreSelector((state) => state.bots, sameFeedBots);
   const you = useStoreSelector((state) => state.config?.profile?.name?.trim()) || t("room.feed.you");
   const yourPicture = useStoreSelector((state) => state.config?.profile?.avatarUrl) || undefined;
   const error = useStoreSelector((state) => state.error);
@@ -128,12 +95,12 @@ export function RoomFeedView({ group }: { group: Group }) {
   const rows = useMemo(() => {
     if (!threads) return null;
     const visible = showPinned ? threads.filter(({ task }) => task.pinned === true) : threads;
-    const listed = visible.map((thread) => toRow(group, thread, bots, work.get(thread.task.threadId)));
+    const listed = visible.map((thread) => feedRow(group, thread, bots, work.get(thread.task.threadId)));
     if (showPinned || !pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
   }, [threads, showPinned, pending, group, bots, work]);
-  const items = useMemo(() => rows && foldClosedRuns(rows, (row) => folds(row, openThread), unfolded), [rows, openThread, unfolded]);
+  const items = useMemo(() => rows && foldClosedRuns(rows, (row) => foldsAway(row, openThread), unfolded), [rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
     // The fold stays where the person pressed it, and what it shows opens under it.
     atFoot.current = false;

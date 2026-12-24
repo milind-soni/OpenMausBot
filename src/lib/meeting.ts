@@ -22,12 +22,18 @@ const BEAT_MS = 20_000;
 const client = `window-${randomUuid()}`;
 
 let open: OpenMeeting | null = null;
+let endedThread: string | null = null;
 /** The latest start asked for: an earlier one still on its way to the server is no longer wanted. */
 let starting: { groupId: string } | null = null;
 let beat: ReturnType<typeof setInterval> | null = null;
 
 export function openMeeting(): OpenMeeting | null {
   return open;
+}
+
+/** The thread of the last meeting this window held, once it is over. */
+export function endedMeetingThread(): string | null {
+  return endedThread;
 }
 
 export function meetingTitle(now: Date, locale = intlLocale()): string {
@@ -46,6 +52,7 @@ function finish(): void {
   const meeting = open;
   if (!meeting) return;
   open = null;
+  endedThread = meeting.threadId;
   if (beat) clearInterval(beat);
   beat = null;
   void api<Ended>(path(meeting, "end"), { method: "POST", body: JSON.stringify({ client }) })

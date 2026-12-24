@@ -694,6 +694,8 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     case "routine.deleted":
     case "webhook.deleted":
       return payload;
+    case "mcp.changed":
+      return visible.member ? undefined : payload;
     default:
       // A frame kind added later is sent only when it names nothing hidden.
       if (typeof payload.threadId === "string" && !visible.thread(payload.threadId)) return undefined;
@@ -733,14 +735,20 @@ export function routineVisible(value: RoutineRef, visible: VisibleSet): boolean 
   return typeof value.botId === "string" && visible.bot(value.botId);
 }
 
-/** A routine as one person is sent it: without the id of a conversation they may not read (the chat a teammate's
- * routine opened for its results). The same object when nothing is left out. */
-export function routineForViewer<T extends { sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
-  if (!visible.filtersThreads) return routine;
-  const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => typeof routine[key] === "string" && visible.hides(routine[key] as string));
-  if (!hidden.length) return routine;
+export function hasHiddenRoutineBots(routine: { botIds?: unknown }, visible: VisibleSet): boolean {
+  return Array.isArray(routine.botIds) && routine.botIds.some((id) => !visible.bot(id));
+}
+
+/** A partial view must never replace the stored assignment list on save. */
+export function routineForViewer<T extends { botIds?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
+  const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => visible.filtersThreads && typeof routine[key] === "string" && visible.hides(routine[key] as string));
+  const partial = hasHiddenRoutineBots(routine, visible);
+  if (!partial && !hidden.length) return routine;
   const shown = { ...routine };
   for (const key of hidden) delete shown[key];
+  if (partial && Array.isArray(routine.botIds)) {
+    return { ...shown, botIds: routine.botIds.filter((id) => visible.bot(id)), readOnly: true };
+  }
   return shown;
 }
 
