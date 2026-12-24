@@ -35,10 +35,11 @@ export interface TeamPhoneRouteDeps {
   publicBase(req: IncomingMessage, auth: RequestAuth): string | null;
 }
 
-/** The member a team session was opened for, and when the Admin last vouched for them; null for any other session. */
-export function sessionMember(session: Pick<SessionRecord, "membershipAuthority" | "email" | "teamRole" | "createdAt" | "memberCheckedAt">): { member: TeamMember; checkedAt: number } | null {
+/** The member a team session was opened for, and when the Admin last vouched for them (its pairing, or its roster check, as
+ * `SessionRegistry.renew` reads it); null for any other session. */
+export function sessionMember(session: Pick<SessionRecord, "membershipAuthority" | "email" | "teamRole" | "createdAt" | "memberCheckedAt" | "vouchedAt">): { member: TeamMember; checkedAt: number } | null {
   if (session.membershipAuthority !== "team" || !session.email || !session.teamRole) return null;
-  return { member: { email: session.email, role: session.teamRole }, checkedAt: session.memberCheckedAt ?? session.createdAt };
+  return { member: { email: session.email, role: session.teamRole }, checkedAt: Math.max(session.memberCheckedAt ?? session.createdAt, session.vouchedAt ?? 0) };
 }
 
 /** The phones `viewer` may see and remove: an owner's or admin's, everyone's; a member's, their own. */
