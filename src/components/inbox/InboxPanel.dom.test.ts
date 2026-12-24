@@ -137,9 +137,12 @@ describe("the inbox waiting filter", () => {
     expect(document.querySelector("[data-inbox-list]")!.textContent).toContain("Nothing in the inbox matches.");
   });
 
-  it("keeps Mark all as read working while the filter is on", async () => {
+  it("offers Mark all as read only after the full inbox is visible", async () => {
     openInbox();
     await mount(createElement(InboxPanel));
+    await click("[data-inbox-waiting-only]");
+    expect(document.querySelector("[data-inbox-mark-all]")).toBeNull();
+    expect(server.calls).not.toContainEqual({ path: "/api/inbox/read-all", method: "POST" });
     await click("[data-inbox-waiting-only]");
     await click("[data-inbox-mark-all]");
     expect(server.calls).toContainEqual({ path: "/api/inbox/read-all", method: "POST" });
