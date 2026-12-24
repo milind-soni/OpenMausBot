@@ -173,6 +173,19 @@ describe("Qwen route selection", () => {
     expect(readQwenModelCatalog(homeEnv(home)).options).toEqual([]);
   });
 
+  it("lists qwen-subscription routes and round-trips them to the CLI selector", () => {
+    const home = scratchSettings({ modelProviders: {
+      "qwen-subscription": [{ id: "qwen4-max", name: "Qwen4-Max", subscriptionChatModel: true }],
+    } });
+    const catalog = readQwenModelCatalog(homeEnv(home));
+    expect(catalog).toEqual({
+      default: "qwen4-max(qwen-subscription)",
+      options: [{ id: "qwen4-max(qwen-subscription)", label: "qwen4-max", custom: true, provider: "qwen-subscription" }],
+    });
+    expect(resolveQwenTurnModel("qwen4-max(qwen-subscription)", homeEnv(home))).toBe("qwen4-max(qwen-subscription)");
+    expect(() => resolveQwenTurnModel("qwen4-max(openai)", homeEnv(home))).toThrow("no longer configured");
+  });
+
   it("uses opaque endpoint selectors without exposing URL credentials or env keys", () => {
     const home = scratchSettings({ modelProviders: { openai: [
       { id: "same", name: "Direct", baseUrl: "https://user:secret@one.example/v1?key=secret", envKey: "PRIVATE_KEY" },

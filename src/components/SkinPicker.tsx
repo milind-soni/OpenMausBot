@@ -6,11 +6,11 @@ import { takeOffTheme } from "@/lib/theme/runtime";
 import { cn } from "@/lib/cn";
 import { t, tFromServer } from "@/lib/i18n";
 import { setDressUp, useDressUp } from "@/lib/festival-dress";
-import { FESTIVALS, isFestival, type CostumeColor, type FestivalId } from "../../shared/bot-body";
+import { FESTIVALS, festivalOf, type CostumeColor, type FestivalId } from "../../shared/bot-body";
 import { MausAvatar } from "./Avatar";
 import { useContext } from "react";
 import { SettingsLook, Switch } from "./SettingsPrimitives";
-import { useSkinChoice } from "./ThemeRow";
+import { skinName, useSkinChoice } from "./ThemeRow";
 
 function Miniature({ skin }: { skin: SkinId }) {
   return (
@@ -58,6 +58,7 @@ function Miniature({ skin }: { skin: SkinId }) {
 const DRESS_UP_PREVIEW: Record<FestivalId, readonly CostumeColor[]> = {
   halloween: ["orange", "purple", "teal", "red"],
   diwali: ["red", "orange", "pink", "coral"],
+  christmas: ["red", "orange", "cyan", "green"],
 };
 
 export function DressUpRow({ festival }: { festival: FestivalId }) {
@@ -81,6 +82,7 @@ export function DressUpRow({ festival }: { festival: FestivalId }) {
 
 export function SkinPicker() {
   const active = resolveSkin(useSkinChoice());
+  const festival = festivalOf(active);
   const settings = useContext(SettingsLook);
   if (settings) {
     // Settings: no tile borders; an 80 px preview, the name under it, and the chosen one ringed in ink.
@@ -100,12 +102,12 @@ export function SkinPicker() {
                   <Miniature skin={skin.id} />
                   {selected && <span aria-hidden="true" data-skin-check="" className="absolute -right-2 -top-2 flex size-4 items-center justify-center rounded-full bg-ink text-app"><Check size={12} strokeWidth={2.5} /></span>}
                 </span>
-                <span className="truncate text-[13px] leading-[18px] text-ink">{skin.name}</span>
+                <span className="truncate text-[13px] leading-[18px] text-ink">{skinName(skin.id)}</span>
               </button>
             );
           })}
         </div>
-        {isFestival(active) && <DressUpRow festival={active} />}
+        {festival && <DressUpRow festival={festival} />}
       </>
     );
   }
@@ -134,7 +136,7 @@ export function SkinPicker() {
               <Miniature skin={skin.id} />
               <div className="flex items-start gap-1.5 px-0.5 pb-0.5">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-ink">{skin.name}</div>
+                  <div className="text-[13px] font-medium text-ink">{skinName(skin.id)}</div>
                   <div className="mt-0.5 text-[11px] leading-snug text-ink-secondary">
                     {tFromServer(`skins.tagline.${skin.id}`, skin.tagline)}
                   </div>
@@ -145,7 +147,7 @@ export function SkinPicker() {
           );
         })}
       </div>
-      {isFestival(active) && <DressUpRow festival={active} />}
+      {festival && <DressUpRow festival={festival} />}
     </>
   );
 }

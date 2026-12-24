@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { codexAccountEmail, codexHome } from "./codex-identity.ts";
+import { codexAccountEmail, codexHome, readCodexRateLimits } from "./codex-identity.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-codex-app-server.ts");
 const BELL = String.fromCharCode(7);
@@ -102,5 +102,25 @@ describe("Codex account identity", () => {
     chmodSync(cli, 0o755);
     expect(await codexAccountEmail(cli, env({ EDGE_MODE: mode }), 1_000)).toBeNull();
     expectStopped();
+  });
+
+  it("reads the account's rate limits from account/rateLimits/read, and stops the app-server", async () => {
+    const limits = { rateLimits: { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1_800_000_000 }, secondary: null, planType: "plus" }, rateLimitsByLimitId: null };
+    expect(await readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: JSON.stringify(limits) }))).toEqual(limits);
+    expect(calls().argv).toEqual(["app-server"]);
+    expect(calls().calls.map((call: { method: string }) => call.method)).toEqual(["initialize", "initialized", "account/rateLimits/read"]);
+    expectStopped();
+  });
+
+  it("reads no rate limits from a CLI without the method, an API-key login or no home, and fails on a failed fetch or no answer", async () => {
+    expect(await readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "unsupported" }))).toBeNull();
+    expectStopped();
+    expect(await readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "api-key" }))).toBeNull();
+    await expect(readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "failed" }))).rejects.toThrow();
+    expectStopped();
+    expect(await readCodexRateLimits(FAKE_CLI, { HOME: home, CODEX_HOME: "relative" })).toBeNull();
+    await expect(readCodexRateLimits(FAKE_CLI, env({ FAKE_CODEX_RATE_LIMITS: "hang" }), 1_000)).rejects.toThrow();
+    expectStopped();
+    await expect(readCodexRateLimits(join(home, "missing-codex"), env())).rejects.toThrow();
   });
 });

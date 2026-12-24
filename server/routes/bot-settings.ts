@@ -48,6 +48,7 @@ export interface BotSettingsRouteDeps {
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
   engineSwitchNeedsAsk(mode: ApprovalMode, from: ModelSelection, to: ModelSelection): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
+  pendingOutbound?: (threadId: string) => string[];
   canManageCommandAllowlist(auth: RequestAuth): boolean;
   commandAllowlistResponse(bot: BotRecord): CommandAllowlistResponse;
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
@@ -222,14 +223,18 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const allowKey = typeof body.allowKey === "string" ? body.allowKey : "";
       const bot = requestedTaskBot(m[1], body.threadId);
       if (!allowKey) return json(res, 400, { error: "allowKey required" });
+      const appGrant = allowKey.startsWith("app-tool:");
+      if (appGrant && !canManageCommandAllowlist(auth)) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
+      const liveRequests = appGrant ? new Set(deps.pendingOutbound?.(bot.threadId)) : null;
       const pending = store.messagesFor(bot.threadId).find((message) =>
         message.card?.requestId &&
         !message.card.answered &&
         message.card.dismissed !== true &&
-        message.card.allowKey === allowKey
+        message.card.allowKey === allowKey &&
+        (!liveRequests || (message.card.outboundRequest && liveRequests.has(message.card.requestId)))
       );
       if (!pending) {
-        return json(res, 409, { error: "that grant is not on a pending approval for this bot" });
+        return json(res, 409, appGrant ? userError("serverError.chat.questionGone") : { error: "that grant is not on a pending approval for this bot" });
       }
       // A standing grant is an approval: only those who may approve the card may remember it.
       const refusal = cardAnswerRefusal(auth, bot.threadId, pending.card!.requestId!, "allow");
@@ -241,8 +246,13 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!botAllow || !taskAllow || (live && !liveAllow)) {
         return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
       }
-      store.patchBot(bot.id, { alwaysAllow: botAllow });
-      store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      if (appGrant) {
+        const saved = store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow }, { botAlwaysAllow: botAllow });
+        if (!saved) return json(res, 409, userError("serverError.chat.questionGone"));
+      } else {
+        store.patchBot(bot.id, { alwaysAllow: botAllow });
+        store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      }
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);

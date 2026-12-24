@@ -478,7 +478,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
       <ChatErrorBanner message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
-      <ChatNotice notice={state.notice} />
+      <ChatNotice notice={state.notice} threadId={group.threadId} />
       <RoomContextWarnings group={group} members={members} />{!remoteClient && !bare && !simpleHeader && <RoomChiefAbsent group={group} />}
 
       {!bare && !group.dm && !remoteClient && state.config && group.defaultResponder.kind === "auto" && !jevRoomRoutingOn(state.config) && (

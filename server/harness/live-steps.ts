@@ -97,29 +97,33 @@ export class LiveSteps {
       this.idleCheck();
       return event;
     }
-    if (event.type !== "item.started" || event.itemType !== "tool" || !event.itemId) return event;
+    if ((event.type !== "item.started" && event.type !== "item.updated") || event.itemType !== "tool" || !event.itemId) return event;
     const step = toolStep(event);
     if (!step) return event;
     let calls = this.threads.get(event.threadId);
     if (!calls) this.threads.set(event.threadId, (calls = new Map()));
-    const repeated = calls.get(event.itemId);
-    if (repeated) this.drop(repeated);
     const frame: ProgressEvent = {
       eventId: newId(), provider: event.provider, providerInstanceId: event.providerInstanceId, threadId: event.threadId,
       createdAt: event.createdAt, turnId: event.turnId, itemId: event.itemId, type: "turn.progress", ...step,
     };
-    calls.set(event.itemId, {
-      frame, startedAt: this.now(), output: "", outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
-    });
-    this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
-    this.timer.unref?.();
+    const existing = calls.get(event.itemId);
+    if (event.type === "item.updated" && existing) {
+      existing.frame = frame;
+    } else {
+      if (existing) this.drop(existing);
+      calls.set(event.itemId, {
+        frame, startedAt: this.now(), output: "", outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
+      });
+      this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
+      this.timer.unref?.();
+    }
     return { ...event, step };
   }
 
-  /** The status-line frame of a call that just started, sent after the call's own start event. */
+  /** The status-line frame of a call that just started or refined its step, sent after the call's own event. */
   announce(event: RuntimeEvent): void {
     const call = event.itemId ? this.threads.get(event.threadId)?.get(event.itemId) : undefined;
-    if (call && event.type === "item.started") this.send(call);
+    if (call && (event.type === "item.started" || (event.type === "item.updated" && event.itemType === "tool" && event.step))) this.send(call);
   }
 
   /** An engine's own report about a call carries the call's step, how it is doing and its output too. */

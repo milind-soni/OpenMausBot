@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { rememberCommandRefusal } from "../command-allowlist.ts";
+import { subscribeHeartbeat } from "../sse-fanout.ts";
 import { streamCursorSeq, streamHeartbeatMs } from "./event-stream-cursor.ts";
 
 describe("the event stream's cursor", () => {
@@ -19,6 +20,23 @@ describe("the event stream's heartbeat", () => {
   it("is the configured positive number of milliseconds, else fifteen seconds", () => {
     expect(streamHeartbeatMs("250")).toBe(250);
     for (const raw of [undefined, "", "0", "-5", "soon", "Infinity"]) expect(streamHeartbeatMs(raw), String(raw)).toBe(15_000);
+  });
+
+  it.each(["0.5", "2147483648", "31536000000", "1e100"])("uses the default for an interval Node cannot schedule: %s", (raw) => {
+    const interval = vi.spyOn(globalThis, "setInterval");
+    const stop = subscribeHeartbeat(streamHeartbeatMs(raw), () => {});
+    try {
+      expect(interval).toHaveBeenCalledWith(expect.any(Function), 15_000);
+    } finally {
+      stop();
+      interval.mockRestore();
+    }
+  });
+
+  it("retains representable timer boundaries and rounds fractional milliseconds down", () => {
+    expect(streamHeartbeatMs("1")).toBe(1);
+    expect(streamHeartbeatMs("2147483647")).toBe(2_147_483_647);
+    expect(streamHeartbeatMs("250.9")).toBe(250);
   });
 });
 

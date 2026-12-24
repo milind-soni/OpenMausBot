@@ -20,6 +20,8 @@ export interface RoutineScriptHost {
   browserIntegration(botId: string, profile: string | undefined, turn: { threadId: string; generation: string }): Promise<{ integration?: unknown } | null | undefined>;
   bot(botId: string): { id: string; cwd?: string; browserProfile?: string } | null | undefined;
   workspaceDir(botId: string): string;
+  /** The connected apps' toolkits, to tell which app a tool's slug belongs to. */
+  toolkits(): Promise<readonly string[]>;
   /** A Team Cloud: a script run would act for nobody in particular, so scripts are refused there. */
   team: boolean;
 }
@@ -28,6 +30,7 @@ export interface RoutineScriptHost {
 export function routineScriptTools(host: RoutineScriptHost): RoutineScriptToolsDeps {
   return {
     port: host.port,
+    toolkits: () => host.toolkits(),
     open: (_botId, threadId) => host.begin(threadId),
     close: (turn) => {
       host.revoke(turn.threadId, turn.generation);

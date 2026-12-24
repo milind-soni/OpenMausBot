@@ -1,6 +1,6 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Check,
   Download,
@@ -15,7 +15,6 @@ import {
   attachmentBasename,
   attachmentImageUrl,
   type TranscriptFileAttachment,
-  type TranscriptImageAttachment,
 } from "@/lib/composer-attachments";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { cn } from "@/lib/cn";
@@ -63,12 +62,6 @@ export function previewKeyAction(key: string, count: number): PreviewKeyAction {
   if (count > 1 && key === "ArrowLeft") return "previous";
   if (count > 1 && key === "ArrowRight") return "next";
   return null;
-}
-
-export function imageGalleryLayout(count: number): string {
-  if (count <= 1) return "w-[min(32rem,70vw)] grid-cols-1";
-  if (count === 2) return "w-[min(36rem,70vw)] grid-cols-2";
-  return "w-[min(38rem,70vw)] grid-cols-2 sm:grid-cols-3";
 }
 
 const IMAGE_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
@@ -547,7 +540,7 @@ export function AttachmentThumbnail({
               if (explainRefusal) void messageImageOutsideWorkspace(image.src).then(setOutsideWorkspace);
             }}
             className={cn(
-              "block size-full object-cover transition duration-200 group-hover/image:scale-[1.015]",
+              "block size-full object-cover brightness-[0.85] transition duration-200 group-hover/image:scale-[1.015] group-hover/image:brightness-100 group-focus-within/image:brightness-100",
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
@@ -568,60 +561,6 @@ export function AttachmentThumbnail({
         </button>
       )}
     </span>
-  );
-}
-
-export function AttachedImageGallery({
-  paths,
-  className,
-  eager = false,
-}: {
-  paths: Array<string | TranscriptImageAttachment>;
-  className?: string;
-  eager?: boolean;
-}) {
-  const images = useMemo(() => paths.flatMap((reference) => {
-    if (typeof reference !== "string" && !reference.private) return [];
-    const path = typeof reference === "string" ? reference : reference.path;
-    const name = typeof reference === "string" ? undefined : reference.name;
-    const image = previewImage(path, name);
-    return image ? [image] : [];
-  }), [paths]);
-  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
-  const besideChat = useMediaBesideChat();
-  const transcriptQueue = useTranscriptImageQueue();
-  if (images.length === 0) return null;
-  const queueFor = (index: number) => {
-    const target = images[index];
-    return resolvePreviewQueue(transcriptQueue, {
-      kind: "attach",
-      matchKey: target.src,
-      image: target,
-      fallbackImages: images,
-    });
-  };
-  const open = (index: number, opener: HTMLElement, full: boolean) => {
-    const queue = queueFor(index);
-    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? images[index], images: queue.images, initialIndex: queue.initialIndex }, opener, full)) {
-      setDialogQueue(queue);
-    }
-  };
-  return (
-    <>
-      <div className={cn("mb-2 grid max-w-full gap-2", imageGalleryLayout(images.length), className)}>
-        {images.map((image, index) => (
-          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener, full) => open(index, opener, full)} fullButton eager={eager} />
-        ))}
-      </div>
-      {dialogQueue && dialogQueue.images.length > 0 && (
-        <LazyAttachmentPreviewDialog
-          image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
-          images={dialogQueue.images}
-          initialIndex={dialogQueue.initialIndex}
-          onClose={() => setDialogQueue(null)}
-        />
-      )}
-    </>
   );
 }
 
@@ -757,7 +696,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
   const save = useLocalFileSave(file.path, file.name, message);
   const preview = useHtmlPreview(file.path, file.name, message, file.shownPath);
   const failed = save.state === "failed";
-  if (compact) return <CompactFileChip file={file} message={message} linked={linked} save={save} preview={preview} className={className} />;
+  if (compact) return <CompactFileChip file={file} message={message} linked={linked} save={save} preview={preview} className={className} icon={icon} />;
   if (!message || (!file.private && !linked)) {
     return (
       <div title={t("attach.legacyFile", { name: file.name })} className={cn("flex max-w-[280px] items-center gap-2 overflow-hidden rounded-lg border border-hairline/40 bg-inset/70 px-2.5 py-2 text-[12px] text-ink-secondary", className)}>
@@ -823,20 +762,21 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
 
 const FILE_CHIP = "inline-flex h-7 max-w-full sm:max-w-[16rem] items-center rounded-full bg-ink/[0.06] text-[13px] leading-none text-ink-secondary";
 
-function CompactFileChip({ file, message, linked, save, preview, className }: {
+function CompactFileChip({ file, message, linked, save, preview, className, icon = <FileTypeIcon name={file.name} size={14} /> }: {
   file: TranscriptFileAttachment & { shownPath?: string };
   message?: MessageAttachmentContext;
   linked: boolean;
   save: ReturnType<typeof useLocalFileSave>;
   preview: ReturnType<typeof useHtmlPreview>;
   className?: string;
+  icon?: ReactNode;
 }) {
   const failed = save.state === "failed";
   const name = <span dir="auto" className="min-w-0 truncate text-ink [unicode-bidi:isolate]">{file.name}</span>;
   if (!message || (!file.private && !linked)) {
     return (
       <span title={t("attach.legacyFile", { name: file.name })} className={cn(FILE_CHIP, "gap-1.5 px-2.5", className)}>
-        <FileTypeIcon name={file.name} size={14} />
+        {icon}
         {name}
         <span className="shrink-0 text-[12px]">{t("attach.unavailable")}</span>
       </span>
@@ -853,7 +793,7 @@ function CompactFileChip({ file, message, linked, save, preview, className }: {
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-2.5 pe-2 transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait"
         >
-          <FileTypeIcon name={file.name} size={14} />
+          {icon}
           {name}
           {preview.opens ? <Eye size={13} className="shrink-0" aria-hidden="true" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />

@@ -601,6 +601,14 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.instance.adapter.sendTurn({ threadId: "t-box-no-env", text: "go", integrations: { custom: { plain } } });
       await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-box-no-env");
       expect(appServer()?.box).toEqual({ engine: "codex" });
+
+      spawns.length = 0;
+      const roots = [join(fx.scratch, "skills-library", "skills", "standup")];
+      await fx.instance.adapter.sendTurn({ threadId: "t-box-skills", text: "go", integrations: { custom: { woo } }, skillReadRoots: roots });
+      await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-box-skills");
+      const skillBox = appServer()?.box as { allowEnv: string[]; ro?: string[]; engine?: string };
+      expect(skillBox).toMatchObject({ engine: "codex", ro: roots });
+      expect([...skillBox.allowEnv].sort()).toEqual(["TRC_ONLY", "WOO_KEY"]);
     } finally {
       spawnSpy.mockRestore();
     }
@@ -694,7 +702,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       expect(seen.mcpStartup.voluum).toEqual({ status: "ready", tools: ["report", "campaigns"] });
-      expect(strict.initializes).toEqual([{ protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
+      expect(strict.initializes).toEqual([{ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
       expect(seen.argv.join(" ")).not.toContain("tok-voluum");
     });
 
@@ -729,7 +737,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       expect(seen.mcpStartup.voluum).toEqual({ status: "ready", tools: ["report"] });
-      expect(strict.initializes).toEqual([{ protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
+      expect(strict.initializes).toEqual([{ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
     });
   });
 

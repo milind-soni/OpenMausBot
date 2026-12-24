@@ -226,6 +226,45 @@ describe("Instructions", () => {
     expect(patches()).toEqual([]);
     expect(seen.open).toBe("desk");
   });
+
+  it("ignores IME Cmd/Ctrl+Enter and Escape and keeps composing Escape from closing the panel", async () => {
+    const documentKeydown = vi.fn();
+    document.addEventListener("keydown", documentKeydown);
+    try {
+      render(room());
+      click($('[data-panel-edit="instructions"]'));
+      type(field()!, "Composing draft");
+
+      const pressComposing = (key: string, init: KeyboardEventInit & { keyCode?: number }) => {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+        if (init.keyCode !== undefined) {
+          Object.defineProperty(event, "keyCode", { value: init.keyCode });
+        }
+        flushSync(() => field()!.dispatchEvent(event));
+        return event;
+      };
+
+      expect(pressComposing("Enter", { metaKey: true, isComposing: true }).defaultPrevented).toBe(false);
+      expect(pressComposing("Enter", { ctrlKey: true, keyCode: 229 }).defaultPrevented).toBe(false);
+      expect(pressComposing("Escape", { isComposing: true }).defaultPrevented).toBe(false);
+      expect(pressComposing("Escape", { keyCode: 229 }).defaultPrevented).toBe(false);
+
+      expect(field()?.value).toBe("Composing draft");
+      expect(seen.open).toBe("desk");
+      expect(patches()).toEqual([]);
+      expect(documentKeydown).toHaveBeenCalledTimes(2);
+
+      const plainEscape = press(field(), "Escape");
+      await settle();
+      expect(plainEscape.defaultPrevented).toBe(true);
+      expect(field()).toBeNull();
+      expect(seen.open).toBe("desk");
+      expect(patches()).toEqual([]);
+      expect(document.activeElement?.getAttribute("data-panel-edit")).toBe("instructions");
+    } finally {
+      document.removeEventListener("keydown", documentKeydown);
+    }
+  });
 });
 
 describe("Members", () => {

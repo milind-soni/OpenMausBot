@@ -35,7 +35,8 @@ describe("a routine a bot made where only the owner spoke runs at the owner's le
     expect(ownerSpokeOnly([said("m1")], [undefined], ownerPerson, cardAnswerer)).toBe(false);
     expect(ownerSpokeOnly([said("m1", OWNER)], [ADOPTED], ownerPerson, cardAnswerer)).toBe(false);
     expect(ownerSpokeOnly([said("m1", OWNER)], [OWNER, undefined], ownerPerson, cardAnswerer)).toBe(true);
-    expect(ownerSpokeOnly([said("m1", OWNER), { id: "w1", role: "bot", webhookPost: { id: "hook" } }], [undefined], ownerPerson, cardAnswerer)).toBe(false);
+    const posted = { id: "w1", role: "bot", webhookPost: { id: "hook" } };
+    expect(ownerSpokeOnly([said("m1", OWNER), posted], [undefined], ownerPerson, cardAnswerer)).toBe(true);
     expect(ownerSpokeOnly([said("m1", OWNER), { id: "c1", role: "bot", card: { answered: "allow", answeredBy: { kind: "session", person: GUEST } } }], [undefined], ownerPerson, cardAnswerer)).toBe(false);
   });
 
@@ -74,13 +75,13 @@ describe("a routine a bot made where only the owner spoke runs at the owner's le
     expect(ids(ownersRoutinesMadeInChat(input([said("m1", OWNER), made("r2")])))).toEqual([]);
   });
 
-  it("when the Cloud first becomes shared, keeps a routine made in the owner's chat, copied desktop lines included, never one a guest or a webhook drove", () => {
+  it("when the Cloud first becomes shared, keeps a routine made in the owner's chat, copied desktop lines included, never one a guest or a Bot API key drove", () => {
     const kept = (thread: any[], overrides: Partial<Parameters<typeof routinesKeptAtSharing>[0]> = {}) =>
-      routinesKeptAtSharing({ ...input(thread), outsideThread: () => false, ...overrides });
+      routinesKeptAtSharing({ ...input(thread), apiThread: () => false, ...overrides });
     expect(kept([said("d1"), made("r1")])).toEqual(["r1"]);
     expect(kept([said("m1", OWNER), report, made("r1")])).toEqual(["r1"]);
     expect(kept([said("d1"), made("r1")], { writer: () => undefined })).toEqual(["r1"]);
-    expect(kept([said("d1"), made("r1")], { outsideThread: (threadId) => threadId === "chat" })).toEqual([]);
+    expect(kept([said("d1"), made("r1")], { apiThread: (threadId) => threadId === "chat" })).toEqual([]);
     expect(kept([said("g1", GUEST), made("r1")])).toEqual([]);
     expect(kept([{ ...said("p1"), peerAsk: { botId: "teammate" } }, made("r1")])).toEqual([]);
     expect(kept([said("d1"), made("r1")], { starters: () => [NOBODY] })).toEqual([]);

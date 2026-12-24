@@ -329,6 +329,23 @@ suite("the v2 stream on real Chrome", () => {
     await client.close();
   }, hostTimeout(90_000));
 
+  it("selects all and copies from a Mac viewer regardless of the browser host", async () => {
+    await opened("/mac-copy", STILL);
+    const client = await connect("width=1280&height=800&maxWidth=2560&maxHeight=1600");
+    try {
+      await takeControl(client);
+      for (const key of ["a", "c"]) {
+        for (const action of ["down", "up"]) {
+          client.send({ type: "key", action, key, code: "Key" + key.toUpperCase(), modifiers: META });
+        }
+      }
+      const copied = await client.next<{ text: string }>("clipboard");
+      expect(copied.text.trim()).toBe("still page");
+    } finally {
+      await client.close();
+    }
+  }, hostTimeout(90_000));
+
   it("shows the page's cursor, and sends what the page copied to the person's clipboard", async () => {
     await opened("/form-copy", FORM);
     const client = await connect("width=1280&height=800&maxWidth=2560&maxHeight=1600");

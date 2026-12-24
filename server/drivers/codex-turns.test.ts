@@ -64,6 +64,15 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.mcpReadyAtTurnStart).toBe(true);
   });
 
+  it("resumes a thread without asking Codex for its past turns", async () => {
+    const dump = join(fx.scratch, "resume-exclude-turns.json"); process.env.FAKE_CODEX_DUMP = dump;
+    await fx.create({ mode: "resume", environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
+    await fx.instance.adapter.sendTurn({ threadId: "resume-exclude-turns", text: "Continue", resumeCursor: "codex-thread-1" });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.calls.find((call: { method: string }) => call.method === "thread/resume").params.excludeTurns).toBe(true);
+  });
+
   it("stops a turn still waiting for its MCP servers without starting it", async () => {
     mkdirSync(NATIVE_DIR, { recursive: true });
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_READY_MS: "600000" } });
@@ -618,7 +627,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       input: 7,
       output: 3,
       cachedInput: 4,
-      contextTokens: 7,
+      contextTokens: 10,
       contextWindow: 272000,
     });
     expect(fx.recorder.events.filter((event) => event.itemId === "w1")).toMatchObject([
@@ -647,6 +656,26 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(turnStart.params.input[0].text).toBe("list files");
     const threadStart = seen.calls.find((c: { method: string }) => c.method === "thread/start");
     expect(threadStart.params).toMatchObject({ model: "gpt-5.6-sol", modelProvider: "openai", developerInstructions: `You are Testy.${codexSandboxSuffix}` });
+  });
+
+  it.each([
+    { last: { inputTokens: 200, cachedInputTokens: 120, outputTokens: 60, reasoningOutputTokens: 55, totalTokens: 260 }, expected: 260 },
+    { last: { inputTokens: 200, cachedInputTokens: 120, outputTokens: 60, reasoningOutputTokens: 55 }, expected: 260 },
+    { last: { inputTokens: 200, outputTokens: 60, totalTokens: -1 }, expected: 260 },
+    { last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 400 }, expected: 400 },
+    { last: { inputTokens: 200, outputTokens: "60", totalTokens: null }, expected: undefined },
+    { last: { inputTokens: 200 }, expected: undefined },
+    { last: null, expected: undefined },
+  ])("reports latest context rather than accumulated usage ($expected tokens)", async ({ last, expected }) => {
+    const total = { inputTokens: 1_000, cachedInputTokens: 700, outputTokens: 200, reasoningOutputTokens: 80, totalTokens: 1_200 };
+    await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_TURN_USAGE: JSON.stringify({ last, total }) } });
+    await fx.instance.adapter.sendTurn({ threadId: "context-accounting", text: "Fixture" });
+    await fx.recorder.until((event) => event.type === "turn.completed");
+    const usage = fx.recorder.events.find((event) => event.type === "thread.token-usage.updated");
+    expect(usage).toMatchObject({ input: 1_000, output: 200, cachedInput: 700, reasoning: 80, contextWindow: 272_000 });
+    if (expected === undefined) expect(usage).not.toHaveProperty("contextTokens");
+    else expect(usage).toHaveProperty("contextTokens", expected);
+    expect(fx.recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: true, usage: { input: 1_000, output: 200, cachedInput: 700 } });
   });
 
   it("keeps the developer slot stable and delivers volatile context in-turn", async () => {

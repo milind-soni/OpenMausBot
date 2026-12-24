@@ -24,6 +24,8 @@ export interface PublicFetchOptions {
   /** For tests: which addresses count as public. */
   allowed?: (address: string) => boolean;
   maxBytes?: number;
+  /** Why a redirect to this address is refused, or null to follow it. */
+  redirectRefusal?: (next: URL) => string | null;
 }
 
 const refusal = (host: string) => `fetch reaches public addresses only, and ${host} is on this computer, its network or a cloud's own service. Run a command with tools.shell to reach it as the bot.`;
@@ -87,6 +89,8 @@ export async function publicFetch(input: FetchInput, options: PublicFetchOptions
       response.resume();
       if (hop >= MAX_REDIRECTS) throw new Error(`fetch followed ${MAX_REDIRECTS} redirects and stopped.`);
       const next = new URL(location, url);
+      const refused = options.redirectRefusal?.(next);
+      if (refused) throw new Error(refused);
       // As a browser does: credentials never follow a redirect to another site.
       if (next.origin !== url.origin) headers = withoutHeaders(headers, ["authorization", "cookie", "proxy-authorization"]);
       if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {

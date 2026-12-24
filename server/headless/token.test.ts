@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { pairingRequest, SessionRegistry } from "../sessions.ts";
+import { SessionRegistry } from "../sessions.ts";
+import { pairingRequest } from "../pairing-request.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";

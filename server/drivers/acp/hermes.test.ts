@@ -1,9 +1,12 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { botBox } from "../../bot-box/box.ts";
+import * as boxPlan from "../../bot-box/plan.ts";
+import { serverOnlyHomePaths, signInMasks } from "../../bot-box/sign-in-masks.ts";
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { resetPathCache } from "../../env-path.ts";
@@ -18,6 +21,7 @@ import {
   HERMES_OPENMAUS_SCREENSHOT_COMPAT,
   HERMES_OPENMAUS_SCREENSHOT_COMPAT_MODEL,
   bindHermesScreenshotCompat,
+  ensureHermesInjectProvider,
   fetchHermesAcpModels,
   hermesAcpModelId,
   hermesConfiguredModel,
@@ -196,8 +200,15 @@ describe("hermesConfiguredModel", () => {
 });
 
 describe("hermesAcpModelId", () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const dir of dirs.splice(0)) await removeTempDir(dir);
+  });
+
   it("forwards Hermes' own provider-scoped ids untouched", () => {
     expect(hermesAcpModelId("openrouter:qwen/qwen3.8-max")).toBe("openrouter:qwen/qwen3.8-max");
+    // Context-size suffixes in brackets are part of the catalog id, not decoration to strip or reject.
+    expect(hermesAcpModelId("prov:claude-opus-5-5[1m]")).toBe("prov:claude-opus-5-5[1m]");
     expect(hermesAcpModelId("openrouter:deepseek/deepseek-v4-flash")).toBe(
       "openrouter:deepseek/deepseek-v4-flash",
     );
@@ -207,13 +218,144 @@ describe("hermesAcpModelId", () => {
     expect(hermesAcpModelId("ollama::llama3")).toBe("custom:ollama:llama3");
   });
 
+  it("uses custom:<model> when Hermes' custom endpoint already points at that local host", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-ollama-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      "model:\n  default: qwen-64k\n  provider: custom\n  base_url: http://localhost:11434/v1\n",
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen-64k:latest", env)).toBe("custom:qwen-64k:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen-64k:latest", env)).toBe("custom:qwen-64k:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
+  });
+
+  it("avoids custom:<model> when the model tag would select another providers key", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-qwen-clash-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: qwen:latest",
+        "  provider: custom",
+        "  base_url: http://127.0.0.1:11434/v1",
+        "providers:",
+        "  qwen:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("avoids custom:<model> when a legacy custom_providers name matches the model tag", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-providers-clash-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: qwen:latest",
+        "  provider: custom",
+        "  base_url: http://127.0.0.1:11434/v1",
+        "custom_providers:",
+        "  - name: qwen",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:ollama:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("reads providers.<name> when Hermes uses provider custom:<name>", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-named-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: remote-model",
+        "  provider: custom:remote",
+        "providers:",
+        "  custom:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  remote:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(ensureHermesInjectProvider("ollama::llama3", env)).toBe("custom:ollama:llama3");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).toContain("\n  ollama:\n");
+  });
+
+  it("keeps custom:<name>:<model> when a named custom provider already points at the local host", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-local-match-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      [
+        "model:",
+        "  default: llama3",
+        "  provider: custom:local",
+        "providers:",
+        "  local:",
+        "    base_url: http://127.0.0.1:11434/v1",
+        "  custom:",
+        "    base_url: http://example.test:8080/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(ensureHermesInjectProvider("ollama::qwen:latest", env)).toBe("custom:local:qwen:latest");
+    expect(readFileSync(join(hermesHome, "config.yaml"), "utf8")).not.toContain("\n  ollama:\n");
+  });
+
+  it("keeps a different path from matching the local host endpoint", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-hermes-custom-path-"));
+    dirs.push(root);
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    writeFileSync(
+      join(hermesHome, "config.yaml"),
+      "model:\n  default: other\n  provider: custom\n  base_url: http://127.0.0.1:11434/other/v1\n",
+    );
+    const env = { HERMES_HOME: hermesHome };
+    expect(hermesAcpModelId("ollama::llama3", env)).toBe("custom:ollama:llama3");
+  });
+
+  it("forwards already-mapped inject ids that include @ or +", () => {
+    expect(hermesAcpModelId("custom:omlx:model@q4")).toBe("custom:omlx:model@q4");
+    expect(hermesAcpModelId("custom:omlx:model+variant")).toBe("custom:omlx:model+variant");
+  });
+
   it("returns null for the config sentinel, so Hermes keeps its own default", () => {
     expect(hermesAcpModelId(HERMES_CONFIG_MODEL_ID)).toBeNull();
   });
 
   it("returns null for a bare word that names no provider", () => {
     expect(hermesAcpModelId("gpt-5")).toBeNull();
-});
+  });
 });
 
 describe("fetchHermesAcpModels probe deadline", () => {
@@ -793,7 +935,7 @@ describe("Hermes advertised ACP edit modes", () => {
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === highTurn.turnId)).toMatchObject({ ok: true });
     const plainTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "plain", cwd: scratch });
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === plainTurn.turnId)).toMatchObject({ ok: true });
-    expect(effortCalls()).toEqual(["high", ""]);
+    expect(effortCalls()).toEqual(["high", "default"]);
   });
 
   it("runs the turn when an older Hermes refuses reasoning_effort", async () => {
@@ -813,5 +955,151 @@ describe("Hermes effort levels", () => {
       config: { cli: "hermes", fullAuto: false },
     });
     expect(instance.adapter.capabilities.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh"]);
+  });
+});
+
+describe("Hermes explicit existing profile", () => {
+  it("requires explicit absolute home and executable paths, without changing the standard driver defaults", () => {
+    expect(HermesAgentDriver.decodeConfig({})).toMatchObject({ cli: "hermes" });
+    expect(() => HermesAgentDriver.decodeConfig({ profileHome: "relative" })).toThrow(/profileHome/);
+    expect(() => HermesAgentDriver.decodeConfig({ profileHome: join(tmpdir(), "profile") })).toThrow(/config.cli/);
+  });
+
+  it.skipIf(!process.getuid?.())("refuses a missing profile without creating it or trying another home", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-hermes-profile-missing-"));
+    try {
+      const missing = join(scratch, "missing-profile");
+      await expect(HermesAgentDriver.create({
+        instanceId: "missing-hermes-profile", displayName: "Existing Hermes", enabled: true,
+        environment: { HERMES_HOME: join(scratch, "unselected") },
+        config: { cli: FAKE_ACP_CLI, fullAuto: false, profileHome: missing },
+      })).rejects.toThrow(/No replacement profile was created/);
+      expect(existsSync(missing)).toBe(false);
+      expect(existsSync(join(scratch, "unselected"))).toBe(false);
+    } finally { await removeTempDir(scratch); }
+  });
+
+  it.skipIf(!process.getuid?.())("rejects a valid existing profile whose resolved path is private to the active bot box", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-hermes-profile-private-"));
+    const profileHome = join(scratch, "my-hermes");
+    const link = join(scratch, "selected-profile");
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    const privatePath = vi.spyOn(boxPlan, "privateBoxPath").mockReturnValue(true);
+    try {
+      mkdirSync(profileHome);
+      symlinkSync(profileHome, link);
+      const config = join(profileHome, "config.yaml");
+      writeFileSync(config, "model: fixture-owner-model\n");
+      await expect(HermesAgentDriver.create({
+        instanceId: "private-hermes-profile", displayName: "Existing Hermes", enabled: true,
+        environment: { HERMES_HOME: join(scratch, "unselected") },
+        config: { cli: FAKE_ACP_CLI, fullAuto: false, profileHome: link },
+      })).rejects.toThrow(/path private to the bot box/);
+      expect(privatePath).toHaveBeenCalledWith(realpathSync(profileHome));
+      expect(readFileSync(config, "utf8")).toBe("model: fixture-owner-model\n");
+      expect(existsSync(join(scratch, "unselected"))).toBe(false);
+    } finally {
+      privatePath.mockRestore();
+      enabled.mockRestore();
+      await removeTempDir(scratch);
+    }
+  });
+
+  it.skipIf(!process.getuid?.())("rejects a profile beneath a server-only folder, including its resolved alias", async () => {
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "omb-hermes-profile-hidden-")));
+    const serverHome = join(scratch, "server-home");
+    const dataDir = join(serverHome, ".openmausbot");
+    const hidden = join(serverHome, "private-folder");
+    const profileHome = join(hidden, "hermes");
+    const selected = join(scratch, "selected-profile");
+    const launchMarker = join(scratch, "acp-started");
+    const cli = join(scratch, "hermes");
+    const isHidden = vi.spyOn(botBox, "hidesServerHomePath").mockImplementation((path) =>
+      serverOnlyHomePaths(serverHome, dataDir).some((base) => boxPlan.under(path, base)));
+    try {
+      mkdirSync(profileHome, { recursive: true });
+      symlinkSync(hidden, join(serverHome, ".omb-edge"));
+      symlinkSync(profileHome, selected);
+      const config = join(profileHome, "config.yaml");
+      writeFileSync(config, "model: fixture-owner-model\n");
+      writeFileSync(cli, `#!/bin/sh\ntouch '${launchMarker}'\n`, { mode: 0o700 });
+      expect(signInMasks({ home: serverHome, dataDir, env: {} }).hidden).toEqual([hidden]);
+      for (const path of [join(serverHome, ".omb-edge", "hermes"), selected]) {
+        await expect(HermesAgentDriver.create({
+          instanceId: "hidden-hermes-profile", displayName: "Existing Hermes", enabled: true,
+          environment: { HOME: scratch, HERMES_HOME: join(scratch, "unselected") },
+          config: { cli, fullAuto: false, profileHome: path },
+        })).rejects.toThrow(/server-only directory hidden by the bot box/);
+      }
+      expect(isHidden).toHaveBeenCalledWith(profileHome);
+      const overlaps = vi.spyOn(botBox, "overlapsServerData").mockReturnValue(true);
+      try {
+        await expect(HermesAgentDriver.create({
+          instanceId: "protected-hermes-profile", displayName: "Existing Hermes", enabled: true,
+          environment: { HOME: scratch, HERMES_HOME: join(scratch, "unselected") },
+          config: { cli, fullAuto: false, profileHome: selected },
+        })).rejects.toThrow(/protected server-data directory/);
+        expect(overlaps).toHaveBeenCalledWith(profileHome);
+      } finally {
+        overlaps.mockRestore();
+      }
+      expect(existsSync(launchMarker)).toBe(false);
+      expect(existsSync(join(scratch, "unselected"))).toBe(false);
+      expect(readFileSync(config, "utf8")).toBe("model: fixture-owner-model\n");
+    } finally {
+      isHidden.mockRestore();
+      await removeTempDir(scratch);
+    }
+  });
+
+  it.skipIf(!process.getuid?.())("uses the installed CLI and exact profile on an ACP turn, leaving its configuration intact", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-hermes-existing-"));
+    let instance: ProviderInstance | undefined;
+    let recorder: EventRecorder | undefined;
+    try {
+      const profileHome = join(scratch, "my-hermes");
+      mkdirSync(profileHome);
+      const config = join(profileHome, "config.yaml");
+      const original = "model:\n  default: fixture-owner-model\n";
+      writeFileSync(config, original, { mode: 0o600 });
+      writeFileSync(join(profileHome, "SOUL.md"), "fixture identity");
+      const memoryDir = join(profileHome, "memories");
+      mkdirSync(memoryDir);
+      writeFileSync(join(memoryDir, "MEMORY.md"), "fixture memory");
+      const cli = join(scratch, "hermes");
+      const log = join(scratch, "profile-check.json");
+      writeFileSync(cli, `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const home = process.env.HERMES_HOME;
+if (process.argv.includes("acp")) {
+  writeFileSync(${JSON.stringify(log)}, JSON.stringify({
+    home, identity: readFileSync(join(home, "SOUL.md"), "utf8"),
+    memory: readFileSync(join(home, "memories", "MEMORY.md"), "utf8"),
+  }));
+}
+import(${JSON.stringify(pathToFileURL(FAKE_ACP_CLI).href)});
+`, { mode: 0o700 });
+      const empty = join(scratch, "wrong-profile");
+      instance = await HermesAgentDriver.create({
+        instanceId: "selected-hermes-profile", displayName: "Existing Hermes", enabled: true,
+        environment: { HOME: scratch, HERMES_HOME: empty, OPENMAUSBOT_PROBE_LOCAL_INJECT: "0", FAKE_ACP_SESSION_MODES: HERMES_SESSION_MODES },
+        config: { cli, fullAuto: false, profileHome },
+      });
+      recorder = recordEvents(instance.adapter);
+      expect(existsSync(log)).toBe(false);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "profile-turn", text: "check profile binding",
+        model: HERMES_CONFIG_MODEL_ID, cwd: scratch, approvalMode: "ask" });
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).toMatchObject({ ok: true });
+      expect(JSON.parse(readFileSync(log, "utf8"))).toEqual({
+        home: realpathSync(profileHome), identity: "fixture identity", memory: "fixture memory",
+      });
+      expect(readFileSync(config, "utf8")).toBe(original);
+      expect(existsSync(empty)).toBe(false);
+    } finally {
+      recorder?.stop();
+      await instance?.dispose();
+      await removeTempDir(scratch);
+    }
   });
 });

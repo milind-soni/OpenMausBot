@@ -17,8 +17,24 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it("refuses an unsupported native selection before launching, even with instance tools and Full access", async () => {
     const dump = join(fx.scratch, "scope-refused.json"); process.env.FAKE_CLAUDE_DUMP = dump;
     await fx.create("echo", {}, { tools: ["Read"], disallowedTools: ["Write"] });
-    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-refused", text: "Must not run", toolScope: { allow: ["native:Read", "native:Write"] }, approvalMode: "full", guestConfined: true })).rejects.toThrow(/native tool selection.*not supported/i);
+    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-refused", text: "Must not run", toolScope: { allow: ["native:Read", "native:Write"] }, approvalMode: "full", guestConfined: true })).rejects.toThrow(/by name only/);
     expect(existsSync(dump)).toBe(false);
+  });
+
+  it("takes a built-in tool a bot excludes out of the turn, and refuses the narrowing it cannot do", async () => {
+    const dump = join(fx.scratch, "scope-native-deny.json"); process.env.FAKE_CLAUDE_DUMP = dump;
+    await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284" });
+    await fx.instance.adapter.sendTurn({ threadId: "scope-native-deny", text: "Fixture", toolScope: { allow: ["native:*"], deny: ["native:GenerateImage", "mcp:notes:read"] } });
+    await fx.recorder.until((event) => event.type === "turn.completed");
+    const denied = JSON.parse(readFileSync(dump, "utf8")).argv;
+    expect(denied[denied.indexOf("--disallowedTools") + 1].split(",")).toContain("GenerateImage");
+
+    const refused = join(fx.scratch, "scope-native-refused.json"); process.env.FAKE_CLAUDE_DUMP = refused;
+    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-native-allow", text: "Must not run", toolScope: { allow: ["native:Read"] } })).rejects.toThrow(/by name only/);
+    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-native-all", text: "Must not run", toolScope: { deny: ["native:*"] } })).rejects.toThrow(/by name only/);
+    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-native-rule", text: "Must not run", toolScope: { deny: ["native:Bash(git status)"] } })).rejects.toThrow(/is not a tool name/);
+    await expect(fx.instance.adapter.sendTurn({ threadId: "scope-native-list", text: "Must not run", toolScope: { deny: ["native:Read, Write"] } })).rejects.toThrow(/is not a tool name/);
+    expect(existsSync(refused)).toBe(false);
   });
 
   it("gates every eligible MCP mount while preserving guest and instance restrictions", async () => {
@@ -374,7 +390,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await fx.recorder.until((event) => event.type === "turn.completed");
     const errors = fx.recorder.events.filter((event) => event.type === "runtime.error");
     expect(errors).toEqual([expect.objectContaining({ message: claudeLimitMessage({ window: "seven_day", resetsAt }), limitResetsAt: resetsAt * 1000, limit: "engine" })]);
-    expect((errors[0] as any).message).toMatch(/^This Claude account has reached its weekly limit, which resets .+\. Until then, /);
+    expect((errors[0] as any).message).toMatch(/^Your Claude weekly limit is used up\. It resets .+\. This is Claude's limit, not your MausBot plan\. For now, /);
     expect(errors[0]).not.toHaveProperty("setup");
     expect(errors[0]).not.toHaveProperty("claudeUpdate");
     expect(fx.recorder.events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(false);
