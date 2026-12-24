@@ -49,6 +49,8 @@ describe("bootServer", () => {
       sessions: {} as SessionRegistry, closeSessionStreams: () => {},
       webhooks: {} as WebhookManager, webhookClaimRequest: () => () => {},
     };
+    await expect(bootServer({ ...deps, port: 65_535 })).rejects.toThrow("OMB_WEBHOOK_PORT");
+    expect(server.listening).toBe(false);
     await expect(bootServer(deps)).rejects.toThrow("pinned conflict");
     expect(onPortConflict).toHaveBeenCalledWith(port);
     expect(onListening).not.toHaveBeenCalled();

@@ -36,6 +36,9 @@ async function bindFirstFreePort(options: {
   for (let offset = 0; offset < attempts; offset++) {
     const candidate = options.start + offset;
     if (candidate > 65_535) break;
+    if (candidate === 65_535 && options.exclude === undefined) {
+      throw new Error("port 65535 has no adjacent webhook port; set OMB_WEBHOOK_PORT or choose a lower port");
+    }
     if (candidate === options.exclude) continue;
     try {
       await options.bind(candidate);
