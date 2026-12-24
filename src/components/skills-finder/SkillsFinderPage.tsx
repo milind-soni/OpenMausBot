@@ -3,7 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { filterableDepartments } from "@/lib/department-filter";
 import { t } from "@/lib/i18n";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import type { LinkedSkillFolder, PluginReview, WorkspaceSkillItem, WorkspaceSkillsSnapshot } from "../../../shared/workspace-skills";
+import type { LinkedSkillFolder, SkillScope, WorkspaceSkillItem, WorkspaceSkillsSnapshot } from "../../../shared/workspace-skills";
 import { Layer } from "../Layer";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { FinderWindow } from "./FinderWindow";
@@ -16,14 +16,13 @@ import {
   deleteSkillItemApi,
   duplicateSkillItemApi,
   fetchWorkspaceSkills,
-  importWorkspaceSkillsApi,
   patchSkillItemApi,
   removeLinkedFolderApi,
   togglePluginApi,
   writeSkillFileApi,
   type ImportSkillsInput,
 } from "./finder-api";
-import { classifyPastedText, readDropEventPayloads, readFileListPayloads, type DroppedSkillPayload } from "./finder-drop";
+import { classifyPastedText, readDropEventPayloads, readFileListPayloads } from "./finder-drop";
 import {
   BOT_DRAG_MIME,
   breadcrumbsForLocation,
@@ -49,6 +48,8 @@ import { FinderQuickPrompt, type QuickPromptKind } from "./FinderQuickPrompt";
 import { FinderSidebar } from "./FinderSidebar";
 import { FinderToolbar } from "./FinderToolbar";
 import { PluginReviewDialog } from "./PluginReviewDialog";
+import { SkillCollisionDialog } from "./SkillCollisionDialog";
+import { useFinderImports } from "./useFinderImports";
 import { useFinderNavigation } from "./useFinderNavigation";
 import { useFinderKeyboard } from "./useFinderKeyboard";
 
@@ -106,7 +107,6 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [prompt, setPrompt] = useState<QuickPromptKind | null>(null);
   const [promptError, setPromptError] = useState("");
-  const [pluginReviews, setPluginReviews] = useState<Array<{ review: PluginReview; input: ImportSkillsInput }>>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
@@ -142,6 +142,11 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     deptCount: (count: number) => t("skillsFinder.deptCount", { count }),
   }), []);
 
+
+  const formatScopeValue = useCallback(
+    (scope: SkillScope) => scopeSummaryLabel({ origin: "workspace", source: "", scope } as WorkspaceSkillItem, visibleBots, scopeLabels, snapshot.devices ?? []),
+    [visibleBots, scopeLabels, snapshot.devices],
+  );
 
   const formatScope = useCallback(
     (skill: WorkspaceSkillItem) => scopeSummaryLabel(skill, visibleBots, scopeLabels, snapshot.devices ?? []),
@@ -315,61 +320,25 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     }
   }, [snapshot.skills, refresh, notice]);
 
-  const showAdded = useCallback((added: readonly WorkspaceSkillItem[]) => {
+  const showAdded = useCallback((added: readonly WorkspaceSkillItem[], updated = false) => {
     if (!added.length) return;
     setSelectedIds(new Set([added[0]!.id]));
     setInspectorOpen(true);
     notice(added.length === 1
-      ? t("skillsFinder.notice.importedOne", { name: added[0]!.name })
+      ? t(updated ? "skillsFinder.notice.scopeUpdated" : "skillsFinder.notice.importedOne", { name: added[0]!.name })
       : t("skillsFinder.notice.importedMany", { count: added.length }));
   }, [notice]);
 
-  const importPayloads = useCallback(async (payloads: readonly DroppedSkillPayload[], target: FinderBaseLocation) => {
-    if (!payloads.length) return;
-    setBusy(true);
-    setStatusError("");
-    const scope = scopeForLocation(target);
-    const added: WorkspaceSkillItem[] = [];
-    try {
-      for (const payload of payloads) {
-        const input: ImportSkillsInput = payload.kind === "archive"
-          ? { archiveBase64: payload.archiveBase64, filename: payload.filename, scope }
-          : { files: payload.files, scope };
-        const { skills, plugin } = await importWorkspaceSkillsApi(input);
-        if (plugin) setPluginReviews((waiting) => [...waiting, { review: plugin, input }]);
-        added.push(...skills);
-      }
-      await refresh();
-      showAdded(added);
-    } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : t("skills.error.import"));
-    } finally {
-      setBusy(false);
-    }
-  }, [refresh, showAdded]);
-
-  const pluginReview = pluginReviews[0];
-  const closePluginReview = () => {
-    setPromptError("");
-    setPluginReviews((waiting) => waiting.slice(1));
-  };
-
-  const addReviewedPlugin = async () => {
-    if (!pluginReview) return;
-    setBusy(true);
-    setPromptError("");
-    try {
-      const { skills, errors } = await importWorkspaceSkillsApi({ ...pluginReview.input, pluginDigest: pluginReview.review.digest });
-      closePluginReview();
-      await refresh();
-      showAdded(skills);
-      if (errors.length) setStatusError(errors.join("; "));
-    } catch (cause) {
-      setPromptError(cause instanceof Error ? cause.message : t("skills.error.import"));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const {
+    runAskImport,
+    importPayloads,
+    pluginReview,
+    closePluginReview,
+    addReviewedPlugin,
+    collisionItem,
+    closeCollision,
+    resolveCollision,
+  } = useFinderImports({ refresh, showAdded, setBusy, setStatusError, setPromptError });
 
   const handleTogglePlugin = async (name: string, enabled: boolean) => {
     if (!botContextId) return;
@@ -482,23 +451,21 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
       if (!classified) return;
       setBusy(true);
       const scope = scopeForLocation(target);
-      const res = classified.kind === "source"
-        ? await importWorkspaceSkillsApi({ source: classified.source, scope })
-        : await importWorkspaceSkillsApi({ text: classified.text, scope });
-      await refresh();
+      const input: ImportSkillsInput = classified.kind === "source"
+        ? { source: classified.source, scope }
+        : { text: classified.text, scope };
+      const res = await runAskImport(input);
       if (res.skills.length) {
-        setSelectedIds(new Set([res.skills[0]!.id]));
-        setInspectorOpen(true);
-        notice(res.skills.length === 1
-          ? t("skillsFinder.notice.importedOne", { name: res.skills[0]!.name })
-          : t("skillsFinder.notice.importedMany", { count: res.skills.length }));
+        await refresh();
+        showAdded(res.skills);
       }
+      if (res.errors.length) setStatusError(res.errors.join("; "));
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : t("skills.error.import"));
     } finally {
       setBusy(false);
     }
-  }, [location, clipboard, transferSkills, refresh, notice]);
+  }, [location, clipboard, transferSkills, runAskImport, refresh, showAdded]);
 
   const handleDuplicate = useCallback(async (skill: WorkspaceSkillItem) => {
     setBusy(true);
@@ -572,18 +539,16 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
         notice(t("skillsFinder.notice.created", { name: created.name }));
       } else if (prompt.kind === "paste-link") {
         const classified = classifyPastedText(value);
-        const res = classified?.kind === "markdown"
-          ? await importWorkspaceSkillsApi({ text: classified.text, scope })
-          : await importWorkspaceSkillsApi({ source: value, scope });
+        const input: ImportSkillsInput = classified?.kind === "markdown"
+          ? { text: classified.text, scope }
+          : { source: value, scope };
+        const res = await runAskImport(input);
         setPrompt(null);
-        await refresh();
         if (res.skills.length) {
-          setSelectedIds(new Set([res.skills[0]!.id]));
-          setInspectorOpen(true);
-          notice(res.skills.length === 1
-            ? t("skillsFinder.notice.importedOne", { name: res.skills[0]!.name })
-            : t("skillsFinder.notice.importedMany", { count: res.skills.length }));
+          await refresh();
+          showAdded(res.skills);
         }
+        if (res.errors.length) setStatusError(res.errors.join("; "));
       } else if (prompt.kind === "link-folder") {
         const folder = await addLinkedFolderApi(value, scope);
         setPrompt(null);
@@ -679,13 +644,14 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     if (!focusPendingEditor()) setInspectorOpen((open) => !open);
   };
   const close = () => {
-    if (prompt || pluginReview || busy) return;
+    if (prompt || pluginReview || collisionItem || busy) return;
     if (contextMenu) return setContextMenu(null);
     if (renamingId) return setRenamingId(null);
     if (focusPendingEditor()) return;
     dispatch({ type: "closeSkills" });
   };
   useImperativeHandle(backRef, () => () => {
+    if (collisionItem && !busy) return closeCollision();
     if (pluginReview && !busy) return closePluginReview();
     if (prompt && !busy) return setPrompt(null);
     close();
@@ -697,7 +663,7 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
 
   useEffect(() => {
     const root = dialog.current;
-    if (!root || prompt || pluginReview || contextMenu) return;
+    if (!root || prompt || pluginReview || collisionItem || contextMenu) return;
     const restoreFocus = () => {
       if (document.activeElement === document.body) root.focus();
     };
@@ -705,11 +671,11 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
     const observer = new MutationObserver(restoreFocus);
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [prompt, pluginReview, contextMenu]);
+  }, [prompt, pluginReview, collisionItem, contextMenu]);
 
   useFinderKeyboard({
     dialog,
-    disabled: Boolean(prompt || renamingId || pluginReview || busy || contextMenu),
+    disabled: Boolean(prompt || renamingId || pluginReview || collisionItem || busy || contextMenu),
     location,
     searchRef,
     selectedIds,
@@ -974,6 +940,19 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
             error={promptError}
             onClose={closePluginReview}
             onAdd={() => void addReviewedPlugin()}
+          />
+        </Layer>
+      )}
+
+      {collisionItem && (
+        <Layer modal>
+          <SkillCollisionDialog
+            conflicts={collisionItem.conflicts}
+            formatScope={formatScopeValue}
+            busy={busy}
+            error={promptError}
+            onClose={closeCollision}
+            onResolve={(policy) => void resolveCollision(policy)}
           />
         </Layer>
       )}
