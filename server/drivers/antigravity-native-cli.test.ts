@@ -85,6 +85,26 @@ afterEach(async () => {
   while (scratch.length) await removeTempDir(scratch.pop()!);
 });
 
+it.skipIf(WINDOWS)("removes a read-only engine release without opening a linked directory", async () => {
+  const root = folder();
+  const other = folder();
+  const release = join(root, "tools", "versions", "release");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "engine"), "fixture");
+  writeFileSync(join(other, "untouched"), "outside");
+  symlinkSync(other, join(release, "link"), "dir");
+  chmodSync(other, 0o555);
+  chmodSync(release, 0o555);
+  try {
+    await removeTempDir(root);
+    expect(existsSync(root)).toBe(false);
+    expect(statSync(other).mode & 0o777).toBe(0o555);
+    expect(readFileSync(join(other, "untouched"), "utf8")).toBe("outside");
+  } finally {
+    chmodSync(other, 0o700);
+  }
+});
+
 describe("installing the native CLI from Google's channel", () => {
   it("verifies, unpacks, checks and activates a release, then reuses it without another download", async () => {
     const baseDir = folder();
