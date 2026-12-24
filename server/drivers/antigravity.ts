@@ -2,8 +2,16 @@
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
+import { botBox } from "../bot-box/box.ts";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { antigravityAgentsSkillsFingerprint, antigravitySpawnSkillsHome } from "./antigravity-agents-home.ts";
+import {
+  extractLogFileArg,
+  onChildProcessEnded,
+  prepareAntigravityMcpLogArgs,
+  removeConfinedAntigravityLogFile,
+  waitForAntigravityProfileMcpServers,
+} from "./antigravity-mcp-ready.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -138,6 +146,7 @@ export function antigravitySignInError(error: unknown): boolean {
 
 const managedAsset = resolveAntigravityReleaseAsset();
 const runtimeProcesses = new AntigravityProcesses();
+const profileMcpWaited = new WeakSet<ChildProcess>();
 /** Every model id an account here has been offered, beside the bundled catalog's. */
 const offeredModels = new Set<string>();
 /** The runtime each instance's turns were last started on, known before it answers initialize. */
@@ -164,6 +173,11 @@ const nativeSignOutDone = async (instanceId: string) => {
 function trackNative(instanceId: string, child: ChildProcess): void {
   runtimeProcesses.track(instanceId, child);
   if (nativeSigningOut.has(instanceId)) void killCliTree(child).catch(() => false);
+  const logFile = extractLogFileArg(child.spawnargs);
+  if (logFile) {
+    const directory = antigravityProfileDirectory(instanceId);
+    onChildProcessEnded(child, () => { void removeConfinedAntigravityLogFile(directory, logFile); });
+  }
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
@@ -193,7 +207,7 @@ function nativeDiscoveryError(instanceId: string, error: unknown): unknown {
   return error instanceof Error && /timed out/iu.test(error.message) ? new AcpDiscoveryTimeoutError(error.message) : error;
 }
 
-const support: AcpSupport = {
+const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   driverKind: "antigravityAgent",
   // Named for what people look for: Google moved personal Gemini subscriptions (free, AI Pro, AI Ultra) from Gemini CLI to Antigravity on 2026-06-18.
   displayName: "Google Gemini (Antigravity)",
@@ -255,16 +269,23 @@ const support: AcpSupport = {
 
   resolveCommand: async (env, config, instanceId, turn) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
-    if (runtime.harnessPath === null) await nativeSignOutDone(instanceId);
-    launched.set(instanceId, { version: runtime.version, nativeCli: runtime.harnessPath === null });
+    const nativeCli = runtime.harnessPath === null;
+    if (nativeCli) await nativeSignOutDone(instanceId);
+    launched.set(instanceId, { version: runtime.version, nativeCli });
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env, ...(turn?.botId ? { botId: turn.botId } : {}) });
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     const box = antigravityProfileBox(profile.directory);
     // The bot's own home and the folder its `~/.gemini/config` links to are inside the profile the box hides.
     if (profile.agentsHome) box.rw.push(profile.agentsHome, join(profile.directory, "config"));
+    // Security: under botBox (--unshare-net), the child's loopback is unreachable from the host and
+    // polling 127.0.0.1 on the host could hit an unrelated local service.
+    const ephemeralArgs = nativeCli && !botBox.enabled()
+      ? (signal?: AbortSignal) => prepareAntigravityMcpLogArgs(profile.directory, { signal })
+      : undefined;
     return {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
+      ...(ephemeralArgs ? { ephemeralArgs } : {}),
       env: profile.environment,
       ...box,
     };
@@ -396,7 +417,39 @@ const support: AcpSupport = {
   },
 };
 
-const AcpAntigravityDriver = createAcpDriver(support);
+const AcpAntigravityDriver = createAcpDriver({
+  ...support,
+  async configureSession(context) {
+    await support.configureSession(context);
+    const { instanceId, child, signal } = context;
+    const nativeCli = launched.get(instanceId)?.nativeCli === true;
+    if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
+      if (signal?.aborted) return;
+      const logFile = extractLogFileArg(child.spawnargs);
+      if (!logFile) {
+        profileMcpWaited.add(child);
+        return;
+      }
+      const profileDir = antigravityProfileDirectory(instanceId);
+      const abort = new AbortController();
+      const onStop = () => abort.abort();
+      signal?.addEventListener("abort", onStop, { once: true });
+      const detach = onChildProcessEnded(child, onStop);
+      try {
+        if (signal?.aborted) return;
+        await waitForAntigravityProfileMcpServers({
+          profileDirectory: profileDir,
+          logFile,
+          signal: abort.signal,
+        });
+        if (!abort.signal.aborted && !signal?.aborted) profileMcpWaited.add(child);
+      } finally {
+        detach();
+        signal?.removeEventListener("abort", onStop);
+      }
+    }
+  },
+});
 
 export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   ...AcpAntigravityDriver,
