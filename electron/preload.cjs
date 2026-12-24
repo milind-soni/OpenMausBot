@@ -841,6 +841,10 @@ const bridge = {
       ? ipcRenderer.invoke("lend:allow-screen", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to allow this.")),
     choose: id => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("lend:choose", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to choose this.")),
+    pause: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:pause", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to pause.")),
+    resume: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:resume", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to resume.")),
     wish: isLocalPage ? (address, on) => ipcRenderer.invoke("lend:wish", String(address ?? ""), on === true) : undefined,
   },
   confirm: message => ipcRenderer.invoke("dialog:confirm", message),

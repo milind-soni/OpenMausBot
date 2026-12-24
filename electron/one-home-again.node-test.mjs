@@ -14,39 +14,70 @@ const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to f
  * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready;
  * `starts`: what asks to start one answer before one starts, an Error for an answer lost on the way) unless `jobs` is
  * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this computer's server's. */
-function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
-  download = () => new Response("the backup"), stalledMs, version = "0.1.201", uploads = [], previews = [] } = {}) {
+function world(restores, { jobs = [], starts = [], resumes = [], grants = null, manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
+  download = () => new Response("the backup"), stalledMs, version = "0.1.201", uploads = [], previews = [], requireResumeForInterrupt = false } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
-  const w = { asked: 0, exports: 0, polls: 0, posts: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], cancelled: [], tempRoot, clock: 0 };
-  let polls = [], job = null;
+  const w = {
+    asked: 0, opened: 0, openSessions: new Set(), closedSessions: [], revokedSessions: new Set(),
+    exports: 0, polls: 0, posts: [], resumeCalls: [], waited: [], calls: [], fetches: [], downloads: 0,
+    uploads: 0, previews: 0, restored: [], cancelled: [], tempRoot, clock: 0,
+  };
+  let polls = [], job = null, jobOwner = null, lastPolled = null, waitingInterruptResume = false;
   const pending = [...starts];
+  const pendingResumes = [...resumes];
+  const pendingGrants = grants ? [...grants] : null;
   w.again = createHomeAgain({
-    async exportGrant() { w.asked++; return { grant: { origin: CLOUD, code: `code-${w.asked}`, expiresAt: Date.now() + 300_000 } }; },
+    async exportGrant() {
+      w.asked++;
+      if (pendingGrants && pendingGrants.length > 0) return pendingGrants.shift();
+      return { grant: { origin: CLOUD, code: `code-${w.asked}`, expiresAt: Date.now() + 300_000 } };
+    },
     async open() {
+      const sessionId = ++w.opened;
+      w.openSessions.add(sessionId);
+      const unauthorized = () => !w.openSessions.has(sessionId) || w.revokedSessions.has(sessionId);
       return {
-        async call(method, route, _body, options) {
+        async call(method, route, body, options) {
           w.calls.push([method, route, options ?? null]);
+          if (unauthorized()) return reply(401, { error: "Session expired." });
           if (route === "/api/cloud-send/manifest") return manifest;
           if (method === "POST" && route === "/api/workspace-backup/export") { w.exports++; return reply(200, { id: `export-${w.exports}` }); }
+          if (jobs && method === "POST" && /^\/api\/workspace-backup\/export-jobs\/[\w-]+\/resume$/u.test(route)) {
+            const targetJob = route.slice(0, -"/resume".length);
+            if (targetJob !== job || jobOwner !== sessionId) return reply(404, { error: "This backup export is no longer available." });
+            w.resumeCalls.push({ sessionId, route, password: body?.password ?? null, automatic: body?.automatic === true, afterStatus: lastPolled });
+            const answer = pendingResumes.shift() ?? reply(202, { state: "running" });
+            if (answer instanceof Error) throw answer;
+            if (answer.ok) waitingInterruptResume = false;
+            return answer;
+          }
           if (jobs && /^\/api\/workspace-backup\/export-jobs\/[\w-]+$/u.test(route)) {
             if (method === "POST") {
               w.posts.push(route);
-              if (route === job) return reply(202, { state: "running" });
+              if (route === job && jobOwner === sessionId) return reply(202, { state: "running" });
               const answer = pending.shift();
               if (answer && !(answer instanceof Error)) return answer;
-              w.exports++; polls = [...jobs]; job = route;
+              w.exports++; polls = [...jobs]; job = route; jobOwner = sessionId; lastPolled = null; waitingInterruptResume = false;
               if (answer instanceof Error) throw answer;
               return reply(202, { state: "running" });
             }
+            if (route !== job || jobOwner !== sessionId) return reply(404, { error: "This backup export is no longer available." });
             w.polls++;
+            if (requireResumeForInterrupt && waitingInterruptResume) return lastPolled;
             const next = polls.shift() ?? reply(200, { state: "ready", id: `export-${w.exports}`, filename: "OpenMausBot.ombbackup", expiresInMs: 3_600_000 });
             if (next instanceof Error) throw next;
+            lastPolled = next;
+            if (requireResumeForInterrupt && next.body?.state === "paused_needs_key" && next.body?.pauseReason === "interrupted") {
+              waitingInterruptResume = true;
+            }
             return next;
           }
           return reply(404, { error: "Unknown backup operation." });
         },
         async fetch(route, init) { w.downloads++; w.fetches.push([route, init]); return download(init); },
-        async close() {},
+        async close() {
+          if (w.openSessions.delete(sessionId)) w.closedSessions.push(sessionId);
+        },
       };
     },
     wait: async (ms) => { w.waited.push(ms); w.clock += ms; },
@@ -358,4 +389,79 @@ test("a copy of My Cloud is never saved onto a disk without room for it: nothing
   assert.ok("short" in short, JSON.stringify(short));
   assert.ok(short.short.need > short.short.free);
   assert.deepEqual(readdirSync(w.tempRoot), [], "no part, no password left behind");
+});
+
+test("an interrupted export paused by a busy refusal retains its owning session and resumes the same job on retry", async (t) => {
+  const w = world([], {
+    jobs: [reply(200, { state: "paused_needs_key", pauseReason: "interrupted" })],
+    resumes: [
+      reply(409, { error: "Another backup operation is in progress. Wait for it to finish." }),
+      reply(202, { state: "running" }),
+    ],
+    requireResumeForInterrupt: true,
+  });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await w.again.bring(), { later: CLOUD_BUSY_MS });
+  assert.equal(w.openSessions.size, 1, "owning session stays open across busy retry");
+  assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(w.opened, 1, "reuses the owning session instead of pairing a new one");
+  assert.equal(w.exports, 1, "reuses the paused export instead of creating a new one");
+  assert.equal(w.resumeCalls.length, 2);
+  assert.equal(w.resumeCalls[0].sessionId, w.resumeCalls[1].sessionId, "same owning session");
+  assert.equal(w.resumeCalls[0].route, w.resumeCalls[1].route, "resumes the same job");
+  assert.equal(w.resumeCalls[0].password, w.resumeCalls[1].password, "reuses the same password");
+  assert.equal(w.resumeCalls[0].automatic, true);
+  assert.equal(w.openSessions.size, 0, "owning session closes once the export finishes");
+
+  // Retained session closes on abandonment (deleted) and recovers cleanly if revoked while waiting.
+  const abandoned = world([], {
+    grants: [
+      { grant: { origin: CLOUD, code: "c1", expiresAt: Date.now() + 300_000 } },
+      { deleted: true },
+    ],
+    jobs: [reply(200, { state: "paused_needs_key", pauseReason: "interrupted" })],
+    resumes: [reply(409, { error: "Another backup operation is in progress. Wait for it to finish." })],
+  });
+  t.after(() => rmSync(abandoned.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await abandoned.again.bring(), { later: CLOUD_BUSY_MS });
+  assert.equal(abandoned.openSessions.size, 1);
+  assert.deepEqual(await abandoned.again.bring(), { deleted: true });
+  assert.equal(abandoned.openSessions.size, 0, "abandoned retained session is closed");
+
+  const revoked = world([], {
+    jobs: [reply(200, { state: "paused_needs_key", pauseReason: "interrupted" })],
+    resumes: [
+      reply(409, { error: "Another backup operation is in progress. Wait for it to finish." }),
+      reply(202, { state: "running" }),
+    ],
+  });
+  t.after(() => rmSync(revoked.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await revoked.again.bring(), { later: CLOUD_BUSY_MS });
+  revoked.revokedSessions.add(1);
+  assert.deepEqual(await revoked.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(revoked.opened, 2, "opens a fresh session when the retained session was revoked");
+  assert.equal(revoked.openSessions.size, 0, "both revoked and replacement sessions are closed");
+});
+
+test("a user-paused My Cloud export is not resumed automatically (including race rejection), while an interruption pause is", async (t) => {
+  const w = world([], {
+    jobs: [
+      reply(200, { state: "paused", pauseReason: "user" }),
+      reply(200, { state: "paused_needs_key", pauseReason: "user" }),
+      reply(200, { state: "paused_needs_key", pauseReason: "interrupted" }),
+    ],
+    resumes: [
+      reply(409, { error: "This backup export was paused by the user.", code: "user-paused", pauseReason: "user" }),
+      reply(202, { state: "running" }),
+    ],
+    requireResumeForInterrupt: true,
+  });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(w.resumeCalls.length, 2, "only posts automatic resume on interruption pause, never on user pauses");
+  for (const call of w.resumeCalls) {
+    assert.equal(call.automatic, true);
+    assert.deepEqual(call.afterStatus?.body, { state: "paused_needs_key", pauseReason: "interrupted" });
+  }
+  assert.equal(w.openSessions.size, 0);
 });
