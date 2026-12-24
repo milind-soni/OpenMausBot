@@ -97,7 +97,7 @@ async function post(raw: string, licence: string, options: RenewalFetchOptions):
   for (const [index, address] of targets.entries()) {
     const left = deadlineAt - Date.now();
     if (left <= 0) return late();
-    reply = await attempt(url, hostname, address, licence, Math.ceil(left / (targets.length - index)), timeoutMs, options);
+    reply = await attempt(url, hostname, address, licence, left, Math.ceil(left / (targets.length - index)), timeoutMs, options);
     if (!reply.connectFailed) break;
   }
   const { connectFailed: _connectFailed, ...result } = reply;
@@ -105,7 +105,7 @@ async function post(raw: string, licence: string, options: RenewalFetchOptions):
 }
 
 /** One request to one address. Resolves exactly once; every error, the socket's included, is listened for. */
-function attempt(url: URL, hostname: string, address: LookupAddress, licence: string, leftMs: number, timeoutMs: number, options: RenewalFetchOptions): Promise<RenewalReply & { connectFailed?: boolean }> {
+function attempt(url: URL, hostname: string, address: LookupAddress, licence: string, leftMs: number, connectMs: number, timeoutMs: number, options: RenewalFetchOptions): Promise<RenewalReply & { connectFailed?: boolean }> {
   // Answered on a later turn, never inside the connect call: a synchronous answer let a failed connection escape the request.
   const pinned: LookupFunction = (_name, lookupOptions, callback) => {
     process.nextTick(() => {
@@ -124,10 +124,15 @@ function attempt(url: URL, hostname: string, address: LookupAddress, licence: st
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      clearTimeout(connectDeadline);
       try { req?.destroy(); } catch { /* already gone */ }
       resolve(reply);
     };
     const deadline = setTimeout(() => finish({ kind: "unreachable", why: `no answer within ${Math.round(timeoutMs / 1000)} seconds`, ...(!connected ? { connectFailed: true } : {}) }), leftMs);
+    const connectDeadline = setTimeout(() => {
+      if (!connected) finish({ kind: "unreachable", why: "connection timed out", connectFailed: true });
+    }, connectMs);
+    connectDeadline.unref?.();
     deadline.unref?.();
     try {
       req = request({
@@ -155,8 +160,10 @@ function attempt(url: URL, hostname: string, address: LookupAddress, licence: st
       // Whatever socket the request gets, plain or TLS, has a listener of its own: an error on it can never go uncaught.
       req.on("socket", (socket) => {
         socket.on("error", ignore);
-        socket.once("secureConnect", () => { connected = true; });
-        socket.once("connect", () => { connected = true; });
+        socket.once("secureConnect", () => {
+          connected = true;
+          clearTimeout(connectDeadline);
+        });
       });
       req.on("error", (error: NodeJS.ErrnoException) => finish({ kind: "unreachable", why: error.code ? `the connection failed (${error.code})` : "the connection failed",
         ...(!connected && error.code && CONNECT_FAILURES.has(error.code) ? { connectFailed: true } : {}) }));

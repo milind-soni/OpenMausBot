@@ -86,6 +86,20 @@ describe.skipIf(!makeTestTls)("over https", () => {
     // No user agent, cookie or anything about this server: the headers a POST of text needs, and no more.
     expect(Object.keys(seen[0]!.headers).sort()).toEqual(["accept", "connection", "content-length", "content-type", "host"]);
   });
+  it("allows a connected issuer the remaining response budget without replaying the request", async (context) => {
+    if (!tls) return context.skip();
+    seen.length = 0;
+    respond = (_req, res) => {
+      res.setHeader("content-type", "application/json");
+      setTimeout(() => res.end('{"status":"current"}'), 1_200);
+    };
+    const reply = await postLicence(base + "/x", LICENCE, {
+      ...local(), timeoutMs: 2_000,
+      resolve: async () => [{ address: "127.0.0.1", family: 4 }, { address: "127.0.0.2", family: 4 }],
+    });
+    expect(reply).toMatchObject({ kind: "answered", answer: { status: "current" } });
+    expect(seen).toHaveLength(1);
+  });
   it("does not follow a redirect, to its own host or another", async (context) => {
     if (!tls) return context.skip();
     seen.length = 0;
