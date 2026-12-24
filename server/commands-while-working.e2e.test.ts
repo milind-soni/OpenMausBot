@@ -1,6 +1,6 @@
 // A command sent while the bot works runs as that command once the turn ends. Each case holds the first turn open on a
 // gate file, so the send always lands inside a running turn that takes steering.
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -33,7 +33,10 @@ async function workingBot(name: string) {
   const finish = () => writeFileSync(gate, "finish");
   const swarmCard = () => expect.poll(async () => (await rows()).filter((row) => row.kind === "burst").map((row) => row.burst.task),
     { timeout: hostTimeout(20_000) }).toEqual(["Two parts"]);
-  return { bot, threadId, send, rows, finish, swarmCard };
+  /** What the engine was handed for each turn that has ended. */
+  const prompts = () => readFileSync(join(session.info.dataDir, "room-plan.json.evidence.jsonl"), "utf8").trim().split("\n")
+    .map((line) => JSON.parse(line)).filter((turn) => turn.botId === bot.id).map((turn) => ({ prompt: JSON.stringify(turn.prompt), system: String(turn.system) }));
+  return { bot, threadId, send, rows, finish, swarmCard, prompts };
 }
 
 it.each(["swarm", "burst"])("runs /%s after the turn it was sent into, instead of steering it as text", async (command) => {
@@ -66,11 +69,21 @@ it("keeps a queued command apart from the messages queued around it", async () =
 }, hostTimeout(90_000));
 
 it("runs a queued command that replies to an earlier message", async () => {
-  const { send, rows, finish, swarmCard } = await workingBot("Reply");
+  const { send, rows, finish, swarmCard, prompts } = await workingBot("Reply");
   const first = (await rows()).find((row) => row.text === "FIRST-JOB");
-  await send("/swarm TWO-PARTS", { replyToId: first.id });
+  await send("/swarm TWO-PARTS", { replyToId: first.id, followUp: "queue" });
   finish();
   await swarmCard();
+  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
+  expect(prompts()[1]!.prompt).toContain("quoted excerpt");
+}, hostTimeout(90_000));
+
+it("coaches a /setup sent while the bot works, once its own turn starts", async () => {
+  const { send, finish, prompts } = await workingBot("Setup");
+  expect((await send("/setup sort my inbox", { followUp: "steer" })).queued).toBe(true);
+  finish();
+  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
+  expect(prompts()[1]!.prompt).toContain("Set yourself up for this job: sort my inbox");
 }, hostTimeout(90_000));
 
 it("keeps a queued command queued when it is asked to join the running turn", async () => {
