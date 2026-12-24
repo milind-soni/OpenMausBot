@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Ya no puedes gestionar todos los bots de esta programación.",
+  "server.routines.card.clearComputer": "Quita el equipo asignado antes de añadir otro bot.",
   "room.topics": "Temas",
   "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",
   "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",

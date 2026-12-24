@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Non puoi più gestire tutti i bot di questa pianificazione.",
+  "server.routines.card.clearComputer": "Rimuovi il computer assegnato alla pianificazione prima di aggiungere un altro bot.",
   "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",
   "botPanel.jobs.title": "Attività in sospeso",

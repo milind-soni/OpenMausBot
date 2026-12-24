@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "你已无法管理此计划中的所有机器人。",
+  "server.routines.card.clearComputer": "添加其他机器人前，请先清除此计划的电脑设置。",
   "native.voice.missing": "听写已停止。请在设置中开启高级模式，再到语音设置选择其他识别引擎。",
   "settings.voice.external": "{engine}（已关联文件夹）",
   "botPanel.jobs.title": "未完成的任务",

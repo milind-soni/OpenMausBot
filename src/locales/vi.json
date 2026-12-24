@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Bạn không còn có thể quản lý tất cả bot trong lịch này.",
+  "server.routines.card.clearComputer": "Hãy xóa cài đặt máy tính của lịch trước khi thêm bot khác.",
   "room.topics": "Chủ đề",
   "serverError.secret.conversationOwnerOnly": "Tài khoản này không thể nhập thông tin bí mật này. Hãy đăng nhập bằng tài khoản nhận được yêu cầu. Đừng bao giờ dán thông tin bí mật vào cuộc trò chuyện.",
   "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",

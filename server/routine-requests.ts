@@ -842,7 +842,7 @@ export class RoutineRequestService {
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
   private readonly engines?: LimitResetEngines; private readonly chatComputer?: RoutineRequestServiceOptions["chatComputer"];
 
-  private targetRefusal(proposer: string, operation: RoutineRequestOperation, resultId?: string, checkActor?: ProposeRoutineRequestArgs["memberRefusal"]): string | null {
+  private targetRefusal(proposer: string, operation: RoutineRequestOperation, language?: string, resultId?: string, checkActor?: ProposeRoutineRequestArgs["memberRefusal"]): string | null {
     if (operation.forBot && this.validateTarget) {
       const refusal = this.validateTarget(proposer, operation.forBot);
       if (refusal) return refusal;
@@ -853,20 +853,20 @@ export class RoutineRequestService {
     const proposed = operation.action === "create" || operation.action === "update" ? operation.botIds : undefined;
     if (!current?.botIds && !proposed) return null;
     const members = [...new Set([owner, ...(current?.botIds ?? []), ...(proposed ?? [])])];
-    const denied = checkActor?.(current?.id, members) ?? this.memberRefusal(proposer, owner, members);
+    const denied = checkActor?.(current?.id, members) ?? this.memberRefusal(proposer, owner, members, language);
     if (denied) return denied;
     if (operation.action === "update" && (current?.computer || current?.useLentComputer) &&
         proposed?.some((id) => id !== owner && !current.botIds?.includes(id))) {
-      return "Clear the schedule's computer setting before adding another bot.";
+      return serverLine(language, "server.routines.card.clearComputer");
     }
     return null;
   }
 
-  private memberRefusal(proposer: string, owner: string, members: readonly string[]): string | null {
+  private memberRefusal(proposer: string, owner: string, members: readonly string[], language?: string): string | null {
     for (const botId of members) {
       if (botId === owner || botId === proposer) continue;
       if (!this.validateTarget || this.validateTarget(proposer, { botId, name: "bot" })) {
-        return "You can no longer manage every bot on this schedule.";
+        return serverLine(language, "server.routines.card.membersDenied");
       }
     }
     return null;
@@ -909,7 +909,7 @@ export class RoutineRequestService {
     }
     const operation = normalizedOperation(this.routines, botId, parsedProposal.data, at, this.engines);
     const checkTargets = () => {
-      const refusal = this.targetRefusal(botId, operation, undefined, args.memberRefusal);
+      const refusal = this.targetRefusal(botId, operation, conversationLanguage(threadId), undefined, args.memberRefusal);
       if (refusal) throw new RoutineRequestError(refusal, 403);
     };
     checkTargets();
@@ -1048,7 +1048,7 @@ export class RoutineRequestService {
     }
     const operation = payload.operation;
     const owner = operation.forBot?.botId ?? payload.botId;
-    const refusal = this.targetRefusal(payload.botId, operation, payload.resultId);
+    const refusal = this.targetRefusal(payload.botId, operation, conversationLanguage(payload.threadId), payload.resultId);
     if (refusal) return cannot(refusal, 403);
     const undo = payload.undo;
     const stale: UndoRoutineRequestResult = { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
@@ -1062,7 +1062,7 @@ export class RoutineRequestService {
           this.canRestoreSource?.(receipt.previousSourceThreadId, args.threadId) === false) {
         return cannot("This schedule can no longer be restored from this conversation.", 403);
       }
-      const denied = this.memberRefusal(payload.botId, owner, members);
+      const denied = this.memberRefusal(payload.botId, owner, members, conversationLanguage(payload.threadId));
       if (denied) return cannot(denied, 403);
     }
     const now = this.now();
@@ -1260,7 +1260,7 @@ export class RoutineRequestService {
         return { claimed: true, state: "denied" };
       }
       revalidateOperation(payload.operation, this.routines, payload.botId, this.now());
-      const refusal = this.targetRefusal(payload.botId, payload.operation);
+      const refusal = this.targetRefusal(payload.botId, payload.operation, conversationLanguage(payload.threadId));
       if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       const resultId = this.apply(payload, message.id, fingerprint);
       return this.settleApplied(args.threadId, message.id, card, payload, resultId);

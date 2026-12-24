@@ -2024,6 +2024,14 @@ describe("cross-bot routine targeting", () => {
     expect(store.messagesFor(chat.threadId)).toHaveLength(0);
   });
 
+  it("explains a denied group change in the conversation language", async () => {
+    setConversationLanguage((id) => id === "thread-a" ? "de" : undefined);
+    const { service } = targetedHarness(() => "unavailable");
+    await expect(service.submit({
+      botId: "bot-a", threadId: "thread-a", proposal: { ...createProposal(), botIds: ["bot-b"] },
+    })).rejects.toThrow("Du kannst nicht mehr alle Bots in diesem Zeitplan verwalten.");
+  });
+
   it("creates a group using fresh conversations and undoes it after restart", async () => {
     const { service, store, reload } = targetedHarness(() => null);
     const chat = { botId: "bot-a", threadId: "thread-a" };

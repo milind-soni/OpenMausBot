@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "이 일정의 모든 봇을 관리할 권한이 없습니다.",
+  "server.routines.card.clearComputer": "다른 봇을 추가하기 전에 일정의 컴퓨터 설정을 해제하세요.",
   "room.topics": "주제",
   "serverError.secret.conversationOwnerOnly": "이 계정으로는 이 비밀 정보를 입력할 수 없습니다. 요청을 받은 계정으로 로그인하세요. 채팅에 비밀 정보를 붙여넣지 마세요.",
   "native.voice.missing": "받아쓰기가 중지되었습니다. 설정에서 고급 모드를 켠 다음 음성 설정에서 다른 인식 엔진을 선택하세요.",

@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Vous ne pouvez plus gérer tous les bots de cette planification.",
+  "server.routines.card.clearComputer": "Retirez l’ordinateur associé à cette planification avant d’ajouter un autre bot.",
   "room.topics": "Sujets",
   "serverError.secret.conversationOwnerOnly": "Ce compte ne peut pas saisir ce secret. Connectez-vous avec le compte destinataire de la demande. Ne collez jamais de secrets dans le chat.",
   "native.voice.missing": "Dictée arrêtée. Activez le mode avancé dans les réglages. Puis ouvrez Voix pour choisir un autre moteur de reconnaissance.",

@@ -2,6 +2,7 @@
 // writes, editing changes its setup. Seeing at all is the visibility gate's (404 for a bot they cannot see); this is the
 // second check every member request passes, on the bot its path names, the bot of the conversation it names, and every
 // bot of a room. Admins pass: they can edit every bot.
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { IncomingMessage } from "node:http";
 
 import { atLeast, type BotAccessLevel } from "../../shared/bot-access.ts";
@@ -130,10 +131,10 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     run: (id) => runOf(deps.routines(), id),
     routineWriter: deps.routineWriter,
   });
-  function scheduleRefusal(id: string | undefined, members: readonly string[], actor: string | null, visible?: VisibleSet): string | null {
+  function scheduleRefusal(threadId: string, id: string | undefined, members: readonly string[], actor: string | null, visible?: VisibleSet): string | null {
     const own = id && deps.routineWriter(id) === actor;
     if (!actor || !visible || members.some((botId) => !atLeast(visible.level(botId), own ? "chat" : "edit"))) {
-      return "You can no longer manage every bot on this schedule.";
+      return serverLine(conversationLanguage(threadId), "server.routines.card.membersDenied");
     }
     return null;
   }
@@ -150,7 +151,7 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
       const proposed = request.operation.action === "create" || request.operation.action === "update"
         ? request.operation.botIds : undefined;
       if (current || previous || proposed) {
-        const refusal = scheduleRefusal(id, [...(current ?? []), ...(previous ?? []), ...(proposed ?? [])], personKey(auth.session), deps.visibleFor(auth));
+        const refusal = scheduleRefusal(threadId, id, [...(current ?? []), ...(previous ?? []), ...(proposed ?? [])], personKey(auth.session), deps.visibleFor(auth));
         if (refusal) return refusal;
       }
     }

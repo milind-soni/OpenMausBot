@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Nie możesz już zarządzać wszystkimi botami w tym harmonogramie.",
+  "server.routines.card.clearComputer": "Usuń przypisanie komputera do harmonogramu przed dodaniem kolejnego bota.",
   "room.topics": "Tematy",
   "serverError.secret.conversationOwnerOnly": "To konto nie może wprowadzić tego sekretu. Zaloguj się na konto, do którego skierowano prośbę. Nigdy nie wklejaj sekretów na czacie.",
   "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",

@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "このスケジュールのすべてのボットを管理する権限がありません。",
+  "server.routines.card.clearComputer": "別のボットを追加する前に、スケジュールのコンピューター設定を解除してください。",
   "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
   "settings.voice.external": "{engine}（リンク済みフォルダ）",
   "botPanel.jobs.title": "未完了のタスク",

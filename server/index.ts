@@ -13041,7 +13041,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (proposedInput.action === "update" && proposedInput.routineId === id) groupEditor = actor ?? null;
             const member = actor && teamOwners.people?.list().find((one) => personKey({ id: "", email: one.email }) === actor);
             if (member && (member.role === "owner" || member.role === "admin")) return null;
-            return botAccess.scheduleRefusal(id, members, actor, member ? visibleTo({ kind: "member", email: member.email }) : undefined);
+            return botAccess.scheduleRefusal(fromThreadId, id, members, actor, member ? visibleTo({ kind: "member", email: member.email }) : undefined);
           },
           canCommit: () => internalCapabilityIsActive(internalCapability),
         });

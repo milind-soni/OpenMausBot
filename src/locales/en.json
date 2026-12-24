@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "You can no longer manage every bot on this schedule.",
+  "server.routines.card.clearComputer": "Clear the schedule's computer setting before adding another bot.",
   "routines.eventSchedule": "On event",
   "botPanel.jobs.title": "Unfinished jobs",
   "botPanel.jobs.prompt": "Continue where you left off.",

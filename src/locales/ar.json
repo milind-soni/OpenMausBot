@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "لم يعد بإمكانك إدارة كل الروبوتات في هذا الجدول.",
+  "server.routines.card.clearComputer": "أزل إعداد الكمبيوتر من الجدول قبل إضافة روبوت آخر.",
   "connectedWorkspaces.localTitle": "البيئات على هذا الكمبيوتر",
   "connectedWorkspaces.missing": "مفقودة",
   "connectedWorkspaces.current": "الحالية",

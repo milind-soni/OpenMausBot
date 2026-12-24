@@ -1,4 +1,6 @@
 {
+  "server.routines.card.membersDenied": "Artık bu zamanlamadaki tüm botları yönetemezsiniz.",
+  "server.routines.card.clearComputer": "Başka bir bot eklemeden önce zamanlamanın bilgisayar ayarını kaldırın.",
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",
   "botPanel.jobs.title": "Bitmemiş işler",
