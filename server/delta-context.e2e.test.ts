@@ -269,14 +269,16 @@ it("keeps an ACP teammate's session through two hand-offs", () => fixture(async 
 it("gives the return turn a result that landed while a newer message was running, exactly once", () => fixture(async (f) => {
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "LEAD_RESULT_TOKEN", gateFile: f.gate("lead") };
-  f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "4", gateFile: f.gate("steer") }, { reply: "Done" }] };
+  f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "4", readyFile: f.gate("question-ready"), gateFile: f.gate("steer") }, { reply: "Done" }] };
   await f.send("Please have Engineering build the export.");
   await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
-  expect((await f.send("Meanwhile, what is 2+2?")).queued).toBeUndefined();
+  expect((await f.send("Meanwhile, what is 2+2?")).ok).toBe(true);
+  await expect.poll(() => existsSync(f.gate("question-ready")), { timeout: 15_000 }).toBe(true);
   f.open(f.gate("lead"));
   await expect.poll(async () => (await f.messages()).some((m: any) => m.tool?.name === "Engineering lead replied"), { timeout: 20_000 }).toBe(true);
   f.open(f.gate("steer"));
   await f.wait();
+  expect((await f.messages()).filter((m: any) => m.role === "bot" && m.kind === "text" && m.text === "4")).toHaveLength(1);
 
   const returned = f.turns().at(-1);
   expect(returned.resumed).toBe(true);
