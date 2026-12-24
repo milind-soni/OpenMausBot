@@ -816,6 +816,18 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     instance.stop();
   });
 
+  it("tells the failovers when a hold runs out past its grace, even with no usage reading ending it", () => {
+    const released: Array<[string, number]> = [];
+    let now = NOW;
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => now, onHoldReleased: (engine, heldUntil) => released.push([engine, heldUntil]) });
+    instance.noteRefusal("claude", NOW + HOUR);
+    expect(released, "a live hold says nothing").toEqual([]);
+    now = NOW + HOUR + 11 * 60_000;
+    expect(instance.blockedUntil("claude"), "the hold ran out on its own").toBeNull();
+    expect(released).toEqual([["claude", NOW + HOUR]]);
+    instance.stop();
+  });
+
   it("shows room since a conversation moved only from usage read after the move, while nothing holds the engine", () => {
     let now = NOW;
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => now });

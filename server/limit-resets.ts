@@ -485,6 +485,8 @@ export class LimitResetClock {
       this.guessed.delete(engine);
       this.usageMisses.delete(engine);
       this.saveHolds();
+      // A hold can end with no usage reading to confirm it (a guessed one never gets one), so the failovers must learn it here too.
+      this.options.onHoldReleased?.(engine, at);
       return null;
     }
     return at;
