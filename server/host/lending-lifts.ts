@@ -72,6 +72,8 @@ export interface LendingLiftDeps {
   language(threadId: string): string | undefined;
   /** What to call the lent computer. */
   device(): string;
+  /** A computer is lent to this server now, online or not. */
+  lent(): boolean;
   notify(notification: Notification | null): void;
   decide(row: Omit<DecisionRow, "at">): void;
   setTimer?: typeof setTimeout;
@@ -167,7 +169,8 @@ export function createLendingLifts(deps: LendingLiftDeps) {
      * answer from one of their devices, and shows exactly what it would allow, like any other. */
     memoryLocked(botId: string): void {
       const bot = store.bot(botId);
-      if (!bot?.threadId) return;
+      // Nothing lent, nothing to keep using: the lock stays, and the owner's own turn that asks for a computer raises its card.
+      if (!bot?.threadId || !deps.lent()) return;
       this.raise({ botId, threadId: bot.threadId, requestMessageId: WHOLE_BOT, memoryChanged: true, outside: false });
     },
 
