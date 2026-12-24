@@ -121,7 +121,7 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
     if (!canWrite || tab.leaving) return [];
     return [
       ...(tab.renamable ? [renameMenuItem(() => startRename(tab))] : []),
-      ...(tab.closable ? [{ key: "hide", label: t("sidebar.threads.hideShort"), icon: <X size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => close(tab) }] : []),
+      ...(tab.closable ? [{ key: "hide", label: t("sidebar.threads.hideShort"), icon: <X size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => { const next = neighbourOf(tabs, tab.threadId); close(tab); if (next) focusTab(next); } }] : []),
     ];
   };
   const finishRename = (tab: ThreadTab, save: boolean, refocus: boolean) => {
