@@ -116,7 +116,7 @@ export function detectWorkspaceSkillConflicts(
   for (const prepared of preparedBundles) {
     const name = prepared.parsed.name;
     if (seen.has(name)) continue;
-    const existing = index[name];
+    const existing = Object.hasOwn(index, name) ? index[name] : undefined;
     if (!existing) continue;
     seen.add(name);
     const incomingSha256 = sha256Hex(prepared.skillMd);
@@ -148,7 +148,7 @@ export function mergeWorkspaceSkillScope(
   dataDir: string = DATA_DIR,
 ): WorkspaceSkillItem | { error: string } {
   const index = readWorkspaceIndex(dataDir);
-  const entry = index[name];
+  const entry = Object.hasOwn(index, name) ? index[name] : undefined;
   if (!entry) return { error: `No workspace skill named "${name}".` };
   entry.scope = mergeSkillScopes(normalizeSkillScope(entry.scope), extraScope);
   entry.botOff = nextBotOffAfterMerge(entry.botOff, extraScope);
@@ -170,7 +170,7 @@ export function updateWorkspaceSkillFolder(
 ): WorkspaceSkillItem | { error: string } {
   const dataDir = input.dataDir ?? DATA_DIR;
   const index = readWorkspaceIndex(dataDir);
-  const existing = index[name];
+  const existing = Object.hasOwn(index, name) ? index[name] : undefined;
   if (!existing) return { error: `No workspace skill named "${name}".` };
 
   const { prepared } = input;
