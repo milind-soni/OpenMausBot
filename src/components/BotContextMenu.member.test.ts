@@ -36,7 +36,7 @@ const render = (bot: Bot) => renderToStaticMarkup(createElement(BotContextMenu, 
 describe("a team bot's actions for a session without the admin scope", () => {
   it("offers nothing it would refuse and says why the crown is greyed", () => {
     const html = render(scout);
-    for (const refused of [">Archive</button>", ">Delete</button>", "Duplicate", "Move to department", "Delete all threads"]) expect(html).not.toContain(refused);
+    for (const refused of [">Archive</button>", ">Delete bot</button>", "Duplicate", "Move to department", "Delete all threads"]) expect(html).not.toContain(refused);
     expect(html).toContain('title="Only an admin of this installation can choose the Chief of Staff."');
     expect(html).not.toContain("Choose Claude or an ACP model provider first");
   });
@@ -49,13 +49,32 @@ describe("a team bot's actions for a session without the admin scope", () => {
   it("leaves Archive, Delete and Move to department out of the simple menu", () => {
     fixture.advanced = false;
     const html = render(scout);
-    for (const refused of [">Archive</button>", ">Delete</button>", "Move to department"]) expect(html).not.toContain(refused);
+    for (const refused of [">Archive</button>", ">Delete bot</button>", "Move to department"]) expect(html).not.toContain(refused);
   });
 
   it("keeps every action for an admin", () => {
     fixture.admin = true;
     const html = render(scout);
-    for (const offered of [">Archive</button>", ">Delete</button>", "Duplicate", "Move to department"]) expect(html).toContain(offered);
+    for (const offered of [">Archive</button>", ">Delete bot</button>", "Duplicate", "Move to department"]) expect(html).toContain(offered);
     expect(html).toContain("Choose Claude or an ACP model provider first");
+  });
+});
+
+describe("Pin and Unpin in Simple", () => {
+  const renderWith = (bot: Bot, tiles?: { primary: string | null }) => renderToStaticMarkup(createElement(BotContextMenu, {
+    menu: { botId: bot.id, x: 10, y: 10 }, onClose: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(),
+    onMoveToSection: vi.fn(), onNewFolder: vi.fn(), onNewTaskFolder: vi.fn(), tiles,
+  }));
+
+  it("reads Unpin on the main tile's bot, a default bot included, where tiles show", () => {
+    fixture.advanced = false;
+    expect(renderWith(chief, { primary: "luna" })).toContain(">Unpin<");
+    expect(renderWith(scout, { primary: "scout" })).toContain(">Unpin<");
+    expect(renderWith(scout, { primary: "luna" })).toContain(">Pin<");
+  });
+
+  it("reads the bot's own pin where no tiles show, the phone and the collapsed rail", () => {
+    fixture.advanced = false;
+    expect(renderWith(chief)).toContain(">Pin<");
   });
 });

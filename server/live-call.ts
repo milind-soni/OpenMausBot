@@ -4,7 +4,10 @@ import type { LiveHistoryLimits, LiveProvider } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
 import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 
+/** The default model name for an Azure deployment or a custom endpoint, which the person sets up themselves. */
 export const LIVE_MODEL = "gpt-live-1";
+/** The model a call on OpenAI itself uses, with the OpenAI key already saved. */
+export const OPENAI_LIVE_MODEL = "gpt-live-1.1";
 const OPENAI_BASE = "https://api.openai.com";
 export const DEFAULT_LIVE_VOICE = "marin";
 export const MAX_SDP_BYTES = 64 * 1024;
@@ -69,7 +72,7 @@ export function liveBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export function openAiLiveEndpoint(env: NodeJS.ProcessEnv = process.env): LiveEndpoint {
-  return { provider: "openai", apiBase: `${liveBaseUrl(env)}/v1`, model: LIVE_MODEL };
+  return { provider: "openai", apiBase: `${liveBaseUrl(env)}/v1`, model: OPENAI_LIVE_MODEL };
 }
 
 /** The `…/openai` root of an Azure resource URL as people paste it (bare, with `/openai/v1`, or a full request URL); null for anything that is not https on an Azure host. */

@@ -266,15 +266,20 @@ export async function probeOpenCodeSession(
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       });
       deletesSessions = deletesAcpSessions(initialized);
-      const session = await openSession();
+      let session = await openSession();
       listed = { session, efforts: new Map() };
+      if (settleMs) {
+        const wait = Math.min(settleMs, timeoutMs - 2_000) - (Date.now() - (deadline - timeoutMs));
+        if (wait > 0) await new Promise((resolveWait) => setTimeout(resolveWait, wait));
+        const later = await openSession();
+        if (catalogFromOpenCodeSession(later)) {
+          session = later;
+          listed = { session, efforts: new Map() };
+        }
+      }
       const budget = Math.min(EFFORT_SURVEY_MS, deadline - Date.now() - 1_000);
       const efforts = await surveyOpenCodeEfforts(request, session, budget);
-      if (!settleMs) return { session, efforts };
-      const wait = Math.min(settleMs, timeoutMs - 2_000) - (Date.now() - (deadline - timeoutMs));
-      if (wait > 0) await new Promise((resolveWait) => setTimeout(resolveWait, wait));
-      const later = await openSession();
-      return { session: catalogFromOpenCodeSession(later) ? later : session, efforts };
+      return { session, efforts };
     })().then(
       (result) => {
         listed = result;

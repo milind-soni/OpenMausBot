@@ -20,6 +20,18 @@ function describeOutward(label: string): string {
   return `completed an outward action (${label})`;
 }
 
+export function outwardInterruption(labels: unknown, parentId: string | undefined) {
+  if (!Array.isArray(labels)) {
+    if (!parentId) return;
+    return {
+      detail: "failed: activity unavailable",
+      message: "After restarting, OpenMausBot could not verify which actions finished. Check the assignment before retrying.",
+    };
+  }
+  const actions = labels.filter(label => typeof label === "string" && label.trim() !== "");
+  if (actions.length) return { detail: "failed: outward action done", message: outwardDetail(actions) };
+}
+
 export function outwardDetail(labels: readonly string[]): string {
   const seen = new Set<string>();
   for (const label of labels) {

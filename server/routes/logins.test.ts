@@ -234,7 +234,8 @@ describe("Settings → Logins routes", () => {
     await call("PATCH", "/api/logins/1password/items/v1/i1", { bots: "all" });
     // An item not loaded here yet is kept too, so it opens no wider than where it was chosen.
     const sent = await call("PUT", "/api/logins/1password/items", { items: { "v1:i9": [], "v2:x1": ["quill"] } });
-    expect(sent).toMatchObject({ status: 200, body: { items: 2 } });
+    // `had`: the vault and item choices it held before (one item's here), which a copy says it replaced.
+    expect(sent).toMatchObject({ status: 200, body: { items: 2, had: 1 } });
     expect(store.onePasswordItemGrants()).toEqual({ "v1:i9": [], "v2:x1": ["quill"] });
     expect((await call("PUT", "/api/logins/1password/items", { items: { "v1:i1": ["nobody"] } })).status).toBe(400);
     expect((await call("PUT", "/api/logins/1password/items", { items: { "v1/i1": [] } })).status).toBe(400);

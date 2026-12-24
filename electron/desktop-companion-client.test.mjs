@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { createPointConsent } from "./room-speech-consent.mjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import http, { createServer } from "node:http";
@@ -6,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   DESKTOP_COMPANION_FIELD,
+  pointTransport,
   MANAGED_COMPANION_HOST_SUFFIXES,
   NEXT_MANAGED_COMPANION_HOST_SUFFIX,
   desktopCompanionAccess,
@@ -14,6 +17,7 @@ import {
   normalizeTailscaleCompanionEndpoint,
   normalizeDesktopCompanionEndpoint,
   pairDesktopCompanion,
+  pairedDesktopSession,
   proxyDesktopCompanionApi,
   proxyDesktopCompanionUpgrade,
   startDesktopCompanionRelay,
@@ -186,6 +190,20 @@ describe("desktop companion pairing", () => {
     });
   });
 
+  it("keeps the transport descriptor only for direct Mac pairing", async () => {
+    const e2e = { v: 1, k: "fixture" };
+    const pair = (endpoint, directMac) => pairDesktopCompanion({
+      endpoint, directMac, code: "123456",
+      fetchImpl: async () => Response.json({ token, device: { id: deviceId }, e2e }),
+    });
+    const direct = await pair(access.endpoint, true);
+    expect(direct.e2e).toEqual(e2e);
+    expect(desktopCompanionAccess(withDesktopCompanionAccess({}, direct))).toEqual(direct);
+    expect(await pair(access.endpoint, false)).not.toHaveProperty("e2e");
+    expect(await pair(`https://${LABEL}.${MANAGED_COMPANION_HOST_SUFFIXES[0]}`, true)).not.toHaveProperty("e2e");
+    await expect(startDesktopCompanionRelay({ access: direct, ports: [0] })).rejects.toThrow();
+  });
+
   it("pairs through a managed HTTPS companion address", async () => {
     const fetchImpl = vi.fn(async () =>
       new Response(JSON.stringify({ token, device: { id: deviceId }, serverName: "Office computer" }), {
@@ -277,7 +295,108 @@ describe("desktop companion loopback relay", () => {
     expect(foreignLoopbackOrigin.status).toBe(403);
   });
 
-  it("closes an outbound event stream when its loopback client disconnects", async () => {
+  it.each(["call", "session"])("cancels a pending speech dial on %s abort and discards the late stream", async source => {
+    const call = new AbortController();
+    const connection = new AbortController();
+    const dial = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const session = {
+      signal: connection.signal,
+      openStream() { started.resolve(); return dial.promise; },
+      shutdown: vi.fn(),
+    };
+    const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+    try {
+      const result = relay.speech.fetch(relay.speech.origin + "/api/groups/room/speech", {
+        method: "POST", body: "{}", signal: call.signal,
+      }).catch(error => error.name);
+      await started.promise;
+      (source === "call" ? call : connection).abort();
+      const outcome = await Promise.race([result, new Promise(resolve => setImmediate(resolve, "pending"))]);
+      const destroy = vi.fn();
+      dial.resolve({ destroy });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(outcome).toBe("AbortError");
+    } finally {
+      relay.close();
+    }
+  });
+
+  it("only sends speech through main and blocks loopback access to the paired route", async () => {
+    const received = [];
+    const companion = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      received.push({ url: req.url, body, paired: req.headers.authorization === `Bearer ${token}` });
+      if (req.url.startsWith("/api/attachments?")) {
+        expect(req.headers["content-type"]).toBe("image/jpeg");
+        const id = new URL(req.url, "http://localhost").searchParams.get("uploadId");
+        const path = body === "wrong" ? "/uploads/other.jpg" : "/uploads/" + id + ".jpg";
+        res.writeHead(201).end(JSON.stringify({ path, mime: "image/jpeg", bytes: body.length }));
+        return;
+      }
+      res.writeHead(202).end('{"ok":true}');
+    });
+    servers.push(companion);
+    await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+    const session = {
+      openStream: async () => createConnection({ host: "127.0.0.1", port: companion.address().port }),
+      shutdown: vi.fn(),
+    };
+    const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+    try {
+      expect(relay.speech.pointScope).toMatch(/^[a-f0-9]{64}$/);
+      const url = relay.speech.origin + "/api/groups/room/speech";
+      expect((await fetch(url)).status).toBe(403);
+      const init = { method: "POST", body: "{}", signal: new AbortController().signal };
+      for (const action of ["begin", "finish", "status", "challenge", "confirm"]) {
+        const device = relay.speech.origin + "/api/speech/devices/" + action;
+        expect((await fetch(device, init)).status).toBe(403);
+      }
+      expect(received).toEqual([]);
+      await expect(relay.speech.fetch("https://elsewhere.invalid/api/groups/room/speech", init)).rejects.toThrow();
+      await expect(relay.speech.fetch(url, { ...init, signal: AbortSignal.abort() })).rejects.toThrow();
+      const bytes = new Uint8Array([1, 2]);
+      await expect(relay.speech.upload(bytes, {}, AbortSignal.abort())).rejects.toThrow();
+      const upload = await relay.speech.upload(bytes, {}, init.signal);
+      expect(upload).toMatch(/^[a-f0-9-]{36}$/);
+      expect(received.shift()).toEqual({ url: "/api/attachments?uploadId=" + upload, body: "\x01\x02", paired: true });
+      await expect(relay.speech.upload(Buffer.from("wrong"), {}, init.signal)).rejects.toThrow("Invalid capture receipt");
+      expect(received.shift().body).toBe("wrong");
+      const draft = { botId: "ada", captureId: "test", attachments: [upload] };
+      await relay.speech.submit(draft, init.signal);
+      expect(received.shift()).toEqual({ url: "/api/bots/ada/point-destination", body: JSON.stringify({ captureId: "test", attachments: [upload] }), paired: true });
+      const point = relay.speech.origin + "/api/bots/ada/point-destination";
+      expect((await fetch(point, init)).status).toBe(403);
+      expect(received).toHaveLength(0);
+      expect((await relay.speech.fetch(point, init)).status).toBe(202);
+      expect(received.shift()).toEqual({ url: "/api/bots/ada/point-destination", body: "{}", paired: true });
+      expect((await relay.speech.fetch(url, init)).status).toBe(202);
+      expect(received).toEqual([{ url: "/api/groups/room/speech", body: "{}", paired: true }]);
+    } finally {
+      relay.close();
+    }
+    expect(session.shutdown).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a closed paired session without sending the bearer over HTTP", async () => {
+    const fallback = vi.fn((_req, res) => res.end("wrong transport"));
+    const companion = createServer(fallback);
+    servers.push(companion);
+    await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+    const endpoint = `http://127.0.0.1:${companion.address().port}`;
+    const relay = createServer((req, res) => proxyDesktopCompanionApi(
+      req, res, { ...access, endpoint }, { openStream() { throw new Error("closed"); } },
+    ));
+    servers.push(relay);
+    await new Promise(resolve => relay.listen(0, "127.0.0.1", resolve));
+    const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
+    expect(response.status).toBe(502);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("closes an outbound event stream when its loopback client disconnects (session %s)", async (paired) => {
     let remoteClosed;
     const remoteClosedPromise = new Promise((resolve) => {
       remoteClosed = resolve;
@@ -291,10 +410,14 @@ describe("desktop companion loopback relay", () => {
     const companionPort = await new Promise((resolve) =>
       companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
 
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
     const relay = createServer((req, res) => proxyDesktopCompanionApi(
       req,
       res,
-      { ...access, endpoint: `http://127.0.0.1:${companionPort}` },
+      { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
+      session,
     ));
     servers.push(relay);
     const relayPort = await new Promise((resolve) =>
@@ -310,7 +433,7 @@ describe("desktop companion loopback relay", () => {
     ])).resolves.toBeUndefined();
   });
 
-  it("injects the paired bearer into a VPS viewer WebSocket without forwarding browser Origin", async () => {
+  it.each([false, true])("injects the paired bearer into a VPS viewer WebSocket without forwarding browser Origin (session %s)", async (paired) => {
     let received = null;
     const companion = createServer();
     companion.on("upgrade", (req, socket) => {
@@ -333,14 +456,18 @@ describe("desktop companion loopback relay", () => {
       companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
 
     const upgraded = new Set();
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
     const relay = createServer();
     relay.on("upgrade", (req, socket, head) =>
       proxyDesktopCompanionUpgrade(
         req,
         socket,
         head,
-        { ...access, endpoint: `http://127.0.0.1:${companionPort}` },
+        { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
         upgraded,
+        session,
       ));
     servers.push(relay);
     const relayPort = await new Promise((resolve) =>
@@ -450,4 +577,93 @@ describe("desktop companion loopback relay", () => {
       ])).resolves.not.toBe("timeout");
     }
   });
+});
+
+it.each([false, true])("sends a confirmed capture through the paired stream (readers changed: %s)", async changed => {
+  const submitted = [];
+  const pictures = [];
+  const checks = [];
+  const companion = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (req.url.startsWith("/api/attachments?")) {
+      pictures.push({ bytes, id: new URL(req.url, "http://localhost").searchParams.get("uploadId") });
+      const path = "C:\\uploads\\" + pictures.at(-1).id + ".jpg";
+      res.writeHead(201).end(JSON.stringify({ path, mime: "image/jpeg", bytes: bytes.length }));
+      return;
+    }
+    const body = JSON.parse(bytes.toString());
+    if (body.audience) {
+      submitted.push(body);
+      res.writeHead(202).end('{"ok":true}');
+      return;
+    }
+    checks.push(body.captureId);
+    res.end(JSON.stringify({ botId: "ada", name: "Ada", threadId: "task", paired: true, people: [],
+      audience: (changed && pictures.length ? "b" : "a").repeat(64) }));
+  });
+  servers.push(companion);
+  await new Promise(resolve => companion.listen(0, "127.0.0.1", resolve));
+  const session = {
+    signal: new AbortController().signal,
+    openStream: async () => createConnection({ host: "127.0.0.1", port: companion.address().port }),
+    shutdown: vi.fn(),
+  };
+  const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+  try {
+    const page = Object.assign(new EventEmitter(), { getURL: () => relay.speech.origin, isDestroyed: () => false });
+    const gate = createPointConsent({ paired: relay.speech, t: key => key, parent: {}, stop: vi.fn(),
+      dialog: { showMessageBox: async () => ({ response: 1 }) } });
+    const image = Buffer.from([255, 216, 0, 255, 217]);
+    const draft = { botId: "ada", threadId: "task", pictures: [image], text: "read", pointed: [{ kind: "screen", picture: "screen.jpg" }] };
+    expect(await gate.send(page, draft)).toBe(!changed);
+    expect(pictures).toHaveLength(1);
+    expect(pictures[0].bytes).toEqual(image);
+    expect(new Set(checks).size).toBe(1);
+    expect(submitted).toEqual(changed ? [] : [{ threadId: "task", captureId: checks[0], audience: "a".repeat(64),
+      attachments: [pictures[0].id], pointed: draft.pointed, text: "read" }]);
+  } finally {
+    relay.close();
+  }
+});
+
+it("rejects malformed upload IDs before sending and refuses negative capture receipts", async () => {
+  const send = vi.fn();
+  const transport = pointTransport("https://example.invalid", send);
+  const bytes = new Uint8Array([1]);
+  await expect(transport.upload(bytes, { uploadId: "-".repeat(36) })).rejects.toThrow("Invalid upload ID");
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(transport.upload(bytes, {})).rejects.toThrow("Capture upload refused");
+  send.mockResolvedValueOnce(Response.json({ ok: false }, { status: 202 }));
+  await expect(transport.submit({ botId: "ada" })).rejects.toThrow("Capture not delivered");
+});
+
+it("rejects redirected capture receipts even when both responses look successful", async () => {
+  const send = vi.fn(async (url) => {
+    const id = url.searchParams.get("uploadId");
+    const receipt = id
+      ? Response.json({ path: id + ".jpg", mime: "image/jpeg", bytes: 1 }, { status: 201 })
+      : Response.json({ ok: true }, { status: 202 });
+    return Object.defineProperty(receipt, "redirected", { value: true });
+  });
+  const transport = pointTransport("https://example.invalid", send);
+  await expect(transport.upload(new Uint8Array([1]), {})).rejects.toThrow("Capture upload refused");
+  await expect(transport.submit({ botId: "ada" })).rejects.toThrow("Capture not delivered");
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [, init] of send.mock.calls) {
+    expect(init).toMatchObject({ redirect: "error", cache: "no-store" });
+  }
+});
+
+it("tells a development checkout to build the companion bundle for encrypted pairing", async () => {
+  const appPath = fs.mkdtempSync(path.join(os.tmpdir(), "omb-no-companion-"));
+  try {
+    await expect(pairedDesktopSession({ isPackaged: false, getAppPath: () => appPath }, { e2e: {} }))
+      .rejects.toThrow("run pnpm build:companion");
+    await expect(pairedDesktopSession({ isPackaged: false, getAppPath: () => appPath }, {})).resolves.toBeUndefined();
+  } finally {
+    fs.rmSync(appPath, { recursive: true, force: true });
+  }
 });

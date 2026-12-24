@@ -8,14 +8,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   AttachedFileChips,
-  AttachedImageGallery,
   AttachmentPreviewDialog,
+  AttachmentThumbnail,
   MarkdownImagePreview,
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
   contentDispositionFilename,
   externalImageHost,
-  imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
   previewImage,
@@ -53,11 +52,37 @@ describe("attachment image navigation", () => {
     expect(previewKeyAction("ArrowRight", 1)).toBeNull();
     expect(previewKeyAction("Enter", 3)).toBeNull();
   });
+});
 
-  it("uses compact responsive grids for one, two, and many images", () => {
-    expect(imageGalleryLayout(1)).toContain("grid-cols-1");
-    expect(imageGalleryLayout(2)).toContain("grid-cols-2");
-    expect(imageGalleryLayout(3)).toContain("sm:grid-cols-3");
+describe("a picture in a sent message", () => {
+  it("gives its box the picture's own pixel size, the most a sent message draws it at", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(AttachmentThumbnail, { image: { src: "blob:pick", name: "example.com-element-1.png" }, onPreview: () => undefined })));
+    const img = host.querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 56 });
+    Object.defineProperty(img, "naturalHeight", { value: 23 });
+    await act(async () => { img.dispatchEvent(new Event("load")); });
+    const box = host.firstElementChild as HTMLElement;
+    expect([box.style.getPropertyValue("--image-w"), box.style.getPropertyValue("--image-h")]).toEqual(["56px", "23px"]);
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("keeps the picture's own shape in the message, so a wide, a tall or a tiny one is never cropped", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const shapes: Array<[number, number]> = [[108, 37], [800, 120], [40, 400], [12, 9]];
+    for (const [width, height] of shapes) {
+      await act(async () => root.render(createElement(AttachmentThumbnail, { key: `${width}`, image: { src: `blob:${width}`, name: "pick.png" }, onPreview: () => undefined, whole: true })));
+      const img = host.querySelector("img")!;
+      Object.defineProperty(img, "naturalWidth", { value: width });
+      Object.defineProperty(img, "naturalHeight", { value: height });
+      await act(async () => { img.dispatchEvent(new Event("load")); });
+      expect(Number(/aspect-ratio: ([\d.]+)/.exec((host.firstElementChild as HTMLElement).getAttribute("style") ?? "")?.[1])).toBeCloseTo(width / height, 6);
+    }
+    act(() => root.unmount());
+    host.remove();
   });
 });
 
@@ -109,25 +134,22 @@ describe("external image privacy", () => {
 
 describe("attachment preview surfaces", () => {
   it("keeps a stable loading tile and the original image name", () => {
-    const html = renderToStaticMarkup(createElement(AttachedImageGallery, {
-      paths: [{
-        path: "/store/123e4567-e89b-12d3-a456-426614174000.png",
-        name: "Launch artwork.png",
-        private: true,
-      }],
+    const html = renderToStaticMarkup(createElement(AttachmentThumbnail, {
+      image: { src: "/api/attachments/one.png", name: "Launch artwork.png" },
+      onPreview: () => undefined,
     }));
 
     expect(html).toContain("aspect-[4/3]");
     expect(html).toContain("Loading Launch artwork.png");
     expect(html).toContain("Preview attached image Launch artwork.png");
-    expect(html).toContain("/api/attachments/123e4567-e89b-12d3-a456-426614174000.png");
     expect(html).toContain("loading=\"lazy\"");
     expect(html).not.toContain("fetchPriority=\"high\"");
   });
 
-  it("can prioritize a newly sent image without making old galleries eager", () => {
-    const html = renderToStaticMarkup(createElement(AttachedImageGallery, {
-      paths: ["/store/123e4567-e89b-12d3-a456-426614174000.png"],
+  it("loads a prioritized image eagerly", () => {
+    const html = renderToStaticMarkup(createElement(AttachmentThumbnail, {
+      image: { src: "/api/attachments/one.png", name: "one.png" },
+      onPreview: () => undefined,
       eager: true,
     }));
 
@@ -245,8 +267,19 @@ describe("messageFileOutsideWorkspace", () => {
       .mockImplementationOnce(async () => opened()));
     const message = { threadId: "t", messageId: "m" };
     try {
-      await expect(messageFileOutsideWorkspace("C:\\outside\\a.js", message, new AbortController().signal)).resolves.toBe(true);
-      await expect(messageFileOutsideWorkspace("inside/a.js", message, new AbortController().signal)).resolves.toBe(false);
+      await expect(messageFileOutsideWorkspace("C:\\outside\\a.js", message, new AbortController().signal)).resolves.toEqual({ outside: true, canOpenOutside: false });
+      await expect(messageFileOutsideWorkspace("inside/a.js", message, new AbortController().signal)).resolves.toEqual({ outside: false, canOpenOutside: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("messageFileOutsideWorkspace on a file the owner may open by itself", () => {
+  it("passes on the route's canOpenOutside", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "outside_workspace", canOpenOutside: true }), { status: 403, headers: { "content-type": "application/json" } })));
+    try {
+      await expect(messageFileOutsideWorkspace("H:\\project\\board.png", { threadId: "t", messageId: "m" }, new AbortController().signal)).resolves.toEqual({ outside: true, canOpenOutside: true });
     } finally {
       vi.unstubAllGlobals();
     }

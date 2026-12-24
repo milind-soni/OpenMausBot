@@ -1,14 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
+import { lstatSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const {
   HYPRCTL,
   PACMAN,
+  PLUGIN_ABI_MESSAGE,
+  PLUGIN_MODULE,
   PLUGIN_REQUIRED_MESSAGE,
+  hyprlandDropsWindowGetPid,
   isHyprlandSession,
   parseCuaPluginStatus,
+  parseHyprlandVersion,
+  pluginLoadCrashesHyprland,
+  pluginReferencesWindowGetPid,
   probeCuaHyprlandPlugin,
+  readBoundedFile,
   runBounded,
   systemDriverPackageVersion,
 } = require("./cua-hyprland.cjs");
@@ -75,6 +85,36 @@ describe("parseCuaPluginStatus", () => {
   });
 });
 
+describe("pluginLoadCrashesHyprland", () => {
+  const oldModule = Buffer.from("plugin _ZN7CWindow6getPIDEv reloc");
+  const constModule = Buffer.from("plugin _ZNK7CWindow6getPIDEv reloc");
+  const currentModule = Buffer.from("plugin backend().pid() only");
+
+  it("is true only when Hyprland 0.57 or newer would load a module that still names CWindow::getPID()", () => {
+    expect(pluginReferencesWindowGetPid(oldModule)).toBe(true);
+    expect(pluginReferencesWindowGetPid(constModule)).toBe(true);
+    expect(pluginReferencesWindowGetPid(currentModule)).toBe(false);
+    expect(pluginReferencesWindowGetPid(undefined)).toBe(false);
+    expect(hyprlandDropsWindowGetPid("0.57.0")).toBe(true);
+    expect(hyprlandDropsWindowGetPid("0.57.2")).toBe(true);
+    expect(hyprlandDropsWindowGetPid("0.56.2")).toBe(false);
+    expect(hyprlandDropsWindowGetPid("1.0.0")).toBe(true);
+    expect(hyprlandDropsWindowGetPid("")).toBe(false);
+    expect(pluginLoadCrashesHyprland("0.57.2", oldModule)).toBe(true);
+    expect(pluginLoadCrashesHyprland("0.57.2", constModule)).toBe(true);
+    expect(pluginLoadCrashesHyprland("0.56.2", oldModule)).toBe(false);
+    expect(pluginLoadCrashesHyprland("0.57.2", currentModule)).toBe(false);
+  });
+
+  it("reads the version from hyprctl's JSON and from its plain text", () => {
+    expect(parseHyprlandVersion(JSON.stringify({ version: "0.57.2", abiHash: "abc" }))).toBe("0.57.2");
+    expect(parseHyprlandVersion('Hyprland 0.56.2 built from branch main at commit abc ().\n')).toBe("0.56.2");
+    expect(parseHyprlandVersion("Hyprland v0.57.2 built from branch main\n")).toBe("0.57.2");
+    expect(parseHyprlandVersion("{")).toBe("");
+    expect(parseHyprlandVersion(JSON.stringify({ version: "../0.57.2" }))).toBe("");
+  });
+});
+
 describe("probeCuaHyprlandPlugin", () => {
   it("asks the system hyprctl, never one from PATH, with the session's instance signature", async () => {
     const run = vi.fn(async () => ({ exitCode: 0, stdout: JSON.stringify(activeStatus()) }));
@@ -95,8 +135,61 @@ describe("probeCuaHyprlandPlugin", () => {
   });
 
   it("is inactive when hyprctl fails or times out", async () => {
-    await expect(probeCuaHyprlandPlugin({ env: HYPRLAND, run: async () => ({ exitCode: 1, stdout: JSON.stringify(activeStatus()) }), exists: () => true })).resolves.toBe("inactive");
-    await expect(probeCuaHyprlandPlugin({ env: HYPRLAND, run: async () => ({ exitCode: null, stdout: "" }), exists: () => true })).resolves.toBe("inactive");
+    const readPlugin = vi.fn(async () => null);
+    await expect(probeCuaHyprlandPlugin({ env: HYPRLAND, run: async () => ({ exitCode: 1, stdout: JSON.stringify(activeStatus()) }), exists: () => true, readPlugin })).resolves.toBe("inactive");
+    await expect(probeCuaHyprlandPlugin({ env: HYPRLAND, run: async () => ({ exitCode: null, stdout: "" }), exists: () => true, readPlugin })).resolves.toBe("inactive");
+    expect(readPlugin).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports abi-mismatch on Hyprland 0.57.2 when the installed module still names CWindow::getPID()", async () => {
+    const run = vi.fn(async (_command, args) => {
+      if (args[1] === "version") return { exitCode: 0, stdout: JSON.stringify({ version: "0.57.2" }) };
+      return { exitCode: 1, stdout: "unknown request" };
+    });
+    const readPlugin = vi.fn(async () => Buffer.from("xx_ZN7CWindow6getPIDEvxx"));
+    await expect(probeCuaHyprlandPlugin({ env: HYPRLAND, run, exists: () => true, readPlugin })).resolves.toBe("abi-mismatch");
+    expect(run).toHaveBeenNthCalledWith(1, HYPRCTL, ["-j", "cua:status"], expect.objectContaining({ env: expect.objectContaining({ LC_ALL: "C" }) }));
+    expect(run).toHaveBeenNthCalledWith(2, HYPRCTL, ["-j", "version"], expect.anything());
+    expect(PLUGIN_MODULE).toBe("/usr/lib/cua/hyprland/cua-hyprland-plugin.so");
+  });
+
+  it("does not flag a matching module, an older Hyprland, or a plugin that is already active", async () => {
+    const versioned = (version) => vi.fn(async (_command, args) => (
+      args[1] === "version" ? { exitCode: 0, stdout: JSON.stringify({ version }) } : { exitCode: 1, stdout: "" }
+    ));
+    await expect(probeCuaHyprlandPlugin({
+      env: HYPRLAND,
+      run: versioned("0.57.2"),
+      exists: () => true,
+      readPlugin: async () => Buffer.from("no-get-pid"),
+    })).resolves.toBe("inactive");
+    const oldHyprland = versioned("0.56.2");
+    await expect(probeCuaHyprlandPlugin({
+      env: HYPRLAND,
+      run: oldHyprland,
+      exists: () => true,
+      readPlugin: async () => Buffer.from("_ZN7CWindow6getPIDEv"),
+    })).resolves.toBe("inactive");
+    const readPlugin = vi.fn();
+    await expect(probeCuaHyprlandPlugin({
+      env: HYPRLAND,
+      run: async () => ({ exitCode: 0, stdout: JSON.stringify(activeStatus()) }),
+      exists: () => true,
+      readPlugin,
+    })).resolves.toBe("active");
+    expect(readPlugin).not.toHaveBeenCalled();
+  });
+
+  it("reads a regular plugin file and skips a symlink", () => {
+    const directory = mkdtempSync(join(tmpdir(), "cua-hyprland-"));
+    const module = join(directory, "cua-hyprland-plugin.so");
+    const alias = join(directory, "alias.so");
+    writeFileSync(module, Buffer.from("xx_ZN7CWindow6getPIDEvxx"));
+    symlinkSync(module, alias);
+    expect(lstatSync(alias).isSymbolicLink()).toBe(true);
+    expect(pluginReferencesWindowGetPid(readBoundedFile(module))).toBe(true);
+    expect(readBoundedFile(alias)).toBeNull();
+    expect(readBoundedFile("/no/such/cua-hyprland-plugin.so")).toBeNull();
   });
 });
 
@@ -141,4 +234,11 @@ it("tells the person how to turn the plugin on in one sentence with Cua's guide"
   expect(PLUGIN_REQUIRED_MESSAGE).toMatch(/cua-hyprland-plugin/);
   expect(PLUGIN_REQUIRED_MESSAGE).toMatch(/https:\/\/cua\.ai\/docs\/cua-sdk\/guides\/omarchy/);
   expect(PLUGIN_REQUIRED_MESSAGE.split(/\.\s/).length).toBe(1);
+});
+
+it("tells the person not to load a plugin that would crash Hyprland 0.57", () => {
+  expect(PLUGIN_ABI_MESSAGE).toMatch(/CWindow::getPID\(\)/);
+  expect(PLUGIN_ABI_MESSAGE).toMatch(/crashes Hyprland 0\.57/);
+  expect(PLUGIN_ABI_MESSAGE).toMatch(/cannot run without that plugin/);
+  expect(PLUGIN_ABI_MESSAGE).not.toMatch(/reload Hyprland/);
 });

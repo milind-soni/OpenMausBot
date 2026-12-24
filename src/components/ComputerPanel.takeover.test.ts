@@ -395,7 +395,10 @@ describe("taking control of a Local VM", () => {
     expect(releases(), "leaving the Screen view left the bot waiting").toHaveLength(1);
 
     fixture.beacons = [];
-    await press("Screen");
+    const backToScreen = document.querySelector<HTMLElement>('[data-computer-panel-back="screen"]');
+    expect(backToScreen, "Simple's Browser view has no way back to Screen").not.toBeNull();
+    flushSync(() => backToScreen!.click());
+    await settle();
     await press("Take control");
     window.dispatchEvent(new Event("pagehide"));
     await settle();

@@ -1,5 +1,6 @@
 import { OPENROUTER_MODEL_ID, OPENROUTER_MODEL_ID_MAX } from "./config.ts";
 import { OPENROUTER_DEFAULT_MODEL, openrouterEndpoint } from "./openrouter.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 
 export interface OpenRouterModel {
   id: string;
@@ -128,7 +129,7 @@ export function createOpenRouterModelCatalog(deps: OpenRouterModelCatalogDeps = 
         await response.body?.cancel().catch(() => undefined);
         return null;
       }
-      return await response.json();
+      return await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
     } catch {
       return null;
     }

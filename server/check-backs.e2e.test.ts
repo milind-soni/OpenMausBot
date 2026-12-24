@@ -13,7 +13,8 @@ import { removeTempDir } from "./testing/cleanup.ts";
 it("wakes the same bot in the same conversation at its time with no human action, and Cancel stops another", async () => {
   const folder = mkdtempSync(join(tmpdir(), "omb-check-backs-"));
   const gate = join(folder, "finish");
-  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.0.76" });
+  // The check-backs' clock moves on a minute once the turn has ended (server/testing/check-back-clock-hooks.mjs), not the wall clock.
+  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.0.76", OMB_TEST_CHECK_BACK_CLOCK: "1" });
   const evidence: unknown[] = [];
   const api = async (method: string, path: string, body?: unknown, expected = 200, token?: string) => {
     const response = await fetch(fixture.info.url + path, {
@@ -63,8 +64,11 @@ it("wakes the same bot in the same conversation at its time with no human action
     await expect.poll(busy, { timeout: 15_000 }).toBe(false);
     expect((await transcript()).at(-1)).toMatchObject({ kind: "compaction", compaction: { by: "person" } });
     unlinkSync(gate);
+    // Nothing has started it before its time; then its minute passes, and it starts by itself.
+    expect((await lines())[0]).toMatchObject({ status: "pending" });
+    writeFileSync(join(fixture.info.dataDir, "check-back-clock-ms"), String(60_000));
 
-    await expect.poll(turnPrompt, { timeout: 90_000, interval: 500 }).toContain("What to check: see if CI passed");
+    await expect.poll(turnPrompt, { timeout: 30_000, interval: 250 }).toContain("What to check: see if CI passed");
     const prompt = turnPrompt();
     expect(prompt).toContain("[Earlier conversation summary");
     expect(prompt).toContain("Merge it, then check CI in a minute");
@@ -112,6 +116,34 @@ it("sets a check-back through the real tool call on a bot at Ask, with no card a
     expect(rows.filter((m) => m.checkBack).map((m) => m.checkBack)).toMatchObject([{ status: "pending", note: "see if the client replied" }]);
     expect(rows.filter((m) => m.kind === "options" || m.card)).toEqual([]);
     expect(rows.filter((m) => m.role === "user" && String(m.text ?? "").includes("[Check back:"))).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);
+
+
+it("keeps an exact check-back timestamp in the real tool reply, chat line and saved record", async () => {
+  const due = new Date(Date.now() + 2 * 60 * 60_000);
+  due.setUTCSeconds(45, 123);
+  const when = due.toISOString();
+  const fixture = await launchVerificationServer({
+    FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ server: "agents", name: "check_back", input: { when, note: "check the precise scheduled time" } }]),
+  });
+  try {
+    const response = await fetch(`${fixture.info.url}/api/bots`, {
+      method: "POST", headers: { "content-type": "application/json", origin: fixture.info.url }, body: JSON.stringify({ name: "Precision" }),
+    });
+    expect(response.status).toBe(201);
+    const { bot } = await response.json() as { bot: { id: string; threadId: string } };
+    await runControlOmb(["doctor", "--url", fixture.info.url]);
+    await runControlOmb(["send", "--bot", bot.id, "--task", bot.threadId, "--text", `Check back at ${when}`, "--url", fixture.info.url]);
+    await runControlOmb(["wait", "--bot", bot.id, "--timeout", "60", "--url", fixture.info.url]);
+    const result = await fetch(`${fixture.info.url}/api/threads/${bot.threadId}/messages?limit=100`);
+    expect(result.status).toBe(200);
+    const { messages } = await result.json() as { messages: Array<{ checkBack?: { dueAt: number } }> };
+    expect(messages.filter((row) => row.checkBack).map((row) => row.checkBack?.dueAt)).toEqual([due.getTime()]);
+    const saved = JSON.parse(readFileSync(join(fixture.info.dataDir, "check-backs.json"), "utf8"));
+    expect(saved.checkBacks.map((record: { dueAt: number }) => record.dueAt)).toEqual([due.getTime()]);
   } finally {
     await fixture.close();
   }

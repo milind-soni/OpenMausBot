@@ -47,11 +47,12 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
 
 type LiveProgressClient = { send(kind: string, json: string): boolean; admin: boolean; appWindow: boolean; sessionId?: string; pushKey?: string };
 
-/** Only the local app streams receive this frame. Status is ephemeral and has no replay cursor. */
-export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame): void {
+/** Only the caller's own admin app window receives this frame: the local app for a local caller, or the signed-in browser
+ * session that started the call (`callerSession`). Status is ephemeral and has no replay cursor. */
+export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame, callerSession?: string): void {
   const json = JSON.stringify(progress);
   for (const client of clients) {
-    if (!client.admin || !client.appWindow || client.sessionId || client.pushKey) continue;
+    if (!client.admin || !client.appWindow || client.pushKey || client.sessionId !== callerSession) continue;
     client.send(progress.kind, json);
   }
 }

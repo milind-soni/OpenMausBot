@@ -1,6 +1,6 @@
 // A wait's follow-up is the work of the person whose own turn set the wait, on a real personal Cloud and a real Team
 // Cloud, with the fake engine: the level each turn really got, read from what the engine was started with. A routine the
-// follow-up makes keeps its shell; one an outside event's run makes still does not.
+// follow-up makes keeps its shell; on a Team Cloud, one an outside event's run makes does not.
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -103,7 +103,7 @@ afterAll(async () => {
 });
 
 describe("a personal Cloud only its owner has used", () => {
-  it("keeps the shell for a routine the follow-up of the owner's own wait makes, and takes it from one a webhook's run makes", async () => {
+  it("keeps the shell for a routine the follow-up of the owner's own wait makes, and for one a webhook's run makes there", async () => {
     const cloud = fx.onCloud, at = home(fx.cloudBase, cloud, async (botId, threadId) => ((await (await fetch(`${fx.cloudBase}/api/testing/internal-capability`, { method: "POST",
       headers: { "content-type": "application/json", "x-openmausbot-test-capability": KEY }, body: JSON.stringify({ botId, threadId }) })).json()) as { token: string }).token);
     const bot = async (name: string) => {
@@ -139,7 +139,7 @@ describe("a personal Cloud only its owner has used", () => {
     expect(confined(await turnWith("routine-changed-after-wait"))).toBe(false);
     await at.finish(scout.id, mate.id);
 
-    // A webhook's run: it sets no wait at all, and the routine it makes is outside work's, as before.
+    // A webhook's run: it sets no wait at all, and on a Cloud only its owner has used the routine it makes is not outside work's.
     const hook = (await cloud("POST", "/api/webhooks", { name: "Wait hook", prompt: "Handle the event.", botId: scout.id })).body;
     const receiver = fx.cloudBase.replace(/:(\d+)$/, (_: string, port: string) => `:${Number(port) + 1}`);
     expect((await fetch(`${receiver}/hooks/${hook.webhook.endpointId}/${encodeURIComponent(hook.credential.secret)}`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": randomBytes(6).toString("hex") }, body: JSON.stringify({ text: "marker-wait-hook" }) })).status).toBe(202);
@@ -148,9 +148,11 @@ describe("a personal Cloud only its owner has used", () => {
     expect(await at.internal(scout.id, hookThread, "/api/internal/waits", { label: "from outside", kind: "bot_idle", bot: mate.name, follow_up: "outside-follow-up" }, tokenOf(hooked)))
       .toMatchObject({ status: 403, body: { error: WAIT_MESSAGES.notPerson } });
     const outside = await at.routineMadeIn(scout.id, hookThread, "routine-after-webhook");
-    expect(writers()[outside.id]).toBe(CLOUD_OUTSIDE_KEY);
+    expect(writers()[outside.id]).not.toBe(CLOUD_OUTSIDE_KEY);
     expect((await outside.started()).status).toBe(201);
-    expect(confined(await turnWith("routine-after-webhook"))).toBe(true);
+    const hookRoutine = await turnWith("routine-after-webhook");
+    expect(confined(hookRoutine)).toBe(false);
+    expect(atFull(hookRoutine)).toBe(true);
     await at.finish(scout.id, mate.id);
   }, hostTimeout(240_000));
 });

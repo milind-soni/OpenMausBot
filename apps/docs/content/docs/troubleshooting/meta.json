@@ -1,5 +1,5 @@
 {
   "title": "Troubleshooting",
   "icon": "Wrench",
-  "pages": ["index", "logs", "startup-and-ports", "updates", "connected-apps", "google-sign-in-cloud-browser"]
+  "pages": ["index", "logs", "startup-and-ports", "updates", "connected-apps", "google-sign-in-cloud-browser", "notes-changed-card"]
 }

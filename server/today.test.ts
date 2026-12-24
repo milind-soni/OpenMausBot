@@ -31,6 +31,7 @@ function world() {
   const engines: Array<TodaySources["engines"][number]> = [];
   const sources = (): TodaySources => ({
     bots: store.bots, groups: store.groups, engines, parked,
+    activePath: (threadId) => store.activePath(threadId),
     routines: { listRoutines: () => routineList, listRuns: () => runs },
   });
   const say = (threadId: string, message: Omit<Message, "id" | "at"> & { at: number }) => store.appendMessage(threadId, message);
@@ -293,6 +294,29 @@ describe("needs you", () => {
     expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([
       { kind: "question", id: again.id, at: at(12, 5), botId: w.atlas.id, threadId: task.threadId, text: "Which price?" },
     ]);
+  });
+
+  it("drops a room question the person answered by tagging the bot, and a closed group task's parked work", () => {
+    const w = world();
+    const room = w.store.createGroup("Launch", [w.atlas.id]);
+    const asked = w.say(room.threadId, {
+      role: "bot", kind: "options", at: at(12, 3), from: { botId: w.atlas.id, name: w.atlas.name, color: w.atlas.color },
+      card: { title: "Which price?", subtitle: "", options: ["$10", "$20"], requestType: "question", requestId: "room-q" },
+    });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([
+      { kind: "question", id: asked.id, at: at(12, 3), botId: w.atlas.id, threadId: room.threadId, text: "Which price?" },
+    ]);
+    w.say(room.threadId, { role: "user", kind: "text", text: "@Atlas use $10", at: at(12, 4) });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
+
+    const closedRoom = w.store.createGroup("Closed launch", [w.atlas.id]);
+    w.say(closedRoom.threadId, {
+      role: "bot", kind: "options", at: at(12, 5), from: { botId: w.atlas.id, name: w.atlas.name, color: w.atlas.color },
+      card: { title: "Which date?", subtitle: "", options: ["Today", "Tomorrow"], requestType: "question", requestId: "closed-room-q" },
+    });
+    w.store.patchGroupTask(closedRoom.id, closedRoom.threadId, { closed: { at: at(12, 6), by: { kind: "bot", id: w.atlas.id, name: w.atlas.name } } });
+    w.parked.push({ id: "room-parked", botId: w.atlas.id, threadId: closedRoom.threadId, question: "Which date?", createdAt: at(12, 5) });
+    expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
   });
 
   it("lists a run's question once, where its copy can be answered, not in the run's own conversation too", () => {

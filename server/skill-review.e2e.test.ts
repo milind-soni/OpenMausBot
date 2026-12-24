@@ -8,6 +8,71 @@ import { SKILL_REVIEW_MARKER } from "./skill-review.ts";
 
 const SKILL_MD = "---\nname: weekly-report\ndescription: Writes the weekly status report.\n---\n\n# Weekly report\n\nWrites the weekly status report from the project notes.\n\n## When to Use\n- \"write the weekly report\"\n\n## Procedure\n1. Read notes/status.md.\n2. Keep it to five bullets.\n\n## Pitfalls\n- Ask which week when the notes span two.\n\n## Verification\n- The report has at most five bullets.\n";
 
+function reviewApi(url: string) {
+  return async <T = any>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
+    const response = await fetch(url + path, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    expect(response.status, `${method} ${path}`).toBe(status);
+    return response.json() as Promise<T>;
+  };
+}
+
+it("settles automatic skill review decisions without a turn waiting to resume", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "omb-routine-review-"));
+  const routes = join(scratch, "routes.json");
+  const fixture = await launchVerificationServer({
+    ...process.env,
+    FAKE_CLAUDE_TEXT_ROUTES: routes,
+    FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(["status", "recent", "today"].map((file) => ({
+      name: "Read", input: { file_path: `notes/${file}.md` }, ok: file === "today", output: file === "today" ? "report" : "missing",
+    }))),
+  });
+  const api = reviewApi(fixture.info.url);
+  try {
+    await api("/api/config", "PATCH", { features: { skillReview: true, skillReviewSteps: 3 } });
+    const { bot } = await api<{ bot: WireBot }>("/api/bots", "POST", { name: "Reports" }, 201);
+    const thread = `/api/threads/${bot.threadId}`;
+    const cards = async () => (await api<{ messages: WireMessage[] }>(thread + "/messages")).messages
+      .flatMap(({ card }) => card?.skillRequest && !card.answered ? [card.skillRequest] : []);
+    const review = async (name: string, changes: unknown[]) => {
+      writeFileSync(routes, JSON.stringify({ [SKILL_REVIEW_MARKER]: JSON.stringify({ changes, note: name }) }));
+      const { routine } = await api("/api/routines", "POST", {
+        name, prompt: "Write the weekly and daily reports.", botId: bot.id, enabled: false,
+        schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+      }, 201);
+      await api(`/api/routines/${routine.id}/run`, "POST", undefined, 201);
+      await expect.poll(cards, { timeout: 20_000 }).toHaveLength(changes.length);
+      return cards();
+    };
+    const names = ["weekly", "daily"];
+    const proposals = await review("Create reports", names.map((name) => ({
+      action: "create", skill_md: SKILL_MD.replaceAll("weekly", name), gist: "Five bullets per report.",
+    })));
+    for (const { requestId, sha256 } of proposals) {
+      await api(thread + "/respond", "POST", { requestId, behavior: "allow", reviewedSha256: sha256 });
+    }
+    const updates = await review("Update reports", names.map((name) => ({
+      action: "patch", skill_name: name + "-report", old_string: "notes/status.md", new_string: "notes/today.md", gist: "Use today's notes.",
+    })));
+    const weekly = updates.find((request) => request.name === "weekly-report")!;
+    const daily = updates.find((request) => request.name === "daily-report")!;
+    const allowed = await api(thread + "/respond", "POST", { requestId: weekly.requestId, behavior: "allow", reviewedSha256: weekly.sha256 });
+    expect(allowed).toEqual({ ok: true, outcome: "allowed-once" });
+    expect(await cards()).toEqual([daily]);
+    const denied = await api(thread + "/respond", "POST", { requestId: daily.requestId, behavior: "deny" });
+    expect(denied).toEqual({ ok: true, outcome: "rejected" });
+    expect(await cards()).toEqual([]);
+    expect((await api(`/api/bots/${bot.id}/skills/weekly-report`)).text).toContain("notes/today.md");
+    expect((await api(`/api/bots/${bot.id}/skills/daily-report`)).text).toContain("notes/status.md");
+  } finally {
+    await fixture.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 90_000);
+
 it("reviews a conversation in the background once its tool steps reach the threshold", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "omb-skill-review-"));
   const routes = join(scratch, "routes.json");
@@ -24,15 +89,7 @@ it("reviews a conversation in the background once its tool steps reach the thres
     ]),
   });
   const { url } = fixture.info;
-  const api = async <T = any>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
-    const response = await fetch(url + path, {
-      method,
-      headers: { "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    expect(response.status, `${method} ${path}`).toBe(status);
-    return response.json() as Promise<T>;
-  };
+  const api = reviewApi(url);
   const turn = async (bot: WireBot, text: string) => {
     await runControlOmb(["send", "--bot", bot.id, "--task", bot.threadId, "--text", text, "--url", url]);
     expect(await runControlOmb(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30", "--url", url])).toMatchObject({ status: "settled" });
@@ -77,15 +134,7 @@ it("reviews a Codex bot's conversation through Codex's own background call", asy
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CODEX_TEXT_ROUTES: routes, FAKE_CODEX_TEXT_LOG: textLog },
     undefined, undefined, undefined, undefined, undefined, ["codex"]);
   const { url } = fixture.info;
-  const api = async <T = any>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
-    const response = await fetch(url + path, {
-      method,
-      headers: { "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    expect(response.status, `${method} ${path}`).toBe(status);
-    return response.json() as Promise<T>;
-  };
+  const api = reviewApi(url);
   const turn = async (bot: WireBot, text: string) => {
     await runControlOmb(["send", "--bot", bot.id, "--task", bot.threadId, "--text", text, "--url", url]);
     expect(await runControlOmb(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30", "--url", url])).toMatchObject({ status: "settled" });

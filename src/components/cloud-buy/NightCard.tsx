@@ -78,8 +78,8 @@ export function NightCard({ small = false, children }: { small?: boolean; childr
   const root = useRef<HTMLDivElement>(null);
   const moving = useLiveMotion(root);
   return <div ref={root} data-night-card="" data-paused={moving ? undefined : ""}
-    className={cn("cloud-night relative isolate overflow-hidden rounded-[12px]", small ? "h-[92px]" : "h-[120px]")}>
+    className={cn("cloud-night relative isolate overflow-hidden rounded-[12px]", small ? "h-[92px]" : "min-h-[120px] flex flex-col justify-center [&>svg]:top-auto [&>svg]:max-h-[120px] [&>svg]:hidden min-[880px]:[&>svg]:block")}>
     <Scene moving={moving} />
-    <div className={cn("relative z-10 flex h-full flex-col justify-center", small ? "px-5" : "px-6")}>{children}</div>
+    <div className={cn("relative z-10 flex h-full flex-col justify-center", small ? "px-5" : "px-4 py-3 pe-10 sm:ps-6")}>{children}</div>
   </div>;
 }

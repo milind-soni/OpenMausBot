@@ -138,6 +138,13 @@ describe("container images", () => {
     for (const path of throwaway) expect(cache.test(`${path.slice(1)}/leftover`), path).toBe(true);
   });
 
+  it("verifies the uv archive against a pinned sha256 before extracting it", () => {
+    const uv = chain("cloud-home").find(step => step.op === "RUN" && step.args.includes("astral-sh/uv/releases/download"))!;
+    expect(uv.args).toMatch(/sha256sum -c -/);
+    expect(uv.args).toMatch(/UV_SHA256/);
+    expect(uv.args).not.toMatch(/curl[^&|]*\|\s*tar\b/);
+  });
+
   it("keeps each image's runtime contract", () => {
     const last = (steps: Step[], op: string) => steps.filter(step => step.op === op).at(-1)?.args;
     const server = chain("server");

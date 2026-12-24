@@ -1,9 +1,10 @@
 // Closed-app phone alerts. A paired phone registers its APNs or FCM device token here; when an approval, a question, a
 // sign-in request or a finished reply would reach a phone that holds no live event stream, this asks the push relay in
 // the hosted control plane to wake it, with the installation credential this server already has; a Cloud home, which has
-// none, asks its Admin to relay instead (phone-push-admin.ts). The push is content-free: kind, a title from names alone,
-// opaque ids. On unless `features.phonePush: false` (or OMB_PHONE_PUSH=0). Nothing leaves this server until a paired phone
-// registers: with no registered phone there is no relay call, no timer and no connection.
+// none, asks its Admin to relay instead (phone-push-admin.ts). The push is content-free: kind, a title from names alone
+// or from the line the person wrote for that routine, opaque ids. On unless `features.phonePush: false` (or
+// OMB_PHONE_PUSH=0). Nothing leaves this server until a paired phone registers: with no registered phone there is no
+// relay call, no timer and no connection.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -35,6 +36,7 @@ import {
 } from "../shared/phone-push.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { cloudHomePushAccess, cloudHomePushRequest, type CloudHomePushAccess } from "./phone-push-admin.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export const PHONE_PUSH_FILE = "push-devices.json";
@@ -87,8 +89,8 @@ const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNE
 const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional() }).strict(),
-  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
+  z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
 ]);
 
 const storedDevice = z.object({
@@ -100,6 +102,7 @@ const storedDevice = z.object({
   kinds: kindsSchema,
   botChannels: botChannelsSchema.optional(),
   mutedBots: mutedBotsSchema.optional(),
+  routineReports: z.literal(false).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 }).refine((device) => validPushToken(device.platform, device.token));
@@ -138,12 +141,15 @@ export interface PushableNotification {
   botName: string;
   threadId: string;
   groupId?: string;
+  routine?: true;
+  pushLine?: string;
 }
 
 interface Job {
   key: string;
   slot: string;
   push: PhonePushNotification;
+  routine?: true;
   collapseId?: string;
   queuedAt: number;
   notBefore: number;
@@ -163,22 +169,29 @@ function clip(value: string, max: number): string {
 
 function pushableOf(value: unknown): PushableNotification | null {
   if (!value || typeof value !== "object") return null;
-  const { kind, botId, botName, threadId, groupId } = value as Record<string, unknown>;
+  const { kind, botId, botName, threadId, groupId, routine, pushLine } = value as Record<string, unknown>;
   if (typeof kind !== "string" || typeof botId !== "string" || typeof botName !== "string" || typeof threadId !== "string") return null;
-  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}) };
+  return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(routine === true ? { routine: true } : {}), ...(typeof pushLine === "string" ? { pushLine } : {}) };
+}
+
+function silenced(device: StoredDevice, job: { push: { botId: string }; routine?: true }): boolean {
+  return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
 }
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
- * relay takes. Reads the kind, the ids and the names; the title is the server's own line for that kind, from names. */
+ * relay takes. Reads the kind, the ids and the names; the title is the server's own line for that kind, from names,
+ * or the bot's name and the line the person wrote on the routine. */
 export function phonePushNotification(notification: PushableNotification, room?: { id: string; name: string }): PhonePushNotification | null {
   if (!isPushKind(notification.kind) || !PUSH_ID.test(notification.botId) || !PUSH_ID.test(notification.threadId)) return null;
   const botName = clip(notification.botName, PUSH_NAME_MAX) || "MausBot";
   const roomName = room && PUSH_ID.test(room.id) ? clip(room.name, PUSH_NAME_MAX) : "";
   const language = conversationLanguage(notification.threadId);
-  // The lock screen shows the title: the bot's name only, never the room's, which the app shows once it is open.
+  // The lock screen shows the title: the bot's name, then the line the person wrote for this routine or the usual words.
+  // Never the room's name, which the app shows once it is open.
+  const line = notification.kind === "done" ? routinePushLine(notification.pushLine) : undefined;
   return {
     kind: notification.kind,
-    title: clip(serverLine(language, TITLES[notification.kind], { who: botName }), PUSH_TITLE_MAX),
+    title: clip(line ? `${botName}: ${line}` : serverLine(language, TITLES[notification.kind], { who: botName }), PUSH_TITLE_MAX),
     botId: notification.botId,
     botName,
     threadId: notification.threadId,
@@ -244,7 +257,7 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, updatedAt: device.updatedAt };
   }
 
   /** The device token a phone registered, for the Live Activity and ongoing-notification pushes that share its relay. */
@@ -319,12 +332,13 @@ export class PhonePush {
       kinds: [...new Set(input.kinds ?? PUSH_KINDS)],
       ...(input.platform === "fcm" && input.botChannels?.length ? { botChannels: [...new Set(input.botChannels)] } : {}),
       ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
+      ...(input.routineReports === false ? { routineReports: false as const } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
     this.devices = [...others, next];
     this.persist();
-    for (const [slot, job] of this.outbox) if (job.key === key && next.mutedBots?.includes(job.push.botId)) this.outbox.delete(slot);
+    for (const [slot, job] of this.outbox) if (job.key === key && silenced(next, job)) this.outbox.delete(slot);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
     const answer = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(next));
@@ -373,13 +387,14 @@ export class PhonePush {
       const push = phonePushNotification(notification, this.options.room(notification));
       if (!push) return;
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
+      const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
-        if (!device.kinds.includes(notification.kind) || device.mutedBots?.includes(push.botId) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        if (!device.kinds.includes(notification.kind) || silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        this.outbox.set(slot, { key: device.key, slot, push, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -442,8 +457,8 @@ export class PhonePush {
   private async attempt(job: Job, now: number): Promise<PushOutcome> {
     const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
-    // The person muted this bot on the phone while the push waited.
-    if (device.mutedBots?.includes(job.push.botId)) return "dropped";
+    // The person switched this alert off on the phone while the push waited.
+    if (silenced(device, job)) return "dropped";
     if (now - job.queuedAt > PUSH_MAX_AGE_MS) return "stale";
     // The phone connected while this waited: its stream delivers the frame itself.
     if (this.options.live(job.key)) return "live";
@@ -461,10 +476,10 @@ export class PhonePush {
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
-        // The phone may have gone, or muted this bot, while it registered again.
+        // The phone may have gone, or switched this alert off, while it registered again.
         const current = this.devices.find((candidate) => candidate.key === job.key);
         if (!current) return "gone";
-        if (current.mutedBots?.includes(job.push.botId)) return "dropped";
+        if (silenced(current, job)) return "dropped";
         answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
       }
     }

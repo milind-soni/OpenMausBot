@@ -7,6 +7,7 @@ import { BOAT_DELETING, BOAT_DELETION_FINISHED, hasPendingBoatDeletionForBot } f
 import { boatHealth, type BoatHealth } from "../boat-health.ts";
 import { boatReadiness, type BoatAnswer, type BoatReadiness } from "../boat-ready.ts";
 import type { WakeTimeoutContext, WakeTimeoutOutcome } from "../boat-recovery.ts";
+import type { WakeResult } from "./cloud-computer-lifecycle.ts";
 import { withinBudget } from "../auto-vm-claims.ts";
 import { backgroundCommandRunning } from "../cloud-computer-background.ts";
 import { ComputerIdleTimer } from "../computer-idle.ts";
@@ -52,6 +53,13 @@ export interface CloudComputerPowerDeps {
   /** A computer woken or created for a turn stayed silent past the wake's patience: restart it, then set it aside
    * within every guard (server/boat-recovery.ts). Absent, such a computer is only reported. */
   wakeTimedOut?(owner: string, boxId: string, ctx: WakeTimeoutContext): Promise<WakeTimeoutOutcome>;
+  /** The lifecycle owner (cloud-computer-lifecycle.ts): wakes a sleeping computer or says why not, is told of a computer
+   * made here, and renews a used computer's lifetime. Absent (tests), the provider is woken directly. */
+  lifecycle?: {
+    wake(owner: string, machine: { id: string; state: string }, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
+    started(owner: string, boxId: string): void;
+    used(owner: string): Promise<void>;
+  };
 }
 
 /** How a turn's start went, for the line the bot hears meanwhile. */
@@ -125,6 +133,8 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   function used(owner: string, windowMs?: number): void {
     if (closed || !boat.boatConfigured(cfg)) return;
     lastUsed.set(owner, Date.now());
+    // The browser sandbox keeps its own idle timer at the provider (cloud-browser).
+    if (owner !== "browser") void deps.lifecycle?.used(owner);
     let timer = timers.get(owner);
     if (!timer) {
       timer = new ComputerIdleTimer(CLOUD_COMPUTER_IDLE_MS, () => busy(owner), () => sleepIfIdle(owner), (error, retryInMs) => {
@@ -167,18 +177,29 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     let b = await boat.findBoat(cfg, bot.id);
     const lifecycleOf = () => boat.boatTurnLifecycleAction(typeof b?.state === "string" ? b.state : null);
     let lifecycle = lifecycleOf();
+    // Its id is known now (after a restart, not before this lookup): one near its deadline is renewed before the turn uses it.
+    if (lifecycle === "attach") void deps.lifecycle?.used(bot.id);
     if (lifecycle === "provision" && existingOnly) return null;
     if (lifecycle === "provision") {
       broadcast({ kind: "computer", botId: bot.id, state: "provisioning", place: "cloud" });
       await provisionOnceRemoved(bot, deadline);
       b = await boat.findBoat(cfg, bot.id);
       lifecycle = lifecycleOf();
-      if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); }
+      if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); deps.lifecycle?.started(bot.id, b.id); }
     }
     // An archived Boat answers every action with an error until it resumes: wake it once here.
     if (lifecycle === "wake") {
       broadcast({ kind: "computer", botId: bot.id, state: "waking", place: "cloud" });
-      b = (await boat.readyBoat(cfg, bot.id, Math.max(1_000, deadline - Date.now()))) ?? b;
+      const budgetMs = Math.max(1_000, deadline - Date.now());
+      if (deps.lifecycle && typeof b?.id === "string") {
+        const woken = await deps.lifecycle.wake(bot.id, { id: b.id, state: String(b.state) }, budgetMs);
+        if (woken.ok) b = woken.machine;
+        else {
+          deps.log(`cloud computer ${bot.id}: did not wake for a turn: ${woken.detail}`);
+          // A refusal is the turn's to report in its own words, as before.
+          if (woken.error !== undefined) throw woken.error;
+        }
+      } else b = (await boat.readyBoat(cfg, bot.id, budgetMs)) ?? b;
       lifecycle = lifecycleOf();
       if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); }
     }
