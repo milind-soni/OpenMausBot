@@ -2,9 +2,11 @@ import { AlertTriangle, Copy, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } f
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "@/lib/i18n";
-import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
+import type { SkillDeviceEntry, SkillScope, WorkspaceSkillItem } from "../../../shared/workspace-skills";
 import { Switch } from "../SettingsPrimitives";
 import { readSkillFileApi } from "./finder-api";
+import type { FinderBotSummary } from "./finder-model";
+import { InspectorScopeEditor } from "./InspectorScopeEditor";
 import { SkillFileTree } from "./SkillFileTree";
 
 const WIDTH_PREF_KEY = "omb-skills-finder-inspector-w";
@@ -25,12 +27,16 @@ export function FinderInspector({
   locationLabel,
   selectedFile,
   botContextId,
+  bots = [],
+  departments = [],
+  devices = [],
   pluginSkills,
   busy,
   startEditing,
   onClearStartEditing,
   onSelectFile,
   onToggleEnabled,
+  onUpdateScope,
   onSaveFile,
   onSaveError,
   onCreateFile,
@@ -47,12 +53,16 @@ export function FinderInspector({
   locationLabel: string;
   selectedFile: string;
   botContextId?: string;
+  bots?: readonly FinderBotSummary[];
+  departments?: readonly string[];
+  devices?: readonly SkillDeviceEntry[];
   pluginSkills: readonly WorkspaceSkillItem[];
   busy: boolean;
   startEditing?: boolean;
   onClearStartEditing?: () => void;
   onSelectFile: (file: string) => void;
   onToggleEnabled: (skill: WorkspaceSkillItem) => void;
+  onUpdateScope?: (skill: WorkspaceSkillItem, nextScope: SkillScope) => void;
   onSaveFile: (skill: WorkspaceSkillItem, path: string, content: string) => Promise<void>;
   /** A save that fails after the person moved to another file: the inspector no longer shows that file. */
   onSaveError?: (message: string) => void;
@@ -245,6 +255,17 @@ export function FinderInspector({
             </button>
           </div>
         )}
+
+        <InspectorScopeEditor
+          key={skill.id}
+          skill={skill}
+          scopeLabel={locationLabel}
+          bots={bots}
+          departments={departments}
+          devices={devices}
+          busy={busy}
+          onUpdateScope={onUpdateScope}
+        />
 
         <section className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">

@@ -44,3 +44,10 @@ it("says the company connection's lines in the app's language, in order, and kee
   expect(connectionMessage({ message: "An older desktop's words." })).toBe("An older desktop's words.");
   expect(connectionMessage({ message: "Unknown.", messageCodes: ["somethingNew" as never] })).toBe("Unknown.");
 });
+
+it("waits for chats before recommending a restart in a translated update error", () => {
+  setLocale("pt-br");
+  const text = updaterMessage({ status: "error", retryable: false, messageKey: "native.update.restartDeferred", message: "Restart paused." });
+  expect(text).toContain("Aguarde o fim das conversas");
+  expect(text).not.toContain("Saia e abra");
+});

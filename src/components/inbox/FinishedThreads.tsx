@@ -11,6 +11,9 @@ import type { WorkStatus } from "@/lib/room-work";
 import { AttentionFace, attentionOwnerName, isOpenThread, openThreadRow, threadRowDetail, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { formatUpdatedAt, threadRecency, threadUpdatedLabel } from "../SidebarThreadRow";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
+import { attentionThreadKey, useAttentionThreadRename } from "../thread-rename";
+import { useThreadRenameMenu } from "../ThreadContextMenu";
 
 export const FINISHED_LIMIT = 10;
 
@@ -77,18 +80,34 @@ export function FinishedThreads({ rows, faces, now, current, onOpen, work, class
   onOpen(row: FinishedThread): void;
   className?: string;
 }) {
+  const rename = useAttentionThreadRename();
+  const list = useThreadRenameMenu(rows, {
+    keyOf: attentionThreadKey,
+    titleOf: (row) => localizedTaskTitle(row.task.title),
+    canRename: (row) => Boolean(rename?.canRename(row)),
+  });
   if (!rows.length) return null;
   return (
     <section data-inbox-finished aria-label={t("inbox.settled.readTitle")} className={cn(className, "rounded-2xl bg-success/[0.07] p-1")}>
       {rows.map((row) => {
+        const key = attentionThreadKey(row);
         const name = attentionOwnerName(row);
         const at = threadRecency(row.task);
         const title = localizedTaskTitle(row.task.title);
         const status = readRowStatus(row, work?.get(row.task.threadId));
         const label = t("attention.item", { title, name, status });
         const open = isOpenThread(row, current);
+        if (list.renamingKey === key && rename) {
+          return (
+            <div key={key} className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink", open && openThreadRow)}>
+              <AttentionFace entry={row} faces={faces} Icon={CheckCircle2} iconClass="text-ink-tertiary" />
+              <ThreadRenameField title={row.task.title} className="flex-1"
+                onDone={(next, refocus) => list.finishRename(row, next, refocus, (title) => rename.onRename(row, title))} />
+            </div>
+          );
+        }
         return (
-          <button key={`${row.kind}-${row.kind === "bot" ? row.botId : row.groupId}-${row.task.threadId}`} type="button" aria-label={label} title={label}
+          <button key={key} {...list.rowProps(row)} type="button" aria-label={label} title={label}
             aria-current={open ? "page" : undefined} data-open-thread={open || undefined} onClick={() => onOpen(row)}
             className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink hover:bg-menu-hover", open && openThreadRow)}>
             <AttentionFace entry={row} faces={faces} Icon={CheckCircle2} iconClass="text-ink-tertiary" />
@@ -101,6 +120,7 @@ export function FinishedThreads({ rows, faces, now, current, onOpen, work, class
           </button>
         );
       })}
+      {list.menu}
     </section>
   );
 }
