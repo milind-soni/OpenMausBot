@@ -21,10 +21,15 @@ export function createTeamSlackRoutes(deps: { host: TeamSlackHost | null }): Rou
     if (!path.startsWith("/api/slack/team/")) return PASS;
     const { host } = deps;
     if (!host) return json(res, 404, { error: "not found" });
+    if (path === "/api/slack/team/capabilities" && method === "GET") {
+      const answer = host.bots(auth);
+      return answerWith(res, answer.status === 200 ? { status: 200, body: { ...answer.body, chatVersion: 2 } } : answer);
+    }
     if (path === "/api/slack/team/bots" && method === "GET") return answerWith(res, host.bots(auth));
     if (path === "/api/slack/team/messages" && method === "POST") {
-      const parsed = teamSlackMessageSchema.safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "Send a message as docs/team-slack.md says.", code: "bad_request" });
+      const body = await readBody(req);
+      const parsed = teamSlackMessageSchema.safeParse(body);
+      if (!parsed.success) return json(res, 400, { error: "Send a message as docs/team-slack.md says.", code: body?.v === 2 ? "invalid_message" : "bad_request" });
       return answerWith(res, await host.message(auth, parsed.data));
     }
     const stop = method === "POST" ? STOP.exec(path) : null;

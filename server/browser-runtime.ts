@@ -425,11 +425,11 @@ export class BrowserRuntime {
   /** Runs in the browser's lane, so no capture or read happens while a secret is typed. */
   async withSecretInput<T extends { ok: boolean; text: string; host?: string; filled?: string[]; held?: SecretHold }>(session: string, spec: Pick<BrowserSpawnSpec, "command" | "env">, fn: () => Promise<T>, ctx?: StepContext): Promise<T> {
     const outcome = await this.lanes.run(session, async () => {
-      const value = await this.withAgentAction(session, async () => {
+      const value = await this.withAgentAction(session, () => this.holds.typing(session, async () => {
         const filled = await fn();
         if (filled.held) this.holds.hold(session, filled.held);
         return filled;
-      });
+      }));
       const step = await this.steps?.signIn({ session, spec, ctx }, value).catch(() => null);
       return step ? { ...value, text: `${value.text} Recorded as step ${step}.` } : value;
     }, this.options.laneWaitMs);
@@ -439,11 +439,11 @@ export class BrowserRuntime {
 
   /** agent-browser runs one command at a time, and a frame behind a stuck action stays queued past its own timeout (0.37.0:
    * 27 frames during a 120 s stuck click kept it busy two more minutes), so frames are skipped while an action runs. */
-  async previewFrame<T>(session: string, capture: () => Promise<T>): Promise<T> {
+  async previewFrame<T>(session: string, capture: () => Promise<T>, audience?: "room"): Promise<T> {
     if (this.gate(session).agents > 0 || this.lanes.held(session)) throw new Error("The browser is busy with an agent action.");
     const phases: Partial<BrowserTiming> = {};
     return this.timed(session, "preview_frame", phases, () => this.agentAction(session, async () => {
-      const frame = (this.steps?.recentFrame(session) as T | null | undefined) ?? await capture();
+      const frame = audience === "room" ? await this.holds.roomFrame(session, capture) : (this.steps?.recentFrame(session) as T | null | undefined) ?? await capture();
       const png = (frame as { png?: unknown } | null)?.png;
       if (typeof png === "string") phases.chars = png.length;
       return frame;

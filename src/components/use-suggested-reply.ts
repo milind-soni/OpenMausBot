@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { lastExchange, type SuggestionRow } from "../../shared/suggested-reply";
 import { useFeature } from "@/lib/use-feature";
 import { api } from "@/state/store";
@@ -9,6 +9,8 @@ const asked = new Map<string, string>();
 const declined = new Map<string, string>();
 
 export const SUGGESTION_DELAY_MS = 400;
+
+const modified = (event: Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">) => event.shiftKey || event.ctrlKey || event.altKey || event.metaKey;
 
 export interface SuggestedReplyInput {
   /** The bot whose own conversation this composer writes to; none in a room. */
@@ -96,13 +98,29 @@ export function useSuggestedReply(input: SuggestedReplyInput): SuggestedReply {
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(text.length, text.length));
   };
   const onKeyDown: SuggestedReply["onKeyDown"] = (event) => {
-    if (!text || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (!text || modified(event)) return false;
     if (event.key !== "Tab" && event.key !== "Escape") return false;
     event.preventDefault();
     if (event.key === "Tab") accept();
     else dismiss();
     return true;
   };
+
+  // Tab also takes it when nothing on the page has focus (after clicking the transcript, say); a focused control keeps its Tab.
+  const acceptFromPage = useEffectEvent(accept);
+  const showing = Boolean(text);
+  useEffect(() => {
+    if (!showing) return;
+    const onPageKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.defaultPrevented || modified(event)) return;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && focused !== document.documentElement) return;
+      event.preventDefault();
+      acceptFromPage();
+    };
+    document.addEventListener("keydown", onPageKeyDown);
+    return () => document.removeEventListener("keydown", onPageKeyDown);
+  }, [showing]);
   return { text, accept, dismiss, onKeyDown };
 }
 

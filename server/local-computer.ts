@@ -401,12 +401,22 @@ export function decodeCuaConnection(
   return decodeLegacyDescriptor(raw as LegacyConnectionDescriptor, platform);
 }
 
-/** Why the driver is not ready, from a macOS/Windows record that says so and says nothing else; never a connection. */
+/** Why an unavailable driver is not ready; never a connection. */
 export function cuaUnavailableReason(raw: unknown, platform: NodeJS.Platform = process.platform): string | null {
-  if (!legacyPlatform(platform) || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  if (Object.keys(record).length !== 2 || record.mode !== "unavailable") return null;
-  const reason = record.reason;
+  if (record.mode !== "unavailable") return null;
+  let reason: unknown;
+  if (platform === "linux") {
+    if (record.schemaVersion !== 1 || record.platform !== "linux" ||
+        typeof record.status !== "string" ||
+        !["disabled", "checking", "starting", "error", "stopped", "unavailable"].includes(record.status) ||
+        typeof record.reasonCode !== "string" || !record.reasonCode.trim()) return null;
+    reason = record.message;
+  } else {
+    if (!legacyPlatform(platform) || Object.keys(record).length !== 2) return null;
+    reason = record.reason;
+  }
   return typeof reason === "string" && reason.trim() && reason.length <= 2_000 ? reason.trim() : null;
 }
 

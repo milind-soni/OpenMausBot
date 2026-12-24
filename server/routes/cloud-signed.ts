@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoxReport } from "../bot-box/box.ts";
 import { boxSummary } from "../cloud-health.ts";
 import { CLOUD_DIAGNOSE_PATH, type CloudDiagnose } from "../cloud-diagnose.ts";
+import { parseMoveWindow } from "../perf/move-damage.ts";
 import type { CloudClockGate, CloudClockReport } from "../cloud-clock.ts";
 import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, createCloudPairing, createCloudRequestVerifier, readSignedBody } from "../cloud-home.ts";
 import { teamMemberEmail, type CloudTeam } from "../cloud-team.ts";
@@ -17,6 +18,7 @@ import { CLOUD_IDLE_ACTIVITY_MS, CLOUD_POWER_PATH, CLOUD_POWER_SLEEP_PATH, type 
 import { json } from "../harness/http.ts";
 import { requestSource } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
+import { isInstallation } from "../../shared/session-end.ts";
 
 export interface CloudSignedRequest { req: IncomingMessage; res: ServerResponse; url: URL; path: string; method: string }
 
@@ -31,9 +33,14 @@ export const CLOUD_TEAM_MEMBER_LEFT_PATH = "/api/cloud/team/member-left";
  * `{"v":1,"limits":{…}}` (docs/cloud-turn-cap.md), or any of them together. While it is cancelled the home's routines wait (host/routine-holds-host.ts); the tier is kept by host/cloud-plan-tier.ts. */
 export const CLOUD_PLAN_PATH = "/api/cloud/plan";
 
+/** The account removed a copy of MausBot (the device, sign out of all devices, a sign-out at the Admin's sign-in provider, or a two-step reset):
+ * `{ installation, account: { email } }`, signed with the body like the sleep request. That account's sessions of the copy
+ * end here (on a Team Cloud that member's only), and its codes are refused until the Admin signs a fresh pairing. */
+export const CLOUD_INSTALLATION_REMOVED_PATH = "/api/cloud/installation-removed";
+
 export function createCloudSignedRoutes(deps: {
   secret: string;
-  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
+  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures" | "revokeInstallation">;
   /** A Team Cloud: every pairing body must carry the Admin's member claim (cloud-team.ts). */
   team?: CloudTeam | null;
   /** A pairing's `member.invitedBy`: who invited that member (team-welcome.ts); absent on a My Cloud. */
@@ -75,6 +82,7 @@ export function createCloudSignedRoutes(deps: {
   const memberLeftRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const planRequests = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const policyNudges = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
+  const removals = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock });
   const diagnoseReads = createCloudRequestVerifier({ secret: deps.secret, now: deps.now, clock, tolerant: true });
   /** A refusal's body; a stale one also says this clock's measured error, when known, so the Admin can tell a clock from an attack. */
   const refusal = (error: string) => {
@@ -89,7 +97,7 @@ export function createCloudSignedRoutes(deps: {
     const plan = path === CLOUD_PLAN_PATH && (deps.plan || deps.planTier || deps.planLimits) ? true : null;
     const policyChanged = path === CLOUD_TEAM_POLICY_CHANGED_PATH && deps.team ? deps.policyChanged ?? null : null;
     const diagnose = path === CLOUD_DIAGNOSE_PATH ? deps.diagnose ?? null : null;
-    if (path !== CLOUD_PAIRING_PATH && path !== CLOUD_HEALTH_PATH && path !== CLOUD_BOX_PATH && !power && !teamAdmin && !memberLeft && !plan && !policyChanged && !diagnose) return false;
+    if (path !== CLOUD_PAIRING_PATH && path !== CLOUD_HEALTH_PATH && path !== CLOUD_BOX_PATH && path !== CLOUD_INSTALLATION_REMOVED_PATH && !power && !teamAdmin && !memberLeft && !plan && !policyChanged && !diagnose) return false;
     res.setHeader("cache-control", "no-store");
     const source = requestSource(req);
     const header = (name: string) => { const value = req.headers[name]; return typeof value === "string" ? value : undefined; };
@@ -145,6 +153,23 @@ export function createCloudSignedRoutes(deps: {
       json(res, 200, { ok: true });
       return true;
     }
+    if (path === CLOUD_INSTALLATION_REMOVED_PATH) {
+      if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+      if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) { json(res, 415, { error: "send the request as JSON (content-type: application/json)" }); return true; }
+      const body = await readSignedBody(req);
+      const verdict = removals.verify({ ...signed, method, target: `${path}${url.search}`, body });
+      if (!verdict.ok) { console.warn(`installation removal refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
+      let parsed: unknown;
+      try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
+      const { installation, account } = (parsed ?? {}) as { installation?: unknown; account?: { email?: unknown } };
+      if (!isInstallation(installation)) { json(res, 400, { error: "invalid_installation" }); return true; }
+      // Security: the removal is the signed account's own. On a Team Cloud it ends that member's sessions of the copy and
+      // blocks only their renewals, so a teammate who learns the ID ends nobody else's; a My Cloud is that one person's.
+      const email = account && typeof account === "object" ? teamMemberEmail(account.email) : null;
+      if (!email) { json(res, 400, { error: "invalid_account" }); return true; }
+      json(res, 200, { ok: true, ended: deps.sessions.revokeInstallation(installation, deps.team ? email : undefined) });
+      return true;
+    }
     if (plan) {
       if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
       if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) { json(res, 415, { error: "send the request as JSON (content-type: application/json)" }); return true; }
@@ -170,7 +195,10 @@ export function createCloudSignedRoutes(deps: {
       if (method !== "GET") { json(res, 405, { error: "method_not_allowed" }); return true; }
       const verdict = diagnoseReads.verify({ ...signed, method, target: `${path}${url.search}`, body: "" });
       if (!verdict.ok) { console.warn(`cloud diagnose read refused from ${source}: ${verdict.error}`); json(res, verdict.status, refusal(verdict.error)); return true; }
-      json(res, 200, await diagnose.read());
+      // The Admin's move window (move-damage.ts): bounded and in the past, else refused, so it never makes the walk longer.
+      const moveWindow = parseMoveWindow(url.searchParams.get("moveSince"), url.searchParams.get("moveUntil"), (deps.now ?? Date.now)());
+      if (moveWindow === "invalid") { json(res, 400, { error: "invalid_move_window" }); return true; }
+      json(res, 200, await diagnose.read(moveWindow));
       return true;
     }
     if (path === CLOUD_BOX_PATH) {

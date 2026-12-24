@@ -7,6 +7,8 @@ import { CREDENTIAL_PATCH, phoneKeyCredential, serveCredentialSaves } from "./cr
 
 describe("a phone's config write as a credential:set call", () => {
   it.each([
+    [{ hindsight: { key: "fixture" } }, { name: "hindsightApiKey", value: "fixture", options: undefined }],
+    [{ hindsight: { key: "" } }, { name: "hindsightApiKey", value: "", options: undefined }],
     [{ mistral: { key: "k" } }, { name: "mistralApiKey", value: "k", options: undefined }],
     [{ openai: { key: "" } }, { name: "openaiApiKey", value: "", options: undefined }],
     [{ anthropic: { key: "k", everyClaudeBot: false } }, { name: "anthropicApiKey", value: "k", options: { everyClaudeBot: false } }],
@@ -55,12 +57,15 @@ describe("a phone's config write as a credential:set call", () => {
     ]) expect(phoneKeyCredential(patch), JSON.stringify(patch)).toBeNull();
   });
 
-  it("agrees with the harness on every provider, and saves exactly the patch the phone sent", () => {
+  it("requires desktop storage for Hindsight and matches the harness for other providers", () => {
     const sections = new Set([...PROVIDER_KEY_KINDS, ...Object.values(CREDENTIAL_PATCH).map((patchFor) => Object.keys(patchFor("k"))[0])]);
     for (const section of sections) {
       const patch = { [section]: { key: "k" } };
       const credential = phoneKeyCredential(patch);
-      expect(credential !== null, section).toBe(isPhoneKeyPatch(patch));
+      if (section === "hindsight") {
+        expect(isPhoneKeyPatch(patch)).toBe(false);
+        expect(credential?.name).toBe("hindsightApiKey");
+      } else expect(credential !== null, section).toBe(isPhoneKeyPatch(patch));
       if (credential) expect(CREDENTIAL_PATCH[credential.name](credential.value, credential.options), section).toEqual(patch);
     }
     const anthropic = { anthropic: { key: "k", everyClaudeBot: false } };

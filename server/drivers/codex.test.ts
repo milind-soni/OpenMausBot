@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { describe, expect, it, vi } from "vitest";
 import { CodexDriver, codexNativeIncomingLogMessage } from "./codex.ts";
-import { codexUserError } from "./codex-errors.ts";
+import { CodexRpcError, codexInvalidEncryptedContent, codexResumeRebuild, codexUserError } from "./codex-errors.ts";
 import { FAKE_CLI } from "../testing/codex-driver-turns.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
@@ -44,6 +44,24 @@ describe("CodexDriver.decodeConfig", () => {
       .toMatchObject({ managed: { url: "http://localhost:1/v1" } });
     expect(() => CodexDriver.decodeConfig({ managed: { url: "http://company.example/v1", models: ["m"] } }))
       .toThrow("Invalid Company Codex endpoint.");
+  });
+});
+
+describe("codex encrypted-content errors", () => {
+  it("recognizes invalid_encrypted_content in error messages, details, and RPC data", () => {
+    expect(codexInvalidEncryptedContent({ message: `${"a".repeat(450)} invalid_encrypted_content` })).toBe(true);
+    expect(codexInvalidEncryptedContent({
+      message: "Bad Request",
+      additionalDetails: "The encrypted content for item rs_0123 could not be verified. Reason: Encrypted content could not be decrypted or parsed.",
+    })).toBe(true);
+    expect(codexInvalidEncryptedContent(new CodexRpcError({ code: -32600, message: "request failed", data: { code: "invalid_encrypted_content" } }))).toBe(true);
+    expect(codexInvalidEncryptedContent({ message: "encrypted file upload failed" })).toBe(false);
+  });
+
+  it("rebuilds from the chat when thread/resume rejects encrypted reasoning content", () => {
+    const rpc = new CodexRpcError({ code: -32600, message: "invalid_encrypted_content: could not verify item" });
+    expect(codexResumeRebuild(rpc, "thr_1", "History\nUser: hi")).toEqual({ busy: false });
+    expect(codexResumeRebuild(new Error("invalid_encrypted_content"), "thr_1", "History\nUser: hi")).toBeNull();
   });
 });
 

@@ -69,17 +69,31 @@ export type Peer = z.infer<typeof peerSchema> & { link?: OwnLink };
 export type LinkState = Omit<Stored, "peers" | "links"> & { peers: Record<string, Peer> };
 
 /** The record as it is read: places of links of their own join the others. One whose identity is not the one it was
- * linked as, or whose key another place has, is left out. */
-export function readState(raw: unknown): LinkState | null {
+ * linked as, or whose key another place has, is left out.
+ *
+ * `own`: this place's identity, when known. A record another place wrote (`self` is not this place: a copy of its
+ * folder came here) is not this place's link and reads as none; the file stays as it is. A linked place that is this
+ * place itself is left out, with its work, so the bots here are never told their own computer is another place. */
+export function readState(raw: unknown, own?: string): LinkState | null {
   const parsed = stateSchema.safeParse(raw);
   if (!parsed.success) return null;
   const { links = {}, ...first } = parsed.data;
+  if (own !== undefined && first.self.id !== own) return null;
   const peers: Record<string, Peer> = { ...first.peers };
   for (const [key, { role: side, origin, token, account, sleeps, via, dialed, environmentId, ...known }] of Object.entries(links)) {
     if (peers[key] || environmentId !== known.place.id) continue;
     peers[key] = { ...known, link: { role: side, ...(origin ? { origin } : {}), ...(token ? { token } : {}), ...(account ? { account } : {}), ...(sleeps ? { sleeps } : {}), ...(via ? { via } : {}), ...(dialed ? { dialed } : {}) } };
   }
-  return { ...first, peers };
+  const itself = own === undefined ? [] : Object.keys(peers).filter((key) => peers[key]!.place.id === own);
+  if (!itself.length) return { ...first, peers };
+  for (const key of itself) delete peers[key];
+  if (!Object.keys(peers).length) return null;
+  const work = Object.fromEntries(Object.entries(first.work).filter(([, one]) => !itself.includes(one.peer)));
+  const threads = Object.fromEntries(Object.entries(first.threads).filter(([key]) => !itself.includes(key.split(":")[0]!)));
+  const kept: LinkState = { ...first, peers, work, threads };
+  // The first link was to this place itself and no place of it is left: where and as whom it asked go with it.
+  if (itself.some((key) => first.peers[key]) && !Object.values(peers).some((one) => !one.link)) { delete kept.origin; delete kept.token; delete kept.account; delete kept.sleeps; delete kept.dialed; }
+  return kept;
 }
 /** The record as it is written: the first link as every version reads it, the others under `links`. */
 export function storedState(state: LinkState): Stored {

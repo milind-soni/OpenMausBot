@@ -1,0 +1,85 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { DATA_DIR } from "./config.ts";
+import { installLibrarySkill, libraryGrantFor, listLibrarySkills, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot } from "./skill-library.ts";
+import { skillSwitchTarget } from "./skill-switch.ts";
+import type { BotRecord } from "./store.ts";
+import { teammateLibrarySkill, turnTeammateLibrarySkill } from "./teammate-library-skill.ts";
+
+afterEach(() => {
+  rmSync(skillsLibraryRoot(), { recursive: true, force: true });
+  rmSync(join(DATA_DIR, "skill-state"), { recursive: true, force: true });
+});
+
+const skillMd = (name: string) => `---\nname: ${name}\ndescription: Writes ${name} the way this team does.\n---\n\n# ${name}\n\nDo it.\n`;
+const add = (name: string, options: { approved?: boolean; source?: string; tags?: string[] } = {}) => {
+  const installed = installLibrarySkill({ name, instructions: skillMd(name), source: options.source ?? "local-import", tags: options.tags, reviewState: options.approved === false ? "disabled" : "approved" });
+  if ("error" in installed) throw new Error(installed.error);
+};
+const bot = (id: string, extra: Partial<BotRecord> = {}) => ({ id, name: id, section: "Operations", ...extra }) as BotRecord;
+const has = (target: BotRecord, name: string) =>
+  libraryGrantFor(target, target.assignedSkills ?? [])(listLibrarySkills().find((skill) => skill.name === name)!) !== null;
+
+describe("a Chief switching library skills for a teammate", () => {
+  it("offers only approved library skills, as switchable on or off", () => {
+    add("brief");
+    add("draft", { approved: false });
+    add("recalled", { source: "learn:thread" });
+    add("routine", { tags: ["workflow"] });
+    const ada = bot("ada");
+    expect(teammateLibrarySkill(ada, "brief", undefined)).toMatchObject({ kind: "library", enabled: false });
+    expect(skillSwitchTarget("brief", "enable", teammateLibrarySkill(ada, "brief", undefined))).not.toHaveProperty("error");
+    expect(skillSwitchTarget("brief", "delete", teammateLibrarySkill(ada, "brief", undefined))).toHaveProperty("error");
+    // Not approved, learned for a narrower audience, a saved workflow, or not in the library at all: the bot's own switch rules decide.
+    expect(teammateLibrarySkill(ada, "draft", undefined)).toBeUndefined();
+    expect(teammateLibrarySkill(ada, "recalled", undefined)).toBeUndefined();
+    expect(teammateLibrarySkill(ada, "routine", undefined)).toBeUndefined();
+    expect(teammateLibrarySkill(ada, "made-up", undefined)).toBeUndefined();
+    expect(skillSwitchTarget("made-up", "enable", teammateLibrarySkill(ada, "made-up", undefined))).toEqual({ error: 'no skill named "made-up"; copy the exact name from skills_list' });
+    // A stand-in's skills live where the bot does.
+    expect(teammateLibrarySkill(bot("standin", { home: { place: "p", placeName: "P", botId: "x" } }), "brief", undefined)).toBeUndefined();
+  });
+
+  it("turns a skill on and off apart from the person's choices, and turning it back leaves nothing behind", () => {
+    add("brief");
+    add("standup");
+    setLibrarySkillEveryBot("standup", true);
+    const ada = bot("ada");
+    const choices = join(DATA_DIR, "skill-state", "ada", "library-chief.json");
+
+    turnTeammateLibrarySkill(ada, "brief", true);
+    turnTeammateLibrarySkill(ada, "standup", false);
+    expect([has(ada, "brief"), has(ada, "standup")]).toEqual([true, false]);
+    expect(ada.assignedSkills).toBeUndefined();
+    expect(JSON.parse(readFileSync(choices, "utf8"))).toEqual({ brief: true, standup: false });
+
+    turnTeammateLibrarySkill(ada, "brief", false);
+    turnTeammateLibrarySkill(ada, "standup", true);
+    expect([has(ada, "brief"), has(ada, "standup")]).toEqual([false, true]);
+    expect(JSON.parse(readFileSync(choices, "utf8"))).toEqual({});
+    expect(existsSync(join(DATA_DIR, "skill-state", "ada", "library-opt-out.json"))).toBe(false);
+  });
+
+  it("lets the person's own choice win, and leaves it to the person from then on", () => {
+    add("brief");
+    const ada = bot("ada");
+    turnTeammateLibrarySkill(ada, "brief", true);
+    expect(teammateLibrarySkill(ada, "brief", undefined)).toMatchObject({ kind: "library", enabled: true });
+
+    // The person takes it off this bot in its Skills settings: off, whatever the Chief chose, and the Chief can't turn it back.
+    setLibrarySkillOptOut("ada", "brief", true);
+    expect(has(ada, "brief")).toBe(false);
+    const optedOut = teammateLibrarySkill(ada, "brief", undefined);
+    expect(optedOut).toMatchObject({ kind: "fixed", enabled: false });
+    expect(skillSwitchTarget("brief", "enable", optedOut)).toMatchObject({ error: expect.stringContaining("only the person can change it") });
+
+    // The person assigns it: on, and the Chief can't turn it off.
+    const assigned = bot("ada", { assignedSkills: ["brief"] });
+    turnTeammateLibrarySkill(assigned, "brief", false);
+    expect(has(assigned, "brief")).toBe(true);
+    expect(skillSwitchTarget("brief", "disable", teammateLibrarySkill(assigned, "brief", { kind: "fixed", enabled: true, text: null }))).toMatchObject({ error: expect.stringContaining("only the person can change it") });
+  });
+});

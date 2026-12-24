@@ -74,6 +74,11 @@ describe("outboundSummary", () => {
     expect(outboundSummary(card)).toEqual({ headline: "Send on your behalf?", summary: "" });
   });
 
+  it("asks about the file, not about sending, on a file fetch's card", () => {
+    const card = { ...outbound(undefined, 'Gmail · Get attachment\n{"message_id":"m1"}'), title: "Get a file?", heldCode: "approval.held.fileLink" };
+    expect(outboundSummary(card)).toEqual({ headline: "Get a file from Gmail?", summary: "Get attachment" });
+  });
+
   it("names a tool with no app by its label", () => {
     const card = outbound(undefined, 'Send a message\n{"to":"x"}');
     expect(outboundCalls(card)).toEqual([{ app: null, label: "Send a message" }]);

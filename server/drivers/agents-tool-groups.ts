@@ -1,6 +1,7 @@
 // Every built-in tool a bot can be shown, by the switch that leaves it out. agents-tool-groups.test.ts holds every
 // catalog tool to exactly one entry here, so a new tool is placed on purpose.
 import { isToolGroup, type ToolGroup } from "../../shared/tool-groups.ts";
+import { HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts";
 import { HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
 import { MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
@@ -20,7 +21,7 @@ export const TOOL_GROUP_MEMBERS: Readonly<Record<ToolGroup, { tools: ReadonlySet
 /** Groups with a bot switch of their own, kept where it was: Memory (`memoryEnabled`), Research (`xResearch`), and
  * Connected apps (`composio`) and the built-in browser (`browser`), which are whole servers. */
 export const OWN_SWITCH_TOOLS: Readonly<Record<"memory" | "research", ReadonlySet<string>>> = {
-  memory: new Set(["memory_update", "memory_log"]),
+  memory: new Set(["memory_update", "memory_log", "propose_team_memory", ...HINDSIGHT_TOOL_NAMES]),
   research: RESEARCH_TOOL_NAMES,
 };
 
@@ -28,11 +29,11 @@ export const OWN_SWITCH_TOOLS: Readonly<Record<"memory" | "research", ReadonlySe
 export const CORE_TOOLS: ReadonlySet<string> = new Set([
   "tool_result_read", "list_shared_computers", "shared_computer", "ask_for_computer", "list_room_targets", "coordinate_bots",
   "assignment_status", "list_bots", "usage_limits", "list_rooms", "select_computer", "reset_cloud_computer", "list_threads",
-  "close_thread", "rename_thread", "set_main_thread", "chat_folders", "start_thread", "burst", "list_models", "vm_exec", "attach_file", "show_widget", "show_draft", "create_options_card",
-  "post_to_room", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
+  "close_thread", "rename_thread", "set_main_thread", "chat_folders", "start_thread", "swarm", "list_models", "vm_exec", "attach_file", "show_widget", "show_draft", "create_options_card", "pin_widget", "unpin_widget",
+  "post_to_room", "react", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
   "extract", "what_changed", "message_person", "report_bug", "retry_thread", "session_search", "trigger_info", "trigger", "delete_trigger",
-  "wait_until", "list_waits", "cancel_wait", "check_back", "board_add", "board_list", "board_update", "propose_profile", "propose_model", "propose_team_memory", "skills_list",
+  "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "board_add", "board_list", "board_update", "propose_profile", "propose_model", "skills_list",
   "skill_manage", "run_workflow", "workflow_edit", "mcp_server", "app_settings", "list_unread_notifications", "mark_notifications_read", "generate_video", "generate_speech",
 ]);
 

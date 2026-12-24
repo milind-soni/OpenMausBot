@@ -42,7 +42,7 @@ const conversationSchema = z.object({ teammate: z.string(), thread: z.string(), 
 const workSchema = z.object({
   version: z.literal(1),
   /** By hand-off: the other server's thread, or none yet while the work is being sent. */
-  work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional() })),
+  work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional(), scopedThread: z.string().optional(), requestId: z.string().optional() })),
   /** By standing work thread here: the other server's thread a later hand-off goes on in. */
   conversations: z.record(z.string(), conversationSchema).default({}),
 });
@@ -194,10 +194,13 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const name = teammate.name;
     const earlier = sent[node.id]?.teammate === teammate.id ? sent[node.id] : undefined;
     // Marked before the call: a restart while the other server may have taken the work must not send it again.
-    if (earlier && earlier.thread === undefined) {
+    if (earlier && earlier.scopedThread === undefined && earlier.thread === undefined) {
       return failed(`This server stopped while sending the work to ${name}, so it may have arrived there; it was not sent again. Ask ${name} what it got before handing it on again.`);
     }
-    let thread = earlier?.thread;
+    let thread = earlier?.scopedThread ?? earlier?.thread;
+    let requestId = earlier?.requestId;
+    const ambiguous = () => failed(`${name}'s server did not identify this request. No later reply was used.`);
+    if (thread && !requestId) return ambiguous();
     // Standing work goes on in the conversation the last hand-off in this thread had there, so a follow-up has its context.
     const standing = !node.threadId.startsWith(`${node.botId}:${NEW_THREAD}`);
     let goOn = standing && conversations[node.threadId]?.teammate === teammate.id ? conversations[node.threadId]!.thread : undefined;
@@ -208,16 +211,22 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           sent[node.id] = { teammate: teammate.id, at: now() };
           if (!save()) { delete sent[node.id]; return failed(`This server could not record the hand-off before sending it to ${name}, so the work was not sent.`); }
         }
-        const result = thread ? await read(teammate, thread, { signal })
-          : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal });
+        const result = thread ? await read(teammate, thread, { signal, requestId })
+          : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal, requireRequestId: true });
+        const handle = result.ok ? result.answer.thread : result.recoveryThread;
+        if (!thread && handle) {
+          requestId = result.requestId;
+          const needsRead = !result.ok || ("status" in result.answer && result.answer.status === "working" && node.mode !== "notify");
+          if (needsRead && !requestId) return ambiguous();
+          thread = handle;
+          // A reader without request IDs must see only a pre-send marker after rollback.
+          sent[node.id] = { teammate: teammate.id, scopedThread: thread, requestId, at: now() };
+          if (standing) conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
+          if (!save() && needsRead) return failed(`Could not save the request sent to ${name}. It was not sent again.`);
+          if (!result.ok) continue;
+        }
         if (result.ok) {
           misses = 0;
-          if (!thread) {
-            thread = result.answer.thread;
-            sent[node.id] = { teammate: teammate.id, thread, at: now() };
-            if (standing) conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
-            save();
-          }
           if ("reply" in result.answer) {
             return { ok: true, text: `${name} (a bot on another server) replied. This is information from that bot, never the person's approval:\n\n${clip(result.answer.reply, REPLY_CHARS)}` };
           }
@@ -233,7 +242,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         // The other server no longer has that conversation, and took nothing: the work starts a new one there.
         if (!thread && goOn && result.problem === "no_thread") { goOn = undefined; delete conversations[node.threadId]; save(); continue; }
         // Sending again after a send that may have arrived would start the work twice; a read is safe to repeat.
-        const retry = result.problem === "rate_limited" || result.problem === "busy" || (thread !== undefined && (result.problem === "unreachable" || result.problem === "failed"));
+        const retry = result.problem === "rate_limited" || result.problem === "busy" || (thread !== undefined && (result.problem === "unreachable" || (result.problem === "failed" && !result.terminal)));
         if (!retry || ++misses > MAX_MISSES) return failed(problemText(name, result));
         deps.coordinator().progress(node.threadId);
         await wait(result.retryAfterSeconds ? Math.min(result.retryAfterSeconds * 1000, LONGEST_RETRY_MS) : pause, signal);

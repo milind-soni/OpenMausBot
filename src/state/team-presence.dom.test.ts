@@ -20,7 +20,7 @@ import { HereDot, ThreadPresenceFaces } from "@/components/TeamPresence";
 import { SidebarPeople } from "@/components/SidebarPeople";
 import { setLocale } from "@/lib/i18n";
 import { publishLiveFrame, publishMissedFrames } from "@/lib/live-events";
-import { initialState, StoreContext, type AppState, type Bot } from "./store";
+import { initialState, reducer, StoreContext, type AppState, type Bot } from "./store";
 import { setTeamPeople, type TeamPeople } from "./team-people";
 import { sharedThreadOf, useTeamPresence } from "./team-presence";
 
@@ -64,7 +64,19 @@ describe("the conversation the server is told about", () => {
     expect(sharedThreadOf(state({ bots: [bot({ threadId: "ben-own" })] }))).toBeNull();
     expect(sharedThreadOf(state({ bots: [bot({ defaultBot: { person: BEN.email } })] }))).toBeNull();
     expect(sharedThreadOf(state({ selectedId: "g1", groups: [{ id: "g1", threadId: "room-1" }] as AppState["groups"] }))).toBe("room-1");
+    const feed = { ...state({ selectedId: "g1", groups: [{ id: "g1", threadId: "main", tasks: [{ threadId: "side" }] }] as AppState["groups"] }), feed: true };
+    expect(sharedThreadOf(feed)).toBeNull();
+    expect(sharedThreadOf({ ...feed, panel: { kind: "group", ownerId: "g1", threadId: "side" } })).toBe("side");
+    expect(sharedThreadOf({ ...feed, panel: { kind: "bot", ownerId: "scout", threadId: "ben-own" } })).toBeNull();
     expect(sharedThreadOf(state({ activeView: "routines" }))).toBeNull();
+    expect(sharedThreadOf(state({ newChat: { session: 1, botId: "scout", held: [] } }))).toBeNull();
+    expect(sharedThreadOf(state({ newChat: { session: 1, botId: "other", held: [] } }))).toBe("scout-main");
+  });
+
+  it("stays nothing when a blank chat replaces a pending switch to a private chat", () => {
+    const switching = state({ bots: [bot({ switchingTo: "ben-own" })] });
+    expect(sharedThreadOf(switching)).toBeNull();
+    expect(sharedThreadOf(reducer(switching, { type: "newTask", botId: "scout" }))).toBeNull();
   });
 
   it("is sent when it changes, and as no conversation in a private chat", async () => {

@@ -20,10 +20,11 @@ function around(template, name) {
 
 /** The page the main window shows when the background server never came up, in `text`'s language. */
 /** `keepTrying`: this computer is an always-on home, so the app tries again by itself; the page says so in one line. */
-export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false }, text = nativeText.englishText) {
+/** `restore`: the start was installing a restored backup and did not finish; said in place of the usual reason. */
+export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false, restore = null }, text = nativeText.englishText) {
   const serverLogPath = path.join(logDir, "server.log");
   const serverLogHref = pathToFileURL(serverLogPath).href;
-  const reason = text.t(allPortsOccupied ? "native.dialog.serverFailed.portsTaken" : "native.dialog.serverFailed.slow");
+  const reason = restore ?? text.t(allPortsOccupied ? "native.dialog.serverFailed.portsTaken" : "native.dialog.serverFailed.slow");
   const [before, after] = around(text.t("native.dialog.serverFailed.keepsHappening"), "log");
   return (
     "data:text/html;charset=utf-8," +

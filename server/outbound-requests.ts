@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ConnectorCall } from "../shared/outbound.ts";
+import { returnsFileLink, type ConnectorCall } from "../shared/outbound.ts";
 import { describeTool } from "./activity.ts";
+
+/** The most code the card shows in full. A longer run is refused (server/outbound-hold.ts): the person approves what they can read. */
+export const CODE_SHOWN_MAX = 20_000;
 
 export type OutboundAnswer = "allow" | "deny" | "timeout";
 
@@ -84,7 +87,10 @@ export function outboundCard(outboundCalls: CardCall[]): { app: string | null; c
     const described = calls[index];
     const files = call.files?.length ? `\nUploads ${call.files.map((file) => `${file.name} (${file.path}, ${fileSize(file.bytes)})`).join("; ")}` : "";
     const argsText = call.arguments === undefined ? "" : JSON.stringify(call.arguments);
-    return `${described.app ? `${described.app} · ` : ""}${described.label}${files}${argsText ? `\n${argsText.slice(0, 400)}${argsText.length > 400 ? "… [arguments truncated]" : ""}` : ""}`;
+    // Code is shown whole (the hold refuses a run longer than it shows): the person approves it by reading it.
+    const shown = call.code ? CODE_SHOWN_MAX : 400;
+    const link = returnsFileLink(call.slug) ? "\nGives the bot a link to the file that opens for anyone who has the link" : "";
+    return `${described.app ? `${described.app} · ` : ""}${described.label}${files}${link}${argsText ? `\n${argsText.slice(0, shown)}${argsText.length > shown ? "… [arguments truncated]" : ""}` : ""}`;
   }).join("\n\n");
   return { app: calls[0]?.app ?? null, calls, summary };
 }

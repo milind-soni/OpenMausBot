@@ -55,17 +55,18 @@ let pageMic: "allowed" | "refused" | undefined;
 let liveKey: string;
 let microphone: "allowed" | "refused";
 
-function desktopApp(platform: Platform, page: "this-computer" | "my-cloud"): { bridge: Bridge; desktop: Desktop } {
+function desktopApp(platform: Platform, page: "this-computer" | "my-cloud", roomSpeech = false): { bridge: Bridge; desktop: Desktop } {
   let bridge: Bridge | undefined;
   runInNewContext(PRELOAD, {
     process: { platform, argv: [`--omb-local-origin=${LOCAL_ORIGIN}`] },
+    navigator: { userActivation: { isActive: false } },
     location: { origin: page === "this-computer" ? LOCAL_ORIGIN : CLOUD_ORIGIN },
     TextEncoder,
     localStorage: { getItem: () => null },
     require: () => ({
       webUtils: {},
       contextBridge: { exposeInMainWorld: (_name: string, value: Bridge) => { bridge = value; } },
-      ipcRenderer: { on() {}, removeListener() {}, send() {}, invoke: async (channel: string, ...args: unknown[]) => answer(channel, args) },
+      ipcRenderer: { sendSync: (channel: string) => roomSpeech && channel === "room-speech:available", on() {}, removeListener() {}, send() {}, invoke: async (channel: string, ...args: unknown[]) => answer(channel, args) },
     }),
   });
   const capabilities = desktopCapabilities({ platform, remote: page === "my-cloud", env: {}, homeDir: "/Users/ada" });
@@ -366,6 +367,19 @@ describe("calling a bot off the Mac", () => {
     expect(callButton()?.getAttribute("aria-label")).toBe("Call Ada");
   });
 
+  it("offers a selected Mac room without granting general speech or starting without a gesture", async () => {
+    const remote = desktopApp("darwin", "my-cloud", true);
+    open(remote);
+    roomHeader(CLOUD);
+    expect(callButton()?.getAttribute("aria-label")).toBe("Call Standup");
+    expect(remote.bridge.speechStart).toBeUndefined();
+    expect(remote.bridge.onSpeechTranscript).toBeUndefined();
+    expect(await remote.bridge.roomSpeech!.begin("sample", "room", "thread")).toBe(false);
+    expect(invoked.some(({ channel }) => channel === "room-speech:call")).toBe(false);
+    expect(desktopApp("win32", "my-cloud", true).bridge.roomSpeech).toBeUndefined();
+    expect(desktopApp("darwin", "this-computer", true).bridge.roomSpeech).toBeUndefined();
+  });
+
   it("shows a room's call button only on this computer's own page, and asks for a Fish Audio key on Linux", () => {
     roomHeader(CLOUD);
     expect(callButton()).toBeNull();
@@ -388,5 +402,41 @@ describe("calling a bot off the Mac", () => {
     open(desktopApp("darwin", "this-computer"));
     roomHeader(THIS_COMPUTER);
     expect(callButton()?.getAttribute("aria-label")).toBe("Call Standup");
+  });
+});
+
+describe("meeting setup on this Mac", () => {
+  it("opens each blocked pane once, rechecks on return and only then creates a meeting", async () => {
+    const app = desktopApp("darwin", "this-computer");
+    const access = vi.fn().mockResolvedValueOnce("mic").mockResolvedValueOnce("speech").mockResolvedValueOnce("dictation").mockResolvedValue("ready");
+    app.bridge.meetingAccess = access;
+    open(app);
+    roomHeader(THIS_COMPUTER);
+    press(callButton());
+    for (const pane of ["mic", "speech", "dictation"]) {
+      await vi.waitFor(() => expect(invoked).toContainEqual({ channel: "perm:open-settings", args: [pane] }));
+      expect(requests).toHaveLength(0);
+      window.dispatchEvent(new Event("focus"));
+    }
+    await vi.waitFor(() => expect(requests.filter(r => r.path === "/api/groups/room/meetings")).toHaveLength(1));
+    expect(access).toHaveBeenCalledTimes(4);
+  });
+
+  it("offers one picker for four bots, preserves saved voices and filters by language", async () => {
+    open(desktopApp("darwin", "this-computer"));
+    const members = ["Hazel", "Orbit", "Mochi", "Pesto"].map((name, i) => ({ ...ada, name, id: name, voice: i === 2 ? "Samantha" : undefined }));
+    const voices = ["Alice", "Bells", "Daniel", "Samantha", "Karen", "Moira"].map(id => ({ id, label: id, description: id === "Alice" ? "it_IT" : "en_US" }));
+    vi.stubGlobal("fetch", async () => Response.json({ voices }));
+    const config = { tts: { configured: true, provider: "system" } } as AppState["config"];
+    flushSync(() => root.render(createElement(Page, { config, children: createElement(GroupCallButton, { group: room, members }) })));
+    press(callButton());
+    const picks = () => [...document.querySelectorAll("dialog select")].map(el => (el as HTMLSelectElement).value);
+    await vi.waitFor(() => expect(new Set(picks())).toEqual(new Set(["Daniel", "Karen", "Moira", "Samantha"])));
+    expect(picks()[2]).toBe("Samantha");
+    const input = document.querySelector<HTMLInputElement>("dialog input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "it-IT");
+    flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+    expect(document.querySelectorAll("dialog select option")).toHaveLength(8);
+    expect(document.querySelector("dialog")?.textContent).toContain("Start meeting");
   });
 });

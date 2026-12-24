@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CATCH_UP_MS, CATCH_UP_STAGGER_MS, CATCH_UP_STAGGER_STEPS, passedOccurrences, planOccurrence, staggered } from "./routine-catch-up.ts";
+import { CATCH_UP_MS, CATCH_UP_STAGGER_MS, CATCH_UP_STAGGER_STEPS, catchUpWindowMs, passedOccurrences, planOccurrence, runsDueOccurrence, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts";
 import { nextOccurrence, type RoutineSchedule } from "./routine-schedules.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -89,5 +89,66 @@ describe("what a due routine does", () => {
     expect(staggered(START, 3)).toEqual({ retryAt: START + 3 * CATCH_UP_STAGGER_MS });
     expect(staggered(START, CATCH_UP_STAGGER_STEPS)).toEqual({});
     expect(staggered(START, 2 * CATCH_UP_STAGGER_STEPS - 1)).toEqual({ retryAt: START + (CATCH_UP_STAGGER_STEPS - 1) * CATCH_UP_STAGGER_MS });
+  });
+});
+
+describe("what a routine does about what it missed while offline", () => {
+  const policy = (schedule: RoutineSchedule, first: number, now: number, misfire: "skip" | "catch_up", catchUpMaxMinutes?: number, heldUp = false) =>
+    planOccurrence({ schedule, nextRunAt: first, misfire, ...(catchUpMaxMinutes === undefined ? {} : { catchUpMaxMinutes }) }, now, false, heldUp);
+
+  it("skips what it missed on one row the owner has already seen, and runs nothing", () => {
+    const skipped = policy(interval(60), START + HOUR, START + 4 * HOUR + 10 * MINUTE, "skip");
+    expect(skipped).toMatchObject({ scheduledFor: START + HOUR, through: START + 4 * HOUR, count: 4, late: false });
+    expect(skipped.fields).toMatchObject({ status: "missed", seenAt: START + 4 * HOUR + 10 * MINUTE, errorCode: "routines.server.missedMany",
+      skipped: { count: 4, firstAt: START + HOUR, lastAt: START + 4 * HOUR } });
+    expect(skipped.fields.skipped).not.toHaveProperty("told");
+    expect(skipped.older).toBeUndefined();
+  });
+
+  it("still runs a run the scheduler only got to late, a limit reset, and one inside the two-minute grace", () => {
+    expect(policy(interval(60), START + HOUR, START + 3 * HOUR + 10 * MINUTE, "skip", undefined, true)).toMatchObject({ scheduledFor: START + 3 * HOUR, fields: {}, late: true });
+    const reset = { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule;
+    expect(policy(reset, START, START + 3 * DAY, "skip")).toMatchObject({ scheduledFor: START, fields: {} });
+    expect(policy(interval(60), START + HOUR, START + HOUR + 90_000, "skip")).toMatchObject({ scheduledFor: START + HOUR, fields: {}, late: false });
+  });
+
+  it("runs a limit reset however late, even when the scheduler only got to it late", () => {
+    const reset = { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule;
+    const held = policy(reset, START, START + 13 * HOUR, "catch_up", undefined, true);
+    expect(held).toMatchObject({ scheduledFor: START }); expect(held.fields).toEqual({});
+    expect(runsDueOccurrence({ schedule: reset, nextRunAt: START, misfire: "catch_up" }, START + 13 * HOUR, true)).toBe(true);
+  });
+
+  it("runs the newest missed occurrence only while it is inside the window the routine chose", () => {
+    const daily = cron("0 9 * * *"), first = Date.parse("2026-11-16T09:00:00Z");
+    expect(policy(daily, first, first + 30 * MINUTE, "catch_up", 30).fields).toEqual({});
+    const tooLate = policy(daily, first, first + 30 * MINUTE + 1, "catch_up", 30);
+    expect(tooLate).toMatchObject({ late: false, fields: { status: "missed", errorCode: "routines.server.missedTooLateMinutes", errorParams: { minutes: 30 } } });
+    expect(tooLate.fields).not.toHaveProperty("seenAt");
+    expect(policy(daily, first, first + 13 * HOUR, "catch_up").fields).toMatchObject({ errorCode: "routines.server.missedTooLate", errorParams: { hours: 12 } });
+  });
+
+  it("answers whether a due occurrence still runs, and whether a late script is left alone", () => {
+    const due = { schedule: interval(60), nextRunAt: START + HOUR, misfire: "catch_up" as const };
+    expect(catchUpWindowMs(due)).toBe(CATCH_UP_MS);
+    expect(catchUpWindowMs({ ...due, misfire: "skip" })).toBeNull();
+    expect(catchUpWindowMs({ ...due, catchUpMaxMinutes: 30 })).toBe(30 * MINUTE);
+    expect(catchUpWindowMs({ ...due, schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset", at: START } as RoutineSchedule })).toBe(Infinity);
+    expect(willCatchUp(due, START + 2 * HOUR)).toBe(true);
+    expect(willCatchUp(due, START + 14 * HOUR)).toBe(true);
+    expect(willCatchUp({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
+    expect(willCatchUp({ ...due, nextRunAt: null }, START + 2 * HOUR)).toBe(false);
+    // What the scheduler runs is the newest occurrence passed, as the plan decides it, not the oldest one still due.
+    expect(runsDueOccurrence(due, START + 2 * HOUR)).toBe(true);
+    expect(runsDueOccurrence(due, START + 14 * HOUR)).toBe(true);
+    expect(runsDueOccurrence({ ...due, catchUpMaxMinutes: 30 }, START + 2 * HOUR + 45 * MINUTE)).toBe(false);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + HOUR + 90_000)).toBe(true);
+    expect(runsDueOccurrence({ ...due, misfire: "skip" }, START + 2 * HOUR, true)).toBe(true);
+    expect(runsDueOccurrence({ ...due, nextRunAt: null }, START + 2 * HOUR)).toBe(false);
+    expect(skipsLateScript({ ...due, script: { code: "x" } }, START + 2 * HOUR)).toBe(false);
+    expect(skipsLateScript({ ...due, script: { code: "x" }, misfire: "skip" }, START + 2 * HOUR)).toBe(true);
+    expect(skipsLateScript({ ...due, script: { code: "x" }, misfire: "skip" }, START + 2 * HOUR, true)).toBe(false);
+    expect(skipsLateScript({ ...due, misfire: "skip" }, START + 2 * HOUR)).toBe(false);
   });
 });

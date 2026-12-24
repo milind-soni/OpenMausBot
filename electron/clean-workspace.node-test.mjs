@@ -19,7 +19,7 @@ function computer(t, { frozen = { v: 1, at: 1, cloud: CLOUD } } = {}) {
   const parent = mkdtempSync(join(tmpdir(), "omb-clean-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const dataDir = join(parent, ".openmausbot");
-  const w = { dataDir, cleanDir: cleanWorkspaceDir(dataDir), running: dataDir, swaps: [], requests: [], swapFails: false, changes: 0 };
+  const w = { dataDir, cleanDir: cleanWorkspaceDir(dataDir), running: dataDir, swaps: [], requests: [], bodies: [], swapFails: false, changes: 0 };
   mkdirSync(dataDir, { recursive: true });
   w.write = (name, text) => { writeFileSync(join(dataDir, name), text); };
   w.clean = createCleanWorkspace({
@@ -27,7 +27,7 @@ function computer(t, { frozen = { v: 1, at: 1, cloud: CLOUD } } = {}) {
     swap: async (dir, how) => { w.swaps.push(dir); if (how) w.hows = [...(w.hows ?? []), how]; if (w.swapFails) return { ok: false, error: "switch-failed" }; await new Promise((resolve) => setImmediate(resolve)); w.running = dir; return { ok: true }; },
     changed: () => { w.changes++; },
   });
-  w.request = async (route, init) => { w.requests.push([w.running, (init?.method ?? "GET").toUpperCase(), route]); return json({ frozen: w.running === dataDir && Boolean(frozen) }); };
+  w.request = async (route, init) => { w.requests.push([w.running, (init?.method ?? "GET").toUpperCase(), route]); w.bodies.push([route, init?.body]); return json({ frozen: w.running === dataDir && Boolean(frozen) }); };
   if (frozen) w.write("moved.json", JSON.stringify(frozen));
   w.write("environment-id", "own-copy-id\n");
   return w;
@@ -259,14 +259,19 @@ test("a Cloud that's gone still brings this computer home from the clean workspa
   assert.equal(w.journal.phase, "back");
 });
 
-test("forgetting the copy reaches the frozen copy only, and never empties the clean workspace", async (t) => {
-  const w = moved(t, { state: ready(), journal: done({ doneAt: 2, version: "0.1.141" }) });
-  await w.clean.enter();
-  writeFileSync(join(w.cleanDir, "made-here.txt"), "mine");
-  await w.main.kick();
-  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [[w.dataDir, "POST", "/api/move/forget"]]);
-  assert.deepEqual(onClean(w), []);
-  assert.equal(readFileSync(join(w.cleanDir, "made-here.txt"), "utf8"), "mine");
+test("long after the move, with My Cloud paid for, nothing asks this computer's copy to be deleted, whichever folder's server runs", async (t) => {
+  for (const clean of [false, true]) {
+    const w = moved(t, { state: ready(), journal: done({ doneAt: 2, version: "0.1.141" }) });
+    if (clean) { await w.clean.enter(); writeFileSync(join(w.cleanDir, "made-here.txt"), "mine"); }
+    writeFileSync(join(w.dataDir, "bots.json"), "[]");
+    for (let pass = 0; pass < 3; pass++) await w.main.kick();
+    assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), []);
+    assert.deepEqual(w.requests.filter(([, method]) => method === "DELETE"), []);
+    assert.equal(w.journal.phase, "done");
+    assert.equal(w.journal.forgot, undefined);
+    assert.equal(existsSync(join(w.dataDir, "bots.json")), true);
+    if (clean) { assert.deepEqual(onClean(w), []); assert.equal(readFileSync(join(w.cleanDir, "made-here.txt"), "utf8"), "mine"); }
+  }
 });
 
 test("a clean workspace's first config carries the language and that the setup was seen, nothing else", () => {
@@ -404,11 +409,12 @@ test("a named local environment is never forgotten in place of this computer's c
   w.running = workFolder(w);
   await w.main.kick();
   assert.deepEqual(onWork(w), []);
-  assert.equal(w.journal.forgot, undefined, "deleted later, from the copy itself");
-  assert.equal(w.journal.version, "0.1.140", "the top-up waits too");
+  assert.equal(w.journal.forgot, undefined);
+  assert.equal(w.journal.version, "0.1.140", "the top-up waits");
   w.running = w.dataDir;
   await w.main.kick();
-  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [[w.dataDir, "POST", "/api/move/forget"]]);
+  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [], "its own copy is never deleted either");
+  assert.equal(w.journal.forgot, undefined);
 });
 
 test("a workspace opened in the background (together with My Cloud) starts only if it exists, and tells the swap to leave the window alone", async (t) => {

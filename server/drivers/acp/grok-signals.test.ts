@@ -115,7 +115,7 @@ describe("Grok's rate-limit stop", () => {
     expect(of(events, "turn.completed")).toEqual([expect.objectContaining({ ok: false, stopReason: "quota" })]);
     const [error] = of(events, "runtime.error");
     expect(error).toMatchObject({ limit: "engine" });
-    expect(error!.message).toMatch(/^This Grok account has reached its usage limit/);
+    expect(error!.message).toMatch(/^Your Grok usage limit is used up/);
   };
 
   it.each([["the notification alone", "never"], ["the JSON-RPC error reply", "rate-limit-error"], ["the reply's own stop", "after"]])(
@@ -154,10 +154,10 @@ describe("Grok's rate-limit words", () => {
 
   it("still reads its own usage-limit wording, and a bare rate-limit stop, as the account's quota", () => {
     const limit = said("Rate limited: you have reached your usage limit");
-    expect(limit.facts.message).toMatch(/^This Grok account has reached its usage limit/);
+    expect(limit.facts.message).toMatch(/^Your Grok usage limit is used up/);
     expect(limit.acpUsageLimit).toBe(true);
     const bare = said("Rate limited");
-    expect(bare.facts.message).toMatch(/^This Grok account has reached its usage limit/);
+    expect(bare.facts.message).toMatch(/^Your Grok usage limit is used up/);
     expect(bare.acpUsageLimit).toBe(true);
   });
 });

@@ -429,10 +429,9 @@ describe("TranscriptImageQueueProvider integration", () => {
     });
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
-    // Opening directly from ScreenFrame starts on item 5 of 5.
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>(`button[aria-label="Preview Bot's screen"]`)!.click();
-    });
+    const thumbnail = container.querySelector<HTMLButtonElement>(`button[aria-label="Preview MausBot's screen"]`)!;
+    expect(thumbnail.textContent).toContain("MausBot's screen");
+    await act(async () => { thumbnail.click(); });
     expect(dialog().textContent).toContain("5 of 5");
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -607,7 +606,7 @@ describe("TranscriptImageQueueProvider integration", () => {
 
     const container = await renderTree(createElement(LiveWrapper));
     await act(async () => {
-      container.querySelector<HTMLButtonElement>(`button[aria-label="Preview Bot's screen"]`)!.click();
+      container.querySelector<HTMLButtonElement>(`button[aria-label="Preview MausBot's screen"]`)!.click();
     });
     const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog().textContent).toContain("Bot's screen");

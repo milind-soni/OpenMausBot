@@ -6,7 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GithubSignInStatus } from "../../../shared/github-sign-in";
 
 const sent = vi.hoisted(() => [] as Array<{ path: string; init?: RequestInit }>);
-const route = vi.hoisted(() => ({ refuse: false }));
+const route = vi.hoisted(() => ({
+  refuse: false,
+  connected: true,
+  failDismiss: false,
+  holdDismiss: null as null | { resolve?: () => void },
+}));
 vi.mock("@/state/store", () => ({
   api: vi.fn(async (path: string, init?: RequestInit) => {
     sent.push({ path, init });
@@ -14,7 +19,12 @@ vi.mock("@/state/store", () => ({
       const { ApiError } = await import("@/state/api");
       throw new ApiError("This GitHub sign-in is someone else's.", 403);
     }
-    return { connected: true };
+    if (path.endsWith("/dismiss")) {
+      if (route.holdDismiss) await new Promise<void>((resolve) => { route.holdDismiss!.resolve = resolve; });
+      if (route.failDismiss) throw new Error("Dismiss failed");
+      return { dismissed: true };
+    }
+    return { connected: route.connected };
   }),
 }));
 
@@ -34,7 +44,7 @@ const message = (status: "required" | "connected" = "required", extra = {}) => (
 
 let root: Root | null = null;
 let host: HTMLElement;
-beforeEach(() => { setLocale("en"); sent.length = 0; route.refuse = false; reads.length = 0; host = document.createElement("div"); document.body.append(host); });
+beforeEach(() => { setLocale("en"); sent.length = 0; route.refuse = false; route.connected = true; route.failDismiss = false; route.holdDismiss = null; reads.length = 0; host = document.createElement("div"); document.body.append(host); });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; });
 
 const reads: string[] = [];
@@ -142,4 +152,37 @@ it("an open card asks for the sign-in once; one set aside or already connected a
     expect(cardStatusCalls()).toBe(0);
   }
   expect(host.textContent).toContain("GitHub · Connected");
+});
+
+it("calls onSettled only when status reports connected, guards duplicate dismisses, and surfaces dismiss errors", async () => {
+  const { GithubChatCard } = await import("./GithubChatCard");
+  const makeStore = (status: GithubSignInStatus) => createGithubSignInStore({
+    api: async () => status,
+    timers: { set: () => null, clear: () => {} },
+  });
+
+  route.connected = false;
+  const onSettled = vi.fn();
+  root = createRoot(host);
+  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore(SIGNED_OUT), onSettled })); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(onSettled).not.toHaveBeenCalled();
+
+  route.holdDismiss = {};
+  sent.length = 0;
+  await act(async () => { button("Not now")!.click(); button("Not now")!.click(); });
+  expect(sent.filter((call) => call.path.endsWith("/dismiss"))).toHaveLength(1);
+  route.failDismiss = true;
+  await act(async () => { route.holdDismiss!.resolve!(); await Promise.resolve(); await Promise.resolve(); });
+  expect(host.querySelector("[role='alert']")?.textContent).toContain("Dismiss failed");
+  expect(onSettled).not.toHaveBeenCalled();
+
+  route.holdDismiss = null;
+  route.failDismiss = false;
+  route.connected = true;
+  await act(async () => root!.unmount());
+  root = createRoot(host);
+  await act(async () => { root!.render(createElement(GithubChatCard, { botId: "chief", threadId: "t1", message: message(), store: makeStore({ state: "signed-in", login: "octo", source: "mausbot", scopes: [], checkedAt: 1 }), onSettled })); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(onSettled).toHaveBeenCalledTimes(1);
 });

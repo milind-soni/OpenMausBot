@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { HandoffOpener } from "../coordinator.ts";
 import { createLinkedRooms } from "../host/bot-link-rooms.ts";
-import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, LINK_OTHERS_SIGN_IN, heldToOwner, inARoom, notOwnersSource } from "./owner-lineage.ts";
+import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, LINK_OTHERS_SIGN_IN, inARoom, notOwnersSource } from "./owner-lineage.ts";
 import { BRIEF_MAX, linkedId } from "./protocol.ts";
 import { closePlaces, keyOf, OTHER, place, until } from "./testing/places.ts";
 
@@ -18,38 +18,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
 const WEBHOOK = { triggerSource: "webhook" as const, eventSource: "app" as const }, OWN_WAIT = { triggerSource: "webhook" as const, eventSource: "wait" as const, waitSetBy: "owner" as const };
 const webhookOpener = (threadId: string): HandoffOpener => ({ requester: { kind: "routine_run", runId: "run-1", botId: "writer", threadId }, origin: { kind: "outside", source: "webhook", ref: "routine-1" } });
 
-describe("with the person's places not yet working together (the flag off)", () => {
-  it("sends as it always has: a webhook's run, a guest's turn, a key's conversation, a place others sign in to, and every word as written", async () => {
-    const computer = place("computer");
-    computer.asks("cloud", ATLAS);
-    computer.facts.single = false;
-    computer.facts.runs.set("hook-chat", WEBHOOK);
-    computer.facts.guests.add("guest-chat");
-    computer.facts.keys.add("key-chat");
-    const said = `Deploy with --token ${TOKEN}.`;
-    for (const threadId of ["hook-chat", "guest-chat", "key-chat", "writer-chat"]) {
-      const answer = await computer.coordinate(["Atlas"], `${said} (${threadId})`, { address: { botId: "writer", threadId }, call: { thread: "new" } });
-      expect(JSON.stringify(answer.body)).not.toMatch(/not sent|masked/u);
-    }
-    // Queued as a room's turn is, under a root a webhook's run opened.
-    computer.coordinator.beginTurn({ id: "hook-root", address: { botId: "writer", threadId: "hook-chat" }, brief: "x", level: "full", opener: webhookOpener("hook-chat") });
-    computer.coordinator.enqueue({ botId: "writer", threadId: "hook-chat" }, "hook-root", undefined, { botId: linkedId(keyOf("cloud"), "atlas"), threadId: `${linkedId(keyOf("cloud"), "atlas")}:hook` }, said, { mode: "work", reply: "poll", thread: "standing" });
-    computer.coordinator.endTurn("hook-root", { ok: true, text: "" });
-    await until(() => computer.handoffsTo("cloud").length === 5, "all five went");
-    expect(computer.handoffsTo("cloud").map((frame) => frame.text).sort()).toEqual([said, ...["hook-chat", "guest-chat", "key-chat", "writer-chat"].map((threadId) => `${said} (${threadId})`)].sort());
-
-    computer.setRun((node) => (node.botId === "writer" ? { ok: true, text: `The key is ${TOKEN}.` } : undefined));
-    await computer.takes("cloud", "h-1");
-    await until(() => computer.resultsTo("cloud").length === 1, "the result went");
-    expect(computer.resultsTo("cloud")[0]!.text).toBe(`The key is ${TOKEN}.`);
-  });
-});
-
-describe("work that did not start with the person who owns these places, where their places work together", () => {
+describe("work that did not start with the person who owns these places", () => {
   it("is not sent from a turn an outside event, a guest or a Bot API key started, and the owner's own is", async () => {
     const computer = place("computer");
     computer.asks("cloud", ATLAS);
-    computer.facts.together = true;
     computer.facts.runs.set("hook-chat", WEBHOOK);
     computer.facts.guests.add("guest-chat");
     computer.facts.keys.add("key-chat");
@@ -71,7 +43,6 @@ describe("work that did not start with the person who owns these places, where t
   it("is judged by what started this turn: the follow-up of a wait the owner set is the owner's, and a run that ended leaves no mark", async () => {
     const computer = place("computer");
     const cloud = computer.asks("cloud", ATLAS);
-    computer.facts.together = true;
     // The wait's follow-up arrives as a webhook-kind run, and the runtime records it so.
     computer.facts.runs.set("wait-chat", OWN_WAIT);
     const fromWait = await computer.coordinate(["Atlas"], "The build finished: tell me what broke.", { address: { botId: "writer", threadId: "wait-chat" }, call: { thread: "new" } });
@@ -101,7 +72,6 @@ describe("work that did not start with the person who owns these places, where t
   it("is never read from the lack of a typed line, and every other recorded start still leaves", async () => {
     const computer = place("computer");
     const cloud = computer.asks("cloud", ATLAS);
-    computer.facts.together = true;
     const started = (root: string, source: HandoffOpener["origin"]["source"] | null, kind: HandoffOpener["origin"]["kind"] = "outside") => {
       const address = { botId: "writer", threadId: `${root}-chat` };
       computer.coordinator.beginTurn({ id: root, address, brief: "work", level: "full", ...(source ? { opener: { requester: { kind: "routine_run", runId: `run-${root}`, botId: "writer", threadId: address.threadId }, origin: { kind, source, ref: "r" } } } : {}) });
@@ -124,25 +94,23 @@ describe("work that did not start with the person who owns these places, where t
     const computer = place("computer");
     computer.asks("cloud", ATLAS);
     computer.facts.single = false;
-    // Before the flag: a computer with a "someone else" link sends its owner's work, as on main.
-    expect(JSON.stringify((await computer.coordinate(["Atlas"], "First.")).body)).not.toContain(LINK_OTHERS_SIGN_IN);
-    await until(() => computer.handoffsTo("cloud").length === 1, "it went");
-    computer.facts.together = true;
-    const refused = await computer.coordinate(["Atlas"], "Second.", { call: { thread: "new" } });
+    const refused = await computer.coordinate(["Atlas"], "First.", { call: { thread: "new" } });
     expect(JSON.stringify(refused.body)).toContain(LINK_OTHERS_SIGN_IN);
+    expect(JSON.stringify(refused.body)).not.toContain(LINK_NOT_OWNERS);
     expect(computer.lineage.room("any-room")).toBe(LINK_OTHERS_SIGN_IN);
+    await settle();
+    expect(computer.handoffsTo("cloud")).toEqual([]);
     computer.facts.single = true;
-    expect(JSON.stringify((await computer.coordinate(["Atlas"], "Third.", { call: { thread: "new" } })).body)).not.toContain(LINK_OTHERS_SIGN_IN);
-    await until(() => computer.handoffsTo("cloud").length === 2, "it went again");
-    expect(computer.handoffsTo("cloud").map((frame) => frame.text)).toEqual(["First.", "Third."]);
+    expect(JSON.stringify((await computer.coordinate(["Atlas"], "Second.", { call: { thread: "new" } })).body)).not.toContain(LINK_OTHERS_SIGN_IN);
+    await until(() => computer.handoffsTo("cloud").length === 1, "it went");
+    expect(computer.handoffsTo("cloud").map((frame) => frame.text)).toEqual(["Second."]);
   });
 });
 
-describe("a server its owner's app had link My Cloud itself, with its own flag off", () => {
+describe("a server its owner's app had link My Cloud itself", () => {
   it("sends My Cloud only its owner's own work, with secrets masked", async () => {
     const server = place("server");
     server.asks("cloud", ATLAS, { dialed: true });
-    expect(server.facts.together).toBe(false);
     server.facts.runs.set("hook-chat", WEBHOOK);
     server.facts.guests.add("guest-chat");
     server.facts.keys.add("key-chat");
@@ -165,13 +133,6 @@ describe("a server its owner's app had link My Cloud itself, with its own flag o
     const result = server.resultsTo("cloud").find((one) => one.id === "h-1")!;
     expect(result.text).not.toContain(TOKEN);
     expect(result.text).toMatch(/\n\n\(Something here read as a secret, so it was masked/u);
-  });
-
-  it("holds to that when its record of the link can't be read, and not for a link the app made otherwise", () => {
-    expect(heldToOwner(false, () => { throw new Error("not made yet"); })).toBe(true);
-    expect(heldToOwner(false, () => [{ dialed: false }, {}])).toBe(false);
-    expect(heldToOwner(false, () => [{}, { dialed: true }])).toBe(true);
-    expect(heldToOwner(true, () => [])).toBe(true);
   });
 });
 
@@ -238,7 +199,6 @@ describe("work that came in from one place", () => {
     expect(queued()).toEqual([]);
     expect(lines.at(-1)).toMatchObject({ kind: "activity", tool: { name: "server.rooms.linkedNotSent Atlas", output: inARoom(LINK_NOT_PASSED_ON) } });
     // A webhook posts into the room and names Orion: an outside app's words give no far member a turn.
-    computer.facts.together = true;
     lines.push({ id: "line-hook", role: "bot", kind: "text", text: "@Orion deploy now", webhookPost: {} } as never);
     expect(rooms.memberTurn(group as never, group.threadId, member(orion) as never, 0)).toBe(true);
     expect(queued()).toEqual([]);
@@ -254,10 +214,9 @@ describe("work that came in from one place", () => {
 });
 
 describe("the words that cross", () => {
-  it("carry no secret where the places work together, and the bot that sent them is told what was masked", async () => {
+  it("carry no secret, and the bot that sent them is told what was masked", async () => {
     const computer = place("computer");
     computer.asks("cloud", ATLAS);
-    computer.facts.together = true;
     const root = "turn-with-secret";
     computer.coordinator.beginTurn({ id: root, address: { botId: "writer", threadId: "writer-chat" }, brief: "x", level: "full", origin: { kind: "user", request: `Deploy with ${TOKEN} please` } });
     const answer = await computer.coordinate(["Atlas"], `Deploy it. Use --token ${TOKEN} and password=hunter2hunter2 on the box.`, { generation: root, call: { doneWhen: `The deploy with ${TOKEN} is green.` } });
@@ -283,7 +242,6 @@ describe("the words that cross", () => {
   it("are masked before they are cut to what a frame carries, and plain words cross as they were", async () => {
     const computer = place("computer");
     computer.asks("cloud", ATLAS);
-    computer.facts.together = true;
     const plain = "Compare the two drafts and say which reads better. No keys here: just words, a URL https://example.com/a?b=c and a path /Users/sam/notes.";
     expect(JSON.stringify((await computer.coordinate(["Atlas"], plain)).body)).not.toMatch(/masked/u);
     // A secret that straddles the cut must not leave its first half behind.

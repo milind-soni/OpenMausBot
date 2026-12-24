@@ -12,6 +12,8 @@ dist-server
 *.tsbuildinfo
 electron/resources/speech-helper
 electron/resources/OpenMausBot Speech.app
+electron/resources/OpenMausBot Pointer.app
+native/pointer/.build
 # stale helper from the removed Teach a skill recorder
 electron/resources/OpenMausBot Recorder.app
 release
