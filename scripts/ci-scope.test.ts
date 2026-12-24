@@ -242,6 +242,12 @@ describe("a pull request's own Linux tests", () => {
     expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only: [] }).jobs).toEqual([]);
   });
 
+  it.each(["server/unusual file.test.ts", "server/a;b.test.ts", "--option.test.ts"])("rejects the selection instead of dropping %s", (name) => {
+    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only });
+    expect(() => select([name])).toThrow(/unsupported path/);
+    expect(() => select(["server/a.test.ts", name])).toThrow(/unsupported path/);
+  });
+
   it("names the test files vite.config.ts includes", () => {
     const config = readFileSync(join(ROOT, "vite.config.ts"), "utf8");
     const globs = [...config.slice(config.indexOf("const include = ["), config.indexOf("];", config.indexOf("const include = ["))).matchAll(/"([^"]+)"/g)].map((match) => match[1]);

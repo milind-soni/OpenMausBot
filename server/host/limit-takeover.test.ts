@@ -1,3 +1,6 @@
+import { acpLimitFacts } from "../drivers/acp/failure-words.ts";
+import { classifyOpenCodeError, openCodeLimitFacts } from "../drivers/acp/opencode-go.ts";
+import { LIMIT_WORDS } from "../drivers/acp/quiet-status.ts";
 import { chosenBackups } from "../automatic-recovery.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -913,4 +916,21 @@ describe("a thread whose image turn uses another model", () => {
     expect(state.current).toEqual(on("manual", "picked"));
     expect(restart().list()).toEqual([]);
   });
+});
+
+it("keeps another OpenCode provider available after a weekly/monthly limit refusal", () => {
+  const from = on("opencode", "zai-coding-plan/glm-5.4");
+  const backup = on("opencode", "cline-pass/glm-5.3-flash");
+  const { instance } = takeover({
+    engines: () => [engine("opencode", "opencode", [from.model, backup.model])],
+    chosen: () => [backup],
+  });
+  const message = "[1310][Weekly/Monthly Limit Exhausted. Your limit will reset tomorrow]";
+  const error = { code: -32603, message, data: { errorName: "APIError" } };
+  const facts = acpLimitFacts({
+    error, message, code: classifyOpenCodeError(error), words: LIMIT_WORDS,
+    scope: (resolve) => resolve(from.model), limitFacts: openCodeLimitFacts,
+  });
+  expect(instance.weighBackups("kai", from, facts?.limit).backups).toEqual([backup]);
+  expect(facts?.limitModels).toEqual([from.model]);
 });

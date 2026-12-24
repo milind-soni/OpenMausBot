@@ -12,12 +12,12 @@ const require = createRequire(import.meta.url);
 export async function bundleCompanion(outdir = join(root, "dist-companion")) {
   rmSync(outdir, { recursive: true, force: true });
   await build({
-    entryPoints: [join(root, "companion/src/index.ts")],
+    entryPoints: { index: join(root, "companion/src/index.ts"), desktop: join(root, "companion/src/e2e/desktop.ts") },
     bundle: true,
     platform: "node",
     target: "node20",
     format: "esm",
-    outfile: join(outdir, "index.js"),
+    outdir,
     // ws falls back to JavaScript when these optional native accelerators
     // are absent. Do not embed the build host's native modules in a release.
     external: ["bufferutil", "utf-8-validate"],

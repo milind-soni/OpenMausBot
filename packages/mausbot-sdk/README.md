@@ -1,12 +1,12 @@
 # @mausbot/sdk
 
-Typed ESM client using standard Fetch. [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/packages/mausbot-sdk/src/index.ts)
+Typed ESM client using standard Fetch. Requires Node 22 or newer. The package is ESM only: `require("@mausbot/sdk")` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so CommonJS code loads it with `await import("@mausbot/sdk")`. Its type declarations use `fetch` and `AbortSignal` types, so TypeScript needs the `DOM` lib or `@types/node`. Prereleases are published under the npm dist-tag `next` (`npm install @mausbot/sdk@next`). [Setup and sample](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md) · [Type definitions](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/src/index.ts)
 
 Create a backend with `createPlatformClient({ endpoint, tenant, token: key })`. Use `createSessionClient({ endpoint, tenant, token })` with a scoped token. Both accept an optional `fetch` implementation. Pass `{ signal }` in the last options argument to abort a request. Aborting does not cancel the run.
 
 ## Private operator client
 
-Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the server's HTTPS origin. Installation calls (`install`, `provision`, `rotate`, `recover`, `disable`) answer only on the server's own machine or on the origin named by the server's `OMB_PLATFORM_ADMIN_ORIGIN`, and 403 `admin_origin_required` elsewhere. The other calls use the ordinary app API, reachable wherever the main server is and guarded only by the admin token. Keep the token out of tenant traffic. From the release after 0.2.0-rc.3, when the server has no room for a new tenant, installation calls throw `TenantLimitError` with `code`, `limit` and `used`; `provision` then removes the bot it made, or names it in `leftBehind`. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-onboarding.md).
+Use `createAdminClient({ endpoint, token })` only in a trusted operator service with a workspace admin token. Supply the server's HTTPS origin. Installation calls (`install`, `provision`, `rotate`, `recover`, `disable`) answer only on the server's own machine or on the origin named by the server's `OMB_PLATFORM_ADMIN_ORIGIN`, and 403 `admin_origin_required` elsewhere. The other calls use the ordinary app API, reachable wherever the main server is and guarded only by the admin token. Keep the token out of tenant traffic. From the release after 0.2.0-rc.3, when the server has no room for a new tenant, installation calls throw `TenantLimitError` with `code`, `limit` and `used`; `provision` then removes the bot it made, or names it in `leftBehind`. See [provisioning, connections, headless tasks and fleet examples](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md) and [self-hosting](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-onboarding.md).
 
 | Namespace | Operations |
 | --- | --- |
@@ -20,13 +20,13 @@ Use `browserAction` with a worker-owned Playwright browser for an approved web s
 
 ## Monitoring
 
-Use `createMonitorClient({ endpoint, tenant, token: monitorKey }).health()` for aggregate metrics. Treat a non-200 response as a failed check. On 200, inspect `status` and `alerts`. See the [operations guide](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/docs/platform-operations.md) for thresholds, backup and recovery.
+Use `createMonitorClient({ endpoint, tenant, token: monitorKey }).health()` for aggregate metrics. Treat a non-200 response as a failed check. On 200, inspect `status` and `alerts`. See the [operations guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md) for thresholds, backup and recovery.
 
 ## Workers and tenant routing
 
 Resolve authenticated tenant IDs with `createTenantRouter(async tenant => directory.get(tenant))`. Each private entry holds `{ installation, endpoint, token }`. The returned function verifies both tenant and installation before returning a backend client.
 
-Use `createWorkflowWorker({ tenant, installation, client, handlers })` in a separate process with a platform client using `workerKey`. Map each allowed name to `{ authorize, execute, lookup? }` or `mcpAction({ client, tool, authorize, arguments, receipt, lookup? })`. Supply a connected MCP client scoped to the tenant. Pass the step key through to the tool. The SDK never chooses a server or tool from model input. See the [working example](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/embedded-platform.mjs).
+Use `createWorkflowWorker({ tenant, installation, client, handlers })` in a separate process with a platform client using `workerKey`. Map each allowed name to `{ authorize, execute, lookup? }` or `mcpAction({ client, tool, authorize, arguments, receipt, lookup? })`. Supply a connected MCP client scoped to the tenant. Pass the step key through to the tool. The SDK never chooses a server or tool from model input. See the [working example](https://github.com/milind-soni/OpenMausBot/blob/main/examples/embedded-platform.mjs).
 
 `tick()` attempts one step per open workflow. `run(signal, report)` waits for changes between passes and stops on abort or queue errors. Supervise it with backoff. Step timeout defaults to 30 seconds. `execute` and read-only `lookup` return `{ outcome, receipt }`. Return `undefined` from lookup when uncertain. The step stays executing until reconciled.
 

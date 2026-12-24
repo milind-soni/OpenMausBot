@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
+import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
@@ -392,6 +393,29 @@ describe("steer-queue module", () => {
     drainSteeredMessages(store, run);
     drainSteeredMessages(store, run);
     expect(run.mock.calls.map((call) => call[2])).toEqual(["older person line", "my own request"]);
+  });
+
+  it.each(["app", "owner"] as const)("keeps mini-app and companion turns separate, %s first", (first) => {
+    const bot = fakeBot("bot-" + first, "mixed-" + first, false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const sources = first === "app" ? ["app", "owner"] : ["owner", "app"];
+    for (const source of sources) {
+      for (const word of ["one", "two"]) {
+        const text = source + " " + word;
+        const sendId = source + "-" + word;
+        if (source === "owner") ownWindowSendStarting(bot.threadId, sendId, text, "companion")(true);
+        queueSteeredMessage(bot.id, bot.threadId, text, {
+          sendId,
+          ...(source === "app" ? { fromApp: { messageId: "card", title: "Test" } } : {}),
+        });
+      }
+    }
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map(([, , prompt, line]) => [
+      prompt, ownersLine(bot.threadId, line), ownWindowLine(bot.threadId, line),
+    ])).toEqual(sources.map((source) => [source + " one\n\n" + source + " two", source === "owner", false]));
   });
 
   it("drains one call's spoken lines as one turn, and the next call's as its own", () => {

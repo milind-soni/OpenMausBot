@@ -276,7 +276,7 @@ export function appUpdater() {
   return {
     state: () => (updaterCoordinator ? view() : null),
     check: () => updaterCoordinator?.check(true) ?? Promise.resolve(),
-    install: () => updaterCoordinator?.install(),
+    install: (holdUntil) => updaterCoordinator?.install(holdUntil),
     onState: (listener) => {
       stateListeners.add(listener);
       return () => stateListeners.delete(listener);

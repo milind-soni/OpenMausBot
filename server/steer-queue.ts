@@ -292,7 +292,8 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (item.unattended === true) return "unattended";
   const mode = item.tagAnswers ? "tags:" : "";
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
-  return mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  const source = mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  return item.fromApp ? JSON.stringify(["app", item.fromApp.messageId, source]) : source;
 }
 
 export function queuedSteeredMessage(
