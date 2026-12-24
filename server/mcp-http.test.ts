@@ -293,3 +293,46 @@ describe("which plain http requests go through HTTP_PROXY", () => {
     }
   });
 });
+
+describe("RemoteMcpClient bearer renewal", () => {
+  it("renews ahead of expiry and retries once on 401 without looping", async () => {
+    const authHeaders: string[] = [];
+    const seenTokens: string[] = [];
+    const refreshes: boolean[] = [];
+    let calls = 0;
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      authHeaders.push(new Headers(init?.headers).get("authorization") ?? "");
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+      if (calls === 2) return new Response("", { status: 401 });
+      if (calls === 3) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+      return new Response("", { status: 401 });
+    }) as typeof fetch;
+
+    const client = new RemoteMcpClient(
+      { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer old" } },
+      {
+        fetch: mockFetch,
+        bearerExpiresAt: Date.now() + 60_000,
+        onToken: (token) => seenTokens.push(token),
+        refreshBearer: async (refused) => {
+          refreshes.push(refused);
+          return { token: `tok-${refreshes.length}`, expiresAt: Date.now() + 60 * 60_000 };
+        },
+      },
+    );
+
+    const signal = AbortSignal.timeout(5_000);
+    await client.request("ping", undefined, signal);
+    expect(refreshes).toEqual([false]);
+    expect(authHeaders[0]).toBe("Bearer tok-1");
+
+    await client.request("ping", undefined, signal);
+    expect(refreshes).toEqual([false, true]);
+    expect(authHeaders.slice(1)).toEqual(["Bearer tok-1", "Bearer tok-2"]);
+
+    await expect(client.request("ping", undefined, signal)).rejects.toMatchObject({ status: 401 });
+    expect(refreshes).toEqual([false, true, true]);
+    expect(seenTokens).toEqual(["tok-1", "tok-2", "tok-3"]);
+  });
+});

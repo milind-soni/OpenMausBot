@@ -474,6 +474,13 @@ export class McpOAuthManager {
     return this.renew(name, record, false).then((renewed) => renewed.token);
   }
 
+  /** Expiry timestamp of the currently stored access token, or null when absent or unspecified. */
+  tokenExpiry(name: string, url: string): number | null {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    return record?.state === "signed-in" && record.tokens?.expiresAt ? record.tokens.expiresAt : null;
+  }
+
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */
   endsAt(name: string, url: string): number | null {
     [name, url] = this.keyOf(name, url);

@@ -1,7 +1,7 @@
 import { canUseMcpServer, type ToolScope } from "../../shared/tool-scope.ts";
 import { nativeDenyNames, nativeDenyRule } from "../../shared/tool-scope-support.ts";
 import type { SendTurnInput } from "../contracts.ts";
-import { appMountFor, customServerGate, gateServer, type StdioServer } from "../mcp-gate-config.ts";
+import { appMountFor, authMountFor, customServerGate, gateServer, mcpStdioServer, type StdioServer } from "../mcp-gate-config.ts";
 import { withListCaches } from "../mcp-list-cache.ts";
 import { unbridgedServer } from "./agents-bridge.ts";
 import { claudeOwnHttpMount, claudeOwnMcpOverHttp, ownMcpHttpEnabled } from "./own-mcp-http.ts";
@@ -27,7 +27,7 @@ export function configureClaudeMcp(servers: Record<string, unknown>, turn: SendT
   let converted = false;
   for (const name of toolScope === undefined ? owned : Object.keys(servers)) {
     if (!canUseMcpServer(toolScope, name)) { delete servers[name]; continue; }
-    const server = servers[name], apps = appMountFor(name, turn);
+    const server = servers[name], apps = appMountFor(name, turn), auth = authMountFor(name, turn);
     if (enabled && toolScope && !owned.has(name) && !apps && wholeServer(toolScope, name)) {
       const http = claudeOwnHttpMount(name === "agents" ? unbridgedServer(server as StdioServer) : server);
       if (typeof http?.url === "string" && http.url.endsWith(`/${name}`)) {
@@ -36,9 +36,13 @@ export function configureClaudeMcp(servers: Record<string, unknown>, turn: SendT
         continue;
       }
     }
-    const gated = gateServer({ name, server, threadId, nodeEnv, toolScope, apps,
+    const gated = gateServer({ name, server, threadId, nodeEnv, toolScope, apps, ...(auth ? { auth } : {}),
       ...customServerGate(name, owned.has(name), turn.integrations?.customResultBudgets, env) });
     if (gated) servers[name] = { ...gated, ...((server as { alwaysLoad?: unknown })?.alwaysLoad === true ? { alwaysLoad: true } : {}) };
+    else if (auth && server && typeof server === "object" && "url" in server) {
+      const proxy = mcpStdioServer(server, { nodeEnv, auth });
+      if (proxy) servers[name] = { ...proxy, ...((server as { alwaysLoad?: unknown })?.alwaysLoad === true ? { alwaysLoad: true } : {}) };
+    }
   }
   withListCaches(servers, turn, owned);
   return toolScope === undefined ? claudeOwnMcpOverHttp(servers, enabled) : converted;

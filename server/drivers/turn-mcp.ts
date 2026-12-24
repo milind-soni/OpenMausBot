@@ -4,7 +4,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { TEXT_ONLY_TOOLS_ENV } from "../mcp-text-only.ts";
-import { appMountFor, gateServer, mcpStdioServer, type AppMount } from "../mcp-gate-config.ts";
+import { appMountFor, authMountFor, gateServer, mcpStdioServer, type AppMount } from "../mcp-gate-config.ts";
 import { AGENTS_ENV_HEADER, OWN_MCP_HTTP_PATH, TOOL_SHARE_HEADER } from "../routes/own-mcp-http-path.ts";
 import { toolListShare } from "../tool-list-budget.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfileFor, type ToolSchemaProfileId } from "../tool-schema-profile.ts";
@@ -46,8 +46,9 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
       || (name === "composio" && turn.integrations?.composio)
       || (name === OWN_APPS_SERVER && turn.integrations?.composioOwn)) continue;
     const apps = appMountFor(name, turn);
+    const auth = authMountFor(name, turn);
     if (apps && !("url" in server)) observedCommands.set(name, apps);
-    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}) })
+    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), ...(auth ? { auth } : {}) })
       : (apps || schemaProfile) && turn.toolScope === undefined
         ? gateServer({ name, server, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile })
       : server;
@@ -61,8 +62,9 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     schemaProfile ? { ...server, env: { ...server.env, [TOOL_SCHEMA_PROFILE_ENV]: schemaProfile } } : server;
   const fitted = turn.toolScope === undefined ? servers.map(profiled) : servers.filter((server) => canUseMcpServer(turn.toolScope, server.name)).map((server) => {
     const apps = observedCommands.get(server.name);
+    const auth = authMountFor(server.name, turn);
     const gated = gateServer({ name: server.name, server: { command: server.command, args: server.args, env: server.env },
-      threadId: turn.threadId, budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile });
+      threadId: turn.threadId, budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), ...(auth ? { auth } : {}), schemaProfile });
     if (!gated) throw new Error("Tool selection requires an MCP gate.");
     return profiled({ name: server.name, command: gated.command, args: gated.args, env: gated.env });
   });

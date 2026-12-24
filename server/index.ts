@@ -1582,7 +1582,7 @@ type InternalCapability = {
   threadId: string;
   generation: string;
   depth: number;
-  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "icloudcalendar" | "lent";
+  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "icloudcalendar" | "lent" | "mcp-bearer";
   skillAuthoring: boolean;
   createdBots: number;
   createdRooms?: number;
@@ -1605,6 +1605,7 @@ type InternalCapability = {
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
   gmailDrafts?: Set<string>;
+  mcpBearer?: { name: string; url: string; oauth: McpOAuthManager };
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const MAX_ROOM_POSTS_PER_TURN = 3;
@@ -1661,13 +1662,13 @@ const enginePrestart = createEnginePrestart({ adapter: (id) => registry.get(id)?
   folder: (botId, threadId) => { const bot = store.projectBotForTask(botId, threadId), instance = bot && registry.get(bot.modelSelection.instanceId); if (!bot || !instance || !supportsWorkspaceFiles(instance.driverKind)) return null; ensureWorkspace(botId, appLanguage()); return ensureTaskWorkspaceWithSkills(botId, threadId, skillsHost.turnImports(bot, threadId, instance)) ?? null; },
   refused: (botId, threadId) => { const bot = store.projectBotForTask(botId, threadId); try { assertWithinBudget(cfg, DATA_DIR); } catch { return true; } return !bot || Boolean(bot.approvalGrant) || providerInstancesChanging.has(bot.modelSelection.instanceId) || limitTakeover.stillSignedOut(bot.modelSelection.instanceId) || botAtThreadCapacity(botId, threadId) || Boolean(botHolds.text(botId, threadLanguage(threadId)) ?? starterCaps.pausedText(botId, threadLanguage(threadId), threadId)) || prestartClosed(bot, store.taskByThread(botId, threadId), registry.lastSnapshot(bot.modelSelection.instanceId)); }, desktop: () => DESKTOP_MANAGED, botOf: (threadId) => store.botByThread(threadId)?.id ?? null, cursor: (botId, threadId, instanceId) => { const task = store.taskByThread(botId, threadId); return task?.lastInstanceId === instanceId ? task.resumeCursors[instanceId] : undefined; } }); onThreadMade(enginePrestart.threadMade); onThreadSeen(enginePrestart.threadSeen); const preparedThreads = createPreparedThreads({ file: join(DATA_DIR, "prepared-threads.json"), blank: (threadId) => store.messagesFor(threadId).length === 0, busy: (botId, threadId) => threadBusy(botId, threadId), remove: (botId, threadIds) => { taskRoutes.deleteTasks(botId, threadIds); } });
 
-function sessionGrants({ generation: _turn, depth: _depth, roomHandoffId: _handoff, skillAuthoring: _skills, ...grants }: Omit<InternalCapability, "orphanExpiresAt">): string {
+function sessionGrants({ generation: _turn, depth: _depth, roomHandoffId: _handoff, skillAuthoring: _skills, mcpBearer, ...grants }: Omit<InternalCapability, "orphanExpiresAt">): string {
   const thread = botForThread(grants.botId, grants.threadId);
-  return JSON.stringify({ ...grants, approval: thread ? approvalModeFor(thread) : null });
+  return JSON.stringify({ ...grants, ...(mcpBearer ? { mcpBearer: [mcpBearer.name, mcpBearer.url] } : {}), approval: thread ? approvalModeFor(thread) : null });
 }
 
 function sessionBearer(capability: Omit<InternalCapability, "orphanExpiresAt">): string {
-  return bearerForGrants(sessionCredentials, capability.threadId, `${capability.botId} ${capability.kind}${capability.connectorsFor ? ` ${capability.connectorsFor}` : ""}`, sessionGrants(capability));
+  return bearerForGrants(sessionCredentials, capability.threadId, `${capability.botId} ${capability.kind}${capability.connectorsFor ? ` ${capability.connectorsFor}` : ""}${capability.mcpBearer ? ` ${capability.mcpBearer.name}` : ""}`, sessionGrants(capability));
 }
 
 function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpiresAt" | "turnStartedAt">, { perTurn = false } = {}): string {
@@ -1686,6 +1687,18 @@ function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpi
     });
   }
   return token;
+}
+
+function attachMcpAuth(integrations: NonNullable<SendTurnInput["integrations"]>, custom: NonNullable<NonNullable<SendTurnInput["integrations"]>["custom"]>, botId: string, threadId: string, generation: string): void {
+  const mcpAuth: NonNullable<SendTurnInput["integrations"]>["mcpAuth"] = {};
+  for (const [name, server] of Object.entries(custom)) {
+    if (!("url" in server)) continue;
+    const oauth = teamConnections.turnMcpOAuth(threadId, generation, name, server.url);
+    if (!oauth) continue;
+    const token = mintInternalCapability({ botId, threadId, generation, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name, url: server.url, oauth } });
+    mcpAuth[name] = { harnessUrl: `http://127.0.0.1:${PORT}`, token, expiresAt: oauth.tokenExpiry(name, server.url) };
+  }
+  if (Object.keys(mcpAuth).length) integrations.mcpAuth = mcpAuth;
 }
 
 /** `generation` undefined: every such turn on the thread. */
@@ -7688,7 +7701,7 @@ async function beginTurn(
       // User MCP servers' tools are never pre-allowed: every call rides the normal permission flow.
       if (custom) {
         attachCustomMcp(integrations, { ...custom, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
-        if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
+        if (Object.keys(custom).length) { Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, bot.id, threadId, dispatchClaimId); }
       }
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while its tools were prepared"); const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       if (worksInWorkspace) {
@@ -9553,7 +9566,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   if (instance.adapter.capabilities.customMcp === true) {
-    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
+    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, bot.id, threadId, internalGeneration);
   }
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
@@ -12659,7 +12672,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ? "data"
         : path === EMAIL_INTERNAL_MCP_PATH ? "email" : path === ICLOUD_CALENDAR_INTERNAL_MCP_PATH ? "icloudcalendar"
         : path === PHONE_INTERNAL_MCP_PATH
-        ? "device" : isLentMcpPath(path) ? "lent"
+        ? "device" : isLentMcpPath(path) ? "lent" : path === "/api/internal/mcp-bearer" ? "mcp-bearer"
         : path === "/api/internal/phone/claim"
         ? "phone"
         : path.startsWith("/api/internal/connectors/")
@@ -12740,6 +12753,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!selectTurnPlace(internalCapability, option.surface, option.canCreate && !option.ready && !option.canStart)) return json(res, 409, { error: "A computer switch is already pending. End this turn to continue there." });
         return json(res, 200, { status: "pending", surface: option.surface,
           message: `End this turn now without using the previous computer tools. OpenMausBot will continue the original request on ${option.label} with a fresh tool connection.` });
+      }
+      if (method === "POST" && path === "/api/internal/mcp-bearer") {
+        const body = await readInternalBody(); requireActiveInternalCapability();
+        const target = internalCapability.mcpBearer;
+        if (!target) return json(res, 403, { error: "unauthorized" });
+        if (body?.refused === true && await target.oauth.tokenRefused(target.name, target.url) !== "refreshed") return json(res, 401, { status: "ended" });
+        const token = await target.oauth.accessToken(target.name, target.url);
+        return token ? json(res, 200, { token, expiresAt: target.oauth.tokenExpiry(target.name, target.url) }) : json(res, 401, { status: "ended" });
       }
       if (method === "POST" && path === "/api/internal/hook") {
         const body = await readBody(req), turnEnded = !internalCapabilityIsActive(internalCapability); if (turnEnded && !lateToolResults.holder(req.headers.authorization)) return json(res, 401, { error: TURN_ENDED_REFUSAL });

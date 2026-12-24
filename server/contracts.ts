@@ -215,6 +215,8 @@ export interface SendTurnInput {
     /** The `custom` servers this turn mounts through an MCP Apps observer; `extension`: advertise the
      * UI extension (false once the server refused it). A server not named here is mounted unchanged. */
     mcpApps?: Record<string, { extension: boolean }>;
+    /** Per-turn bearer-refresh mounts for OAuth-backed URL servers in `custom`. */
+    mcpAuth?: Record<string, { harnessUrl: string; token: string; expiresAt: number | null }>;
     /** Characters of one tool result per `custom` server; 0 = never trim, a missing name = the app default. */
     customResultBudgets?: Record<string, number>;
   };
