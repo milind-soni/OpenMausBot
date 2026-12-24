@@ -9,8 +9,6 @@ import type { ComputerHelpRef, SignInRequestCardData } from "../../shared/wire.t
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { Surface } from "../surface.ts";
 
-export type HandoffTarget = "browser" | "computer";
-
 export interface SignInAsk {
   site?: unknown;
   reason?: unknown;

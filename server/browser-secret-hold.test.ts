@@ -32,6 +32,33 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://example.com/login"), "T1")).toBe(false);
   });
 
+  it("keeps each tab protected until its own clear succeeds", async () => {
+    const holds = new SecretHolds(async (_, clear) => { await clear(); return true; });
+    const first = vi.fn(async () => {});
+    const url = "https://example.com/login";
+    holds.hold("s", { url, tab: "T1", ms: 100, clear: first });
+    holds.hold("s", { url, tab: "T2", ms: 50, clear: async () => {} });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await holds.refuses("s", at(url), "T2")).toBe(false);
+    expect(await holds.refuses("s", at(url), "T1")).toBe(true);
+    await expect(holds.roomFrame("s", async () => "image")).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(first).toHaveBeenCalledOnce();
+    expect(await holds.roomFrame("s", async () => "image")).toBe("image");
+  });
+
+  it("releases only the closed tab and cancels its pending clear", async () => {
+    const run = vi.fn(async () => true);
+    const holds = new SecretHolds(run);
+    const url = "https://example.com/login";
+    for (const tab of ["a", "b"]) holds.hold("s", { url, tab, ms: 100, clear: async () => {} });
+    holds.drop("s", "a");
+    expect(await holds.refuses("s", at(url), "a")).toBe(false);
+    expect(await holds.refuses("s", at(url), "b")).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("counts a page whose address cannot be read as the held one", async () => {
     const holds = new SecretHolds(async () => true);
     holds.hold("s", { url: "https://example.com/login", ms: 60_000 });
@@ -81,6 +108,34 @@ describe("a secret held on a page", () => {
     warn.mockRestore();
   });
 
+  it("retries a clear on the page itself while the browser is busy, then keeps the hold and its room refusal", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const runClear = vi.fn(async () => false);
+    const holds = new SecretHolds(runClear);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear: async () => undefined });
+    await vi.advanceTimersByTimeAsync(60_000 + 30_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    expect(warn).toHaveBeenCalledOnce();
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    expect(await holds.refuses("s", at("https://example.com/login"))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("releases a hold on the page itself once a retried clear runs", async () => {
+    let ready = false;
+    const clear = vi.fn(async () => undefined);
+    const holds = new SecretHolds(async (_session, run) => { if (!ready) return false; await run(); return true; });
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clear).not.toHaveBeenCalled();
+    ready = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(clear).toHaveBeenCalledOnce();
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
+  });
+
   it("clears a form left for the bot when the hold ends, and keeps refusing until the clear has run", async () => {
     let ran = false;
     const runClear = vi.fn(async (_session: string, clear: () => Promise<void>) => { if (!ran) return false; await clear(); return true; });
@@ -94,9 +149,11 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://example.com/next"))).toBe(false);
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(true);
     ran = true;
-    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear });
+    const second = vi.fn(async () => undefined);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, clear: second });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(clear).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(false);
   });
 
@@ -110,5 +167,41 @@ describe("a secret held on a page", () => {
     expect(runClear).not.toHaveBeenCalled();
     expect(holds.sessions()).toEqual([]);
     expect(await holds.refuses("s", at("https://example.com/login"))).toBe(false);
+  });
+});
+
+describe("room pictures and a secret", () => {
+  it("lets room pictures through again once a hold without a clear has run out", async () => {
+    const holds = new SecretHolds(async () => true);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000 });
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    vi.advanceTimersByTime(60_000);
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
+  });
+
+  it("keeps refusing room pictures while a hold waits for its clear, past its time", async () => {
+    let clear = false;
+    const holds = new SecretHolds(async () => clear);
+    holds.hold("s", { url: "https://example.com/login", ms: 1_000, clear: async () => {} });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    clear = true;
+  });
+
+  it("drops a room picture taken while a secret was being typed, even when the typing left no hold", async () => {
+    const holds = new SecretHolds(async () => true);
+    let shoot!: (frame: string) => void;
+    const frame = holds.roomFrame("s", () => new Promise<string>((resolve) => { shoot = resolve; }));
+    await Promise.resolve();
+    await holds.typing("s", async () => ({ ok: false }));
+    shoot("frame");
+    await expect(frame).rejects.toThrow("A filled secret may still be on the page.");
+    let typed!: () => void;
+    const typing = holds.typing("s", () => new Promise<void>((resolve) => { typed = resolve; }));
+    await expect(holds.roomFrame("s", async () => "frame")).rejects.toThrow("A filled secret may still be on the page.");
+    await expect(holds.roomFrame("other", async () => "frame")).resolves.toBe("frame");
+    typed();
+    await typing;
+    await expect(holds.roomFrame("s", async () => "frame")).resolves.toBe("frame");
   });
 });

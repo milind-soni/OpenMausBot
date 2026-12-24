@@ -1,6 +1,8 @@
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
@@ -11,6 +13,8 @@ import { flushLaterSaves } from "../save-batch.ts";
 import { Store } from "../store.ts";
 import { createGroupRoutes } from "./groups.ts";
 import { dispatchRoutes } from "./table.ts";
+
+const FOLDER = resolve(tmpdir());
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const servers: Server[] = [];
@@ -43,10 +47,10 @@ async function serveGroups(store: Store): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-async function patchSetup(base: string, groupId: string, body: Record<string, unknown>) {
+async function patchSetup(base: string, groupId: string, body: Record<string, unknown>, headers: Record<string, string> = {}) {
   const response = await fetch(`${base}/api/groups/${groupId}/setup`, {
     method: "PATCH",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() as Record<string, unknown> };
@@ -100,5 +104,20 @@ describe("PATCH /api/groups/:id/setup", () => {
     const skipped = await patchSetup(base, toSkip.id, { action: "skip" });
     expect(skipped.status).toBe(200);
     expect(store.group(toSkip.id)?.setupSkippedAt).toEqual(expect.any(Number));
+  });
+
+  it("lets a paired phone skip setup or finish it with a folder that exists", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const room = store.createGroup("Desk", [bot.id]);
+    const base = await serveGroups(store);
+    const phone = { "x-openmausbot-companion": "1" };
+    const finish = { action: "complete", bulletin: "", defaultResponder: { kind: "auto" } };
+
+    expect((await patchSetup(base, room.id, { ...finish, cwd: "/no/such/folder" }, phone)).status).toBe(400);
+    expect(store.group(room.id)?.cwd).toBeUndefined();
+    expect((await patchSetup(base, room.id, { ...finish, cwd: FOLDER }, phone)).status).toBe(200);
+    expect(store.group(room.id)?.cwd).toBe(FOLDER);
+    expect((await patchSetup(base, room.id, { action: "skip" }, phone)).status).toBe(200);
   });
 });

@@ -1,11 +1,12 @@
 // The device credential stays in Electron's encrypted document; this loopback relay injects the bearer and strips browser-only headers.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const DESKTOP_COMPANION_FIELD = "desktopCompanionRemote";
 const DEVICE_TOKEN = /^omb_[A-Za-z0-9_-]{43}$/;
@@ -103,6 +104,7 @@ export function desktopCompanionAccess(credentials) {
     endpoint,
     token,
     deviceId,
+    ...(stored.e2e !== undefined ? { e2e: stored.e2e } : {}),
     serverName: cleanLabel(stored.serverName, new URL(endpoint).hostname),
   };
 }
@@ -128,10 +130,27 @@ async function errorMessage(response) {
   return `The remote computer answered HTTP ${response.status}`;
 }
 
+export async function pairedDesktopSession(app, access, onReconnect) {
+  if (access.e2e === undefined) return undefined;
+  const directory = app.isPackaged
+    ? path.join(process.resourcesPath, "companion")
+    : path.join(app.getAppPath(), "dist-companion");
+  let bundle;
+  try {
+    bundle = await import(pathToFileURL(path.join(directory, "desktop.js")).href);
+  } catch (error) {
+    // A development checkout has no companion bundle until it is built; say how instead of a bare module error.
+    if (!app.isPackaged) throw new Error("Encrypted pairing needs the companion bundle: run pnpm build:companion", { cause: error });
+    throw error;
+  }
+  return bundle.desktopSession(access, undefined, onReconnect);
+}
+
 export async function pairDesktopCompanion({
   endpoint: rawEndpoint,
   code: rawCode,
   deviceName,
+  directMac = false,
   fetchImpl = fetch,
   requestId = randomUUID(),
 }) {
@@ -159,6 +178,7 @@ export async function pairDesktopCompanion({
     token: body?.token,
     deviceId: body?.device?.id,
     serverName: body?.serverName,
+    ...(directMac && endpoint.startsWith("http:") && body?.e2e !== undefined ? { e2e: body.e2e } : {}),
   };
   const normalized = desktopCompanionAccess({ [DESKTOP_COMPANION_FIELD]: access });
   if (!normalized) throw new Error("The remote computer returned an invalid pairing response");
@@ -239,9 +259,113 @@ export function desktopCompanionProxyTarget(endpoint, requestUrl) {
   return target;
 }
 
-export function proxyDesktopCompanionApi(req, res, access) {
+// Both ordinary requests and viewer upgrades must stay inside the paired session.
+function companionRequest(target, options, session, onResponse) {
+  if (!session) {
+    const request = target.protocol === "https:" ? httpsRequest : httpRequest;
+    return request(target, options, onResponse);
+  }
+  const upstream = httpRequest({
+    ...options,
+    host: "companion",
+    path: target.pathname + target.search,
+    createConnection: (_options, done) => {
+      void Promise.resolve().then(() => session.openStream()).then(
+        stream => upstream.destroyed ? stream.destroy() : done(null, stream),
+        () => done(new Error("The paired connection is closed")),
+      );
+    },
+  }, onResponse);
+  const deadline = AbortSignal.timeout(30_000);
+  const expire = () => upstream.destroy(new Error("The remote computer did not answer"));
+  const clear = () => deadline.removeEventListener("abort", expire);
+  deadline.addEventListener("abort", expire, { once: true });
+  upstream.once("response", clear);
+  upstream.once("upgrade", clear);
+  upstream.once("close", clear);
+  return upstream;
+}
+
+const nativeConsentPath = /^\/api\/(?:bots\/[\w-]+\/(?:speech|point-destination)|groups\/[\w-]+\/speech)$/;
+
+function pairedSpeech(origin, access, session) {
+  async function send(target, init, mime) {
+    const signal = AbortSignal.any([init.signal, ...(session.signal ? [session.signal] : []), AbortSignal.timeout(30_000)]);
+    signal.throwIfAborted();
+    let onAbort;
+    const response = await new Promise((resolve, reject) => {
+      // ClientRequest can defer its abort error until a socket is assigned.
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      const request = companionRequest(target, {
+        signal, method: init.method ?? "GET",
+        headers: { authorization: `Bearer ${access.token}`, "content-type": mime },
+      }, session, resolve);
+      request.once("error", reject);
+      request.end(init.body);
+    }).finally(() => signal.removeEventListener("abort", onAbort));
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > 1024 * 1024) throw new Error("Companion response too large");
+      chunks.push(chunk);
+    }
+    return new Response(Buffer.concat(chunks), { status: response.statusCode });
+  }
+  return {
+    origin,
+    server: new URL(access.endpoint).host,
+    // The loopback port can serve another pairing after a reconnect.
+    pointScope: createHash("sha256").update(JSON.stringify([access.endpoint, access.deviceId])).digest("hex"),
+    get signal() { return session.signal; },
+    async fetch(url, init) {
+      const target = new URL(url);
+      if (target.origin !== origin || !nativeConsentPath.test(target.pathname) || target.search || target.hash) {
+        throw new Error("Invalid speech destination");
+      }
+      return send(target, init, "application/json");
+    },
+    async pointEnabled(signal) {
+      const response = await send(new URL("/api/config", origin), { signal }, "application/json");
+      return response.status === 200 && (await response.json()).features?.pointAndAsk === true;
+    },
+    ...pointTransport(origin, send),
+  };
+}
+
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function pointTransport(origin, send) {
+  return {
+    async upload(bytes, { uploadId }, signal) {
+      if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("Missing capture");
+      const id = uploadId ?? randomUUID();
+      if (typeof id !== "string" || !UPLOAD_ID.test(id)) throw new Error("Invalid upload ID");
+      const target = new URL("/api/attachments?uploadId=" + id, origin);
+      const response = await send(target, { method: "POST", redirect: "error", cache: "no-store", body: bytes, signal }, "image/jpeg");
+      if (response.redirected || response.status !== 201) throw new Error("Capture upload refused");
+      const saved = await response.json();
+      const file = typeof saved?.path === "string" ? path.win32.basename(saved.path) : null;
+      if (file !== id + ".jpg" || saved.mime !== "image/jpeg" || saved.bytes !== bytes.length) {
+        throw new Error("Invalid capture receipt");
+      }
+      return id;
+    },
+    async submit({ botId, ...draft }, signal) {
+      if (typeof botId !== "string" || !/^[\w-]+$/.test(botId)) throw new Error("Invalid capture destination");
+      const target = new URL("/api/bots/" + botId + "/point-destination", origin);
+      const response = await send(target, { method: "POST", redirect: "error", cache: "no-store", body: JSON.stringify(draft), signal }, "application/json");
+      if (response.redirected || response.status !== 202 || (await response.json()).ok !== true) throw new Error("Capture not delivered");
+    },
+  };
+}
+
+export function proxyDesktopCompanionApi(req, res, access, session) {
   const target = desktopCompanionProxyTarget(access.endpoint, req.url);
-  const request = target.protocol === "https:" ? httpsRequest : httpRequest;
+  if (nativeConsentPath.test(target.pathname) || target.pathname.startsWith("/api/speech/devices/")) {
+    return json(res, 403, { error: "Desktop confirmation required" });
+  }
   const headers = {
     accept: String(req.headers.accept ?? "*/*"),
     authorization: `Bearer ${access.token}`,
@@ -250,8 +374,8 @@ export function proxyDesktopCompanionApi(req, res, access) {
     const value = req.headers[name];
     if (typeof value === "string") headers[name] = value;
   }
-  const upstream = request(target, { method: req.method, headers }, (remote) => {
-    upstream.setTimeout(0);
+  const upstream = companionRequest(target, { method: req.method, headers }, session, (remote) => {
+    if (!session) upstream.setTimeout(0);
     const responseHeaders = {};
     for (const name of ["content-type", "content-length", "content-disposition", "cache-control"]) {
       const value = remote.headers[name];
@@ -261,7 +385,7 @@ export function proxyDesktopCompanionApi(req, res, access) {
     remote.pipe(res);
     remote.on("error", () => res.destroy());
   });
-  upstream.setTimeout(30_000, () => upstream.destroy(new Error("The remote computer did not answer")));
+  if (!session) upstream.setTimeout(30_000, () => upstream.destroy(new Error("The remote computer did not answer")));
   upstream.on("error", (error) => {
     if (res.headersSent) return res.destroy();
     json(res, 502, { error: error.message || "Could not reach the remote computer" });
@@ -303,7 +427,7 @@ function writeUpgrade(socket, response) {
   );
 }
 
-export function proxyDesktopCompanionUpgrade(req, socket, head, access, activeSockets = new Set()) {
+export function proxyDesktopCompanionUpgrade(req, socket, head, access, activeSockets = new Set(), session) {
   let target;
   try {
     target = desktopCompanionProxyTarget(access.endpoint, req.url);
@@ -314,12 +438,11 @@ export function proxyDesktopCompanionUpgrade(req, socket, head, access, activeSo
   if (!target.pathname.startsWith("/vps-viewer/")) return socket.destroy();
   const headers = websocketHeaders(req, `Bearer ${access.token}`);
   if (!headers) return socket.destroy();
-  const request = target.protocol === "https:" ? httpsRequest : httpRequest;
-  const upstream = request(target, { method: "GET", headers });
-  upstream.setTimeout(30_000, () => upstream.destroy(new Error("The remote viewer did not answer")));
+  const upstream = companionRequest(target, { method: "GET", headers }, session);
+  if (!session) upstream.setTimeout(30_000, () => upstream.destroy(new Error("The remote viewer did not answer")));
   upstream.once("upgrade", (response, remote, remoteHead) => {
-    upstream.setTimeout(0);
-    remote.setTimeout(0);
+    if (!session) upstream.setTimeout(0);
+    remote.setTimeout?.(0);
     writeUpgrade(socket, response);
     activeSockets.add(socket);
     activeSockets.add(remote);
@@ -368,10 +491,12 @@ function listen(server, port) {
 export async function startDesktopCompanionRelay({
   access,
   staticDir,
+  session,
   ports = [8798, 18_798, 28_798],
 }) {
   const normalized = desktopCompanionAccess({ [DESKTOP_COMPANION_FIELD]: access });
   if (!normalized) throw new Error("The saved remote computer credential is invalid");
+  if (normalized.e2e !== undefined && !session) throw new Error("Missing encrypted desktop connection");
   for (const port of ports) {
     const activeSockets = new Set();
     const server = createServer((req, res) => {
@@ -385,7 +510,7 @@ export async function startDesktopCompanionRelay({
         return json(res, 400, { error: "invalid request target" });
       }
       if (pathname.startsWith("/api/") || pathname.startsWith("/vps-viewer/")) {
-        return proxyDesktopCompanionApi(req, res, normalized);
+        return proxyDesktopCompanionApi(req, res, normalized, session);
       }
       return serveStatic(req, res, staticDir);
     });
@@ -395,16 +520,18 @@ export async function startDesktopCompanionRelay({
       if (!isLoopbackHost(req.headers.host) || !allowedOrigin(req.headers.origin, req.headers.host)) {
         return socket.destroy();
       }
-      proxyDesktopCompanionUpgrade(req, socket, head, normalized, activeSockets);
+      proxyDesktopCompanionUpgrade(req, socket, head, normalized, activeSockets, session);
     });
     const result = await listen(server, port);
     if (result.ok) return {
       server,
       port,
       access: normalized,
+      speech: session ? pairedSpeech(`http://127.0.0.1:${server.address().port}`, normalized, session) : null,
       close() {
         for (const socket of activeSockets) socket.destroy();
         activeSockets.clear();
+        session?.shutdown();
         server.close();
       },
     };

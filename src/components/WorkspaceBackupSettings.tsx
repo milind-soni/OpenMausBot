@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import { WORKSPACE_BUSY_CODE, type WorkspaceBackupExportStatus, type WorkspaceBackupSummary, type WorkspaceBusyReason } from "../../shared/workspace-backup";
+import { WORKSPACE_BUSY_CODE, type WorkspaceBackupExportStatus, type WorkspaceBackupProgress, type WorkspaceBackupSummary, type WorkspaceBusyReason } from "../../shared/workspace-backup";
 import { api } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
@@ -16,9 +16,36 @@ import { WorkspaceBackupRestartNotice, type BackupStatus } from "./WorkspaceBack
 
 export { WorkspaceBackupRecovery, WorkspaceBackupRestartNotice } from "./WorkspaceBackupRecovery";
 
+function exportProgressText(progress?: WorkspaceBackupProgress): string {
+  if (!progress) return t("backup.exporting");
+  if (progress.phase === "snapshotting_core" || progress.phase === "queued") return t("backup.phase.core");
+  if (progress.phase === "scanning") return t("backup.phase.scanning", { scanned: progress.scannedEntries.toLocaleString(intlLocale()) });
+  if (progress.phase === "finalizing") return t("backup.phase.finalizing");
+  const total = progress.totalChunks ?? 0;
+  const completed = progress.completedChunks;
+  const percent = total > 0 ? Math.min(99, Math.floor((completed / total) * 100)) : 0;
+  return t("backup.phase.packing", { percent, completed, total });
+}
+
+function pausedExportText(state: "paused" | "paused_needs_key", progress?: WorkspaceBackupProgress): string {
+  const total = progress?.totalChunks ?? 0;
+  const completed = progress?.completedChunks ?? 0;
+  if (total > 0) {
+    return t(state === "paused" ? "backup.paused" : "backup.pausedNeedsKey", { completed, total });
+  }
+  return t(state === "paused" ? "backup.pausedScanning" : "backup.pausedNeedsKeyScanning", {
+    scanned: (progress?.scannedEntries ?? 0).toLocaleString(intlLocale()),
+  });
+}
+
+function exportPercent(progress?: WorkspaceBackupProgress): number | null {
+  if (!progress || !progress.totalChunks || progress.totalChunks <= 0) return null;
+  return Math.min(100, Math.round((progress.completedChunks / progress.totalChunks) * 100));
+}
 const validPassword = (value: string) => value.length >= 12 && value.length <= 1024;
 const EXPORT_REQUEST = "omb-backup-export-request";
 const exportJobPath = (id: string) => `/api/workspace-backup/export-jobs/${encodeURIComponent(id)}`;
+const exportActionPath = (id: string, action: "pause" | "resume") => `${exportJobPath(id)}/${action}`;
 const downloadPath = (id: string) => `/api/workspace-backup/download/${encodeURIComponent(id)}`;
 
 function savedExportRequest(): string | null {
@@ -62,6 +89,7 @@ export function WorkspaceBackupSummaryView({ summary }: { summary: WorkspaceBack
       <dt className="text-ink-secondary">{t("backup.files")}</dt><dd className="text-ink">{summary.files}</dd>
       <dt className="text-ink-secondary">{t("backup.bytes")}</dt><dd className="text-ink">{summary.bytes.toLocaleString(intlLocale())}</dd>
     </dl>
+    {summary.scope === "core-only" && <p data-backup-scope="core-only" className="mt-3 text-[12px] font-medium text-ink">{t("backup.coreOnlyPreviewNotice")}</p>}
     {summary.warnings.length > 0 && <ul className="mt-3 list-disc space-y-1 pl-4 text-[12px] text-warning">{summary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
     {summary.exclusions.length > 0 && <div className="mt-3 text-[12px] text-ink-secondary"><p className="font-medium">{t("backup.exclusions")}</p><ul className="mt-1 list-disc space-y-1 pl-4">{summary.exclusions.map((exclusion, index) => <li key={index}>{exclusion}</li>)}</ul></div>}
   </div>;
@@ -99,6 +127,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [error, setError] = useState<string | null>(null);
   const [exportPassword, setExportPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [coreOnly, setCoreOnly] = useState(false);
   const [importPassword, setImportPassword] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [uploadedId, setUploadedId] = useState<string | null>(null);
@@ -111,11 +140,16 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [preview, setPreview] = useState<{ id: string; summary: WorkspaceBackupSummary } | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [exportRequest, setExportRequest] = useState(savedExportRequest);
+  const [exportPollNonce, setExportPollNonce] = useState(0);
   const [exportJob, setExportJob] = useState<WorkspaceBackupExportStatus | null>(null);
   const [exportReconnecting, setExportReconnecting] = useState(false);
   const currentExport = useRef(exportRequest);
+  const exportPollAbort = useRef<AbortController | null>(null);
   const autoDownload = useRef<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [resumePassword, setResumePassword] = useState("");
+  const [exportActionBusy, setExportActionBusy] = useState<"pause" | "resume" | "cancel" | null>(null);
   const [importing, setImporting] = useState(false);
   const [more, setMore] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -126,6 +160,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const [waitDialog, setWaitDialog] = useState(false);
   /** Held in memory only, while an export waits, and dropped when the wait ends. */
   const waitPassword = useRef<string | null>(null);
+  const waitCoreOnly = useRef(false);
   /** The export request the wait started, while it runs. */
   const waitRequest = useRef<string | null>(null);
   const startWaited = useRef<() => Promise<boolean>>(async () => false);
@@ -138,7 +173,15 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const refresh = useCallback(async () => {
     try {
       const result: BackupStatus = await api("/api/workspace-backup/status");
-      if (alive.current) { setStatus(result); setError(null); }
+      if (!alive.current) return;
+      setStatus(result);
+      setError(null);
+      if (result.activeExport && !currentExport.current) {
+        rememberExportRequest(result.activeExport.requestId);
+        currentExport.current = result.activeExport.requestId;
+        setExportRequest(result.activeExport.requestId);
+        setExportJob(result.activeExport.status);
+      }
     } catch (cause) {
       if (alive.current) { setStatus(null); setError(backupErrorText(cause)); }
     }
@@ -152,6 +195,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   useEffect(() => {
     if (!exportRequest) return;
     const controller = new AbortController();
+    exportPollAbort.current = controller;
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
     let retryMissing = true;
@@ -159,12 +203,28 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
       try {
         const job = await api<WorkspaceBackupExportStatus>(exportJobPath(exportRequest), { background: true, timeoutMs: 10_000, signal });
         if (signal.aborted || currentExport.current !== exportRequest) return;
-        if (job.state !== "running" && job.state !== "ready" && job.state !== "failed") throw new Error("Invalid backup export status.");
+        if (job.state !== "running" && job.state !== "ready" && job.state !== "failed" && job.state !== "paused" && job.state !== "paused_needs_key" && job.state !== "cancelled") {
+          throw new Error("Invalid backup export status.");
+        }
         retryMissing = false;
+        if (job.state === "cancelled") {
+          if (savedExportRequest() === exportRequest) rememberExportRequest(null);
+          currentExport.current = null;
+          autoDownload.current = null;
+          if (waitRequest.current === exportRequest) { waitRequest.current = null; waiter.finished("done"); }
+          setExportRequest(null);
+          setExportJob(null);
+          setExportReconnecting(false);
+          void refresh();
+          return;
+        }
         setExportJob(job);
         setExportReconnecting(false);
         if (job.state === "running") {
           timer = setTimeout(() => void poll(), 2_000);
+          return;
+        }
+        if (job.state === "paused" || job.state === "paused_needs_key") {
           return;
         }
         const busyReasons = job.state === "failed" ? busyRefusalOf(job) : null;
@@ -217,10 +277,89 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
       }
     };
     void poll();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [exportRequest, refresh, waiter]);
+    return () => {
+      controller.abort();
+      if (exportPollAbort.current === controller) exportPollAbort.current = null;
+      clearTimeout(timer);
+    };
+  }, [exportRequest, exportPollNonce, refresh, waiter]);
 
+  const exportPaused = Boolean(exportRequest) && (exportJob?.state === "paused" || exportJob?.state === "paused_needs_key");
   const exportPending = Boolean(exportRequest) && (exportJob === null || exportJob.state === "running");
+
+  const pauseActiveExport = async () => {
+    if (!exportRequest || exportActionBusy) return;
+    setExportActionBusy("pause");
+    setError(null);
+    exportPollAbort.current?.abort();
+    try {
+      const next = await api<WorkspaceBackupExportStatus>(exportActionPath(exportRequest, "pause"), { method: "POST", timeoutMs: 15_000 });
+      if (!alive.current) return;
+      setExportJob(next);
+      if (next.state !== "paused" && next.state !== "paused_needs_key") setExportPollNonce((n) => n + 1);
+    } catch (cause) {
+      if (alive.current) {
+        setError(backupErrorText(cause));
+        setExportPollNonce((n) => n + 1);
+      }
+    } finally {
+      if (alive.current) setExportActionBusy(null);
+    }
+  };
+
+  const resumeActiveExport = async (password?: string) => {
+    if (!exportRequest || exportActionBusy) return;
+    setExportActionBusy("resume");
+    setError(null);
+    try {
+      const next = await api<WorkspaceBackupExportStatus>(exportActionPath(exportRequest, "resume"), {
+        method: "POST",
+        timeoutMs: 15_000,
+        body: JSON.stringify(password ? { password } : {}),
+      });
+      if (!alive.current) return;
+      autoDownload.current = exportRequest;
+      setResuming(false);
+      setResumePassword("");
+      setExportJob(next);
+      setExportPollNonce((n) => n + 1);
+    } catch (cause) {
+      if (alive.current) {
+        if (!password && (cause as { status?: number } | null)?.status === 400) {
+          setExportJob((cur) => cur && cur.state === "paused" ? { ...cur, state: "paused_needs_key" } : cur);
+          setResuming(true);
+        } else {
+          setError(backupErrorText(cause));
+        }
+      }
+    } finally {
+      if (alive.current) setExportActionBusy(null);
+    }
+  };
+
+  const cancelActiveExport = async () => {
+    if (!exportRequest || exportActionBusy) return;
+    setExportActionBusy("cancel");
+    setError(null);
+    const id = exportRequest;
+    try {
+      await api(exportJobPath(id), { method: "DELETE", timeoutMs: 15_000 });
+      if (!alive.current) return;
+      if (savedExportRequest() === id) rememberExportRequest(null);
+      currentExport.current = null;
+      autoDownload.current = null;
+      if (waitRequest.current === id) { waitRequest.current = null; waiter.finished("done"); }
+      setExportRequest(null);
+      setExportJob(null);
+      setResuming(false);
+      setResumePassword("");
+      void refresh();
+    } catch (cause) {
+      if (alive.current) setError(backupErrorText(cause));
+    } finally {
+      if (alive.current) setExportActionBusy(null);
+    }
+  };
   const perform = async (operation: NonNullable<typeof busy>, work: () => Promise<void>) => {
     if (lock.current || exportPending || !status || status.busy || status.pendingRestore) return;
     lock.current = true;
@@ -236,13 +375,17 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   };
 
   /** Asks for an export under a fresh id (a refused one stays under its own for an hour); its id once taken. */
-  const requestExport = async (password: string): Promise<string | null> => {
+  const requestExport = async (password: string, coreOnlyScope = false): Promise<string | null> => {
     const id = randomUuid();
     rememberExportRequest(id);
     try {
       await api(exportJobPath(id), {
         method: "POST", timeoutMs: 10_000,
-        body: JSON.stringify({ password, clientState: collectWorkspaceClientState() }),
+        body: JSON.stringify({
+          password,
+          clientState: collectWorkspaceClientState(),
+          ...(coreOnlyScope ? { coreOnly: true } : {}),
+        }),
       });
     } catch (cause) {
       if (!retryableExportRequest(cause)) {
@@ -262,19 +405,19 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
   const exportBackup = () => {
     if (!validPassword(exportPassword) || exportPassword !== confirmPassword) return;
     // Asked for up front; the export itself starts once the workspace is quiet, while this page stays open.
-    if (waitDialog) { waitPassword.current = exportPassword; closeExport(); setRefused(null); waiter.arm(); return; }
+    if (waitDialog) { waitPassword.current = exportPassword; waitCoreOnly.current = coreOnly; closeExport(); setRefused(null); waiter.arm(); return; }
     return perform("export", async () => {
       setRefused(null);
       // Exported by hand: a wait for the same export ends, so it never makes a second.
       waiter.cancel();
-      if (await requestExport(exportPassword)) closeExport();
+      if (await requestExport(exportPassword, coreOnly)) closeExport();
     });
   };
   startWaited.current = async () => {
     const password = waitPassword.current;
     if (!password || lock.current || exportPending || !status || status.busy || status.pendingRestore) return false;
     let began = false;
-    await perform("export", async () => { const id = await requestExport(password); if (id) { waitRequest.current = id; began = true; } });
+    await perform("export", async () => { const id = await requestExport(password, waitCoreOnly.current); if (id) { waitRequest.current = id; began = true; } });
     return began;
   };
 
@@ -320,9 +463,10 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
     if (alive.current) { setStatus({ busy: false, pendingRestore: true, restarts: restarting }); setPreview(null); setConfirmation(""); }
   });
 
-  const disabled = busy !== null || exportPending || !status || status.busy || Boolean(status.pendingRestore);
+  const disabled = busy !== null || exportPending || exportPaused || !status || status.busy || Boolean(status.pendingRestore);
   // Each dialog starts without the other's (or its own last) failure.
-  const closeExport = () => { setExporting(false); setWaitDialog(false); setExportPassword(""); setConfirmPassword(""); setError(null); };
+  const closeExport = () => { setExporting(false); setWaitDialog(false); setExportPassword(""); setConfirmPassword(""); setCoreOnly(false); setError(null); };
+  const closeResume = () => { setResuming(false); setResumePassword(""); setError(null); };
   const closeImport = () => { transfer.current?.abort(); dropUpload(); setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); };
   // What the workspace waits for, looked at again while it waits for something or an export waits for it. A page out of
   // sight asks nothing unless an export waits (api's `background`).
@@ -366,7 +510,33 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           {more && <span data-backup-more="" className="flex flex-col gap-1"><span>{t("backup.scope")}</span><span>{t("backup.excluded")}</span><span>{t("backup.privacy")}</span></span>}
           {exportJob?.state === "ready" && <a href={downloadPath(exportJob.id)} download={exportJob.filename} className="break-all text-accent-text hover:underline">{t("backup.downloadAgain", { filename: exportJob.filename })}</a>}
           {exportReconnecting && <span role="status">{t("backup.exportReconnecting")}</span>}
-          {exportPending && !exportReconnecting && <span role="status">{t("backup.exporting")}</span>}
+          {exportPending && !exportReconnecting && (() => {
+            const progress = exportJob?.state === "running" ? exportJob.progress : undefined;
+            const percent = exportPercent(progress);
+            const resumable = exportJob?.state === "running" && exportJob.resumable === true;
+            return <span role="status" className="flex flex-col gap-1.5">
+              <span>{exportProgressText(progress)}</span>
+              {percent !== null && <span className="block h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-control"><span className="block h-full bg-accent" style={{ width: `${percent}%` }} /></span>}
+              {resumable && <span className="flex items-center gap-3">
+                <button type="button" data-backup-export-pause="" disabled={exportActionBusy !== null} onClick={() => void pauseActiveExport()} className="cursor-pointer text-accent-text hover:underline disabled:opacity-40">{t("backup.pauseAction")}</button>
+                <button type="button" data-backup-export-cancel="" disabled={exportActionBusy !== null} onClick={() => void cancelActiveExport()} className="cursor-pointer text-danger hover:underline disabled:opacity-40">{t("common.cancel")}</button>
+              </span>}
+            </span>;
+          })()}
+          {(exportJob?.state === "paused" || exportJob?.state === "paused_needs_key") && (() => {
+            const percent = exportPercent(exportJob.progress);
+            return <span role="status" data-backup-export-paused={exportJob.state} className="flex flex-col gap-1.5">
+              <span>{pausedExportText(exportJob.state, exportJob.progress)}</span>
+              {percent !== null && <span className="block h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-control"><span className="block h-full bg-accent" style={{ width: `${percent}%` }} /></span>}
+              <span className="flex items-center gap-3">
+                <button type="button" data-backup-export-resume="" disabled={exportActionBusy !== null} onClick={() => {
+                  if (exportJob.state === "paused_needs_key") { setError(null); setResuming(true); }
+                  else void resumeActiveExport();
+                }} className="cursor-pointer text-accent-text hover:underline disabled:opacity-40">{t("backup.resumeAction")}</button>
+                <button type="button" data-backup-export-cancel="" disabled={exportActionBusy !== null} onClick={() => void cancelActiveExport()} className="cursor-pointer text-danger hover:underline disabled:opacity-40">{t("backup.discardAction")}</button>
+              </span>
+            </span>;
+          })()}
           {exportJob?.state === "failed" && !busyRefusalOf(exportJob) && <span role="alert" className="block break-words text-danger">{serverErrorText(exportJob, exportJob.error)}</span>}
           {line && <span role={refusedLine ? "alert" : "status"} data-backup-busy={refusedLine ? "refused" : "waiting"} className={refusedLine ? "block break-words text-danger" : "block break-words"}>{line}</span>}
           {waiting && <span role="status" data-backup-wait="" className="block">{t("backup.waitExport.waiting")}{" "}<button type="button" data-backup-wait-cancel="" onClick={() => waiter.cancel()} className="cursor-pointer text-accent-text hover:underline">{t("common.cancel")}</button></span>}
@@ -392,11 +562,42 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS, place, roster = NO
           <SettingsField label={t("backup.confirmPassword")}>
             <input type="password" autoComplete="new-password" minLength={12} maxLength={1024} required disabled={disabled} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className={SETTINGS_INPUT} />
           </SettingsField>
+          <label className="flex cursor-pointer items-start gap-2 text-[13px] leading-[18px] text-ink">
+            <input
+              type="checkbox"
+              data-backup-core-only=""
+              disabled={disabled}
+              checked={coreOnly}
+              onChange={(event) => setCoreOnly(event.target.checked)}
+              className="mt-0.5 shrink-0 accent-accent"
+            />
+            <span>
+              <span className="block font-medium">{t("backup.coreOnlyLabel")}</span>
+              <span className="block text-[12px] leading-4 text-ink-secondary">{t("backup.coreOnlyHint")}</span>
+            </span>
+          </label>
           {error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button type="button" className="ui-button" onClick={closeExport}>{t("common.cancel")}</button>
             <button type="submit" className="ui-button ui-button-primary gap-1.5" disabled={disabled || !validPassword(exportPassword) || exportPassword !== confirmPassword}>
               {busy === "export" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "export" ? t("backup.exporting") : waitDialog ? t("backup.waitExport.action") : t("backup.exportAction")}
+            </button>
+          </div>
+        </form>
+      </SettingsDialog>
+    )}
+    {resuming && (
+      <SettingsDialog title={t("backup.resumeTitle")} onClose={closeResume}>
+        <form id="backup-resume" className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void resumeActiveExport(resumePassword); }}>
+          <p className="text-[13px] leading-[18px] text-ink-secondary">{t("backup.resumeHint")}</p>
+          <SettingsField label={t("backup.exportPassword")}>
+            <input type="password" autoComplete="current-password" minLength={12} maxLength={1024} required disabled={exportActionBusy !== null} value={resumePassword} onChange={(event) => setResumePassword(event.target.value)} className={SETTINGS_INPUT} />
+          </SettingsField>
+          {error && <p role="alert" className="break-words text-[12px] leading-4 text-danger">{error}</p>}
+          <div className="flex items-center justify-end gap-2">
+            <button type="button" className="ui-button" onClick={closeResume}>{t("common.cancel")}</button>
+            <button type="submit" className="ui-button ui-button-primary gap-1.5" disabled={exportActionBusy !== null || !validPassword(resumePassword)}>
+              {exportActionBusy === "resume" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{t("backup.resumeAction")}
             </button>
           </div>
         </form>

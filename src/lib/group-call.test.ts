@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Bot } from "@/state/store";
-import { routeSpokenGroupMessage } from "./group-call";
+import { routeSpokenGroupMessage } from "../../electron/spoken-group.mjs";
 
 const members = [
   { id: "atlas", name: "Atlas" },

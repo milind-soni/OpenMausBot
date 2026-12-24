@@ -1,3 +1,4 @@
+import { CliUpdatesProvider } from "./components/CliUpdateState";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider } from "@/state/store";
@@ -8,7 +9,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
 import { PageViewerContext } from "@/lib/cloud-sign-in";
 import {
-  LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
+  LazyAppNotices, LazyCliUpdateCorner, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
   LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
 } from "@/components/lazy-overlays";
 import { NewBotNameHost } from "@/components/NewBotName";
@@ -308,7 +309,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       const historyStep = viewHistoryStep(e);
       if (historyStep !== null) {
         e.preventDefault();
-        if (!e.repeat) stepViewHistory(historyStep);
+        if (historyStep !== 0 && !e.repeat) stepViewHistory(historyStep);
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -473,6 +474,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <HomeLine />
     <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
+    <LazyCliUpdateCorner />
     <ExtensionLoginCard />
   </>;
   return (
@@ -664,7 +666,9 @@ function Application() {
         <AppLoadSignal />
         <ServerPrivacy />
         <ThreadRefsProvider>
-          <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
+          <CliUpdatesProvider>
+            <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
+          </CliUpdatesProvider>
         </ThreadRefsProvider>
         <LazyWelcomeGate viewer={viewer} />
         <LazyMausBotWelcome viewer={viewer} />

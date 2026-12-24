@@ -10,7 +10,7 @@ export const POINT_TAKEN_WAIT_MS = 400;
  * `toCard`: { capture(event, view, kind), picture(view) }; `kind` is "capture" or "recording". `cardOpen()`: an open input keeps every capture. `onMain(id)`: the
  * window took it. `log(line)`: one line per capture saying where it went and why, nothing of what it holds.
  */
-export function createPointRoute({ BrowserWindow, origin, cloudPage = null, active = () => true, cardOpen, toCard, onMain = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, wait = POINT_TAKEN_WAIT_MS }) {
+export function createPointRoute({ BrowserWindow, origin, cloudPage = null, paired = false, active = () => true, cardOpen, toCard, onMain = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, wait = POINT_TAKEN_WAIT_MS }) {
   const routes = new Map();
   const heard = new Map();
   /** Where each recent capture went, for the words heard after it: "card", or the window that took it. */
@@ -40,6 +40,7 @@ export function createPointRoute({ BrowserWindow, origin, cloudPage = null, acti
 
   /** The active server's window in front, or why not. */
   function frontWindow() {
+    if (paired) return { why: "paired captures require desktop confirmation" };
     const win = BrowserWindow.getFocusedWindow?.();
     if (!win || win.isDestroyed?.() || isTalkPanel(win)) return { why: "no app window in front" };
     if (!matches(win)) return { why: "the window in front shows another server's page" };

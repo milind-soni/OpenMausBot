@@ -297,6 +297,8 @@ async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Pr
   }
 }
 
+/** Every request this client sends carries the server's configured headers, so a redirect is never followed: the
+ * headers would go to whatever address the server names. A 3xx answer is read as a plain HTTP status. */
 export class RemoteMcpClient {
   private readonly target: RemoteMcpSpec;
   private readonly fetchImpl: typeof fetch;
@@ -388,7 +390,7 @@ export class RemoteMcpClient {
       try {
         const headers = this.headers();
         headers.set("mcp-session-id", this.sessionId);
-        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000) });
+        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000), redirect: "manual" });
         drain(response);
       } catch {
       }
@@ -409,7 +411,7 @@ export class RemoteMcpClient {
     headers.set("content-type", "application/json");
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal });
+      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal, redirect: "manual" });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new McpHttpError("network", "request failed");
@@ -473,7 +475,7 @@ export class RemoteMcpClient {
       signal.addEventListener("abort", abortOpening, { once: true });
       if (signal.aborted) abortOpening();
       const streamSignal = AbortSignal.any([opening.signal, this.sseAbort.signal]);
-      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal })
+      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal, redirect: "manual" })
         .then(async (response) => {
           if (!response.ok) {
             const detail = await readHttpErrorDetail(response, streamSignal);

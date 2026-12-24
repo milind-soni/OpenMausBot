@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Loader2, Mic, MicOff, PhoneOff, Square } from "lucide-react";
+import { Loader2, Maximize2, Mic, MicOff, PhoneOff, Square } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -11,7 +11,7 @@ export type TurnsPhase = "listening" | "sending" | "working" | "speaking";
 const BUTTON = "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors";
 const BARS = [0.55, 1, 0.75, 0.4];
 
-function LevelMeter({ level }: { level: number }) {
+export function LevelMeter({ level }: { level: number }) {
   return (
     <span aria-hidden="true" data-call-level={level.toFixed(2)} className="flex h-4 w-5 shrink-0 items-center justify-between">
       {BARS.map((weight, index) => (
@@ -26,16 +26,17 @@ function LevelMeter({ level }: { level: number }) {
 }
 
 /** A Take turns call as a slim bar over the composer: who, how loud, what's happening, the words, and its controls. The
- * chat above it keeps showing what was said and answered. */
+ * chat above it keeps showing what was said and answered. `people` is a row of its own above the rest: a room
+ * meeting's members. */
 export function TurnsCallBar({
   callId, label, keysHint, avatar, name, phase, status, words, wordsQuiet, level, muted, reading, note, noteFix, error,
-  onMute, onEnd, onStopReading, onRetry,
+  people, onMute, onEnd, onStopReading, onRetry, onExpand,
 }: {
   callId: string;
   label: string;
   keysHint: string;
   avatar: ReactNode;
-  name: string;
+  name?: string;
   phase: TurnsPhase;
   status: string;
   words: string;
@@ -46,6 +47,8 @@ export function TurnsCallBar({
   note: string | null;
   noteFix: KeyId | null;
   error: string | undefined;
+  people?: ReactNode;
+  onExpand?: () => void;
   onMute: () => void;
   onEnd: () => void;
   onStopReading: () => void;
@@ -58,10 +61,11 @@ export function TurnsCallBar({
       aria-label={label}
       title={keysHint}
       data-turns-call-bar={phase}
-      className="pointer-events-auto mx-5 mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-success/40 bg-panel px-3 py-2 text-[13px] text-ink"
+      className="@container/call pointer-events-auto mx-5 mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-success/40 bg-panel px-3 py-2 text-[13px] text-ink"
     >
-      <span className="shrink-0">{avatar}</span>
-      <span className="min-w-0 max-w-[10rem] shrink truncate font-medium" title={name}>{name}</span>
+      {people}
+      {avatar && <span className="shrink-0">{avatar}</span>}
+      {name && <span className="min-w-0 max-w-[10rem] shrink truncate font-medium" title={name}>{name}</span>}
       <LevelMeter level={muted || phase !== "listening" ? 0 : level} />
       <span role="status" className="flex shrink-0 items-center gap-1 text-ink-secondary">
         {(phase === "working" || phase === "sending") && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
@@ -71,7 +75,8 @@ export function TurnsCallBar({
       <span
         data-call-words
         className={cn(
-          "order-last w-full min-w-0 truncate text-left [direction:rtl] sm:order-none sm:w-auto sm:flex-1",
+          "order-last w-full min-w-0 truncate text-left [direction:rtl]",
+          name ? "sm:order-none sm:w-auto sm:flex-1" : "@min-[31rem]/call:order-none @min-[31rem]/call:w-auto @min-[31rem]/call:flex-1",
           wordsQuiet ? "text-ink-tertiary" : "text-ink-secondary",
         )}
         title={words || undefined}
@@ -79,6 +84,12 @@ export function TurnsCallBar({
         <bdi dir="ltr">{words}</bdi>
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1">
+        {onExpand && (
+          <button type="button" data-expand-meeting aria-label={t("call.group.expand")} title={t("call.group.expand")}
+            className="ui-icon-button ui-button-ghost touch:size-11" onClick={onExpand}>
+            <Maximize2 size={16} aria-hidden="true" />
+          </button>
+        )}
         {reading && (
           <button
             type="button"

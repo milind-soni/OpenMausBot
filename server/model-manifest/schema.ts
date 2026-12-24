@@ -100,7 +100,6 @@ function manifestSchema(objectOf: ObjectOf, nowMs: number) {
 }
 
 export type ModelManifestData = z.infer<ReturnType<typeof manifestSchema>>;
-export type ManifestModel = NonNullable<ModelManifestData["engines"][ManifestEngine]>["models"][number];
 export type ManifestPrice = NonNullable<ModelManifestData["prices"]>[string];
 
 export type ManifestResult = { ok: true; manifest: ModelManifestData } | { ok: false; error: string };

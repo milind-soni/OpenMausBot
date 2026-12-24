@@ -52,6 +52,7 @@ const ENTRY_POINTS = [
   "openmausbot.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
+  "workspace-backup-job.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
   // the doctor's check of messages.db once a server listens (doctor/quick-check-thread.ts)
@@ -60,6 +61,7 @@ const ENTRY_POINTS = [
   "routine-script.worker.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
+  "platform-backup.ts",
   // the container image's entry point
   "server-launcher.ts",
   // Imported directly by the packaged smoke probes.

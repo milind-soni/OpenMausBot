@@ -12,7 +12,7 @@ import { REFRESH_MS } from "./cloud-cadence.mjs";
 import { cloudHomeConnectUrl, cloudSetupOf, cloudUnreachableCause, cloudUnreachableText, machineSetup, readyCloudOrigin } from "./cloud-home.mjs";
 import { cloudMachine, cloudState, myCloudOf, otherOwnClouds, ownCloud } from "./cloud-list.mjs";
 import { cloudOperationAt, createOperationOutages, OPERATION_FRESH_MS, OPERATION_REFRESH_MS } from "./cloud-operation.mjs";
-import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs";
+import { asleepAnswer, BACKGROUND_HEADERS, openSleepingCloud, SIGNED_IN_MS } from "./cloud-power.mjs"; import { createHomeAsk } from "./home-ask.mjs"; import { createPagePower } from "./home-page-power.mjs";
 import nativeText from "./native-text.cjs";
 import { createPairWait, nameNotFound } from "./home-pairing.mjs";
 import { awayIn, parseJournal, sameCloud } from "./one-home.mjs";
@@ -814,7 +814,8 @@ export function createHomeWindow(deps) {
     cloudOrigin,
     /** Whether the Cloud at `origin` sleeps now (see `asleepAt`): nothing in the background asks it then. `sleeping()`: My Cloud's,
      * by a confirmed word (an old "awake" read again first), for its page's own reconnects (preload `home.power`). */
-    asleepAt, sleeping: async () => { if (!cloudOrigin() || placeOrigin() !== cloudOrigin()) return false; try { await power.awakeNow?.(); } catch {} return power.asleep(); },
+    asleepAt, sleeping: createPagePower({ now, power, mine: () => Boolean(cloudOrigin()) && placeOrigin() === cloudOrigin(), word: () => account()?.power?.() ?? null,
+      verifiedAt: () => account()?.state()?.verifiedAt ?? null, refresh: () => account()?.refresh?.() }),
     /** The origin of the place the window shows (a team's Cloud, or My Cloud), else null. */
     placeOrigin,
     /** Home as last worked out. */
@@ -827,8 +828,9 @@ export function createHomeWindow(deps) {
     async retry({ pressed = false, focus = false } = {}) {
       // The screen is drawn at once; a session read that was due draws it again when it lands, however long it takes.
       if (pressed) { waits.pressed(); const reading = account()?.freshen?.(); if (reading) void Promise.resolve(reading).then(() => show({ again: true }), () => {}).catch(() => {}); }
-      // The window coming to the front is a new ask; the screen's look as it loads, or back online, goes on with one still running.
-      return show({ background: !pressed && !focused(), again: !pressed && !focus && personal() });
+      // A press, or the window coming to the front, is a new ask. The screen's look as it loads, or back online, is a repeat: the
+      // person's while an ask still runs, else in the background.
+      return pressed || focus ? show({ background: !pressed && !focused() }) : show({ background: !personal(), again: true });
     },
     /** The screen's one button: this device's MausBot Cloud sign-in, again, and always something the person sees. A sign-in
      * open in the browser and still good opens again; one that expired or never got that far starts afresh. One with an
@@ -990,7 +992,7 @@ export function installHomeWindowIpc({ ipcMain, homeWindow, cloudPage, repairLoc
     throw new Error("home:repair is only available in this app's window");
   });
   ipcMain.handle("home:operation", from("home:operation", (event) => homeWindow.homePage(event), () => homeWindow.operation()));
-  ipcMain.handle("home:power", from("home:power", (event) => homeWindow.homePage(event), async () => ({ asleep: await homeWindow.sleeping() })));
+  ipcMain.handle("home:power", from("home:power", (event) => homeWindow.homePage(event), async (recent) => ({ asleep: await homeWindow.sleeping(recent === true) })));
   ipcMain.on("home:page", (event) => { try { event.returnValue = homeWindow.homePage(event); } catch { event.returnValue = false; } });
   ipcMain.on("home:updating", (event) => { try { event.returnValue = homeWindow.updating(event); } catch { event.returnValue = false; } });
 }

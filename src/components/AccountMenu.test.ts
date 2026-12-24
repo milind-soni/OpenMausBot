@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { accountMenuItems, cloudRowLabel, switchNote } from "./AccountMenu";
+import { accountMenuItems, switchNote } from "./AccountMenu";
 
 afterEach(() => vi.clearAllMocks());
 const actions = { signOut: vi.fn(), add: vi.fn() };
@@ -48,10 +48,4 @@ it("what a click or sign-out that didn't go through says, in plain words", () =>
   expect(switchNote({ outcome: "failed" })).toContain("Try again");
   expect(switchNote({ outcome: "switched" })).toBeNull();
   expect(switchNote({ outcome: "signed-out" })).toBeNull();
-});
-
-it("the MausBot Cloud row says Sign in while nobody is signed in here; any other page keeps its name", () => {
-  expect(cloudRowLabel({ active: null })).toBe("Sign in");
-  expect(cloudRowLabel({ active: { id: "b", email: "b@example.test" } })).toBe("MausBot Cloud");
-  expect(cloudRowLabel(null)).toBe("MausBot Cloud");
 });

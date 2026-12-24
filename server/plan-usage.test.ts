@@ -305,6 +305,22 @@ describe("an OpenCode Go allowance", () => {
     expect(parseOpenCodeUsage({ usage: {} }).fiveHour.available).toBe(false);
     expect(parseOpenCodeUsage({ usage: { rolling: { status: "ok", percent: "5" } } }).fiveHour.available).toBe(false);
   });
+
+  it("reads the CLI's data.go meters with numeric reset stamps", () => {
+    const parsed = parseOpenCodeUsage({
+      data: {
+        go: {
+          rolling: { percent: 8, limited: false, resetsAt: 1_797_593_811_000 },
+          weekly: { percent: 23, limited: false, resetsAt: 1_797_811_200_000 },
+          monthly: { percent: 11, limited: false, resetsAt: 1_799_976_712_000 },
+        },
+      },
+    });
+    expect(parsed.plan).toBe("Go");
+    expect(parsed.fiveHour).toEqual({ available: true, usedPercent: 8, remainingPercent: 92, resetsAt: "2026-12-18T11:36:51.000Z" });
+    expect(parsed.weekly).toMatchObject({ usedPercent: 23, resetsAt: new Date(1_797_811_200_000).toISOString() });
+    expect(parsed.extra).toEqual([expect.objectContaining({ label: "Monthly", usedPercent: 11, resetsAt: new Date(1_799_976_712_000).toISOString() })]);
+  });
 });
 
 describe("plan usage fetcher", () => {
@@ -451,13 +467,23 @@ describe("plan usage fetcher", () => {
     ]);
   });
 
+  it("rereads an OpenCode login after the selected executable changes", async () => {
+    const cli = vi.fn(async () => null);
+    for (const path of ["first", "first", "second"]) {
+      const accounts = planAccountsFromInstances({ open: { driver: "opencodeGo", config: { cli: path } } });
+      await loadPlanUsage({ accounts, cli, now: NOW, env: {} });
+    }
+    expect(cli).toHaveBeenCalledTimes(2);
+    expect(cli).toHaveBeenLastCalledWith(expect.objectContaining({ cli: "second" }));
+  });
+
   it("lists an OpenCode instance under the key its environment carries", () => {
     expect(planAccountsFromInstances({
       open: { driver: "opencodeGo", environment: { OPENCODE_API_KEY: SECRET } },
     })).toEqual([{ id: "open", name: "OpenCode", driver: "opencode", environment: { OPENCODE_API_KEY: SECRET } }]);
   });
 
-  it("reads OpenCode Go's allowance with the key saved in settings, and nothing without one", async () => {
+  it("reads OpenCode Go's allowance with the key saved in settings, and leaves a CLI login to the CLI", async () => {
     const fetchImpl = vi.fn<PlanFetch>(async () => jsonResponse({
       usage: {
         rolling: { status: "ok", percent: 5, resetsAt: "2026-11-04T22:20:18.000Z" },
@@ -465,7 +491,8 @@ describe("plan usage fetcher", () => {
         monthly: { status: "ok", percent: 17, resetsAt: "2026-11-24T21:32:14.000Z" },
       },
     }));
-    const report = await fetchPlanUsage([account("opencode", { environment: { OPENCODE_API_KEY: SECRET } })], { fetch: fetchImpl, now: () => NOW, env: {} });
+    const cli = vi.fn<PlanUsageCli>(async () => codexReply(10));
+    const report = await fetchPlanUsage([account("opencode", { environment: { OPENCODE_API_KEY: SECRET } })], { fetch: fetchImpl, cli, now: () => NOW, env: {} });
     expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://opencode.ai/zen/go/v1/usage");
     expect(fetchImpl.mock.calls[0]?.[1].headers.Authorization).toBe(`Bearer ${SECRET}`);
     expect(report.providers[0]).toMatchObject({
@@ -475,10 +502,39 @@ describe("plan usage fetcher", () => {
     });
     expect(report.providers[0]?.extra[0]).toMatchObject({ label: "Monthly", usedPercent: 17 });
     expect(JSON.stringify(report)).not.toContain(SECRET);
-    // A CLI login is OpenCode's own: with no saved key there is no row, whatever its environment holds.
+    expect(cli).not.toHaveBeenCalled();
+    // A CLI login is OpenCode's own: with no saved key and no CLI reading, there is no row whatever its environment holds.
     const signedIn = account("opencode", { environment: { OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { type: "api", key: SECRET } }), XDG_DATA_HOME: "/tmp/fixture" } });
     expect((await fetchPlanUsage([signedIn], { fetch: fetchImpl, now: () => NOW, env: {} })).providers).toEqual([]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an OpenCode CLI login through the CLI when no key is saved", async () => {
+    const cliReply = {
+      data: {
+        go: {
+          rolling: { percent: 8, limited: false, resetsAt: 1_797_593_811_000 },
+          weekly: { percent: 23, limited: false, resetsAt: 1_797_811_200_000 },
+          monthly: { percent: 11, limited: false, resetsAt: 1_799_976_712_000 },
+        },
+      },
+    };
+    const cli = vi.fn<PlanUsageCli>(async () => cliReply);
+    const fetchImpl = vi.fn(noFetch);
+    const report = await fetchPlanUsage([account("opencode", { id: "go-cli", environment: { XDG_DATA_HOME: "/tmp/fixture" } })], { fetch: fetchImpl, cli, now: () => NOW, env: {} });
+    expect(cli).toHaveBeenCalledOnce();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(report.providers[0]).toMatchObject({
+      id: "go-cli", driver: "opencode", ok: true, error: null, plan: "Go",
+      fiveHour: { available: true, usedPercent: 8, remainingPercent: 92 },
+      weekly: { available: true, usedPercent: 23 },
+    });
+    expect(report.providers[0]?.extra[0]).toMatchObject({ label: "Monthly", usedPercent: 11 });
+    // A CLI login with no Go meters, or an older CLI with no usage route, leaves no row.
+    const noGo = vi.fn<PlanUsageCli>(async () => ({ data: {} }));
+    expect((await fetchPlanUsage([account("opencode", { id: "go-none" })], { fetch: fetchImpl, cli: noGo, now: () => NOW, env: {} })).providers).toEqual([]);
+    const unsupported = vi.fn<PlanUsageCli>(async () => null);
+    expect((await fetchPlanUsage([account("opencode", { id: "go-old" })], { fetch: fetchImpl, cli: unsupported, now: () => NOW, env: {} })).providers).toEqual([]);
   });
 
   /** A 200 that carries no meter is an unreadable answer, not an empty allowance. */

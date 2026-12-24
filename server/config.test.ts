@@ -867,6 +867,19 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("removes a post-turn hook when a patch sends null", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ postTurnHook: { url: "https://hooks.example.test/usage" } }, null, 2));
+    try {
+      expect(parseConfigPatch({ postTurnHook: null })).toEqual({ postTurnHook: null });
+      saveConfig(parseConfigPatch({ postTurnHook: null }));
+      expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("postTurnHook");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("keeps the browser's allow-list when the owner flips its local-sites switch", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -1018,12 +1031,13 @@ describe("saving the newer sections", () => {
       signIn: { admins: ["admin@example.com"] },
       defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
       automaticRecovery: { enabled: false },
+      postTurnHook: { url: "https://hooks.example.test/usage" },
       cacheKeepWarm: { enabled: true, windowMinutes: 30 },
       newBotDefaults: { profile: { name: "Fixture Bot" } },
       newBots: { effort: "high" },
       mistral: { key: "mistral-fixture" }, minimax: { key: "minimax-fixture" },
       cerebras: { key: "cerebras-fixture" }, treg: { key: "treg-fixture" },
-      postiz: { key: "postiz-fixture" }, groq: { key: "groq-fixture" },
+      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture" }, groq: { key: "groq-fixture" },
       greenference: { key: "greenference-fixture" }, modelgo: { key: "modelgo-fixture" },
       meta: { key: "meta-fixture" }, deepseek: { key: "deepseek-fixture" },
       xai: { key: "xai-fixture" }, anthropic: { key: "anthropic-fixture" },
@@ -1059,6 +1073,7 @@ describe("saving the newer sections", () => {
       privacy: { usageData: false },
       teammateSkills: "review",
       maxTurnToolCalls: 42,
+      attachmentsMaxBytes: 1073741824,
       vpsIdle: { timeoutMinutes: 30 },
       localVm: { maxInstances: 2 },
       features: { showToolCalls: true },
@@ -2051,6 +2066,20 @@ describe("credential env preference", () => {
     expect(loadConfig().defaultModelSelection).toEqual(replacement);
     expect(loadConfig().profile).toEqual({ name: "Ada", email: "ada@example.com" });
     expect(loadConfig().instances).toEqual(existing.instances);
+  });
+
+  it("keeps persistent on the global model across template edits until a different effort is chosen", () => {
+    const modelSelection = { instanceId: "codex", model: "astra" };
+    const defaults = { profile: { modelSelection }, memory: {}, skills: [], routines: [] };
+    saveConfig({ newBotDefaults: defaults });
+    const persistent = { ...modelSelection, effort: "persistent" as const };
+    saveConfig({ defaultModelSelection: persistent });
+    expect(loadConfig().newBotDefaults).toEqual(defaults);
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection, name: "Scout" } } });
+    expect(loadConfig().defaultModelSelection).toEqual(persistent);
+    const high = { ...modelSelection, effort: "high" as const };
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection: high } } });
+    expect(loadConfig().defaultModelSelection).toEqual(high);
   });
 
   it("rejects oversized default model changes before writing the template", () => {

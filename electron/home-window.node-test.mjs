@@ -453,13 +453,10 @@ test("the window's IPC: the screen reads and retries, My Cloud's page renews its
   const sync = (event) => { listeners.get("home:page")(event); return event.returnValue; };
   assert.equal(sync({ ...page }), true);
   assert.equal(sync({ sender: {}, senderFrame: frame }), false);
-  assert.throws(() => handlers.get("home:state")(page), /only available/);
-  assert.throws(() => handlers.get("home:retry")(page), /only available/);
+  assert.throws(() => handlers.get("home:state")(page), /only available/); assert.throws(() => handlers.get("home:retry")(page), /only available/);
   await handlers.get("home:repair")(page);
-  // My Cloud's page asks whether My Cloud sleeps before reconnecting by itself; no other page may.
-  assert.deepEqual(await handlers.get("home:power")(page), { asleep: false });
-  w.url = `${LOCAL}${HOME_SCREEN_PATH}`;
-  assert.throws(() => handlers.get("home:power")(page), /only available/);
+  assert.deepEqual(await handlers.get("home:power")(page), { asleep: false }); // My Cloud's page asks whether My Cloud sleeps before reconnecting by itself; no other page may.
+  w.url = `${LOCAL}${HOME_SCREEN_PATH}`; assert.throws(() => handlers.get("home:power")(page), /only available/);
   assert.deepEqual(handlers.get("home:state")(page), { screen: "opening" });
   // Only Try again's press, as the preload says it, is a press: never any other value a page sends.
   const asked = [], retry = w.home.retry;
