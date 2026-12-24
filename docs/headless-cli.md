@@ -405,8 +405,14 @@ A field the file leaves out is left as it is (a new `model` on the same engine
 keeps the bot's effort). Teams are never deleted, nor skills the file does not
 list. Bots, rooms and bot routines a team no longer lists are deleted only with
 `--prune`, and only in a team marked `prune: true`. Routines are pruned only
-when the file has a `routines:` key, and never the ones `team export` leaves
-out (a script, checks, a schedule that is not cron). Apply is not atomic: if a step is
+when the file lists routines. Scripts, routines with checks, non-cron schedules,
+and routines with unsupported fields are protected. Duplicate names alone
+give no protection. If two ordinary cron routines on one bot share a name
+and the file omits it, pruning deletes both, even if export showed only one.
+A name or
+`was:` never matches a routine with a script, checks or a schedule that is not
+cron. Of the others, apply prefers one that export would include. If only those three kinds
+match, it stops before changing any routine. Apply is not atomic: if a step is
 refused it stops, says what it had already done, and exits 1; applying again
 carries on. A bot that is in the middle of a turn is changed once it is idle,
 waiting up to `--wait-idle` (2 minutes) and then reporting it.

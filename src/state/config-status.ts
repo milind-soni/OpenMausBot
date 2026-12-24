@@ -86,6 +86,8 @@ export interface ConfigStatus {
   mcp?: { callTimeoutMinutes: number };
   /** Workspace defaults for new bots; absent effort = no level is sent. */
   newBots?: { effort?: EffortLevel };
+  /** The engines the server itself runs or gives out: the helper, and the saved model for new bots. Ids only. */
+  reliedOnEngines?: string[];
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */
   cloudStarter?: boolean;
   /** The most bots this Cloud's plan makes, its MausBot aside. Sent only by servers that capped Starter's bots; absent otherwise. */
@@ -164,6 +166,9 @@ export interface ConfigStatus {
     included?: boolean;
     enabled: boolean;
     jobs: { roomRouting: boolean; turnEffort?: boolean };
+    /** Who answers in a room meeting. `by`: the person's own Jev key or their Cloud plan; absent when neither is here.
+     * `refused`: Cloud said this computer's sign-in gets none. Absent on an older server, or with every decision off. */
+    meetings?: { enabled: boolean; by?: "key" | "plan"; refused?: boolean };
     timeouts?: { roomRoutingMs: number; turnEffortMs: number };
   };
   /** The decision and extraction models' keys: which of the person's own are on file, never a key. */

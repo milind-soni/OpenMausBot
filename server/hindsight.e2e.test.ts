@@ -8,8 +8,37 @@ import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.
 import type { WireBot } from "../shared/wire.ts";
 
 const GOOD = "hsk_good_0123456789abcdefghij";
+const PHONE = { "x-openmausbot-companion": "1" };
 const MEMORY = "The launch venue is the Blue Room on Pier 7.";
 const OWN_MEMORY_RULES = "Your private long-term memory file is";
+
+it("recalls from a local bank without sending a credential", async () => {
+  const received: Array<{ path: string; auth?: string }> = [];
+  const stub = createServer((req, res) => {
+    received.push({ path: req.url ?? "", auth: req.headers.authorization });
+    req.resume();
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ results: [], success: true }));
+  });
+  await new Promise<void>(resolve => stub.listen(0, "127.0.0.1", resolve));
+  try {
+    const fixture = await launchVerificationServer({ ...process.env, OMB_HINDSIGHT_LOCAL_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}` });
+    try {
+      const api = async (path: string, method: string, payload: unknown) => {
+        const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+        expect(response.ok).toBe(true);
+        return response.json() as Promise<any>;
+      };
+      await api("/api/config", "PATCH", { hindsight: { enabled: true } });
+      const { bot } = await api("/api/bots", "POST", { name: "Memo" });
+      const control = (...args: string[]) => runControlOmb([...args, "--bot", bot.id, "--task", bot.threadId, "--url", fixture.info.url]);
+      await control("send", "--text", "Where is the launch?");
+      expect(await control("wait", "--timeout", "30")).toMatchObject({ status: "settled" });
+      expect(received.some(row => row.path.endsWith("/memories/recall"))).toBe(true);
+      expect(received.every(row => !row.auth)).toBe(true);
+    } finally { await fixture.close(); }
+  } finally { await new Promise<void>(resolve => stub.close(() => resolve())); }
+}, 90_000);
 
 async function body(req: IncomingMessage): Promise<any> {
   let raw = "";
@@ -34,8 +63,8 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
   const prompts = join(scratch, "prompts.jsonl");
   const fixture = await launchVerificationServer({ ...process.env, OMB_HINDSIGHT_API_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`, FAKE_CLAUDE_PROMPTS: prompts });
   const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]);
-  const api = async (path: string, method = "GET", payload?: unknown) => {
-    const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json" }, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
+  const api = async (path: string, method = "GET", payload?: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json", ...headers }, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
     return { status: response.status, body: await response.json() as any };
   };
   const sent = () => { try { return readFileSync(prompts, "utf8"); } catch { return ""; } };
@@ -47,6 +76,8 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     const refused = await api("/api/config", "PUT", { hindsight: { key: "hsk_wrong_0123456789abcdefghij" } });
     expect(refused).toMatchObject({ status: 400, body: { code: "key_rejected" } });
     expect(refused.body.error).toContain("Hindsight didn't accept this key");
+    expect(await api("/api/config", "PUT", { hindsight: { key: "hsk_wrong_0123456789abcdefghij" } }, PHONE), "a phone cannot bypass desktop credential storage")
+      .toMatchObject({ status: 403 });
 
     const saved = await api("/api/config?secretStorage=external", "PUT", { hindsight: { key: GOOD } });
     expect(saved.status).toBe(200);
@@ -59,7 +90,7 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     await turn(bot, "Where is the launch party happening?");
     expect(calls.filter((call) => call.path.includes("/banks/")), "nothing reaches Hindsight while it is off").toEqual([]);
 
-    expect((await api("/api/config", "PATCH", { hindsight: { enabled: true } })).body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, connect: true });
+    expect((await api("/api/config", "PATCH", { hindsight: { enabled: true } }, PHONE)).body.hindsight, "switched on from a paired phone").toEqual({ configured: true, last4: "ghij", enabled: true, connect: true });
     const before = sent().length;
     await turn(bot, "Where is the launch party happening?");
     const turnText = sent().slice(before);

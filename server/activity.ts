@@ -7,7 +7,7 @@ import { isRuntimeEvent, readRecentLines } from "./thread-events.ts";
 
 import type { ActivityOutcome, ActivityRow } from "../shared/activity.ts";
 
-export type { ActivityOutcome, ActivityRow };
+export type { ActivityRow };
 
 /** Composio toolkit slugs whose display name is not just a capitalised word. */
 const TOOLKIT_NAMES: Record<string, string> = {

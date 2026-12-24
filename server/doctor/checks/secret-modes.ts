@@ -1,13 +1,14 @@
 // Files holding keys, sign-ins or conversations are the server user's alone (0600). A file others can read (restored
 // from an archive, copied by hand) is made owner-only again; its old mode is written down in the backup, and its
-// contents are not copied there: a second copy of a secret is what this check is against. Not on Windows, whose files
-// have no such bits.
+// contents are not copied there: a second copy of a secret is what this check is against. On Windows the owner-only
+// boundary is the file's ACL rather than its mode bits, so that platform has its own check.
 import { chmodSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 import { EMAIL_FILE, EMAIL_KEY_FILE } from "../../email/store.ts";
 import { ICLOUD_CALENDAR_FILE, ICLOUD_CALENDAR_KEY_FILE } from "../../icloud-calendar/store.ts";
 import type { DoctorCheck } from "../types.ts";
+import { windowsAclCheck } from "./windows-secret-acl.ts";
 
 export const SECRET_FILES = [
   "config.json", "sessions.json", "bots.json", "groups.json", "messages.db", "registry.db", "webhooks.json", "tunnel-account.json", "browser-engine-key",
@@ -29,12 +30,12 @@ export const SECRET_FILES = [
 type Loose = { name: string; path: string; mode: number };
 
 export function secretModesCheck(platform: NodeJS.Platform = process.platform): DoctorCheck {
+  if (platform === "win32") return windowsAclCheck({ files: SECRET_FILES });
   return {
     id: "secret-modes",
     title: "Private files",
     looksAt: SECRET_FILES.join(", "),
     check(ctx) {
-      if (platform === "win32") return { status: "ok", summary: "Not checked on Windows." };
       const loose: Loose[] = [];
       for (const name of SECRET_FILES) {
         const path = join(ctx.dataDir, name);

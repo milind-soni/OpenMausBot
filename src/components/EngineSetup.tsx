@@ -282,13 +282,6 @@ export function EngineWarningNotice({
   );
 }
 
-/** An Antigravity account on Google's native CLI: the one it runs, or, while it runs none, the one its path names. */
-export function runsAntigravityCli(instance: InstanceInfo): boolean {
-  if (instance.driverKind !== "antigravityAgent") return false;
-  if (instance.snapshot.state === "available") return instance.snapshot.nativeCli === true;
-  return /(?:^|[\\/])antigravity(?:\.exe)?$/iu.test(instance.cli?.trim() ?? "");
-}
-
 export function AntigravitySignIn({ instance, onDone }: { instance: InstanceInfo; onDone: () => void }) {
   return instance.install?.managed ? <ManagedEngineSetup instance={instance} signInOnly autoStart onDone={onDone} /> : <EngineSetup instance={instance} unframed />;
 }

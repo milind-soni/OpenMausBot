@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import type { Stats } from "node:fs";
+import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, installedDependencyFolder, nestedCacheFolder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
   it("keeps platform journals and their SQLite sidecars on the installation", () => {
@@ -67,6 +68,7 @@ describe("workspace backup data boundary", () => {
     `vm-homes/${"a".repeat(64)}.cleanup-committed`,
     `vm-homes/${"a".repeat(64)}.cleanup-pending.123.abc-def.tmp`,
     "vm-home/.browser-profiles/chrome/Cookies", "vm-homes/abc123/.browser-profiles/chromium/Local State",
+    "vm-home/.app-profiles/app/session.dat", "vm-homes/abc123/.app-profiles/messenger/psk.key.",
     "config.json.123.tmp", "config.json.123.05a7b3e0-1234.tmp", "sessions.json.456.tmp",
     "webhooks.json.123.05a7b3e0-1234.tmp", "browser-engine-key.12.05a7b3e0-1234.tmp",
   ])("excludes known owned authentication path %s", (path) => {
@@ -147,5 +149,61 @@ describe("workspace backup data boundary", () => {
 
   it.each(["attachments/key.txt", "workspaces/bot/notes.md", "workspaces/bot/external-runtimes.json", "vm-home/project/config.json", "config.json", "webhooks.json"])("does not redact arbitrary user file %s", (path) => {
     expect(excludedWorkspaceAuthPath(path)).toBe(false);
+  });
+
+  it("identifies local VM runtime artifacts, runtime link roots and core-only scope exclusions", () => {
+    for (const path of [
+      "vm-home/apps/demo/bin", "vm-homes/abc/apps/messenger/lib.so",
+      "vm-home/.cache/mesa", "vm-homes/abc/.dbus/session-bus/id",
+      "vm-homes/abc/.local/share/Trash/files/old.txt",
+    ]) expect(excludedVmHomeRuntimePath(path)).toBe(true);
+    for (const path of ["vm-homes/abc/notes/apps.md", "workspaces/bot/apps/tool", "vm-homes/abc/.local/bin/script"]) {
+      expect(excludedVmHomeRuntimePath(path)).toBe(false);
+    }
+
+    for (const path of ["workspaces/bot/link", "vm-home/link", "vm-homes/abc/link"]) expect(canOmitRuntimeLink(path)).toBe(true);
+    for (const path of ["attachments/link", "files/link", "bots.json"]) expect(canOmitRuntimeLink(path)).toBe(false);
+
+    for (const path of ["task-workspaces", "task-workspaces/b/t/file.txt", "Task-Workspaces/b/file.txt", "vm-home/a", "vm-homes/abc/notes", "VM-Homes/notes.txt"]) {
+      expect(backupScopeExcluded(path, true)).toBe(true);
+      expect(backupScopeExcluded(path, false)).toBe(false);
+    }
+    for (const path of ["workspaces/bot/MEMORY.md", "bots.json", "skills-library/index.json"]) {
+      expect(backupScopeExcluded(path, true)).toBe(false);
+    }
+
+    expect(legacyVmAppProfilePath("vm-home/.app-profiles/a")).toBe(true);
+    expect(legacyVmAppProfilePath("vm-homes/bot/.app-profiles/a")).toBe(true);
+    expect(legacyVmAppProfilePath("vm-home/.App-Profiles/a")).toBe(false);
+    expect(legacyVmAppProfilePath("VM-Home/.app-profiles/a")).toBe(false);
+
+    for (const name of ["task-workspaces", "vm-home", "vm-homes", "VM-Homes"]) expect(coreOnlyKeptDir(name)).toBe(true);
+    for (const name of ["workspaces", "bots.json", "skills-library"]) expect(coreOnlyKeptDir(name)).toBe(false);
+
+    for (const target of [
+      "vm-homes/bot/.app-profiles/messenger/session.dat",
+      "vm-homes/bot/.browser-profiles/chrome/Cookies",
+      "vm-homes/bot/.App-Profiles/session.dat",
+      "vm-homes/bot/apps/launcher",
+      "vm-homes/bot/.cache/mesa",
+      "vm-homes/bot/project/node_modules/pkg/index.js",
+      "workspaces/bot/app/__pycache__/mod.pyc",
+    ]) expect(excludedSymlinkTargetPath(target, false)).toBe(true);
+    expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", false)).toBe(false);
+    expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", true)).toBe(true);
+  });
+
+  it("skips nested .cache, .pnpm-store, and Linux VM runtime cache/trash directories without touching ordinary user folders", () => {
+    const dirStat = { isDirectory: () => true, isSymbolicLink: () => false } as unknown as Stats;
+    const fileStat = { isDirectory: () => false, isSymbolicLink: () => false } as unknown as Stats;
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", dirStat)).toBe(true);
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("task-workspaces/bot/t1/app/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.dbus", ".dbus", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.local/share/Trash", "Trash", dirStat)).toBe(true);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/notes", "notes", dirStat)).toBe(false);
   });
 });

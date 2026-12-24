@@ -188,6 +188,41 @@ describe("a Fish Audio call's relay", () => {
     await expect(result).resolves.toMatch(/working on it/i);
   });
 
+  it("tells a starting session about a mute and a hang-up that come before it joins", async () => {
+    let finish: ((session: FakeSession) => void) | null = null;
+    let made: FakeSession | null = null;
+    let options: FishSessionOptions | null = null;
+    const relay = fakeRelay();
+    const call = new FishCall(transport, { request: relay.request as never, connected: vi.fn(), heard: vi.fn(), said: vi.fn(), ended: vi.fn(), now: () => 0 },
+      (given) => new Promise((resolve) => { options = given; made = new FakeSession(given); finish = resolve; }));
+    const starting = call.start();
+    await flush();
+    expect(options!.muted!()).toBe(false);
+    call.setMuted(true);
+    expect(options!.muted!()).toBe(true);
+    expect(options!.signal!.aborted).toBe(false);
+    call.close();
+    expect(options!.signal!.aborted).toBe(true);
+    finish!(made!);
+    await starting;
+  });
+
+  it("gives a session the person's latest mute choice once it joins", async () => {
+    let finish: ((session: FakeSession) => void) | null = null;
+    let made: FakeSession | null = null;
+    const relay = fakeRelay();
+    const call = new FishCall(transport, { request: relay.request as never, connected: vi.fn(), heard: vi.fn(), said: vi.fn(), ended: vi.fn(), now: () => 0 },
+      (given) => new Promise((resolve) => { made = new FakeSession(given); finish = resolve; }));
+    const starting = call.start();
+    await flush();
+    call.setMuted(true);
+    call.setMuted(false);
+    finish!(made!);
+    await starting;
+    expect(made!.setMicMuted).toHaveBeenLastCalledWith(false);
+    call.close();
+  });
+
   it("ends a session that joins after the call was closed", async () => {
     let finish: ((session: FakeSession) => void) | null = null;
     let made: FakeSession | null = null;

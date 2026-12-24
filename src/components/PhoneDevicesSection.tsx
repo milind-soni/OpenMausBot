@@ -29,11 +29,6 @@ export {
   showTunnelRetiredNotice,
 };
 
-export interface CompanionPanelStatus {
-  label: string;
-  good: boolean;
-}
-
 export interface TailscalePairingStatus {
   kind: "off" | "not-installed" | "signed-out" | "magicdns" | "waiting" | "ready" | "error";
   title: string;
@@ -106,40 +101,6 @@ export function RouteNotices({ c, notices }: { c: PhoneSetupController; notices:
       ))}
     </div>
   );
-}
-
-export function pairingSurfaceCopy(
-  route: Pick<PhoneSetupController, "localFallback" | "tailscaleFallback">,
-): { title: string; subtitle: string } {
-  if (route.tailscaleFallback) {
-    return {
-      title: t("remote.pairing.tailscale.title"),
-      subtitle: t("remote.pairing.tailscale.subtitle"),
-    };
-  }
-  if (route.localFallback) {
-    return {
-      title: t("remote.pairing.wifi.title"),
-      subtitle: t("remote.pairing.wifi.subtitle"),
-    };
-  }
-  return {
-    title: t("remote.pairing.https.title"),
-    subtitle: t("remote.pairing.https.subtitle"),
-  };
-}
-
-export function deriveCompanionPanelStatus(
-  state: Pick<CompanionState, "enabled" | "routes" | "devices" | "error">,
-): CompanionPanelStatus | null {
-  if (state.error) return { label: t("remote.status.attention"), good: false };
-  if (!companionRoutesOn(state)) return { label: t("remote.status.off"), good: false };
-  const pairedCount = state.devices.length;
-  if (!pairedCount) return null;
-  return {
-    label: pairedCount === 1 ? t("remote.status.pairedOne") : t("remote.status.pairedMany", { count: pairedCount }),
-    good: true,
-  };
 }
 
 /** Opening this page is what brings a paused address back: no button. */

@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi, afterAll } from "vitest";
 
-process.env.OMB_ATTACHMENTS_MAX_BYTES = "1024";
+vi.stubEnv("OMB_ATTACHMENTS_MAX_BYTES", "1024");
 const { ATTACHMENTS_DIR, FILE_MAX_BYTES, __resetAttachmentAccountingForTests, attachmentStorageUsage, saveNamedAttachment } = await import("./attachments.ts");
-delete process.env.OMB_ATTACHMENTS_MAX_BYTES;
+afterAll(() => vi.unstubAllEnvs());
 
 beforeEach(() => {
   rmSync(ATTACHMENTS_DIR, { recursive: true, force: true });

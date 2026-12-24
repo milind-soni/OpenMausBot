@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ACME, CLOUD, connected, world } from "./fixtures/home-window-world.mjs";
-import { createPlaceSwitch, PAGE_SETTLE_MS } from "./place-switch.mjs";
+import { createPlaceSwitch, PAGE_SETTLE_MS, samePlaceAlreadyShown } from "./place-switch.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const gate = () => { let open; const shut = new Promise((resolve) => { open = resolve; }); return { shut, open }; };
@@ -122,4 +122,12 @@ test("going back to the place on screen before the other one opened: it stops th
   await opening;
   assert.deepEqual(w.went, [], "the team's Cloud never opens");
   assert.equal(w.home.placeOrigin(), CLOUD, "My Cloud is still the place on screen");
+});
+
+test("clicking this computer switches while a remote place is on screen", () => {
+  assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: true, onThisComputer: false }), false);
+  assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: true, onThisComputer: true }), true);
+  assert.equal(samePlaceAlreadyShown({ sameId: true, asking: false, local: false, onThisComputer: false }), true);
+  assert.equal(samePlaceAlreadyShown({ sameId: true, asking: true, local: false, onThisComputer: false }), false);
+  assert.equal(samePlaceAlreadyShown({ sameId: false, asking: false, local: true, onThisComputer: true }), false);
 });
