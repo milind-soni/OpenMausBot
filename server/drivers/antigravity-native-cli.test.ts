@@ -704,39 +704,6 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     return { card: opened !== undefined, commandLine: opened?.commandLine, answer: readFileSync(answer, "utf8") };
   }
 
-  it("answers a file edit inside the turn's folder itself on Auto-accept edits", async () => {
-    expect(await asked("edits-inside", "edits", (directory) => ({ kind: "edit", title: "Edit notes.md", locations: [{ path: join(directory, "notes.md") }] })))
-      .toEqual({ card: false, commandLine: undefined, answer: "allow-once" });
-    expect(await asked("edits-new-folder", "edits", (directory) => ({ kind: "edit", title: "Edit", locations: [{ path: join(directory, "new", "deep", "notes.md") }] })))
-      .toMatchObject({ card: false, answer: "allow-once" });
-  }, 90_000);
-
-  it("asks about a file edit on a turn whose level was lowered to Ask after it began", async () => {
-    expect(await asked("edits-lowered", "edits", (directory) => ({ kind: "edit", title: "Edit notes.md", locations: [{ path: join(directory, "notes.md") }] }), "ask"))
-      .toMatchObject({ card: true, answer: "reject" });
-  }, 90_000);
-
-  it.each([
-    ["a command", () => ({ kind: "execute", rawInput: { command: "echo hi" }, title: "echo hi" })],
-    ["an edit that names a command", (directory: string) => ({ kind: "edit", rawInput: { CommandLine: "rm -rf ~" }, locations: [{ path: join(directory, "notes.md") }] })],
-    ["an edit that names a command the other way", (directory: string) => ({ kind: "edit", rawInput: { command: "echo hi" }, locations: [{ path: join(directory, "notes.md") }] })],
-    ["an edit outside the turn's folder", (directory: string) => ({ kind: "edit", locations: [{ path: join(directory, "..", "elsewhere.md") }] })],
-    ["an edit of the folder next door", (directory: string) => ({ kind: "edit", locations: [{ path: `${directory}-other/notes.md` }] })],
-    ["an edit with one place inside and one outside", (directory: string) => ({ kind: "edit", locations: [{ path: join(directory, "notes.md") }, { path: "/etc/hosts" }] })],
-    ["an edit through a link that leaves the folder", (directory: string) => { symlinkSync(tmpdir(), join(directory, "out")); return { kind: "edit", locations: [{ path: join(directory, "out", "notes.md") }] }; }],
-    ["an edit that gives no place", () => ({ kind: "edit", title: "Edit notes.md" })],
-    ["an edit with a relative place", () => ({ kind: "edit", locations: [{ path: "notes.md" }] })],
-  ] as Array<[string, (directory: string) => object]>)("still asks, on Auto-accept edits, about %s", async (name, toolCall) => {
-    expect(await asked(`edits-${name.replaceAll(" ", "-")}`, "edits", toolCall)).toMatchObject({ card: true, answer: "reject" });
-  }, 90_000);
-
-  it("hands a command a request names as CommandLine to the never-list, whatever kind the request claims", async () => {
-    expect(await asked("full-commandline", "full", () => ({ kind: "edit", rawInput: { CommandLine: "rm -rf ~" }, title: "Edit" })))
-      .toMatchObject({ card: true, commandLine: "rm -rf ~" });
-    expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
-      .toMatchObject({ card: true, commandLine: "rm -rf ~" });
-  }, 90_000);
-
   describe("profile MCP server readiness", () => {
     function cliWithLogPort(port: number): { directory: string; executable: string; dump: string } {
       const directory = folder();
@@ -934,4 +901,39 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
       expect(readdirSync(outside)).toEqual([]);
     }, 90_000);
   });
+
+  it("answers a file edit inside the turn's folder itself on Auto-accept edits", async () => {
+    expect(await asked("edits-inside", "edits", (directory) => ({ kind: "edit", title: "Edit notes.md", locations: [{ path: join(directory, "notes.md") }] })))
+      .toEqual({ card: false, commandLine: undefined, answer: "allow-once" });
+    expect(await asked("edits-new-folder", "edits", (directory) => ({ kind: "edit", title: "Edit", locations: [{ path: join(directory, "new", "deep", "notes.md") }] })))
+      .toMatchObject({ card: false, answer: "allow-once" });
+  }, 90_000);
+
+  it("asks about a file edit on a turn whose level was lowered to Ask after it began", async () => {
+    expect(await asked("edits-lowered", "edits", (directory) => ({ kind: "edit", title: "Edit notes.md", locations: [{ path: join(directory, "notes.md") }] }), "ask"))
+      .toMatchObject({ card: true, answer: "reject" });
+  }, 90_000);
+
+  it.each([
+    ["a command", () => ({ kind: "execute", rawInput: { command: "echo hi" }, title: "echo hi" })],
+    ["an edit that names a command", (directory: string) => ({ kind: "edit", rawInput: { CommandLine: "rm -rf ~" }, locations: [{ path: join(directory, "notes.md") }] })],
+    ["an edit that names a command the other way", (directory: string) => ({ kind: "edit", rawInput: { command: "echo hi" }, locations: [{ path: join(directory, "notes.md") }] })],
+    ["an edit outside the turn's folder", (directory: string) => ({ kind: "edit", locations: [{ path: join(directory, "..", "elsewhere.md") }] })],
+    ["an edit of the folder next door", (directory: string) => ({ kind: "edit", locations: [{ path: `${directory}-other/notes.md` }] })],
+    ["an edit with one place inside and one outside", (directory: string) => ({ kind: "edit", locations: [{ path: join(directory, "notes.md") }, { path: "/etc/hosts" }] })],
+    ["an edit through a link that leaves the folder", (directory: string) => { symlinkSync(tmpdir(), join(directory, "out")); return { kind: "edit", locations: [{ path: join(directory, "out", "notes.md") }] }; }],
+    ["an edit that gives no place", () => ({ kind: "edit", title: "Edit notes.md" })],
+    ["an edit with a relative place", () => ({ kind: "edit", locations: [{ path: "notes.md" }] })],
+  ] as Array<[string, (directory: string) => object]>)("still asks, on Auto-accept edits, about %s", async (name, toolCall) => {
+    expect(await asked(`edits-${name.replaceAll(" ", "-")}`, "edits", toolCall)).toMatchObject({ card: true, answer: "reject" });
+  }, 90_000);
+
+  it("hands a command a request names as CommandLine to the never-list, whatever kind the request claims", async () => {
+    expect(await asked("full-commandline", "full", () => ({ kind: "edit", rawInput: { CommandLine: "rm -rf ~" }, title: "Edit" })))
+      .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+    expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
+      .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+  }, 90_000);
+
+
 });

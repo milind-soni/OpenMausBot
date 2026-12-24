@@ -167,6 +167,11 @@ const nativeSignOutDone = async (instanceId: string) => {
 function trackNative(instanceId: string, child: ChildProcess): void {
   runtimeProcesses.track(instanceId, child);
   if (nativeSigningOut.has(instanceId)) void killCliTree(child).catch(() => false);
+  const logFile = extractLogFileArg(child.spawnargs);
+  if (logFile) {
+    const directory = antigravityProfileDirectory(instanceId);
+    onChildProcessEnded(child, () => { void removeConfinedAntigravityLogFile(directory, logFile); });
+  }
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
@@ -196,7 +201,7 @@ function nativeDiscoveryError(instanceId: string, error: unknown): unknown {
   return error instanceof Error && /timed out/iu.test(error.message) ? new AcpDiscoveryTimeoutError(error.message) : error;
 }
 
-const support: AcpSupport = {
+const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   driverKind: "antigravityAgent",
   // Named for what people look for: Google moved personal Gemini subscriptions (free, AI Pro, AI Ultra) from Gemini CLI to Antigravity on 2026-06-18.
   displayName: "Google Gemini (Antigravity)",
@@ -318,18 +323,7 @@ const support: AcpSupport = {
       noteAntigravitySignInRequired(antigravityTokenPath(instanceId));
     },
   },
-  processStarted: (child, instanceId) => {
-    const nativeCli = launched.get(instanceId)?.nativeCli === true;
-    if (nativeCli) trackNative(instanceId, child);
-    else runtimeProcesses.track(instanceId, child);
-    const rawLogFile = nativeCli ? extractLogFileArg(child.spawnargs) : null;
-    if (rawLogFile) {
-      const profileDir = antigravityProfileDirectory(instanceId);
-      onChildProcessEnded(child, () => {
-        void removeConfinedAntigravityLogFile(profileDir, rawLogFile);
-      });
-    }
-  },
+  processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
   sessionSetupParams: (initialized, system) => {
     refuseAntigravityTooOld(initialized);
     return antigravitySessionSetup(initialized, system);
@@ -375,7 +369,7 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied, child, signal }) => {
+  configureSession: async ({ request, sessionId, instanceId, config, turn, configOptions, applied }) => {
     const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (!Array.isArray(configOptions) || !configOptions.some(option => option?.id === "mode")) {
       // The native CLI answers by the turn's level only in `default`; with no mode to confirm, nothing says it is there.
@@ -385,18 +379,26 @@ const support: AcpSupport = {
     const level = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
     const wanted = nativeCli ? antigravityCliSessionMode(level) : level;
     // A mode this live session confirmed, and still reports, is not sent again.
-    if (!applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) {
-      const result = await request("session/set_config_option", {
-        sessionId,
-        configId: "mode",
-        value: wanted,
-      });
-      const mode = Array.isArray(result?.configOptions)
-        ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
-        : undefined;
-      if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
-      applied?.accepted("mode", wanted);
-    }
+    if (applied?.holds("mode", wanted, reportedConfigValue(configOptions, "mode"))) return;
+    const result = await request("session/set_config_option", {
+      sessionId,
+      configId: "mode",
+      value: wanted,
+    });
+    const mode = Array.isArray(result?.configOptions)
+      ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
+      : undefined;
+    if (mode !== wanted) throw (applied?.clear(), new Error(`Antigravity did not apply ${wanted} permission mode.`));
+    applied?.accepted("mode", wanted);
+  },
+};
+
+const AcpAntigravityDriver = createAcpDriver({
+  ...support,
+  async configureSession(context) {
+    await support.configureSession(context);
+    const { instanceId, child, signal } = context;
+    const nativeCli = launched.get(instanceId)?.nativeCli === true;
     if (nativeCli && !botBox.enabled() && child && !profileMcpWaited.has(child)) {
       if (signal?.aborted) return;
       const logFile = extractLogFileArg(child.spawnargs);
@@ -423,9 +425,7 @@ const support: AcpSupport = {
       }
     }
   },
-};
-
-const AcpAntigravityDriver = createAcpDriver(support);
+});
 
 export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   ...AcpAntigravityDriver,
