@@ -111,7 +111,7 @@ describe("a team bot shared with a level per person", () => {
     await until(idle);
   });
 
-  it("binds room speech to the confirming cookie session and checks chat access", async () => {
+  it("checks chat access and refuses remote speech into the hosted room feed", async () => {
     const path = `/api/groups/${room}/speech`;
     const descriptor = await fetch(team.base + "/.well-known/openmausbot/environment", { headers: fx.edge });
     const { environmentId } = await descriptor.json() as { environmentId: string };
@@ -122,14 +122,12 @@ describe("a team bot shared with a level per person", () => {
       body: line ? JSON.stringify(line) : undefined,
     });
     expect((await speech("bob")).status).toBe(403);
-    const snapshot = await speech("cara");
-    expect(snapshot.status).toBe(200);
-    const { audience } = await snapshot.json() as { audience: string };
-    const line = { audience, threadId: roomThread, text: "Hello both" };
-    expect((await speech("ada", line)).status).toBe(409);
+    expect((await speech("cara")).status).toBe(400);
+    const target = { threadId: roomThread, meetingId: "meeting-fake" };
+    expect((await speech("cara", target)).status).toBe(409);
+    const line = { ...target, audience: "a".repeat(64), text: "Hello both" };
     expect((await speech("bob", line)).status).toBe(403);
-    expect((await speech("cara", line)).status).toBe(202);
-    await until(idle);
+    expect((await speech("cara", line)).status).toBe(409);
   });
 
   it("lists the bot with each person's own level, its sharing only to those who can edit it, and not at all for Eve", async () => {

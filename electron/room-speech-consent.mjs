@@ -21,7 +21,7 @@ function snapshot(server, id, threadId, data, direct) {
       ? label(data.title) + " (" + label(threadId) + ")" : label(threadId), members: [], people };
     return { detail, audience: data.audience, key: JSON.stringify([detail, data.audience]) };
   }
-  if (typeof data.mentionsOnly !== "boolean" || data.id !== id || data.threadId !== threadId || !Array.isArray(data.members) || !data.members.length ||
+  if (data.id !== id || data.threadId !== threadId || !Array.isArray(data.members) || !data.members.length ||
       !Array.isArray(data.people) || typeof data.audience !== "string" || !/^[a-f0-9]{64}$/.test(data.audience)) {
     throw new Error("Missing speech audience");
   }
@@ -32,7 +32,7 @@ function snapshot(server, id, threadId, data, direct) {
   const people = data.people.map(person => person.name
     ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
   const detail = { ...connection, server, room: label(data.name), threadId: label(threadId), members, people };
-  return { detail, members: data.members, mentionsOnly: data.mentionsOnly, audience: data.audience, key: JSON.stringify([data.mentionsOnly, detail, data.audience, data.members.map(m => m.id)]) };
+  return { detail, audience: data.audience, key: JSON.stringify([data.meetingId, detail, data.audience, data.members.map(m => m.id)]) };
 }
 
 /** Main process only. The caller supplies the selected place's authenticated transport and native confirmation. */
@@ -83,8 +83,9 @@ export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, 
 
 function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
   let cancel;
-  async function begin(page, id, threadId, callId) {
+  async function begin(page, id, threadId, callId, meetingId) {
     cancel?.();
+    if (!callId && (typeof meetingId !== "string" || !/^meeting-[\w-]{1,80}$/.test(meetingId))) return null;
     if (point && (typeof callId !== "string" || !/^[\w-]{16,80}$/.test(callId))) return null;
     const connection = (paired ?? signedIn)?.signal;
     if ((paired || point) && (!connection || connection.aborted)) return null;
@@ -110,14 +111,15 @@ function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
       if (!validOrigin || typeof id !== "string" || !/^[\w-]+$/.test(id)) throw new Error("Invalid server");
       const current = () => !signal.aborted && !page.isDestroyed() && page.getURL() === url;
       const endpoint = origin + (callId ? "/api/bots/" : "/api/groups/") + id + (point ? "/point-destination" : "/speech");
-      const payload = point ? { threadId, captureId: callId } : { threadId, callId };
+      const payload = point ? { threadId, captureId: callId } : callId ? { threadId, callId } : { threadId, meetingId };
       async function read() {
         if (!current()) throw new Error("Call ended");
         const response = await fetch(endpoint, {
-          ...(callId ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
           signal, redirect: "error", cache: "no-store" });
         if (response.status !== 200 || response.redirected) throw new Error("Unavailable audience");
         const data = await response.json();
+        if (!callId && data.meetingId !== meetingId) throw new Error("Meeting changed");
         if (signedIn && data.paired !== undefined) throw new Error("Unexpected pairing");
         if (paired && data.paired !== true) throw new Error("Unconfirmed pairing");
         return snapshot(paired?.server ?? origin, id, threadId, data, Boolean(callId));
@@ -153,7 +155,7 @@ function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
           },
         };
       }
-      return { check, current, stop: close, signal, endpoint, threadId, callId, members: original.members, mentionsOnly: original.mentionsOnly, audience: original.audience };
+      return { check, current, stop: close, signal, endpoint, threadId, callId, meetingId, audience: original.audience };
     } catch {
       close();
       return null;

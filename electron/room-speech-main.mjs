@@ -28,7 +28,7 @@ export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selec
   ipcMain.on("room-speech:available", event => {
     event.returnValue = Boolean(pairing(event) || selectedOrigin(event)?.startsWith("https://"));
   });
-  ipcMain.handle("room-speech:call", async (event, action, key, roomId, threadId, endpointMs) => {
+  ipcMain.handle("room-speech:call", async (event, action, key, roomId, threadId, endpointMs, meetingId) => {
     const paired = pairing(event);
     const origin = paired?.origin ?? selectedOrigin(event);
     const page = event.sender;
@@ -82,7 +82,7 @@ export function installRoomSpeech({ ipcMain, speech, pairing = () => null, selec
     try {
       if (!paired && !await watchSignIn(record, origin)) return false;
       if (!selected()) return false;
-      accepted = await session.begin(roomId, threadId, action === "direct" ? key : undefined) && selected();
+      accepted = await session.begin(roomId, threadId, action === "direct" ? key : undefined, meetingId) && selected();
       return accepted;
     } catch {
       return false;

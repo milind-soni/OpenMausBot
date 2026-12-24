@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { SendSequencer } from "../send-idempotency.ts";
 import { createChannelRoutes, type ChannelRouteDeps } from "./channels.ts";
 
+const target = { threadId: "active", meetingId: "meeting-one" };
+
 function fixture(unavailable = false) {
-  const room = { id: "room", name: "Launch", defaultResponder: { kind: "everyone" }, threadId: "active", memberIds: ["a", "link-b"] };
+  const room = { id: "room", name: "Launch", defaultResponder: { kind: "everyone" }, threadId: "feed", memberIds: ["a", "link-b"] };
   const far = { id: "link-b", name: "Bee", place: "Lab", state: "ok" };
   const people = [{ key: "person", name: "Pat", email: "pat@example.invalid" }];
   const working = vi.fn(() => false);
@@ -12,15 +14,17 @@ function fixture(unavailable = false) {
   const holds = vi.fn();
   const board = vi.fn();
   const shown = vi.fn(() => true);
-  const session = { live: true };
+  const session = { live: true, id: "session" };
+  const meetingLine = vi.fn((_auth: unknown, _id: string, thread: string, meeting: string) =>
+    thread === target.threadId && meeting === target.meetingId ? null : { status: 409, code: "meeting_over" });
   const route = createChannelRoutes({
     store: {
       group: () => room,
       groupTaskByThread: () => ({}),
-      groupTasks: () => [],
+      groupTasks: () => [target],
       bot: (id: string) => id === "a" ? { id, name: "Ana" } : id === far.id ? far : undefined,
     },
-    pairedDesktop: true, cfg: {}, routines: () => null, publicGroupState: () => ({ ...room, farMembers: [far] }),
+    meetingLine, pairedDesktop: true, cfg: {}, routines: () => null, publicGroupState: () => ({ ...room, farMembers: [far] }),
     threadOwnerChoices: () => unavailable ? undefined : people, threadShown: shown,
     groupThreadIsWorking: working, startGroupTurn: start, applyRoomHoldsFromMessage: holds,
     boardReply: board, usageTriggerFor: () => ({ kind: "user" }), messageSender: () => undefined,
@@ -30,7 +34,7 @@ function fixture(unavailable = false) {
     const json = vi.fn();
     const req = { headers: {}, aborted: false };
     const res = { setHeader: vi.fn(), destroyed: false };
-    await route({ method: body ? "POST" : "GET", path, auth: kind.startsWith("paired:") ? { kind: "loopback", companionDevice: kind.slice(7) } : { kind, session: { id: "session" } }, res, req,
+    await route({ method: body ? "POST" : "GET", path, auth: kind.startsWith("paired:") ? { kind: "loopback", companionDevice: kind.slice(7) } : { kind, session: { id: session.id } }, res, req,
       json, readBody: async () => {
         req.aborted = drop === "aborted";
         res.destroyed = drop === "destroyed";
@@ -41,23 +45,43 @@ function fixture(unavailable = false) {
     return { status: call?.[1] ?? 404, data: call?.[2] };
   }
   async function line() {
-    const { status, data } = await request();
+    const { status, data } = await request(target);
     expect(status).toBe(200);
     expect(data).toMatchObject({ name: "Launch", members: [{ name: "Ana" }, { name: "Bee", place: "Lab" }], people: [{ name: "Pat" }] });
     expect(data.people[0]).not.toHaveProperty("key");
-    return { text: "hello", threadId: "active", audience: data.audience };
+    return { text: "hello", ...target, audience: data.audience };
   }
-  return { room, far, people, shown, working, start, holds, board, request, line };
+  return { session, meetingLine, room, far, people, shown, working, start, holds, board, request, line };
 }
 
 describe("confirmed room speech", () => {
   it("refuses a team room when the reader list is unavailable", async () => {
-    expect((await fixture(true).request()).status).toBe(409);
+    expect((await fixture(true).request(target)).status).toBe(409);
+  });
+  it("binds meeting speech to the confirming session", async () => {
+    const f = fixture();
+    const line = await f.line();
+    f.session.id = "other";
+    expect((await f.request(line)).status).toBe(409);
+    expect(f.start).not.toHaveBeenCalled();
   });
   it("posts immediately to the confirmed audience", async () => {
     const f = fixture();
     expect((await f.request(await f.line())).status).toBe(202);
     expect(f.start).toHaveBeenCalledOnce();
+    expect(f.start.mock.calls[0]?.at(-1)).toMatchObject(target);
+    expect(f.holds).not.toHaveBeenCalled();
+    expect(f.board).not.toHaveBeenCalled();
+  });
+  it("never falls back to the room feed or a replacement meeting", async () => {
+    const f = fixture();
+    const line = await f.line();
+    for (const extra of [{ meetingId: undefined }, { mentions: ["a"] }, { meetingId: "meeting-other" }]) {
+      expect((await f.request({ ...line, ...extra })).status).toBeGreaterThanOrEqual(400);
+    }
+    f.meetingLine.mockReturnValue({ status: 409, code: "meeting_over" });
+    expect((await f.request(line)).status).toBe(409);
+    expect(f.start).not.toHaveBeenCalled();
   });
   it.each(["aborted", "destroyed", "revoked"] as const)("drops room speech when the connection is %s before admission", async state => {
     const f = fixture();
@@ -71,7 +95,7 @@ describe("confirmed room speech", () => {
   });
   it("keeps a completed typed message when the response connection closes", async () => {
     const f = fixture();
-    const typed = await f.request({ text: "typed" }, "session", "/api/groups/room/messages", "destroyed");
+    const typed = await f.request({ text: "typed", threadId: target.threadId }, "session", "/api/groups/room/messages", "destroyed");
     expect(typed.status).toBe(202);
     expect(f.start).toHaveBeenCalledOnce();
   });
@@ -87,7 +111,7 @@ describe("confirmed room speech", () => {
     const f = fixture();
     f.working.mockReturnValue(true);
     await f.request(await f.line());
-    const typed = await f.request({ text: "typed" }, "session", "/api/groups/room/messages");
+    const typed = await f.request({ text: "typed", threadId: target.threadId }, "session", "/api/groups/room/messages");
     expect(typed.data.queued).toBe(true);
     restoreChannelMessages();
     expect(queuedChannelSends("active")).toBe(1);
@@ -97,7 +121,7 @@ describe("confirmed room speech", () => {
   it.each(["thread", "person", "bot", "link", "missing", "hidden", "offline"])("rejects a changed %s", async change => {
     const f = fixture();
     const line = await f.line();
-    if (change === "thread") f.room.threadId = "other";
+    if (change === "thread") line.threadId = "feed";
     if (change === "person") f.people[0]!.key = "different";
     if (change === "bot") f.room.memberIds.shift();
     if (change === "link") f.far.place = "other";
@@ -121,10 +145,10 @@ describe("confirmed room speech", () => {
 
 it("requires the same paired device and room membership on the spoken turn", async () => {
   const f = fixture();
-  const destination = await f.request(undefined, "paired:mac-one");
+  const destination = await f.request(target, "paired:mac-one");
   expect(destination.status).toBe(200);
   expect(destination.data.paired).toBe(true);
-  const line = { text: "hello", threadId: "active", audience: destination.data.audience };
+  const line = { text: "hello", ...target, audience: destination.data.audience };
   expect((await f.request(line, "paired:mac-two")).status).toBe(409);
   expect((await f.request(line)).status).toBe(409);
   f.room.memberIds.pop();

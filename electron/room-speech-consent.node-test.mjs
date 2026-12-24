@@ -9,7 +9,7 @@ function fixture() {
     isDestroyed: () => false,
   });
   const room = {
-    id: "room", threadId: "active", name: "Team", mentionsOnly: false, audience: "a".repeat(64),
+    id: "room", threadId: "active", name: "Team", meetingId: "meeting-one", audience: "a".repeat(64),
     members: [{ id: "bot", name: "Ana" }, { id: "link-b", name: "Bee", place: "Lab" }],
     people: [{ name: "Pat", email: "pat@example.invalid" }],
   };
@@ -27,7 +27,7 @@ function fixture() {
 
 test("shows the full server audience once and checks it before each use", async () => {
   const f = fixture();
-  const call = await f.consent.begin(f.page, "room", "active");
+  const call = await f.consent.begin(f.page, "room", "active", undefined, "meeting-one");
   assert.ok(call);
   assert.deepEqual(f.prompts, [{
     server: "https://team.example.invalid", room: "Team", threadId: "active",
@@ -53,7 +53,7 @@ for (const event of ["did-start-navigation", "destroyed", "render-process-gone"]
       confirm: () => { shown.resolve(); return pending.promise; },
       stop: () => {},
     });
-    const first = gate.begin(page, "room", "active");
+    const first = gate.begin(page, "room", "active", undefined, "meeting-one");
     await shown.promise;
     page.emit(event);
     pending.resolve(true);
@@ -71,9 +71,9 @@ test("a stale approval cannot grant or stop a new call to the same room", async 
     confirm: () => { shown.resolve(); return count++ === 0 ? pending.promise : true; },
     stop: () => {},
   });
-  const first = gate.begin(page, "room", "active");
+  const first = gate.begin(page, "room", "active", undefined, "meeting-one");
   await shown.promise;
-  const second = await gate.begin(page, "room", "active");
+  const second = await gate.begin(page, "room", "active", undefined, "meeting-one");
   pending.resolve(true);
   assert.equal(await first, null);
   assert.equal(await second.check(), true);
@@ -85,7 +85,7 @@ test("rejects unavailable, ambiguous and mismatched audience details before prom
   for (const change of [{ people: null }, { threadId: "other" }, { name: "Team\nOther" }, { audience: "" }, { members: [] }]) {
     const f = fixture();
     Object.assign(f.room, change);
-    assert.equal(await f.consent.begin(f.page, "room", "active"), null);
+    assert.equal(await f.consent.begin(f.page, "room", "active", undefined, "meeting-one"), null);
     assert.equal(f.prompts.length, 0);
   }
 });
@@ -116,13 +116,13 @@ test("rejects a membership change while the native prompt is open", async () => 
     confirm: () => { room.members.pop(); return true; },
     stop: () => {},
   });
-  assert.equal(await gate.begin(page, "room", "active"), null);
+  assert.equal(await gate.begin(page, "room", "active", undefined, "meeting-one"), null);
 });
 
 test("confirms pairing explicitly and stops if the connection changes to a session", async () => {
   const f = fixture();
   f.room.paired = true;
-  const call = await f.consent.begin(f.page, "room", "active");
+  const call = await f.consent.begin(f.page, "room", "active", undefined, "meeting-one");
   assert.ok(call);
   assert.equal(f.prompts[0].paired, true);
   delete f.room.paired;

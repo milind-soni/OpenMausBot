@@ -404,8 +404,8 @@ const bridge = {
   meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
   ...(roomSpeechAvailable() ? {
     roomSpeech: {
-      begin: (key, room, thread, direct) => navigator.userActivation?.isActive === true
-        ? ipcRenderer.invoke("room-speech:call", direct === true ? "direct" : "begin", key, room, thread) : Promise.resolve(false),
+      begin: (key, room, thread, direct, meetingId) => navigator.userActivation?.isActive === true
+        ? ipcRenderer.invoke("room-speech:call", direct === true ? "direct" : "begin", key, room, thread, undefined, meetingId) : Promise.resolve(false),
       listen: (key, endpointMs) => ipcRenderer.invoke("room-speech:call", "listen", key, null, null, endpointMs),
       pause: key => ipcRenderer.invoke("room-speech:call", "pause", key),
       stop: key => ipcRenderer.invoke("room-speech:call", "stop", key),

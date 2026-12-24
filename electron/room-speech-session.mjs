@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { routeSpokenGroupMessage } from "./spoken-group.mjs";
 import { createRoomSpeechConsent } from "./room-speech-consent.mjs";
 
 /** Per selected desktop page. No speech data goes to a renderer, including on failure. */
@@ -9,7 +8,7 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
     active?.gate.stop();
   }
 
-  async function begin(id, threadId, callId) {
+  async function begin(id, threadId, callId, meetingId) {
     stop();
     if (!selected() || speech.busy()) return false;
     const state = {};
@@ -30,7 +29,7 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
     });
     state.gate = gate;
     active = state;
-    const call = await gate.begin(page, id, threadId, callId);
+    const call = await gate.begin(page, id, threadId, callId, meetingId);
     if (active !== state) return false;
     if (!call || !call.current() || !selected() || speech.busy()) {
       gate.stop();
@@ -81,20 +80,13 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
       turn.owner = null;
       speech.stop(owner);
       try {
-        const { text, addressed } = call.callId
-          ? { text: line.text.trim(), addressed: true }
-          : routeSpokenGroupMessage(line.text, call.members);
+        const text = line.text.trim();
         if (!text) return call.stop();
         if (!await check() || !valid()) return;
-        if (call.mentionsOnly && !addressed) {
-          state.turn = null;
-          notify("address");
-          return;
-        }
         const response = await fetch(call.endpoint, {
           method: "POST", redirect: "error", signal: call.signal,
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, threadId: call.threadId, audience: call.audience, ...(call.callId ? { callId: call.callId, sendId: randomUUID() } : {}) }),
+          body: JSON.stringify({ text, threadId: call.threadId, audience: call.audience, ...(call.callId ? { callId: call.callId, sendId: randomUUID() } : { meetingId: call.meetingId }) }),
         });
         const busy = response.status === 409 && (await response.json()).code === "speech_busy";
         const unconfirmed = call.callId && response.status === 202 && (await response.json()).unconfirmed !== false;

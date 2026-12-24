@@ -412,7 +412,7 @@ const __APP_VERSION__: string;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
       roomSpeech?: {
-        begin(key: string, room: string, thread: string, direct?: boolean): Promise<boolean>;
+        begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
         listen(key: string, endpointMs: number): Promise<boolean>;
         pause(key: string): Promise<boolean>;
         stop(key: string): Promise<boolean>;

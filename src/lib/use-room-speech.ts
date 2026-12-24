@@ -7,7 +7,7 @@ type RoomSpeech = NonNullable<Window["ogb"]>["roomSpeech"];
 
 export function useRoomSpeech(
   api: RoomSpeech, room: string, thread: string, listening: boolean, endpointMs: { readonly current: number },
-  note: (message: string | null) => void, direct = false,
+  note: (message: string | null) => void, direct = false, meetingId?: string,
 ) {
   const request = useRef<((enabled: boolean) => void) | null>(null);
   useLayoutEffect(() => {
@@ -40,7 +40,7 @@ export function useRoomSpeech(
     // StrictMode can dispose a newly mounted call before the user gesture reaches main.
     queueMicrotask(() => {
       if (!valid()) return;
-      void api.begin(key, room, thread, direct).then(ok => {
+      void api.begin(key, room, thread, direct, meetingId).then(ok => {
         if (!valid()) return;
         if (!ok) return end();
         ready = true;
@@ -53,9 +53,9 @@ export function useRoomSpeech(
       unsubscribe();
       void api.stop(key).catch(() => {});
     };
-  }, [api, room, thread, endpointMs, note, direct]);
+  }, [api, room, thread, endpointMs, note, direct, meetingId]);
 
   useLayoutEffect(() => {
     request.current?.(listening);
-  }, [api, room, thread, listening, endpointMs, note, direct]);
+  }, [api, room, thread, listening, endpointMs, note, direct, meetingId]);
 }

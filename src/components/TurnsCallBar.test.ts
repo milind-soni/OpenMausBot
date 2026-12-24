@@ -205,7 +205,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       }
       await vi.waitFor(() => expect(roomSpeech.listen).toHaveBeenCalledOnce());
       const key = roomSpeech.begin.mock.calls[0]![0];
-      expect(roomSpeech.begin).toHaveBeenCalledWith(key, "ada", "original", target === "bot");
+      expect(roomSpeech.begin).toHaveBeenCalledWith(key, "ada", "original", target === "bot", undefined);
       expect(speechStart).not.toHaveBeenCalled();
       flushSync(() => button("Mute")!.click());
       expect(roomSpeech.pause).toHaveBeenCalledWith(key);

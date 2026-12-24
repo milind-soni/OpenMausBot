@@ -12,7 +12,7 @@ function fixture(paired = false) {
     send: (...args) => events.push(args),
     session: { cookies: Object.assign(new EventEmitter(), { get: async () => [signIn] }), fetch: async (url, init) => {
       traffic.push({ url, init });
-      return Response.json({ id: "room", threadId: "task", name: "Team", mentionsOnly: false, audience: "a".repeat(64),
+      return Response.json({ id: "room", threadId: "task", name: "Team", meetingId: "meeting-one", audience: "a".repeat(64),
         members: [{ id: "bot", name: "Ana" }], people: [] });
     } },
   });
@@ -27,7 +27,7 @@ function fixture(paired = false) {
     fetch: async (url, init) => {
       assert.equal(url, origin + "/api/groups/room/speech");
       controls.calls.push(init);
-      return Response.json({ id: "room", threadId: "task", name: "Team", mentionsOnly: false, audience: "a".repeat(64),
+      return Response.json({ id: "room", threadId: "task", name: "Team", meetingId: "meeting-one", audience: "a".repeat(64),
         ...(controls.proof ? { paired: true } : {}), members: [{ id: "bot", name: "Ana" }], people: [] });
     },
   } : null;
@@ -45,7 +45,7 @@ function fixture(paired = false) {
       destroy() { controls.destroyed = true; }
     },
   });
-  const invoke = (action, key = "1234567890abcdef", source = event) => actions[0](source, action, key, "room", "task");
+  const invoke = (action, key = "1234567890abcdef", source = event) => actions[0](source, action, key, "room", "task", undefined, "meeting-one");
   return { invoke, controls, desktop, event, events, traffic };
 }
 
@@ -61,7 +61,7 @@ test("binds the Mac stop control to the active room and never forwards text", as
   assert.equal(controls.stopped, controls.owner);
   assert.equal(controls.destroyed, true);
   await controls.owner.transcript({ text: "private", partial: false });
-  assert.equal(traffic.some(r => r.init.method === "POST"), false);
+  assert.equal(traffic.some(r => Boolean(JSON.parse(r.init.body).text)), false);
   assert.ok(traffic.every(r => r.init.credentials === "include"));
   assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended"]]);
 });
@@ -73,7 +73,7 @@ test("a place switch blocks a final even when the origin matches again", async (
   controls.turn += 2;
   await controls.owner.transcript({ text: "private", partial: false });
   assert.equal(controls.destroyed, true);
-  assert.equal(traffic.some(r => r.init.method === "POST"), false);
+  assert.equal(traffic.some(r => Boolean(JSON.parse(r.init.body).text)), false);
   assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended"]]);
 });
 
@@ -82,14 +82,14 @@ for (const status of [401, 307]) {
     const { invoke, controls, event, traffic, events } = fixture();
     const get = event.sender.session.fetch;
     event.sender.session.fetch = async (url, init) => {
-      if (init.method !== "POST") return get(url, init);
+      if (!JSON.parse(init.body).text) return get(url, init);
       traffic.push({ url, init });
       return new Response(null, { status, headers: { Location: "https://other.invalid/" } });
     };
     assert.ok(await invoke("begin"));
     assert.ok(await invoke("listen"));
     await controls.owner.transcript({ text: "private", partial: false });
-    assert.equal(traffic.filter(r => r.init.method === "POST").length, 1);
+    assert.equal(traffic.filter(r => Boolean(JSON.parse(r.init.body).text)).length, 1);
     assert.ok(traffic.every(({ url, init }) => new URL(url).origin === event.sender.getURL() &&
       init.headers.Origin === event.sender.getURL() && init.credentials === "include" && init.redirect === "error"));
     assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended"]]);
@@ -107,7 +107,7 @@ test("uses the selected paired server for consent and stops if that pairing chan
   controls.paired = null;
   await controls.owner.transcript({ text: "private", partial: false });
   assert.equal(controls.destroyed, true);
-  assert.equal(controls.calls.some(call => call.method === "POST"), false);
+  assert.equal(controls.calls.some(call => Boolean(JSON.parse(call.body).text)), false);
 });
 
 test("rejects a paired call if the server does not confirm the device", async () => {
@@ -146,7 +146,7 @@ test("a change of HTTPS sign-in ends listening, renewal and other servers do not
   assert.equal(cookies.listenerCount("changed"), 0);
   assert.equal(events.at(-1)?.[2], "ended");
   await controls.owner.transcript({ text: "private", partial: false });
-  assert.equal(traffic.some(r => r.init.method === "POST"), false);
+  assert.equal(traffic.some(r => Boolean(JSON.parse(r.init.body).text)), false);
 });
 
 test("sign-out during destination lookup cancels confirmation and releases the watcher", async () => {

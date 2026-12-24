@@ -1,6 +1,6 @@
 import { channelTaskDeletion } from "./channel-task-deletion.ts";
 import { speechCaller } from "./speech-caller.ts";
-import { sendRoomAudience, validSpeechBody, sameRoomAudience } from "./room-speech.ts";
+import { sendRoomAudience, speechTarget, sameRoomAudience } from "./room-speech.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -475,7 +475,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     const speech = m?.[2] === "speech";
     if (m && speech && (method === "GET" || method === "POST")) {
       if (!speechCaller(auth)) return json(res, 403, { error: "paired device or session required" });
-      if (method === "GET") return sendRoomAudience(deps, m[1], { auth, res, json });
+      if (method === "GET") return json(res, 400, { error: "meeting required" });
     }
     if (m && method === "POST") {
       const body = await readBody(req);
@@ -489,7 +489,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (answering && auth.kind === "loopback" && !auth.desktopViewer && !auth.companionDevice) {
         return json(res, 403, { error: "answer this card from the app" });
       }
-      if (speech && !validSpeechBody(body)) return json(res, 400, { error: "invalid room speech" });
+      const target = speech ? speechTarget(body) : null;
+      if (speech && !target) return json(res, 400, { error: "invalid meeting speech" });
+      if (target?.lookup) return sendRoomAudience(deps, m[1], { auth, res, json }, target);
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such group" });
       if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "goal") {
@@ -536,7 +538,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (textRefused) return json(res, 400, { error: textRefused });
       const text = String(line ?? "").trim();
       if (!text) return json(res, 400, { error: "text required" });
-      const meetingRefused = !meetingId ? null : deps.meetingLine ? deps.meetingLine(auth, group.id, threadId, meetingId) : { status: 409, code: "meeting_over", error: "Meetings are not held here." };
+      const meetingRefused = !meetingId || speech ? null : deps.meetingLine ? deps.meetingLine(auth, group.id, threadId, meetingId) : { status: 409, code: "meeting_over", error: "Meetings are not held here." };
       // A line the meeting took before it ended still gets its receipt when its first answer was lost.
       const taken = meetingRefused?.code === "meeting_over" && sendId !== undefined
         && acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode).kind === "match";
@@ -591,7 +593,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          if (speech && (req.aborted || res.destroyed || !sameRoomAudience(deps, auth, current, threadId, body.audience))) {
+          if (target && (req.aborted || res.destroyed || !sameRoomAudience(deps, auth, current, target, body.audience))) {
             return { code: "speech_changed", error: "room audience changed" };
           }
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);

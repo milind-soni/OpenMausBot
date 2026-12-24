@@ -10,7 +10,7 @@ function fixture() {
   });
   const room = {
     id: "room", name: "Team", threadId: "task", members: [{ id: "bot", name: "Ana" }],
-    people: [], mentionsOnly: false, audience: "a".repeat(64),
+    people: [], meetingId: "meeting-one", audience: "a".repeat(64),
   };
   const posts = [], started = [], stopped = [], notices = [];
   const controls = { selected: true, busy: false, confirmed: true, stop: null };
@@ -18,7 +18,7 @@ function fixture() {
     page, selected: () => controls.selected,
     speech: { start: sink => started.push(sink), stop: sink => stopped.push(sink), busy: () => false },
     fetch: async (url, init) => {
-      if (init.method !== "POST") return controls.onRead ? controls.onRead(init.signal) : Response.json(room);
+      if (!JSON.parse(init.body).text) return controls.onRead ? controls.onRead(init.signal) : Response.json(room);
       posts.push({ url, init });
       if (controls.onPost) return controls.onPost(init.signal);
       return controls.busy ? Response.json({ code: "speech_busy" }, { status: 409 }) : Response.json({}, { status: 202 });
@@ -37,7 +37,7 @@ function fixture() {
 test("only sends the first final to the confirmed audience and does not retry busy speech", async () => {
   const f = fixture();
   f.controls.busy = true;
-  assert.ok(await f.session.begin("room", "task"));
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
   assert.ok(await f.session.listen());
   const [sink] = f.started;
   await sink.transcript({ text: "partial", partial: true });
@@ -47,7 +47,7 @@ test("only sends the first final to the confirmed audience and does not retry bu
   assert.equal(f.posts.length, 1);
   assert.equal(f.posts[0].url, "https://team.example.invalid/api/groups/room/speech");
   assert.equal(f.posts[0].init.redirect, "error");
-  assert.deepEqual(JSON.parse(f.posts[0].init.body), { text: "hello", threadId: "task", audience: f.room.audience });
+  assert.deepEqual(JSON.parse(f.posts[0].init.body), { text: "hello", threadId: "task", meetingId: "meeting-one", audience: f.room.audience });
   assert.equal(f.notices.at(-1), "busy");
   assert.equal(f.stopped[0], sink);
 });
@@ -55,7 +55,7 @@ test("only sends the first final to the confirmed audience and does not retry bu
 for (const reason of ["navigation", "place", "stop", "audience", "replacement"]) {
   test("discards a late final after " + reason, async () => {
     const f = fixture();
-    await f.session.begin("room", "task");
+    await f.session.begin("room", "task", undefined, "meeting-one");
     await f.session.listen();
     const [sink] = f.started;
     if (reason === "navigation") f.page.emit("did-start-navigation");
@@ -73,14 +73,14 @@ for (const reason of ["navigation", "place", "stop", "audience", "replacement"])
 test("denied consent never starts the helper", async () => {
   const f = fixture();
   f.controls.confirmed = false;
-  assert.equal(await f.session.begin("room", "task"), false);
+  assert.equal(await f.session.begin("room", "task", undefined, "meeting-one"), false);
   assert.equal(await f.session.listen(), false);
   assert.equal(f.started.length, 0);
 });
 
 test("rechecks the audience before a subsequent turn", async () => {
   const f = fixture();
-  await f.session.begin("room", "task");
+  await f.session.begin("room", "task", undefined, "meeting-one");
   await f.session.listen();
   await f.started[0].transcript({ text: "hello", partial: false });
   assert.equal(f.notices.at(-1), "sent");
@@ -91,7 +91,7 @@ test("rechecks the audience before a subsequent turn", async () => {
 
 test("stopping while the final audience lookup is pending prevents delivery", async () => {
   const f = fixture();
-  await f.session.begin("room", "task");
+  await f.session.begin("room", "task", undefined, "meeting-one");
   await f.session.listen();
   const pending = f.started[0].transcript({ text: "private", partial: false });
   f.controls.stop();
@@ -102,7 +102,7 @@ test("stopping while the final audience lookup is pending prevents delivery", as
 
 test("Stop during the audience check discards the transcript before sending", { timeout: 5000 }, async () => {
   const f = fixture();
-  assert.ok(await f.session.begin("room", "task"));
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
   assert.ok(await f.session.listen());
   const checking = Promise.withResolvers();
   const reply = Promise.withResolvers();
@@ -131,7 +131,7 @@ for (const outcome of ["success", "failure"]) {
       sending.resolve(signal);
       return reply.promise;
     };
-    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
     assert.ok(await f.session.listen());
     const pending = f.started[0].transcript({ text: "first", partial: false });
     const signal = await sending.promise;
@@ -141,7 +141,7 @@ for (const outcome of ["success", "failure"]) {
     assert.equal(f.controls.stop, null);
 
     delete f.controls.onPost;
-    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
     assert.ok(await f.session.listen());
     if (outcome === "success") reply.resolve(Response.json({}, { status: 202 }));
     else reply.reject(new Error("disconnected"));
@@ -156,7 +156,7 @@ for (const outcome of ["success", "failure"]) {
 
 test("a callback from a prior turn cannot stop or send into a later turn", async () => {
   const f = fixture();
-  await f.session.begin("room", "task");
+  await f.session.begin("room", "task", undefined, "meeting-one");
   await f.session.listen();
   await f.started[0].transcript({ text: "hello", partial: false });
   await f.session.listen();
@@ -166,22 +166,18 @@ test("a callback from a prior turn cannot stop or send into a later turn", async
   assert.deepEqual(f.posts.map(p => JSON.parse(p.init.body).text), ["hello", "next"]);
 });
 
-test("mentions-only speech stays on the Mac until a confirmed member is addressed", async () => {
+test("sends the original words for the meeting to choose responders", async () => {
   const f = fixture();
-  f.room.mentionsOnly = true;
-  await f.session.begin("room", "task");
+  assert.equal(await f.session.begin("room", "task"), false);
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
   await f.session.listen();
-  await f.started[0].transcript({ text: "private", partial: false });
-  assert.equal(f.posts.length, 0);
-  assert.equal(f.notices.at(-1), "address");
-  await f.session.listen();
-  await f.started[1].transcript({ text: "Ana, please check", partial: false });
-  assert.equal(JSON.parse(f.posts[0].init.body).text, "@Ana please check");
+  await f.started[0].transcript({ text: "Ana, please check", partial: false });
+  assert.equal(JSON.parse(f.posts[0].init.body).text, "Ana, please check");
 });
 
 test("pause discards the old turn without revoking consent", async () => {
   const f = fixture();
-  await f.session.begin("room", "task");
+  await f.session.begin("room", "task", undefined, "meeting-one");
   await f.session.listen();
   f.session.pause();
   assert.equal(f.stopped[0], f.started[0]);
@@ -191,12 +187,12 @@ test("pause discards the old turn without revoking consent", async () => {
   assert.deepEqual(f.posts.map(p => JSON.parse(p.init.body).text), ["new"]);
 });
 
-for (const change of ["audience", "mentionsOnly"]) {
+for (const change of ["audience", "meetingId"]) {
   test("discards speech if " + change + " changes during capture", async () => {
     const f = fixture();
-    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
     assert.ok(await f.session.listen());
-    f.room[change] = change === "audience" ? "b".repeat(64) : true;
+    f.room[change] = change === "audience" ? "b".repeat(64) : "meeting-two";
     await f.started[0].transcript({ text: "private", partial: false });
     assert.equal(f.posts.length, 0);
     assert.deepEqual(f.notices, ["ended"]);
@@ -289,7 +285,7 @@ test("direct calls need an explicit confirmation before reporting sent", async (
 for (const result of ["unchanged", "changed", "offline", "restart"]) {
   test("delayed audience check: " + result, { timeout: 5000 }, async () => {
     const f = fixture();
-    assert.ok(await f.session.begin("room", "task"));
+    assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
     const pending = Promise.withResolvers();
     const entered = Promise.withResolvers();
     f.controls.onRead = () => {
@@ -304,7 +300,7 @@ for (const result of ["unchanged", "changed", "offline", "restart"]) {
       f.session.stop();
       assert.deepEqual(f.notices, ["ended"]);
       f.room.audience = "c".repeat(64);
-      assert.ok(await f.session.begin("room", "task"));
+      assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
     } else {
       f.session.pause();
     }
