@@ -132,9 +132,13 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const sent = row.kind === "routine" && ctx.ownMove ? await routineDefinition(ctx, row, held) : held.record;
     // My Cloud's own definition, sent back to it: nothing of this computer's was written there (cloud-send.mjs remember).
     if (sent !== held.record) (ctx.theirsBack ??= new Set()).add(row.key);
-    const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: row.key, dataDir: held.dataDir, record: sent, ...(Array.isArray(held.runs) ? { runs: held.runs } : {}), ...(absent ? { absent: true } : {}) });
+    // A v1 receiver silently drops the cap. Usage travels with local history even if Cloud owns the definition.
+    const policy = row.kind === "routine" && (sent.maxAiRunsPerDay !== undefined || held.record.checkRunTimes?.length);
+    const payload = row.kind === "routine" ? { ...sent, checkRunTimes: held.record.checkRunTimes } : sent;
+    const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: policy ? 2 : 1, key: row.key, dataDir: held.dataDir, record: payload, ...(Array.isArray(held.runs) ? { runs: held.runs } : {}), ...(absent ? { absent: true } : {}) });
     if (absent && answer.status === 409 && answer.body?.held === true) return theirs(Object.keys(ctx.localItems.get(row.key)?.parts ?? {}));
     if (!answer.ok) throw Object.assign(new Error(refusal(answer, "My Cloud could not take it.")), answer.status === 400 || answer.status === 403 || answer.body?.final === true ? { final: true } : {});
+    if (policy && (answer.body?.v !== 2 || answer.body.ok !== true)) throw new Error("My Cloud did not confirm the daily AI limit.");
     // Only a move's switch step reads these: a copy switches nothing on, and leaves none for a later move to act on.
     if (AUTOMATIONS.has(row.kind) && record(held.record) && !ctx.copy) {
       entry(ctx.origin).on[row.key] = row.kind === "call" ? held.record.nextRunAt !== null && held.record.nextRunAt !== undefined : held.record.enabled === true;
