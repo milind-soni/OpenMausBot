@@ -19,6 +19,7 @@
   "electron/window-state-file.mjs",
   "server/automation-queue-host.ts",
   "server/bot-box/box-check.ts",
+  "server/channels/adapter.ts",
   "server/cloud-backup-db-snapshot.ts",
   "server/computer-previews.ts",
   "server/connector-discovery-fallback.ts",
