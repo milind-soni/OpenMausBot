@@ -10,7 +10,7 @@ import { LICENCE_PASTE_COMMAND, LicenceCard, LicenceRows, SeatLimitBanner } from
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const STATE: LicenceState = {
-  valid: true, source: "file", plan: "business-server", seats: 20, expiresAt: "2026-12-31", expiresInDays: 34, graceEndsAt: "2027-01-14",
+  valid: true, source: "file", renewed: false, plan: "business-server", seats: 20, expiresAt: "2026-12-31", expiresInDays: 34, graceEndsAt: "2027-01-14",
   graceDaysLeft: null, seatsUsed: 7, seatDomains: [], files: true, shown: true, connected: true,
 };
 
@@ -63,6 +63,10 @@ describe("the licence card", () => {
     draw(createElement(LicenceRows, { state: { ...STATE, valid: false, connected: false, graceDaysLeft: 0, source: "last-good" } }));
     expect(text()).toContain("Licensed features are off. Bots, data and sign-in keep working.");
     expect(text()).toContain("From the copy this server kept of its last licence");
+    // A server that renews itself keeps its licence there for good: said as what it is, not as a fallback.
+    draw(createElement(LicenceRows, { state: { ...STATE, connected: false, source: "last-good", renewed: true } }));
+    expect(text()).toContain("From an automatic renewal, saved on this server (license.last-good)");
+    expect(text()).not.toContain("From the copy");
   });
 
   it("says so when there is no licence, and when there is no seat limit", () => {

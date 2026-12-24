@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "تم إيقاف إعادة التشغيل مؤقتًا. انتظر انتهاء المحادثات قبل إعادة تشغيل التطبيق للمحاولة مجددًا.",
   "connectedWorkspaces.localTitle": "البيئات على هذا الكمبيوتر",
   "connectedWorkspaces.missing": "مفقودة",
   "connectedWorkspaces.current": "الحالية",
@@ -1660,6 +1661,7 @@
   "settings.licence.source.file": "من ملف ترخيص محفوظ على هذا الخادم (license.key)",
   "settings.licence.source.env": "من OMB_LICENSE_KEY في ملف .env الخاص بالخادم",
   "settings.licence.source.lastGood": "من النسخة التي احتفظ بها هذا الخادم من آخر ترخيص له",
+  "settings.licence.source.renewed": "من تجديد تلقائي محفوظ على هذا الخادم (license.last-good)",
   "settings.licence.seats": "المقاعد",
   "settings.licence.seatsUsed": "{used} من {seats} مستخدمة",
   "settings.licence.seatsNoLimit": "{used} قيد الاستخدام، بلا حد",

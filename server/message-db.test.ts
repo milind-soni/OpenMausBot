@@ -804,6 +804,19 @@ describe("SQLite cache and prepared statement reuse", () => {
     expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
   });
 
+  it("skips rewriting the row when updateMessage produces identical columns", () => {
+    const initial = msg("m-noop", "same content");
+    insertMessage("t-noop", initial);
+    const before = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    updateMessage("t-noop", { ...initial });
+    const afterNoop = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    expect(afterNoop).toBe(before);
+    updateMessage("t-noop", { ...initial, text: "changed content" });
+    const afterEdit = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    expect(afterEdit).toBeGreaterThan(afterNoop);
+    expect(readMessage("t-noop", "m-noop")?.text).toBe("changed content");
+  });
+
   // Windows will not delete a file SQLite holds open.
   it.skipIf(process.platform === "win32")("prepares afresh on the new database when db() opens again because its file went", () => {
     const now = Date.now();

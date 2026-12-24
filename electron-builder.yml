@@ -208,6 +208,7 @@ win:
   # and new in publisherName) or you strand already-installed users.
 
 nsis:
+  include: build/installer.nsh
   oneClick: true
   perMachine: false
   shortcutName: OpenMausBot
