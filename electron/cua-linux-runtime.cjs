@@ -382,7 +382,7 @@ async function probePrivateDaemon(socketPath, {
       const tools = validateToolSurface(await request(socketPath, { method: "list" }));
       const health =
         session === "wayland"
-          ? await probeWaylandHealth(socketPath, { request, driverVersion, compositor })
+          ? await probeWaylandHealth(socketPath, { request, driverVersion, compositor, timeoutMs: Math.max(1, Math.min(WAYLAND_HEALTH_TIMEOUT_MS, deadline - Date.now())) })
           : undefined;
       return { metadata, tools, ...(health ? { health } : {}) };
     } catch (error) {

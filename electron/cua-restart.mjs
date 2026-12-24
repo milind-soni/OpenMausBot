@@ -73,6 +73,12 @@ export function createHelperRestarts({
   };
 }
 
+export function linuxRestartResult(connection) {
+  if (connection?.status === "ready") return true;
+  if (!connection || ["daemon-exited", "handshake-timeout", "daemon-start-timeout", "daemon-start-failed", "runtime-start-failed", "spawn-error"].includes(connection.reasonCode)) return false;
+  return "needs-person";
+}
+
 /** The Linux runtime publishes its own connection records; a died daemon and a ready one are what restarts need from them. */
 export function followLinuxConnection(restarts, connection) {
   if (connection?.status === "ready") restarts.started();

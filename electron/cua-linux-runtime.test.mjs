@@ -812,5 +812,8 @@ describe("Linux CUA handshake validation", () => {
       }),
     ).resolves.toMatchObject({ health: { overall: "ok" } });
     expect(calls.at(-1)).toEqual({ method: "call", name: "health_report", args: {} });
+    const budget = request.mock.calls.at(-1)[2].timeoutMs;
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThanOrEqual(100);
   });
 });
