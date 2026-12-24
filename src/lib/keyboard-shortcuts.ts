@@ -238,17 +238,17 @@ export function botCycleStep(event: Pick<KeyboardEvent, "key">): 1 | -1 | null {
 const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
 const IN_DIALOG = "dialog, [role=dialog], [role=alertdialog]";
 
-/** ⌘[ / ⌘] on macOS, Ctrl+[ / Ctrl+] elsewhere: back (-1) or forward (1) through the places opened, or null. */
+/** ⌘[ / ⌘] on macOS, Ctrl+[ / Ctrl+] elsewhere: back (-1) or forward (1) through the places opened, 0 to consume it inside a dialog, or null for other keys. */
 export function viewHistoryStep(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing"> & { target?: EventTarget | null },
   isMac: boolean = isMacPlatform(),
-): 1 | -1 | null {
+): 1 | -1 | 0 | null {
   if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return null;
   if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
   if (event.key !== "]" && event.key !== "[") return null;
   const target = event.target;
-  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return null;
-  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return null;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return 0;
+  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return 0;
   return event.key === "]" ? 1 : -1;
 }
 
