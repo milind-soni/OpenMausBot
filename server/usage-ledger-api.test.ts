@@ -154,7 +154,8 @@ describe("post-turn hook through real turns", () => {
   }, 120_000);
 });
 
-describe("post-turn hook at shutdown", () => {
+// Windows ends the server on SIGTERM at once, without its shutdown hooks, so there is no wait to see.
+describe.skipIf(process.platform === "win32")("post-turn hook at shutdown", () => {
   let session: VerificationServer;
   let receiver: { url: string; received: unknown[]; delivered: number; release(): void; close(): Promise<void> };
 
