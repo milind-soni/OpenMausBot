@@ -2,6 +2,7 @@
 // becomes entitlements, or a thrown message tells the operator what to fix.
 import { tenantsClaimMalformed, verifyLicenseKey } from "./license.ts";
 export { createWorkspaceAccess } from "./workspace-access.ts";
+export { startLicenseRenewal } from "./renewal.ts";
 
 export interface RegisteredLayer {
   customer: string;
@@ -9,6 +10,10 @@ export interface RegisteredLayer {
   expiresAt: string | null;
   seats?: number;
   tenants?: number;
+  /** Days of grace the licence asks for (0 to 14); core applies it only where automatic renewal runs (server/enterprise.ts). */
+  graceDays?: number;
+  /** The https address automatic renewal asks (renewal.ts). */
+  refresh?: string;
   /** A problem with the licence that does not refuse it, for core to log once and report as the licence's notice. */
   warning?: string;
   plan?: string;
@@ -35,6 +40,8 @@ export function register(options: { licenseKey: string | undefined; graceDays?: 
     customer: claims.customer, features: claims.features, expiresAt: claims.expires,
     ...(claims.seats !== undefined ? { seats: claims.seats } : {}),
     ...(claims.tenants !== undefined ? { tenants: claims.tenants } : {}),
+    ...(claims.graceDays !== undefined ? { graceDays: claims.graceDays } : {}),
+    ...(claims.refresh !== undefined ? { refresh: claims.refresh } : {}),
     ...(tenantsClaimMalformed(options.licenseKey) ? { warning: TENANTS_MALFORMED } : {}),
     ...(claims.plan !== undefined ? { plan: claims.plan } : {}),
     ...(claims.sub !== undefined ? { sub: claims.sub } : {}),

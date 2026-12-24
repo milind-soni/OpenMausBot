@@ -638,7 +638,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
         const { action } = parsed.data;
-        if (action !== "disable" && (!included() || !deps.canConfine(botId))) return answer(res, 403, { error: "unavailable" });
+        if (action !== "disable" && !included()) return answer(res, 403, { error: "unavailable" });
+        if (action !== "disable" && !deps.canConfine(botId)) return answer(res, 403, { error: "unavailable", message: CANNOT_CONFINE });
         res.setHeader("Cache-Control", "no-store");
         try {
           const result = platform.configure(botId, action, minter(auth), parsed.data.tenant);

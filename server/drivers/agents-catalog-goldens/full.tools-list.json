@@ -2387,6 +2387,10 @@
             "type": "integer",
             "description": "Run limit, 5 to 240."
           },
+          "max_ai_runs_per_day": {
+            "type": "integer",
+            "description": "Daily cap on the AI runs its checks start, 1 to 1,440."
+          },
           "clear_timeout": {
             "type": "boolean",
             "description": "Remove the limit."

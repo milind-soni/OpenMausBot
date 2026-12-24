@@ -1,7 +1,7 @@
 // Half-duplex: the dictation helper is Apple's SFSpeechRecognizer on raw AVAudioEngine input with no echo cancellation,
 // so a mic open during playback transcribes the bot's own voice back. The buffer-backed recognizer does not finalize on
 // silence; the helper ends the stream.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { AudioLines, Check, ChevronDown, Phone, PhoneOff } from "lucide-react";
 
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -10,7 +10,7 @@ import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { isNewChatThread } from "@/state/new-chat";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
-import { callKey, currentCall, deferCallCleanup, endCall, newSince, startCall, useOnCall } from "@/lib/call";
+import { callKey, currentCall, endCall, newSince, startCall, useOnCall } from "@/lib/call";
 import { useCallLevel } from "@/lib/call-level";
 import { CALL_MODES, callModeHint, effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
@@ -37,6 +37,8 @@ import { MeetingVoices } from "./MeetingVoices";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { MENU_SHEET } from "./menu-recipe";
+import { useRoomSpeech } from "@/lib/use-room-speech";
+import { TurnsCallGuard, turnsCallKey } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
 import type { KeyId } from "./keys/key-catalog";
 
@@ -68,6 +70,7 @@ export function CallButton({ bot, placement = "header", fill, ink, inverse, mode
       ink={ink}
       inverse={inverse}
       modeMenu={modeMenu}
+      nativeRoom={Boolean(globalThis.window?.ogb?.roomSpeech)}
       targetId={bot.id}
       targetName={bot.name}
       threadId={bot.threadId}
@@ -90,6 +93,7 @@ export function CallTargetButton({
   setupBotId,
   meetingMembers,
   requireExplicitVoices,
+  nativeRoom = false,
   liveCapable = false,
   onStart,
   startTurns,
@@ -112,6 +116,7 @@ export function CallTargetButton({
   setupBotId?: string;
   meetingMembers?: Bot[];
   requireExplicitVoices: boolean;
+  nativeRoom?: boolean;
   liveCapable?: boolean;
   onStart: (mode: CallMode) => void;
   /** Starts the Take turns call in place of this button, once voice and dictation are ready: a room meeting makes its
@@ -133,7 +138,7 @@ export function CallTargetButton({
   const active = onCall || onLiveCall;
   const remoteClient = globalThis.window?.ogb?.remoteClient?.active === true;
   const missingKey = capabilitiesReady ? missingListenKey(capabilities, config) : null;
-  const capabilityHelp = capabilitiesReady
+  const capabilityHelp = capabilitiesReady && !nativeRoom
     ? callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingKey)
     : null;
   const supported = capabilitiesReady && !capabilityHelp;
@@ -143,7 +148,7 @@ export function CallTargetButton({
   const voiceReady =
     localVoice ||
     (configured && (requireExplicitVoices ? everyTargetHasVoice : Boolean(config?.tts?.ready || everyTargetHasVoice)));
-  const turnsCanRun = !capabilitiesReady || capabilities.dictation.available;
+  const turnsCanRun = nativeRoom || !capabilitiesReady || capabilities.dictation.available;
   const mode = effectiveCallMode(useCallMode(), { turnsCanRun, canLive });
   const liveMode = canLive && mode === "live";
   const turnsReady = capabilitiesReady && supported && voiceReady;
@@ -542,16 +547,21 @@ export function CallOverlay({ bot }: { bot: Bot }) {
   const onLiveCall = media.botId === bot.id && isLiveCallRunning(media.phase);
   if (!active || onLiveCall) return null;
   // A new conversation is a new call's worth of history: switching conversations hangs up.
-  return <Call key={bot.threadId ?? "turns"} bot={bot} />;
+  return (
+    <TurnsCallGuard name={bot.name} key={turnsCallKey(bot.id, bot.threadId)} id={bot.id} threadId={bot.threadId} messages={visibleMessages(bot)}>
+      <Call bot={bot} />
+    </TurnsCallGuard>
+  );
 }
 
 function Call({ bot }: { bot: Bot }) {
   const config = useStoreSelector((state) => state.config);
   const dispatch = useStoreDispatch();
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
-  const [bridge] = useState(() => speechBridge(config));
+  const [nativeDirect] = useState(() => globalThis.window?.ogb?.roomSpeech);
+  const [bridge] = useState(() => nativeDirect ? undefined : speechBridge(config));
   const speech = useSpeech();
-  const initialPhase: Phase = bot.busy ? "working" : "listening";
+  const initialPhase: Phase = bot.busy && !nativeDirect ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<string | null>(null);
@@ -601,6 +611,8 @@ function Call({ bot }: { bot: Bot }) {
   const endpointMs = useRef(callPauseMs(config?.tts?.callPauseMs));
   endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
 
+  // A pending conversation switch is a conversation change: hold the native microphone until it lands or fails.
+  useRoomSpeech(nativeDirect, bot.id, bot.threadId, phase === "listening" && !muted && !bot.switchingTo, endpointMs, setNote, true);
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);
@@ -642,13 +654,11 @@ function Call({ bot }: { bot: Bot }) {
     [listen, say],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
       sayGeneration.current += 1;
-      // StrictMode remounts effects once in development; a microtask tells that probe from real navigation.
-      deferCallCleanup(bot.id, () => alive.current);
     };
   }, [bot.id]);
 
@@ -762,7 +772,7 @@ function Call({ bot }: { bot: Bot }) {
     if (askedQuestion.current && question?.card?.requestId !== askedQuestion.current.requestId) {
       askedQuestion.current = null;
     }
-    if (!approval && !question && bot.busy && phaseRef.current === "listening") {
+    if (!nativeDirect && !approval && !question && bot.busy && phaseRef.current === "listening") {
       move("working");
       hush();
     }
@@ -814,9 +824,10 @@ function Call({ bot }: { bot: Bot }) {
         if (stillMine && phaseRef.current === "speaking") move("working");
       });
     }
-  }, [messages, approval, question, phase, bot.busy, bot.name, hush, listen, move, say, sayThenListen]);
+  }, [messages, approval, question, phase, nativeDirect, bot.busy, bot.name, hush, listen, move, say, sayThenListen]);
 
   useEffect(() => {
+    if (nativeDirect) return;
     if (bot.busy) {
       // An open approval keeps the mic live for yes/no; every other busy phase is half-duplex and must close capture.
       if (phaseRef.current !== "speaking" && !askedApproval.current && !askedQuestion.current) {
@@ -831,7 +842,7 @@ function Call({ bot }: { bot: Bot }) {
     ) {
       listen();
     }
-  }, [bot.busy, hush, listen, move]);
+  }, [nativeDirect, bot.busy, hush, listen, move]);
 
   const stopReading = useCallback(() => {
     sayGeneration.current += 1;
@@ -887,7 +898,7 @@ function Call({ bot }: { bot: Bot }) {
     <TurnsCallBar
       callId={bot.id}
       label={t("call.turns.with", { name: bot.name })}
-      keysHint={t("call.turns.keysHint", { keys: pushToTalkKeys() })}
+      keysHint={nativeDirect ? t("call.live.hangUp") : t("call.turns.keysHint", { keys: pushToTalkKeys() })}
       avatar={<BotAvatar bot={bot} state={mascotState} size={24} />}
       name={bot.name}
       phase={phase}
