@@ -1,3 +1,4 @@
+import { userError } from "./user-errors.ts";
 import { WEEKDAY_NUMBER, intervalWeekdays, intervalWindow, rfc3339Instant } from "./routine-request-time.ts";
 import { duration, timeout, RoutineRequestError } from "./routine-request-limits.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
@@ -330,6 +331,7 @@ function normalizedOperation(
   const members = proposalMembers(ownerBotId).safeParse("botIds" in validated ? validated.botIds : undefined);
   if (!members.success) throw new RoutineRequestError(schemaIssue(members.error, "Invalid routine members"));
   const botIds = members.data;
+  if (validated.action === "create" && validated.routine.script && (botIds?.length ?? 0) > 1) throw new RoutineRequestError(userError("serverError.routine.script").error);
   if (validated.action === "create") {
     const operation: Extract<RoutineRequestOperation, { action: "create" }> = {
       action: "create",
@@ -346,6 +348,8 @@ function normalizedOperation(
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
   if (validated.action === "update") {
     const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script, current.schedule.type === "event"), current.script);
+    const script = changes.script === undefined ? current.script : changes.script;
+    if (script && (botIds ?? current.botIds ?? []).length > 1) throw new RoutineRequestError(userError("serverError.routine.script").error);
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {

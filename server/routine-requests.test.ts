@@ -2005,6 +2005,25 @@ describe("cross-bot routine targeting", () => {
     },
   );
 
+  it.each(["create", "update"])("rejects a group script before saving a %s approval card", async (action) => {
+    const { service, store, routines } = targetedHarness(() => null);
+    const script = { code: "return { send: { prompt: 'Check the queue' } };" };
+    const botIds = ["bot-a", "bot-b"];
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const proposal = action === "create"
+      ? { ...createProposal({ script }), botIds }
+      : {
+          action: "update",
+          routineId: routines.create({
+            botId: chat.botId, botIds, name: "Group", prompt: "Check the queue",
+            schedule: { type: "daily", time: "09:00", weekdays: [1] },
+          }).id,
+          changes: { script },
+        };
+    await expect(service.submit({ ...chat, proposal })).rejects.toThrow(/one bot/);
+    expect(store.messagesFor(chat.threadId)).toHaveLength(0);
+  });
+
   it("creates a group using fresh conversations and undoes it after restart", async () => {
     const { service, store, reload } = targetedHarness(() => null);
     const chat = { botId: "bot-a", threadId: "thread-a" };
