@@ -227,7 +227,8 @@ export function unreadFilterOrder(previous: readonly string[], since: ReadonlyMa
   const listed = (id: string) => since.has(id) || id === held?.id;
   const kept = previous.filter(listed);
   const at = (id: string) => since.get(id) ?? held?.since ?? 0;
-  const added = [...since.keys(), ...(held ? [held.id] : [])].filter((id, index, all) => all.indexOf(id) === index && !kept.includes(id))
+  const existing = new Set(kept);
+  const added = [...new Set([...since.keys(), ...(held ? [held.id] : [])])].filter((id) => !existing.has(id))
     .sort((a, b) => at(a) - at(b));
   return [...kept, ...added];
 }

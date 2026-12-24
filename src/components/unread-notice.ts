@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { type PlacedBot } from "@/lib/place-rows";
 import { roomThreadAttention } from "@/lib/room-threads";
-import { nextUnreadHold, partitionSidebarBots, unreadFilterOrder, unreadFilterSince, unreadSinceByBot, withPrimaryTile, type UnreadHold } from "@/lib/sidebar-layout";
+import { nextUnreadHold, partitionSidebarBots, unreadFilterOrder, unreadFilterSince, withPrimaryTile, type UnreadHold } from "@/lib/sidebar-layout";
 import { newChatThreadId } from "@/state/new-chat";
 import type { Bot, Group } from "@/state/store";
 
@@ -35,18 +35,6 @@ export function useBotUnread(bot: Parameters<typeof botShowsUnread>[0]): { unrea
 
 function sameTimes(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
   return a.size === b.size && [...a].every(([id, since]) => b.get(id) === since);
-}
-
-/** The bot Unread keeps listed while the conversation it was opened in is the open one: `openId`'s current thread, or its
- * blank new chat when `newChatBotId` names it. It lasts for the session only. */
-export function useUnreadHold(openId: string | null, bots: readonly Bot[], newChatBotId?: string): UnreadHold | null {
-  const unread = unreadSinceByBot(bots);
-  const open = bots.find((bot) => bot.id === openId);
-  const chat = open && newChatBotId === open.id ? newChatThreadId(open.id) : open?.switchingTo ?? open?.threadId;
-  const [seen, setSeen] = useState<{ unread: ReadonlyMap<string, number>; held: UnreadHold | null }>({ unread, held: null });
-  const held = nextUnreadHold(seen.held, openId, seen.unread, chat);
-  if (held !== seen.held || !sameTimes(unread, seen.unread)) setSeen({ unread, held });
-  return held;
 }
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
@@ -85,12 +73,14 @@ export type UnreadFilterRow = { bot: Bot; group?: undefined } | { group: Group; 
 /** The sidebar's Unread filter: how many of `bots` and `rooms` show unread or wait on the person, and while it is open,
  * those rows in a fixed order, the bots before the rooms. The open bot or room stays listed until another conversation is
  * open. Nothing is saved; it starts closed. `speakers` are the bots a room's wait is read from. */
-export function useUnreadFilter(bots: readonly Bot[], waiting: (bot: Bot) => boolean, openId: string | null, rooms: readonly Group[] = [], speakers: readonly Bot[] = bots) {
+export function useUnreadFilter(bots: readonly Bot[], waiting: (bot: Bot) => boolean, openId: string | null, rooms: readonly Group[] = [], speakers: readonly Bot[] = bots, newChatBotId?: string) {
   const [open, setOpen] = useState(false);
   const since = new Map([...unreadFilterSince(bots, waiting), ...unreadFilterRoomSince(rooms, speakers)]);
   const byId = new Map<string, UnreadFilterRow>([...rooms.map((group) => [group.id, { group }] as const), ...bots.map((bot) => [bot.id, { bot }] as const)]);
   const shown = openId === null ? undefined : byId.get(openId);
-  const chat = shown?.bot ? shown.bot.switchingTo ?? shown.bot.threadId : shown?.group.threadId;
+  const chat = shown?.bot && shown.bot.id === newChatBotId
+    ? newChatThreadId(shown.bot.id)
+    : shown?.bot?.switchingTo ?? shown?.bot?.threadId ?? shown?.group?.threadId;
   const [seen, setSeen] = useState<{ since: ReadonlyMap<string, number>; held: UnreadHold | null; order: string[] }>({ since, held: null, order: [] });
   const held = open ? nextUnreadHold(seen.held, openId, seen.since, chat) : null;
   const order = open ? unreadFilterOrder(seen.order, since, held) : [];

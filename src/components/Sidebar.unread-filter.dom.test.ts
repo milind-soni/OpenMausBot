@@ -35,8 +35,8 @@ const unread = (id: string, at: number) => bot(id, { unread: true, messages: [{ 
   tasks: [{ threadId: `${id}-t`, title: "Chat", createdAt: 1, updatedAt: at, unread: true }] });
 
 let host: HTMLDivElement, root: Root;
-const tree = (bots: Bot[], selectedId: string, groups: Group[]) => createElement(BotEditorStore, {
-  value: { state: { ...initialState, connected: true, bots, groups, selectedId }, dispatch: vi.fn(),
+const tree = (bots: Bot[], selectedId: string, groups: Group[], blank = false) => createElement(BotEditorStore, {
+  value: { state: { ...initialState, connected: true, bots, groups, selectedId, ...(blank && { newChat: { botId: selectedId, session: 1, held: [] } }) }, dispatch: vi.fn(),
     flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
   children: createElement(Sidebar, { open: true, onClose: () => {} }),
 });
@@ -117,6 +117,18 @@ describe("the sidebar's Unread filter", () => {
     await render([bot("ann"), bot("ben")], "ann");
     expect(ids()).toEqual([]);
     expect(host.textContent).toContain("All read");
+  });
+
+  it("releases the read bot when a blank chat opens with that same bot", async () => {
+    const one = [bot("ann"), unread("ben", 20)];
+    await render(one);
+    await click();
+    await render(one, "ben");
+    const read = [bot("ann"), bot("ben")];
+    await render(read, "ben");
+    expect(ids()).toEqual(["ben"]);
+    await act(async () => root.render(tree(read, "ben", [], true)));
+    expect(ids()).toEqual([]);
   });
 
   it("counts and lists My Cloud's bots too, and opens one where it lives", async () => {

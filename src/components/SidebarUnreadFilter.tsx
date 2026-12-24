@@ -22,7 +22,7 @@ export function SidebarUnreadFilterRow({ count, open, large, inList, onToggle }:
         </span>
         <span className={cn("min-w-0 flex-1 truncate text-[14px] font-medium leading-5", quiet ? "text-ink-tertiary" : "text-ink")}>{t("sidebar.unreadFilter.label")}</span>
         {open ? <X size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
-          : count > 0 && <span aria-hidden="true" data-unread-filter-count="" className="shrink-0 text-[12px] font-medium leading-4 tabular-nums text-ink-secondary">{count}</span>}
+          : null}
       </button>
     </div>
   );
