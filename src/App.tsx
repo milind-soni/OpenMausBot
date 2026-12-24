@@ -117,7 +117,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
     activeView, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
     computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
-    shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFocusBotId,
+    shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFinder,
   } = useStoreSelector((s) => ({
     config: s.config,
     bots: s.bots,
@@ -128,7 +128,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     connected: s.connected,
     cloudAdd: s.cloudAdd,
     activeView: s.activeView,
-    skillsFocusBotId: s.skillsFocusBotId,
+    skillsFinder: s.skillsFinder,
     selectedId: s.selectedId,
     newChat: s.newChat,
     pluginsOpen: s.pluginsOpen,
@@ -254,7 +254,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
   const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
-  usePhoneBack(phoneLayout, phoneBackSteps(backPlace), () => {
+  const finderBack = useRef<(() => void) | null>(null);
+  usePhoneBack(phoneLayout, phoneBackSteps(backPlace) + (skillsFinder ? 1 : 0), () => {
+    if (skillsFinder) return finderBack.current?.();
     const step = phoneBackStep(backPlace);
     if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
@@ -293,7 +295,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || shortcutsOpen) return;
+      if (e.defaultPrevented || e.isComposing || shortcutsOpen || skillsFinder) return;
       if (shouldOpenKeyboardShortcuts(e)) {
         e.preventDefault();
         dispatch({ type: "toggleShortcuts", open: true });
@@ -359,7 +361,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, dispatch]);
+  }, [bots, selectedId, activeView, shortcutsOpen, skillsFinder, chatBot, showThreads, dispatch]);
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
@@ -423,6 +425,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const nativeViewOverlayOpen =
     drawerOpen ||
     paletteOpen ||
+    Boolean(skillsFinder) ||
     settingsOpen ||
     computerOpen ||
     inspectorOpen ||
@@ -472,7 +475,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <LiveConnectionStrip connected={connected} hydrated={hydrated === true} />
     <CloudSendStrip cloudHome={config?.cloudHome === true} />
     <HomeLine />
-    <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
+    <LazyAppNotices quiet={paletteOpen || Boolean(skillsFinder) || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
     <LazyCliUpdateCorner />
     <ExtensionLoginCard />
@@ -528,8 +531,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <WebPanelPage />
       ) : activeView === "skill-burgers" && skillBurger ? (
         <SkillBurgersPage />
-      ) : activeView === "skills" ? (
-        <SkillsFinderPage initialBotId={skillsFocusBotId} />
       ) : activeView === "published-apps" ? (
         <PublishedAppsPage />
       ) : activeView === "announcements" ? (
@@ -606,6 +607,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       </div>
       </div>
       {appSettingsOpen && <SettingsModal />}
+      {skillsFinder && <SkillsFinderPage backRef={finderBack} initialBotId={skillsFinder.botId} />}
       {cloudAddOpened.current && <CloudAddDialog />}
       <CloudHowTo />
       <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />

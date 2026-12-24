@@ -179,7 +179,7 @@ export function FinderInspector({
       aria-label={t("skillsFinder.inspectorAria")}
       data-finder-inspector={skill.id}
       style={{ width }}
-      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-md:fixed max-md:inset-y-0 max-md:end-0 max-md:z-40 max-md:!w-[min(380px,92vw)] max-md:shadow-xl"
+      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:end-0 max-lg:z-40 max-lg:!w-[min(380px,100%)] max-lg:shadow-xl"
     >
       <div
         role="separator"
@@ -315,6 +315,7 @@ export function FinderInspector({
               <button
                 type="button"
                 data-finder-edit
+                disabled={loading}
                 onClick={() => setEditing(true)}
                 className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
               >
@@ -350,6 +351,7 @@ export function FinderInspector({
           ) : editing ? (
             <textarea
               dir="auto"
+              data-finder-unsaved={saving || draft !== content ? "" : undefined}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {

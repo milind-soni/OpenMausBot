@@ -31,14 +31,15 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
 }
 
 function SimpleSkillsButton() {
-  const active = useStoreSelector((state) => state.activeView === "skills");
+  const active = useStoreSelector((state) => Boolean(state.skillsFinder));
   const dispatch = useStoreDispatch();
   const label = t("sidebar.nav.skills");
   return (
     <button
       type="button"
       data-sidebar-nav="skills"
-      aria-pressed={active}
+      aria-haspopup="dialog"
+      aria-expanded={active}
       aria-label={label}
       title={label}
       onClick={() => dispatch({ type: "showSkills" })}
