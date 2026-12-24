@@ -3,11 +3,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
+import { PendingProviderChanges, createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
 const NOW = Date.parse("2026-10-19T10:00:00Z");
 const HOUR = 3_600_000;
+
+it("rechecks restoration once per released provider, even with other updates pending", () => {
+  let wakes = 0;
+  const changes = new PendingProviderChanges(() => wakes++);
+  changes.add("a").add("b");
+  changes.delete("a");
+  changes.delete("a");
+  expect(wakes).toBe(1);
+  changes.delete("b");
+  expect(wakes).toBe(2);
+});
 
 describe("limitBackupAllowed", () => {
   it("never rotates to another sign-in of the same subscription engine", () => {
