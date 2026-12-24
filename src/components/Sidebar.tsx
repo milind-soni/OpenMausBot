@@ -80,7 +80,7 @@ import { useCloudOwner } from "./CloudOwner"; import { OtherPlaceLine } from "./
 import { SidebarFold } from "./SidebarFold";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { NeedsYouButton, OwnerPickerHost } from "./TeamOwner"; import { SidebarPeople } from "./SidebarPeople"; import { SidebarInboxButton, SidebarInboxRow } from "./SidebarInboxRow"; import { TeamSideSwitch, useTeamSideLists } from "./TeamSideSwitch"; import { SidebarActiveThreads } from "./SidebarActiveThreads"; import { setAttentionPinned, useAttentionPinned } from "./inbox/attention-pinned"; import { useInboxSupport } from "@/state/inbox";
-import { TeamMenuItems } from "./SidebarTeamMenu";
+import { TeamContextMenu, TeamMenuItems } from "./SidebarTeamMenu";
 import { MENU_ITEM, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
@@ -929,7 +929,6 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const [teamMenu, setTeamMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [teamSettings, setTeamSettings] = useState<string | null>(null);
   const teamSettingsAllowed = useOwnerOrAdmin(), canManageDepartment = useDepartmentManageCheck(), canOpenDepartment = useDepartmentOpenCheck();
-  const teamMotion = useHeldMenuMotion(teamMenu);
   const teamMenuReturn = useRef<HTMLElement | null>(null);
   const closeTeamMenu = () => {
     (teamMenuReturn.current?.isConnected ? teamMenuReturn.current : sidebarRef.current)?.focus();
@@ -937,7 +936,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   };
   const openTeamMenu = (name: string, x: number, y: number, returnTo: HTMLElement) => {
     teamMenuReturn.current = returnTo;
-    setTeamMenu({ name, x: Math.max(8, Math.min(x, window.innerWidth - 266)), y: Math.max(8, Math.min(y, window.innerHeight - 190)) });
+    setTeamMenu({ name, x, y });
   };
   const [deletingTeam, setDeletingTeam] = useState<string | null>(null);
   const [teamDeletePending, setTeamDeletePending] = useState(false);
@@ -1456,25 +1455,18 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       <OwnerPickerHost />
       {newTeam && <TeamDialog onClose={() => setNewTeam(false)} />}
       {renameTeam && <TeamDialog section={renameTeam} rename onRenamed={(from, to) => { oneList?.renamed(from, to); sections.renamed(from, to); }} onClose={() => setRenameTeam(null)} />}
-      {teamMotion.shown && teamMotion.value && createPortal(<div className={cn("fixed inset-0 z-40", teamMotion.closing && "pointer-events-none")} onMouseDown={closeTeamMenu}>
-        <div role="menu" aria-label={teamMotion.value.name} style={{ left: teamMotion.value.x, top: teamMotion.value.y }}
-          className={cn("absolute w-[256px] text-ink", MENU_SHEET, teamMotion.className)} {...teamMotion.exitProps}
-          onMouseDown={event => event.stopPropagation()} onKeyDown={event => {
-            if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); closeTeamMenu(); return; }
-            navigateThreadMenu(event);
-          }}>
-          <TeamMenuItems
-            department={oneList?.virtual(teamMotion.value!.name) ? undefined : teamMotion.value!.name} onRead={closeTeamMenu} onGroupChat={!remoteClient && !oneList?.virtual(teamMotion.value!.name) && canOpenDepartment(teamMotion.value!.name) ? () => { closeTeamMenu(); void openDepartmentRoom(dispatch, teamMotion.value!.name, state.groups); if (phone) onClose?.(); } : undefined} onAddBots={canManageDepartment(teamMotion.value!.name) ? () => { closeTeamMenu(); const name = teamMotion.value!.name; void (oneList?.realize(name) ?? Promise.resolve()).then(() => setMoveToTeam(name), () => {}); } : undefined}
-            onManagePeople={canManageDepartment(teamMotion.value!.name) && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setPeopleDepartment(teamMotion.value!.name); } : undefined}
-            onMoveUp={phone && sections.interactive ? () => { layout.header(userSectionId(teamMotion.value!.name)).onMove(-1); } : undefined}
-            onMoveDown={phone && sections.interactive ? () => { layout.header(userSectionId(teamMotion.value!.name)).onMove(1); } : undefined}
-            onRename={teamSettingsAllowed !== false ? () => { closeTeamMenu(); (advanced && !oneList?.virtual(teamMotion.value!.name) ? setRenameTeam : botDrag.startRename)(teamMotion.value!.name); } : undefined}
-            onShare={teamSettingsAllowed !== false && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setShareTeam(teamMotion.value!.name); } : undefined}
-            onDelete={teamSettingsAllowed !== false ? () => { closeTeamMenu(); setDeletingTeam(teamMotion.value!.name); } : undefined}
-            onSetForAll={teamSettingsAllowed === true && !oneList?.virtual(teamMotion.value!.name) ? () => { closeTeamMenu(); setTeamSettings(teamMotion.value!.name); } : undefined}
-          />
-        </div>
-      </div>, document.body)}
+      <TeamContextMenu menu={teamMenu} onClose={closeTeamMenu}>
+        {(shown) => <TeamMenuItems
+          department={oneList?.virtual(shown.name) ? undefined : shown.name} onRead={closeTeamMenu} onGroupChat={!remoteClient && !oneList?.virtual(shown.name) && canOpenDepartment(shown.name) ? () => { closeTeamMenu(); void openDepartmentRoom(dispatch, shown.name, state.groups); if (phone) onClose?.(); } : undefined} onAddBots={canManageDepartment(shown.name) ? () => { closeTeamMenu(); const name = shown.name; void (oneList?.realize(name) ?? Promise.resolve()).then(() => setMoveToTeam(name), () => {}); } : undefined}
+          onManagePeople={canManageDepartment(shown.name) && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setPeopleDepartment(shown.name); } : undefined}
+          onMoveUp={phone && sections.interactive ? () => { layout.header(userSectionId(shown.name)).onMove(-1); } : undefined}
+          onMoveDown={phone && sections.interactive ? () => { layout.header(userSectionId(shown.name)).onMove(1); } : undefined}
+          onRename={teamSettingsAllowed !== false ? () => { closeTeamMenu(); (advanced && !oneList?.virtual(shown.name) ? setRenameTeam : botDrag.startRename)(shown.name); } : undefined}
+          onShare={teamSettingsAllowed !== false && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setShareTeam(shown.name); } : undefined}
+          onDelete={teamSettingsAllowed !== false ? () => { closeTeamMenu(); setDeletingTeam(shown.name); } : undefined}
+          onSetForAll={teamSettingsAllowed === true && !oneList?.virtual(shown.name) ? () => { closeTeamMenu(); setTeamSettings(shown.name); } : undefined}
+        />}
+      </TeamContextMenu>
       <ConfirmDialog open={deletingTeam !== null} title={t("team.deleteTitle", { name: deletingTeam ?? "" })}
         body={t("team.deleteKeepBotsSimple")} confirmLabel={t("team.delete")} returnFocusRef={sidebarRef}
         pending={teamDeletePending}

@@ -512,7 +512,8 @@ export interface SkillTurnEngine {
 }
 
 /** The skill folders a turn's engine loads in place: ~/.claude/skills for Claude Code with "Also use my Claude Code
- * skills" (or OMB_CLAUDE_INHERIT_USER_CONFIG); for Codex, its user and admin scopes. */
+ * skills" (or OMB_CLAUDE_INHERIT_USER_CONFIG); for Codex, its user and admin scopes; for Antigravity, the cross-tool
+ * ~/.agents/skills each bot's child links into a home of its own. */
 export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
   options: { claudeUserSkills: boolean; home?: string; env?: Record<string, string | undefined> },
@@ -531,6 +532,7 @@ export function nativeSkillFolders(
       return [];
     }
   }
+  if (engine.driverKind === "antigravityAgent") return [join(home, ".agents", "skills")];
   if (engine.driverKind === "codex") return codexSkillRoots(home, env.CODEX_HOME);
   return [];
 }

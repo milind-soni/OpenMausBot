@@ -293,7 +293,7 @@ function reloadFixture() {
   };
   // Two rooms, each with a member speaking on one engine and holding a bearer in each.
   const rooms = new Map([["room-compat", { botId: "eli", engine: "compat" }], ["room-claude", { botId: "mira", engine: "claude" }]]);
-  const log: string[] = [], settled: Array<{ generation: string; text: string }> = [], revoked: string[] = [], forgotten: string[] = [];
+  const log: string[] = [], settled: Array<{ generation: string; text: string }> = [], revoked: string[] = [], forgotten: string[] = [], mountReleased: string[] = [];
   const slot = (botId: string) => [`${botId} agents`, { grants: "", token: `t-${botId}` }] as const;
   const bearers = new Map([...threads.map(thread => [thread.threadId, new Map([slot(thread.botId)])] as const),
     ...[...rooms.keys()].map(threadId => [threadId, new Map([slot("eli"), slot("mira")])] as const)]);
@@ -311,6 +311,7 @@ function reloadFixture() {
     },
     runningTurnEngines: new Map([...threads.filter(thread => thread.busy), ...[...rooms].map(([threadId, room]) => ({ threadId, ...room }))]
       .map(thread => [thread.threadId, { instanceId: thread.engine }])),
+    turnMountedMcp: { release: (threadId: string) => mountReleased.push(threadId) },
     botForThread: (botId: string) => ({ modelSelection: { instanceId: botId === "eli" ? "compat" : "claude" } }),
     store: {
       bots: [{ id: "eli" }, { id: "mira" }],
@@ -353,7 +354,7 @@ function reloadFixture() {
     return context.reloadProviders(engineLaunches(before, {})) as Promise<void>;
   };
   const held = () => Object.fromEntries([...bearers].map(([threadId, slots]) => [threadId, [...slots.keys()]]));
-  return { threads, log, settled, revoked, forgotten, held, save, configs: () => configs, context, toolTurnMessages };
+  return { threads, log, settled, revoked, forgotten, mountReleased, held, save, configs: () => configs, context, toolTurnMessages };
 }
 
 it("saving the same provider settings again interrupts no turn and replaces no engine", async () => {
@@ -377,6 +378,7 @@ it("a changed key replaces only its engine and tells only that engine's requeste
   expect(f.log.filter(line => line.includes("claude") || line.includes("mira"))).toEqual([]);
   expect(f.revoked).toEqual(["eli-work", "room-compat"]);
   expect(f.forgotten).toEqual(["eli-work:gen-eli-work"]);
+  expect(f.mountReleased).toEqual(["eli-work", "room-compat"]);
   expect(f.held()).toEqual({
     "eli-work": [], "eli-idle": [], "mira-work": ["mira agents"], "mira-idle": ["mira agents"],
     "room-compat": ["mira agents"], "room-claude": ["mira agents"],

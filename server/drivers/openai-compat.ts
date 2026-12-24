@@ -408,7 +408,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           });
         }
         if (!options.length) return;
-        if (openRouter) textOnly = new Set(textOnlyModels(rows));
+        if (openRouter) {
+          textOnly = new Set(textOnlyModels(rows));
+          for (const option of options) if (textOnly.has(option.id)) option.imageInput = false;
+        }
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
         const servingWindows = new Map<string, number>();
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {

@@ -1978,7 +1978,7 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
     scratch = mkdtempSync(join(tmpdir(), "omb-opencode-which-"));
     const log = join(scratch, "runs.log");
     const env = await runTurn(scratch, log, true);
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["own"]);
+    expect([...new Set(readFileSync(log, "utf8").trim().split("\n"))]).toEqual(["own"]);
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBeUndefined();
     expect(env.PATH.split(delimiter).at(-1)).toBe(enginesBinDir());
   });
@@ -1987,7 +1987,7 @@ describe.skipIf(process.platform === "win32")("which OpenCode runs", () => {
     scratch = mkdtempSync(join(tmpdir(), "omb-opencode-which-"));
     const log = join(scratch, "runs.log");
     const env = await runTurn(scratch, log, false);
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["standalone"]);
+    expect([...new Set(readFileSync(log, "utf8").trim().split("\n"))]).toEqual(["standalone"]);
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
   });
 });

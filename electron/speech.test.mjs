@@ -27,7 +27,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 }));
 
 Object.defineProperty(process, "resourcesPath", { configurable: true, value: "/synthetic-speech-resources" });
-const { startSpeech, stopSpeech, finishSpeech, speechBusy } = await import("./speech.mjs");
+const { startSpeech, stopSpeech, finishSpeech, speechBusy, speechTurn } = await import("./speech.mjs");
 
 const platform = process.platform;
 const PAGE_GONE = ["did-navigate", "render-process-gone"];
@@ -110,6 +110,61 @@ describe.skipIf(platform === "win32")("native speech file transport", () => {
     return { heard, sink: { transcript: line => heard.lines.push(line), end: info => heard.ends.push(info), replaced: () => { heard.replaced += 1; } } };
   };
   const flag = (session, name) => session.args.includes(name) ? session.args[session.args.indexOf(name) + 1] : undefined;
+
+  it("only opts the native room mic into the requested pause detection", async () => {
+    const meeting = { endpointMs: 2200, meetingNames: ["Rocket", "Tango"] };
+    for (const mode of ["conversation", "decision"]) {
+      await start(sinkOf().sink, { ...meeting, meetingPause: mode });
+      const session = fixture.launches.at(-1);
+      expect(flag(session, "--endpoint-ms")).toBe("2200");
+      expect(flag(session, "--meeting-pause")).toBe(mode);
+      expect(JSON.parse(readFileSync(flag(session, "--meeting-context"), "utf8"))).toEqual(meeting.meetingNames);
+    }
+    for (const options of [
+      meeting, { endpointMs: 1700 }, { endpointMs: 2200, meetingPause: "conversation" },
+      { ...meeting, meetingPause: "unknown" }, { meetingNames: [], meetingPause: "conversation" },
+      { ...meeting, meetingPause: "conversation", finishOnRelease: ["control"] },
+    ]) {
+      await start(sinkOf().sink, options);
+      expect(fixture.launches.at(-1).args).not.toContain("--meeting-pause");
+    }
+  });
+
+  it("keeps one meeting session through the bots' turns and starts each line afresh", async () => {
+    const { heard, sink } = sinkOf();
+    const meeting = { endpointMs: 2200, meetingNames: ["Rocket"], meetingPause: "conversation", talkOver: true };
+    await start(sink, { ...meeting, playing: true });
+    const session = fixture.launches.at(-1);
+    const turn = () => readFileSync(flag(session, "--turn-file"), "utf8");
+    expect(session.args).toContain("--talk-over");
+    expect(session.args).not.toContain("--meeting-pause");
+    expect(turn()).toBe("playing");
+    expect(speechTurn(sink, { playing: false, meetingPause: "decision" })).toBe(true);
+    expect(turn()).toBe("decision");
+    expect(speechTurn(sink, { playing: false })).toBe(true);
+    expect(turn()).toBe("listening");
+    expect(speechTurn({}, { playing: true })).toBe(false);
+    expect(turn()).toBe("listening");
+    for (const line of [{ fresh: true }, { text: "Hello there.", partial: true, utteranceFinal: true, speechStart: 0 }, { text: "", partial: false, listening: true },
+      { voice: true }, { fresh: true }, { text: "Wait", partial: true }]) emit(session, line);
+    session.proc.emit("close", 0);
+    expect(heard.lines.map(({ text, partial, voice }) => voice ?? [text, partial])).toEqual([["Hello there.", true], ["Hello there.", false], true, ["Wait", true]]);
+  });
+
+  it("never leaves an ordinary mic open while a bot speaks", async () => {
+    const { sink } = sinkOf();
+    await start(sink, { endpointMs: 2200, meetingNames: ["Rocket"] });
+    const session = fixture.launches.at(-1);
+    expect(speechTurn(sink, { playing: false })).toBe(false);
+    expect(speechBusy()).toBe(true);
+    expect(speechTurn(sink, { playing: true })).toBe(false);
+    expect(existsSync(session.stop)).toBe(true);
+    expect(speechBusy()).toBe(false);
+    for (const options of [{ talkOver: true }, { endpointMs: 2200, talkOver: true }, { meetingNames: [], talkOver: true }]) {
+      await start(sink, options);
+      expect(fixture.launches.at(-1).args).not.toContain("--talk-over");
+    }
+  });
 
   it("delivers a sink's session to the sink and tells the helper which keys end it", async () => {
     const { heard, sink } = sinkOf();

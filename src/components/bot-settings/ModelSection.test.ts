@@ -124,9 +124,12 @@ describe("a bot's backup models", () => {
 });
 
 describe("a bot's image model", () => {
-  it("offers only engines that receive images, and keeps a saved route visible", () => {
+  it("offers only models that receive images, and keeps a saved route visible", ({ onTestFinished }) => {
     const original = [...instances];
+    onTestFinished(() => { instances.splice(0, instances.length, ...original); });
     const vision = { ...engine("vision", "Vision", ["v1", "v2"]), capabilities: { images: true, nativeImageInput: true } } as InstanceInfo;
+    vision.models.options.push({ id: "local", label: "Local text", local: { vision: false } },
+      { id: "remote", label: "Remote text", imageInput: false });
     const textOnly = { ...engine("text", "Text", ["t1"]), capabilities: { images: true } } as InstanceInfo;
     instances.splice(0, instances.length, engine("primary", "Primary", ["p"]), textOnly, vision);
     const markup = renderToStaticMarkup(createElement(ImageModelRow, {
@@ -136,7 +139,14 @@ describe("a bot's image model", () => {
     expect(markup).toContain('<optgroup label="Vision">');
     expect(markup).toContain("V1");
     expect(markup).not.toContain("T1");
-    instances.splice(0, instances.length, ...original);
+    expect(markup).not.toContain("Local text");
+    expect(markup).not.toContain("Remote text");
+    vision.models.options = vision.models.options.filter((model) => model.id === "local");
+    const saved = renderToStaticMarkup(createElement(ImageModelRow, {
+      bot: { ...bot(undefined), imageModelSelection: { instanceId: "vision", model: "local" } },
+    }));
+    expect(saved).toMatch(/<option[^>]*disabled[^>]*>[^<]*Local text/);
+    expect(saved).not.toContain("<optgroup");
   });
 });
 

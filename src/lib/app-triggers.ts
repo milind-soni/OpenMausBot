@@ -7,7 +7,7 @@ import type { ServerFrame } from "../../shared/wire";
 import { listenLiveFrames } from "@/lib/live-events";
 import { api } from "@/state/store";
 
-export type { AppEventAttempt, AppEventCatalog, AppEventType, AppTrigger, AppTriggerFilter, AppTriggerService } from "../../shared/app-triggers";
+export type { AppEventAttempt, AppEventCatalog, AppEventType, AppTrigger, AppTriggerFilter } from "../../shared/app-triggers";
 
 export interface AppTriggerState {
   loaded: boolean;

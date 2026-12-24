@@ -26,7 +26,7 @@ const settings = {
 };
 /** What the server says about the place itself; GET /api/config, a PATCH answer and a config frame all carry it. */
 const place = {
-  computerName: "Studio", newBots: { effort: "high" }, signIn: { admins: ["ada@example.com"], members: [] },
+  computerName: "Studio", newBots: { effort: "high" }, reliedOnEngines: ["claude"], signIn: { admins: ["ada@example.com"], members: [] },
   membership: { authority: "local", pairingCodes: true }, cloudStarter: true, waitingForRoom: true,
   planTurns: { running: 1, waiting: 2, refusedAt: 5, refused: "tasks" }, decisions: { retentionDays: 30 }, safetyFloor: { enabled: true },
   routinesUnreadable: true, botLimit: 3,

@@ -176,9 +176,77 @@ describe("tools that ask a person", () => {
 
   it("never answers ask_user, bare or MCP-prefixed", () => {
     for (const mode of modes) {
-      expect(autoVerdict(mode, "ask_user").approve, mode).toBeNull();
-      expect(autoVerdict(mode, "mcp__ogb__ask_user").approve, mode).toBeNull();
+      expect(autoVerdict(mode, "ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp__ogb__ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
     }
+  });
+
+  it("never answers an ask a generic ACP report or a flattened MCP name carries", () => {
+    for (const mode of modes) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp__ogb__ask_user" }), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_ogb_ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_ogb_ask_user" }), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_my_agent_ask_user"), mode).toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_ogb_askuserquestion"), mode).toEqual({ approve: null, source: "no-grant" });
+    }
+  });
+
+  it("decides a flattened name by the configured tool it resolves to, so a saved grant on a non-question tool still answers", () => {
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_srv_team_ask_user", resolvedMcpTool: "team_ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved other (always allowed)", source: "tool-allowlist" });
+      expect(autoVerdict(mode, "other", { summary: "Run mcp_srv_ask_user", resolvedMcpTool: "ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+      expect(autoVerdict(mode, "mcp_srv_team_ask_user", { toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+      // A direct flat name the server list resolves is decided by that tool's own name, same as a summary-resolved one.
+      expect(autoVerdict(mode, "mcp_srv_team_ask_user", { resolvedMcpTool: "team_ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved mcp_srv_team_ask_user (always allowed)", source: "tool-allowlist" });
+      expect(autoVerdict(mode, "mcp_srv_ask_user", { resolvedMcpTool: "ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "no-grant" });
+      // A resolved literal name is matched exactly: a tool whose own name looks qualified is not re-read as a wrapped ask.
+      expect(autoVerdict(mode, "mcp__srv__mcp__team__ask_user", { resolvedMcpTool: "mcp__team__ask_user", toolAllowed: true }), mode)
+        .toEqual({ approve: "approved mcp__srv__mcp__team__ask_user (always allowed)", source: "tool-allowlist" });
+    }
+    expect(autoVerdict("full", "other", { summary: "Run mcp_srv_team_ask_user", resolvedMcpTool: "team_ask_user" }).source).toBe("full-access");
+  });
+
+  it("still lets Full access run a flat MCP name that is not an ask, and a summary naming no MCP tool", () => {
+    expect(autoVerdict("full", "mcp_ogb_unmask_user").source).toBe("full-access");
+    expect(autoVerdict("full", "other", { summary: "Run ls -la" }).source).toBe("full-access");
+  });
+
+  it("still holds a generic ACP outbound call under every mode but Full", () => {
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "other", { summary: "Run mcp__composio__GMAIL_SEND_EMAIL" }), mode).toEqual({ approve: null, source: "outbound-guard" });
+    }
+  });
+
+  it("decides outbound status on the resolved identity, not the flat report's own tokens", () => {
+    // The flat report's second token is the server's own "get": read-parsing it would hide send_message, so a saved
+    // grant — which the resolved key now also refuses — must not auto-approve the call below Full.
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "mcp_mail_get_send_message", { resolvedMcpServer: "mail_get", resolvedMcpTool: "send_message", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "outbound-guard" });
+    }
+    expect(autoVerdict("full", "mcp_mail_get_send_message", { resolvedMcpServer: "mail_get", resolvedMcpTool: "send_message", toolAllowed: true }).source)
+      .toBe("full-access");
+    // The same resolved name that is a read still answers a saved grant.
+    expect(autoVerdict("auto", "mcp_mail_get_read_inbox", { resolvedMcpServer: "mail_get", resolvedMcpTool: "read_inbox", toolAllowed: true }))
+      .toEqual({ approve: "approved mcp_mail_get_read_inbox (always allowed)", source: "tool-allowlist" });
+  });
+
+  it("decides outbound status on the resolved server and tool, not a rebuilt name a `__` server breaks", () => {
+    // `mail__get` is a legal server name: a rebuilt mcp__mail__get__send_message reads get_send_message as the
+    // action, and its leading GET passes for a read verb — hiding the send the resolved pair still names.
+    for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+      expect(autoVerdict(mode, "mcp_mail__get_send_message", { resolvedMcpServer: "mail__get", resolvedMcpTool: "send_message", toolAllowed: true }), mode)
+        .toEqual({ approve: null, source: "outbound-guard" });
+    }
+    expect(autoVerdict("full", "mcp_mail__get_send_message", { resolvedMcpServer: "mail__get", resolvedMcpTool: "send_message", toolAllowed: true }).source)
+      .toBe("full-access");
+    expect(autoVerdict("auto", "mcp_mail__get_read_inbox", { resolvedMcpServer: "mail__get", resolvedMcpTool: "read_inbox", toolAllowed: true }))
+      .toEqual({ approve: "approved mcp_mail__get_read_inbox (always allowed)", source: "tool-allowlist" });
   });
 
   it("still answers an ordinary tool under Full access", () => {

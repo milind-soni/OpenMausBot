@@ -2,7 +2,6 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
-import hindsightLogo from "@/assets/hindsight/logo.png";
 import klingAiLogo from "@/assets/kling-ai/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
@@ -46,13 +45,10 @@ export const ADPLUG_OFFER_SIGN_UP = adplugSignUp("popup");
 /** Poppy's tracked sign-up page for this partnership. */
 export const POPPY_SIGN_UP = "https://getpoppy.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
 
-/** Hindsight's tracked sign-up page for this partnership. */
-export const HINDSIGHT_SIGN_UP = "https://hindsight.ai/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership&utm_content=apps";
-
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
-  // AdPlug, Poppy and Hindsight are partners: AdPlug's all-platforms card leads the list. AdPlug supplies its logo for its cards
+  // AdPlug and Poppy are partners: AdPlug's all-platforms card leads the list. AdPlug supplies its logo for its cards
   // (src/assets/adplug/README.md); each is one of its hosted MCP endpoints, and the others sit at the end of the table.
   {
     id: "adplug",
@@ -79,19 +75,6 @@ export const HOSTED_MCP_APPS = [
     description: "poppy.description",
     notice: "poppy.notice",
     keywords: "poppy viral content social media posts instagram tiktok youtube linkedin facebook x twitter reels shorts scripts captions carousels schedule publish creator marketing trends outliers analytics ads",
-  },
-  // Hindsight is our memory partner, so its card follows Poppy's. Its logo is supplied by Hindsight for this
-  // integration (src/assets/hindsight/README.md).
-  {
-    id: "hindsight",
-    label: "Hindsight",
-    partner: true,
-    url: "https://api.hindsight.ai/mcp",
-    icon: { image: hindsightLogo },
-    signUp: HINDSIGHT_SIGN_UP,
-    description: "hindsight.description",
-    notice: "hindsight.notice",
-    keywords: "hindsight memory remember recall retain reflect notes knowledge long-term bank banks",
   },
   {
     id: "whop",

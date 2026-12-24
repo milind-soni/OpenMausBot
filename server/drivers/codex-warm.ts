@@ -54,7 +54,8 @@ export class CodexConnection {
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
-  private buffer = "";
+  private pending: string[] = [];
+  private carried = "";
   private readonly asked = new Map<number, (result: unknown) => void>();
   readonly child: ChildProcessWithoutNullStreams;
 
@@ -102,26 +103,37 @@ export class CodexConnection {
     } catch {}
   }
 
-  private read(chunk: string): void {
-    this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, newline);
-      this.buffer = this.buffer.slice(newline + 1);
-      if (!line.trim()) continue;
-      let message: any;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
+  // V8 (Node 24) flattens an appended string before each search, so searching the whole line costs quadratic time.
+  private read(input: string): void {
+    const chunk = this.carried ? this.carried + input : input;
+    this.carried = "";
+    let start = 0, newline: number, finished = false;
+    try {
+      while ((newline = chunk.indexOf("\n", start)) !== -1) {
+        const tail = chunk.slice(start, newline);
+        const line = this.pending.length ? this.pending.join("") + tail : tail;
+        this.pending = [];
+        start = newline + 1;
+        if (!line.trim()) continue;
+        let message: any;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        this.stderrSinceOutput = "";
+        const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
+        if (answer) {
+          this.asked.delete(message.id);
+          answer(message.result);
+        } else if (this.link) this.link.message(message);
+        else this.absorb(message);
       }
-      this.stderrSinceOutput = "";
-      const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
-      if (answer) {
-        this.asked.delete(message.id);
-        answer(message.result);
-      } else if (this.link) this.link.message(message);
-      else this.absorb(message);
+      finished = true;
+    } finally {
+      const rest = start < chunk.length ? (start ? chunk.slice(start) : chunk) : "";
+      if (!finished) this.carried = rest;
+      else if (rest) this.pending.push(rest);
     }
   }
 

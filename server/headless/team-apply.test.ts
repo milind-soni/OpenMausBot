@@ -394,7 +394,7 @@ describe("team apply", () => {
     expect(writes).toEqual([]);
   });
 
-  const cron = { type: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+  const cron = { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } as const;
   const withMixedRoutines = async () => {
     const room = workspace();
     await reconcile(room.client, file(), options());
@@ -410,6 +410,40 @@ describe("team apply", () => {
     room.writes.length = 0;
     return { ...room, botId };
   };
+
+  it.each(["Scripted", "Checked", "Hourly"])("refuses to adopt %s as a plain cron routine", async (name) => {
+    const { client, writes } = await withMixedRoutines();
+    const first = { name: "Another", bot: "Room Lead", prompt: "Hello", schedule: cron } as const;
+    for (const target of [{ name }, { name: "Renamed", was: name }]) {
+      const team = file({ routines: [first, { ...first, ...target, enabled: true }] });
+      for (const apply of [false, true]) {
+        await expect(reconcile(client, team, options({ apply, prune: true }))).rejects.toThrow("cannot manage");
+        expect(writes).toEqual([]);
+      }
+    }
+  });
+
+  it("matches the cron routine that export picked even if a script has its name", async () => {
+    const { client, writes, state } = await withMixedRoutines();
+    state.routines.unshift({ ...state.routines.find(r => r.id === "r-script"), id: "other", name: "Stale" });
+    await reconcile(client, file({ routines: [{ name: "Stale", bot: "Room Lead", prompt: "New", schedule: cron }] }), options());
+    expect(writes).toEqual(["PATCH /api/routines/r-stale"]);
+  });
+
+  it("still updates a cron routine whose extra settings export cannot hold", async () => {
+    const { client, writes, state } = await withMixedRoutines();
+    Object.assign(state.routines.find((routine) => routine.id === "r-stale")!, { modelSelection: { instanceId: "claude", model: "m" } });
+    await reconcile(client, file({ routines: [{ name: "Stale", bot: "Room Lead", prompt: "New", schedule: cron }] }), options());
+    expect(writes).toEqual(["PATCH /api/routines/r-stale"]);
+  });
+
+  it("prefers the routine export would pick among same-name cron routines", async () => {
+    const { client, writes, state } = await withMixedRoutines();
+    const stale = state.routines.find((routine) => routine.id === "r-stale")!;
+    state.routines.unshift({ ...stale, id: "r-tuned", modelSelection: { instanceId: "claude", model: "m" } });
+    await reconcile(client, file({ routines: [{ name: "Stale", bot: "Room Lead", prompt: "New", schedule: cron }] }), options());
+    expect(writes).toEqual(["PATCH /api/routines/r-stale"]);
+  });
 
   it("leaves every routine alone, even with --prune, when the file has no routines: key", async () => {
     const { client, writes, state } = await withMixedRoutines();

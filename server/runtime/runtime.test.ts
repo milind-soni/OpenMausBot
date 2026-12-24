@@ -1254,6 +1254,22 @@ describe("Runtime: a root's later executions (every turn a root)", () => {
 });
 
 describe("Runtime: a cut turn that already acted outward (contract §5)", () => {
+  it("blocks an interrupted assignment when prior actions cannot be verified", () => {
+    const store = openRuntimeStore(":memory:");
+    const first = world(() => "hold", {}, store);
+    const root = first.runtime.begin(beginReq());
+    const child = ok(first.runtime.enqueue(toBot("sender", root.id)));
+    first.runtime.tick();
+    first.runtime.end(root.id, { ok: true, text: "assigned" });
+    first.runtime.close();
+    const second = world(undefined, {}, store, { outward: () => { throw new Error("locked"); } });
+    expect(store.get(child.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0,
+      outcomeDetail: expect.stringContaining("could not verify") });
+    second.runtime.tick();
+    expect(store.get(child.id)?.executions).toBe(1);
+    second.runtime.close();
+  });
+
   it("open() asks the host once per cut node, ends one that acted outward failed(interrupted) with what it did, and the requester's note names it", async () => {
     const store = openRuntimeStore(":memory:");
     const first = world(() => "hold", {}, store);
