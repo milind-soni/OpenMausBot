@@ -69,7 +69,7 @@ const workspaceEntrySchema = z.object({
   plugin: z.object({ name: z.string(), version: z.string().optional() }).optional().catch(undefined),
 });
 
-type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
+export type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
 const workspaceIndexSchema = z.record(z.string(), workspaceEntrySchema);
 
 const linkedFolderSchema = z.object({
@@ -132,7 +132,7 @@ export function readWorkspaceIndex(dataDir: string = DATA_DIR): Record<string, W
   }
 }
 
-function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
+export function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
   const root = workspaceSkillsRoot(dataDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   writeFileAtomic(indexPath(dataDir), `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
@@ -213,7 +213,7 @@ function scanLinkedFolderItems(dataDir: string): { folders: LinkedSkillFolder[];
   return { folders, skills, diskById };
 }
 
-function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
+export function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
   const dir = workspaceSkillDir(entry.name, dataDir);
   const files = entry.files.length ? ["SKILL.md", ...entry.files] : listRelativeFiles(dir);
   return {
