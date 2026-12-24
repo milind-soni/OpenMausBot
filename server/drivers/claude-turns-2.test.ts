@@ -2,6 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { contextWindowFor } from "../context-budget.ts";
+import { foldBackstop } from "../host/conversation-compaction.ts";
 import { NATIVE_DIR } from "../config.ts";
 import { type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
@@ -508,17 +510,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
   });
 
-  it("compacts a Claude Opus 5.5 (1M) CLI session at 1M", async () => {
-    await fx.create();
+  it.each(["claude-opus-5-5[1m]", "claude-opus-5-6"])("compacts a %s CLI session at 1M", async (model) => {
+    await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
     await fx.instance.snapshot();
     const dump = join(fx.scratch, "compact-1m.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
 
-    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model: "claude-opus-5-5[1m]" });
+    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model });
     await fx.recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe("claude-opus-5-5[1m]");
+    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe(model);
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("1000000");
   });
 
@@ -546,7 +548,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
   });
 
-  it("compacts at 1M by default only for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
+  it("compacts at 1M by default for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
     expect(autoCompactWindow({}, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "claude-opus-5-5")).toBe("200000");
@@ -584,6 +586,42 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       writeFileSync(file, JSON.stringify(settings));
       return { bot, thread, file };
     };
+
+    it.each(["injected", "bot", "folder", "inherited"])("keeps Opus 5.6 at 200K for a custom %s endpoint", async (route) => {
+      const dump = join(fx.scratch, "custom-compact.json");
+      process.env.FAKE_CLAUDE_DUMP = dump;
+      const { thread, bot, file } = botFolders(route, { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      const inherited: Record<string, string> = route === "inherited" ? { OMB_CLAUDE_INHERIT_USER_CONFIG: "1", CLAUDE_CONFIG_DIR: join(bot, ".claude") } : {};
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354", ...inherited });
+      await fx.instance.snapshot();
+      await fx.instance.adapter.sendTurn({ threadId: "t-custom", text: "hi", cwd: route === "folder" ? bot : thread,
+        botSettingsFile: route === "bot" ? file : undefined, model: route === "injected" ? "omlx::claude-opus-5-6" : "claude-opus-5-6" });
+      await fx.recorder.until((e) => e.type === "turn.completed");
+      const { argv } = JSON.parse(readFileSync(dump, "utf8"));
+      expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
+      if (route === "bot" || route === "folder") {
+        const usage = fx.recorder.events.find(e => e.type === "thread.token-usage.updated");
+        const model = "claude-opus-5-6";
+        const window = contextWindowFor(model, { default: model, options: [{ id: model, label: model, contextWindow: 1_000_000 }] }, usage?.contextWindow);
+        expect(foldBackstop(window, 1_000_000)).toBe(190_000);
+      }
+    });
+
+    it("keeps a folder gateway window local to its launch", async () => {
+      const { bot, thread } = botFolders("parallel", { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
+      await fx.instance.snapshot();
+      await Promise.all([bot, thread].map(async (cwd, index) => {
+        const threadId = `compact-${index}`;
+        await fx.instance.adapter.sendTurn({ threadId, text: "hi", cwd, model: "claude-opus-5-6" });
+        await fx.recorder.until(e => e.type === "turn.completed" && e.threadId === threadId);
+      }));
+      const usage = fx.recorder.events.filter(e => e.type === "thread.token-usage.updated");
+      expect(usage.find(e => e.threadId === "compact-0")?.contextWindow).toBe(200_000);
+      const native = usage.find(e => e.threadId === "compact-1");
+      expect(native).toBeDefined();
+      expect(native?.contextWindow).toBeUndefined();
+    });
 
     it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
       const dump = join(fx.scratch, "bundled-skills.json");

@@ -1,3 +1,5 @@
+// Core's side of automatic licence renewal: where it runs, what the layer (enterprise/server/renewal.ts) is handed, and when
+// a licence's own shorter grace applies. A renewed licence is saved in license.last-good; license.key is never written.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
