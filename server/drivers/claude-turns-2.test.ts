@@ -2,6 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { contextWindowFor } from "../context-budget.ts";
+import { foldBackstop } from "../host/conversation-compaction.ts";
 import { NATIVE_DIR } from "../config.ts";
 import { type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
@@ -597,6 +599,28 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       await fx.recorder.until((e) => e.type === "turn.completed");
       const { argv } = JSON.parse(readFileSync(dump, "utf8"));
       expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
+      if (route === "bot" || route === "folder") {
+        const usage = fx.recorder.events.find(e => e.type === "thread.token-usage.updated");
+        const model = "claude-opus-5-6";
+        const window = contextWindowFor(model, { default: model, options: [{ id: model, label: model, contextWindow: 1_000_000 }] }, usage?.contextWindow);
+        expect(foldBackstop(window, 1_000_000)).toBe(190_000);
+      }
+    });
+
+    it("keeps a folder gateway window local to its launch", async () => {
+      const { bot, thread } = botFolders("parallel", { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
+      await fx.instance.snapshot();
+      await Promise.all([bot, thread].map(async (cwd, index) => {
+        const threadId = `compact-${index}`;
+        await fx.instance.adapter.sendTurn({ threadId, text: "hi", cwd, model: "claude-opus-5-6" });
+        await fx.recorder.until(e => e.type === "turn.completed" && e.threadId === threadId);
+      }));
+      const usage = fx.recorder.events.filter(e => e.type === "thread.token-usage.updated");
+      expect(usage.find(e => e.threadId === "compact-0")?.contextWindow).toBe(200_000);
+      const native = usage.find(e => e.threadId === "compact-1");
+      expect(native).toBeDefined();
+      expect(native?.contextWindow).toBeUndefined();
     });
 
     it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {

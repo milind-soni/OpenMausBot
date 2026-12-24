@@ -18,6 +18,7 @@ import { projectMcpServers } from "./claude-project-mcp.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { withoutSessionNaming } from "./claude-session-naming.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
+import { knownContextWindow } from "../context-budget.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
@@ -836,6 +837,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (!isolated && !endpoint) endpoint = readClaudeAuthSettings(env).env?.ANTHROPIC_BASE_URL;
       }
       const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
+      const contextWindow = endpoint && !env.ANTHROPIC_BASE_URL && compactWindow !== autoCompactWindow(env, injected.model)
+        ? Math.min(Number(compactWindow), knownContextWindow(injected.model ?? undefined, models) ?? Infinity)
+        : undefined;
       const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);
       const executable = launchCli ?? executableFor(turnEnvironment);
@@ -863,6 +867,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpServers,
         cwd,
         model: injected.model ?? null,
+        contextWindow,
         base: env.ANTHROPIC_BASE_URL ?? null,
         configDir: env.CLAUDE_CONFIG_DIR ?? null,
         hooks: Boolean(hooks), box: boxAudienceKey(cwd),
@@ -1256,6 +1261,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   ? { cachedInput: msg.usage.cache_read_input_tokens }
                   : {}),
                 // One assistant message is one model call; its prompt is fresh + cache-read + cache-write.
+                ...(contextWindow ? { contextWindow } : {}),
                 contextTokens: (msg.usage.input_tokens || 0) + (msg.usage.cache_read_input_tokens || 0) + (msg.usage.cache_creation_input_tokens || 0),
               });
             }
