@@ -30,9 +30,9 @@ export const outsideEvent = (run: Pick<RoutineRun, "triggerSource" | "eventSourc
 /** Where the work a routine's run hands on started. A webhook's run on instructions the person set up hands work on as a
  * routine's run does, off a Team Cloud; its source stays "webhook", so it is still an outside event's work wherever that
  * confines (runtime-coordinator.ts legacyOrigin). */
-export const routineRunOrigin = (run: Pick<RoutineRun, "routineId" | "triggerSource" | "eventSource" | "waitSetBy" | "ownInstructions">, place: { team: boolean }): Origin =>
+export const routineRunOrigin = (run: Pick<RoutineRun, "routineId" | "triggerSource" | "eventSource" | "waitSetBy" | "ownInstructions">, place: { shared: boolean }): Origin =>
   run.triggerSource !== "webhook" ? { kind: "routine", source: "routine", ref: run.routineId }
-    : { kind: run.ownInstructions && !place.team ? "routine" : "outside", source: outsideEvent(run) ? "webhook" : "routine", ref: run.routineId };
+    : { kind: run.ownInstructions && !place.shared && !run.eventSource ? "routine" : "outside", source: outsideEvent(run) ? "webhook" : "routine", ref: run.routineId };
 
 export interface OutsideLineageDeps {
   /** A Cloud home of any kind. */
