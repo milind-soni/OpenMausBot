@@ -17,6 +17,7 @@ const sent = (fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>) => {
 
 afterEach(() => {
   forgetKey(KEY);
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -34,6 +35,30 @@ describe("bank and address", () => {
 });
 
 describe("on, keyed, refused", () => {
+  it("keeps keyless requests on the operator's loopback endpoint and refuses a saved cloud key", async () => {
+    const settings = { enabled: true, bank: "shared" as const, replaceMemory: true };
+    for (const invalid of ["", "bad", "https://api.hindsight.ai", "https://example.com", "http://user@localhost:8888", "http://localhost:9999/other"]) {
+      vi.stubEnv("OMB_HINDSIGHT_LOCAL_URL", invalid);
+      expect(hindsightUse(settings)).toBeNull();
+      expect(hindsightUse({ ...settings, key: KEY })).toBeNull();
+    }
+    vi.stubEnv("OMB_HINDSIGHT_LOCAL_URL", "http://127.0.0.1:8888/");
+    expect(hindsightUse({ ...settings, enabled: false })).toBeNull();
+    expect(hindsightUse({ ...settings, key: KEY })).toBeNull();
+    const use = hindsightUse(settings);
+    expect(use).toEqual({ key: "", bank: "shared", replacesMemory: true });
+    const fetchImpl = answer(200, { results: [] });
+    const bot = { id: "iris", name: "Iris" };
+    await recallHindsightTool(use, bot, { query: "read" }, fetchImpl);
+    expect(sent(fetchImpl).url).toBe("http://127.0.0.1:8888/v1/default/banks/mausbot_shared/memories/recall");
+    expect(sent(fetchImpl).init.headers).not.toHaveProperty("authorization");
+    expect(sent(fetchImpl).init.redirect).toBe("manual");
+    expect((await checkHindsightKey(KEY, fetchImpl)).ok).toBe(false);
+    vi.unstubAllEnvs();
+    await recallHindsightTool(use, bot, { query: "read" }, fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("has a key to use only when it is on and keyed", () => {
     expect(activeHindsightKey(undefined)).toBeNull();
     expect(activeHindsightKey({ key: KEY })).toBeNull();

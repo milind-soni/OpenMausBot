@@ -23,7 +23,7 @@ registerHooks({
     }
     if (url !== gate) return result;
     const source = String(result.source);
-    const anchor = /export const engineMemory = new EngineMemory\(\{ enabled: [^\n]*\}\);/;
+    const anchor = /export const engineMemory = new EngineMemory\(engineMemoryOptions\(process\.env\)\);/;
     if (!anchor.test(source)) throw new Error('Memory gate seam changed');
     return { ...result, source: source.replace(anchor, 'export const engineMemory = new EngineMemory({ enabled: true, read: () => globalThis.__ombTestHostMemory(), groups: () => new Map(), tickMs: 100 });') };
   },

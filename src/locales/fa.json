@@ -2856,6 +2856,7 @@
   "settings.externalMemory.hindsight.needsKey": "برای روشن کردن، کلید Hindsight خود را در پایین اضافه کنید.",
   "voice.microphone.default": "پیش‌فرض سیستم",
   "keys.hindsight.label": "کلید Hindsight",
+  "decider.meetings.title": "چه کسی در جلسه‌ها پاسخ می‌دهد",
   "voice.microphone.fishUnsupported": "تماس‌های Fish Audio هنوز نمی‌توانند از میکروفون انتخاب‌شده استفاده کنند. در تنظیمات میکروفون را روی پیش‌فرض سیستم بگذارید و دوباره امتحان کنید.",
   "settings.externalMemory.hindsight.line": "حافظهٔ بلندمدت برای همهٔ بات‌ها. بات‌ها پیش از پاسخ به آن نگاه می‌کنند و هر گفتگو را به آن می‌افزایند.",
   "settings.externalMemory.hindsight.on": "برای همهٔ بات‌ها روشن است.",
