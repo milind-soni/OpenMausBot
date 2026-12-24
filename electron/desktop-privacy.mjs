@@ -5,7 +5,7 @@ const OFF = new Set(["0", "false", "off", "no"]);
 const offValue = value => typeof value === "string" && OFF.has(value.trim().toLowerCase());
 const doNotTrack = value => typeof value === "string" && value.trim() !== "" && !offValue(value);
 
-/** OMB_TELEMETRY=0 or DO_NOT_TRACK=1: "Share usage data and fetch website icons" is off for this desktop and its server. */
+/** OMB_TELEMETRY=0 or DO_NOT_TRACK=1: "Share usage data" is off for this desktop and its server. */
 export const usageDataForced = env => offValue(env.OMB_TELEMETRY) || doNotTrack(env.DO_NOT_TRACK);
 /** Only OMB_DAILY_CHECKIN=0 turns the daily check-in off; DO_NOT_TRACK does not. */
 export const dailyCheckinForced = env => offValue(env.OMB_DAILY_CHECKIN);

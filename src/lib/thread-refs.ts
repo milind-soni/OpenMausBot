@@ -122,8 +122,29 @@ const plainId = (value: string): string | null => {
   return value;
 };
 
-export function threadRefUrl(ref: { botId: string; threadId: string }): string {
-  return THREAD_URL_PREFIX + encodeURIComponent(ref.threadId) + "?bot=" + encodeURIComponent(ref.botId);
+// DNS caps a host name at 253 characters; the port is checked apart from it.
+const HOST_LIMIT = 253;
+
+const linkServer = (value: string): string | null => {
+  const host = value.replace(/:\d{1,5}$/, "");
+  // oxlint-disable-next-line no-control-regex -- a host never carries C0, DEL or C1 control characters
+  if (!host || host.length > HOST_LIMIT || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  return value;
+};
+
+/** `server` names the computer the chat lives on (`&server=<host>`), so a phone with several saved servers opens it there. */
+export function threadRefUrl(ref: { botId: string; threadId: string }, server?: string | null): string {
+  return THREAD_URL_PREFIX + encodeURIComponent(ref.threadId) + "?bot=" + encodeURIComponent(ref.botId) + (server ? "&server=" + encodeURIComponent(server) : "");
+}
+
+/** A chat link's `server=` part for this server's public address: its host, with the port when it isn't the default. */
+export function threadLinkServer(publicUrl: string): string | null {
+  try {
+    const url = new URL(publicUrl);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && url.host ? url.host : null;
+  } catch {
+    return null;
+  }
 }
 
 export function threadWebRefUrl(ref: { botId: string; threadId: string }, base: string): string | null {
@@ -174,9 +195,10 @@ export function parseThreadRefUrl(value: string): ThreadRefAddress | null {
   }
   if (!threadId || threadId.includes("/") || url.pathname.slice(1) !== encodeURIComponent(threadId)) return null;
   const keys = [...url.searchParams.keys()];
-  if (keys.some((key) => key !== "bot")) return null;
+  if (keys.some((key) => key !== "bot" && key !== "server") || new Set(keys).size !== keys.length) return null;
   const bot = url.searchParams.get("bot");
-  if (keys.length > 1 || (bot !== null && !bot)) return null;
+  const server = url.searchParams.get("server");
+  if ((bot !== null && !bot) || (server !== null && !linkServer(server))) return null;
   const thread = plainId(threadId);
   const owner = bot === null ? undefined : plainId(bot);
   if (!thread || owner === null) return null;

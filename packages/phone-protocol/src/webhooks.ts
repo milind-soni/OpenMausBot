@@ -3,6 +3,7 @@
 import type { RoutineRunOn } from "./routines.ts";
 
 export interface WebhookTrigger {
+  automationId?: string;
   id: string;
   endpointId: string;
   name: string;
@@ -43,6 +44,7 @@ export interface WebhookTrigger {
 }
 
 export interface WebhookTriggerInput {
+  automationId?: string;
   name: string;
   prompt: string;
   botId: string;

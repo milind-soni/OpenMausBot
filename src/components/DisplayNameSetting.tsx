@@ -7,15 +7,16 @@ import { SETTINGS_INPUT } from "./SettingsPrimitives";
 interface OwnName { displayName: string; shownAs: string }
 
 /** Settings → Bots → About you on a self-hosted server: the name a signed-in person goes by there (GET/PUT /api/me).
- * Nothing on a team, or on the owner's own computer, which goes by the profile's name. */
+ * Nothing on a team, or on the owner's own computer, which goes by the profile's name. Nothing for a member of this
+ * server either: the profile card above already holds their name, and it is this same one field. */
 export function DisplayNameSetting() {
-  const team = useStoreSelector((state) => Boolean(state.config?.team));
+  const elsewhere = useStoreSelector((state) => Boolean(state.config?.team) || state.config?.ownProfile === true);
   const [own, setOwn] = useState<OwnName | null>(null);
   const [draft, setDraft] = useState("");
   const [failed, setFailed] = useState(false);
   const label = useId();
   useEffect(() => {
-    if (team) return;
+    if (elsewhere) return;
     let active = true;
     void api<OwnName>("/api/me", { timeoutMs: 10_000 }).then((answer) => {
       if (!active || typeof answer?.displayName !== "string") return;
@@ -23,8 +24,8 @@ export function DisplayNameSetting() {
       setDraft(answer.displayName);
     }, () => {});
     return () => { active = false; };
-  }, [team]);
-  if (team || !own) return null;
+  }, [elsewhere]);
+  if (elsewhere || !own) return null;
   const save = () => {
     if (draft.trim() === own.displayName) return;
     setFailed(false);

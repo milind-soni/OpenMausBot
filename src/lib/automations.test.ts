@@ -4,7 +4,7 @@ import { setLocale } from "@/lib/i18n";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import type { WebhookTrigger } from "@/lib/webhooks";
 import {
-  automationSentence, automationsFrom, automationStatus, doesPhrase, lastReceived, lastWhen, nextWhen, orderAutomations, plainWhen, runAwaitingAnswer, runLine, sourcePhrase, statusLine,
+  automationSentence, automationsFrom, automationStatus, doesPhrase, lastReceived, lastWhen, nextWhen, orderAutomations, plainWhen, runAwaitingAnswer, runLine, scriptRunText, scriptUsesText, sourcePhrase, statusLine, statusWord,
   webhookCalls, type Automation,
 } from "./automations";
 import type { WebhookAttempt } from "@/lib/webhooks";
@@ -128,6 +128,11 @@ describe("status: Working, Paused, Needs you", () => {
     expect(automationStatus(once(at(1, 9)), NOW).state).toBe("paused");
     expect(automationStatus(once(at(1, 9), true), NOW).state).toBe("working");
     expect(statusLine(automation([run("completed", at(0, 9))], { enabled: false, schedule: { type: "once", at: at(0, 9) }, nextRunAt: null }), NOW)).toBe("Done · last ran today 9:00 AM");
+    const failedOnce = automation([run("failed", at(0, 9), { error: "OpenMausBot restarted while this routine was running" })], { enabled: false, schedule: { type: "once", at: at(0, 9) }, nextRunAt: null });
+    expect(automationStatus(failedOnce, NOW), "a one-time run that failed is never called Done").toEqual({ state: "done", unfinished: true });
+    expect(statusWord(automationStatus(failedOnce, NOW))).toBe("Didn't finish");
+    expect(statusLine(failedOnce, NOW)).toBe("Didn't finish · last ran today 9:00 AM ✗");
+    expect(statusLine(failedOnce, NOW, false), "a card with a status chip leaves the word out of its line").toBe("last ran today 9:00 AM ✗");
     expect(orderAutomations([once(at(-1, 9)), automation([], { id: "p", enabled: false })]).map((item) => item.id)).toEqual(["p", `once-${at(-1, 9)}`]);
   });
 
@@ -261,5 +266,24 @@ describe("order and the grey line", () => {
 
   it("says a run that found nothing to tell found nothing new, whatever its last words were", () => {
     expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.\nNOTHING NEW", report: { state: "quiet" } }), NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Nothing new" });
+  });
+});
+
+describe("a routine with a script", () => {
+  const script = { code: "return;", sha256: "a".repeat(64), uses: ["app:github", "fetch"] };
+
+  it("says it runs a script first, and when it last checked", () => {
+    const watching = automation([], { script, checkedAt: at(0, -1), scriptRun: { runs: 3, failures: 0, outcome: "quiet", at: at(0, -1) } });
+    expect(watching.script?.uses).toEqual(["app:github", "fetch"]);
+    expect(statusLine(watching, NOW)).toContain("script first, no AI until it wakes the bot");
+    expect(scriptRunText(watching.scriptRun, NOW)).toMatch(/^Last check .*: nothing for the AI$/);
+    expect(scriptUsesText(script.uses)).toBe("Uses: github, web requests");
+    expect(scriptRunText(undefined, NOW)).toBe("Not run yet");
+    expect(scriptRunText({ runs: 0, failures: 2, outcome: "failed", at: at(0, -1) }, NOW)).toMatch(/failed \(2 in a row\)$/);
+  });
+
+  it("is done, not paused, once its script ended it", () => {
+    expect(automationStatus(automation([], { script, enabled: false, scriptRun: { runs: 4, failures: 0, outcome: "done", at: at(0, -1) } }), NOW).state).toBe("done");
+    expect(automationStatus(automation([], { script, enabled: false }), NOW).state).toBe("paused");
   });
 });

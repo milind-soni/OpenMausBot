@@ -3,7 +3,7 @@
 // killed and started again at each phase, both servers' schedules watched, a check that fails, and My Cloud ending with
 // everything coming home. Disposable homes; no network.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { OneHomeView } from "../electron/one-home.mjs";
@@ -17,7 +17,10 @@ const COMPUTER = "MacBook Air";
 let fx: CloudSendFixture;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, env: { OMB_ENVIRONMENT_LABEL: COMPUTER } });
+  // Both servers' routine clocks move on when the test says so (server/testing/routine-clock-hooks.mjs), so Soon comes due
+  // as soon as the move is done instead of on the wall clock.
+  const clock = new URL("./testing/routine-clock-hooks.mjs", import.meta.url).href;
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, env: { OMB_ENVIRONMENT_LABEL: COMPUTER, OMB_TEST_ROUTINE_CLOCK: "1", NODE_OPTIONS: `--import=${clock}` } });
 }, hostTimeout(90_000));
 afterAll(async () => { await fx?.close(); });
 
@@ -88,7 +91,8 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   paused = await add({ name: "Paused one", prompt: "Wait.", botId: scout.id, schedule: { type: "daily", time: "10:00", weekdays: [1] }, durationMinutes: 15 });
   expect((await local("PATCH", `/api/routines/${paused}`, { enabled: false })).status).toBe(200);
   startup = await add({ name: "At every start", prompt: "Say hello.", botId: scout.id, runOnStartup: true, schedule: { type: "interval", everyMinutes: 1_440, anchorAt: Date.now() + 86_400_000 }, durationMinutes: 15 });
-  soonAt = Date.now() + 150_000;
+  // Due after the move is done (about 11 s on a laptop): the occurrence after the switch runs on My Cloud only, and once.
+  soonAt = Date.now() + hostTimeout(60_000);
   soon = await add({ name: "Soon", prompt: "Say the time.", botId: scout.id, schedule: { type: "interval", everyMinutes: 1_440, anchorAt: soonAt }, durationMinutes: 15 });
   callId = (await local("POST", "/api/calendar-calls", { name: "Weekly sync", botIds: [scout.id], schedule: { type: "daily", time: "11:00", weekdays: [1] } })).body.call.id;
   const webhook = (await local("POST", "/api/webhooks", { name: "Orders", prompt: "File the order.", botId: scout.id })).body;
@@ -162,7 +166,14 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   const here = await routines(local);
   expect(here.runs.filter((run) => run.routineId === startup && run.createdAt >= frozenAt), "a frozen computer never runs a schedule, however often it starts").toEqual([]);
   expect(here.runs.filter((run) => run.routineId === startup).length).toBeGreaterThanOrEqual(1);
-  await sleep(Math.max(0, soonAt + 25_000 - Date.now()));
+  expect(journal()!.doneAt!, "the move finished before Soon was due").toBeLessThan(soonAt);
+  // Soon's time comes on both servers' routine clocks at once.
+  const ahead = String(Math.max(0, soonAt - Date.now() + 250));
+  for (const side of ["desktop", "cloud"] as const) writeFileSync(join(dataDir(side), "routine-clock-ms"), ahead);
+  // Its run on My Cloud, then a few seconds more in which this computer could have run it too.
+  await expect.poll(async () => (await routines(onCloud)).runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt).length,
+    { timeout: hostTimeout(25_000), interval: 250 }).toBeGreaterThanOrEqual(1);
+  await sleep(3_000);
   const [afterHere, afterThere] = [await routines(local), await routines(onCloud)];
   const ids = new Map<string, Set<string>>();
   for (const run of [...afterHere.runs, ...afterThere.runs]) {
@@ -172,7 +183,7 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   }
   expect([...ids].filter(([, runs]) => runs.size > 1), "an occurrence ran on both sides").toEqual([]);
   expect(afterHere.runs.filter((run) => run.routineId === soon && run.createdAt >= frozenAt)).toEqual([]);
-  if (journal()!.doneAt! < soonAt) expect(afterThere.runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt)).toHaveLength(1);
+  expect(afterThere.runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt)).toHaveLength(1);
 }, hostTimeout(900_000));
 
 it("when My Cloud ends, everything comes home: this computer at once, then My Cloud's own later chats and what was on there", async () => {
@@ -201,8 +212,17 @@ it("when My Cloud ends, everything comes home: this computer at once, then My Cl
   expect(fx.spies.phoneStarts).toBe(1);
   expect((await local("GET", "/api/move/freeze")).body.frozen, "home again at once").toBe(false);
 
-  for (let round = 0; round < 40 && journal()?.phase !== "back"; round++) { await fx.oneHome.kick(); if (journal()?.phase !== "back") await sleep(500); }
+  // My Cloud first says it is still starting, and main asks again 15 s later (its journal's retryAt): the test moves that
+  // time to now instead of sitting through it.
+  let waited = false;
+  for (let round = 0; round < 40 && journal()?.phase !== "back"; round++) {
+    await fx.oneHome.kick();
+    const now = journal();
+    if (now?.phase === "home-again" && (now.retryAt ?? 0) > Date.now()) { waited = true; writeFileSync(fx.journalFile, JSON.stringify({ ...now, retryAt: Date.now() - 1 })); continue; }
+    if (now?.phase !== "back") await sleep(500);
+  }
   expect(journal()?.phase).toBe("back");
+  expect([waited, asked], "a starting Cloud is asked again, once").toEqual([true, 2]);
   expect(fx.spies.relaunches).toBe(1);
   // The app opens again, which finishes the restore, and switches on here what was on at My Cloud.
   await fx.relaunch({ kill: false });

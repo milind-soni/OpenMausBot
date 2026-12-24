@@ -17,7 +17,9 @@ import {
   type DataSource,
   type OmbChartSpec,
 } from "../../shared/data-surface.ts";
+import { isIP } from "node:net";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
+import { isPublicDomainAddress } from "../custom-domain.ts";
 import { secretNamed } from "../outside-file-guard.ts";
 import { inSecretFolder } from "../secret-folder.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
@@ -397,6 +399,66 @@ export function tableNameFrom(stem: string): string {
   return name;
 }
 
+/** A host a bot's own reader must never fetch: this machine, a private network, or a cloud's metadata service. A
+ * name that is not an address is resolved by the reader, so it cannot be judged from the literal and stays loadable. */
+function forbiddenFetchHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host === "metadata.google.internal") return true;
+  if (isIP(host)) return !isPublicDomainAddress(host);
+  // A last label a resolver reads as a number (`2130706433`, `0177.0.0.1`) is not an address literal here, and a
+  // non-special scheme such as `postgresql:` keeps it whole. Fold it the way the WHATWG parser folds `http://`, and
+  // judge the address that comes out; a public numeric spelling such as `134744072` (8.8.8.8) stays loadable.
+  if (!/(?:^|\.)(?:\d+|0x[0-9a-f]+)$/i.test(host)) return false;
+  let folded: string;
+  try {
+    folded = new URL(`http://${host}`).hostname;
+  } catch {
+    return true;
+  }
+  return !isIP(folded) || !isPublicDomainAddress(folded);
+}
+
+/** Every host a database connection string makes the driver connect to: the authority's own host, a libpq host list
+ * (`a,b`), and the `host` and `hostaddr` parameters that replace it. The string reaches `ATTACH` unchanged, so each
+ * of these is a destination the reader may reach. */
+function databaseHosts(source: string, url: URL): string[] {
+  const hosts = new Set<string>();
+  if (url.hostname) for (const part of url.hostname.split(",")) if (part.trim()) hosts.add(part.trim());
+  for (const name of ["host", "hostaddr"]) for (const value of url.searchParams.getAll(name)) {
+    for (const part of value.split(",")) if (part.trim()) hosts.add(part.trim());
+  }
+  // A keyword string (`host=… port=… dbname=…`) is not a URL at all.
+  for (const match of source.matchAll(/(?:^|\s)(?:host|hostaddr)\s*=\s*('[^']*'|[^\s]+)/gi)) {
+    const value = match[1]!.replace(/^'|'$/g, "");
+    for (const part of value.split(",")) if (part.trim()) hosts.add(part.trim());
+  }
+  return [...hosts];
+}
+
+/** DuckDB uses the host network. Literal checks cannot enforce DNS or redirect policy at connection time. */
+function refuseForbiddenFetch(source: string, database: boolean): void {
+  const invalid = () => fail("source_unsupported", "Choose a data source with an explicit, public network host.");
+  const keyword = database && !/^[a-z]+:\/\//i.test(source);
+  let url: URL;
+  try {
+    url = new URL(keyword ? "postgresql:///" : source);
+  } catch {
+    throw invalid();
+  }
+  const hosts = database ? databaseHosts(source, url) : [url.hostname];
+  if (!hosts.length) throw invalid();
+  for (const literal of hosts) {
+    let host: string;
+    try {
+      host = decodeURIComponent(literal);
+    } catch {
+      throw invalid();
+    }
+    if (!host || /[\s\\/@%,]/.test(host) || (host.includes(":") && !isIP(host.replace(/^\[|\]$/g, "")))) throw invalid();
+    if (forbiddenFetchHost(host)) throw invalid();
+  }
+}
+
 /** The local path a source names: `~` expanded, a relative one resolved against the conversation folder. */
 const localSource = (source: string, cwd?: string): string =>
   source.startsWith("~/") || source === "~" ? join(homedir(), source.slice(1)) : cwd ? resolve(cwd, source) : source;
@@ -419,12 +481,7 @@ export function planLoad(input: LoadInput, cwd?: string): LoadPlan[] {
   const { source } = input;
   const kind = input.kind ?? "auto";
   const warnings: string[] = [];
-  // Security: a bot's turn reads with the server's own rights, and a prompt-injected one must not be able to hand back a
-  // secret it could not read itself. This stands before the branches below choose a reader, because otherwise a kind
-  // that names a URL carries a local path past it. A source is read from somewhere else only when a branch below
-  // actually serves it, so a made-up scheme is treated as the local path the local branch will resolve it to. The
-  // chat's file routes refuse these things already (outside-file-guard.ts, secret-folder.ts); the Data surface reads
-  // the same disk, so it refuses them too.
+  if (/^(?:https?|s3|gs|az|azure|r2|hf|postgres(?:ql)?|mysql):\/\//i.test(source) || kind === "url" || kind === "postgres" || kind === "mysql") refuseForbiddenFetch(source, kind === "postgres" || kind === "mysql" || /^(?:postgres(?:ql)?|mysql):\/\//i.test(source));
   const servedElsewhere = kind === "postgres" || kind === "mysql" || /^(?:(?:https?|s3|gs|az|azure|r2|hf)|(?:postgres(?:ql)?|mysql)):\/\//i.test(source);
   const localForm = servedElsewhere ? null : localSource(source, cwd);
   if (localForm !== null && holdsSecret(localForm)) {
@@ -769,9 +826,18 @@ export async function showCard(context: DataContext, input: ShowInput, onCardRea
     let patch: Partial<DataCard>;
     if (kind === "table") {
       const limit = Math.min(Math.max(1, Math.trunc(input.limit ?? DATA_LIMITS.showTableRowsMax)), DATA_LIMITS.showTableRowsMax);
-      const materialised = await ctx.database.materialise(`SELECT * FROM ${from} LIMIT ${limit}`, resultName, runOptions(ctx));
-      const truncated = materialised.rowCount >= limit;
-      if (truncated) warnings.push(`The card keeps the first ${limit.toLocaleString("en-US")} rows.`);
+      let materialised = await ctx.database.materialise(`SELECT * FROM ${from} LIMIT ${limit + 1}`, resultName, runOptions(ctx));
+      const truncated = materialised.rowCount > limit;
+      if (truncated) {
+        // DuckDB's rowid preserves the selected prefix; aliases keep a source column named rowid from shadowing it.
+        const aliases = materialised.columns.map((_, index) => `omb_col_${index}`);
+        const columns = materialised.columns.map((column, index) => `${aliases[index]} AS ${quoteIdent(column.name)}`);
+        materialised = await ctx.database.materialise(
+          `SELECT ${columns.join(", ")} FROM ${materialised.table} AS omb_limited(${aliases.join(", ")}) ORDER BY omb_limited.rowid LIMIT ${limit}`,
+          resultName, runOptions(ctx),
+        );
+        warnings.push(`The card keeps the first ${limit.toLocaleString("en-US")} rows.`);
+      }
       patch = { result: resultName, columns: materialised.columns, rowCount: materialised.rowCount, truncated, chart: undefined, vegaLite: undefined, reduction: undefined };
     } else if (input.chart) {
       const probe = await ctx.database.run(`SELECT * FROM ${from} LIMIT 0`, runOptions(ctx, { maxRows: 0 }));

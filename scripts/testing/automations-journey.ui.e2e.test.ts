@@ -137,7 +137,9 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const openAutomations = async () => {
     // A narrow window keeps the sidebar behind its menu button.
     await evaluate(`document.querySelector('button[aria-label="Open bot list"]')?.click(); true`);
-    await expect.poll(() => evaluate(`(() => { const entry = [...document.querySelectorAll("nav button")].find((button) => button.textContent.trim() === "Automations"); entry?.click(); return Boolean(entry); })()`)).toBe(true);
+    await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-sidebar-account], [data-sidebar-nav="automations"]'))`), { timeout: 30_000 }).toBe(true);
+    await evaluate(`if (!document.querySelector('[data-sidebar-nav="automations"]')) document.querySelector('[data-sidebar-account]')?.closest('button')?.click(); true`);
+    await expect.poll(() => evaluate(`(() => { const entry = [...document.querySelectorAll('button, [role="menuitem"]')].find(button => button.getAttribute('data-sidebar-nav') === 'automations' || button.textContent.trim() === 'Automations'); entry?.click(); return Boolean(entry); })()`)).toBe(true);
     await expect.poll(() => text("main h1"), { timeout: 15_000 }).toBe("Automations");
   };
   /** Opens a bot's chat; with `thread`, that conversation, as a person would from the bot's thread list. */
@@ -628,3 +630,39 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server", "testing", "fak
     await cloud.close();
   }
 }, 600_000);
+
+(enabled ? it : it.skip)("shows event-only code automations in both skins and narrow layouts", async () => {
+  const server = await launchRestartableServer({ scripted: true, dataDirRoot: SHORT_TMP });
+  let app: App | undefined;
+  try {
+    const api = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(server.url + path, { method, headers: { "content-type": "application/json", origin: server.url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      expect(response.ok).toBe(true); return response.json();
+    };
+    const bot = ((await runControlOmb(["new-bot", "--name", "Build reviewer", "--url", server.url])) as { bot: { id: string; name: string } }).bot;
+    app = await openApp(server, { shots: join(SHOTS, "events"), bots: { [bot.name]: bot.id } });
+    await app.openAutomations();
+    for (const skin of ["midnight", "daylight"]) {
+      await app.evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+      await app.browser("set", "viewport", "1440", "900");
+      await app.screenshot(`before-${skin}`);
+    }
+    const { routine } = await api("POST", "/api/routines", { name: "Build completion handler", prompt: "Report when requested by the code.", botId: bot.id, schedule: { type: "event" }, script: { code: "console.log('Build event recorded'); return { state: event };" } });
+    await api("POST", `/api/routines/${routine.id}/events`, { id: "ui-build", type: "build.completed", data: { result: "success" } });
+    await expect.poll(() => app!.rowText(routine.name)).toContain("On event");
+    await app.openRow(routine.name);
+    await app.evaluate(`document.querySelector('[data-automation-script] summary')?.click(); true`);
+    await expect.poll(app.panel).toContain("Build event recorded");
+    for (const skin of ["midnight", "daylight"]) {
+      await app.evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+      for (const width of [1440, 390]) {
+        await app.browser("set", "viewport", String(width), "900");
+        await app.noOverflow(`${skin}-${width}`);
+        await app.screenshot(`event-${skin}-${width}`);
+      }
+    }
+  } finally {
+    await app?.close(); await server.close();
+    console.info(JSON.stringify({ logPath: server.logPath, screenshots: join(SHOTS, "events") }));
+  }
+}, 240_000);

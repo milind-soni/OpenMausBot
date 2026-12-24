@@ -33,6 +33,7 @@ const optional = (value, pattern) => value === undefined || text(value, pattern)
 const count = (value) => Number.isSafeInteger(value) && value > 0;
 const tally = (value) => Number.isSafeInteger(value) && value >= 0;
 const short = (value, limit) => typeof value === "string" && value.length <= limit && !value.includes("\0");
+const webTabUrl = (value) => typeof value === "string" && value.length <= 8192 && (value === "about:blank" || /^https?:\/\//i.test(value));
 
 /** Electron's cookies.set details, as an import writes them into a pane's partition. */
 function cookieValid(cookie) {
@@ -66,7 +67,7 @@ function fieldsValid(message) {
       && optional(message.path, ABSOLUTE) && (message.url === undefined || typeof message.url === "string") && (message.name === undefined || typeof message.name === "string")
       && (message.received === undefined || Number.isFinite(message.received)) && (message.total === undefined || Number.isFinite(message.total));
     case "erase": return text(message.partition, PANE_PARTITION);
-    case "create": return count(message.req) && typeof message.url === "string" && message.url.length <= 8192;
+    case "create": return count(message.req) && webTabUrl(message.url);
     case "cdp": return count(message.req) && text(message.tab, TAB) && text(message.method, METHOD) && isObject(message.params);
     case "front": case "close-tab": case "tab-gone": return text(message.tab, TAB);
     case "created": case "tab": return text(message.tab, TAB) && text(message.target, SESSION) && typeof message.url === "string" && typeof message.title === "string" && optional(message.opener, TAB);
@@ -74,7 +75,7 @@ function fieldsValid(message) {
     case "event": return text(message.tab, TAB) && text(message.method, METHOD) && isObject(message.params);
     case "which": return count(message.req) && text(message.botId, BOT) && (message.threadId === null || text(message.threadId, BOT));
     case "resolved": return count(message.req);
-    case "set-cookies": return count(message.req) && Array.isArray(message.cookies) && message.cookies.length <= MAX_COOKIES && message.cookies.every(cookieValid);
+    case "set-cookies": return count(message.req) && text(message.partition, PANE_PARTITION) && Array.isArray(message.cookies) && message.cookies.length <= MAX_COOKIES && message.cookies.every(cookieValid);
     case "cookies-set": return count(message.req) && tally(message.written) && tally(message.refused);
     case "cookie-sources": return count(message.req);
     case "cookie-sources-result": return count(message.req) && sourcesValid(message.sources);

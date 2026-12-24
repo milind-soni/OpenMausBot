@@ -27,6 +27,7 @@ const answers: Record<string, unknown> = {
   "/api/routines": { routines: [], runs: [] },
   "/api/webhooks": { webhooks: [], attempts: [] },
 };
+const reads: string[] = [];
 const held = new Map<string, (body: unknown) => void>();
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
 const answer = async (path: string, body: unknown) => {
@@ -59,8 +60,12 @@ const switchPath = (threadId: string) => `/api/groups/room/tasks/${threadId}?mes
 
 beforeAll(async () => {
   vi.stubGlobal("EventSource", FixtureEventSource);
-  vi.stubGlobal("fetch", (path: string) => {
-    if (path.startsWith("/api/bots?")) return json({ bots: [], groups: [room("one", [line("o1", "one")])] });
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    if (path === "/api/groups/room/read") reads.push(String(init?.body));
+    if (path.startsWith("/api/bots?")) return json({ bots: [{
+      id: "bot", name: "Scout", threadId: "main", messages: [], unread: false,
+      tasks: [{ threadId: "main", title: "Main", createdAt: 1 }],
+    }], groups: [room("one", [line("o1", "one")])] });
     if (path.startsWith("/api/groups/")) {
       return new Promise<Response>((resolve) => { held.set(path, (body) => resolve(new Response(JSON.stringify(body)))); });
     }
@@ -154,5 +159,130 @@ describe("switching a room's thread", () => {
     expect(shown().messages.map((message) => message.id)).toEqual(["optimistic-s2", "r1"]);
     await answer(switchPath("one"), { group: room("one", [line("r1", "one")]) });
     expect(shown().messages.map((message) => message.id)).toEqual(["r1", "optimistic-s2"]);
+  });
+});
+
+describe("jumping from Activity to a room without a feed", () => {
+  const jump = async (fromChat = false, beforeJump?: Action) => {
+    const { attentionJump } = await import("../components/SidebarBotActivity");
+    flushSync(() => dispatch(fromChat ? { type: "select", id: "bot" } : { type: "showFiles" }));
+    await send({ kind: "group", group: { ...room("one", []), unread: true,
+      tasks: tasks.map(task => ({ ...task, unread: task.threadId === "one" })) } });
+    if (beforeJump) flushSync(() => dispatch(beforeJump));
+    flushSync(() => attentionJump(dispatch, {
+      kind: "group", groupId: "room", groupName: "Room", groupThreadId: "one",
+      task: { threadId: "two", title: "two", createdAt: 1, queued: true },
+    }, seen));
+    await settle();
+  };
+
+  it("only opens the requested thread and never acknowledges the previous thread", async () => {
+    await jump();
+    expect(held.has("/api/groups/room/read")).toBe(false);
+    expect(shown().tasks?.find(task => task.threadId === "one")?.unread).toBe(true);
+    expect(seen.activeView).toBe("files");
+    await answer(switchPath("two"), { group: { ...room("two", [line("w1", "two")]), unread: true, tasks: shown().tasks } });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+    expect(shown().threadId).toBe("two");
+    expect(shown().tasks?.find(task => task.threadId === "one")?.unread).toBe(true);
+    expect(held.has("/api/groups/room/read")).toBe(false);
+  });
+
+  it("selects the requested thread when its live transcript beat the response", async () => {
+    await jump();
+    await send({ kind: "group", group: { ...room("two", [line("live", "two")]), unread: true,
+      tasks: tasks.map(task => task.threadId === "one" ? { ...task, unread: true } : task) } });
+    await answer(switchPath("two"), { group: room("two", [line("old", "two")]) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+    expect(shown().messages.map(message => message.id)).toEqual(["live"]);
+    expect(reads).toEqual([]);
+  });
+
+  const liveReply = async () => {
+    await send({ kind: "group", group: { ...room("two", [line("reply", "two")]), unread: true,
+      tasks: tasks.map(task => ({ ...task, unread: task.threadId !== "three" })) } });
+    expect(shown().tasks?.find(task => task.threadId === "two")?.unread).toBe(true);
+  };
+
+  it("acknowledges only the live reply in the destination when it opens", async () => {
+    await jump();
+    await liveReply();
+    expect(reads).toEqual([]);
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+    expect(shown().messages.map(message => message.id)).toEqual(["reply"]);
+    expect(shown().tasks?.find(task => task.threadId === "one")?.unread).toBe(true);
+    expect(shown().tasks?.find(task => task.threadId === "two")?.unread).toBe(false);
+    expect(reads.splice(0).map(body => JSON.parse(body))).toEqual([{ threadId: "two" }]);
+    await answer("/api/groups/room/read", {});
+  });
+
+  it("keeps a later navigation when the requested thread arrives", async () => {
+    await jump();
+    await liveReply();
+    flushSync(() => dispatch({ type: "showSkills" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen.activeView).toBe("skills");
+    expect(reads).toEqual([]);
+  });
+
+  it.each([
+    { type: "openDataResult", botId: "bot", cardId: "report" },
+    { type: "openSignIn", botId: "bot", messageId: "login", url: "https://example.test", site: "example.test", place: "browser" },
+    { type: "toggleComputer", botId: "bot", open: true },
+    { type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "fork" },
+  ] satisfies Action[])("respects a later $type even in the same chat", async action => {
+    await jump(true);
+    expect(seen.selectedId).toBe("bot");
+    flushSync(() => dispatch(action));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "bot" });
+    expect(shown().threadId).toBe("two");
+    if (action.type === "openForkPanel") expect(seen.forkPanel?.threadId).toBe("fork");
+    else expect(seen.computerOpen).toBe(true);
+    expect(reads).toEqual([]);
+  });
+
+  const panels = [
+    ["toggleComputer", "computerOpen"],
+    ["toggleSettings", "settingsOpen"],
+    ["toggleInspector", "inspectorOpen"],
+    ["toggleActivity", "activityOpen"],
+  ] as const;
+
+  it.each(panels)("respects %s without a bot ID", async (type, panel) => {
+    await jump(true);
+    flushSync(() => dispatch({ type }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen.selectedId).toBe("bot");
+    expect(seen[panel]).toBe(true);
+    expect(shown().threadId).toBe("two");
+    expect(reads).toEqual([]);
+  });
+
+  it.each(panels)("allows the jump after closing with %s", async (type, panel) => {
+    await jump(true, { type, open: true });
+    expect(seen[panel]).toBe(true);
+    flushSync(() => dispatch({ type }));
+    expect(seen[panel]).toBe(false);
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen.selectedId).toBe("room");
+  });
+
+  it("still opens the room when a result has no owner left to select", async () => {
+    await jump(true);
+    flushSync(() => dispatch({ type: "openDataResult", botId: "gone", cardId: "missing" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(seen).toMatchObject({ activeView: "chat", selectedId: "room" });
+  });
+
+  it.each(["files", "skills"])("keeps a deleted room absent while viewing %s", async view => {
+    await jump();
+    flushSync(() => dispatch({ type: "groupDeleted", groupId: "room" }));
+    if (view === "skills") flushSync(() => dispatch({ type: "showSkills" }));
+    await answer(switchPath("two"), { group: room("two", []) });
+    expect(shown()).toBeUndefined();
+    expect(seen.activeView).toBe(view);
+    expect(reads).toEqual([]);
   });
 });

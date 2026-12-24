@@ -39,6 +39,7 @@ export const sponsorDayKey = (day: string) => `${SPONSOR_DAY_PREFIX}${day}`;
 let cards: AnnouncementCard[] = [];
 let releases: ReleaseEntry[] = [];
 let updatedAt: number | null = null;
+let prompts: PromptSwitches | null | undefined;
 let askedAt: number | null = null;
 let answered = false;
 let asking = false;
@@ -71,7 +72,8 @@ function ask(now: number): void {
     cards = readCards(answer); releases = readReleases(answer); answered = true;
     const date = Date.parse(String((answer as { updatedAt?: unknown } | null)?.updatedAt ?? ""));
     updatedAt = Number.isFinite(date) ? date : null;
-  }, () => {})
+    prompts = readPrompts(answer);
+  }, () => { prompts ??= null; })
     .finally(() => { asking = false; for (const listener of listeners) listener(); });
 }
 
@@ -94,6 +96,27 @@ export function useReleaseNotes(enabled: boolean): ReleaseEntry[] {
   return enabled ? current : [];
 }
 
+/** Which upgrade prompts this page's server lets it show (announcements/prompts.json there, its operator's switches). */
+export interface PromptSwitches { upgradeCards: boolean; cloudPopup: boolean }
+
+function readPrompts(answer: unknown): PromptSwitches | null {
+  const said = (answer as { prompts?: unknown } | null)?.prompts;
+  if (!said || typeof said !== "object") return null;
+  const { upgradeCards, cloudPopup } = said as Record<string, unknown>;
+  return { upgradeCards: upgradeCards === true, cloudPopup: cloudPopup === true };
+}
+
+const promptsSnapshot = () => prompts;
+
+/** The server's word on the upgrade prompts: undefined until it answers; null (nothing shows) from a server that says
+ * nothing of them (one with announcements switched off), when it can't be asked, and where `enabled` is false. Asks as
+ * useAnnouncementCards does. */
+export function usePromptSwitches(enabled = true, now: () => number = Date.now): PromptSwitches | null | undefined {
+  const current = useSyncExternalStore(subscribe, promptsSnapshot, promptsSnapshot);
+  useEffect(() => { if (enabled) ask(now()); });
+  return enabled ? current : null;
+}
+
 /** When the cards' file last changed (epoch ms), as the server said; null before it answers or from an older server. */
 export function announcementFeedUpdatedAt(): number | null {
   return updatedAt;
@@ -101,7 +124,7 @@ export function announcementFeedUpdatedAt(): number | null {
 
 /** Tests: start from a page that has asked nothing. */
 export function forgetAnnouncementCards(): void {
-  cards = []; releases = []; updatedAt = null; askedAt = null; answered = false; asking = false;
+  cards = []; releases = []; updatedAt = null; prompts = undefined; askedAt = null; answered = false; asking = false;
 }
 
 // ---- What this page knows.

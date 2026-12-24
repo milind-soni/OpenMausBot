@@ -6,6 +6,7 @@ import { userErrorThrown } from "./user-errors.ts";
 // computer, even with the app's own record of its driver in reach. A Mac shared with My Cloud goes through lending, not here.
 import { THIS_COMPUTER_NOT_READY } from "../shared/your-computer.ts";
 import { cuaUnavailableReason, decodeCuaConnection, type LocalComputerConnection } from "./local-computer.ts";
+import { whereWorksControl } from "./surface.ts";
 
 export const DESKTOP_COMPUTER_GRANT = "openmausbot:local-computer";
 
@@ -59,6 +60,12 @@ export function thisComputerNotReady(desktop: DesktopComputer = desktopComputer,
   if (!reason) return `${THIS_COMPUTER_NOT_READY}make sure OpenMausBot has the permissions it asks for, then restart it`;
   const permission = platform === "darwin" && /(?:Screen Recording|Accessibility).*required/i.test(reason);
   return `${THIS_COMPUTER_NOT_READY}${reason}${permission ? ". Relaunch OpenMausBot after granting the missing macOS permission." : ""}`;
+}
+
+/** Why select_computer cannot pick This computer for `bot`. Without the app's computer (a server the app did not launch,
+ * or a driver that is not ready) the Screen panel offers no This computer to choose, so the person hears why instead. */
+export function thisComputerSelectRefusal(bot: string, desktop: DesktopComputer = desktopComputer, platform: NodeJS.Platform = process.platform): string {
+  return desktop.connection() ? `This computer is not available to ${bot} yet. Ask the person to ${whereWorksControl(bot)}.` : thisComputerNotReady(desktop, platform);
 }
 
 export function thisComputerNotReadyError(desktop: DesktopComputer = desktopComputer, platform: NodeJS.Platform = process.platform): Error {

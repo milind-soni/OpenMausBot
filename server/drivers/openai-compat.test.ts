@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordEvents } from "../testing/events.ts";
 import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
+import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -1383,6 +1384,39 @@ it("openai-compat preserves an explicit tools-off connection and rejects ambiguo
 });
 
 describe("a server marked local", () => {
+  it.each([
+    ["loopback", { url: "http://127.0.0.1:1234/v1", key: "fixture" }, "local"],
+    ["private network", { url: "http://192.168.1.20:1234/v1", key: "fixture" }, "local"],
+    ["explicit local tunnel", { url: "https://tunnel.example.test/v1", key: "fixture", local: true }, "local"],
+    ["hosted provider", { url: "https://api.groq.com/openai/v1", key: "fixture" }, "metered"],
+  ] as const)("marks %s billing without changing hosted metering", async (_name, raw, billing) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-fixture", displayName: "Billing fixture", enabled: true,
+      config: OpenAICompatDriver.decodeConfig(raw), environment: {},
+    });
+    try {
+      expect((await instance.snapshot()).billing).toBe(billing);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("keeps the mark on a status read that finds the key rejected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-rejected", displayName: "Billing rejected", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:1234/v1", key: "rejected-fixture" }), environment: {},
+    });
+    try {
+      noteKeyRejected("http://127.0.0.1:1234/v1", "rejected-fixture");
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: false, billing: "local" });
+    } finally {
+      forgetKey("rejected-fixture");
+      await instance.dispose();
+    }
+  });
+
   it("keeps the mark only when it is true, and refuses a non-boolean", () => {
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: true })).toMatchObject({ local: true });
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: false })).not.toHaveProperty("local");
@@ -1403,6 +1437,71 @@ describe("how long a turn waits for a reply", () => {
     expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:11434/v1" })).not.toHaveProperty("replyWaitMinutes");
     for (const bad of [0, 61, 2.5, "10", null]) {
       expect(() => OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:11434/v1", replyWaitMinutes: bad })).toThrow(/replyWaitMinutes/);
+    }
+  });
+});
+
+describe("a local server that batches concurrent requests itself", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a positive whole localConcurrency and drops anything else", () => {
+    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1", localConcurrency: 8 })).toMatchObject({ localConcurrency: 8 });
+    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1" })).not.toHaveProperty("localConcurrency");
+    for (const bad of [0, -1, 2.5, "8", null]) {
+      expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1", localConcurrency: bad })).not.toHaveProperty("localConcurrency");
+    }
+  });
+
+  it("raises the origin's queue slots to the decoded localConcurrency", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let chatCalls = 0;
+    const releases: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ data: [] });
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      chatCalls += 1;
+      let proceed!: () => void;
+      const gate = new Promise<void>((resolve) => { proceed = resolve; });
+      releases.push(proceed);
+      init?.signal?.addEventListener("abort", () => proceed());
+      await gate;
+      inFlight -= 1;
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n' +
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
+        "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "test-local-concurrency",
+      displayName: "Local concurrency",
+      enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8571/v1", localConcurrency: 2 }),
+      environment: { OPENAI_COMPAT_API_KEY: "fixture-key" },
+    });
+    const recorder = recordEvents(inst.adapter);
+    try {
+      const threadIds = ["queue-a", "queue-b", "queue-c"];
+      for (const threadId of threadIds) await inst.adapter.sendTurn({ threadId, text: "hi", model: "m1" });
+      await vi.waitFor(() => expect(chatCalls).toBe(2), { timeout: 5_000, interval: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(chatCalls).toBe(2);
+      releases[0]!();
+      await vi.waitFor(() => expect(chatCalls).toBe(3), { timeout: 5_000, interval: 10 });
+      for (const release of releases.splice(0)) release();
+      const completions = await Promise.all(threadIds.map((threadId) =>
+        recorder.until((event) => event.type === "turn.completed" && event.threadId === threadId)));
+      for (const completed of completions) expect(completed).toMatchObject({ ok: true });
+      expect(maxInFlight).toBe(2);
+    } finally {
+      for (const release of releases.splice(0)) release();
+      recorder.stop();
+      await inst.dispose();
     }
   });
 });
@@ -1443,7 +1542,7 @@ describe("opt-in custom OpenAI-compatible request headers", () => {
       await offInst.adapter.sendTurn({ threadId: "t-off", botId: "b1", text: "hi" });
       await recOff.until((e) => e.type === "turn.completed");
       expect(seenRequests[0]!.headers["x-maus-thread-id"]).toBeUndefined();
-      expect(seenRequests[0]!.redirect).toBeUndefined();
+      expect(seenRequests[0]!.redirect, "the key is never carried through a redirect").toBe("error");
       recOff.stop();
       await offInst.dispose();
 

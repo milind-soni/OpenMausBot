@@ -138,4 +138,12 @@ describe("ThreadChip", () => {
     expect(failed).toMatch(/<button[^>]*class="[^"]*text-danger/);
     expect(renderToStaticMarkup(createElement(ThreadChip, { message: receipt() }))).not.toContain("text-danger");
   });
+
+  it("folds what Check before done's fixes changed under its closing line, and adds nothing to other chips", () => {
+    const closing = renderToStaticMarkup(createElement(ThreadChip, { message: { ...receipt(), checkChanges: "- dusk -> dawn\n- removed the scar" } }));
+    expect(closing).toMatch(/<details data-check-changes="true"[^>]*><summary[^>]*>What changed</);
+    expect(closing).not.toContain(' open=""');
+    expect(closing).toContain("- dusk -&gt; dawn\n- removed the scar");
+    expect(renderToStaticMarkup(createElement(ThreadChip, { message: receipt() }))).not.toContain("data-check-changes");
+  });
 });

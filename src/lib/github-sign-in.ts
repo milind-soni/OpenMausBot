@@ -7,7 +7,6 @@ import { GITHUB_SIGN_IN_PATH, type GithubSignInStatus } from "../../shared/githu
 import type { LocaleKey } from "@/locales";
 import { api as storeApi } from "@/state/store";
 
-export const GITHUB_DEVICE_URL = "https://github.com/login/device";
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 export const GITHUB_TOKENS_URL = "https://github.com/settings/personal-access-tokens";
 export const GITHUB_NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
@@ -153,7 +152,10 @@ export function createGithubSignInStore(deps: { api?: Api; timers?: Timers; now?
       // Each time a card comes into view after none was, the answer is asked for again: a sign-in can change elsewhere.
       const first = listeners.size === 0;
       listeners.add(listener);
-      if (first) void read();
+      if (first) {
+        if (view.status?.state !== "signing-in" && view.status?.state !== "installing") set({ phase: "loading", status: null });
+        void read();
+      }
       schedule();
       return () => {
         listeners.delete(listener);

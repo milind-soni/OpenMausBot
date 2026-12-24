@@ -35,14 +35,21 @@ export function limitNoticeText(facts: LimitNoticeFacts, timeZone?: string): str
     : `${what}, so ${facts.bot} waits: no backup you chose can take over.`;
 }
 
-/** "Claude is signed out on the Cloud. Sign in again in Settings → AI to keep using it.", and who carries on meanwhile
- * when a backup the person chose does. */
-export function signedOutNoticeText(facts: { engine: string; bot: string; backup?: string; where: string; stuck?: readonly string[] }): string {
-  if (facts.backup) return `${facts.engine} is signed out ${facts.where}, so ${facts.bot} is using ${facts.backup} meanwhile. Sign in again in Settings → AI to keep using ${facts.engine}.`;
+/** "Claude is signed out on this computer. Sign in again in Settings → AI to keep using it.", and who carries on
+ * meanwhile when a backup the person chose does. On a Cloud (`cloud`) the AI may never have been signed in there:
+ * a sign-in made on the person's computer does not carry over, and a Cloud that slept keeps no record of an earlier one. */
+export function signedOutNoticeText(facts: { engine: string; bot: string; backup?: string; where: string; cloud?: boolean; team?: string; stuck?: readonly string[] }): string {
+  const { engine, where, cloud } = facts;
+  const cloudName = facts.team || "My Cloud";
+  if (facts.backup) {
+    return !cloud ? `${engine} is signed out ${where}, so ${facts.bot} is using ${facts.backup} meanwhile. Sign in again in Settings → AI to keep using ${engine}.`
+      : `${engine} isn't signed in on ${cloudName} yet, so ${facts.bot} is using ${facts.backup} meanwhile. Sign in in Settings → AI to use ${engine}.`;
+  }
   const stuck = facts.stuck ?? [];
   const shown = stuck.length > 3 ? `${stuck.slice(0, 3).join(", ")} and ${stuck.length - 3} more`
     : stuck.length > 1 ? `${stuck.slice(0, -1).join(", ")} and ${stuck.at(-1)}` : stuck[0];
-  return `${facts.engine} is signed out ${facts.where}. Sign in again in Settings → AI to keep using it.${stuck.length ? ` Until then ${shown} can't run: ${stuck.length === 1 ? "it has" : "they have"} no backup.` : ""}`;
+  const first = !cloud ? `${engine} is signed out ${where}. Sign in again in Settings → AI to keep using it.` : `${engine} isn't signed in on ${cloudName} yet. Sign in in Settings → AI to use it.`;
+  return `${first}${stuck.length ? ` Until then ${shown} can't run: ${stuck.length === 1 ? "it has" : "they have"} no backup.` : ""}`;
 }
 
 export class LimitNotices {

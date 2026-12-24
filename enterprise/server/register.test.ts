@@ -1,3 +1,4 @@
+import { createPrivateKey, sign } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 // A throwaway signing pair stands in for the baked-in public key, so the real
@@ -55,5 +56,18 @@ describe("register() and the subscription claims", () => {
       issued: "2026-11-27", iat: 1_795_000_000_000,
     });
     expect(Object.keys(register({ licenseKey: key, now: at("2026-06-01T00:00:00Z") })!)).toEqual(["customer", "features", "expiresAt", "issued"]);
+  });
+});
+
+describe("register() and the tenants claim", () => {
+  it("hands tenants to core, and a malformed one as a warning instead", () => {
+    const withTenants = issueLicenseKey({ v: 1, customer: "Acme", features: [], issued: "2026-11-27", expires: "2026-12-30", tenants: 25 }, testKey.privateJwk);
+    expect(register({ licenseKey: withTenants, now: at("2026-12-01T00:00:00Z") })).toMatchObject({ tenants: 25 });
+    expect(register({ licenseKey: withTenants, now: at("2026-12-01T00:00:00Z") })).not.toHaveProperty("warning");
+    const part = Buffer.from(JSON.stringify({ v: 1, customer: "Acme", features: [], issued: "2026-11-27", expires: "2026-12-30", tenants: 0 })).toString("base64url");
+    const bad = `omb1.${part}.${sign(null, Buffer.from(part), createPrivateKey({ key: testKey.privateJwk, format: "jwk" })).toString("base64url")}`;
+    const registered = register({ licenseKey: bad, now: at("2026-12-01T00:00:00Z") });
+    expect(registered).not.toHaveProperty("tenants");
+    expect(registered?.warning).toBe("the licence's tenants claim is not a whole number of at least 1, so it allows one tenant; ask for the key to be reissued");
   });
 });

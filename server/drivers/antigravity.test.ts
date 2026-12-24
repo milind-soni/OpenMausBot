@@ -1,6 +1,6 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,8 +8,10 @@ import { DATA_DIR, ensureDirs } from "../config.ts";
 import { startupModelCachePath } from "../startup-model-catalog.ts";
 import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
+import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { lightModelFor } from "../suggested-reply/light-model.ts";
 import * as procs from "../procs.ts";
 import { botBox } from "../bot-box/box.ts";
 import { dialRelay, openBoxRelay } from "../bot-box/relay.ts";
@@ -31,6 +33,7 @@ import {
   validateAntigravityRuntime,
 } from "./antigravity-acp.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
+import { antigravityAgentsHome } from "./antigravity-agents-home.ts";
 import {
   ANTIGRAVITY_RELEASE_VERSION,
   resolveAntigravityReleaseAsset,
@@ -573,10 +576,11 @@ describe("official Antigravity runtime", () => {
       auth: { type: "oauth-personal" },
     });
     expect(readdirSync(join(acpDirectory, "omb-skills"))).toEqual([]);
+    expect(readdirSync(join(profileDirectory, "omb-skills"))).toEqual([]);
     expect(readdirSync(acpDirectory).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
+  it.each(["antigravity-acp", "antigravity-acp/omb-skills", "omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
     const fake = fakeRuntime();
     const runtime = await resolveAntigravityRuntime(fake.executable);
     const profileDirectory = join(fake.directory, "profile");
@@ -841,6 +845,34 @@ describe("Antigravity driver over shared ACP", () => {
     expect(antigravityPermissionMode(true, "edits")).toBe("yolo");
   });
 
+  it("sends the selected Hydrogen model to the Antigravity background prompt", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const dump = join(fake.directory, "dump.json");
+    const instanceId = "antigravity-hydrogen-background";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId, displayName: "Antigravity", enabled: true, config: { cli: fake.executable, fullAuto: false },
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-4-neon,gemini-4-carbon,gemini-4-hydrogen",
+        FAKE_ACP_MODES: "default,yolo,auto_edit", FAKE_ACP_TEXT_REPLY: "Send it to Priya too", FAKE_ACP_DUMP: dump,
+      },
+    });
+    await instance.refreshModels!();
+    const light = lightModelFor(instance);
+    expect(light).toEqual({ model: "gemini-4-hydrogen", call: "background" });
+    expect(await instance.generateMemoryText!("Suggest the next message.", {
+      model: light!.model, fallback: { model: light!.model, refused: new Set(), onRefused: () => {} }, timeoutMs: 10_000,
+    })).toBe("Send it to Priya too");
+    const prompts = readFileSync(`${dump}.prompts.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(prompts).toEqual([expect.objectContaining({ model: "gemini-4-hydrogen" })]);
+    const session = JSON.parse(readFileSync(`${dump}.session.json`, "utf8"));
+    expect(session.mcpServers).toEqual([]);
+    expect(existsSync(session.cwd)).toBe(false);
+  });
+
   it("returns staging failures as rejected promises before dispatch", async () => {
     const fake = fakeRuntime();
     instance = await AntigravityDriver.create({
@@ -862,6 +894,13 @@ describe("Antigravity driver over shared ACP", () => {
     const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
     mkdirSync(tokenDirectory, { recursive: true });
     writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const spill = (session: string) => join(realpathSync.native(tokenDirectory), "brain", session, ".system_generated", "steps", "1", "output.txt");
+    for (const session of ["fake-acp-session", "other-session"]) {
+      mkdirSync(dirname(spill(session)), { recursive: true });
+      writeFileSync(spill(session), `full output of ${session}`);
+    }
+    const notes = join(realpathSync.native(tokenDirectory), "brain", "fake-acp-session", "notes.md");
+    writeFileSync(notes, "not tool output");
     const replies = new Map<string, any>();
     let received!: () => void;
     const fileRequestsFinished = new Promise<void>((resolve) => { received = resolve; });
@@ -878,13 +917,17 @@ describe("Antigravity driver over shared ACP", () => {
             { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
             { id: "skill-write", method: "fs/write_text_file", path, content: "unreviewed" },
             { id: "token-read", method: "fs/read_text_file", path: join(tokenDirectory, "acp_token.json") },
+            { id: "spill-read", method: "fs/read_text_file", path: spill("fake-acp-session") },
+            { id: "other-spill-read", method: "fs/read_text_file", path: spill("other-session") },
+            { id: "brain-read", method: "fs/read_text_file", path: notes },
+            { id: "spill-write", method: "fs/write_text_file", path: spill("fake-acp-session"), content: "rewritten" },
           ];
           for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
             jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: call.content },
           }) + "\n"));
-        } else if (["skill-read", "reference-read", "skill-write", "token-read"].includes(message.id)) {
+        } else if (["skill-read", "reference-read", "skill-write", "token-read", "spill-read", "other-spill-read", "brain-read", "spill-write"].includes(message.id)) {
           replies.set(message.id, message);
-          if (replies.size === 4) received();
+          if (replies.size === 8) received();
         }
         return write(...writeArgs);
       });
@@ -954,9 +997,14 @@ describe("Antigravity driver over shared ACP", () => {
     expect(replies.get("reference-read").result).toEqual({ content: "Reviewed instructions" });
     expect(replies.get("skill-write").error.message).toContain("outside");
     expect(replies.get("token-read").error.message).toContain("outside");
+    expect(replies.get("spill-read").result).toEqual({ content: "full output of fake-acp-session" });
+    expect(replies.get("other-spill-read").error.message).toContain("outside");
+    expect(replies.get("brain-read").error.message).toContain("outside");
+    expect(replies.get("spill-write").error.message).toContain("outside");
+    expect(readFileSync(spill("fake-acp-session"), "utf8")).toBe("full output of fake-acp-session");
     const dumpState = JSON.parse(readFileSync(dump, "utf8"));
     const turnSpawn = vi.mocked(procs.spawnCli).mock.calls.find((call) => call[2].cwd === fake.directory);
-    expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills")] });
+    expect(turnSpawn?.[2].box).toMatchObject({ rw: [tokenDirectory], ro: [join(tokenDirectory, "omb-skills"), join(dirname(tokenDirectory), "omb-skills")] });
     expect(dumpState.argv).toEqual(process.platform === "linux" ? ["--uid="] : []);
     expect(dumpState.env.GEMINI_HOME).toBe(antigravityProfileDirectory(instanceId));
     expect(dumpState.env.GEMINI_API_KEY).toBeUndefined();
@@ -1502,6 +1550,55 @@ describe("Antigravity driver over shared ACP", () => {
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
   });
 
+  it.each([
+    { change: "the app bearer", agentsToken: (turn: number) => `bearer-${turn}`, computerToken: () => "pc-stable", fresh: true },
+    { change: "only a lent PC's per-turn key", agentsToken: () => "bearer-stable", computerToken: (turn: number) => `pc-${turn}`, fresh: false },
+  ])("after $change changes, rebuilds the Antigravity session from history: $fresh", async ({ agentsToken, computerToken, fresh }) => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const rpcDump = join(fake.directory, "rpc.json");
+    const instanceId = `antigravity-bearer-rebuild-${fresh}`;
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_RPC_DUMP: rpcDump,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    await instance.startupModelRefresh;
+    recorder = recordEvents(instance.adapter);
+    const turn = async (index: number) => {
+      const { turnId } = await instance!.adapter.sendTurn({
+        threadId: "thread-bearer-rebuild",
+        text: `turn ${index}`,
+        approvalMode: "ask",
+        model: "gemini-3.8-flash-high",
+        cwd: fake.directory,
+        ...(index ? { resumeCursor: "fake-acp-session", recoveryText: "user: turn 0\nassistant: done" } : {}),
+        integrations: {
+          agents: { command: "agents-mcp", args: [], env: { OMB_COMMS_TOKEN: agentsToken(index) } },
+          localComputer: { command: "computer-mcp", args: [], env: { CUA_KEY: computerToken(index) } },
+        },
+      });
+      const started = await recorder!.until((event) => event.type === "session.started" && event.turnId === turnId);
+      expect(await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      return started;
+    };
+    await turn(0);
+    const second = await turn(1);
+    const methods = JSON.parse(readFileSync(rpcDump, "utf8")) as string[];
+    expect(methods.includes("session/resume")).toBe(!fresh);
+    expect((second as { rebuilt?: boolean }).rebuilt === true).toBe(fresh);
+  });
+
   it.each(["empty", "error"] as const)(
     "never prompts a pooled session whose stricter mode was not confirmed (%s answer), and replaces its process",
     async (answer) => {
@@ -1618,5 +1715,53 @@ describe("Antigravity driver over shared ACP", () => {
       source: "user",
     });
     expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+  });
+
+  it("runs each bot's child with a home of its own whose ~/.agents/skills links only what stays on for it", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const person = mkdtempSync(join(tmpdir(), "omb-agy-person-"));
+    scratch.push(person);
+    const skills = join(person, ".agents", "skills");
+    for (const name of ["pdf", "review", "learned"]) {
+      mkdirSync(join(skills, name), { recursive: true });
+      writeFileSync(join(skills, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const [botA, botB] = ["bot-anna", "bot-ben"];
+    setNativeSkillEnabled(botA, "review", false);
+    const instanceId = "antigravity-agents-home";
+    const profile = resolve(antigravityProfileDirectory(instanceId));
+    const tokenDirectory = join(profile, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const dump = join(fake.directory, "dump.json");
+    instance = await AntigravityDriver.create({
+      instanceId, displayName: "Antigravity", enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+      environment: {
+        HOME: person, USERPROFILE: person,
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-3.8-flash", FAKE_ACP_DUMP: dump,
+      },
+    });
+    recorder = recordEvents(instance.adapter);
+    try {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "thread-anna", text: "hello", botId: botA, approvalMode: "ask", model: "gemini-3.8-flash", cwd: fake.directory });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      const homeA = antigravityAgentsHome(profile, botA);
+      const childEnv = JSON.parse(readFileSync(dump, "utf8")).env;
+      expect(childEnv.HOME).toBe(homeA);
+      expect(childEnv.USERPROFILE).toBe(homeA);
+      const linkedA = join(homeA, ".agents", "skills");
+      expect(readdirSync(linkedA).sort()).toEqual(["learned", "pdf"]);
+      expect(resolve(readlinkSync(join(linkedA, "pdf")).replace(/^\\\\\?\\/, ""))).toBe(resolve(join(skills, "pdf")));
+      const { turnId: turnB } = await instance.adapter.sendTurn({ threadId: "thread-ben", text: "hello", botId: botB, approvalMode: "ask", model: "gemini-3.8-flash", cwd: fake.directory });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnB);
+      const homeB = antigravityAgentsHome(profile, botB);
+      expect(JSON.parse(readFileSync(dump, "utf8")).env.HOME).toBe(homeB);
+      expect(readdirSync(join(homeB, ".agents", "skills")).sort()).toEqual(["learned", "pdf", "review"]);
+    } finally {
+      rmSync(join(DATA_DIR, "skill-state", botA), { recursive: true, force: true });
+      rmSync(join(DATA_DIR, "skill-state", botB), { recursive: true, force: true });
+    }
   });
 });

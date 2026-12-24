@@ -110,11 +110,18 @@ const statusAnswerSchema = z.object({
 /** A Cloud home's credential for its question: its machine and the bootstrap secret it shares with the Admin. */
 export interface ReportStatusHome { machineId: string; bootstrapSecret: string }
 
+/** A Cloud home's signature over one Admin request, under a label of the route's own, so no signed request can be replayed on
+ * another route: HMAC-SHA256 with the bootstrap secret over "<label>\n<machine>\n<timestamp>\n<nonce>\n<base64url SHA-256 of
+ * the body>". The @devs report status and the Google sign-in relay (google-sign-in-relay.ts) sign this way. */
+export function labelledCloudSignature(label: string, secret: string, machineId: string, timestamp: string, nonce: string, body: string | Buffer): string {
+  const bodyHash = createHash("sha256").update(body).digest("base64url");
+  return createHmac("sha256", secret).update(`${label}\n${machineId}\n${timestamp}\n${nonce}\n${bodyHash}`).digest("base64url");
+}
+
 /** Must match openmaus-cloud server/bug-reports.ts `bugReportsHomeSignature`: its own signing string, so no other signed
  * request can be replayed here or the other way. */
 export function bugReportsHomeSignature(secret: string, machineId: string, timestamp: string, nonce: string, body: string): string {
-  const bodyHash = createHash("sha256").update(body).digest("base64url");
-  return createHmac("sha256", secret).update(`omb-bug-reports-v1\n${machineId}\n${timestamp}\n${nonce}\n${bodyHash}`).digest("base64url");
+  return labelledCloudSignature("omb-bug-reports-v1", secret, machineId, timestamp, nonce, body);
 }
 
 /** The question's address: the report endpoint's origin, at BUG_REPORT_STATUS_PATH. */
