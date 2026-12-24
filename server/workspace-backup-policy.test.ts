@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
+import type { Stats } from "node:fs";
+import { backupScopeExcluded, canOmitRuntimeLink, coreOnlyKeptDir, dataEngineSpillPath, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWorkspaceAuthPath, legacyVmAppProfilePath, installedDependencyFolder, nestedCacheFolder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig } from "./workspace-backup-policy.ts";
 
 describe("workspace backup data boundary", () => {
   it("keeps platform journals and their SQLite sidecars on the installation", () => {
@@ -190,5 +191,19 @@ describe("workspace backup data boundary", () => {
     ]) expect(excludedSymlinkTargetPath(target, false)).toBe(true);
     expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", false)).toBe(false);
     expect(excludedSymlinkTargetPath("vm-homes/bot/notes/readme.md", true)).toBe(true);
+  });
+
+  it("skips nested .cache, .pnpm-store, and Linux VM runtime cache/trash directories without touching ordinary user folders", () => {
+    const dirStat = { isDirectory: () => true, isSymbolicLink: () => false } as unknown as Stats;
+    const fileStat = { isDirectory: () => false, isSymbolicLink: () => false } as unknown as Stats;
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", dirStat)).toBe(true);
+    expect(installedDependencyFolder("/tmp/nope", ".pnpm-store", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("task-workspaces/bot/t1/app/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.cache", ".cache", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.dbus", ".dbus", dirStat)).toBe(true);
+    expect(nestedCacheFolder("vm-homes/vm1/.local/share/Trash", "Trash", dirStat)).toBe(true);
+    expect(nestedCacheFolder("workspaces/bot/.cache", ".cache", fileStat)).toBe(false);
+    expect(nestedCacheFolder("workspaces/bot/notes", "notes", dirStat)).toBe(false);
   });
 });

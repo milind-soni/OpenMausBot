@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
-import { createUploadOwners, uploadsFor } from "./member-uploads.ts";
+import { createUploadOwners, createUploadSenders, uploadsFor } from "./member-uploads.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -49,5 +49,63 @@ describe("who may discard an uploaded file", () => {
     expect(owners.owns(session("s2"), "s.png")).toBe(false);
     expect(owners.owns(desktop, "s.png")).toBe(false);
     expect(owners.owns(phone("s1"), "s.png")).toBe(false);
+  });
+});
+
+describe("whose chat message an uploaded file may go out on", () => {
+  it("is its uploader's alone, after a restart too, and nobody's when there is no record", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-upload-senders-"));
+    made.push(dataDir);
+    const asha = { sender: { id: "p_asha", name: "Asha" } }, ben = { sender: { id: "p_ben", name: "Ben" } }, unnamed = {};
+    const store = join(dataDir, "attachments");
+    mkdirSync(store);
+    for (const name of ["a.pdf", "own.pdf", "unknown.pdf"]) writeFileSync(join(store, name), name);
+    const first = createUploadSenders(dataDir, store);
+    first.note("a.pdf", "p_asha");
+    first.note("own.pdf", undefined);
+    first.note("a.pdf", "p_ben");
+    const restarted = createUploadSenders(dataDir, store);
+    for (const senders of [first, restarted]) {
+      expect(senders.sent("a.pdf", asha)).toBe(true);
+      expect(senders.sent("a.pdf", ben)).toBe(false);
+      expect(senders.sent("a.pdf", unnamed)).toBe(false);
+      expect(senders.sent("own.pdf", unnamed)).toBe(true);
+      expect(senders.sent("own.pdf", ben)).toBe(false);
+      expect(senders.sent("unknown.pdf", unnamed)).toBe(false);
+    }
+  });
+});
+
+describe("an uploader record and the file it is about", () => {
+  const setup = () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-upload-senders-"));
+    made.push(dataDir);
+    const store = join(dataDir, "attachments");
+    mkdirSync(store);
+    const save = (name: string, at: number) => { writeFileSync(join(store, name), name); utimesSync(join(store, name), new Date(at), new Date(at)); };
+    return { dataDir, store, save, senders: createUploadSenders(dataDir, store) };
+  };
+  const asha = { sender: { id: "p_asha", name: "Asha" } }, ben = { sender: { id: "p_ben", name: "Ben" } };
+
+  it("does not pass to another file that later takes the name", () => {
+    const { store, save, senders } = setup();
+    save("a.pdf", Date.now() - 60_000);
+    senders.note("a.pdf", "p_asha");
+    rmSync(join(store, "a.pdf"));
+    save("a.pdf", Date.now());
+    expect(senders.sent("a.pdf", asha)).toBe(false);
+    senders.note("a.pdf", "p_ben");
+    expect(senders.sent("a.pdf", ben)).toBe(true);
+    expect(senders.sent("a.pdf", asha)).toBe(false);
+  });
+
+  it("does not fail the upload when it cannot be written, and is written on the next try", () => {
+    const { dataDir, store, save, senders } = setup();
+    save("a.pdf", Date.now());
+    mkdirSync(join(dataDir, "upload-senders.json"));
+    expect(() => senders.note("a.pdf", "p_asha")).not.toThrow();
+    rmSync(join(dataDir, "upload-senders.json"), { recursive: true });
+    senders.note("a.pdf", "p_asha");
+    expect(createUploadSenders(dataDir, store).sent("a.pdf", asha)).toBe(true);
   });
 });
