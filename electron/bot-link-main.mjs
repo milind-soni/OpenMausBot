@@ -15,9 +15,9 @@
 //
 // Security: only My Cloud is paired here (the address the person's account names), never a server saved by hand or a
 // team's Cloud. The link's sign-in goes from My Cloud to this computer's server and nowhere else; no page sees it.
-// Servers of the person's own are linked beside it by own-server-links.mjs (`servers`), behind its own flag, and each of
-// them links My Cloud itself as server-cloud-links.mjs brokers it; this side reads and ends only My Cloud's link, and
-// leaves theirs as they are.
+// Servers of the person's own are linked beside it by own-server-links.mjs (`servers`), and each of them links My Cloud
+// itself as server-cloud-links.mjs brokers it; this side reads and ends only My Cloud's link, and leaves theirs as they
+// are.
 import { linkedAddress } from "./bot-link-address.mjs";
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { createOwnServerLinks } from "./own-server-links.mjs";
@@ -95,7 +95,7 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
   const forget = (origin, id) => fetchImpl(`${origin}${PAIR}?${new URLSearchParams({ computer: id })}`, { method: "DELETE", credentials: "include", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { accept: "application/json", origin, ...BACKGROUND_HEADERS } }).then((response) => response.body?.cancel(), () => {});
 
-  const serverLinks = servers ? createOwnServerLinks({ ...servers, localRequest, local, computer: thisComputer, fetch: fetchImpl, look: () => { void look(); }, log, now }) : null;
+  const serverLinks = servers ? createOwnServerLinks({ ...servers, local, computer: thisComputer, fetch: fetchImpl, look: () => { void look(); }, log, now }) : null;
   // Each of those servers links My Cloud itself, as main brokers it.
   const cloudLinks = servers ? createServerCloudLinks({ fetch: fetchImpl, file: servers.cloudLinks ?? null, log, now }) : null;
   let saidLinks = "";
@@ -204,8 +204,8 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
         const before = serverLinks.ready();
         try { await serverLinks.reconcile(state, { off }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (serverLinks.linked()) idle = false;
-        // Only the switch, the flags and signing out end what main brokered; My Cloud not seen for a moment leaves it alone.
-        const flags = serverLinks.flags(), on = off ? false : (!wanted() && !mine.signedOut) || flags.on === null || (flags.on === true && flags.list === null) ? null : flags.on === true && flags.list === true;
+        // Only the switch and signing out end what main brokered; My Cloud not seen for a moment leaves it alone.
+        const on = off ? false : !wanted() && !mine.signedOut ? null : true;
         try { await cloudLinks?.reconcile({ on, servers: serverLinks.ready(), linkedBefore: before, mine: cloud(), cloudName: cloudName(), heardAt, awake: awakeNow, justOn }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (cloudLinks?.brokered().length) idle = false;
         // Settings says how each server's links stand: a page drawing them asks again once one changed.
@@ -262,18 +262,17 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
     look,
     /** Another of this computer's own workspaces runs now (or the same one started again): its link is its own. */
     serverChanged() { computer = null; known = null; addressed = ""; retryAt = -Infinity; try { changed(); } catch {} return look(); },
-    /** How a listed server works with this computer and with My Cloud, for Settings, while both flags are on (null
-     * otherwise): `link`, own-server-links.mjs `status`; `cloud`, how its own link to My Cloud stands. Never an address. */
+    /** How a listed server works with this computer and with My Cloud, for Settings (null while no server links are
+     * wired): `link`, own-server-links.mjs `status`; `cloud`, how its own link to My Cloud stands. Never an address. */
     placeLink(key, environmentId) {
-      const flags = serverLinks?.flags();
-      if (!serverLinks || flags?.on !== true || flags.list !== true) return null;
+      if (!serverLinks) return null;
       const link = serverLinks.status(key), there = typeof environmentId === "string" ? cloudLinks?.status(environmentId) ?? null : null;
       const cloudSays = !there ? null : there.on ? (there.needsPairing ? "pairing" : there.asleep ? "asleep" : there.online ? "linked" : "offline") : there.why ?? "pairing";
       return { link, ...(link === "linked" && cloudSays ? { cloud: cloudSays } : {}) };
     },
-    /** Settings' switches for running commands between My Cloud and each server (place-commands.mjs); null while the flags
-     * are off or nothing is wired. */
-    commands: () => { const flags = serverLinks?.flags(); return placeCommands && flags?.on === true && flags.list === true ? placeCommands : null; },
+    /** Settings' switches for running commands between My Cloud and each server (place-commands.mjs); null while nothing
+     * is wired. */
+    commands: () => placeCommands,
     /** The ssh tunnels changed (ssh-tunnels.mjs `view`): a link through one that is not up stops asking at once. */
     tunnels(view) { serverLinks?.tunnels(view); },
     /** The address over the link of a bot the sidebar lists for `home`: where the other place's bots know it, and where

@@ -260,6 +260,28 @@ describe("registering a phone", () => {
 });
 
 describe("offering a notify frame", () => {
+  it("shows the line the person wrote for a routine after the bot's name, and only when its run finished", () => {
+    const title = (over: Parameters<typeof notification>[0]) => phonePushNotification(notification(over))?.title;
+    const usual = title({ kind: "done" });
+    expect(title({ kind: "done", pushLine: "Morning brief is ready" })).toBe("Scout: Morning brief is ready");
+    for (const pushLine of ["", "   ", "\n\t", "\uFEFF", "\u200B\u200D"]) expect(title({ kind: "done", pushLine }), JSON.stringify(pushLine)).toBe(usual);
+    for (const kind of ["approval", "question"] as const) expect(title({ kind, pushLine: "Morning brief is ready" })).toBe(title({ kind }));
+    expect(title({ kind: "done", pushLine: " Brief\r\nis\u2028ready " })).toBe("Scout: Brief is ready");
+    expect(title({ kind: "done", pushLine: "\u{1F426}".repeat(150) })).toBe(`Scout: ${"\u{1F426}".repeat(100)}`);
+  });
+
+  it("sends the relay the routine's line as the title and nothing else of the report", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, routineReports: false });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    push.offer({ notification: notification({ kind: "done", routine: true, body: "Revenue fell 12%", pushLine: "Morning brief is ready" }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.sends().map((call) => call.body.token)).toEqual([FCM]);
+    expect(relay.sends()[0]!.body.notification).toMatchObject({ kind: "done", title: "Scout: Morning brief is ready" });
+    expect(relay.sends()[0]!.body.notification).not.toHaveProperty("pushLine");
+    expect(JSON.stringify(relay.sends())).not.toContain("Revenue");
+  });
+
   it("sends no routine report to a phone that turned them off, while its chat replies and other phones still get theirs", async () => {
     const { push, relay } = harness();
     const routineReport = (threadId: string, seq: number) => push.offer({ notification: notification({ kind: "done", routine: true, threadId }), seq }, everyone);

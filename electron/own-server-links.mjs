@@ -1,10 +1,10 @@
 // Main's side of the links between this computer and each server of the person's own (server/bot-link/link.ts), beside
-// its link to My Cloud (bot-link-main.mjs), behind `features.placesWorkTogether` on this computer's server. A server is
-// linked once the one list (own-places.mjs) lists it as the person's own and ready, while the switch for their places is
-// on and that server is not turned off on its own. Main pairs there over this window's sign-in and hands what it gets to
-// this computer's server, which asks that server from then on, window open or closed. Main ends a link when any of that
-// stops holding: the place is turned off or no longer listed (it is not theirs alone any more, or another server answers
-// at its address), the switch or the flag is off, or the link itself saw another place answer.
+// its link to My Cloud (bot-link-main.mjs). A server is linked once the one list (own-places.mjs) lists it as the
+// person's own and ready, while the switch for their places is on and that server is not turned off on its own. Main
+// pairs there over this window's sign-in and hands what it gets to this computer's server, which asks that server from
+// then on, window open or closed. Main ends a link when any of that stops holding: the place is turned off or no longer
+// listed (it is not theirs alone any more, or another server answers at its address), the switch is off, or the link
+// itself saw another place answer.
 //
 // Security:
 // - A server is asked who it is with no sign-in before anything with this window's sign-in, or the link's, goes there; it
@@ -17,15 +17,11 @@
 //   and with no sign-in, that the server there is the one linked.
 // - An ended link says nothing at that address over the link's own sign-in (server/routes/bot-link.ts): main tells the
 //   server itself, over this window's sign-in, and only once it answered with no sign-in as the one linked.
-// - With the flag off nothing here asks any server anything, or sends this computer's server anything new; the one
-//   exception is a link made while it was on, which is ended and its server told as above.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
 const PAIR = "/api/bot-link/pair";
 const IDENTITY = "/.well-known/openmausbot/environment";
-/** The flag is read from this computer's server this often. */
-const FLAG_EVERY_MS = 60_000;
-/** A server that refused the pairing is asked again after this long (or when the switch or the flag is turned on again). */
+/** A server that refused the pairing is asked again after this long (or when the switch is turned on again). */
 export const SERVER_RETRY_MS = 6 * 60 * 60_000;
 /** A server on a version that does not link yet is asked again once a day. */
 export const SERVER_OUTDATED_MS = 24 * 60 * 60_000;
@@ -39,7 +35,6 @@ const keyOf = (link) => `s${link.key}`;
 
 /**
  * @param {{
- *   localRequest(route: string, init?: RequestInit): Promise<Response>,
  *   local(method: string, payload?: unknown): Promise<any>,
  *   computer(): Promise<{ id: string, name: string } | null>,
  *   own(): { places(): any[] | null, place(key: string): { id: string, origin: string, name: string, environmentId: string } | null } | null,
@@ -50,14 +45,13 @@ const keyOf = (link) => `s${link.key}`;
  *   look?(): void,
  *   log?(line: string): void,
  *   now?(): number,
- * }} deps `localRequest`: this computer's server, as its owner. `local`: its link switch, as bot-link-main.mjs asks it.
+ * }} deps `local`: this computer's server's link switch, as bot-link-main.mjs asks it.
  * `computer()`: this computer's server's identity and name. `own()`: the one list's places (own-places.mjs), null while
  * there is none. `environments()`: the saved places. `tunnels()`: each ssh tunnel's state by saved entry. `lentAs(id)`:
  * the identity computer lending recorded for that saved server, if it lent it anything. `fetch`: this window's own
  * requests, with its sign-ins. `look()`: asks for a look soon (a tunnel came up).
  */
-export function createOwnServerLinks({ localRequest, local, computer, own, environments, tunnels = () => null, lentAs = () => null, fetch: fetchImpl, look = () => {}, log = () => {}, now = Date.now }) {
-  let flag = null, flagAt = -Infinity, flagWas = null, listOn = null;
+export function createOwnServerLinks({ local, computer, own, environments, tunnels = () => null, lentAs = () => null, fetch: fetchImpl, look = () => {}, log = () => {}, now = Date.now }) {
   /** The server links as this computer's server last told them. */
   let known = [];
   /** Keys the one list listed in this run: one it stops listing is no longer the person's own, or no longer the same. */
@@ -70,19 +64,6 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   let ready = [];
   /** Why each place's last pairing did not link it, by its key, until one does. */
   const refusedAs = new Map();
-
-  async function flagOn() {
-    if (now() - flagAt < FLAG_EVERY_MS) return flag;
-    flagAt = now();
-    try {
-      const response = await localRequest("/api/config", { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
-      if (response?.ok) { const config = await response.json(); if (record(config)) { flag = config.features?.placesWorkTogether === true; listOn = config.features?.allPlaces === true; } }
-    } catch {}
-    // Turned on again: every server is asked again now.
-    if (flag === true && flagWas === false) retryAt.clear();
-    flagWas = flag;
-    return flag;
-  }
 
   /** Who the server at `origin` says it is, asked with no sign-in of any kind; null when it does not say. */
   async function identity(origin) {
@@ -153,22 +134,16 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
 
   const serverLinks = (state) => (state?.on && Array.isArray(state.links) ? state.links : []).filter((link) => record(link) && link.role === "dialer" && link.kind === "server" && typeof link.key === "string");
 
-  /** Brings every server link in line with the flag, the switch, the one list and the tunnels. `off`: the switch is off. */
+  /** Brings every server link in line with the switch, the one list and the tunnels. `off`: the switch is off. */
   async function reconcile(state, { off = false } = {}) {
     known = serverLinks(state);
     ready = [];
-    // The switch off ends every link, whatever the flag reads.
+    // The switch off ends every link.
     if (off) { for (const link of known) await end(link, "the switch is off"); return; }
     const list = own();
     const places = list?.places?.() ?? null;
-    // Nothing linked and no server listed: nothing to ask, not even the flag.
+    // Nothing linked and no server listed: nothing to ask.
     if (!known.length && !(places ?? []).some((place) => place?.kind === "own-server" && !place.off)) return;
-    const on = await flagOn();
-    // Unknown (this computer's server did not answer just now): left as it is.
-    if (on === null) return;
-    if (!on) { for (const link of known) await end(link, "the flag is off"); return; }
-    // The one list is what proves a server is the person's own: with its flag off, nothing it proved still holds.
-    if (listOn === false) { for (const link of known) await end(link, "the list of places is off"); return; }
     if (Array.isArray(places)) for (const place of places) if (typeof place?.key === "string") listed.add(place.key);
     const byKey = new Map((places ?? []).map((place) => [place.key, place]));
     const linkedKeys = new Set();
@@ -250,7 +225,5 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     },
     /** Every status above at once, to tell when one changed. */
     said: () => JSON.stringify([known.map((link) => [link.key, link.held === true, link.needsPairing === true]), [...refusedAs]]),
-    /** The flags as last read: `on` placesWorkTogether, `list` allPlaces; null until read. */
-    flags: () => ({ on: flag, list: listOn }),
   };
 }

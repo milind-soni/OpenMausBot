@@ -42,26 +42,25 @@ import { CloudTile } from "./cloud-buy/parts";
 import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
 import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
-import { railShown, usePlaces } from "@/lib/places";
+import { railShown, usePlaces, type RailState } from "@/lib/places";
+import { railTabsSupported } from "@/lib/chrome-rail";
+import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { api, type Action, type AppSettingsSection } from "@/state/store";
+import { api, type AppSettingsSection } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
-import type { CloudAccountBridge } from "../../electron/cloud-account.mjs";
 import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
 import { cn } from "@/lib/cn";
-import { includedUsePercent, meterPercent, resetLine } from "@/lib/usage-meter";
-import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
-import { activeLocale, t } from "@/lib/i18n";
+import { includedUsePercent } from "@/lib/usage-meter";
+import { t } from "@/lib/i18n";
 import { profileInitials, profileLabel } from "@/lib/profile-name";
 import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
 import { createTeamAction } from "@/lib/teams-whats-new";
-import { WHATS_NEW_SOURCES } from "@/lib/whats-new";
 import type { LocaleKey } from "@/locales";
 import { useTeamPeople } from "@/state/team-people";
 import { useTeamInviteLink } from "./InvitePeople";
@@ -75,7 +74,6 @@ import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState 
 import {
   phonePairingSettingsAction,
   phonePairNowAction,
-  type PhoneDestination,
 } from "@/lib/phone-pairing";
 
 export { profileInitials, profileLabel };
@@ -261,14 +259,6 @@ export function useServerUpdateItem(enabled: boolean): UpdateEntry | null {
   };
 }
 
-export function selectPhoneDestination(destination: PhoneDestination, { bridge, dispatch }: { bridge?: Pick<CloudAccountBridge, "connectHomeForPhone">; dispatch: (action: Action) => void }): void {
-  if (destination.id !== "cloud" || !bridge) {
-    dispatch(phonePairingSettingsAction());
-    return;
-  }
-  void bridge.connectHomeForPhone().catch(() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" }));
-}
-
 /** The menu row's line under Devices: where a phone goes and how it is doing there, in a few words. */
 export function phoneDevicesSubtitle(state: PhonePlaceState, place: string): string {
   switch (state.kind) {
@@ -299,17 +289,10 @@ export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): 
   return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
 }
 
-/** Which of Automations, Files and Published apps Simple's account menu lists. Beside the foot's or the rail's
- * SidebarQuietBar it leaves out Automations and the one of Files or Published apps that the bar opens. */
-export function simpleMenuPlaces({ quietBar, filesReady }: { quietBar: boolean; filesReady: boolean }) {
-  return { automations: !quietBar, files: filesReady && !quietBar, publishedApps: filesReady || !quietBar };
-}
-
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
-  /** left out where Simple's foot has its own Automations */
-  onAutomations?: () => void;
+  onAutomations: () => void;
   /** set only on a team */
   onTeamMap?: () => void;
   /** set only where someone with no team may start one */
@@ -323,7 +306,7 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   archived?: ArchivedBots;
 }): SidebarMenuItem[] {
   return [
-    ...(onAutomations ? [{ key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations }] : []),
+    { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, onSelect: onAutomations },
     ...(onTeamMap ? [{ key: "team-map", label: t("sidebar.nav.teamMap"), icon: <UsersRound size={16} />, active: activeView === "team-map", onSelect: onTeamMap }] : []),
     ...(onCreateTeam ? [{ key: "create-team", label: t("sidebar.menu.createTeam"), icon: <UserPlus size={16} />, onSelect: onCreateTeam }] : []),
     ...(onFiles ? [{ key: "files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "files", onSelect: onFiles }] : []),
@@ -334,25 +317,28 @@ export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, o
   ];
 }
 
-/** The account button's name: the person, then whatever its dot is raised for, then the move to My Cloud while it goes. */
-export function accountLabel(name: string, { update, move = null, announcements = false }: {
-  update: string | null; move?: AccountMoveKind | null; announcements?: boolean;
+/** The account button's name: the person, then whatever its dot is raised for, then the move to My Cloud while it goes.
+ * A failing move and automations that need the person share one segment. */
+export function accountLabel(name: string, { automationsNeedYou, update, move = null, announcements = false }: {
+  automationsNeedYou: boolean; update: string | null; move?: AccountMoveKind | null; announcements?: boolean;
 }): string {
-  const needsYou = move === "failed" ? t("sidebar.account.moveNeedsYou") : "";
+  const needsYou = move === "failed"
+    ? t(automationsNeedYou ? "sidebar.account.moveAndAutomationsNeedYou" : "sidebar.account.moveNeedsYou")
+    : automationsNeedYou ? t("sidebar.account.automationsNeedYou") : "";
   return [name, needsYou, move === "sending" ? t("sidebar.account.moving") : "", update ?? "", announcements ? t("announcements.new") : ""].filter(Boolean).join(" · ");
 }
 
 export type AccountDot = "danger" | "accent";
 const DOT_COLOR: Record<AccountDot, string> = { danger: "bg-danger", accent: "bg-accent" };
 
-/** The avatar's dot: red while a failed update or the failing move to My Cloud need the person, or while an
- * announcement is new to them; the accent for an update; none for the move on its way or done (what it brought waits in
- * the menu). */
-export function accountDot({ update, move, announcements = false }: {
-  update: "failed" | "news" | null; move: AccountMoveKind | null; announcements?: boolean;
+/** The avatar's dot: red while automations, a failed update or the failing move to My Cloud need the person, or while
+ * an announcement is new to them; the accent for an update; none for the move on its way or done (what it brought waits
+ * in the menu). */
+export function accountDot({ automationsNeedYou, update, move, announcements = false }: {
+  automationsNeedYou: boolean; update: "failed" | "news" | null; move: AccountMoveKind | null; announcements?: boolean;
 }): AccountDot | null {
-  if (update === "failed" || move === "failed" || announcements) return "danger";
-  return update ? "accent" : null;
+  if (automationsNeedYou || update === "failed" || move === "failed") return "danger";
+  return update || announcements ? "accent" : null;
 }
 
 /** `besideRail`: the window's rail of places stands beside the page and switches places, so Switch to… isn't offered twice. */
@@ -376,42 +362,6 @@ export function placeMenuItems(place: Pick<WorkspacePlace, "bridge" | "current" 
     ...(current ? [{ key: "place", label: current.name, ...(place.cloudHome && place.onLine ? { subtitle: place.onLine } : {}), icon, trailing: here, onSelect: place.openMenu }] : []),
     ...(besideRail ? [] : [{ key: "switch-place", label: t("sidebar.menu.switchTo"), icon: <ArrowLeftRight size={16} />, onSelect: place.openMenu }]),
   ];
-}
-
-type PlanWindowUse = { available: boolean; usedPercent: number | null; resetsAt: string | null };
-export type PlanUsageWindows = { providers: Array<{ ok: boolean; plan: string | null; weekly: PlanWindowUse; fiveHour: PlanWindowUse; extra?: Array<{ label: string; usedPercent: number }> }> };
-
-export interface UsageSummary {
-  value: string;
-  weekly?: boolean;
-  resets?: string;
-}
-
-export function resetsIn(at: number | null, now: number): string | undefined {
-  if (at === null || !Number.isFinite(at) || at <= now) return undefined;
-  const hours = (at - now) / 3_600_000;
-  const format = new Intl.RelativeTimeFormat(activeLocale(), { numeric: "auto" });
-  return t("sidebar.menu.resets", { when: hours < 24 ? format.format(Math.max(1, Math.round(hours)), "hour") : format.format(Math.round(hours / 24), "day") });
-}
-
-export function planUsageSummary(report: PlanUsageWindows | null, now = Date.now()): UsageSummary | null {
-  const signedIn = report?.providers.filter((provider) => provider.ok) ?? [];
-  for (const window of ["weekly", "fiveHour"] as const) {
-    const known = signedIn.map((provider) => provider[window]).filter((entry) => entry.available && entry.usedPercent !== null);
-    if (known.length === 0) continue;
-    const tightest = known.reduce((most, entry) => (entry.usedPercent! > most.usedPercent! ? entry : most));
-    const resets = resetsIn(tightest.resetsAt ? Date.parse(tightest.resetsAt) : null, now);
-    return { value: t("sidebar.menu.usageUsed", { percent: Math.round(tightest.usedPercent!) }), weekly: window === "weekly", ...(resets ? { resets } : {}) };
-  }
-  const budgets = signedIn.flatMap((provider) => provider.extra?.filter((extra) => extra.label === "Monthly spend") ?? []);
-  return budgets.length ? { value: t("sidebar.menu.usageUsed", { percent: Math.round(Math.max(...budgets.map((budget) => budget.usedPercent))) }) } : null;
-}
-
-export function cloudUsageSummary(plan: CloudPlanSnapshot | null): UsageSummary | null {
-  if (plan?.status !== "paid") return null;
-  const usage = plan.usage;
-  if (usage?.meters.length) return { value: t("sidebar.menu.usageUsed", { percent: Math.max(...usage.meters.map(meterPercent)) }), resets: resetLine(usage) };
-  return null;
 }
 
 /** A key hint at a menu row's end: plain 12/16 tertiary text, the same for every row. */
@@ -525,7 +475,7 @@ export function profileMenuItems({
   const settings: SidebarMenuItem = { key: "settings", label: t("sidebar.menu.settings"), icon: <SettingsIcon size={16} />, trailing: settingsKeyHint(), onSelect: onSettings };
   const support: SidebarMenuItem | null = sidebarShortcuts ? null : { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: help, onSelect: () => {} };
   const news: SidebarMenuItem | null = announcements && !sidebarShortcuts ? { key: "announcements", label: t("announcements.title"), icon: <Megaphone size={16} />, active: announcements.active,
-    attention: announcements.unread, onSelect: announcements.onSelect } : null;
+    attention: announcements.unread, attentionTone: "accent", onSelect: announcements.onSelect } : null;
   if (sidebarShortcuts) plan = null;
   const present = (...items: Array<SidebarMenuItem | null | false>) => items.filter((item): item is SidebarMenuItem => Boolean(item));
   const out: SidebarMenuItem[] = [...accounts.filter((item) => item.key !== "accounts-sign-out"),
@@ -535,9 +485,11 @@ export function profileMenuItems({
         trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: signOutElsewhere.open }]
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
+  // One phone row: "Connect your phone" while none is set up, Devices once there is something to manage.
+  const devices = connectPhone ? null : phone;
   const groups = simple
-    ? [move, present(raised), present(account, inviting), present(phone, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), present(account, inviting), present(phone, connectPhone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), present(account, inviting), present(devices, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
+    : [move, present(raised), present(account, inviting), present(devices, connectPhone, settings, plan), present(switchPlace, news, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -631,10 +583,15 @@ export function usePlanEntry(session: SessionState | null): PlanEntry | null {
 }
 
 /** Whether the window rail's foot holds Plan & billing, Announcements and Help, so the account menu leaves them out. Not
- * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), and not on an app too old for
- * the foot, beside which a newer Cloud's page keeps them. */
-export function railFootBeside(besideRail: boolean, circle: boolean): boolean {
-  return besideRail && !circle && typeof window.ogb?.rail?.onAct === "function";
+ * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), not while the places are tabs in
+ * the window's top bar (`tabs`), which have no foot, and not on an app too old for the foot, beside which a newer Cloud's
+ * page keeps them. */
+/** Switch place stays in the account menu while the places are tabs in the top bar, so there is a second way to switch;
+ * beside the rail at the window's edge it isn't offered twice. */
+export const switchPlaceOffered = (places: RailState): boolean => !railShown(places) || places.tabs === true;
+
+export function railFootBeside(besideRail: boolean, circle: boolean, tabs = false): boolean {
+  return besideRail && !circle && !tabs && typeof window.ogb?.rail?.onAct === "function";
 }
 
 /** `circle` is the phone's round avatar button at the top of the bot list. */
@@ -664,9 +621,9 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
-  const besideRail = railShown(usePlaces());
-  const sidebarShortcuts = railFootBeside(besideRail, circle);
-  const places = simpleMenuPlaces({ quietBar: simple, filesReady: useCloudFilesReady() });
+  const places = usePlaces(), besideRail = railShown(places);
+  const sidebarShortcuts = railFootBeside(besideRail, circle, windowFramed(useDesktopCapabilities().capabilities) && railTabsSupported());
+  const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
   const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
@@ -696,20 +653,20 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     },
     invite: invite ? () => void openExternalLink(invite) : null,
     plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open } : null,
-    switchPlace: !besideRail && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
+    switchPlace: switchPlaceOffered(places) && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
         activeView: activeView,
-        automationsNeedYou,
-        onAutomations: places.automations ? () => dispatch({ type: "showRoutines", view: "list" }) : undefined,
+        automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
+        onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
         // Every place has its bots and departments to see on the map, with or without a team.
         onTeamMap: () => dispatch({ type: "showTeamMap" }),
-        onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team }) : void openExternalLink(createTeam.url) : undefined,
-        onFiles: places.files ? () => dispatch({ type: "showFiles" }) : undefined,
-        onPublishedApps: places.publishedApps ? () => dispatch({ type: "showPublishedApps" }) : undefined,
+        onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: createTeam.source }) : void openExternalLink(createTeam.url) : undefined,
+        onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
+        onPublishedApps: () => dispatch({ type: "showPublishedApps" }),
         onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
         onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
         archived: account?.archived,
@@ -730,12 +687,13 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   // The rail's Announcements button wears its own dot.
   const newsDot = news.unread && !sidebarShortcuts;
   const noteworthy = update && updateNoteworthy(update.phase, update.pending) && !updateHasButton(update.phase);
+  const needsYou = account?.automationsNeedYou === true;
   const initials = profileInitials(profile);
-  const nameless = simple && initials === "?" ? <UserRound size={16} aria-hidden /> : undefined;
-  const label = accountLabel(name, { update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: newsDot });
-  const dot = accountDot({ update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: newsDot });
+  const nameless = initials === "?" ? <UserRound size={16} aria-hidden /> : undefined;
+  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind, announcements: newsDot });
+  const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind, announcements: newsDot });
   // Advanced's full row has its own update badge: its avatar's dot is the move's and the announcements' alone.
-  const moveDot = accountDot({ update: null, move: move.kind, announcements: newsDot });
+  const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind, announcements: newsDot });
 
   return (
     <>
@@ -767,19 +725,19 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
               open ? "bg-raised" : "hover:bg-raised/50",
             )}
           >
-            <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={rail ? 30 : circle ? 26 : 28} />
+            <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={rail ? 30 : circle ? 26 : 28} fallback={nameless} />
             {dot && <span aria-hidden data-account-dot={dot} className={cn("absolute end-1 top-1 size-2.5 rounded-full ring-2 ring-app", DOT_COLOR[dot])} />}
           </span>
         ) : (
           <span
             ref={triggerRef}
             className={cn(
-              "flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",
+              "flex min-h-11 w-full items-center gap-2 rounded-xl ps-5 pe-3 py-1.5 text-start transition-colors",
               open ? "bg-raised" : "hover:bg-raised/50",
             )}
           >
             <span className="relative flex shrink-0">
-              <InitialsAvatar initials={profileInitials(profile)} avatarUrl={profile?.avatarUrl} size={28} />
+              <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={32} fallback={nameless} />
               {moveDot && <span aria-hidden data-account-dot={moveDot} className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full ring-2 ring-app", DOT_COLOR[moveDot])} />}
             </span>
             <span className="flex min-w-0 flex-1 flex-col">

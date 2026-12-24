@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { X } from "lucide-react";
+import { opensPopupNow } from "@/hooks/use-modal-dialog";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { readAdvancedMode, setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
-import { markSimpleModePromptSeen } from "@/lib/simple-mode-prompt";
+import { offeredLanguage, setLanguageChoice, useLanguageChoice } from "@/lib/language-preference";
+import { markSimpleModePromptSeen, useSimpleModePromptSeen } from "@/lib/simple-mode-prompt";
+import { useActiveLocale } from "@/lib/use-active-locale";
+import { localeChoices } from "@/locales";
+import { Select } from "./Select";
 
 export const SIMPLE_MODE_PROMPT = "[data-simple-mode-prompt]";
 const TITLE = "simple-mode-prompt-title";
@@ -13,13 +18,21 @@ export function reportSimpleModePrompt(action: "shown" | "toggled" | "closed", a
   track("simple_mode_prompt", { action, mode: advanced ? "advanced" : "simple" });
 }
 
-/** Once per browser (AppNotices): a switch for Simple mode that changes the app behind it as it is flipped. Done, ×,
- * Escape and a click outside close it for good. The mode stays in Settings → General. */
-export function SimpleModePrompt({ onClose }: { onClose: () => void }) {
+/** Once per browser (AppNotices): a switch for Simple mode that changes the app behind it as it is flipped, and the
+ * language picker from Settings. Done, ×, Escape and a click outside close it for good. The switch stays at the bottom
+ * of Settings. */
+export function SimpleModePrompt({ onClose, serverLanguage }: { onClose: () => void; serverLanguage?: string }) {
   const advanced = useAdvancedMode();
   const simple = !advanced;
-  // Its words stay those it opened with; the switch follows the mode, here or from another tab.
+  // The language is offered until this browser closes the popup; a later showing keeps the switch alone.
+  const firstRun = !useSimpleModePromptSeen();
+  // The title keeps the variant it opened with; the switch follows the mode, here or from another tab.
   const [openedSimple] = useState(simple);
+  const languageLabel = useId();
+  const shown = useActiveLocale();
+  const choice = useLanguageChoice();
+  // null is a device that never picked, so the picker shows the app's language; "" is Follow system, kept as picked.
+  const language = choice === "" ? "" : offeredLanguage(choice ?? (serverLanguage || shown));
   const close = () => {
     reportSimpleModePrompt("closed", advanced);
     markSimpleModePromptSeen();
@@ -42,6 +55,8 @@ export function SimpleModePrompt({ onClose }: { onClose: () => void }) {
     const onKey = (event: KeyboardEvent) => {
       const root = document.querySelector<HTMLElement>(SIMPLE_MODE_PROMPT);
       if (!root) return;
+      // The language picker's menu handles its own Escape and Tab first.
+      if (event.defaultPrevented || opensPopupNow(event.target)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -49,7 +64,9 @@ export function SimpleModePrompt({ onClose }: { onClose: () => void }) {
         return;
       }
       if (event.key !== "Tab") return;
-      const controls = [...root.querySelectorAll<HTMLElement>("button:not([disabled])")];
+      // A touch screen's Select is a real native field; the hidden one its menu draws stays out.
+      const controls = [...root.querySelectorAll<HTMLElement>("button:not([disabled]), select:not([disabled])")]
+        .filter((control) => control.tabIndex !== -1);
       if (!controls.length) return;
       event.preventDefault();
       const at = controls.indexOf(document.activeElement as HTMLElement), step = event.shiftKey ? -1 : 1;
@@ -89,6 +106,16 @@ export function SimpleModePrompt({ onClose }: { onClose: () => void }) {
               simple ? "left-[22px]" : "left-0.5")} />
           </span>
         </button>
+        {firstRun && (
+          <div className="mt-2 flex min-h-12 items-center justify-between gap-4 rounded-xl bg-ink/[0.04] px-4 py-2.5">
+            <span id={languageLabel} className="text-[14px] font-medium leading-5">{t("settings.language.title")}</span>
+            <Select size="sm" variant="ghost" className="max-w-[65%]" value={language}
+              aria-labelledby={languageLabel} onChange={(event) => setLanguageChoice(event.target.value)}>
+              <option value="">{t("settings.simple.language.system")}</option>
+              {localeChoices.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
+            </Select>
+          </div>
+        )}
         <p className="mt-3 text-[13px] leading-[18px] text-ink-tertiary">{t("simpleModePrompt.where")}</p>
         <div className="mt-5 flex justify-end">
           <button type="button" data-primary="" onClick={close}

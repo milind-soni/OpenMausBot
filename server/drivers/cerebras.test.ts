@@ -68,6 +68,16 @@ describe("Cerebras provider", () => {
     await instance.dispose();
   });
 
+  it("keeps the last catalog when the models reply is past the JSON body limit", async () => {
+    const huge = JSON.stringify({ data: [{ id: `huge-${"x".repeat(9 * 1024 * 1024)}` }] });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(huge, { headers: { "content-type": "application/json" } })));
+    const instance = await create();
+    const before = instance.models;
+    await instance.refreshModels?.();
+    expect(instance.models).toEqual(before);
+    await instance.dispose();
+  });
+
   it("streams text with usage requested and the built-in tools attached", async () => {
     let request: RequestInit | undefined;
     vi.stubGlobal("fetch", vi.fn(async (url, init) => {

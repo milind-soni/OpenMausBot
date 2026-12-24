@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_HANDOVER_FILE, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, parseGrokExportWithConflicts, withGrokHandover, type GrokBot } from "./grok-import.ts";
+import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_HANDOVER_FILE, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, parseGrokExportWithConflicts, withGrokHandover, type GrokBot } from "./grok-import.ts";
 import { parsePackageDocument } from "./package-format.ts";
 
 const TOKEN = "sk-abcdefghijklmnopqrstuvwx";
@@ -114,6 +114,62 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens/);
     expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+    for (const prompt of [GROK_EXPORT_PROMPT, GROK_EXPORT_ALL_PROMPT]) expect(prompt).toContain("Save each part as its own file, with -part-2, -part-3");
+    expect(GROK_EXPORT_PROMPT).toContain("If you cannot attach files, put the whole document in a single ```json code block instead, or, when it is split into parts (see below), each part in its own ```json code block, at most 3.5 MB of them in one reply");
+    expect(GROK_EXPORT_PROMPT).toContain("tell me to save every reply that holds a part as its own file and choose all of those files together");
+  });
+
+  it("asks one Bot for a file per Bot it can read, in the same shape and rules, naming the Bots it could not read", () => {
+    const shape = (prompt: string) => prompt.slice(prompt.indexOf("\n{\n"), prompt.indexOf("\n}\n") + 2);
+    expect(shape(GROK_EXPORT_ALL_PROMPT)).toBe(shape(GROK_EXPORT_PROMPT));
+    expect(shape(GROK_EXPORT_ALL_PROMPT)).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("every Bot in my account");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("grok-bot-export-<that Bot's name>.json");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("add the first 8 characters of each one's id after its name");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("when two Bots would get the same file name");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("with all of one Bot's documents in the same reply");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("A Bot whose documents together pass 3.5 MB fits in no reply: write no code blocks for it and name it");
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/If you cannot read a Bot's setup at all, write nothing for it, and end your reply with the names of those Bots/);
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("at most 3.5 MB of them in one reply");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("Do not change, pause or delete anything.");
+  });
+
+  it("brings every Bot from one reply that holds a document per Bot", () => {
+    const names = Array.from({ length: 24 }, (_, at) => `Bot ${at + 1}`);
+    const reply = names.map((name) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.` }] })}\n\`\`\``).join("\n\n");
+    expect(parseGrokExport(`Here are your Bots:\n${reply}\nI could not read: Quiet.`).map((bot) => bot.name)).toEqual(names);
+  });
+
+  const whole = (name: string) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.`, routines: [{ name: "Daily", prompt: "Go." }] }] })}\n\`\`\``;
+  /** Straight quotes as a chat window turns them: opening and closing in turn. */
+  const curlyQuotes = (text: string) => {
+    let quote = 0;
+    return text.replace(/"/g, () => (quote++ % 2 ? "\u201d" : "\u201c"));
+  };
+
+  it("says a reply was cut off when its last document never closes, though the ones before it are whole", () => {
+    const cut = whole("Cut").slice(0, -60);
+    expect(refused(`${whole("Ana")}\n\n${whole("Ben")}\n\n${cut}`).code).toBe("cutOff");
+    expect(refused(`${whole("Ana")}\n\n${cut}\n\n${whole("Ben")}`).code).toBe("cutOff");
+    expect(parseGrokExport(`Here { is the start. ${whole("Ana")}\nNext: {Quiet}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`${whole("Ana")}\nEach file has "format": "${GROK_EXPORT_FORMAT}" and a "bots": [...] list.`).map((bot) => bot.name)).toEqual(["Ana"]);
+    const pretty = JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Cara", instructions: "Be Cara." }] }, null, 2);
+    expect(refused(`${whole("Ana")}\n\n\`\`\`json\n${pretty.slice(0, -20)}`).code).toBe("cutOff");
+  });
+
+  it("says a curly-quoted document was cut off beside a whole one, and reads prose that only names the format", () => {
+    expect(refused(`${whole("Ana")}\n\n${curlyQuotes(whole("Desk").slice(0, -60))}`).code).toBe("cutOff");
+    const braceInText = curlyQuotes(JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Desk", instructions: "Start with { then go." }] }));
+    expect(parseGrokExport(`${whole("Ana")}\n\n${braceInText}`).map((bot) => bot.name)).toEqual(["Ana", "Desk"]);
+    expect(parseGrokExport(`${whole("Ana")}\n\n${curlyQuotes(whole("Desk"))}`).map((bot) => bot.name)).toEqual(["Ana", "Desk"]);
+    const quotedAna = JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Ana", instructions: "Say \u201chi\u201d." }] });
+    expect(parseGrokExport(`${quotedAna}\n\n${curlyQuotes(whole("Desk"))}`).map((bot) => [bot.name, bot.instructions])).toEqual([["Ana", "Say \u201chi\u201d."], ["Desk", "Be Desk."]]);
+    const closesOnlyOnceRepaired = `{"format":"${GROK_EXPORT_FORMAT}","bots":[{"name":"Desk","instructions":"Use \u201c}}\u201d to close templates."`;
+    expect(refused(`${whole("Ana")}\n\n${closesOnlyOnceRepaired}`).code).toBe("cutOff");
+    expect(parseGrokExport(`Here { is the "${GROK_EXPORT_FORMAT}" file:\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`Each { holds a "bots": [ list.\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
   });
 });
 

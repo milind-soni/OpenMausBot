@@ -14,5 +14,5 @@ export function ChromeRail() {
   // computer's own theme, which would show beside a Cloud that wears another.
   useEffect(() => window.ogb?.rail?.onLook?.(wearLook), []);
   const accounts = useAccountsSheet();
-  return <DesktopCapabilitiesProvider><div data-chrome-rail className="h-full"><PlacesRail chrome /></div>{accounts.open && <AccountsSheet onClose={accounts.close} />}</DesktopCapabilitiesProvider>;
+  return <DesktopCapabilitiesProvider><div data-chrome-rail className="h-full"><PlacesRail chrome /></div>{accounts.open && <AccountsSheet key={accounts.asked} adding={accounts.adding} note={accounts.note} onClose={accounts.close} />}</DesktopCapabilitiesProvider>;
 }

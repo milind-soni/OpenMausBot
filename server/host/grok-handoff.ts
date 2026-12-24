@@ -1,8 +1,8 @@
 // An outside agent hands this place a task with the connector's hand_off_task: it opens a conversation of its
 // own on the main bot, and that bot does the work or hands it to a teammate.
-// Security invariant: a handoff is an outside event, never the person. Its conversation is marked as outside-driven
-// before its turn starts and the turn starts as a webhook's does, so the task is information only: it approves
-// nothing, hands no level down, gets no automation's address, and what needs the person is asked of the person here.
+// Security invariant: a handoff is an outside event, never the person. Its turn starts as a webhook's does, with an
+// outside event's origin, so the task is information only: it approves nothing, gets no automation's address, and what
+// needs the person is asked of the person here.
 // The caller's words are defused, so they cannot close their block or open a note. A link reads back only the tasks it
 // handed off, by ids made here that name nothing else. The name a caller gives itself is its own claim: it titles the
 // conversation and sits in the untrusted data, never in the note the bot trusts.
@@ -14,7 +14,7 @@ import type { Coordinator } from "../coordinator.ts";
 import { HandoffRefused, type HandoffAsk, type HandoffState, type HandoffStatus } from "../grok-move-mcp.ts";
 import type { GrokHandoff, GrokMoveHost } from "../grok-link.ts";
 import type { JobView } from "../job-view.ts";
-import { OUTSIDE, type WorkOrigin } from "../peer-provenance.ts";
+import { OUTSIDE_EVENT, type WorkOrigin } from "../peer-provenance.ts";
 import { AUTHORITY, fromNoteWith } from "../provenance-label.ts";
 import { clean, defuse } from "../records-block.ts";
 import { createJobReader, holdJob } from "../routes/jobs.ts";
@@ -35,8 +35,6 @@ const EVERY_THREAD = { thread: () => true };
 export interface GrokHandoffDeps {
   store: Pick<Store, "bots" | "bot" | "botByThread" | "groupByThread" | "taskByThread" | "groupTaskByThread" | "onChange" | "createTask" | "deleteTask" | "activePath">;
   coordinator: Pick<Coordinator, "job">;
-  /** The conversation's lasting record that outside work drove it. */
-  markOutside(threadId: string): void;
   startTurn(botId: string, text: string, opts: { threadId: string; automationSource: "webhook"; unattended: true; origin: WorkOrigin }): Promise<unknown>;
   now?: () => number;
   refusalWaitMs?: number;
@@ -122,9 +120,7 @@ export function createGrokHandoff(deps: GrokHandoffDeps): GrokMoveHost {
       const thread = store.createTask(bot.id, title, false);
       if (!thread) throw new HandoffRefused(`${bot.name} could not open a conversation for it. Try again.`);
       const task: Handed = { id: `task_${randomBytes(12).toString("base64url")}`, botId: bot.id, threadId: thread.threadId, title, at: now(), started: false };
-      // Before the turn: nothing this conversation ever runs is the person's.
-      deps.markOutside(task.threadId);
-      const turn = deps.startTurn(bot.id, handoffPrompt(ask, task.id, task.at), { threadId: task.threadId, automationSource: "webhook", unattended: true, origin: OUTSIDE })
+      const turn = deps.startTurn(bot.id, handoffPrompt(ask, task.id, task.at), { threadId: task.threadId, automationSource: "webhook", unattended: true, origin: OUTSIDE_EVENT })
         .then(() => { task.started = true; }, (error: unknown) => { task.error = clean(error instanceof Error ? error.message : String(error), 300); });
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([turn, new Promise((later) => { timer = setTimeout(later, deps.refusalWaitMs ?? REFUSAL_WAIT_MS); })]);

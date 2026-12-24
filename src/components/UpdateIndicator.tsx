@@ -30,7 +30,7 @@ export function updateIndicatorLabel(state: UpdaterState): string {
 
 /** `bar`: in the window frame's top bar, a download arrow in that bar's button look (the class given). In Advanced, a
  * framed window shows only that arrow, so the sidebar's round buttons draw nothing. In Simple the sidebar's button is
- * the one, a round blue button the size of the sidebar's icons, and the top bar leaves its arrow out while the
+ * the one, a round blue button the height of the Connect apps pill, and the top bar leaves its arrow out while the
  * sidebar is on screen (WindowFrameBar's `sidebarUpdate`). */
 export function UpdateIndicator({ className, bar }: { className?: string; bar?: string }) {
   const state = useUpdaterState();
@@ -99,7 +99,7 @@ export function UpdateIndicator({ className, bar }: { className?: string; bar?: 
           "relative flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-neutral-900 shadow-sm ring-1 ring-black/10 transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         )}
       >
-        <ArrowDown size={16} strokeWidth={2.25} aria-hidden className={cn(!ready && "animate-pulse")} />
+        <ArrowDown size={16} strokeWidth={2.25} aria-hidden className={cn(!ready && "animate-pulse motion-reduce:animate-none")} />
       </button>
       {open && <UpdateCard state={state} onClose={() => setOpen(false)} returnFocusRef={buttonRef} />}
     </div>
@@ -240,7 +240,7 @@ export function UpdateCard({
 
         {highlights.length > 0 && (
           <div className="mt-5">
-            <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">{t("update.card.whatsNew")}</h3>
+            <h3 className="text-[12px] font-medium text-ink-secondary">{t("update.card.whatsNew")}</h3>
             <ul className="mt-2 space-y-2">
               {highlights.map((line) => (
                 <li key={line} className="flex gap-2.5 text-[14px] leading-5 text-ink">
@@ -268,7 +268,7 @@ export function UpdateCard({
             aria-valuemax={100}
             aria-valuenow={percent}
           >
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${percent}%` }} />
+            <div className="ui-progress-value h-full rounded-full bg-accent" style={{ transform: `scaleX(${percent / 100})` }} />
           </div>
         )}
 

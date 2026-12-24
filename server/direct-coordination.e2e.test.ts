@@ -179,6 +179,33 @@ it("shows a tagged teammate's answer in the asker's chat under its own name", ()
   expect(said.find((message: any) => message.from?.botId === f.chief.id && message.kind === "text").requestMessageId).toBe(request.id);
 }), 45_000);
 
+it("lets a teammate the person replies to answer there itself, when the person allowed it", () => fixture(async f => {
+  await f.api(`/api/bots/${f.chief.id}`, { managedSections: [] }, "PATCH");
+  const consultClive = (message: string) => ({ steps: [{ arguments: { bot_ids: ["Clive"], message, consult: true } }], reply: "Asked Clive", resumeReply: "Nothing to add." });
+  const settled = async () => expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  f.plan[f.lead.id] = consultClive("Can we upgrade to the latest PHP version?");
+  f.plan[f.chief.id] = { reply: "Yes, the latest PHP version is fine for us." };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "@Clive can we upgrade to the latest PHP version?");
+  await settled();
+  const first = (await f.messages(f.lead.activeTaskId)).find((message: any) => message.from?.botId === f.chief.id && message.kind === "text");
+  expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).at(-1).system).not.toContain("asking these existing teammates directly");
+
+  f.plan[f.lead.id] = consultClive("Which minor version?");
+  f.plan[f.chief.id] = { reply: "8.4, the current one." };
+  f.save();
+  const sent = await f.api(`/api/bots/${f.lead.id}/messages`, { threadId: f.lead.activeTaskId, text: "Which minor version?", replyToId: first.id, tagAnswers: true });
+  expect(sent.ok).toBe(true);
+  await settled();
+  expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).some((turn: any) =>
+    turn.system.includes(`The user is asking these existing teammates directly: Clive (${f.chief.id})`))).toBe(true);
+  const said = await f.messages(f.lead.activeTaskId);
+  const reply = said.find((message: any) => message.role === "user" && message.text === "Which minor version?");
+  expect(said).toContainEqual(expect.objectContaining({ role: "bot", kind: "text", text: "8.4, the current one.",
+    from: expect.objectContaining({ botId: f.chief.id, name: "Clive" }), requestMessageId: reply.id }));
+  expect(said.filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(2);
+}), 60_000);
+
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {
   const sourceGate = join(f.session.info.dataDir, "source-ready");
   const childGate = join(f.session.info.dataDir, "child-ready");
@@ -217,7 +244,10 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   const workThread = (botId: string) => f.nodes().find((node: any) => node.botId === botId).threadId;
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, workThread(f.lead.id)));
   expect(await f.messages(f.specialist.activeTaskId)).toEqual(withHandedLine(originalSpecialist, f.specialist.id, workThread(f.specialist.id)));
-  const receipt = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  const transcript = await f.messages(f.chief.activeTaskId);
+  const request = transcript.find((message: any) => message.role === "user" && message.text?.startsWith("Please have Engineering build"));
+  const receipt = transcript.find((message: any) => message.tool?.name === "Sent to Engineering lead");
+  expect(receipt.requestMessageId).toBe(request.id);
   expect(receipt.threadRef).toMatchObject({ botId: f.lead.id, threadId: f.nodes().find((node: any) => node.botId === f.lead.id).threadId });
   expect(receipt.threadRef.threadId).not.toBe(f.lead.activeTaskId);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
@@ -667,6 +697,11 @@ it("lets a bot make one of its own threads its main thread, never a teammate's",
   expect(await mainOf(f.lead.id)).toBe(leadMain);
 }), 45_000);
 
+async function roomPostsIn(f: any, roomId: string) {
+  const room = (await f.api("/api/bots")).groups.find((group: any) => group.id === roomId);
+  return (await Promise.all(room.tasks.map((task: any) => f.messages(task.threadId)))).flat().filter((message: any) => message.peerPost);
+}
+
 it("does not treat self-opened work or an abandoned human branch as new human authority", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
@@ -695,7 +730,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   const attempt = f.evidence()[1].evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(attempt.response.result.isError).toBe(true);
   expect(attempt.response.result.content[0].text).toContain("nobody has answered");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(2);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(2);
   const secret = (await f.messages(child.threadId)).find((message: any) => message.kind === "secret");
   expect(secret).toBeDefined();
   const opening = (await f.messages(child.threadId)).find((message: any) => message.peerAsk?.botId === f.chief.id);
@@ -711,7 +746,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   await f.cli("send", "--bot", f.chief.id, "--task", child.threadId, "--text", "Now I want you to post one new update.");
   await providerFinished(5);
   expect((await childWait()).status).toBe("settled");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(3);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(3);
 }), 45_000);
 
 it("returns a nested coordinated result after Claude retries a transient provider exit", async () => {
@@ -1010,7 +1045,7 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   f.plan[f.chief.id] = { turns: [
     { steps: structuredClone(f.plan[f.chief.id].steps), reply: "Assigned to Engineering" },
-    { reply: "Noted; Engineering is still working on it" },
+    { reply: "Rome" },
     { reply: "The requested CSV export is implemented and verified" },
   ] };
   await f.start();
@@ -1018,9 +1053,9 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   const assignment = f.nodes().find((node: any) => node.parentId);
 
   await assigningTurnEnded(f);
-  const receipt = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Also make sure the export is UTF-8.", threadId: f.chief.activeTaskId });
+  const receipt = await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Separate question: what is the capital of Italy?", threadId: f.chief.activeTaskId });
   expect(receipt.queued).toBeUndefined();
-  expect(receipt.message.text).toBe("Also make sure the export is UTF-8.");
+  expect(receipt.message.text).toBe("Separate question: what is the capital of Italy?");
   await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.chief.id).length, { timeout: 20_000 }).toBe(2);
 
   const steered = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1];
@@ -1033,7 +1068,15 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
   expect((await f.wait()).status).toBe("settled");
   expect(f.nodes().every((node: any) => node.status === "completed")).toBe(true);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied")).toBe(true);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(true);
+  const lines = await f.messages(f.chief.activeTaskId);
+  const original = lines.find((message: any) => message.role === "user" && message.text.startsWith("Please have Engineering"));
+  const resumed = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[2];
+  expect(original?.id).toBeTruthy();
+  expect(lines.find((message: any) => message.text === "Rome")?.requestMessageId).toBe(receipt.message.id);
+  expect(lines.filter((message: any) => message.text === "The requested CSV export is implemented and verified")).toEqual([
+    expect.objectContaining({ requestMessageId: original.id }),
+  ]);
+  expect(told(resumed)).toContain("Finish reporting this original request");
 }), 60_000);
 
 it("parks a message behind outstanding teammate work when the bot opts in, then runs it after", () => fixture(async f => {
@@ -1192,14 +1235,13 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "hold-gate");
-  // The hold's turn starts while the assigning turn is still open, so each turn picks its plan by its own text.
   f.plan[f.chief.id] = { script: [
+    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
+    { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
     { key: "assign", match: ["Assign the check, then open an independent job"], steps: [
       { tool: "coordinate_bots", arguments: { bot_ids: [f.specialist.id], message: "Independently verify the CSV export" } },
       { tool: "start_thread", arguments: { title: "Independent hold", message: "Run the long independent check." } },
     ], reply: "Assigned the check and opened the hold" },
-    { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
-    { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
   ] };
   f.save();
   await f.cli("send", "--bot", f.chief.id, "--task", f.chief.activeTaskId, "--text", "Assign the check, then open an independent job that runs long.");
@@ -1214,6 +1256,8 @@ it("runs the owed direct follow-up while the same bot works in another thread", 
   expect(tasks.find((task: any) => task.threadId === f.chief.activeTaskId).busy).toBe(false);
   writeFileSync(gate, "");
   await expect.poll(holdBusy, { timeout: 10_000 }).toBe(false);
+  const plans = f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.planKey);
+  expect(plans.sort()).toEqual(["assign", "hold", "resume"]);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The follow-up ran while the hold worked")).toBe(true);
 }), 45_000);
 

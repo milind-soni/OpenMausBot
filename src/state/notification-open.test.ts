@@ -5,7 +5,9 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerFrame } from "../../shared/wire";
-import type { Action, AppState, BotAnnouncement } from "./store";
+import type { Action, AppState, BotAnnouncement, Message } from "./store";
+import { botShowsUnread } from "@/lib/bot-unread";
+import { openTaskRow } from "./thread-navigation";
 import { LAST_CONVERSATION_KEY } from "@/lib/last-conversation";
 
 class FixtureEventSource {
@@ -45,13 +47,15 @@ let firstBot = "other";
 let state: AppState;
 let dispatch: (action: Action) => void;
 
-const { StoreProvider, useStore, openBot, openBotRow, openThread } = await import("./store");
+const { StoreProvider, useStore, openBot, openBotRow, openThread, visibleMessages } = await import("./store");
 const { landOnSearchHit } = await import("@/lib/focus-message");
 const { threadsWhenTreeHidden } = await import("@/components/SidebarBotActivity");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { setShowThreads } = await import("@/lib/thread-preferences");
 
 let root: Root;
+let pauseSwitch: ((response: Response) => Promise<Response>) | undefined;
+let transcript: Message[] = [];
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 const stream = () => FixtureEventSource.opened.at(-1)!;
 const announcedThen = (body: unknown) => new Promise<Response>((resolve) => setTimeout(() => {
@@ -85,11 +89,14 @@ beforeAll(() => {
       if (!server.tasks!.some((task) => task.threadId === switched[1])) return Promise.resolve(json({ error: "no such task" }, 404));
       // Like store.switchTask: announce the switch, then answer with the snapshot taken then.
       server = { ...server, threadId: switched[1]! };
-      return announcedThen({ bot: { ...structuredClone(server), messages: [] } });
+      const snapshot = { bot: { ...structuredClone(server), messages: [...transcript], activeLeafId: transcript.at(-1)?.id } };
+      if (!pauseSwitch) return announcedThen(snapshot);
+      stream().send({ kind: "bot", bot: server });
+      return pauseSwitch(json(snapshot));
     }
     if (path === "/api/bots/scout/read" && init?.method === "POST") {
       const { threadId } = JSON.parse(String(init.body));
-      const tasks = server.tasks!.map((task) => task.threadId === threadId ? { ...task, unread: false } : task);
+      const tasks = server.tasks!.map((task) => task.threadId === threadId ? { ...task, unread: false, lastReadMessageId: transcript.at(-1)?.id } : task);
       server = { ...server, tasks, unread: tasks.some((task) => task.unread) };
       return announcedThen({ bot: structuredClone(server) });
     }
@@ -113,6 +120,8 @@ async function launch() {
   await settle();
 }
 beforeEach(async () => {
+  pauseSwitch = undefined;
+  transcript = [];
   firstBot = "other";
   await launch();
   expect(state.selectedId).toBe("other");
@@ -130,6 +139,136 @@ const sent = () => requests.map((request) => request.body ? `${request.path} ${r
 const reads = () => requests.filter((request) => request.path === "/api/bots/scout/read").map((request) => JSON.parse(request.body!).threadId);
 const scoutNow = () => state.bots.find((bot) => bot.id === "scout")!;
 const unread = (threadId: string) => scoutNow().tasks!.find((task) => task.threadId === threadId)!.unread;
+
+describe("live updates during a thread switch", () => {
+  const question: Message = { id: "question", role: "user", kind: "text", at: 10, text: "Status?" };
+  const reply: Message = { id: "reply", parentId: question.id, role: "bot", kind: "text", at: 20, text: "Delivered" };
+  const ids = () => visibleMessages(scoutNow()).map((message) => message.id);
+  const flush = () => flushSync(() => dispatch({ type: "connected", value: true }));
+
+  async function begin(threadId: string, answered = false) {
+    await threadsShown(true);
+    transcript = answered ? [question, reply] : [question];
+    server = { ...server, unread: answered, tasks: server.tasks!.map((task) => ({ ...task, unread: answered && task.threadId === threadId })) };
+    for (const message of transcript) stream().send({ kind: "message", threadId, message });
+    stream().send({ kind: "bot", bot: server });
+    flush();
+    const captured = Promise.withResolvers<Response>();
+    const gate = Promise.withResolvers<Response>();
+    pauseSwitch = (response) => {
+      captured.resolve(response);
+      pauseSwitch = undefined;
+      return gate.promise;
+    };
+    flushSync(() => dispatch({ type: "switchTask", botId: "scout", threadId }));
+    const snapshot = await captured.promise;
+    flush();
+    expect(scoutNow().switchingTo).toBe(threadId);
+    return async (response = snapshot) => {
+      gate.resolve(response);
+      await vi.waitFor(() => expect(scoutNow().switchingTo).toBeUndefined());
+    };
+  }
+
+  it.each([["left-behind", true], ["left-behind", false], ["finished", true]] as const)(
+    "shows the unread reply in %s when the switch response comes after the reply: %s", async (threadId, late) => {
+      const finish = await begin(threadId);
+      flushSync(() => dispatch({ type: "select", id: "other" }));
+      if (!late) await finish();
+      transcript.push(reply);
+      stream().send({ kind: "message", threadId, message: reply });
+      flush();
+      if (threadId === "left-behind") expect(ids()).toEqual(["question", "reply"]);
+      if (late) await finish();
+      server = { ...server, unread: true, tasks: server.tasks!.map((task) => task.threadId === threadId ? { ...task, unread: true, updatedAt: 20 } : task) };
+      stream().send({ kind: "bot", tasksPartial: true, bot: { ...server, tasks: server.tasks!.filter((task) => task.threadId === threadId) } });
+      flush();
+      expect(botShowsUnread(scoutNow())).toBe(true);
+      expect(reads()).toEqual([]);
+      flushSync(() => openTaskRow(dispatch, scoutNow(), threadId));
+      expect(scoutNow().threadId).toBe(threadId);
+      expect(reads()).toEqual([threadId]);
+      expect(unread(threadId)).toBe(false);
+      expect(ids()).toEqual(["question", "reply"]);
+    },
+  );
+
+  it("keeps the acknowledged read cursor after leaving before the snapshot lands", async () => {
+    const finish = await begin("left-behind", true);
+    await vi.waitFor(() => expect(scoutNow().tasks![0].lastReadMessageId).toBe("reply"));
+    expect(unread("left-behind")).toBe(false);
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await finish();
+    expect(botShowsUnread(scoutNow())).toBe(false);
+    expect(scoutNow().tasks![0].lastReadMessageId).toBe("reply");
+    flushSync(() => openTaskRow(dispatch, scoutNow(), "left-behind"));
+    expect(reads()).toEqual(["left-behind"]);
+    expect(ids()).toEqual(["question", "reply"]);
+  });
+
+  it.each(["reply", "manual mark"])("keeps a later unread %s after the read", async (source) => {
+    const threadId = "left-behind";
+    const finish = await begin(threadId, true);
+    await vi.waitFor(() => expect(scoutNow().tasks![0].lastReadMessageId).toBe("reply"));
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    const heldUnread = source === "manual mark" ? "reply" : undefined;
+    if (!heldUnread) stream().send({ kind: "message", threadId, message: { ...reply, id: "later", parentId: "reply", at: 30 } });
+    const task = { ...server.tasks![0], unread: true, heldUnread, updatedAt: heldUnread ? 20 : 30 };
+    stream().send({ kind: "bot", tasksPartial: true, bot: { ...server, unread: true, tasks: [task] } });
+    flush();
+    await finish();
+    expect(botShowsUnread(scoutNow())).toBe(true);
+    expect(scoutNow().tasks![0].lastReadMessageId).toBe("reply");
+    expect(scoutNow().tasks![0].heldUnread).toBe(heldUnread);
+    expect(ids()).toEqual(heldUnread ? ["question", "reply"] : ["question", "reply", "later"]);
+  });
+
+  it.each([false, true])("keeps the snapshot reply unless a later branch is selected (later switch: %s)", async (switchAgain) => {
+    const threadId = "left-behind";
+    const finish = await begin(threadId, true);
+    const branch = { ...reply, id: "B", at: 30 };
+    const child = { ...reply, id: "C", parentId: "B", at: 40 };
+    stream().send({ kind: "message", threadId, message: branch });
+    stream().send({ kind: "thread", threadId, activeLeafId: "B" });
+    stream().send({ kind: "message", threadId, message: child });
+    flush();
+    expect(ids()).toEqual(["question", "B", "C"]);
+    const snapshot = json({ bot: { ...server, messages: [question, reply, branch, child], activeLeafId: "C" } });
+    if (switchAgain) {
+      stream().send({ kind: "thread", threadId, activeLeafId: reply.id });
+      stream().send({ kind: "message", threadId, message: child });
+      flush();
+    }
+    await finish(snapshot);
+    expect(scoutNow().messages.map((message) => message.id)).toEqual(["question", "reply", "B", "C"]);
+    expect(ids()).toEqual(switchAgain ? ["question", "reply"] : ["question", "B", "C"]);
+  });
+
+  it("replays patches and the selected branch in order without duplicating messages", async () => {
+    const threadId = "left-behind";
+    const finish = await begin(threadId);
+    stream().send({ kind: "message", threadId, message: reply });
+    stream().send({ kind: "message", threadId, message: reply });
+    stream().send({ kind: "message", threadId, message: { ...reply, id: "alternate" } });
+    stream().send({ kind: "message.patch", threadId, message: { ...reply, id: "alternate", text: "Updated" } });
+    stream().send({ kind: "thread", threadId, activeLeafId: "alternate" });
+    flush();
+    await finish();
+    expect(scoutNow().messages.map((message) => message.id)).toEqual(["question", "reply", "alternate"]);
+    expect(ids()).toEqual(["question", "alternate"]);
+    expect(visibleMessages(scoutNow()).at(-1)?.text).toBe("Updated");
+  });
+
+  it("keeps the live reply and drops pending replay on a failed switch", async () => {
+    const threadId = "left-behind";
+    const finish = await begin(threadId);
+    stream().send({ kind: "message", threadId, message: reply });
+    flush();
+    await finish(json({ error: "no such task" }, 404));
+    expect(ids()).toEqual(["question", "reply"]);
+    expect(state.backgroundThreadEvents[threadId]).toBeUndefined();
+  });
+});
 
 async function followNotification() {
   const frame: ServerFrame = { kind: "notify", notification: { id: "n1", at: 1, read: false, kind: "done", botId: "scout", botName: "Scout", threadId: "finished", title: "Scout finished", body: "Side job done." } };

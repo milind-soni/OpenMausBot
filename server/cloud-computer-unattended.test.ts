@@ -78,6 +78,7 @@ async function world(watched = false) {
   const { createBoatRecovery } = await import("./boat-recovery.ts");
   const { cloudComputerCounters, createCloudComputerCounters } = await import("./cloud-computer-counters.ts");
   const { createRunComputerGate } = await import("./host/cloud-computer-run-gate.ts");
+  const { createCloudComputerLifecycle } = await import("./host/cloud-computer-lifecycle.ts");
   const { RoutineManager } = await import("./routines.ts");
 
   const dir = mkdtempSync(join(tmpdir(), "omb-unattended-"));
@@ -99,9 +100,10 @@ async function world(watched = false) {
     cfg: () => cfg, tell: (_owner, line) => told.push(line), log: (line) => logged.push(line), file: join(dir, "boat-replacements.json"),
     now, health, pollMs: 5, recheckMs: 20, readiness, autoReplace: () => false, personActive: () => watched,
   });
+  const lifecycle = createCloudComputerLifecycle({ cfg: () => cfg, log: (line) => logged.push(line), file: join(dir, "cloud-computer-lifecycle.json") });
   let manager: InstanceType<typeof RoutineManager>;
   const gate = createRunComputerGate({
-    computerOf: () => BOT, find: (owner) => boat.findBoat(cfg, owner), wake: (owner, budgetMs) => boat.readyBoat(cfg, owner, budgetMs),
+    computerOf: () => BOT, find: (owner) => boat.findBoat(cfg, owner), wake: (owner, machine, budgetMs) => lifecycle.wake(owner, machine, budgetMs),
     awaitAnswer: (boxId, opts) => readiness.awaitAnswer(cfg, boxId, opts), verdict: (owner, since) => recovery.verdict(owner, since),
     recoveryState: (owner) => recovery.status(owner)?.state ?? null, used: () => {},
     routineOf: (botId, threadId) => { const run = manager.activeRunForBot(botId); return run?.threadId === threadId ? run.routineId : null; },

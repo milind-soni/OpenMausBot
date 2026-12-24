@@ -484,6 +484,7 @@ function render(s) {
 
   el("devices").innerHTML =
     "<h2>Paired devices</h2>" +
+    // An empty list from an unreadable file must not read as "nothing paired".
     (s.devices.length
       ? "<ul>" + s.devices.map((d) =>
           "<li><div class='grow'><div class=name>" + esc(d.name) + "</div>" +
@@ -493,7 +494,9 @@ function render(s) {
           "<button data-browser='" + esc(d.id) + "' data-browser-allowed='" + (d.browserControlAccess ? "1" : "0") + "'>" +
           (d.browserControlAccess ? "Browser control on" : "Allow browser control") + "</button></div>" +
           "<button data-revoke='" + esc(d.id) + "'>Remove</button></li>").join("") + "</ul>"
-      : "<p class=dim>No phones are paired yet.</p>");
+      : s.devicesUnreadable
+        ? "<p class=dim>The list of paired phones could not be read.</p>"
+        : "<p class=dim>No phones are paired yet.</p>");
 
   el("start")?.addEventListener("click", async () => render(await api("/pairing", "POST")));
   el("cancel")?.addEventListener("click", async () => render(await api("/pairing", "DELETE")));

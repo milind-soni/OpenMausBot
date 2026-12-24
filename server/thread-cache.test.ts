@@ -51,6 +51,42 @@ describe("Store message cache", () => {
     expect({ messages: after, leaf: store.activeLeaf(bot.threadId), path: store.activePath(bot.threadId) }).toEqual(snapshot);
   });
 
+  it("returns independent paths and follows earlier leaves after a reply changes parent", () => {
+    const store = new Store(selection);
+    const { threadId } = store.createBot({}, { seedMessages: false });
+    const first = store.appendMessage(threadId, { role: "user", kind: "text", text: "first" });
+    const reply = store.appendMessage(threadId, { role: "bot", kind: "text", text: "reply", turnId: "old" });
+    const last = store.appendMessage(threadId, { role: "bot", kind: "text", text: "last", turnId: "new" });
+    const path = store.activePath(threadId);
+    expect(path.pop()).toBe(last);
+    expect(store.activePath(threadId)).toEqual([first, reply, last]);
+    expect(store.activePath(threadId, reply.id)).toEqual([first, reply]);
+    expect(store.activePath(threadId, "missing")).toEqual([]);
+
+    const moved = store.patchMessage(threadId, last.id, { parentId: first.id })!;
+    expect(store.activePath(threadId)).toEqual([first, moved]);
+    expect(store.markTerminalAssistantMessage(threadId, "old")).toBeNull();
+    expect(store.markTerminalAssistantMessage(threadId, "new")?.id).toBe(last.id);
+    expect(store.activePath(threadId, reply.id)).toEqual([first, reply]);
+  });
+
+  it("respects a stored earlier leaf, a new sibling and a parent inserted after its children", () => {
+    const store = new Store(selection);
+    const { id, threadId } = store.createBot({}, { seedMessages: false });
+    const first = store.appendMessage(threadId, { role: "user", kind: "text", text: "first" });
+    const reply = store.appendMessage(threadId, { role: "bot", kind: "text", text: "reply", turnId: "old" });
+    const other = store.createTask(id, "Other", false)!;
+    store.importTranscript(other.threadId, [first, reply], first.id);
+    expect(store.activePath(other.threadId)).toEqual([first]);
+    expect(store.markTerminalAssistantMessage(other.threadId, "old")).toBeNull();
+    const sibling = store.appendMessage(other.threadId, { role: "bot", kind: "text", text: "retry" });
+    expect(store.activePath(other.threadId)).toEqual([first, sibling]);
+    const inserted = store.insertMessageAfter(other.threadId, first.id, { role: "bot", kind: "text", text: "note" });
+    const ids = (leaf?: string) => store.activePath(other.threadId, leaf).map((m) => m.id);
+    expect(ids()).toEqual([first.id, inserted.id, sibling.id]);
+    expect(ids(reply.id)).toEqual([first.id, inserted.id, reply.id]);
+  });
+
   it("keeps a conversation someone used within the idle window", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Recent" });

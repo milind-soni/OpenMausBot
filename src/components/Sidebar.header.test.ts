@@ -19,29 +19,24 @@ const fixture = vi.hoisted(() => ({
   hostLabel: undefined as string | undefined,
   rail: null as { available: boolean; hidden: boolean } | null,
   updater: null as UpdaterState | null,
-  filesReady: false,
-  automationsNeedYou: false,
 }));
 
 vi.mock("@/lib/updater", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/updater")>(),
   useUpdaterState: () => fixture.updater,
 }));
-vi.mock("@/lib/cloud-files", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/cloud-files")>(),
-  useCloudFilesReady: () => fixture.filesReady,
-}));
-vi.mock("./SidebarFooterNav", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./SidebarFooterNav")>(),
-  useAutomationsNeedYou: () => fixture.automationsNeedYou,
-}));
 
 vi.mock("@/lib/sidebar-preferences", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/sidebar-preferences")>(),
   useSidebarDensity: () => fixture.density,
 }));
+// Simple on a desktop keeps the sidebar open, or draws its rail, by the window edge's Keep open: here as the density says.
+vi.mock("@/lib/edge-pull", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/edge-pull")>(),
+  useEdgePull: () => ({ open: { top: false, left: false, right: false }, pinned: { top: false, left: fixture.density === "comfortable", right: false }, arming: null }),
+}));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {} }));
+vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, railTabsSupported: () => false }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => {
@@ -65,8 +60,6 @@ beforeEach(() => {
   fixture.hostLabel = undefined;
   fixture.rail = null;
   fixture.updater = null;
-  fixture.filesReady = false;
-  fixture.automationsNeedYou = false;
   vi.stubGlobal("window", { innerWidth: 1280, location: { protocol: "http:", search: "" } });
   setLocale("en");
 });
@@ -92,9 +85,10 @@ describe("sidebar header", () => {
     fixture.advanced = false;
     fixture.density = density;
     const html = render();
-    expect(html).toContain('aria-label="Inbox"');
+    // The rail of faces carries neither: they come with the sidebar it pulls in.
+    if (density === "comfortable") { expect(html).toContain('aria-label="Inbox"'); expect(html).toContain('aria-label="New or share"'); }
+    else { expect(html).not.toContain('aria-label="Inbox"'); expect(html).not.toContain('aria-label="New or share"'); }
     expect(html).not.toContain('aria-label="Active Threads"');
-    expect(html).toContain('aria-label="New or share"');
     expect(html).not.toMatch(collapse);
     expect(html, "the edge that is dragged, open or as avatars, so the avatars are never a dead end").toMatch(/role="separator" aria-label="Resize sidebar"/);
   });
@@ -155,30 +149,32 @@ describe("sidebar top row", () => {
     expect(html.match(/Switch server:/g)).toHaveLength(1);
   });
 
-  it.each(["mac-inset", "win-caption"] as const)("in Simple mode on %s keeps only the top corner: plain Inbox, search and + at its right end, no drag region, no server pill, nothing on the edge", (windowChrome) => {
+  it.each(["mac-inset", "win-caption"] as const)("in Simple mode on %s leads with the search pill, with round Inbox and a filled + at its right end: no drag region, no server pill, nothing on the edge", (windowChrome) => {
     fixture.advanced = false;
     fixture.windowChrome = windowChrome;
     desktop();
     const html = render();
     const row = topRow(html);
-    expect(row, "the bot tiles rise into the rest of the corner: no drag region, no clicks but the buttons'").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bpointer-events-none\b[^"]*\bh-\[40px\][^"]*\bitems-start\b[^"]*">/);
-    expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["justify-end", "px-1.5", "pt-1.5"]));
+    expect(row, "the window frame's bar drags the window: no drag region here").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bh-12\b[^"]*">/);
+    expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["items-center", "ps-5", "pe-3"]));
+    expect(classesOf(row, "data-sidebar-top-slot")).toEqual(expect.arrayContaining(["me-2", "min-w-0", "flex-1"]));
+    expect(row).toMatch(/data-sidebar-top-slot="true"[^>]*><div data-sidebar-search-pill="true" class="[^"]*\bh-9\b[^"]*\brounded-full\b[^"]*\bbg-ink\/\[0\.06\][^"]*\bfocus-within:ring-focus\b[^"]*"><svg[^>]*width="16"[\s\S]*?<\/svg><input[^>]*placeholder="Search" aria-label="Search bots and messages"/);
     expect(row).not.toContain("data-workspace-switcher");
     expect(html).not.toContain("Switch server:");
     const { lights, slot, buttons } = order(row);
     expect(lights).toBe(-1);
     expect(buttons).toBeGreaterThan(slot);
-    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "pointer-events-auto", "gap-1"]));
-    expect(row.slice(buttons).match(/<button/g)).toHaveLength(3);
-    expect(row.slice(buttons).indexOf("data-sidebar-inbox"), "Inbox first").toBeLessThan(row.slice(buttons).indexOf("data-sidebar-search-toggle"));
-    expect(row).toMatch(/data-sidebar-inbox="0" aria-label="Inbox" title="Inbox" aria-pressed="false" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\btext-ink-secondary\b/);
-    expect(html.match(/data-sidebar-inbox=/g), "no Inbox row under the corner").toHaveLength(1);
-    expect(row).toMatch(/data-sidebar-search-toggle="true" aria-label="Search bots and messages" aria-expanded="false" title="Search bots and messages" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\btext-ink-secondary\b/);
-    expect(row, "no round box round either").not.toContain("bg-composer");
-    expect(html).toMatch(/aria-label="New or share" class="[^"]*\bsize-8\b[^"]*\brounded-lg\b/);
+    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "gap-2"]));
+    expect(row.slice(buttons).match(/<button(?![^>]*data-keep-open)/g), "Keep open, then Inbox and +").toHaveLength(2);
+    expect(row.slice(buttons)).toMatch(/^[^>]*>\s*<button type="button" data-keep-open="left"/);
+    expect(row).toMatch(/data-sidebar-inbox="0"[^>]*aria-label="Inbox"[^>]*class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
+    expect(html.match(/data-sidebar-inbox/g), "the round button stands in for the Inbox row").toHaveLength(1);
+    expect(row).not.toContain("data-sidebar-search-toggle");
+    expect(html, "New is neutral like Inbox, not a filled button").toMatch(/aria-label="New or share" class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
+    expect(html).not.toMatch(/aria-label="New or share" class="[^"]*\bbg-accent\b/);
     expect(html).not.toContain("data-sidebar-edge-toggle");
     expect(html).not.toContain('title="Active Threads"');
-    expect(html).not.toContain("data-sidebar-search-pill");
+    expect(html.match(/data-sidebar-search-pill/g)).toHaveLength(1);
   });
 
   it.each([["win-caption", "Windows"], ["native", "Linux"]] as const)(
@@ -218,7 +214,7 @@ describe("sidebar top row", () => {
     expect(classesOf(render(), "data-traffic-light-space"), "the column of avatars keeps a strip above for them").toEqual(["h-5", "w-full"]);
   });
 
-  it("steps Simple's round buttons down to the thread tabs band's 32px, on the same 30px centre line", () => {
+  it("keeps Simple's 32px round buttons on the centre line of the rail's button, at its own size or the thread tabs band's 32px", () => {
     fixture.windowChrome = "mac-inset";
     fixture.windowFrame = false;
     fixture.rail = { available: true, hidden: false };
@@ -227,10 +223,11 @@ describe("sidebar top row", () => {
     const html = render();
     const row = html.slice(html.indexOf("data-sidebar-top-row"), html.indexOf(">", html.indexOf('aria-label="New or share"')));
     expect(row).toMatch(/^data-sidebar-top-row="simple"/);
-    expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-start", "pt-3"]));
-    const round = [...row.matchAll(/<button[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
-    expect(round.length, "the rail's button, inbox, search and +").toBe(4);
-    for (const classes of round) expect(classes).toContain("size-9");
+    expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-center", "py-3"]));
+    const round = [...row.matchAll(/<button(?![^>]*data-keep-open)[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
+    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Back, Forward, Inbox and +").toEqual(["size-9", "size-8", "size-8", "size-8", "size-8"]);
+    expect(row, "no room beside the traffic lights: the pill takes its own line under the row").not.toContain("data-sidebar-search-pill");
+    expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div data-sidebar-search-pill="true"/);
     expect(row).toMatch(/data-rail-toggle/);
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
     const beside = ':root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"]';
@@ -256,7 +253,7 @@ describe("sidebar top row", () => {
     expect(buttons).toBeGreaterThan(spacer);
   });
 
-  it("collapses Simple mode to a rail: inbox, search and + on top (the frame's top bar holds the lights), nothing on the edge, and Apps, Automations and the account at the foot", () => {
+  it("collapses Simple mode to a rail of faces: no search or + (they come with the sidebar it pulls in), nothing on the edge, Apps and the account at the foot", () => {
     fixture.advanced = false;
     fixture.density = "icons";
     fixture.windowChrome = "mac-inset";
@@ -266,11 +263,9 @@ describe("sidebar top row", () => {
     expect(top).not.toContain("data-traffic-light-space");
     expect(top).not.toContain("data-sidebar-top-buttons");
     expect(top).not.toContain("data-workspace-switcher");
-    expect(top.indexOf("data-sidebar-inbox")).toBeGreaterThan(-1);
-    expect(top.indexOf("data-sidebar-inbox")).toBeLessThan(top.indexOf('aria-label="Search bots and messages"'));
-    expect(top.indexOf('aria-label="Search bots and messages"')).toBeLessThan(top.indexOf('aria-label="New or share"'));
-    expect(top).toMatch(/data-sidebar-rail-top="true" class="flex flex-col items-center gap-1 pt-1"/);
-    expect(top).toMatch(/aria-label="New or share" class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
+    expect(top, "the search pill waits, hidden, for the sidebar the rail pulls in").not.toMatch(/<button[^>]*aria-label="Search bots and messages"/);
+    expect(top).not.toContain('aria-label="New or share"');
+    expect(top).not.toContain("data-sidebar-rail-top");
     const foot = html.slice(html.indexOf("data-sidebar-rail-footer"));
     const at = (marker: string) => {
       const index = foot.indexOf(marker);
@@ -279,19 +274,12 @@ describe("sidebar top row", () => {
     };
     expect(html).not.toContain("data-sidebar-edge-toggle");
     expect(foot).not.toContain('aria-label="Search bots and messages"');
-    const positions = [
-      at('data-sidebar-nav="apps"'),
-      at('data-sidebar-quiet="automations"'),
-      at("data-sidebar-account"),
-    ];
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(foot).toMatch(/data-sidebar-quiet-bar="" class="[^"]*\bflex-col\b/);
-    expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*aria-label="Connect apps"[^>]*class="[^"]*\bsize-9\b[^"]*"><svg[^>]*lucide-puzzle/);
+    expect(at('data-sidebar-nav="apps"')).toBeLessThan(at("data-sidebar-account"));
     expect(foot).not.toContain("data-workspace-switcher");
     expect(foot).not.toContain('data-sidebar-nav="automations"');
     expect(foot).not.toContain('data-sidebar-nav="team-map"');
     expect(html).not.toContain("Switch server:");
-    expect(html.match(/aria-label="New or share"/g)).toHaveLength(1);
+    expect(html).not.toContain('aria-label="New or share"');
   });
 
   it("stacks the icons rail unchanged and keeps the icon-only switcher beneath it", () => {
@@ -321,22 +309,13 @@ describe("the button that hides and shows the window's rail of places", () => {
     fixture.rail = { available: true, hidden: false };
   });
 
-  it("moves to the window frame's top bar on macOS and Windows, but for Simple's corner, where it leads the row", () => {
+  it("moves to the window frame's top bar on macOS and Windows: no row of the sidebar holds it", () => {
     for (const windowChrome of ["mac-inset", "win-caption"] as const) {
       fixture.windowChrome = windowChrome;
       for (const [advanced, density] of [[true, "comfortable"], [false, "comfortable"], [true, "icons"], [false, "icons"]] as const) {
         fixture.advanced = advanced;
         fixture.density = density;
-        const html = render(), label = `${windowChrome}, ${advanced ? "Advanced" : "Simple"}, ${density}`;
-        if (advanced || density === "icons") {
-          expect(html, label).not.toContain("data-rail-toggle");
-          continue;
-        }
-        const corner = html.slice(html.indexOf('data-sidebar-top-row="corner"'), html.indexOf("data-sidebar-top-buttons"));
-        expect(corner.indexOf("data-rail-toggle"), label).toBeGreaterThan(-1);
-        expect(corner.indexOf("data-rail-toggle"), label).toBeLessThan(corner.indexOf("data-sidebar-top-slot"));
-        expect(toggle(corner), "the corner's look, and it takes clicks in a corner that otherwise does not").toMatch(/class="[^"]*\bsize-8\b[^"]*\brounded-lg\b[^"]*\bpointer-events-auto\b/);
-        expect(corner).toMatch(/data-rail-toggle="true"[^>]*><svg aria-hidden="true" width="18" height="18"/);
+        expect(render(), `${windowChrome}, ${advanced ? "Advanced" : "Simple"}, ${density}`).not.toContain("data-rail-toggle");
       }
     }
   });
@@ -368,7 +347,7 @@ describe("the button that hides and shows the window's rail of places", () => {
     expect(toggle(column)).toMatch(/class="[^"]*\bsize-\[46px\][^"]*\brounded-xl\b/);
     fixture.advanced = false;
     const rail = render();
-    expect(rail.indexOf("data-rail-toggle")).toBeLessThan(rail.indexOf("data-sidebar-rail-top"));
+    expect(rail.indexOf("data-rail-toggle")).toBeLessThan(rail.indexOf("data-sidebar-rail-footer"));
     expect(toggle(rail)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
   });
 
@@ -412,7 +391,7 @@ describe("sidebar head and foot", () => {
 });
 
 describe("sidebar foot in Simple mode", () => {
-  it("puts the account avatar then quiet Apps, Automations and Published apps icons in the foot, with Team map in the account menu", () => {
+  it("puts the account avatar then the Connect apps pill in the foot, with Automations and Team map in the account menu", () => {
     fixture.advanced = false;
     const html = render();
     const foot = html.slice(html.indexOf('data-glass-bar="bottom"'));
@@ -420,53 +399,32 @@ describe("sidebar foot in Simple mode", () => {
     expect(html).not.toContain('data-sidebar-nav="automations"');
     expect(html).not.toContain('data-sidebar-nav="team-map"');
     expect(html.match(/data-sidebar-nav="apps"/g)).toHaveLength(1);
-    const positions = [foot.indexOf("data-sidebar-account"), foot.indexOf('data-sidebar-nav="apps"'), foot.indexOf('data-sidebar-quiet="automations"'), foot.indexOf('data-sidebar-quiet="published-apps"')];
-    expect(Math.min(...positions)).toBeGreaterThan(-1);
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*aria-label="Connect apps"/);
-    expect(foot).toMatch(/data-tour="nav-automations" data-sidebar-quiet="automations" aria-label="Automations"[^>]*class="[^"]*\bsize-9\b[^"]*\btext-ink-secondary\b/);
-    expect(foot).not.toContain("data-app-face=");
+    expect(foot.indexOf("data-sidebar-account")).toBeGreaterThan(-1);
+    expect(foot.indexOf("data-sidebar-account")).toBeLessThan(foot.indexOf('data-sidebar-nav="apps"'));
+    expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*>(<[^>]*>)*Connect apps</);
+    expect(foot.match(/data-app-face="/g)).toHaveLength(3);
+    expect(foot).not.toContain("data-sidebar-quiet");
   });
 
-  const quietBar = (html: string) => {
-    const start = html.indexOf('data-sidebar-quiet-bar=""');
-    expect(start).toBeGreaterThan(-1);
-    return html.slice(start, html.indexOf("</nav>", start));
-  };
-
-  it.each([
-    ["foot", "comfortable"],
-    ["rail", "icons"],
-  ] as const)("ends the quiet bar in the %s with the update button once an update is downloaded", (_place, density) => {
+  it("puts the update button after the Connect apps pill in the foot once an update is downloaded", () => {
     fixture.advanced = false;
-    fixture.density = density;
     expect(render()).not.toContain("data-update-indicator");
     fixture.updater = { status: "downloaded", version: "9.9.9" } as UpdaterState;
-    const bar = quietBar(render());
-    const update = bar.indexOf('data-update-indicator="downloaded"');
-    expect(update).toBeGreaterThan(bar.indexOf('data-sidebar-quiet="published-apps"'));
-    expect(bar.indexOf('data-sidebar-quiet="published-apps"')).toBeGreaterThan(-1);
-  });
-
-  it("opens Files from the quiet bar in place of Published apps once files are ready", () => {
-    fixture.advanced = false;
-    expect(quietBar(render())).not.toContain('data-sidebar-quiet="files"');
-    fixture.filesReady = true;
-    const bar = quietBar(render());
-    expect(bar).toContain('data-sidebar-quiet="files"');
-    expect(bar).not.toContain('data-sidebar-quiet="published-apps"');
-  });
-
-  it("puts automations that need you on the Automations icon, with its words in the label, and not on the avatar", () => {
-    fixture.advanced = false;
-    fixture.automationsNeedYou = true;
     const html = render();
-    const automations = html.slice(html.indexOf('data-sidebar-quiet="automations"'), html.indexOf("</button>", html.indexOf('data-sidebar-quiet="automations"')));
-    expect(automations).toContain('aria-label="Automations · Automations need you"');
-    expect(automations).toMatch(/aria-hidden="true" class="[^"]*\bbg-danger\b/);
-    expect(html.match(/Automations need you/g), "the icon's label and title only").toHaveLength(2);
-    const account = html.slice(html.lastIndexOf("<button", html.indexOf("data-sidebar-account")), html.indexOf("</button>", html.indexOf("data-sidebar-account")));
-    expect(account).not.toContain("bg-danger");
+    const foot = html.slice(html.indexOf('data-glass-bar="bottom"'));
+    expect(foot.indexOf('data-sidebar-nav="apps"')).toBeGreaterThan(-1);
+    expect(foot.indexOf('data-update-indicator="downloaded"')).toBeGreaterThan(foot.indexOf('data-sidebar-nav="apps"'));
+  });
+
+  it("stacks Connect apps, the update button and the account at the rail's foot", () => {
+    fixture.advanced = false;
+    fixture.density = "icons";
+    fixture.updater = { status: "downloaded", version: "9.9.9" } as UpdaterState;
+    const html = render();
+    const foot = html.slice(html.indexOf("data-sidebar-rail-footer"));
+    const positions = [foot.indexOf('data-sidebar-nav="apps"'), foot.indexOf('data-update-indicator="downloaded"'), foot.indexOf("data-sidebar-account")];
+    expect(Math.min(...positions)).toBeGreaterThan(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
   it("keeps one Automations row in the foot and no Routines row in Advanced mode, and still one Apps", () => {

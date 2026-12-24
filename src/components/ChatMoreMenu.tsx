@@ -1,6 +1,8 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, Settings, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Check, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, Pin, PinOff, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
+import { currentInbox, doneInboxRow, useInboxView } from "@/state/inbox";
+import { wordsAsk } from "./inbox/inbox-view";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -30,12 +32,21 @@ import { tasksOfSide } from "@/state/team-side";
 import { openConversationDialog, shareChoices } from "./conversation-share/conversation-share";
 import { PUBLISH_ITEM, usePublishItem } from "./publish-template";
 import { api } from "@/state/api";
+import { isPlaceId } from "@/lib/place-chat";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+
+function waitingReport(bot: Bot, view: ReturnType<typeof currentInbox>) {
+  if (!view || bot.switchingTo || bot.activity !== "waiting-on-you") return;
+  const asks = view.rows.filter(row => row.tab === "needs-you" && row.origin?.botId === bot.id && row.origin.threadId === bot.threadId);
+  const [row] = asks;
+  return asks.length === 1 && row && !row.origin?.groupId && !row.replies && wordsAsk(row) ? row : undefined;
+}
 
 /** One item list for the chat's ⋯ menu wherever it sits; it lists the threads whenever the sidebar hides them. The
  * Simple bot panel draws the same items as rows, and its Share button holds Publish and the two that export. */
 export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: SidebarMenuItem[]; on: boolean } {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
+  const report = waitingReport(bot, useInboxView());
   const messages = useMemo(() => visibleMessages(bot), [bot]);
   const state = useStoreSelector((s) => ({ activityOpen: s.activityOpen, computerOpen: s.computerOpen, inspectorOpen: s.inspectorOpen, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
@@ -52,7 +63,9 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       .catch(() => setReview({ state: "failed" }));
   };
   const remoteClient = window.ogb?.remoteClient?.active === true;
-  const usage = usageSummary(bot, state.instances);
+  // A bot of another place open in place: what this menu would show or open of this computer's own is left out.
+  const placed = isPlaceId(profile.id);
+  const usage = placed ? null : usageSummary(bot, state.instances);
   const hasMessages = messages.length > 0;
   const contextAction = useContextAction();
   const atFreshStart = messages.at(-1)?.compaction?.fresh === true;
@@ -65,7 +78,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
   const canSetMain = ownerOrAdmin === true && !remoteClient && openTask !== undefined
     && !openTask.routineRunId && !openTask.private && !openTask.openedBy && !isArchived(openTask);
   const isMain = bot.threadId === profile.mainThreadId;
-  const publish = usePublishItem(profile);
+  const publishHere = usePublishItem(profile), publish = placed ? null : publishHere;
   const shareItems: SidebarMenuItem[] = [
     ...(publish ? [publish] : []),
     ...(sharing.team ? [{ key: "share-team", label: t("conversationShare.withTeam"), icon: <Users size={16} />,
@@ -92,7 +105,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       label: t("model.simple.model"),
       icon: <Cpu size={16} />,
       value: modelName,
-      trailing: <UsageBars engine={selection?.instanceId} hover={false} />,
+      trailing: <UsageBars engine={selection?.instanceId} model={selection?.model} hover={false} />,
       onSelect: () => openBotSettings(dispatch, "model"),
     } satisfies SidebarMenuItem]),
     {
@@ -113,6 +126,14 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <ShortcutHint id="find-conversation" />,
       onSelect: () => requestChatFind(bot.threadId),
     },
+    ...(report ? [{
+      key: "mark-done",
+      label: t("chat.markDone"),
+      icon: <Check size={16} />,
+      onSelect: () => {
+        if (waitingReport(bot, currentInbox())?.id === report.id) doneInboxRow(report);
+      },
+    }] : []),
     ...phoneScreen,
     ...(showThreads || side === "team" ? [] : [{
       key: "new-thread",
@@ -128,7 +149,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       key: "threads",
       ...(side === "team" ? { heading: t("task.list"), separatorBefore: true } : {}),
       label: t("task.switch"),
-      icon: <MessagesSquare size={16} />,
+      icon: <List size={16} />,
       value: String(threads.length),
       submenu: threads.map((task) => ({
         key: `thread:${task.threadId}`,
@@ -148,7 +169,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       trailing: <ShortcutHint id="start-fresh" />,
       onSelect: () => contextAction.run(`/api/bots/${profile.id}/start-fresh`, { threadId: bot.threadId }),
     },
-    ...(reviewOn ? [{
+    ...(reviewOn && !placed ? [{
       key: "review-now",
       label: t("chat.reviewNow"),
       icon: <GraduationCap size={16} />,
@@ -165,6 +186,12 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       disabled: isMain,
       title: isMain ? t("sidebar.bot.simple.isMainThread") : undefined,
       onSelect: () => threadRowActions(profile.id, dispatch).onSetMain({ threadId: bot.threadId }),
+    } satisfies SidebarMenuItem] : []),
+    ...(openTask && !placed && !bot.switchingTo && profile.yourAccess !== "view" ? [{
+      key: "pin-thread",
+      label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
+      icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,
+      onSelect: () => threadRowActions(profile.id, dispatch).onPin(openTask, openTask.pinned !== true),
     } satisfies SidebarMenuItem] : []),
     ...shareItems,
     {
@@ -205,7 +232,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       active: state.activityOpen,
       separatorBefore: !usage,
       onSelect: () => dispatch({ type: "toggleActivity" }),
-    } satisfies SidebarMenuItem, {
+    } satisfies SidebarMenuItem, ...(placed ? [] : [{
       key: "inspector",
       label: t("chat.inspector"),
       icon: <Bug size={16} />,
@@ -213,7 +240,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       // Simple mode keeps Activity and Inspector together, as the panel's menu draws them.
       separatorBefore: advanced,
       onSelect: () => dispatch({ type: "toggleInspector" }),
-    } satisfies SidebarMenuItem]),
+    } satisfies SidebarMenuItem])]),
   ];
   return { items, on: findOpen || state.inspectorOpen || state.activityOpen };
 }
@@ -233,7 +260,7 @@ function RoundChatMoreMenu({ bot, phoneHeader }: { bot: Bot; phoneHeader: boolea
           className={cn(
             "flex size-9 items-center justify-center rounded-full",
             advanced ? "bg-raised/50 transition-colors hover:bg-raised" : cn(ELEVATED_CONTROL, ELEVATED_HOVER, open && ELEVATED_OPEN),
-            "max-md:size-9 max-md:border max-md:border-hairline max-md:bg-card",
+            "max-md:size-9 touch:min-h-10 touch:min-w-10 max-md:border max-md:border-hairline max-md:bg-card",
             open || on ? "text-accent" : "text-ink",
           )}
         >
@@ -298,30 +325,34 @@ export function ChatHeaderMenu({ bot }: { bot: Bot }): JSX.Element {
   );
 }
 
-const PANEL_THREAD_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
+const PANEL_THREAD_ITEMS = ["find", "mark-done", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ ...item, heading: undefined, separatorBefore: index === 0 }));
 
 /** The bot panel's one ⋯: this bot's settings, this thread's actions, then Publish and this thread copied or downloaded. */
-export function PanelMoreMenu({ bot, className, place = "home", settingsOpen, onSettings }: PanelMoreProps): JSX.Element {
+export function PanelMoreMenu({ bot, className, place = "home" }: PanelMoreProps): JSX.Element {
   const team = useTeamName();
-  const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} place={place} settingsOpen={settingsOpen} onSettings={onSettings} />;
-  return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
+  const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} place={place} />;
+  if (!team) return menu;
+  const share = <ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />;
+  // The first page reads gear, ⋯, Share from its start edge; an inner page's header ends on ⋯.
+  return place === "home" ? <>{menu}{share}</> : <>{share}{menu}</>;
 }
 
 /** `home`: a round button at the panel's start, opening from that edge. `page`: an inner page's header button at its end,
  * opening from the end edge. */
 type PanelMorePlace = "home" | "page";
-type PanelMoreProps = { bot: Bot; className: string; place?: PanelMorePlace; settingsOpen: boolean; onSettings: () => void };
+type PanelMoreProps = { bot: Bot; className: string; place?: PanelMorePlace };
 
-function PanelMoreSheet({ bot, className, place, settingsOpen, onSettings }: PanelMoreProps): JSX.Element {
+// Bot settings is the gear beside this menu in the panel's header, not an item in it.
+function PanelMoreSheet({ bot, className, place }: PanelMoreProps): JSX.Element {
   const home = place === "home";
   const { items } = useChatMoreItems(bot);
-  const settings: SidebarMenuItem = { key: "bot-settings", label: t("botPanel.page.settings"), icon: <Settings size={16} />, active: settingsOpen, onSelect: onSettings };
   const thread = PANEL_THREAD_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
+  const sheet = [...startsGroup(thread), ...startsGroup(exportItems(items))].map((item, index) => index === 0 ? { ...item, separatorBefore: false } : item);
   return (
     <SidebarPopoverMenu
-      items={[settings, ...startsGroup(thread), ...startsGroup(exportItems(items))]}
+      items={sheet}
       ariaLabel={t("chat.more")}
       align={home ? "start" : "end"}
       triggerClassName={home ? "rounded-full" : "rounded-lg"}

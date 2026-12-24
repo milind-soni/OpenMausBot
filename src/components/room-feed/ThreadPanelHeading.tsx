@@ -1,3 +1,5 @@
+import { ThreadPresenceFaces } from "../TeamPresence";
+import { openInboxWork } from "@/state/inbox";
 import { groupDisplayName } from "@/lib/group-name";
 import { useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, MoreHorizontal, Search, Timer, UserCheck } from "lucide-react";
@@ -15,6 +17,7 @@ import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "../ConversationTur
 import { roomThreadRowActions } from "../SidebarGroupThreadList";
 import { RoomAudienceMark } from "../TeamPrivateChatsLine";
 import { THREAD_MENU_WIDTH, threadMenuAt, threadUpdatedLabel, useRelativeNow, useThreadRowMenu, type ThreadMenuAt } from "../SidebarThreadRow";
+import { PinnedMessagesMenu, pinnedPreview } from "../PinnedMessagesMenu";
 import { ThreadRenameField } from "./ThreadRenameField";
 
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40";
@@ -27,6 +30,8 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
   roomShown?: boolean }) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
+  const remoteClient = window.ogb?.remoteClient?.active === true;
+  const pinned = pinnedPreview(messages, task.pinnedMessageId, t("room.aBot"), false);
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
   const [renaming, setRenaming] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -101,15 +106,22 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>
         : <p className="truncate text-[12px] leading-4 text-ink-secondary">
           <span dir="auto">{groupDisplayName(group)}</span>
           {task.owner && <> · <span data-thread-owner={task.owner.id}>{t("room.thread.owner", { name: task.owner.name })}</span></>}
-          {work && <> · <span data-thread-work={work.kind} className={WORK_INK[work.kind]}>{work.label}</span></>}
+          {work && <> · <button type="button" data-thread-work={work.kind} title={t("home.view")} className={WORK_INK[work.kind] + " hover:underline"} onClick={() => openInboxWork({ threadId: task.threadId })}>{work.label}</button></>}
         </p>}
     </div>
+    {teamPeople?.presence && <ThreadPresenceFaces threadId={task.threadId} />}
     {closer && <button type="button" data-thread-reopen="" className="ui-button ui-button-sm shrink-0" onClick={() => actions.onSetClosed(task, false)}>{t("task.reopenThread")}</button>}
+    <PinnedMessagesMenu
+      pins={pinned}
+      triggerClassName="transition-colors hover:bg-ink/[0.06]"
+      onJump={(messageId) => dispatch({ type: "focusMessage", threadId: task.threadId, messageId })}
+      onUnpin={remoteClient ? undefined : () => dispatch({ type: "pinGroupMessage", groupId: group.id, threadId: task.threadId, messageId: "" })}
+    />
     <button ref={moreRef} type="button" aria-label={t("task.actions", { title })} title={t("task.actions", { title })} aria-expanded={Boolean(menu)}
       className="ui-icon-button shrink-0"
       onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); setMenu(threadMenuAt(rect.right - THREAD_MENU_WIDTH, rect.bottom)); }}>

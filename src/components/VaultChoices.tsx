@@ -11,12 +11,13 @@ import { ASK_CHIP, ASK_CHIP_IDLE, returnFocusToComposer } from "./AskCard";
 
 /** "Use a saved one" on a secure card: shown only when the Vault holds something that could fit and this person may
  * change the Vault. */
-export function VaultChoices({ kind, botId, botName, threadId, messageId }: {
+export function VaultChoices({ kind, botId, botName, threadId, messageId, onUsed }: {
   kind: ChoiceKind;
   botId: string;
   botName?: string;
   threadId: string;
   messageId: string;
+  onUsed?: () => void;
 }) {
   const [choices, setChoices] = useState<VaultChoice[]>([]);
   const [using, setUsing] = useState<string | null>(null);
@@ -34,6 +35,7 @@ export function VaultChoices({ kind, botId, botName, threadId, messageId }: {
     setError(null);
     try {
       await useSaved(kind, { botId, threadId, messageId }, choice.id);
+      onUsed?.();
       returnFocusToComposer();
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("vault.choices.error"));

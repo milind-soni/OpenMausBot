@@ -9,6 +9,7 @@ import { brokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
 import { apiBase, projectHeaders, responseError } from "./composio-project.ts";
 import { projectApiKey } from "./composio-session.ts";
 import { composioUploadLink } from "../shared/composio-storage.ts";
+import { freshConnectionHeaders } from "./transient-retry.ts";
 
 /** A service run on this computer for development or tests hands out links on this computer too. */
 function loopback(link: string | undefined): boolean {
@@ -52,7 +53,7 @@ export async function requestFileUpload(cfg: AppConfig, request: FileUploadReque
   if (!apiKey && !broker) throw new Error("connected apps are unavailable");
   const response = await fetch(apiKey ? `${apiBase()}/files/upload/request` : `${broker!.url}/v1/files/upload`, {
     method: "POST",
-    headers: apiKey ? projectHeaders(apiKey, true) : { authorization: `Bearer ${broker!.token}`, "content-type": "application/json" },
+    headers: freshConnectionHeaders(apiKey ? projectHeaders(apiKey, true) : { authorization: `Bearer ${broker!.token}`, "content-type": "application/json" }),
     body: JSON.stringify(request),
     signal: AbortSignal.timeout(30_000),
   });

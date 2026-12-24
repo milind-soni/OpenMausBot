@@ -111,6 +111,162 @@ describe("Sign in with Composio", () => {
     expect(await signIn.poll()).toEqual({ state: "none" });
     expect(polls).toEqual([]);
   });
+
+  it("cancels unread superseded/5xx streams, rejects oversized JSON payloads, and decodes UTF-8 BOM JSON", async () => {
+    const time = clock();
+    let cancelledSuperseded = false;
+    let cancelled503 = false;
+    let cancelledHeader = false;
+    let cancelledChunked = false;
+    let pulled = 0;
+
+    let step = 0;
+    const signIn = createComposioSignIn({
+      now: time.now,
+      fetchImpl: (async () => {
+        step += 1;
+        if (step === 1) {
+          const bomStart = new Uint8Array([
+            0xef, 0xbb, 0xbf,
+            ...new TextEncoder().encode(JSON.stringify({ id: "00000000-0000-4000-8000-000000000099" })),
+          ]);
+          return new Response(bomStart, { status: 201 });
+        }
+        if (step === 2) {
+          return new Response(new ReadableStream<Uint8Array>({
+            cancel() { cancelled503 = true; },
+          }), { status: 503 });
+        }
+        if (step === 3) {
+          return new Response(new ReadableStream<Uint8Array>({
+            cancel() { cancelledHeader = true; },
+          }), { status: 200, headers: { "content-length": String(70 * 1024) } });
+        }
+        if (step === 4) {
+          return new Response(new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += 1;
+              controller.enqueue(new Uint8Array(32 * 1024).fill(0x61));
+              if (pulled >= 10) controller.close();
+            },
+            cancel() { cancelledChunked = true; },
+          }), { status: 200 });
+        }
+        if (step === 5) {
+          const bomPoll = new Uint8Array([
+            0xef, 0xbb, 0xbf,
+            ...new TextEncoder().encode(JSON.stringify({ status: "pending" })),
+          ]);
+          return new Response(bomPoll, { status: 200 });
+        }
+        if (step === 6) {
+          signIn.cancel();
+          return new Response(new ReadableStream<Uint8Array>({
+            cancel() { cancelledSuperseded = true; },
+          }), { status: 200 });
+        }
+        if (step === 7) {
+          return Response.json({ id: "00000000-0000-4000-8000-000000000100" }, { status: 201 });
+        }
+        const bomLinked = new Uint8Array([
+          0xef, 0xbb, 0xbf,
+          ...new TextEncoder().encode(JSON.stringify({ status: "linked", api_key: KEY })),
+        ]);
+        return new Response(bomLinked, { status: 200 });
+      }) as typeof fetch,
+    });
+
+    await expect(signIn.start()).resolves.toMatchObject({ state: "waiting" });
+
+    time.pass(5_000);
+    await expect(signIn.poll()).resolves.toMatchObject({ state: "waiting" });
+    expect(cancelled503).toBe(true);
+
+    time.pass(5_000);
+    await expect(signIn.poll()).rejects.toThrow();
+    expect(cancelledHeader).toBe(true);
+
+    time.pass(5_000);
+    await expect(signIn.poll()).rejects.toThrow();
+    expect(cancelledChunked).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    time.pass(5_000);
+    await expect(signIn.poll()).resolves.toMatchObject({ state: "waiting" });
+
+    time.pass(5_000);
+    await expect(signIn.poll()).resolves.toEqual({ state: "none" });
+    expect(cancelledSuperseded).toBe(true);
+
+    await signIn.start();
+    time.pass(5_000);
+    await expect(signIn.poll()).resolves.toEqual({ state: "linked", key: KEY });
+  });
+
+  it("ignores a linked poll response if cancelled or superseded while reading its body", async () => {
+    const time = clock();
+    let releaseBodyA!: (chunk: Uint8Array) => void;
+    let bodyPullStartedA!: () => void;
+    const pullPromiseA = new Promise<void>((resolve) => { bodyPullStartedA = resolve; });
+
+    let releaseBodyB!: (chunk: Uint8Array) => void;
+    let bodyPullStartedB!: () => void;
+    const pullPromiseB = new Promise<void>((resolve) => { bodyPullStartedB = resolve; });
+
+    let step = 0;
+    const signIn = createComposioSignIn({
+      now: time.now,
+      fetchImpl: (async () => {
+        step += 1;
+        if (step === 1) return Response.json({ id: "00000000-0000-4000-8000-000000000201" }, { status: 201 });
+        if (step === 2) {
+          return new Response(new ReadableStream<Uint8Array>({
+            async start(controller) {
+              bodyPullStartedA();
+              const chunk = await new Promise<Uint8Array>((resolve) => { releaseBodyA = resolve; });
+              controller.enqueue(chunk);
+              controller.close();
+            },
+          }), { status: 200 });
+        }
+        if (step === 3) return Response.json({ id: "00000000-0000-4000-8000-000000000202" }, { status: 201 });
+        if (step === 4) {
+          return new Response(new ReadableStream<Uint8Array>({
+            async start(controller) {
+              bodyPullStartedB();
+              const chunk = await new Promise<Uint8Array>((resolve) => { releaseBodyB = resolve; });
+              controller.enqueue(chunk);
+              controller.close();
+            },
+          }), { status: 200 });
+        }
+        if (step === 5) return Response.json({ id: "00000000-0000-4000-8000-000000000203" }, { status: 201 });
+        return Response.json({ status: "pending" }, { status: 200 });
+      }) as typeof fetch,
+    });
+
+    // Case A: cancel() during body read returns "none" and never leaks the linked key.
+    await signIn.start();
+    time.pass(5_000);
+    const pollA = signIn.poll();
+    await pullPromiseA;
+    signIn.cancel();
+    releaseBodyA(new TextEncoder().encode(JSON.stringify({ status: "linked", api_key: KEY })));
+    await expect(pollA).resolves.toEqual({ state: "none" });
+    expect(await signIn.poll()).toEqual({ state: "none" });
+
+    // Case B: start() during body read keeps the replacement session alive instead of clearing pending.
+    await signIn.start();
+    time.pass(5_000);
+    const pollB = signIn.poll();
+    await pullPromiseB;
+    const replacement = await signIn.start();
+    if (replacement.state !== "waiting") throw new Error(`expected waiting, got ${replacement.state}`);
+    releaseBodyB(new TextEncoder().encode(JSON.stringify({ status: "linked", api_key: KEY })));
+    await expect(pollB).resolves.toEqual({ state: "waiting", url: replacement.url });
+    time.pass(5_000);
+    await expect(signIn.poll()).resolves.toEqual({ state: "waiting", url: replacement.url });
+  });
 });
 
 describe("the sign-in routes", () => {

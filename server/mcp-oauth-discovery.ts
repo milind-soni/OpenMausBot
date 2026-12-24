@@ -184,6 +184,16 @@ export function isMicrosoftIdentityIssuer(issuer: string | undefined): boolean {
   }
 }
 
+/** Entra publishes a literal {tenantid} in tenant-independent OpenID metadata. */
+function matchesEntraIssuerTemplate(issuer: string, template: string, authorizationEndpoint: string, tokenEndpoint: string): boolean {
+  const match = /^https:\/\/([^/]+)\/(common|organizations)\/v2\.0$/.exec(issuer);
+  if (!match) return false;
+  const [, host, authority] = match;
+  if (!MICROSOFT_IDENTITY_HOSTS.has(host) || template !== `https://${host}/{tenantid}/v2.0`) return false;
+  const endpointBase = `https://${host}/${authority}/oauth2/v2.0`;
+  return authorizationEndpoint === `${endpointBase}/authorize` && tokenEndpoint === `${endpointBase}/token`;
+}
+
 export async function discoverMcpAuth(
   mcpUrl: string,
   wwwAuthenticate: string | null,
@@ -212,7 +222,11 @@ export async function discoverMcpAuth(
   if (!challengeMethods?.includes("S256") && (challengeMethods || !isMicrosoftIdentityIssuer(issuer))) return null;
 
   // RFC 8414 §3.3: the metadata must be for the issuer it was fetched for.
-  if (typeof metadata.issuer === "string" && metadata.issuer.replace(/\/+$/, "") !== issuer.replace(/\/+$/, "")) return null;
+  // Entra publishes {tenantid} for common and organizations; the callback iss stays the concrete authority.
+  const advertisedIssuer = typeof metadata.issuer === "string" ? metadata.issuer : issuer;
+  const normalizedIssuer = issuer.replace(/\/+$/, "");
+  const issuerMatches = advertisedIssuer.replace(/\/+$/, "") === normalizedIssuer;
+  if (!issuerMatches && !matchesEntraIssuerTemplate(normalizedIssuer, advertisedIssuer, authorizationEndpoint, tokenEndpoint)) return null;
   const optionalEndpoint = (value: unknown) => typeof value === "string" && isAllowedDiscoveryUrl(value, trustedOrigin) ? value : undefined;
   const registrationEndpoint = optionalEndpoint(metadata.registration_endpoint);
   const revocationEndpoint = optionalEndpoint(metadata.revocation_endpoint);
@@ -225,7 +239,7 @@ export async function discoverMcpAuth(
   target.hash = "";
   return {
     // RFC 9207: compared with a callback's iss, which may differ from the listed issuer by a trailing slash (Google).
-    issuer: typeof metadata.issuer === "string" ? metadata.issuer : issuer,
+    issuer: issuerMatches ? advertisedIssuer : normalizedIssuer,
     authorizationEndpoint,
     tokenEndpoint,
     ...(registrationEndpoint ? { registrationEndpoint } : {}),

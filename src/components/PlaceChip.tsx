@@ -161,7 +161,7 @@ export function PlaceChip({ bot, task, live, disabled = false, onPin }: {
         )}
       >
         <PlaceIcon place={effective} size={16} className="shrink-0 opacity-80" aria-hidden="true" />
-        {showLive && <span className="absolute right-1.5 top-1.5 size-1.5 animate-pulse rounded-full bg-success" aria-label={t("place.live")} />}
+        {showLive && <span className="absolute right-1.5 top-1.5 size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" aria-label={t("place.live")} />}
       </button>
       {motion.shown && (
         <div role="menu" aria-label={t("place.chipTitle")} className={cn("absolute bottom-full left-0 z-40 mb-2 w-[300px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}>

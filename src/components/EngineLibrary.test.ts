@@ -1,9 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
 import { EngineCard, EngineSections, engineReady } from "./EngineLibrary";
 import { CursorMark, HermesMark, InstanceProviderMark } from "./ProviderIcons";
+
+vi.mock("@/state/store", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/store")>(),
+  useStore: () => ({ state: { bots: [], instances: [], config: null } }),
+}));
 
 const instance = (overrides: Partial<InstanceInfo> = {}): InstanceInfo => ({
   instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude",
@@ -33,6 +38,9 @@ describe("engine library", () => {
     expect(engineReady(instance({ snapshot: { state: "available", authenticated: false } }))).toBe(false);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "available", authenticated: false } }))).toBe(true);
     expect(engineReady(instance({ access: "custom", snapshot: { state: "unavailable", authenticated: true } }))).toBe(false);
+    const minimax = instance({ instanceId: "minimax", driverKind: "minimax", access: "custom", install: { settings: "connections" }, snapshot: { state: "available", authenticated: false } });
+    expect(engineReady(minimax)).toBe(false);
+    expect(engineReady({ ...minimax, snapshot: { state: "available", authenticated: true } })).toBe(true);
   });
 
   it("keeps an installed Cline engine in setup until its provider is configured", () => {

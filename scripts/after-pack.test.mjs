@@ -109,6 +109,18 @@ describe.skipIf(process.platform === "win32")("Linux afterPack permissions", () 
 });
 
 describe("desktop browser package gate", () => {
+  it("builds the Windows launcher in resources and fails packaging if it cannot be built", async () => {
+    const { appOutDir, resources } = fixture();
+    const wrapper = await import("../server/browser/chrome/wrapper.ts");
+    const build = vi.spyOn(wrapper, "buildWindowsLauncher").mockRejectedValue(new Error("compiler failed"));
+    try {
+      await expect(afterPack({ electronPlatformName: "win32", arch: 1, appOutDir })).rejects.toThrow("compiler failed");
+      expect(build).toHaveBeenCalledExactlyOnceWith(wrapper.windowsLauncherPath(resources));
+    } finally {
+      build.mockRestore();
+    }
+  });
+
   it("rejects a missing browser manifest instead of accepting partial resources", async () => {
     const { appOutDir, resources } = fixture();
     fs.mkdirSync(path.join(resources, "browser-engine"));

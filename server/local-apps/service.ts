@@ -24,7 +24,7 @@ export interface LocalAppsChat {
   onChange?(listener: (change: StoreChange) => void): () => void;
 }
 
-export type SaveRefusal = { ok: false; status: 404 | 409 | 507; error: string };
+export type SaveRefusal = { ok: false; status: 404 | 409 | 503 | 507; error: string };
 
 const NOT_HERE = "That page is not in this conversation.";
 
@@ -135,6 +135,7 @@ export function createLocalApps(deps: {
       if (!row.app.doc) return { ok: false, status: 409, error: "This page isn't stored, so it can't be saved as an app." };
       const existing = store.fromPage(threadId, messageId, owner);
       if (existing) return { ok: true, app: followRow(existing), created: false };
+      if (!store.readable) return { ok: false, status: 503, error: "The saved apps file here can't be read (it may be damaged or from a newer version), so a new app isn't saved over it." };
       if (store.full()) return { ok: false, status: 507, error: "There are too many saved apps here. Remove one first." };
       const name = nameOf(row.app.title) || "App";
       const manifest = withUses({ name }, docUses(deps.docs, row.app.doc));

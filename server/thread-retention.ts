@@ -2,6 +2,7 @@
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { EVENTS_DIR, NATIVE_DIR } from "./config.ts";
+import { forgetThreadLogSize } from "./thread-log-rotation.ts";
 
 export interface ThreadLogRetentionCandidate {
   threadId: string;
@@ -38,6 +39,7 @@ export function sweepThreadEventLogs(
       const path = join(dir, `${candidate.threadId}.ndjson`);
       try {
         unlinkSync(path);
+        forgetThreadLogSize(path);
         removedAny = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {

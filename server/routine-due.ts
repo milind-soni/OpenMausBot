@@ -2,15 +2,16 @@
 // (server/cloud-power.ts). Pure over RoutineManager's routines and runs.
 import type { Routine, RoutineRun } from "./routines.ts";
 import { runLimitAt } from "./routine-bounds.ts";
+import { codeFirst } from "./routine-check-pacing.ts";
 
-type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt">>;
+type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt" | "script" | "scriptRun">>;
 type Run = Pick<RoutineRun, "status" | "retryAt">;
 type Ended = Run & Partial<Pick<RoutineRun, "routineId" | "finishedAt">>;
 const startsLater = (run: Run, now: number) => run.status === "queued" && (run.retryAt ?? 0) > now;
 /** Every time a run is due: enabled routines' next runs and queued runs' retries. A routine with checks counts only the
  * next time they have something to do on time (`checksDue`). */
 const dueTimes = <R extends Due>(routines: readonly R[], runs: readonly Run[], now: number, checksDue: (routine: R) => number | undefined) =>
-  [...routines.filter((routine) => routine.enabled).map((routine) => routine.checks ? checksDue(routine) : routine.nextRunAt),
+  [...routines.filter((routine) => routine.enabled).map((routine) => routine.checks ? checksDue(routine) : routine.scriptRun?.resume?.at ?? routine.nextRunAt),
     ...runs.filter((run) => startsLater(run, now)).map((run) => run.retryAt)].filter((at): at is number => typeof at === "number");
 
 /** The longest a sleeping Cloud home leaves its routines' checks unread while they read a connected app. */
@@ -69,8 +70,9 @@ export function schedulerDueOf<R extends Due>(routines: readonly R[], runs: read
   let at = Infinity;
   for (const routine of routines) {
     if (!routine.enabled || skip(routine)) continue;
+    at = Math.min(at, routine.scriptRun?.resume?.at ?? Infinity);
     const next = Math.min(routine.nextRunAt ?? Infinity, routine.checks ? routine.wakeAt ?? Infinity : Infinity);
-    if (next !== Infinity) at = Math.min(at, routine.checks ? Math.max(next, checksFrom) : next);
+    if (next !== Infinity) at = Math.min(at, codeFirst(routine) ? Math.max(next, checksFrom) : next);
   }
   for (const run of runs) {
     if (run.status === "queued") at = Math.min(at, run.retryAt ?? now);
