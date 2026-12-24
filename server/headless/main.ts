@@ -15,6 +15,7 @@ import { loginVerb, logoutVerb, serversVerb, useVerb, whoamiVerb } from "./login
 import { askOnTerminal, openInBrowser, terminalPresent } from "./prompt.ts";
 import { SavedServers, type SecurityRunner } from "./saved-servers.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
+import { platformVerb } from "./platform.ts";
 import { tokenVerb } from "./token.ts";
 
 const T = "TARGET is a bot or room by name or id, or --bot ID, --channel ID, --thread ID; --task ID picks one of its conversations.";
@@ -155,6 +156,25 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   Then: --url URL --token-file FILE. It is listed with openmausbot sessions too.`,
   "token list": "openmausbot token list\n  The access tokens, their scope, when each ends and when it was last used (never the token).",
   "token revoke": "openmausbot token revoke ID\n  End an access token at once (openmausbot token list shows the ids).",
+  platform: "openmausbot platform provision|install|rotate|recover|disable BOT --tenant TENANT …   (see help platform provision)",
+  "platform provision": `openmausbot platform provision BOT --tenant TENANT --name NAME --out FILE [--force] [--model INSTANCE/MODEL]
+                [--title T] [--instructions TEXT]
+openmausbot platform install|rotate|recover BOT --tenant TENANT --out FILE [--force]
+openmausbot platform disable BOT --tenant TENANT
+  The embedded platform's tenant installations (docs/platform-operators.md). Run them on the server itself: the
+  installation route answers only there, or on a private admin origin (OMB_PLATFORM_ADMIN_ORIGIN).
+  provision makes bot BOT (an id of 8 to 128 letters, digits, - or _) for admins only, with no computer, apps or MCP
+  servers, and installs it for TENANT; if the installation is refused, the bot is removed again. install does the same
+  for a bot you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
+  The keys (key, workerKey, monitorKey, endpoint) go to FILE, which only you can read; FILE is opened before the server is
+  asked, so one that cannot be written changes nothing. --out - sends them to standard output instead, which must not be
+  a terminal; they are never in --json. disable ends the installation, deletes its platform history and switches the
+  bot's Bot API off. One tenant is free; more need a licence key that allows more. Installations made without a tenant
+  count together as one tenant.`,
+  "platform install": "openmausbot platform install BOT --tenant TENANT --out FILE [--force]\n  Install a bot you already have for TENANT (see help platform provision).",
+  "platform rotate": "openmausbot platform rotate BOT --tenant TENANT --out FILE [--force]\n  New keys for an installation; the old ones stop working (see help platform provision).",
+  "platform recover": "openmausbot platform recover BOT --tenant TENANT --out FILE [--force]\n  New keys for an installation on hold after a restore (docs/platform-operations.md).",
+  "platform disable": "openmausbot platform disable BOT --tenant TENANT\n  End an installation: its keys stop working, its platform history is deleted and the bot's Bot API is switched off.",
 };
 
 export interface HeadlessOptions {
@@ -179,6 +199,8 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   interrupt, "new-bot": newBot, "new-channel": newChannel, "set-model": setModel, edit, export: exportVerb, events: eventsVerb,
   "team apply": teamApplyVerb, "team export": teamExportVerb, "engine set": engineVerb, "engine list": engineVerb, connect: connectVerb,
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
+  "platform provision": platformVerb, "platform install": platformVerb, "platform rotate": platformVerb, "platform recover": platformVerb,
+  "platform disable": platformVerb,
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
