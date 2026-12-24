@@ -8,6 +8,8 @@ vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ dispatch: fixture.dispatch }),
 }));
+// The answers are read as a plain tree here, outside a render, so their in-flight state is held still.
+vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: (initial: unknown) => [initial, () => {}] }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 
 import { pendingApprovals, PendingApprovalActions, PendingApprovalPanel } from "./PendingApproval";
@@ -71,7 +73,7 @@ describe("remembering exact command approvals", () => {
   });
 
   it("keeps Allow once and Deny from saving a grant", () => {
-    for (const [label, behavior] of [["Allow once", "allow"], ["Deny", "deny"]]) {
+    for (const [label, behavior] of [["Approve", "allow"], ["Decline", "deny"]]) {
       fixture.dispatch.mockClear();
       view().buttons.find((button) => button.props.children === label)!.props.onClick!();
       expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -85,7 +87,7 @@ describe("remembering exact command approvals", () => {
     const result = view();
     expect(result.html).not.toContain("Always allow this command");
     expect(result.html).toContain("Allow for this session");
-    expect(result.html).toContain("Allow once");
+    expect(result.html).toContain("Approve");
   });
 
   it("preserves session approval for requests without an exact command", () => {
@@ -96,7 +98,7 @@ describe("remembering exact command approvals", () => {
   });
 
   it("says Always allow only when the grant is saved, and names the session when it lasts no longer than that", () => {
-    const quiet = (extra: Parameters<typeof view>[0]) => view(extra).buttons.find((button) => button.props.onClick && !["Allow once", "Deny", "Cancel turn"].includes(String(button.props.children)))!;
+    const quiet = (extra: Parameters<typeof view>[0]) => view(extra).buttons.find((button) => button.props.onClick && !["Approve", "Decline", "Cancel turn"].includes(String(button.props.children)))!;
     const saved = quiet({ commandAllowlist: undefined, allowKey: "provider-tool:claude:linear:list_issues:0123456789abcdef" });
     expect(saved.props.children).toBe("Always allow");
     const command = quiet({});
@@ -136,8 +138,8 @@ describe("remembering exact command approvals", () => {
     }));
     const details = html.indexOf('id="approval-details-');
     const row = html.slice(0, details);
-    expect(row).toContain(">Deny</button>");
-    expect(row).toContain(">Allow once</button>");
+    expect(row).toContain(">Decline</button>");
+    expect(row).toContain(">Approve</button>");
     expect(row).toContain('aria-label="Always allow this command"');
     expect(row).toContain(">Always allow</button>");
     expect(row).not.toContain("Cancel turn");
@@ -148,7 +150,7 @@ describe("remembering exact command approvals", () => {
     for (const tool of ["COMPOSIO_PROXY_EXECUTE", "SLACK_SEND_MESSAGE"]) {
       const result = view({ tool, commandAllowlist: undefined, allowSession: undefined, allowKey: undefined,
         heldCode: "approval.held.outbound", outboundRequest: { tool, app: "Slack", calls: [{ app: "Slack", label: "Send" }] } });
-      expect(result.html).toContain("Allow once");
+      expect(result.html).toContain("Approve");
       expect(result.html).not.toContain("Always allow");
     }
   });

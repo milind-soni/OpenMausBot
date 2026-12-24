@@ -89,7 +89,8 @@ it("lists who looks after it first as quiet text, then each person added with no
   expect(dialog()!.textContent).not.toContain("Can edit");
   expect(dialog()!.querySelector("select")).toBeNull();
   expect(dialog()!.querySelector("[data-share-general]")!.getAttribute("data-share-general")).toBe("none");
-  expect(dialog()!.textContent).toContain("Admins can always edit every bot.");
+  expect(dialog()!.textContent).toContain("Only the people above and the team's admins can find it.");
+  expect(dialog()!.textContent).toContain("Admins can always see and edit every bot.");
 });
 
 it("opens a person's real menu: have them look after it, then a divider and Remove access, and no levels", async () => {
@@ -262,8 +263,16 @@ it("shows someone who can't edit the same layout read only: themselves with no l
   const yours = dialog()!.querySelector("[data-share-yours]")!;
   expect(yours.textContent).toContain("Bob (you)");
   expect(yours.textContent).not.toContain("Can view");
-  expect(dialog()!.textContent).toContain("Admins can always edit every bot.");
+  expect(dialog()!.textContent).toContain("Admins can always see and edit every bot.");
   expect(dialog()!.querySelector("input, select, [data-share-general], [aria-haspopup=menu]")).toBeNull();
+});
+
+it("tells the owner of their own MausBot that nobody else, admins included, can find it", async () => {
+  await open(payroll({ yourAccess: "edit", defaultBot: { person: ADA.email }, access: { everyone: "none", people: {} } }));
+  const text = dialog()!.textContent ?? "";
+  expect(text).toContain("This is your own MausBot: nobody else in the team can find it, admins included.");
+  expect(text).not.toContain("Admins can always see and edit every bot.");
+  expect(text).not.toContain("the team's admins can find it");
 });
 
 it("keeps its keys to itself over Settings, which listens on the window, and Escape closes only it", async () => {

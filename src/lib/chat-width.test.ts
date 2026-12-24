@@ -27,13 +27,13 @@ describe("chat width", () => {
     expect(readChatWidth()).toBe("standard");
   });
 
-  it("sizes the standard width like Grok Bot: a 960px column and bubbles of min(80%, 560px)", () => {
+  it("sizes the standard width as one 720px column, the welcome composer's, with bubbles of min(80%, 560px)", () => {
     const body = css.match(/:root\s*\{\s*(--chat-bubble-max[^}]*)\}/)?.[1] ?? "";
     expect(body).toMatch(/--chat-bubble-max:\s*35rem/);
     expect(body).toMatch(/--chat-bubble-pct:\s*80%/);
     expect(body).toMatch(/--chat-bubble-inset:\s*82px/);
     expect(body).toMatch(/--chat-card-pct:\s*88%/);
-    expect(body).toMatch(/--chat-column-max:\s*60rem/);
+    expect(body).toMatch(/--chat-column-max:\s*45rem/);
   });
 
   it("widens phone bubbles and formatted replies below 768px while keeping user bubbles indented", () => {
@@ -98,7 +98,7 @@ describe("chat width", () => {
     for (const f of ["ChatView", "GroupView"]) {
       const source = readFileSync(join(root, "components", `${f}.tsx`), "utf8");
       expect(source, f).toMatch(/className="glass-scroller-content chat-column /);
-      expect(source, f).toMatch(/ref=\{composerDockRef\} className="[^"]* chat-column-dock"/);
+      expect(source, f).toMatch(/ref=\{composerDockRef\}[^>]* chat-column-dock"/);
     }
   });
 

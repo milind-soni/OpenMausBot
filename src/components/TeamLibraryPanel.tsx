@@ -1,6 +1,7 @@
 import { track } from "@/lib/analytics";
 import { useStoreDispatch } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { addTemplate } from "@/lib/template-add";
 import { addImport, previewImport } from "@/lib/template-share";
 import { templateDetailsOf } from "@/lib/template-details";
@@ -104,7 +105,7 @@ export function TeamLibraryPanel({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (nestedDialog) return;
+      if (nestedDialog || imeComposing(event)) return;
       if (event.key === "Escape" && !importing) {
         event.preventDefault();
         event.stopPropagation();
@@ -253,6 +254,7 @@ export function TeamLibraryPanel({
         aria-modal="true"
         aria-labelledby="team-library-title"
         tabIndex={-1}
+        onKeyDown={(event) => { if (imeComposing(event.nativeEvent) && event.key === "Escape") event.stopPropagation(); }}
         className="animate-pop-in flex h-[min(780px,calc(100dvh-2rem))] w-full max-w-[1040px] flex-col overflow-hidden rounded-2xl border border-hairline/50 bg-panel shadow-2xl shadow-black/50 outline-none"
       >
         <header className="flex items-start justify-between gap-4 px-6 pb-3 pt-6 sm:px-8 sm:pt-7">

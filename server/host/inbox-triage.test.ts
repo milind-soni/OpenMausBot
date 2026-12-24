@@ -52,15 +52,18 @@ describe("inbox triage on the helper models", () => {
     const decider = fakeDecider({ Dana: "reply", Bank: "important", Shop: "skip" });
     const extractor = fakeExtractor({ Dana: { sender: "Dana Ruiz", ask: "confirm the PO number", deadline: "2026-10-30", amount: null, needs_reply: true, kind: "work" } });
     const triage = createInboxTriage({ decider, extractor, config: () => HELPERS_ON });
-    const picks = await triage.triage([
+    const sorting = await triage.triage([
       email("a", "Shop <deals@shop.example>", "Deals"),
       email("b", "Dana Ruiz <dana@northwind.example>", "PO number?"),
       email("c", "Bank <alerts@bank.example>", "Payment due"),
     ], ["news@shop.example"]);
-    expect(picks).toEqual([
-      { id: "b", why: "Asks you to confirm the PO number, due 2026-10-30.", whyText: { key: "brief.inbox.askDue", params: { ask: "confirm the PO number", deadline: "2026-10-30" } }, needsReply: true },
-      { id: "c", why: "", needsReply: false },
-    ]);
+    expect(sorting).toEqual({
+      picks: [
+        { id: "b", why: "Asks you to confirm the PO number, due 2026-10-30.", whyText: { key: "brief.inbox.askDue", params: { ask: "confirm the PO number", deadline: "2026-10-30" } }, needsReply: true },
+        { id: "c", why: "", needsReply: false },
+      ],
+      unsorted: [],
+    });
     // Every request is one the Cloud relay accepts: the fixed fields, the fixed question, cleaned data.
     for (const [seam, fields, input] of extractor.calls.mock.calls) expect(relayAcceptsExtract(seam as never, fields as never, input as never)).toBe(true);
     for (const [seam, state, question] of decider.calls.mock.calls) {
@@ -78,11 +81,18 @@ describe("inbox triage on the helper models", () => {
     decider.calls.mockImplementation((async (seam: string, state: unknown, question?: unknown) =>
       (state as { email: { from: string } }).email.from.includes("Huge") ? { ok: false, reason: "too_large", status: 413 } : choose(seam, state, question)) as never);
     const triage = createInboxTriage({ decider, extractor: fakeExtractor(), config: () => HELPERS_ON });
-    await expect(triage.triage([email("h", "Huge <h@x.test>", "Big"), email("b", "Dana <d@x.test>", "Hi")], [])).resolves.toEqual([{ id: "b", why: "", needsReply: true }]);
+    await expect(triage.triage([email("h", "Huge <h@x.test>", "Big"), email("b", "Dana <d@x.test>", "Hi")], []))
+      .resolves.toEqual({ picks: [{ id: "b", why: "", needsReply: true }], unsorted: [] });
   });
 
-  it("one failed decision fails the batch, so nothing is dropped half-sorted", async () => {
-    const triage = createInboxTriage({ decider: fakeDecider({ Dana: "reply", Bank: "fail" }), extractor: fakeExtractor(), config: () => HELPERS_ON });
+  it("a failed decision leaves only its own email unsorted; the others are still picked", async () => {
+    const triage = createInboxTriage({ decider: fakeDecider({ Dana: "reply", Bank: "fail", Shop: "skip" }), extractor: fakeExtractor(), config: () => HELPERS_ON });
+    await expect(triage.triage([email("b", "Dana <d@x.test>", "Hi"), email("c", "Bank <b@x.test>", "Due"), email("a", "Shop <s@x.test>", "Deals")], []))
+      .resolves.toEqual({ picks: [{ id: "b", why: "", needsReply: true }], unsorted: ["c"] });
+  });
+
+  it("when no decision succeeds there is no sorting at all", async () => {
+    const triage = createInboxTriage({ decider: fakeDecider({ Dana: "fail", Bank: "fail" }), extractor: fakeExtractor(), config: () => HELPERS_ON });
     await expect(triage.triage([email("b", "Dana <d@x.test>", "Hi"), email("c", "Bank <b@x.test>", "Due")], [])).resolves.toBeNull();
   });
 
@@ -90,7 +100,7 @@ describe("inbox triage on the helper models", () => {
     const decider = fakeDecider({ Dana: "important" });
     const extractor = fakeExtractor();
     await expect(createInboxTriage({ decider, extractor, config: () => HELPERS_ON }).triage([email("b", "Dana <d@x.test>", "Hi")], []))
-      .resolves.toEqual([{ id: "b", why: "", needsReply: false }]);
+      .resolves.toEqual({ picks: [{ id: "b", why: "", needsReply: false }], unsorted: [] });
     expect(decider.calls.mock.calls[0]![1]).not.toHaveProperty("details");
     const jevOnly = createInboxTriage({ decider, extractor, config: () => ({ decider: { enabled: true, key: "tsk_only" } }) });
     expect(jevOnly.ready()).toBe(true);
@@ -117,7 +127,7 @@ describe("inbox triage on the helper models", () => {
 });
 
 describe("the brief on a non-Claude engine, sorted by the helper models", () => {
-  function world(helpers: { decider: ReturnType<typeof fakeDecider>; extractor: ReturnType<typeof fakeExtractor> } | null) {
+  function world(helpers: { decider: ReturnType<typeof fakeDecider>; extractor: ReturnType<typeof fakeExtractor> } | null, fenced = false) {
     const dir = mkdtempSync(join(tmpdir(), "omb-inbox-triage-"));
     dirs.push(dir);
     let now = Date.parse("2026-10-22T08:00:00Z");
@@ -136,10 +146,10 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
     const brief = createBrief({
       store, dataDir: dir, now: () => now, hosted: false, watching: () => true, mainThread: () => store.bot(chief.id)!.threadId, threadBusy: () => false,
       notify: () => undefined, runs: () => runs, needsYou: () => [], engineName: () => "Codex", hostTimeZone: () => "UTC", language: () => undefined, session: () => null,
-      address: () => "me@x.test", failRun: () => undefined, keep: () => undefined, items: () => null,
+      address: () => "me@x.test", addressOf: () => undefined, failRun: () => undefined, keep: () => undefined, items: () => null,
     });
     const checks = createRoutineChecks({
-      dataDir: dir, reads, now: () => now, mayRead: () => true, fenced: () => false, timeZone: () => "UTC", runs: () => runs,
+      dataDir: dir, reads, now: () => now, mayRead: () => true, fenced: () => fenced, timeZone: () => "UTC", runs: () => runs,
       dismissedFrom: brief.dismissedFrom, report: brief.report,
       ...(helpers ? { inbox: createInboxTriage({ decider: helpers.decider, extractor: helpers.extractor, config: () => HELPERS_ON }) } : {}),
     });
@@ -181,6 +191,38 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
     w.advance(15 * MINUTE);
     await w.checks.check(w.routine, { manual: false });
     expect(w.shown()).toContain("Dana: PO number?");
+  });
+
+  it("a decision that fails keeps only its own email back: the rest reach the brief now, and the next check asks about it alone", async () => {
+    const helpers = { decider: fakeDecider({ Dana: "reply", Bank: "fail" }), extractor: fakeExtractor() };
+    const w = world(helpers);
+    await w.brief.active("desktop", "UTC");
+    w.inbox.push(email("b", "Dana <dana@x.test>", "PO number?", "hi", w.now() - 3 * MINUTE), email("c", "Bank <alerts@bank.example>", "Payment due", "Due Friday", w.now() - 2 * MINUTE));
+    const first = await w.checks.check(w.routine, { manual: false });
+    expect(first.run).toBeUndefined();
+    expect(first.read).toBeUndefined();
+    expect(w.shown()).toContain("Dana: PO number?");
+    expect(w.shown()).not.toContain("Payment due");
+    helpers.decider.calls.mockClear();
+    helpers.decider.calls.mockImplementation((async () => ({ ok: true, provider: "workersai", latencyMs: 1, answers: { type: "choice", choice: "important", pTop: 0.9, margin: 0.8, probabilities: { reply: 0.05, important: 0.9, skip: 0.05 } } })) as never);
+    w.advance(15 * MINUTE);
+    const second = await w.checks.check(w.routine, { manual: false });
+    expect(helpers.decider.calls).toHaveBeenCalledTimes(1);
+    expect(helpers.decider.calls.mock.calls[0]![1]).toMatchObject({ email: { subject: "Payment due" } });
+    expect(second.read).toContain("mail");
+    expect(w.shown()).toContain("Bank: Payment due");
+    expect(w.shown()).toContain("Dana: PO number?");
+  });
+
+  it("on an engine that can fence a run, only the email the helper models could not sort goes to the AI run", async () => {
+    const helpers = { decider: fakeDecider({ Dana: "reply", Bank: "fail" }), extractor: fakeExtractor() };
+    const w = world(helpers, true);
+    await w.brief.active("desktop", "UTC");
+    w.inbox.push(email("b", "Dana <dana@x.test>", "PO number?", "hi", w.now() - 3 * MINUTE), email("c", "Bank <alerts@bank.example>", "Payment due", "Due Friday", w.now() - 2 * MINUTE));
+    const result = await w.checks.check(w.routine, { manual: false });
+    expect(w.shown()).toContain("Dana: PO number?");
+    expect(result.run?.prompt).toContain("Payment due");
+    expect(result.run?.prompt).not.toContain("PO number?");
   });
 
   it("without any helper model the engine's limit stays as it was: email is not sorted, and the brief says why", async () => {

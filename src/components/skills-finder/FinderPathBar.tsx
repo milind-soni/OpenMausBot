@@ -77,7 +77,7 @@ export function FinderPathBar({
   onUndo: () => void;
 }) {
   return (
-    <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-edge bg-panel/85 px-3 text-[11px] tracking-[-0.01em] text-ink-tertiary">
+    <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-edge bg-panel/85 px-3 text-[12px] tracking-[-0.01em] text-ink-tertiary">
       <nav aria-label={t("skillsFinder.breadcrumbAria")} className="flex min-w-0 items-center gap-0.5 overflow-hidden">
         {breadcrumbs.map((crumb, index) => (
           <span key={`${crumb.label}:${index}`} className="flex min-w-0 items-center gap-0.5">
@@ -92,11 +92,11 @@ export function FinderPathBar({
         ))}
       </nav>
 
-      <div className="flex shrink-0 items-center gap-3">
-        {statusError && <span role="alert" className="max-w-[260px] truncate text-danger">{statusError}</span>}
+      <div className="flex min-w-0 max-w-full items-center gap-3">
+        {statusError && <span role="alert" title={statusError} className="max-w-[260px] truncate text-danger">{statusError}</span>}
         {!statusError && statusNotice && (
-          <span role="status" className="flex items-center gap-1.5 text-ink-secondary">
-            <span className="max-w-[220px] truncate">{statusNotice}</span>
+          <span role="status" className="flex min-w-0 items-center gap-1.5 text-ink-secondary">
+            <span title={statusNotice} className="max-w-[220px] truncate">{statusNotice}</span>
             {canUndo && (
               <button
                 type="button"
@@ -109,7 +109,7 @@ export function FinderPathBar({
             )}
           </span>
         )}
-        <span className="tabular-nums text-ink-tertiary">
+        <span className="shrink-0 tabular-nums text-ink-tertiary">
           {selectedCount > 1
             ? t("skillsFinder.selectedCount", { count: selectedCount })
             : itemCount === 1

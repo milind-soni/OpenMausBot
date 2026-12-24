@@ -9,6 +9,7 @@ import { serveStatic } from "./static-files.ts";
 const dir = mkdtempSync(join(tmpdir(), "omb-static-"));
 writeFileSync(join(dir, "index.html"), "app");
 writeFileSync(join(dir, "rail.html"), "rail");
+writeFileSync(join(dir, "point.html"), "point");
 mkdirSync(join(dir, "assets"));
 writeFileSync(join(dir, "assets", "rail-1a2b.js"), "js");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -29,6 +30,12 @@ describe("serveStatic", () => {
     expect(rail.headers).toMatchObject({ "content-type": "text/html", "cache-control": "no-cache", "x-frame-options": "DENY" });
     expect(rail.headers.etag).toMatch(/^W\/"/);
     expect(rail.headers["content-length"]).toBe(4);
+  });
+
+  it("answers the Point and ask input page, never cached or framed", () => {
+    const point = get("/point");
+    expect(point.body).toBe("point");
+    expect(point.headers).toMatchObject({ "content-type": "text/html", "cache-control": "no-cache", "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
   });
 
   it("answers the app's paths with the app, and keeps hashed assets for good", () => {

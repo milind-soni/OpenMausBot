@@ -146,6 +146,53 @@ it("never presents a refresh token it already sent, so a rotating server does no
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
+it("ends the sign-in rather than sending again a refresh token an oversized 200 may have replaced", async () => {
+  // The reply cannot be read here, but the server did answer: one that replaces its refresh token has rotated it already,
+  // and presenting the old one again is the replay that revokes a grant. A server that keeps its token (the person's own
+  // Google app) is asked again with it instead, in mcp-oauth-google-refresh.test.ts.
+  const first = manager.accessToken("docs", resource);
+  const request = await nextRequest();
+  expect(request.form.get("refresh_token")).toBe("old-refresh");
+  reply(request, 200, {
+    access_token: "new-access",
+    refresh_token: "rotated-refresh",
+    pad: "x".repeat(256 * 1024 + 128),
+  });
+  expect(await first).toBeNull();
+  expect(manager.authState("docs", resource), "the sign-in is not ended over a reply it could not read").not.toBe("needs-sign-in");
+
+  expect(await manager.accessToken("docs", resource)).toBeNull();
+  expect(requests, "the token it may have replaced is not sent again").toHaveLength(0);
+  expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+});
+
+it("clears the spent refresh mark when an oversized 503 refresh answer is discarded", async () => {
+  const first = manager.accessToken("docs", resource);
+  const request = await nextRequest();
+  expect(request.form.get("refresh_token")).toBe("old-refresh");
+  reply(request, 503, { error: "temporarily_unavailable", pad: "x".repeat(256 * 1024 + 128) });
+  expect(await first).toBeNull();
+
+  const second = manager.accessToken("docs", resource);
+  const again = await nextRequest();
+  expect(again.form.get("refresh_token")).toBe("old-refresh");
+  reply(again, 200, { access_token: "retried-access", refresh_token: "new-refresh" });
+  expect(await second).toBe("retried-access");
+});
+
+it("does not return an access token that expired while waiting on an oversized 200 refresh answer", async () => {
+  manager.adopt("docs", resource, record("short", Date.now() + 30), () => true);
+  // Preemptive refresh starts when <=60s remain on expiresAt; hold reply until expiresAt has passed.
+  const pending = manager.accessToken("docs", resource);
+  const request = await nextRequest();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  reply(request, 200, { access_token: "new-access", pad: "x".repeat(256 * 1024 + 128) });
+  expect(await pending).toBeNull();
+  expect(await manager.accessToken("docs", resource)).toBeNull();
+  // Nothing usable came back and the token may have been replaced: it is not sent again, and the sign-in ends instead.
+  expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+});
+
 it("does not present a spent refresh token again after a restart", async () => {
   // The mark of a spent token lives in the store, not in memory: a manager that starts again reads it from the file
   // and must not present that token, or a rotating server revokes the grant.

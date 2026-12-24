@@ -2,15 +2,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 import { DATA_DIR } from "../../config.ts";
-import { writeStartupModelCache } from "../../startup-model-catalog.ts";
+import * as procs from "../../procs.ts";
+import { readStartupModelCache, readStartupModelCacheEntry, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { createLimitTakeover } from "../../host/limit-takeover.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { createOpenCodeDriver, openCodeLimitFacts, parseOpenCodeModelsOutput, resetOpenCodeModelCache } from "./opencode-go.ts";
+import * as probe from "./opencode-probe.ts";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const REFUSED = "opencode/refused-free";
@@ -75,6 +77,7 @@ it.each([false, true])("keeps a replacement's prices when its predecessor finish
   const started = deferred<void>();
   const pending = deferred<ModelCatalog>();
   const oldCatalog = prices("free");
+  oldCatalog.options.push({ id: "opencode/previous", label: "Previous" });
   let held = false;
   let oldReads = 0;
   if (disposed) savedListing(id, 0);
@@ -98,9 +101,89 @@ it.each([false, true])("keeps a replacement's prices when its predecessor finish
     pending.resolve(oldCatalog);
     await reading;
     await queued;
+    expect(readStartupModelCache(id)).toEqual(current.models);
     expect(await otherHeld(current, dir), "the replacement lists the sibling as paid").toBeNull();
     if (disposed) expect(oldReads, "a queued discovery must not contact the provider after disposal").toBe(1);
   } finally { pending.resolve(oldCatalog); await Promise.all([reading, queued]); }
+});
+
+it.each([
+  { startup: true, action: "recreation" }, { startup: false, action: "replacement" },
+  { startup: true, action: "reset" }, { startup: false, action: "reset" },
+])("ignores a late same-settings listing after $action (startup=$startup)", async ({ startup, action }) => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-pending-catalog-"));
+  dirs.push(dir);
+  const id = `pending-${startup}-${action}`;
+  const input = lifecycleInput(id, dir);
+  if (startup) savedListing(id, 0);
+  const started = deferred<void>();
+  const release = deferred<void>();
+  let hold = startup;
+  let listed = "provider/old";
+  const session = vi.spyOn(probe, "probeOpenCodeSession").mockImplementation(async () => {
+    if (hold) { hold = false; started.resolve(); await release.promise; }
+    return { session: null, efforts: new Map() };
+  });
+  const cli = vi.spyOn(procs, "execCliBoxed").mockImplementation((_cli, args, _opts, done) => {
+    done(null, args.includes("--verbose") ? listed : "", "");
+  });
+  const driver = createOpenCodeDriver(undefined, { everyMs: Infinity, liveLists: [] });
+  let pending: Promise<void> | undefined;
+  try {
+    const old = await driver.create(input);
+    instances.push(old);
+    if (!startup) {
+      await old.startupModelRefresh;
+      hold = true;
+      listed = "provider/late";
+    }
+    pending = startup ? old.startupModelRefresh : old.refreshModels!();
+    await started.promise;
+    listed = "provider/new";
+    let current = old;
+    if (action === "reset") {
+      resetOpenCodeModelCache();
+      await current.refreshModels!();
+    } else {
+      if (action === "recreation") await old.dispose();
+      current = await driver.create(input);
+      instances.push(current);
+      await current.startupModelRefresh;
+    }
+    expect(current.models.default).toBe(listed);
+    const confirmed = current.models;
+    expect(readStartupModelCache(id)).toEqual(confirmed);
+    writeStartupModelCache(id, confirmed, { checkedAt: 1234 });
+    release.resolve();
+    await pending;
+    expect(readStartupModelCacheEntry(id)).toMatchObject({ catalog: confirmed, checkedAt: 1234 });
+    expect(current.modelsUnconfirmed).toBe(false);
+    expect(current.models).toEqual(confirmed);
+    listed = "";
+    await current.refreshModels!();
+    expect(current.models).toEqual(confirmed);
+  } finally {
+    release.resolve();
+    await pending;
+    session.mockRestore();
+    cli.mockRestore();
+  }
+});
+
+it("keeps the instance's confirmed models if the first listing after a cache reset fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-reset-catalog-"));
+  dirs.push(dir);
+  const confirmed = prices("free");
+  const load = vi.fn().mockResolvedValueOnce(confirmed).mockRejectedValueOnce(new Error("offline"));
+  const instance = await createOpenCodeDriver(load, { everyMs: Infinity, liveLists: [] }).create(lifecycleInput("reset-catalog", dir));
+  instances.push(instance);
+  await instance.startupModelRefresh;
+  resetOpenCodeModelCache();
+  await instance.refreshModels!();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(instance.models).toEqual(confirmed);
+  expect(instance.modelsUnconfirmed).toBe(false);
+  expect(readStartupModelCache(instance.instanceId)).toEqual(confirmed);
 });
 
 it("keeps prices discovered by status when startup uses a fresh saved listing", async () => {

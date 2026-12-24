@@ -63,6 +63,20 @@ describe("Select with a mouse or trackpad", () => {
     expect(list.getAttribute("aria-activedescendant")).toBe(menuOptions()[1]!.id);
   });
 
+  it("focuses the list only after it is visible, never while it is hidden", async () => {
+    await mount(createElement(Controlled));
+    const shownAtFocus: string[] = [];
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (this.matches("[data-select-menu]")) shownAtFocus.push(this.style.visibility);
+      focus.call(this, options);
+    });
+    await openSelect(trigger());
+    spy.mockRestore();
+    expect(shownAtFocus, "Chromium refuses focus to a visibility:hidden element").not.toContain("hidden");
+    expect(document.activeElement).toBe(menu());
+  });
+
   it("picks with a click, sending the change a native select sends, and gives focus back to the button", async () => {
     const changes: Array<{ value: string; tag: string }> = [];
     await mount(createElement(Controlled, { onChange: (event: ChangeEvent<HTMLSelectElement>) => changes.push({ value: event.target.value, tag: event.target.tagName }) }));

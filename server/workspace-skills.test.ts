@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { parseSkillMd } from "../shared/skill-md.ts";
+import { installLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot } from "./skill-library.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
 import { zipFolder } from "./share-zip.ts";
 import { deviceIdsForBot, listSkillDevices } from "./workspace-skills-devices.ts";
@@ -13,6 +15,7 @@ import {
   deleteWorkspaceSkill,
   deleteWorkspaceSkillFile,
   duplicateWorkspaceSkill,
+  installWorkspaceSkillFolder,
   listWorkspaceSkillsSnapshot,
   readSkillItemFile,
   removeLinkedSkillFolder,
@@ -20,6 +23,7 @@ import {
   readWorkspaceSkillForBot,
   toggleWorkspaceSkillForBot,
   updateWorkspaceSkill,
+  workspaceSkillListingsForBot,
   workspaceSkillsForBot,
   writeWorkspaceSkillFile,
 } from "./workspace-skills.ts";
@@ -135,6 +139,76 @@ describe("workspace-skills archive & markdown helpers", () => {
 });
 
 describe("workspace-skills store, scopes, linked folders & computer scanning", () => {
+  it("keeps colliding imports readable when the suffix lands beside a hyphen", () => {
+    const dataDir = makeTempDir("omb-ws-import-");
+    const stem = "a".repeat(61);
+    const name = `${stem}-ab`;
+    const install = (body: string) => installWorkspaceSkillFolder({
+      source: "Local folder",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: `---\nname: ${name}\ndescription: Demo\n---\n${body}` }],
+      renameOnCollision: true,
+      dataDir,
+    });
+
+    expect(install("Original")).toMatchObject({ name });
+    expect(install("Second")).toMatchObject({ name: `${stem}-2` });
+    expect(install("Third")).toMatchObject({ name: `${stem}-3` });
+    for (const [key, body] of [[name, "Original"], [`${stem}-2`, "Second"], [`${stem}-3`, "Third"]] as const) {
+      const text = readWorkspaceSkillForBot({ id: "b" }, key, dataDir);
+      expect(parseSkillMd(text!)).toMatchObject({ name: key, body });
+    }
+  });
+
+  it("marks a skill whose SKILL.md says disable-model-invocation, so the model is never offered it", () => {
+    const dataDir = makeTempDir("omb-ws-manual-");
+    const md = (name: string, extra = "") => `---\nname: ${name}\ndescription: Demo\n${extra}---\nbody\n`;
+    for (const [name, extra] of [["ship", "disable-model-invocation: true\n"], ["tidy", ""]]) {
+      installWorkspaceSkillFolder({ source: "Local folder", sourceKind: "local", files: [{ path: "SKILL.md", content: md(name, extra) }], autoEnableClean: true, dataDir });
+    }
+
+    const flags = (skills: { name: string; disableModelInvocation?: true }[]) => skills.map((s) => [s.name, s.disableModelInvocation]);
+    expect(flags(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
+    expect(flags(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
+  });
+
+  it("marks a linked skill manual-only when its SKILL.md has only that line in its frontmatter", () => {
+    const dataDir = makeTempDir("omb-ws-manual-linked-");
+    const externalDir = makeTempDir("omb-ext-manual-");
+    mkdirSync(join(externalDir, "ship"));
+    writeFileSync(join(externalDir, "ship", "SKILL.md"), "---\ndisable-model-invocation: true\n---\nShip the release.\n");
+    expect("error" in addLinkedSkillFolder(externalDir, { allBots: true, departments: [], bots: [] }, dataDir)).toBe(false);
+
+    const ship = (skills: { name: string; disableModelInvocation?: true }[]) => skills.find((s) => s.name === "ship");
+    expect(ship(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
+    expect(ship(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
+  });
+
+  it("makes room for the copy suffix when duplicating a long skill name", () => {
+    const dataDir = makeTempDir("omb-ws-copy-");
+    const stem = "b".repeat(58);
+    const name = `${stem}-abcd`;
+    expect(createWorkspaceSkill({ name, dataDir })).toMatchObject({ name });
+    const first = `${stem}-copy`;
+    const second = `${stem.slice(0, 57)}-copy-2`;
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: first });
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: second });
+    expect(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir).map((s) => s.name))
+      .toEqual([name, first, second].sort());
+  });
+
+  it.each([
+    ["starts with a byte order mark", "\uFEFF---\nname: other\ndescription: Review pull requests\n---\n\nCheck tests.\n"],
+    ["has Windows line endings", "---\r\nname: other\r\ndescription: Review pull requests\r\n---\r\n\r\nCheck tests.\r\n"],
+    ["has text on the closing line", "---\nname: other\ndescription: Review pull requests\n---draft\n\nname: kept\n---\nCheck tests.\n"],
+  ])("changes only the name when a saved SKILL.md %s", (_, content) => {
+    const dataDir = makeTempDir("omb-ws-skills-");
+    createWorkspaceSkill({ name: "code-review", description: "Review pull requests", instructions: "Check tests.", dataDir });
+    const saved = writeWorkspaceSkillFile("code-review", "SKILL.md", content, dataDir);
+    expect(saved).not.toHaveProperty("error");
+    expect(readSkillItemFile("ws:code-review", "SKILL.md", { dataDir })).toBe(content.replace("other", "code-review"));
+  });
+
   it("creates, edits, duplicates, renames, scopes, and resolves skills across bots and departments", () => {
     const dataDir = makeTempDir("omb-ws-skills-");
     const created = createWorkspaceSkill({
@@ -267,5 +341,122 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     expect(deviceIdsForBot({ id: "c", section: "Design" }, source)).toEqual(["cloud:tc-1", "cloud"]);
     expect(deviceIdsForBot({ id: "d", section: "Engineering", computer: "off" }, source)).toEqual([]);
     expect(deviceIdsForBot({ id: "e", section: "Engineering" }, { ...source, localAvailable: false, cloudHome: true })).toEqual(["cloud"]);
+  });
+
+  it("includes skills-library assignments, every-bot grants, file reads, and workspace copies in Skill Finder", () => {
+    const dataDir = makeTempDir("omb-ws-lib-");
+    const root = skillsLibraryRoot(dataDir);
+
+    const assigned = installLibrarySkill({
+      name: "release-notes",
+      description: "Draft release notes",
+      instructions: "---\nname: release-notes\ndescription: Draft release notes\n---\nSummarize merged PRs.\n",
+      source: "library import",
+      reviewState: "approved",
+      files: [{ path: "templates/notes.md", content: "# Release\n" }],
+      root,
+    });
+    expect("error" in assigned).toBe(false);
+
+    const shared = installLibrarySkill({
+      name: "security-check",
+      description: "Check diffs for secrets",
+      instructions: "---\nname: security-check\ndescription: Check diffs for secrets\n---\nScan for tokens.\n",
+      source: "library import",
+      reviewState: "approved",
+      root,
+    });
+    expect("error" in shared).toBe(false);
+    expect("error" in setLibrarySkillEveryBot("security-check", true, root)).toBe(false);
+
+    mkdirSync(join(dataDir, "skill-state", "bot-b"), { recursive: true });
+    writeFileSync(join(dataDir, "skill-state", "bot-b", "library-opt-out.json"), JSON.stringify(["security-check"]));
+
+    const snap = listWorkspaceSkillsSnapshot(
+      [
+        { id: "bot-a", name: "Maya", section: "Engineering", assignedSkills: ["release-notes"] },
+        { id: "bot-b", name: "Theo", section: "Sales", assignedSkills: [] },
+      ],
+      { dataDir, localAvailable: false },
+    );
+
+    const libAssigned = snap.skills.find((s) => s.id === "library:release-notes");
+    expect(libAssigned).toMatchObject({
+      name: "release-notes",
+      origin: "library",
+      readOnly: true,
+      editable: false,
+      enabled: true,
+      scope: { allBots: false, departments: [], bots: ["bot-a"] },
+      botOff: [],
+      files: ["SKILL.md", "templates/notes.md"],
+    });
+
+    const libShared = snap.skills.find((s) => s.id === "library:security-check");
+    expect(libShared).toMatchObject({
+      name: "security-check",
+      origin: "library",
+      scope: { allBots: true, departments: [], bots: [] },
+      botOff: ["bot-b"],
+    });
+
+    expect(readSkillItemFile("library:release-notes", "SKILL.md", { dataDir })).toContain("Summarize merged PRs.");
+    expect(readSkillItemFile("library:release-notes", "templates/notes.md", { dataDir })).toBe("# Release\n");
+
+    const copied = copyExternalSkillToWorkspace("library:release-notes", { allBots: false, departments: [], bots: ["bot-b"] }, { dataDir });
+    expect("error" in copied).toBe(false);
+    if ("error" in copied) return;
+    expect(copied.origin).toBe("workspace");
+    expect(copied.files).toEqual(["SKILL.md", "templates/notes.md"]);
+  });
+
+  it("persists optional frontmatter version in workspace index, updates/clears it on edit, and rewrites top-level name safely on collision", () => {
+    const dataDir = makeTempDir("omb-ws-version-");
+    const skillMd = [
+      "---",
+      "description: |",
+      "  Example block:",
+      "  name: indented-decoy",
+      "metadata:",
+      '  version: "2.1.0"',
+      "name: release-audit",
+      "---",
+      "Audit releases.",
+    ].join("\n");
+    const first = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: skillMd, executable: false }],
+      dataDir,
+    });
+    expect("error" in first).toBe(false);
+    if ("error" in first) return;
+
+    const indexPath = join(dataDir, "workspace-skills", "index.json");
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"].version).toBe("2.1.0");
+
+    // Collision rename rewrites top-level name without corrupting indented description text.
+    const second = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: skillMd, executable: false }],
+      renameOnCollision: true,
+      dataDir,
+    });
+    expect("error" in second).toBe(false);
+    if ("error" in second) return;
+    expect(second.name).toBe("release-audit-2");
+    const secondText = readSkillItemFile(second.id, "SKILL.md", { dataDir });
+    expect(secondText).toContain("  name: indented-decoy");
+    expect(parseSkillMd(secondText!)).toMatchObject({ name: "release-audit-2", version: "2.1.0" });
+
+    // Editing SKILL.md updates and clears stored version.
+    const updated = writeWorkspaceSkillFile("release-audit", "SKILL.md", "---\nname: release-audit\ndescription: Updated.\nmetadata:\n  version: '2.2.0'\n---\nBody\n", dataDir);
+    expect("error" in updated).toBe(false);
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"].version).toBe("2.2.0");
+
+    const cleared = writeWorkspaceSkillFile("release-audit", "SKILL.md", "---\nname: release-audit\ndescription: No version.\n---\nBody\n", dataDir);
+    expect("error" in cleared).toBe(false);
+    expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"]).not.toHaveProperty("version");
   });
 });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 
 import type { CdpSession, Params } from "./connection.ts";
 import { DriverError } from "./errors.ts";
@@ -33,21 +33,30 @@ export const DOWNLOAD_LIMITS: DownloadLimits = { maxBytes: 1024 ** 3, perOwner: 
 const UNSAFE_NAME = /[\p{Cc}<>:"/\\|?*]/gu;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]) *(?:\..*)?$/iu;
 
-/** Return a basename within the 255-byte UTF-8 limit, with Windows device names escaped and whole code points retained. */
-export function safeFileName(suggested: string): string {
-  const base = suggested.split(/[\\/]/).pop() ?? "";
-  const cleaned = base.replace(UNSAFE_NAME, "_").replace(/^[.\s]+|[.\s]+$/g, "");
-  const maxBytes = WINDOWS_DEVICE.test(cleaned) ? 254 : 255;
+function utf8Prefix(value: string, maxBytes: number): string {
   let name = "";
   let bytes = 0;
-  for (const character of cleaned || "download") {
+  for (const character of value) {
     const size = Buffer.byteLength(character, "utf8");
     if (bytes + size > maxBytes) break;
     name += character;
     bytes += size;
   }
-  name = name.replace(/[.\s]+$/g, "") || "download";
-  return WINDOWS_DEVICE.test(name) ? `_${name}` : name;
+  return name;
+}
+
+function shortenedName(value: string, maxBytes: number): string {
+  const extension = extname(value);
+  const stem = extension ? utf8Prefix(value.slice(0, -extension.length), maxBytes - Buffer.byteLength(extension)) : "";
+  return (stem ? stem + extension : utf8Prefix(value, maxBytes)).replace(/[.\s]+$/g, "");
+}
+
+/** A portable basename within 255 UTF-8 bytes, retaining whole code points and the last extension when it fits beside a stem. */
+export function safeFileName(suggested: string): string {
+  const base = suggested.split(/[\\/]/).pop() ?? "";
+  const cleaned = base.replace(UNSAFE_NAME, "_").replace(/^[.\s]+|[.\s]+$/g, "") || "download";
+  const name = shortenedName(cleaned, 255);
+  return WINDOWS_DEVICE.test(name) ? `_${shortenedName(cleaned, 254)}` : name;
 }
 
 /** Downloads land as `<dir>/<id>/<name>`: Chrome writes `<dir>/<guid>` (allowAndName) and the finished file moves. */

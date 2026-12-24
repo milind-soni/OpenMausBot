@@ -17,10 +17,7 @@ on:
         required: false
         type: string
 
-permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: prepare-release
@@ -29,6 +26,10 @@ concurrency:
 jobs:
   prepare:
     name: Open the version-bump PR
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

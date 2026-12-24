@@ -230,7 +230,7 @@ function closeCodeOf(socket: Socket, timeoutMs = 9_000): Promise<number> {
       socket.destroy();
       resolve(code);
     };
-    socket.on("data", (chunk) => {
+    socket.on("data", (chunk: Buffer) => {
       bytes = Buffer.concat([bytes, chunk]);
       if (bytes.length >= 4 && bytes[0] === 0x88) finish(bytes.readUInt16BE(2));
     });
@@ -270,7 +270,7 @@ describe("malformed frames before auth", () => {
     socket.write(randomBytes(512));
     const reply = await new Promise<string>((resolve) => {
       let text = "";
-      socket.on("data", (chunk) => (text += chunk.toString("latin1")));
+      socket.on("data", (chunk: Buffer) => (text += chunk.toString("latin1")));
       socket.on("close", () => resolve(text));
       socket.on("error", () => resolve(text));
     });

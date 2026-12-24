@@ -53,19 +53,28 @@ function useReadWithoutAnswer(row: InboxRow | undefined, onRead: (id: string) =>
   }, [id, unread, tab, kind]);
 }
 
-/** The line the person opened last. It keeps its place in the list, read or settled, until they pick another, so no row
- * moves under the pointer; it is read after a moment on screen, with an Undo for that. */
-export function useInboxHold(view: InboxView | null, reading: string | null) {
+/** The line the person opened last. It keeps its place in the list, read or settled, until they pick another or leave the
+ * pane or chat it opened, so no row moves under the pointer; it is read after a moment on screen, with an Undo for that. */
+export function useInboxHold(view: InboxView | null, reading: string | null, chat: string | null) {
   const [held, setHeld] = useState<string | null>(reading);
   const [marked, setMarked] = useState<string | null>(null);
   const [kept, setKept] = useState<string | null>(null);
+  const shownIn = useRef<string | null>(null);
   const pick = useCallback((row: Pick<InboxRow, "id">) => {
+    if (shownIn.current !== row.id) shownIn.current = null;
     setHeld(row.id);
     setMarked(null);
     setKept(null);
   }, []);
   useEffect(() => { if (reading) pick({ id: reading }); }, [reading, pick]);
-  const row = held && held !== kept ? view?.rows.find((one) => one.id === held) : undefined;
+  const heldRow = held ? view?.rows.find((one) => one.id === held) : undefined;
+  const heldChat = heldRow ? heldRow.origin?.threadId ?? view?.threadId ?? null : null;
+  useEffect(() => {
+    if (!held || !heldRow) return;
+    if (reading === held || (heldChat && chat === heldChat)) shownIn.current = held;
+    else if (shownIn.current === held) { shownIn.current = null; setHeld((now) => (now === held ? null : now)); }
+  }, [held, heldChat, chat, reading]);
+  const row = held !== kept ? heldRow : undefined;
   useReadAfterLooking(row, (seen) => { readInboxRow(seen); setMarked(seen.id); });
   useReadWithoutAnswer(row, setMarked);
   const undo = useCallback(() => {

@@ -44,12 +44,23 @@ async function boot(home: string, extra: NodeJS.ProcessEnv = {}) {
   });
   children.push(child);
   let output = "";
+  let lastHealth = "not requested";
   child.stdout!.on("data", (chunk) => { output += chunk; });
   child.stderr!.on("data", (chunk) => { output += chunk; });
   await expect.poll(async () => {
     if (child.exitCode !== null) return "exited";
-    try { return (await fetch(`${base}/api/health`)).ok ? "ready" : "waiting"; } catch { return "waiting"; }
-  }, { timeout: 60_000, interval: 50 }).not.toBe("waiting");
+    try {
+      lastHealth = "requesting";
+      const response = await fetch(`${base}/api/health`);
+      lastHealth = `HTTP ${response.status}`;
+      return response.ok ? "ready" : "waiting";
+    } catch (error) {
+      lastHealth = error instanceof Error ? error.name : "request failed";
+      return "waiting";
+    }
+  }, { timeout: 60_000, interval: 50 }).not.toBe("waiting").catch((cause: unknown) => {
+    throw new Error(`Server startup did not settle (pid=${child.pid}, code=${child.exitCode}, signal=${child.signalCode}, health=${lastHealth}).\n${output}`, { cause });
+  });
   const bots = async () => {
     const response = await fetch(`${base}/api/bots?messages=0`, { headers: { origin: base } });
     expect(response.status).toBe(200);

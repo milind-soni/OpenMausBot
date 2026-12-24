@@ -44,18 +44,20 @@ interface UsageSummary {
   total?: { turns: number; unpriced: number };
   budget?: BudgetState | null;
   caps?: UsageCapView | null;
-  /** Dollars booked on engines signed in with a subscription: an estimate nobody is billed. */
-  notBilled?: { usd: number; turns: number };
+  /** Estimated dollars booked on subscriptions and local models: nobody is billed for them. */
+  notBilled?: { usd: number; turns: number; localUsd?: number; localTurns?: number };
 }
 
 /** What the period's dollars leave out or overstate, one line each; nothing when the total is complete and billed. */
 export function CostCaveats({ summary }: { summary: Pick<UsageSummary, "total" | "notBilled"> | null }) {
-  const plan = summary?.notBilled?.usd ?? 0;
+  const local = summary?.notBilled?.localUsd ?? 0;
+  const plan = (summary?.notBilled?.usd ?? 0) - local;
   const unpriced = summary?.total?.unpriced ?? 0;
-  if (!(plan > 0) && !unpriced) return null;
+  if (!(plan > 0) && !(local > 0) && !unpriced) return null;
   return (
     <div data-testid="usage-caveats" className="flex flex-col gap-0.5 px-1 text-[12px] leading-5 text-ink-secondary">
       {plan > 0 && <p>{t("usage.page.notBilled", { cost: formatCost(plan) })}</p>}
+      {local > 0 && <p>{t("usage.page.localNotBilled", { cost: formatCost(local) })}</p>}
       {unpriced > 0 && <p>{t("usage.page.unpriced", { count: String(unpriced) })}</p>}
     </div>
   );
@@ -216,7 +218,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
       <h3 className="text-[15px] font-medium text-ink">{t("usage.page.where")}</h3>
       <div className="mt-4 grid gap-6 md:grid-cols-2">
         <div>
-          <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
+          <div className="mb-3 text-[12px] font-medium text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
           {byBot ? (
             <>
               <GroupBars groupBy="bot" groups={byBot.groups} />
@@ -233,7 +235,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
                 role="tab"
                 aria-selected={other === option}
                 onClick={() => setOther(option)}
-                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em]",
+                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium",
                   other === option ? "bg-accent/12 text-accent" : "text-ink-secondary hover:bg-raised/60 hover:text-ink")}
               >{t(GROUP_LABEL_KEYS[option])}</button>
             ))}

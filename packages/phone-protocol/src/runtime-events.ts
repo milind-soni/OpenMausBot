@@ -43,6 +43,8 @@ export type RuntimeEvent = RuntimeEventBase &
   (
     | {
         type: "session.started"; sessionId: string | null; model?: string | null;
+        /** Selected catalog ID after any account fallback, including tier qualifiers. */
+        selectedModel?: string;
         /** the provider refused the turn's resumeCursor and this new session
          * was started from the turn's recoveryText */
         rebuilt?: boolean;
@@ -73,12 +75,18 @@ export type RuntimeEvent = RuntimeEventBase &
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it
          * again repeats nothing. */
         unsent?: true;
+        /** With ok: false: a resumed session id the provider refused to continue, cleared before the next turn. */
+        invalidatedSessionId?: string;
         cost?: number | null;
         denials?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
          * one figure the harness accumulates. thread.token-usage.updated means
          * something different per driver and must never be summed. */
         usage?: { input: number; output: number; cachedInput?: number };
+        /** The models this turn ran, each with its share of the turn's tokens and cost, when the
+         * engine reports a per-model breakdown that adds up to `usage` and `cost` (Claude's native
+         * subagents). Absent: the turn is one row under the turn's own model. */
+        modelUsage?: Record<string, { input: number; output: number; cachedInput: number; costUsd: number | null }>;
       }
     | {
         /** A resumable terminal: the turn exhausted its model/tool budget and
@@ -123,7 +131,19 @@ export type RuntimeEvent = RuntimeEventBase &
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
       }
-    | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }
+    | {
+        type: "item.updated";
+        itemType: "tool" | "reasoning";
+        tokens?: number | null;
+        title?: string;
+        /** The shell command the call runs, on one redacted line of at most
+         * 200 characters, when a tool call update refines the call. */
+        summary?: string;
+        /** Bounded, redacted display preview; never raw tool arguments. */
+        input?: string;
+        /** What the call works on, read from `summary` and `input` as the event passes the bus. */
+        step?: LiveStep;
+      }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
     | { type: "item.output"; itemType: "tool"; text: string; whole?: boolean }
@@ -169,7 +189,7 @@ export type RuntimeEvent = RuntimeEventBase &
          * summary, tool title, or argv. Absent when either value is unknown. */
         command?: { command: string; cwd: string };
         /** The shell command line exactly as the engine sent it, even when `command` is absent for want of a cwd.
-         * Read only by the safety floor; no grant is ever made from it, and like `command` it is never broadcast. */
+         * Used by the safety floor and repeat counter. Never broadcast or used to grant permission. */
         commandLine?: string;
         /** The files a read tool's ask reads (absolute): a request that reads only the bot's own files is answered
          * without the person. Like `command`, never broadcast. */
@@ -238,6 +258,8 @@ export type RuntimeEvent = RuntimeEventBase &
     // and keeps the failed step in its error line.
     | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
+        /** the model never received this turn's prompt */
+        unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
         text?: ServerText }
     /** Something the person should know that did not fail the turn — for

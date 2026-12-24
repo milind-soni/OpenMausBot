@@ -1,3 +1,4 @@
+import { createPrivateKey, sign } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 // A throwaway signing pair stands in for the baked-in public key, so the real
@@ -38,6 +39,11 @@ describe("register() grace period", () => {
     expect(register({ licenseKey: key, now: at("2026-12-31T23:59:59Z") })?.expiresAt).toBe("2027-01-01");
   });
 
+  it("reads a long-expired key as of 1970, for core to tell a renewed licence's predecessor from a broken file; never a forged one", () => {
+    expect(register({ licenseKey: key, graceDays: 0, now: 0 })).toMatchObject({ customer: "Acme", issued: "2026-01-01" });
+    expect(() => register({ licenseKey: `${key.slice(0, -8)}AAAAAAAA`, graceDays: 0, now: 0 })).toThrow(/signature does not match/);
+  });
+
   it("clamps an oversized grace instead of trusting it", () => {
     expect(() => register({ licenseKey: key, graceDays: 1_000, now: at("2027-01-20T00:00:00Z") })).toThrow(/expired/);
     expect(() => register({ licenseKey: key, graceDays: Number.NaN, now: at("2027-01-02T00:00:00Z") })).toThrow(/expired/);
@@ -55,5 +61,18 @@ describe("register() and the subscription claims", () => {
       issued: "2026-11-27", iat: 1_795_000_000_000,
     });
     expect(Object.keys(register({ licenseKey: key, now: at("2026-06-01T00:00:00Z") })!)).toEqual(["customer", "features", "expiresAt", "issued"]);
+  });
+});
+
+describe("register() and the tenants claim", () => {
+  it("hands tenants to core, and a malformed one as a warning instead", () => {
+    const withTenants = issueLicenseKey({ v: 1, customer: "Acme", features: [], issued: "2026-11-27", expires: "2026-12-30", tenants: 25 }, testKey.privateJwk);
+    expect(register({ licenseKey: withTenants, now: at("2026-12-01T00:00:00Z") })).toMatchObject({ tenants: 25 });
+    expect(register({ licenseKey: withTenants, now: at("2026-12-01T00:00:00Z") })).not.toHaveProperty("warning");
+    const part = Buffer.from(JSON.stringify({ v: 1, customer: "Acme", features: [], issued: "2026-11-27", expires: "2026-12-30", tenants: 0 })).toString("base64url");
+    const bad = `omb1.${part}.${sign(null, Buffer.from(part), createPrivateKey({ key: testKey.privateJwk, format: "jwk" })).toString("base64url")}`;
+    const registered = register({ licenseKey: bad, now: at("2026-12-01T00:00:00Z") });
+    expect(registered).not.toHaveProperty("tenants");
+    expect(registered?.warning).toBe("the licence's tenants claim is not a whole number of at least 1, so it allows one tenant; ask for the key to be reissued");
   });
 });

@@ -101,6 +101,12 @@ and its routine stays paused. Edit the bot afterward to verify that its
 settings still save normally.
 Use only the fixture's harmless skills and routines.
 
+Defaults also carry per-app tool limits and phone access. With a fake connected
+app, limit its tools under Access, save, and check that **New bot** makes a bot
+with the same limit. An app named in the limits and since disconnected must not
+stop a bot being made or its other limits being edited. The phone card appears
+only with a paired phone; without one the HTTP test covers it.
+
 Automated coverage:
 
 ```sh

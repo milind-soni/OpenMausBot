@@ -1,3 +1,4 @@
+import { isWebLink } from "./paste-link";
 import { replaceUrl } from "./replace-url";
 
 export interface ThreadRefCandidate {
@@ -122,8 +123,29 @@ const plainId = (value: string): string | null => {
   return value;
 };
 
-export function threadRefUrl(ref: { botId: string; threadId: string }): string {
-  return THREAD_URL_PREFIX + encodeURIComponent(ref.threadId) + "?bot=" + encodeURIComponent(ref.botId);
+// DNS caps a host name at 253 characters; the port is checked apart from it.
+const HOST_LIMIT = 253;
+
+const linkServer = (value: string): string | null => {
+  const host = value.replace(/:\d{1,5}$/, "");
+  // oxlint-disable-next-line no-control-regex -- a host never carries C0, DEL or C1 control characters
+  if (!host || host.length > HOST_LIMIT || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  return value;
+};
+
+/** `server` names the computer the chat lives on (`&server=<host>`), so a phone with several saved servers opens it there. */
+export function threadRefUrl(ref: { botId: string; threadId: string }, server?: string | null): string {
+  return THREAD_URL_PREFIX + encodeURIComponent(ref.threadId) + "?bot=" + encodeURIComponent(ref.botId) + (server ? "&server=" + encodeURIComponent(server) : "");
+}
+
+/** A chat link's `server=` part for this server's public address: its host, with the port when it isn't the default. */
+export function threadLinkServer(publicUrl: string): string | null {
+  try {
+    const url = new URL(publicUrl);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && url.host ? url.host : null;
+  } catch {
+    return null;
+  }
 }
 
 export function threadWebRefUrl(ref: { botId: string; threadId: string }, base: string): string | null {
@@ -174,9 +196,10 @@ export function parseThreadRefUrl(value: string): ThreadRefAddress | null {
   }
   if (!threadId || threadId.includes("/") || url.pathname.slice(1) !== encodeURIComponent(threadId)) return null;
   const keys = [...url.searchParams.keys()];
-  if (keys.some((key) => key !== "bot")) return null;
+  if (keys.some((key) => key !== "bot" && key !== "server") || new Set(keys).size !== keys.length) return null;
   const bot = url.searchParams.get("bot");
-  if (keys.length > 1 || (bot !== null && !bot)) return null;
+  const server = url.searchParams.get("server");
+  if ((bot !== null && !bot) || (server !== null && !linkServer(server))) return null;
   const thread = plainId(threadId);
   const owner = bot === null ? undefined : plainId(bot);
   if (!thread || owner === null) return null;
@@ -240,7 +263,7 @@ export function threadRefMarkdown(ref: ResolvedThreadRef): string {
 
 interface MarkdownLinkSpan {
   raw: string;
-  link?: { label: string; address: ThreadRefAddress | null };
+  link?: { label: string; destination: string; address: ThreadRefAddress | null };
   code?: boolean;
 }
 
@@ -318,7 +341,13 @@ function splitThreadLinkMarkdown(text: string): MarkdownLinkSpan[] {
     const ticks = /^`+/.exec(rest)?.[0];
     if (ticks) {
       const close = rest.indexOf(ticks, ticks.length);
-      guarded(close === -1 ? text.length : at + close + ticks.length);
+      // A backtick run with no closing run is literal text, so a link after it still reads as a link.
+      if (close === -1) {
+        plain += ticks;
+        at += ticks.length;
+      } else {
+        guarded(at + close + ticks.length);
+      }
       continue;
     }
     MARKDOWN_LINK_LABEL.lastIndex = 0;
@@ -327,7 +356,7 @@ function splitThreadLinkMarkdown(text: string): MarkdownLinkSpan[] {
     if (open && tail) {
       flush();
       const raw = rest.slice(0, open[0].length + tail.tail);
-      spans.push({ raw, link: { label: open[1], address: parseThreadRefUrl(tail.destination) } });
+      spans.push({ raw, link: { label: open[1], destination: tail.destination, address: parseThreadRefUrl(tail.destination) } });
       at += raw.length;
       continue;
     }
@@ -351,14 +380,19 @@ export function serializeThreadRefs(text: string, threads: ThreadRefCandidate[],
 export interface ThreadRefDisplaySpan {
   text: string;
   ref?: ResolvedThreadRef;
+  /** Security: only ever an http or https address, so a pasted `javascript:` link stays text. */
+  href?: string;
 }
 
 export function splitThreadRefsForDisplay(text: string, threads: ThreadRefCandidate[], currentBotId?: string): ThreadRefDisplaySpan[] {
   const spans: ThreadRefDisplaySpan[] = [];
   for (const span of splitThreadLinkMarkdown(text)) {
     if (span.link) {
-      const ref = span.link.address ? resolveThreadRefAddress(threads, span.link.address, currentBotId) : null;
-      spans.push(ref ? { text: unescapeThreadLabel(span.link.label), ref } : { text: span.raw });
+      const { label, destination, address } = span.link;
+      const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
+      if (ref) spans.push({ text: unescapeThreadLabel(label), ref });
+      else if (!address && label.trim() && isWebLink(destination)) spans.push({ text: unescapeThreadLabel(label), href: destination });
+      else spans.push({ text: span.raw });
     } else if (span.code) {
       spans.push({ text: span.raw });
     } else {

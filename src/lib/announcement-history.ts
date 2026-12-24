@@ -40,7 +40,8 @@ export type HistoryMark = "teams" | "cloud" | "modelgo" | "grok" | "product-hunt
 /** A popup the Announcements page opens again. */
 export type HistoryModal = "teams" | "whats-new" | "grok-move";
 export type HistoryAction = { open_url: string } | { cloud_add: CloudSource } | { cloud_how_to: true };
-export interface HistoryButton { label: LocaleKey; action: HistoryAction }
+/** `trialLabel`: its words instead while a Cloud plan for one person comes with a free trial. */
+export interface HistoryButton { label: LocaleKey; trialLabel?: LocaleKey; action: HistoryAction }
 
 export interface BuiltInAnnouncement {
   /** Its notice id (src/lib/notices.ts), which also keeps whether the person saw it. */
@@ -70,7 +71,7 @@ export const BUILT_IN_ANNOUNCEMENTS: readonly BuiltInAnnouncement[] = [
   { id: PRODUCT_HUNT_NOTICE, date: "2026-10-13", title: "productHunt.title", body: "productHunt.body", mark: "product-hunt",
     for: facts => everywhere(facts) && facts.cloudCards, open: { buttons: [{ label: "productHunt.button", action: { open_url: PRODUCT_HUNT_URL } }] }, until: PRODUCT_HUNT_UNTIL },
   { id: CLOUD_INTRO, date: "2026-10-09", title: "cloudIntro.title", body: "cloudIntro.body", mark: "cloud", for: facts => everywhere(facts) && facts.cloudSale,
-    open: { buttons: [{ label: "cloudIntro.start", action: { cloud_add: "app_card" } }, { label: "cloudIntro.howTo", action: { cloud_how_to: true } }] } },
+    open: { buttons: [{ label: "pro.seePlans", trialLabel: "cloudIntro.start", action: { cloud_add: "app_card" } }, { label: "cloudIntro.howTo", action: { cloud_how_to: true } }] } },
 ];
 
 /** Where the person stands before they ever open Announcements: everything up to the newest announcement before Teams

@@ -5,6 +5,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { vpsAliasOfServerId } from "../../../shared/bot-computers";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { KEY_FIELD } from "./KeyRow";
 
 type VpsStatus = ConfigStatus["vps"];
@@ -64,7 +65,7 @@ export function LimitField({ id, value, onChange, range, placeholder, disabled, 
 }) {
   return (
     <input id={id} type="number" inputMode="numeric" min={range.min} max={range.max} step={1} value={value}
-      onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onEnter()} disabled={disabled}
+      onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (!imeComposing(e.nativeEvent) && e.key === "Enter") onEnter(); }} disabled={disabled}
       placeholder={t("keys.vps.field.inherited", { value: placeholder })} aria-invalid={limitValue(value, range) === null}
       className={cn(KEY_FIELD, "tabular-nums")} />
   );
@@ -155,7 +156,7 @@ export function VpsServerEditor({ onRemoved, hint = true, ...which }: VpsServerE
             type="text"
             value={name}
             onChange={(e) => { setError(null); setName(e.target.value); }}
-            onKeyDown={(e) => e.key === "Enter" && submit()}
+            onKeyDown={(e) => { if (!imeComposing(e.nativeEvent) && e.key === "Enter") submit(); }}
             disabled={busy}
             data-key-input={isDefault ? "" : undefined}
             autoComplete="off"

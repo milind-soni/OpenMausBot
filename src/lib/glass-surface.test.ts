@@ -15,7 +15,7 @@ function rule(selector: string, from = 0): string {
 }
 
 function skinBlocks(): string[] {
-  return [...css.matchAll(/\[data-skin="[a-z]+"\] \{[\s\S]*?\n\}/g)].map((match) => match[0]);
+  return [...css.matchAll(/\[data-skin="[a-z-]+"\] \{[\s\S]*?\n\}/g)].map((match) => match[0]);
 }
 
 describe("glass surface", () => {
@@ -36,8 +36,8 @@ describe("glass surface", () => {
     }
   });
 
-  it("is an opaque sheet for Settings in Midnight and Daylight in both modes, 920 by 720 at most with radius 16", () => {
-    const sheet = rule(':root:is([data-skin="midnight"], [data-skin="daylight"]) [data-settings-look] .glass-surface');
+  it("is an opaque sheet for Settings in Midnight and Daylight (and their Classic colours) in both modes, 920 by 720 at most with radius 16", () => {
+    const sheet = rule(':root:is([data-skin="midnight"], [data-skin="daylight"], [data-skin="classic-midnight"], [data-skin="classic-daylight"]) [data-settings-look] .glass-surface');
     expect(sheet).toContain("background: var(--color-app)");
     expect(sheet).toContain("backdrop-filter: none");
     expect(sheet).toContain("box-shadow: none");
@@ -94,9 +94,10 @@ describe("glass surface", () => {
     expect(glassPopupTopInset("native")).toBe(24);
     for (const file of ["settings/SettingsWindow.tsx", "PluginsPanel.tsx"]) {
       const source = readFileSync(join(src, "components", file), "utf8");
-      expect(source, file).toContain('className="glass-popup-frame"');
-      expect(source, file).toMatch(/style=\{(\{ \.\.\.)?glassPopupFrameStyle\(\)/);
-      expect(source, file).toMatch(/className="glass-surface glass-popup /);
+      // Settings on a narrow window is a full page of its own; in a window it still sits in the frame.
+      expect(source, file).toMatch(/className=(\{paged \? "[^"]+" : )?"glass-popup-frame"/);
+      expect(source, file).toMatch(/style=\{(paged \? undefined : |\{ \.\.\.)?glassPopupFrameStyle\(\)/);
+      expect(source, file).toMatch(/"glass-surface glass-popup /);
       expect(source, file).not.toMatch(/100dvh/);
     }
   });

@@ -25,6 +25,7 @@ describe("upload links for connected-app files", () => {
     await expect(requestFileUpload(withKey, request, service)).resolves.toMatchObject({ key: "k", url: "https://bucket.s3.us-east-1.amazonaws.com/k?X-Amz-Signature=1" });
     expect(calls[1]!.url).toBe("https://connect.example/v1/files/upload");
     expect(new Headers(calls[1]!.init?.headers).get("authorization")).toBe(`Bearer ${service.token}`);
+    expect(new Headers(calls[1]!.init?.headers).get("connection")).toBe("close");
   });
 
   it("accepts a presigned upload link on Composio's Cloudflare R2 storage", async () => {

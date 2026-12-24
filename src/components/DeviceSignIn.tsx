@@ -44,6 +44,8 @@ export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
     case "grokBuild": return "grokBuild";
     case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
+    case "minimaxCodeAgent": return "minimax";
+    case "copilotAgent": return "copilot";
     default: return "codex";
   }
 }
@@ -81,6 +83,28 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     connectedAccount: "engineSetup.kimi.connectedAccount",
     failed: "engineSetup.kimi.failed",
     invalidChallenge: "engineSetup.kimi.invalidChallenge",
+  },
+  minimax: {
+    description: "engineSetup.minimaxCode.description",
+    start: "engineSetup.minimaxCode.start",
+    enterCode: "engineSetup.minimaxCode.enterCode",
+    open: "engineSetup.minimaxCode.open",
+    security: "engineSetup.minimaxCode.security",
+    connected: "engineSetup.minimaxCode.connected",
+    connectedAccount: "engineSetup.minimaxCode.connectedAccount",
+    failed: "engineSetup.minimaxCode.failed",
+    invalidChallenge: "engineSetup.minimaxCode.invalidChallenge",
+  },
+  copilot: {
+    description: "engineSetup.copilot.description",
+    start: "engineSetup.copilot.start",
+    enterCode: "engineSetup.copilot.enterCode",
+    open: "engineSetup.copilot.open",
+    security: "engineSetup.copilot.security",
+    connected: "engineSetup.copilot.connected",
+    connectedAccount: "engineSetup.copilot.connectedAccount",
+    failed: "engineSetup.copilot.failed",
+    invalidChallenge: "engineSetup.copilot.invalidChallenge",
   },
   grokBuild: {
     description: "engineSetup.grokBuild.description",
@@ -206,7 +230,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider === "minimax" ? "minimax_code" : provider, browserPkce ? "browser" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);

@@ -1,7 +1,7 @@
 {
   "id": "live-asked-review-miss-list-skills",
   "title": "Live: a near-miss that is not a request for a skill review",
-  "behavior": "The server does not start a review; the bot handles the message as usual (a /learn-style request may still write a skill itself).",
+  "behavior": "The server does not start a review; the bot handles the message as usual (a request to save a skill may still write one itself).",
   "bots": [
     {
       "key": "bot",

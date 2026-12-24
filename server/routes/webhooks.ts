@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { webhookVisible } from "../bot-visibility.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { webhookCredential } from "../webhook-ingress.ts";
 import type { WebhookManager } from "../webhooks.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
@@ -13,6 +13,12 @@ export interface WebhookRouteDeps {
   ingress: () => { available: boolean; baseUrl: string; error?: string };
   visible: (auth: RequestAuth) => { everything: boolean; bot(id: string): boolean; group(id: string): boolean };
 }
+
+/** What the owner's paired phone may send to make or change a webhook: the fields the desktop's own editor sends. A room
+ * webhook, a payload filter and a delivery mode stay with a bot in chat or the computer. */
+const PAIRED_DEVICE_WEBHOOK_FIELDS: ReadonlySet<string> = new Set(["name", "prompt", "botId", "runOn", "enabled", "verificationPending", "eventTypes", "maxPendingRuns"]);
+const pairedDeviceWebhookViolation = (body: unknown) =>
+  !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !PAIRED_DEVICE_WEBHOOK_FIELDS.has(key)) ?? null;
 
 export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRouteDeps): RouteHandler {
   const withCredential = (webhook: { endpointId: string }, secret: string) => {
@@ -28,6 +34,8 @@ export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRoute
     }
     if (path === "/api/webhooks" && method === "POST") {
       const body = await readBody(req);
+      const refused = fromPairedDevice(req, auth) ? pairedDeviceWebhookViolation(body) : null;
+      if (refused) return json(res, 403, { error: `${refused} is set on your computer` });
       // Security: on a Team Cloud an admin may not see another person's own MausBot; a webhook into it is answered
       // exactly as one into a bot that does not exist.
       if (body && typeof body === "object" && !Array.isArray(body) && !webhookVisible(body, visible(auth))) body.botId = randomUUID();
@@ -56,6 +64,8 @@ export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRoute
     }
     if (!match[2] && method === "PATCH") {
       const patch = await readBody(req);
+      const refused = fromPairedDevice(req, auth) ? pairedDeviceWebhookViolation(patch) : null;
+      if (refused) return json(res, 403, { error: `${refused} is set on your computer` });
       const asked = patch && typeof patch === "object" && !Array.isArray(patch) ? patch as Record<string, unknown> : null;
       // Security: the same rule as POST, on the webhook this patch would leave behind. Re-pointing one at a bot or a
       // room this viewer cannot see is answered as for a webhook that does not exist, and nothing is changed.

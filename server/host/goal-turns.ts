@@ -1,5 +1,6 @@
 // A goal lead's own turns: their text is held back until the private envelope is stripped, in a room or a one-on-one chat.
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
+import { visibleCoordinatorText } from "../group-goal-run.ts";
 
 export type GoalLeadTurn = {
   token: symbol;
@@ -91,6 +92,10 @@ export function createGoalTurns(deps: { retireProviderTurn(turnId: string): void
     end,
     remove,
     forEvent,
+    visibleReply(threadId: string, turnId: string): string | undefined {
+      const turn = [...(turnsByThread.get(threadId) ?? [])].find(candidate => candidate.turnId === turnId && !candidate.discard);
+      return turn && visibleCoordinatorText(turn.assistantItems.join("\n"));
+    },
     hasUnboundDiscarded,
     count: (threadId: string): number => turnsByThread.get(threadId)?.size ?? 0,
   };

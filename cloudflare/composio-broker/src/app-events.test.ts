@@ -692,6 +692,35 @@ describe("trigger bindings", () => {
     await expect((await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" })).json()).resolves.toEqual({ removed: 0 });
   });
 
+  it("drops the binding when Composio answers the delete with 'instance not found' under another status", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", "Trigger instance not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+    expect(await (await h.call(owner, "/v1/triggers")).json()).toMatchObject({ triggers: [], unbound: [] });
+  });
+
+  it("finds 'instance not found' at the end of a long answer", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", `${"x".repeat(240)} Trigger instance not found`);
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+  });
+
+  it("keeps the binding when Composio refuses the delete for another reason", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.fail(400, (call) => call.method === "DELETE", "Connected account not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "Connected account not found" });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toHaveLength(1);
+    expect(h.composio.instances.has(triggerId)).toBe(true);
+  });
+
   it("changes a shared instance at Composio only for the last binding", async () => {
     const { owner, triggerId } = await withTrigger();
     const other = await h.install();
