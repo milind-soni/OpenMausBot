@@ -103,16 +103,16 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[22px] text-[12px]">
         <span className={cn("min-w-0 flex-1 basis-48 truncate", status.state === "needs-you" ? "text-warning" : "text-ink-secondary")} title={line}>{line}</span>
-        <span className="flex shrink-0 items-center gap-0.5 text-ink-secondary">
+        {!automation.readOnly && <span className="flex shrink-0 items-center gap-0.5 text-ink-secondary">
           {status.state !== "done" && <><button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.toggle(automation)} className={ACTION}>{automation.enabled ? t("automations.pause") : t("automations.resume")}</button><span aria-hidden="true">·</span></>}
           <button type="button" onClick={() => setEditing(true)} className={ACTION}>{t("automations.edit")}</button>
           {automation.kind === "webhook" && <><span aria-hidden="true">·</span><button type="button" disabled={Boolean(actions.busy)} title={actions.busy ? t("common.busy") : undefined} onClick={() => void actions.copyAddress(automation.id)} className={ACTION}>{actions.copied === automation.id ? t("automations.address.copied") : t("automations.address.copy")}</button></>}
           {threadId && card.requestId && <><span aria-hidden="true">·</span><button type="button" onClick={undo} disabled={undoing} className={cn(ACTION, "text-accent")}>{undoing ? t("automations.card.undoing") : t("automations.card.undo")}</button></>}
-        </span>
+        </span>}
       </div>
       {(error || actions.error) && <div role="alert" className="mt-1 pl-[22px] text-[12px] text-warning">{error ?? actions.error}</div>}
       {/* On the page, not in the transcript: the transcript's scroller would clip it and the composer would cover Save. */}
-      {editing && createPortal(
+      {editing && !automation.readOnly && createPortal(
         <Suspense fallback={null}>
           {automation.kind === "app" ? <AppEventEditor trigger={automation.appTrigger} bots={visibleBots ?? []} onClose={() => setEditing(false)} /> : automation.kind === "schedule"
             ? <RoutineEditor routine={routine} bots={visibleBots ?? []} plain onClose={() => setEditing(false)} />

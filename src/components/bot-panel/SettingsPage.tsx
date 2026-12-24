@@ -85,8 +85,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
     setJobDraft(null);
   };
 
-  // Antigravity's old Auto still executes as Ask: show that without changing the saved mode or granting Full.
-  const displayedMode: ApprovalMode = engine?.driverKind === "antigravityAgent" && approvalMode === "auto" ? "ask" : approvalMode;
+  const displayedMode: ApprovalMode = approvalMode;
   const actsLabel = (mode: ApprovalMode) => simpleApprovalName(mode, engine?.driverKind);
   const actsOptions: SegmentOption<ApprovalMode>[] = [
     { value: "ask", label: actsLabel("ask"), tooltip: t("botSettings.simple.askHint") },
