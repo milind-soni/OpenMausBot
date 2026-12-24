@@ -203,8 +203,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(config?.team));
-  useExternalChatLinks({ hydrated, read: store.state }, dispatch);
-  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
+  const finderBack = useRef<(() => void) | null>(null);
+  const dismissFinder = useCallback(() => {
+    if (finderBack.current) finderBack.current();
+    else dispatch({ type: "closeSkills" });
+  }, [dispatch]);
+  useExternalChatLinks({ hydrated, read: store.state }, dispatch, dismissFinder);
+  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, dismissFinder);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
@@ -254,9 +259,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
   const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
-  const finderBack = useRef<(() => void) | null>(null);
   usePhoneBack(phoneLayout, phoneBackSteps(backPlace) + (skillsFinder ? 1 : 0), () => {
-    if (skillsFinder) return finderBack.current?.();
+    if (skillsFinder) return dismissFinder();
     const step = phoneBackStep(backPlace);
     if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
@@ -365,7 +369,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
-  useReadShownChatOnFocus();
+  useReadShownChatOnFocus(Boolean(skillsFinder));
   useEffect(() => {
     if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);
     else showBrowserUnread(unreadCount);

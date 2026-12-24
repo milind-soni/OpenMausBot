@@ -77,6 +77,22 @@ describe("Skills Finder window", () => {
     expect(control("Forward")).toBeTruthy();
   });
 
+  it("keeps the Add menu inside the dialog and returns focus on Escape", () => {
+    const { dialog, dispatch } = mount();
+    const add = dialog.querySelector<HTMLButtonElement>("[data-finder-add]")!;
+    add.focus();
+    flushSync(() => add.click());
+    const items = dialog.querySelectorAll('[role="menuitem"]');
+    expect(items.length).toBeGreaterThan(1);
+    expect(document.activeElement).toBe(items[0]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    press("Escape");
+    expect(dialog.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(add);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("supports search, expand, restore, Escape and return focus", () => {
     const { launcher, dialog, dispatch } = mount();
     expect(document.activeElement).toBe(dialog);

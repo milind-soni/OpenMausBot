@@ -179,14 +179,14 @@ export function FinderInspector({
       aria-label={t("skillsFinder.inspectorAria")}
       data-finder-inspector={skill.id}
       style={{ width }}
-      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:end-0 max-lg:z-40 max-lg:!w-[min(380px,100%)] max-lg:shadow-xl"
+      className="relative flex shrink-0 flex-col overflow-hidden border-s border-edge bg-panel max-md:!w-full md:max-lg:!w-[40%] lg:max-w-[45%]"
     >
       <div
         role="separator"
         aria-orientation="vertical"
         aria-label={t("skillsFinder.inspectorAria")}
         onPointerDown={startResize}
-        className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/35 max-md:hidden"
+        className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/35 max-lg:hidden"
       />
       <div className="flex items-start gap-2 border-b border-hairline/40 px-4 py-3">
         <div className="min-w-0 flex-1">

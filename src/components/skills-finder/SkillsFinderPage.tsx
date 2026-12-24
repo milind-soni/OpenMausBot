@@ -752,7 +752,7 @@ export function SkillsFinderPage({ initialBotId, backRef }: { initialBotId?: str
           onOpenAddMenu={openAddMenu}
         />
 
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div data-inspecting={Boolean(inspectorOpen && activeSkill)} className="relative flex min-h-0 flex-1 overflow-hidden max-md:data-[inspecting=true]:[&>[data-finder-canvas]]:hidden">
           <FinderSidebar
             location={location}
             snapshot={snapshot}

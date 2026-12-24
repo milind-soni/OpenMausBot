@@ -17,7 +17,7 @@ const bot = (unread: boolean, updatedAt = 10): Bot => ({
 });
 
 function Shell() {
-  useReadShownChatOnFocus();
+  useReadShownChatOnFocus(Boolean(store.state.skillsFinder));
   return null;
 }
 
@@ -78,4 +78,21 @@ it("keeps a room thread open beside the room when the window gets focus back and
 
   store.dispatch({ type: "select", id: "brand" });
   expect(store.state.forkPanel).toBeNull();
+});
+
+it("waits for Finder to close before acknowledging a focused unread chat", () => {
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    store.dispatch = vi.fn();
+    store.state = { ...initialState, selectedId: "reviewer", activeView: "chat", bots: [bot(true)], skillsFinder: {} };
+    root = createRoot(document.createElement("div"));
+    flushSync(() => root!.render(createElement(Shell)));
+    window.dispatchEvent(new Event("focus"));
+    expect(store.dispatch).not.toHaveBeenCalled();
+    store.state = reducer(store.state, { type: "closeSkills" });
+    flushSync(() => root!.render(createElement(Shell)));
+    expect(store.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "select", id: "reviewer", keepPanel: true });
+  } finally {
+    focused.mockRestore();
+  }
 });

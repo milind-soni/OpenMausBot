@@ -160,6 +160,12 @@ describe("useDesktopNotificationOpens", () => {
     deliver!({ botId: "scout", threadId: "scout-work" });
     opens(loading, dispatch);
     expect(dispatch).not.toHaveBeenCalled();
+    const dismissFinder = vi.fn();
+    fixture.effects = [];
+    useDesktopNotificationOpens({ ...ready, skillsFinder: {} }, dispatch, dismissFinder);
+    fixture.effects.forEach(effect => effect());
+    expect(dismissFinder).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
     opens(ready, dispatch);
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "select", id: "scout" },
