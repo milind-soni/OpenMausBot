@@ -6769,7 +6769,7 @@ function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId"
   if (run) {
     return {
       requester: { kind: "routine_run", runId: run.id, botId: run.botId, threadId },
-      origin: routineRunOrigin(run, { shared: Boolean(CLOUD_TEAM) || Boolean(CLOUD_HOME && !cloudHome?.solo()) }),
+      origin: routineRunOrigin(run, { shared: Boolean(CLOUD_TEAM) || Boolean(CLOUD_HOME && !cloudHome?.solo()) || outsideLineage.handsNoLevel(threadId) }),
     };
   }
   if (cloudGuestDriven(threadId)) {
