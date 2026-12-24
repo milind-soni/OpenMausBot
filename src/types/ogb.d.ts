@@ -411,6 +411,13 @@ const __APP_VERSION__: string;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
+      roomSpeech?: {
+        begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
+        listen(key: string, endpointMs: number): Promise<boolean>;
+        pause(key: string): Promise<boolean>;
+        stop(key: string): Promise<boolean>;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended") => void): () => void;
+      };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
        * Decisions retain the full pause. Manual dictation omits both settings.

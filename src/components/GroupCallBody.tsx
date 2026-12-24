@@ -3,7 +3,8 @@ import { groupDisplayName } from "@/lib/group-name";
 // session listens throughout, and the person talks over a bot to cut it off. Replies are queued so a fast second member
 // never cuts off the first. Any meeting keeps the microphone open while the team decides who answers: what the person
 // adds before anyone speaks goes with their line.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRoomSpeech } from "@/lib/use-room-speech";
 
 import { callKey, callThread, currentCall, deferCallCleanup, endCall, newSince } from "@/lib/call";
 import { useCallLevel } from "@/lib/call-level";
@@ -29,6 +30,7 @@ import { MeetingStage } from "./MeetingStage";
 import { MeetingBlockers } from "./MeetingBlockers";
 import type { MeetingCutOff } from "../../shared/meeting-cut-off";
 import type { MeetingBlockerAction } from "../../shared/wire";
+import { TurnsCallGuard } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
 import type { KeyId } from "./keys/key-catalog";
 
@@ -70,7 +72,18 @@ function questionIn(messages: Message[]): Message | undefined {
   );
 }
 
-export default function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
+type GroupCallProps = { group: Group; members: Bot[] };
+
+export default function GroupCall(props: GroupCallProps) {
+  const { group } = props;
+  return (
+    <TurnsCallGuard name={groupDisplayName(group)} room={group} id={group.id} threadId={group.threadId} messages={group.messages}>
+      <ActiveGroupCall {...props} />
+    </TurnsCallGuard>
+  );
+}
+
+function ActiveGroupCall({ group, members }: GroupCallProps) {
   const config = useStoreSelector((state) => state.config);
   const dispatch = useStoreDispatch();
   const [meeting] = useState(() => {
@@ -85,7 +98,8 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   const threadBusy = roomThreadWorking(group, group.threadId);
   const workingId = roomThreadSpeakerId(group, group.threadId);
   // One bridge for the whole call: a voice change mid-call must not stop or hear through another.
-  const [bridge] = useState(() => speechBridge(config));
+  const [nativeRoom] = useState(() => globalThis.window?.ogb?.roomSpeech);
+  const [bridge] = useState(() => nativeRoom ? undefined : speechBridge(config));
   const speech = useSpeech();
   const initialPhase: Phase = threadBusy ? "working" : "listening";
   const [phase, setPhase] = useState<Phase>(initialPhase);
@@ -198,6 +212,10 @@ export default function GroupCall({ group, members }: { group: Group; members: B
   };
   const micOptionsRef = useRef(micOptions);
   micOptionsRef.current = micOptions;
+
+  const endpointMs = useRef(micOptions.endpointMs);
+  endpointMs.current = micOptions.endpointMs;
+  useRoomSpeech(nativeRoom, group.id, group.threadId, phase === "listening" && !muted, endpointMs, setNote, false, meeting?.id);
 
   const hush = useCallback(() => {
     finishPartial();
@@ -471,7 +489,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     else listen();
   }, [finishPartial, keepListening, letGo, listen, openMic]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
@@ -891,7 +909,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
       label={t("call.group.with", { name: groupDisplayName(group) })}
       people={decisions || <MeetingSeats members={members} now={now} />}
       onExpand={meeting ? () => setExpanded(true) : undefined}
-      keysHint={t("call.group.keysHint", { keys: pushToTalkKeys() })}
+      keysHint={nativeRoom ? t("call.live.hangUp") : t("call.group.keysHint", { keys: pushToTalkKeys() })}
       avatar={!blockers?.current && face ? <BotAvatar bot={face} state={faceState} size={24} /> : null}
       name={blockers?.current ? undefined : groupDisplayName(group)}
       phase={phase}
