@@ -2,18 +2,10 @@ import fs from "node:fs";
 
 // Chromium's GPU process crashed on NVIDIA/libGLES and left an invisible window intercepting input, so NVIDIA keeps
 // software rendering. Elsewhere software rendering costs about a CPU core whenever the UI animates.
-// Intel iGPU on Wayland also crashes: Vulkan is enabled but wayland_surface_factory rejects it.
-export function linuxDisablesGpu({ env = process.env, exists = fs.existsSync, readFile = fs.readFileSync } = {}) {
+export function linuxDisablesGpu({ env = process.env, exists = fs.existsSync } = {}) {
   if (env.OMB_LINUX_GPU === "off") return true;
   if (env.OMB_LINUX_GPU === "on") return false;
-  if (exists("/proc/driver/nvidia/version") || exists("/sys/module/nvidia")) return true;
-  // Intel iGPU on Wayland: GPU process crashes with "wayland_surface_factory.cc: 'is not compatible with Vulkan'".
-  if (isWayland(env) && isIntelIgpu(exists, readFile)) return true;
-  return false;
-}
-
-function isWayland(env) {
-  return String(env.XDG_SESSION_TYPE ?? "").toLowerCase() === "wayland" || !!env.WAYLAND_DISPLAY;
+  return exists("/proc/driver/nvidia/version") || exists("/sys/module/nvidia");
 }
 
 function isIntelIgpu(exists, readFile) {
@@ -31,7 +23,13 @@ function isIntelIgpu(exists, readFile) {
 export const SOFTWARE_RENDERING_ARG = "--omb-software-rendering=1";
 
 // Chromium in Electron 43 binds KWin's wp_color_manager_v1 and logs "Unable to set image transfer function" on Plasma 6 Wayland.
-export function disableWaylandColorManager(commandLine) {
+export function configureLinuxGraphics(commandLine, { env = process.env, exists = fs.existsSync, readFile = fs.readFileSync } = {}) {
+  const platform = commandLine.getSwitchValue("ozone-platform") || env.ELECTRON_OZONE_PLATFORM_HINT;
+  const wayland = platform === "wayland" || ((!platform || platform === "auto") &&
+    (env.XDG_SESSION_TYPE?.toLowerCase() === "wayland" || Boolean(env.WAYLAND_DISPLAY)));
+  const features = ["WaylandWpColorManagerV1"];
+  // https://github.com/milind-soni/OpenMausBot/issues/4906
+  if (wayland && env.OMB_LINUX_GPU !== "on" && isIntelIgpu(exists, readFile)) features.push("Vulkan");
   const disabled = commandLine.getSwitchValue("disable-features");
-  commandLine.appendSwitch("disable-features", [disabled, "WaylandWpColorManagerV1"].filter(Boolean).join(","));
+  commandLine.appendSwitch("disable-features", [disabled, ...features].filter(Boolean).join(","));
 }
