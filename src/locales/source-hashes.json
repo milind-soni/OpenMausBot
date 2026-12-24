@@ -5782,7 +5782,10 @@
       "native.location.detail": "fb1a93854191f0a45d964c1ff2aa179524ffce0aad3f8161e65ba4405a13335b",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "inbox.waitingOnly": "ea9f4455a9398956fefc8ca5115c4bb6ecbd1ad18da717ee81704a6a8fadf682",
+      "inbox.waitingOnly.empty": "966f3dee73a2e757af698bb05587dd8d9e223a645b9f14aa8a3da03e60468d12",
+      "inbox.waitingOnly.showAll": "9a7ce4e462e17005579dcd9071e0eee74aadf9853ea894bf153bbc4aecb1c27a"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",

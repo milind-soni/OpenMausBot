@@ -1,5 +1,5 @@
 import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
-import { isUnconfirmedModelCatalog, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { carryModelReadMarks, modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export type CatalogContext = { readonly superseded: boolean; readonly cache: object };
@@ -19,6 +19,15 @@ export interface AcpModelCatalog {
   refresh(fresh?: boolean): Promise<void>;
   /** Merges variants confirmed for one exact model into the live catalog and its startup cache. */
   mergeVariants(model: string, variants: ModelVariantOption[]): boolean;
+  /** When the read under way began, or else when the last read began: a config edited after it is not covered by it. */
+  readonly readBeganAt: number | undefined;
+}
+
+const readBeganAtByInstance = new Map<string, () => number | undefined>();
+
+/** When the model read under way for `instanceId` began, or else when its last read began. */
+export function modelReadBeganAt(instanceId: string): number | undefined {
+  return readBeganAtByInstance.get(instanceId)?.();
 }
 
 export function acpModelCatalog(input: {
@@ -39,17 +48,18 @@ export function acpModelCatalog(input: {
   let readFromEngine = false;
   let confirmedAt: number | null = null;
   let accountModels: ReadonlySet<string> | null = saved?.checkedAt ? idsOf(saved.catalog) : null;
-  let current: { fresh: boolean; cache?: object; done: Promise<void> } | null = null;
+  let current: { fresh: boolean; beganAt: number; cache?: object; done: Promise<void> } | null = null;
+  let lastBeganAt: number | undefined;
   let problem: ModelListProblem | undefined;
 
   const read = async (fresh: boolean, prepared?: PreparedRead, cache?: object) => {
     const owner = prepared?.context;
     const stale = () => owner?.superseded || owner?.cache !== cache;
     if (!resolve || stale()) return;
+    const readStartedAt = Date.now();
     try {
       const resolved = await resolve(fresh, prepared?.env);
       if (stale()) return;
-      const readAt = Date.now();
       if (resolved.options.length) {
         // A read whose effort lookups stopped early keeps the efforts an earlier read found, and is read again at the
         // next start instead of standing for hours. Variants a targeted one-model read confirmed survive any read
@@ -57,20 +67,28 @@ export function acpModelCatalog(input: {
         // an explicit ladder, even an empty one, always replaces them, and a model no longer advertised still drops out.
         const cut = discoveryCutShort(resolved);
         models = withEarlierVariants(resolved, models);
-        if (cut) unconfirmedModelCatalog(models); else confirmedAt = readAt;
+        carryModelReadMarks(resolved, models);
+        if (cut) unconfirmedModelCatalog(models); else confirmedAt = readStartedAt;
         readFromEngine = true;
         accountModels = idsOf(resolved);
         problem = undefined;
-      } else unconfirmedModelCatalog(models);
+      } else {
+        unconfirmedModelCatalog(models);
+        modelReadFailed(models);
+      }
     } catch (error) {
       if (stale()) return;
       unconfirmedModelCatalog(models);
+      modelReadFailed(models);
       try { problem = input.explain?.(error) ?? "failed"; } catch { problem = "failed"; }
     }
-    try { writeStartupModelCache(instanceId, models, confirmedAt === null ? {} : { observedAt: confirmedAt }); } catch {}
+    try { writeStartupModelCache(instanceId, models, { observedAt: readStartedAt }); } catch {}
   };
 
+  const readBeganAt = () => current?.beganAt ?? lastBeganAt;
+  readBeganAtByInstance.set(instanceId, readBeganAt);
   return {
+    get readBeganAt() { return readBeganAt(); },
     get models() { return context?.superseded ? input.fixed : models; },
     set models(catalog) { models = catalog; },
     get startupModels() { return context?.superseded || context?.cache !== startupCache ? null : models; },
@@ -86,7 +104,8 @@ export function acpModelCatalog(input: {
       if (sameVariants(current.variants, variants)) return false;
       const nextOption = { ...current, variants };
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
-      if (!readFromEngine || isUnconfirmedModelCatalog(models)) unconfirmedModelCatalog(next);
+      carryModelReadMarks(models, next);
+      if (!readFromEngine) unconfirmedModelCatalog(next);
       models = next;
       try { writeStartupModelCache(instanceId, models, confirmedAt === null ? {} : { observedAt: confirmedAt }); } catch {}
       return true;
@@ -97,6 +116,7 @@ export function acpModelCatalog(input: {
       if (prepared?.context !== context) {
         context = prepared?.context;
         current = null;
+        lastBeganAt = undefined;
         models = input.fixed;
         accountModels = null;
         confirmedAt = null;
@@ -104,9 +124,13 @@ export function acpModelCatalog(input: {
         problem = undefined;
       } else if (current?.cache !== cache) current = null;
       if (current && (current.fresh || !fresh)) return current.done;
-      const next = { fresh, cache, done: (current?.done ?? Promise.resolve()).then(() => read(fresh, prepared, cache)) };
+      const next = { fresh, beganAt: Date.now(), cache, done: (current?.done ?? Promise.resolve()).then(() => read(fresh, prepared, cache)) };
       current = next;
-      void next.done.finally(() => { if (current === next) current = null; });
+      void next.done.finally(() => {
+        if (current !== next) return;
+        lastBeganAt = next.beganAt;
+        current = null;
+      });
       return next.done;
     },
   };
