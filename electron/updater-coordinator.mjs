@@ -146,7 +146,8 @@ export function createUpdaterCoordinator(
   });
   // macOS native staging (quitAndInstall) reports failure only through this event; quitAndInstall returns void.
   updater.on("error", (error) => {
-    // Shared error events do not identify their operation.
+    // NSIS clears its launch flag before reporting a launch failure. Feed errors leave it set.
+    if (installOperation && updater.pendingWindowsInstall) return;
     if (checkOperation?.supersededByDownload && !installOperation) return;
     if (checkOperation?.recheck && !checkOperation.manual && !downloadOperation && !installOperation && !nativeStagingStarted) return;
     const manual = Boolean(installOperation || downloadOperation?.manual || checkOperation?.manual || nativeStagingStarted);
@@ -238,7 +239,7 @@ export function createUpdaterCoordinator(
     }
   }
 
-  function install() {
+  function install(holdUntil) {
     if (recoveryRequired || installOperation || downloadOperation || (nativeStaging && !nativeReady)) return;
     actionOwnsState = true;
     if (elevatedInstall) {
@@ -253,7 +254,20 @@ export function createUpdaterCoordinator(
     installOperation = operation;
     setState({ status: "installing" });
     try {
-      updater.quitAndInstall(true, true);
+      const beforeQuit = () => {
+        if (installOperation !== operation) return false;
+        if (holdUntil === undefined || Date.now() < holdUntil) return true;
+        clearTimeout(operation.timer);
+        installOperation = null;
+        recoveryRequired = true;
+        setState({ status: "error", retryable: false, message: UPDATE_TEXT.slowRestart, messageCode: "slowRestart" });
+        return false;
+      };
+      if (!updater.quitAndInstallWhenReady) updater.quitAndInstall(true, true);
+      else {
+        if (checkOperation) checkOperation.failed = true;
+        updater.quitAndInstallWhenReady(true, true, beforeQuit);
+      }
     } catch (error) {
       routeError(true, error);
       return;
