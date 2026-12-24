@@ -1,4 +1,6 @@
 // How a chat-completions provider says no to a request, and what that means for the turn.
+import type { OpenAIChatMessage } from "./openai-chat.ts";
+import { TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE } from "./openai-chat-prompts.ts";
 import { ChatProtocolError, object } from "./openai-chat-protocol.ts";
 import { sseFrameData } from "./sse-frames.ts";
 
@@ -78,6 +80,32 @@ export function rejectsReasoningReplay(status: number, body: string): boolean {
   const message = object(envelope?.error)?.message ?? envelope?.error;
   return typeof message === "string" && /\breasoning_content\b/.test(message) &&
     /\b(?:unsupported|not supported|unknown|unrecognized|unexpected|not permitted|not allowed)\b/i.test(message);
+}
+
+/** A text-only model's refusal of a request that carries an image, by server: NVIDIA Dynamo (which can say it inside an
+ * HTTP 200 stream), vLLM, SGLang and llama.cpp (the same first words), and Z.ai. */
+const IMAGE_REFUSALS = [
+  /\bmultimodal processing is not enabled\b/i,
+  /\bis not a multimodal model\b/i,
+  /\bimage input is not supported\b/i,
+  /\bmessages\.content\.type is invalid, allowed values: \[['"]text['"]\]/i,
+];
+
+/** Puts the notes a known text-only model gets in place of a refused request's images, so it may go again: the refusal ran
+ * nothing. `record` keeps what the person's message was sent as. False, with nothing changed, when the error is no such
+ * refusal or the request carries no image. */
+export function dropRefusedImages(error: Error, messages: readonly OpenAIChatMessage[], request: OpenAIChatMessage | undefined, record: { sent: string } | undefined): boolean {
+  if (!IMAGE_REFUSALS.some((refusal) => refusal.test(error.message))) return false;
+  let dropped = false;
+  for (const message of messages) {
+    if (!Array.isArray(message.content) || !message.content.some((part) => part.type === "image_url")) continue;
+    dropped = true;
+    if (message === request) {
+      message.content = [...message.content.flatMap((part) => part.type === "text" ? [part.text] : []), TEXT_ONLY_ATTACHMENT_NOTE].join("\n\n");
+      if (record) record.sent = message.content;
+    } else message.content = message.content.map((part) => part.type === "text" ? part.text : TEXT_ONLY_SCREENSHOT_NOTE).join("\n");
+  }
+  return dropped;
 }
 
 /** Groq fails a completion with `tool_use_failed` when a generated tool call is invalid: usually a
