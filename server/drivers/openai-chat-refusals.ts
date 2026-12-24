@@ -58,7 +58,7 @@ export class ChatHttpError extends Error {
         const value = JSON.parse(body);
         classifyImageError(this, value?.error ?? value);
       } catch {
-        if (!/^\s*[\[{]/.test(body)) classifyImageError(this, body);
+        if (!/^\s*[[{]/.test(body)) classifyImageError(this, body);
       }
     }
   }
@@ -187,8 +187,10 @@ export function sseData(line: string, failure: (status: number, body: string) =>
     const event = errorLine.slice("error:".length).trim();
     let error: Record<string, unknown> | undefined;
     try { error = object(JSON.parse(event)); } catch { error = undefined; }
-    throw typeof error?.code === "number" ? failure(error.code, JSON.stringify({ error }))
-      : new ChatProtocolError(`provider returned a streaming error: ${event.slice(0, 200)}`);
+    if (typeof error?.code === "number") throw failure(error.code, JSON.stringify({ error }));
+    const problem = new ChatProtocolError(`provider returned a streaming error: ${event.slice(0, 200)}`);
+    classifyImageError(problem, error ?? event);
+    throw problem;
   }
   return sseFrameData(line);
 }

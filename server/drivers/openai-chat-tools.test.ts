@@ -785,6 +785,20 @@ describe("OpenAI-compatible computer images", () => {
     expect(f.requests.map(hasImage)).toEqual([true]);
   });
 
+  it.each([true, false])("classifies statusless error frames before retrying images (denied=%s)", async denied => {
+    const f = await fixture((body, response) => {
+      if (!hasImage(body)) return answer(response, "Text only.");
+      const failure = { message: "image input is not supported", ...(denied ? { code: "permission_denied" } : {}) };
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`error: ${JSON.stringify(failure)}\n\n`);
+    });
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: !denied });
+    expect(f.requests.map(hasImage)).toEqual(denied ? [true] : [true, false]);
+  });
+
   it.each([200, 400])("respects a structured permission denial over a capability hint on HTTP %i", async status => {
     const f = await fixture((_body, response) => {
       const error = { message: "image input is not supported", code: "permission_denied", type: "permission_error" };
