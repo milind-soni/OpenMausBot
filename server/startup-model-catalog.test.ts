@@ -13,7 +13,7 @@ import { ProviderRegistry } from "./harness/registry.ts";
 import * as procs from "./procs.ts";
 import { holdUntilFirstEngineRead, holdUntilStartupRead } from "./first-engine-read.ts";
 import { CodexDriver } from "./drivers/codex.ts";
-import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, SMALL_BOX_CATALOG_WAIT_MS, carryModelReadMarks, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, SMALL_BOX_CATALOG_WAIT_MS, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
 import * as startupModelCatalog from "./startup-model-catalog.ts";
 
 /** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
@@ -1108,21 +1108,26 @@ describe("startup model catalogs", () => {
     }
   });
 
-  it("keeps a failed read's mark on the copy the local-model merge makes of it", async () => {
-    const { mergeLocalInject } = await import("./drivers/local-inject.ts");
+  it("keeps failed discovery marked through the OpenCode driver and its local-model merge", async () => {
     const failed: ModelCatalog = { ...CACHED };
     modelReadFailed(failed);
     unconfirmedModelCatalog(failed);
-    const previous = process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT;
-    process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT = "1";
+    const driver = createOpenCodeDriver(async () => failed, { everyMs: Infinity, liveLists: [] });
+    const home = mkdtempSync(join(tmpdir(), "omb-opencode-marks-"));
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 503 }));
+    const registry = new ProviderRegistry([driver]);
+    const id = "opencode-mark-copy";
     try {
-      const merged = await mergeLocalInject(failed, { ...process.env, OPENMAUSBOT_PROBE_LOCAL_INJECT: "1" }, async () => new Response("{}", { status: 503 }));
-      expect(merged).not.toBe(failed);
-      carryModelReadMarks(failed, merged);
-      expect(modelReadHasFailed(merged)).toBe(true);
+      await registry.load({ [id]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: home, OPENMAUSBOT_PROBE_LOCAL_INJECT: "1" } } });
+      const instance = registry.get(id)!;
+      await instance.refreshModels?.();
+      expect(fetch).toHaveBeenCalled();
+      expect(instance.models).not.toBe(failed);
+      expect(modelReadHasFailed(instance.models)).toBe(true);
     } finally {
-      if (previous === undefined) delete process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT;
-      else process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT = previous;
+      fetch.mockRestore();
+      await registry.get(id)?.dispose();
+      rmSync(home, { recursive: true, force: true });
     }
   });
 
