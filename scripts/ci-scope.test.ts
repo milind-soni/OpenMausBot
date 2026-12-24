@@ -242,12 +242,10 @@ describe("a pull request's own Linux tests", () => {
     expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only: [] }).jobs).toEqual([]);
   });
 
-  it("never puts a changed file name carrying shell characters into the vitest matrix", () => {
-    const evil = "server/x;exit 0 #.test.ts";
-    const out = ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only: ["server/a.test.ts", evil] });
-    const files = out.vitest_matrix.include.filter((entry: { os: string }) => entry.os === "ubuntu-latest").flatMap((entry: { files: string }) => entry.files.split(" ").filter(Boolean));
-    expect(files).toContain("server/a.test.ts");
-    expect(files.join(" ")).not.toContain(";");
+  it.each(["server/unusual file.test.ts", "server/a;b.test.ts", "--option.test.ts"])("rejects the selection instead of dropping %s", (name) => {
+    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only });
+    expect(() => select([name])).toThrow(/unsupported path/);
+    expect(() => select(["server/a.test.ts", name])).toThrow(/unsupported path/);
   });
 
   it("names the test files vite.config.ts includes", () => {
