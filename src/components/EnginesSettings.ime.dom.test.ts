@@ -12,7 +12,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ state: fixture.state, dispatch: () => {}, refreshInstances: async () => {}, refreshModels: async () => {} }),
-  api: (...args: unknown[]) => fixture.api(...args),
+  api: fixture.api,
 }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/companion-bridge", () => ({ pageIsThisComputer: () => true }));
