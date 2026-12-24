@@ -499,6 +499,7 @@ export class McpOAuthManager {
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
     const pending = this.refreshing.get(JSON.stringify([name, record]));
     if (pending) {
+      this.renewedAfterRefusal.set(entry, Date.now());
       const { outcome } = await pending;
       return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
     }

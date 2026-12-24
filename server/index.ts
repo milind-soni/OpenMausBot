@@ -595,8 +595,7 @@ import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createTeamMapRoutes } from "./routes/team-map.ts";
 import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
-import { createInternalMcpBearerRoutes, isMcpBearerPath } from "./routes/internal-mcp-bearer.ts";
-import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
+import { attachMcpAuth, createInternalMcpBearerRoutes, isMcpBearerPath, type McpBearerOAuth } from "./routes/internal-mcp-bearer.ts"; import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
 import { createInternalMemoryRoutes } from "./routes/internal-memory.ts"; import { createInternalHindsightRoutes } from "./routes/internal-hindsight.ts";
 import { createInternalSessionHistoryRoutes } from "./routes/internal-session-history.ts";
 import { createInternalTeamSetupRoutes } from "./routes/internal-team-setup.ts";
@@ -1600,13 +1599,11 @@ type InternalCapability = {
   /** attach_file may also deliver files saved outside the conversation's folders. Never on a Cloud home or a hosted workspace. */
   deliversSavedFiles?: boolean;
   turnStartedAt?: number;
-  roomPosts?: number;
-  delegatedThisTurn?: Set<string>;
+  roomPosts?: number; delegatedThisTurn?: Set<string>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
-  gmailDrafts?: Set<string>;
-  mcpBearer?: { name: string; url: string; oauth: McpOAuthManager };
+  gmailDrafts?: Set<string>; mcpBearer?: { name: string; url: string; oauth: McpBearerOAuth };
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const MAX_ROOM_POSTS_PER_TURN = 3;
@@ -1688,18 +1685,6 @@ function mintInternalCapability(capability: Omit<InternalCapability, "orphanExpi
     });
   }
   return token;
-}
-
-function attachMcpAuth(integrations: NonNullable<SendTurnInput["integrations"]>, custom: NonNullable<NonNullable<SendTurnInput["integrations"]>["custom"]>, botId: string, threadId: string, generation: string): void {
-  const mcpAuth: NonNullable<SendTurnInput["integrations"]>["mcpAuth"] = {};
-  for (const [name, server] of Object.entries(custom)) {
-    if (!("url" in server)) continue;
-    const oauth = teamConnections.turnMcpOAuth(threadId, generation, name, server.url);
-    if (!oauth) continue;
-    const token = mintInternalCapability({ botId, threadId, generation, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name, url: server.url, oauth } });
-    mcpAuth[name] = { harnessUrl: `http://127.0.0.1:${PORT}`, token, expiresAt: oauth.tokenExpiry(name, server.url) };
-  }
-  if (Object.keys(mcpAuth).length) integrations.mcpAuth = mcpAuth;
 }
 
 /** `generation` undefined: every such turn on the thread. */
@@ -7702,7 +7687,7 @@ async function beginTurn(
       // User MCP servers' tools are never pre-allowed: every call rides the normal permission flow.
       if (custom) {
         attachCustomMcp(integrations, { ...custom, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
-        if (Object.keys(custom).length) { Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, bot.id, threadId, dispatchClaimId); }
+        if (Object.keys(custom).length) { Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, { botId: bot.id, threadId, generation: dispatchClaimId, port: PORT }, (t, g, n, u) => teamConnections.turnMcpOAuth(t, g, n, u), (n, u, oauth) => mintInternalCapability({ botId: bot.id, threadId, generation: dispatchClaimId, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name: n, url: u, oauth } })); }
       }
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while its tools were prepared"); const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       if (worksInWorkspace) {
@@ -9567,7 +9552,7 @@ async function runClaimedGroupMemberTurn(
     return true;
   }
   if (instance.adapter.capabilities.customMcp === true) {
-    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, bot.id, threadId, internalGeneration);
+    const served = await mcpServersHost.prepare(bot).then(async () => { const mcp = await teamConnections.turnMcp(bot, threadId, internalGeneration); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mcp; }), custom = { ...served, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: internalGeneration }) }; attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) })); Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope)); attachMcpAuth(integrations, custom, { botId: bot.id, threadId, generation: internalGeneration, port: PORT }, (t, g, n, u) => teamConnections.turnMcpOAuth(t, g, n, u), (n, u, oauth) => mintInternalCapability({ botId: bot.id, threadId, generation: internalGeneration, depth: 0, kind: "mcp-bearer", skillAuthoring: false, createdBots: 0, openedThreads: 0, mcpBearer: { name: n, url: u, oauth } }));
   }
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
@@ -12760,10 +12745,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const refused = internalBodyRefusal(body, internalSender.id, internalCapability.threadId); if (refused) return json(res, refused.status, { error: refused.error });
         return json(res, 200, ingestEngineHook(internalCapability, body, req.headers.authorization, turnEnded));
       }
-      if (await dispatchRoutes([
-        createInternalMcpBearerRoutes({ capability: internalCapability, readBody: readInternalBody, requireActive: requireActiveInternalCapability, onToken: refreshBrokeredMcpBearer }),
-        createInternalToolResultRoutes({ capability: internalCapability, readBody: readInternalBody, toolResults }),
-      ], { req, res, url, path, method, auth, json, readBody })) return;
+      if (await dispatchRoutes([createInternalMcpBearerRoutes({ capability: internalCapability, readBody: readInternalBody, requireActive: requireActiveInternalCapability, onToken: refreshBrokeredMcpBearer }), createInternalToolResultRoutes({ capability: internalCapability, readBody: readInternalBody, toolResults })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/options-card") {
         if (!connectorThread(internalSender.id, internalCapability.threadId)) {
           return json(res, 403, { error: "source conversation does not belong to sender" });

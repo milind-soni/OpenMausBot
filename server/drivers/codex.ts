@@ -429,8 +429,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // strict servers refuse (codex-cli 0.160.1 sends elicitation.form/url; rmcp 3.2 can add
           // schemaValidation), and Codex does not speak SSE. Without tool_search, OpenMausBot's own search serves past the core.
           const directory = searchOf(name);
-          const apps = appMountFor(name, turn);
-          const auth = authMountFor(name, turn);
+          const apps = appMountFor(name, turn), auth = authMountFor(name, turn);
           if (turn.toolScope === undefined && !("url" in server) && !apps && !directory) return server;
           const hash = createHash("sha256").update(mountName).digest("hex");
           // Codex starts MCP children with only a few env names.
