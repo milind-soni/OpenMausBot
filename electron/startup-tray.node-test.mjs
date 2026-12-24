@@ -173,6 +173,25 @@ test("tray restores minimized windows, supports explicit quit, and disposes once
   win.destroy(); assert.equal(tray.show(), false);
 });
 
+test("the tray offers Chat Bubble as a checkbox when main gives it one", () => {
+  let on = false;
+  let trayInstance;
+  class Tray extends EventEmitter {
+    constructor() { super(); trayInstance = this; }
+    setToolTip() {}
+    setContextMenu(value) { this.menu = value; }
+    isDestroyed() { return false; }
+  }
+  const tray = createSystemTray({ Tray, Menu: { buildFromTemplate: value => value },
+    nativeImage: { createFromPath: () => ({ resize: () => ({}) }) }, iconPath, getWindow: () => null, onQuit: () => {},
+    chatBubble: { checked: () => on, onToggle: next => { on = next; tray.relabel(); } } });
+  assert.deepEqual(trayInstance.menu.map(item => item.label), ["Open OpenMausBot", "Chat Bubble", undefined, "Quit OpenMausBot"]);
+  assert.deepEqual([trayInstance.menu[1].type, trayInstance.menu[1].checked], ["checkbox", false]);
+  trayInstance.menu[1].click();
+  assert.equal(on, true);
+  assert.equal(trayInstance.menu[1].checked, true);
+});
+
 test("renderer crash reveals the workspace recovery surface", async () => {
   const { splash, win } = fixture(); await splash.ready; splash.attach(win);
   win.webContents.emit("render-process-gone");

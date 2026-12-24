@@ -32,6 +32,14 @@ describe("desktop window state", () => {
     ).toEqual({ bounds: { x: 0, y: 230, width: 1920, height: 620 }, maximized: false });
   });
 
+  it("keeps a small window at its own minimum size", () => {
+    const small = { width: 120, height: 48 };
+    expect(resolveWindowState({ bounds: { x: 1890, y: 1070, ...small } }, [primary], small, small)).toEqual({
+      bounds: { x: 1800, y: 1032, ...small },
+      maximized: false,
+    });
+  });
+
   it("uses safe default dimensions when there is no saved state", () => {
     expect(resolveWindowState(null, [primary])).toEqual({
       bounds: { width: 1040, height: 760 },
