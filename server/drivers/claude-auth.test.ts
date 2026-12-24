@@ -1,7 +1,7 @@
 // These tests inject the CLI runner, so they never read or change the developer's real credentials.
 import { describe, expect, it } from "vitest";
 
-import { claudeAuthStatus, claudeRefusedLogin, claudeSignedIn } from "./claude-auth-status.ts";
+import { claudeAuthStatus, claudeLogins, claudeRefusedLogin, claudeSignedIn } from "./claude-auth-status.ts";
 import { claudeAuthFailure } from "./claude-auth-recovery.ts";
 import { claudeResultError } from "./claude.ts";
 import { claudeApiErrorMessage, claudeEngineReset, claudeLimitFacts, claudeLimitError, claudeLimitMessage, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld } from "./claude-limits.ts";
@@ -36,7 +36,7 @@ describe("claudeRefusedLogin", () => {
     expect(login.stands(signedIn, undefined, env, true)).toBe(true);
   });
 
-  it("lets Terminal's sign-in through over a refused login only when its end date changed or is unknown", () => {
+  it("lets Terminal's sign-in through over a refused login only with evidence of a replacement", () => {
     const login = claudeRefusedLogin();
     login.stands(signedIn, "2027-01-01T00:00:00.000Z", env, true);
     login.refuse();
@@ -45,8 +45,21 @@ describe("claudeRefusedLogin", () => {
     expect(login.stands(signedIn, "2027-02-01T00:00:00.000Z", env, true)).toBe(false);
     const undated = claudeRefusedLogin();
     undated.refuse();
+    expect(undated.standsAfterTerminal(signedIn, env, true)).toBe(true);
+    expect(undated.stands(signedIn, undefined, env, true)).toBe(true);
+    undated.renewed();
     expect(undated.standsAfterTerminal(signedIn, env, true)).toBe(false);
-    expect(undated.stands(signedIn, undefined, env, true), "let go: nothing tells a new login from it").toBe(false);
+  });
+
+  it("isolates refusals by home and holds the date across a partial status read", () => {
+    const forHome = claudeLogins();
+    const login = forHome("a");
+    login.stands(signedIn, "2027-01-01", env, true);
+    login.refuse();
+    expect(forHome("b").stands(signedIn, undefined, env, true)).toBe(false);
+    expect(forHome("a").stands(signedIn, undefined, env, true)).toBe(true);
+    expect(login.standsAfterTerminal({ ...signedIn, signInEndsAt: "2027-01-01" }, env, true)).toBe(true);
+    expect(login.standsAfterTerminal({ authenticated: true, account: { email: "new@example.com" } }, env, true)).toBe(false);
   });
 
   it("never marks a login that signing in again cannot fix", () => {
