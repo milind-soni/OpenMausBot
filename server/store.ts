@@ -849,10 +849,8 @@ export class Store {
       join(EVENTS_DIR, `${threadId}.ndjson`),
       join(NATIVE_DIR, `${threadId}.ndjson`),
     ]) {
-      try {
-        unlinkSync(file);
-        forgetThreadLogSize(file);
-      } catch {}
+      forgetThreadLogSize(file);
+      try { unlinkSync(file); } catch {}
     }
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }

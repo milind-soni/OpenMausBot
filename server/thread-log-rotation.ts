@@ -29,7 +29,7 @@ export function forgetThreadLogSize(file: string): void {
 }
 
 export function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): void {
-  if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) return;
+  if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) return forgetThreadLogSize(file);
   if (typeof appendedBytes === "number" && appendedBytes >= 0) {
     const cached = knownSizes.get(file);
     if (cached !== undefined) {
@@ -48,11 +48,13 @@ export function capThreadLog(file: string, maxBytes: number | null, appendedByte
     return;
   }
   if (size <= maxBytes) {
+    if (knownSizes.size >= 4096) knownSizes.clear();
     knownSizes.set(file, size);
     return;
   }
   trimToTail(file, Math.max(1, Math.floor(maxBytes / 2)));
   try {
+    if (knownSizes.size >= 4096) knownSizes.clear();
     knownSizes.set(file, statSync(file).size);
   } catch {
     knownSizes.delete(file);
