@@ -411,6 +411,13 @@ const __APP_VERSION__: string;
         frame(serial: string): Promise<{ serial: string; dataUrl: string }>;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
+      roomSpeech?: {
+        begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
+        listen(key: string, endpointMs: number): Promise<boolean>;
+        pause(key: string): Promise<boolean>;
+        stop(key: string): Promise<boolean>;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended") => void): () => void;
+      };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
        * Decisions retain the full pause. Manual dictation omits both settings.
@@ -551,8 +558,6 @@ const __APP_VERSION__: string;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
-      /** Opens a local document, picture or media file in its default app; any other kind is "blocked". */
-      openFileInApp?(filePath: string): Promise<"opened" | "missing" | "invalid" | "blocked" | "failed">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;
       /** Opens this app's logs folder in Explorer or Finder and says where it is. */

@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",
   "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定選擇其他辨識引擎。",
   "settings.voice.external": "{engine}（已連結資料夾）",
   "botPanel.jobs.title": "未完成的工作",
@@ -3060,9 +3061,6 @@
   "attach.downloading": "下載中…",
   "attach.downloaded": "已下載",
   "attach.showInFolder": "在資料夾中顯示",
-  "attach.openInApp": "以預設應用程式開啟",
-  "attach.openBlocked": "無法從這裡開啟此類檔案。請改用「在資料夾中顯示」。",
-  "attach.openFailed": "無法開啟該檔案。它可能已被移動或刪除。",
   "attach.showInFinder": "在 Finder 中顯示",
   "attach.originalMissing": "原始檔案已被移動或刪除",
   "attach.folderEmpty": "這個資料夾沒有可在此開啟的檔案",
@@ -11333,6 +11331,7 @@
   "room.feed.closedMany": "{count} 個已關閉的討論串",
   "room.thread.panel": "討論串",
   "room.thread.close": "關閉討論串",
+  "room.topics": "話題",
   "room.thread.backToFeed": "返回 {name}",
   "room.thread.resize": "調整討論串大小",
   "room.thread.closedBy": "由 {name} 關閉・{when}",

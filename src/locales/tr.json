@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",
   "botPanel.jobs.title": "Bitmemiş işler",
@@ -3143,9 +3144,6 @@
   "attach.downloading": "İndiriliyor…",
   "attach.downloaded": "İndirildi",
   "attach.showInFolder": "Klasörde göster",
-  "attach.openInApp": "Varsayılan uygulamada aç",
-  "attach.openBlocked": "Bu tür bir dosya buradan açılamaz. Bunun yerine Klasörde göster'i kullanın.",
-  "attach.openFailed": "Dosya açılamadı. Taşınmış veya silinmiş olabilir.",
   "attach.showInFinder": "Finder'da Göster",
   "attach.originalMissing": "Orijinal dosya taşındı veya silindi",
   "attach.folderEmpty": "Bu klasörde burada açılabilecek dosya yok",
@@ -11979,6 +11977,7 @@
   "room.feed.closedMany": "{count} kapalı konu",
   "room.thread.panel": "Konu",
   "room.thread.close": "Konuyu kapat",
+  "room.topics": "Konular",
   "room.thread.backToFeed": "{name}'e geri dön",
   "room.thread.resize": "Konuyu yeniden boyutlandır",
   "room.thread.closedBy": "Kapatan: {name} · {when}",

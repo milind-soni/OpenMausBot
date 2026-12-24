@@ -1,4 +1,6 @@
 {
+  "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
+  "room.topics": "Tematy",
   "serverError.secret.conversationOwnerOnly": "To konto nie może wprowadzić tego sekretu. Zaloguj się na konto, do którego skierowano prośbę. Nigdy nie wklejaj sekretów na czacie.",
   "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
   "settings.voice.external": "{engine} (połączony folder)",
@@ -2554,9 +2556,6 @@
   "attach.downloading": "Pobieranie…",
   "attach.downloaded": "Pobrano",
   "attach.showInFolder": "Pokaż w folderze",
-  "attach.openInApp": "Otwórz w domyślnej aplikacji",
-  "attach.openBlocked": "Tego rodzaju pliku nie można otworzyć stąd. Użyj Pokaż w folderze.",
-  "attach.openFailed": "Nie udało się otworzyć pliku. Mógł zostać przeniesiony lub usunięty.",
   "attach.folderEmpty": "W tym folderze nie ma plików do otwarcia",
   "attach.folderFilesAria": "Pliki w: {name}",
   "attach.folderTruncated": "Wyświetlane są tylko pierwsze pliki",

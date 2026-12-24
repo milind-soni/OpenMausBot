@@ -1,4 +1,6 @@
 {
+  "native.update.restartDeferred": "Đã hoãn khởi động lại. Hãy đợi các cuộc trò chuyện kết thúc rồi khởi động lại ứng dụng để thử lại.",
+  "room.topics": "Chủ đề",
   "serverError.secret.conversationOwnerOnly": "Tài khoản này không thể nhập thông tin bí mật này. Hãy đăng nhập bằng tài khoản nhận được yêu cầu. Đừng bao giờ dán thông tin bí mật vào cuộc trò chuyện.",
   "native.voice.missing": "Đã dừng đọc chính tả. Bật chế độ nâng cao trong Cài đặt. Sau đó mở cài đặt giọng nói để chọn bộ nhận dạng khác.",
   "settings.voice.external": "{engine} (thư mục đã liên kết)",
@@ -2051,9 +2053,6 @@
   "attach.downloading": "Đang tải xuống…",
   "attach.downloaded": "Đã tải xuống",
   "attach.showInFolder": "Hiển thị trong thư mục",
-  "attach.openInApp": "Mở bằng ứng dụng mặc định",
-  "attach.openBlocked": "Không thể mở loại tệp này từ đây. Hãy dùng Hiện trong thư mục.",
-  "attach.openFailed": "Không mở được tệp đó. Có thể tệp đã bị di chuyển hoặc xóa.",
   "attach.folderEmpty": "Thư mục này không có tệp nào để mở ở đây",
   "attach.folderFilesAria": "Các tệp trong {name}",
   "attach.folderTruncated": "Chỉ các tệp đầu tiên được liệt kê",

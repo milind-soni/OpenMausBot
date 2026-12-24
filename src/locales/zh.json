@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "已暂缓重启。请等聊天结束后再重启应用并重试。",
   "native.voice.missing": "听写已停止。请在设置中开启高级模式，再到语音设置选择其他识别引擎。",
   "settings.voice.external": "{engine}（已关联文件夹）",
   "botPanel.jobs.title": "未完成的任务",
@@ -3487,9 +3488,6 @@
   "attach.downloading": "正在下载…",
   "attach.downloaded": "已下载",
   "attach.showInFolder": "在文件夹中显示",
-  "attach.openInApp": "用默认应用打开",
-  "attach.openBlocked": "无法从这里打开此类文件。请改用“在文件夹中显示”。",
-  "attach.openFailed": "无法打开该文件。它可能已被移动或删除。",
   "attach.showInFinder": "在访达中显示",
   "attach.originalMissing": "原文件已被移动或删除",
   "attach.folderEmpty": "这个文件夹里没有可在此打开的文件",
@@ -12600,6 +12598,7 @@
   "room.feed.closedMany": "{count} 个已关闭的对话",
   "room.thread.panel": "对话",
   "room.thread.close": "关闭对话",
+  "room.topics": "话题",
   "room.thread.backToFeed": "返回 {name}",
   "room.thread.resize": "调整对话大小",
   "room.thread.closedBy": "由 {name} 关闭 · {when}",

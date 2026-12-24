@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Riavvio in pausa. Attendi che le chat finiscano prima di riavviare l’app per riprovare.",
   "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",
   "botPanel.jobs.title": "Attività in sospeso",
@@ -3471,9 +3472,6 @@
   "attach.downloading": "Scaricamento…",
   "attach.downloaded": "Scaricato",
   "attach.showInFolder": "Mostra nella cartella",
-  "attach.openInApp": "Apri nell'app predefinita",
-  "attach.openBlocked": "Questo tipo di file non si può aprire da qui. Usa Mostra nella cartella.",
-  "attach.openFailed": "Impossibile aprire il file. Potrebbe essere stato spostato o eliminato.",
   "attach.showInFinder": "Mostra nel Finder",
   "attach.originalMissing": "Il file originale è stato spostato o eliminato",
   "attach.folderEmpty": "Questa cartella non ha file da aprire qui",
@@ -12583,6 +12581,7 @@
   "room.feed.closedMany": "{count} conversazioni chiuse",
   "room.thread.panel": "Conversazione",
   "room.thread.close": "Chiudi conversazione",
+  "room.topics": "Argomenti",
   "room.thread.backToFeed": "Torna a {name}",
   "room.thread.resize": "Ridimensiona conversazione",
   "room.thread.closedBy": "Chiusa da {name} · {when}",

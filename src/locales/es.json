@@ -1,4 +1,6 @@
 {
+  "native.update.restartDeferred": "Reinicio en pausa. Espera a que terminen los chats antes de reiniciar la aplicación para volver a intentarlo.",
+  "room.topics": "Temas",
   "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",
   "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",
   "settings.voice.external": "{engine} (carpeta vinculada)",
@@ -2378,9 +2380,6 @@
   "attach.downloading": "Descargando…",
   "attach.downloaded": "Descargado",
   "attach.showInFolder": "Mostrar en la carpeta",
-  "attach.openInApp": "Abrir en la app predeterminada",
-  "attach.openBlocked": "Este tipo de archivo no se puede abrir desde aquí. Usa Mostrar en carpeta.",
-  "attach.openFailed": "No se pudo abrir ese archivo. Puede que se haya movido o eliminado.",
   "attach.folderEmpty": "Esta carpeta no tiene archivos que se puedan abrir aquí",
   "attach.folderFilesAria": "Archivos en {name}",
   "attach.folderTruncated": "Solo se muestran los primeros archivos",

@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",
   "native.voice.missing": "หยุดการป้อนตามคำบอกแล้ว เปิดโหมดขั้นสูงในการตั้งค่า จากนั้นเปิดการตั้งค่าเสียงเพื่อเลือกตัวรู้จำอื่น",
@@ -3473,9 +3474,6 @@
   "attach.downloading": "กำลังดาวน์โหลด…",
   "attach.downloaded": "ดาวน์โหลดแล้ว",
   "attach.showInFolder": "แสดงในโฟลเดอร์",
-  "attach.openInApp": "เปิดในแอปเริ่มต้น",
-  "attach.openBlocked": "ไฟล์ประเภทนี้เปิดจากที่นี่ไม่ได้ ใช้แสดงในโฟลเดอร์แทน",
-  "attach.openFailed": "เปิดไฟล์นั้นไม่ได้ ไฟล์อาจถูกย้ายหรือลบไปแล้ว",
   "attach.showInFinder": "แสดงใน Finder",
   "attach.originalMissing": "ไฟล์ต้นฉบับถูกย้ายหรือลบไปแล้ว",
   "attach.folderEmpty": "ไม่มีไฟล์ในโฟลเดอร์นี้ให้เปิดที่นี่",
@@ -12639,6 +12637,7 @@
   "room.feed.closedMany": "ปิดเธรดแล้ว {count} รายการ",
   "room.thread.panel": "เธรด",
   "room.thread.close": "ปิดเธรด",
+  "room.topics": "หัวข้อ",
   "room.thread.backToFeed": "กลับไปที่ {name}",
   "room.thread.resize": "ปรับขนาดเธรด",
   "room.thread.closedBy": "ปิดโดย {name} · {when}",
