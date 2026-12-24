@@ -4,6 +4,11 @@ import { win32 } from "node:path";
 interface Identity { pid: number; started: string }
 interface Row extends Identity { parent: number }
 
+// PowerShell and its process query can take several seconds to start on a busy PC. An interrupt waits only this long for
+// the snapshot; the snapshot itself may go on, and every stop waits for it (windowsCaptureSettled) before it ends the CLI.
+const CAPTURE_WAIT_MS = 3_000;
+const SNAPSHOT_TIMEOUT_MS = 10_000;
+
 const captures = new WeakMap<ChildProcess, Promise<Identity[] | null>>();
 const powershell = win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
@@ -53,16 +58,19 @@ export function windowsChildren(output: string, root: number, owner: number, not
   return tree.slice(1).reverse();
 }
 
+/** Starts the snapshot of a CLI's workers; returns once it is taken, or after CAPTURE_WAIT_MS with it still under way. */
 export async function captureWindowsChildren(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (!captures.has(child)) {
     const pid = child.pid;
     const asked = ticksAt(Date.now());
-    captures.set(child, run(snapshot, {}, 3000).then(output =>
+    captures.set(child, run(snapshot, {}, SNAPSHOT_TIMEOUT_MS).then(output =>
       output ? windowsChildren(output, pid, process.pid, asked) : null,
     ).catch(() => null));
   }
-  await captures.get(child);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([captures.get(child), new Promise<void>(resolve => { timer = setTimeout(resolve, CAPTURE_WAIT_MS); })]);
+  clearTimeout(timer);
 }
 
 export function hasWindowsCapture(child: ChildProcess): boolean {
