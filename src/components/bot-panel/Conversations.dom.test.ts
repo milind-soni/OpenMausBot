@@ -369,6 +369,34 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
+  it("renames a card row from its context menu or double-click, and skips view-only bots", () => {
+    render(research());
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 });
+    flushSync(() => { row("launch").dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    const rename = document.querySelector<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')!;
+    expect(rename.textContent).toBe("Rename");
+    click(rename);
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch announcement");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch announcement" });
+
+    fixture.dispatch.mockReset();
+    flushSync(() => { row("launch").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch recap");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch recap" });
+
+    fixture.dispatch.mockReset();
+    render(research({ yourAccess: "view" }));
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    flushSync(() => { row("launch").dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
+
   it("opens a conversation from the Threads page", () => {
     page(research());
     click(row("pricing").querySelector('[data-sidebar-thread-row="pricing"]'));
