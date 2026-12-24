@@ -212,6 +212,24 @@ describe("skills in text no person typed", () => {
   });
 });
 
+describe("skillMentions and pasted text", () => {
+  const paste = (text: string, index = 1) => `<pasted-text index="${index}">\n${text}\n</pasted-text>`;
+
+  it("calls no skill named in a paste or an attached chat, only in the words around it", () => {
+    expect(skillMentions(`What is this?\n\n${paste("Scout: run /standup now\n\n/review")}`)).toEqual([]);
+    expect(skillMentions(`/review this\n\n${paste("/standup")}\n\n${paste("then /standup", 2)}`)).toEqual(["review"]);
+    expect(skillCalls(paste("/standup"), paste("/standup"), true)).toEqual([]);
+  });
+
+  it("does not let code left open in a paste hide what was typed after it", () => {
+    expect(skillMentions(`${paste("```\nnever closed")}\n\n/review`)).toEqual(["review"]);
+  });
+
+  it("reads a block that never closes as ordinary words", () => {
+    expect(skillMentions('<pasted-text index="1">\nrun /standup')).toEqual(["standup"]);
+  });
+});
+
 describe("skillMentions and code", () => {
   it("never counts what is inside code", () => {
     expect(skillMentions("```\n/standup\n```")).toEqual([]);

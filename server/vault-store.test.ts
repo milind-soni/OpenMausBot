@@ -234,7 +234,8 @@ describe("the Vault's saved secrets", () => {
     const saved = store.saveSecret(input);
     const tooLarge = value + "x";
     expect(() => store.saveSecret({ ...input, value: tooLarge })).toThrow(RangeError);
-    expect(() => store.receiveSecret({ ...input, id: saved.id, value: tooLarge })).toThrow(RangeError);
+    expect(() => store.receiveSecret({ ...input, id: "99999999-9999-4999-8999-999999999999", value: tooLarge })).toThrow(RangeError);
+    expect(store.receiveSecret({ ...input, id: saved.id })).toBeNull();
     expect(() => store.updateSecret(saved.id, { value: tooLarge })).toThrow(RangeError);
     expect(new VaultStore({ dataDir: dir }).secret(saved.id)?.value).toBe(value);
   });
@@ -388,12 +389,26 @@ describe("what saved secrets go with", () => {
   it("a secret from the person's other computer keeps its id and bots, and sent again replaces what it first made", () => {
     const store = new VaultStore({ dataDir: dir });
     const id = "22222222-2222-4222-8222-222222222222";
-    expect(store.receiveSecret({ id, name: "Stripe", value: "fake-first", source: "card", bots: ["ada"], refOnly: true })).toMatchObject({ id, refOnly: true, source: "card", bots: ["ada"] });
+    const person = "p_" + "x".repeat(22);
+    expect(store.receiveSecret({ id, name: "Stripe", value: "fake-first", source: "card", bots: ["ada"], refOnly: true, person })).toMatchObject({ id, refOnly: true, source: "card", bots: ["ada"] });
     expect(store.secret(id)?.value).toBe("fake-first");
-    store.receiveSecret({ id, name: "Stripe key", value: "fake-second", source: "settings", bots: "all" });
-    expect(store.listSecrets(TEAM_READER)).toHaveLength(1);
-    expect(store.secret(id)).toMatchObject({ name: "Stripe key", value: "fake-second", bots: "all" });
+    expect(store.receiveSecret({ id, name: "Other", value: "blocked", source: "card", bots: "all", person: "p_" + "y".repeat(22) })).toBeNull();
+    expect(store.secret(id)?.value).toBe("fake-first");
+    store.receiveSecret({ id, name: "Stripe key", value: "fake-second", source: "settings", bots: "all", person });
+    expect(store.secret(id)).toMatchObject({ name: "Stripe key", value: "fake-second", bots: "all", person });
     expect(store.secret(id)?.refOnly).toBeUndefined();
+  });
+
+  it("rejects a person's resend of a team-owned id, keeping the team record unchanged", () => {
+    const store = new VaultStore({ dataDir: dir });
+    const id = "33333333-3333-4333-8333-333333333333";
+    const person = "p_" + "x".repeat(22);
+    expect(store.receiveSecret({ id, name: "Team secret", value: "fake-team-value", source: "settings", bots: "all" })).toMatchObject({ id, bots: "all" });
+    expect(store.secret(id)?.person).toBeUndefined();
+    // Person claims the team-owned id — must be rejected, not reassigned.
+    expect(store.receiveSecret({ id, name: "Taken", value: "fake-taken", source: "settings", bots: "all", person })).toBeNull();
+    expect(store.secret(id)).toMatchObject({ name: "Team secret", value: "fake-team-value", bots: "all" });
+    expect(store.secret(id)?.person).toBeUndefined();
   });
 
   it("which MCP servers may read each item is sealed in the same file and forgotten with its server", () => {

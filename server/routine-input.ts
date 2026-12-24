@@ -133,6 +133,13 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.modelSelection != null && (!modelSelection || modelSelection.effort === "persistent")) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
+  if (input.misfire != null && input.misfire !== "skip" && input.misfire !== "catch_up") throw new Error("Choose skip or catch up for runs missed while offline");
+  if (input.catchUpMaxMinutes != null && (!Number.isSafeInteger(input.catchUpMaxMinutes) || input.catchUpMaxMinutes < 5 || input.catchUpMaxMinutes > 10_080)) {
+    throw new Error("Choose how late a missed run may still run: between 5 minutes and 7 days");
+  }
+  // Left out, a routine keeps the catch-up it always had; only a saved choice of skip changes that.
+  const misfire = input.misfire === null ? undefined : input.misfire;
+  const catchUpMaxMinutes = misfire === "catch_up" ? (input.catchUpMaxMinutes ?? undefined) : undefined;
   if (schedule.type === "event" && (!input.script && !kept || input.runOnStartup || input.target && input.target !== "bot" || input.botIds && input.botIds.length > 1)) throw new Error("Event automations require a script, one bot, and no startup run");
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
@@ -175,6 +182,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     ...(sameConversation ? { sameConversation: true } : {}),
     ...(modelSelection ? { modelSelection } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(misfire ? { misfire } : {}),
+    ...(catchUpMaxMinutes ? { catchUpMaxMinutes } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
     pushLine: routinePushLine(input.pushLine),
     ...(checks ? { checks } : {}),

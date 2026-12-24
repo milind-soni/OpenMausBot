@@ -187,7 +187,7 @@ describe("generate_image for a turn", () => {
     expect(idle.cards()).toEqual([]);
   });
 
-  it.each([{}, { prompt: " " }, { prompt: "x".repeat(4001) }, { prompt: "owl", aspect: "4:3" }])("rejects a malformed call: %j", async (body) => {
+  it.each([{}, { prompt: " " }, { prompt: "x".repeat(120001) }, { prompt: "owl", aspect: "wide" }, { prompt: "owl", resolution: "4 K" }])("rejects a malformed call: %j", async (body) => {
     const { deps: d } = deps();
     expect((await generateImageForTurn(body, d)).status).toBe(400);
   });
@@ -225,16 +225,16 @@ describe("generate_image for a turn", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a missing reference, one that is not an image, or more than four, before calling a provider", async () => {
+  it("refuses a missing reference, one that is not an image, or more than ten, before calling a provider", async () => {
     const folder = scratch();
     writeFileSync(join(folder, "notes.txt"), "hi");
-    for (const name of ["a", "b", "c", "d", "e"]) writeFileSync(join(folder, `${name}.png`), PNG);
+    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]) writeFileSync(join(folder, `${name}.png`), PNG);
     const fetchImpl = okFetch();
     const { deps: d } = deps({ folder, fetchImpl });
     expect(await generateImageForTurn({ prompt: "owl", references: ["gone.png"] }, d)).toEqual({ status: 400, body: { error: "Nothing was found at gone.png." } });
     expect(await generateImageForTurn({ prompt: "owl", references: ["notes.txt"] }, d)).toEqual({ status: 400, body: { error: "notes.txt is not a PNG, JPEG or WebP image." } });
-    expect(await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png", "e.png"] }, d)).toEqual({
-      status: 400, body: { error: expect.stringContaining("up to 4 reference image paths") },
+    expect(await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png", "g.png", "h.png", "i.png", "j.png", "k.png"] }, d)).toEqual({
+      status: 400, body: { error: expect.stringContaining("up to 10 reference image paths") },
     });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect((await generateImageForTurn({ prompt: "owl", references: ["a.png", "b.png", "c.png", "d.png"] }, d)).status).toBe(201);

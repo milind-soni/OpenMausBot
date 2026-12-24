@@ -29,7 +29,7 @@ export interface TelegramChat {
   allowed(member: TelegramMember, route: TelegramRoute): boolean;
   thread(member: TelegramMember, route: TelegramRoute): string | undefined;
   submit(member: TelegramMember, route: TelegramRoute, id: string, text: string, photo?: Buffer): Promise<void>;
-  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string };
+  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string; preview?: string; delegated?: boolean };
 }
 
 export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof telegramStore>, request = fetch) {
@@ -188,7 +188,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     lane.starting = id;
     pending.add(route);
     save(s);
-    void s.api.typing(dest.id, topic).catch(() => {});
+    void s.delivery.flush(route);
     try {
       await chat.submit(actor, route, id, input, image);
     } catch {

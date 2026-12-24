@@ -532,6 +532,9 @@ export class WebhookManager {
     const patch = parseTriggerPatch(value);
     if (patch.automationId !== undefined && patch.automationId !== trigger.automationId) fail(409, "Create a new webhook to change its code route");
     if (trigger.automationId && patch.botId && trigger.botId !== patch.botId) fail(409, "A code route belongs to its bot");
+    if (trigger.verificationPending && patch.enabled === true) {
+      fail(409, "Send one sample event to this automation's address before turning it on.");
+    }
     const clean = cleanInput({
       automationId: trigger.automationId, name: patch.name ?? trigger.name,
       prompt: patch.prompt ?? trigger.prompt,
@@ -541,7 +544,7 @@ export class WebhookManager {
       delivery: patch.delivery ?? trigger.delivery,
       groupId: patch.groupId === undefined ? trigger.groupId : patch.groupId,
       enabled: patch.enabled ?? trigger.enabled,
-      verificationPending: patch.verificationPending ?? trigger.verificationPending,
+      verificationPending: trigger.verificationPending,
       eventTypes: patch.eventTypes ?? trigger.eventTypes,
       payloadFilter: patch.payloadFilter === undefined ? trigger.payloadFilter : patch.payloadFilter,
       maxPendingRuns: patch.maxPendingRuns === undefined ? trigger.maxPendingRuns : patch.maxPendingRuns,

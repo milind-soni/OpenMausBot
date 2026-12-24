@@ -10,7 +10,7 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
 import { githubSkillOriginSchema, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
-import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_LINES } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
 import { DEPARTMENT_SKILLS_FILE, parseDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
@@ -150,6 +150,7 @@ export interface SkillLibraryEntry {
   reviewState: LibraryReviewState;
   /** Available to every existing and future bot, unless a private skill shadows it. */
   everyBot?: boolean;
+  version?: string;
   license?: string;
   compatibility?: string;
   tags?: string[];
@@ -182,6 +183,7 @@ export interface LibrarySkillListing {
   source: string;
   sha256: string;
   importedAt: string;
+  version?: string;
   license?: string;
   compatibility?: string;
   tags: string[];
@@ -200,6 +202,7 @@ const skillLibraryEntrySchema = z.object({
   importedAt: z.string(),
   reviewState: z.enum(["approved", "disabled"]),
   everyBot: z.boolean().optional(),
+  version: z.string().min(1).max(64).optional(),
   license: z.string().optional(),
   compatibility: z.string().optional(),
   tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,23}$/)).max(8).optional(),
@@ -311,6 +314,7 @@ function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySki
     source: entry.source,
     sha256: entry.sha256,
     importedAt: entry.importedAt,
+    ...(entry.package?.release || entry.version ? { version: entry.package?.release ?? entry.version } : {}),
     ...(entry.license ? { license: entry.license } : {}),
     ...(entry.compatibility ? { compatibility: entry.compatibility } : {}),
     tags: entry.tags ?? [],
@@ -401,7 +405,6 @@ export function setLibraryChiefChoice(bot: LibraryBot, name: string, on: boolean
   writeFileAtomic(path, `${JSON.stringify(Object.fromEntries([...choices].sort()), null, 2)}\n`, { mode: 0o600 });
 }
 
-/** The bot a library skill is resolved for: its department decides department skills. */
 export interface LibraryBot {
   id: string;
   section?: string;
@@ -436,7 +439,6 @@ export function libraryGrantFor(
   };
 }
 
-/** Library skills this bot has, each with why it has it. */
 export function librarySkillsForBot(
   bot: LibraryBot,
   assigned: Iterable<string>,
@@ -460,9 +462,13 @@ export function unassignLibrarySkill(
   if (!isSkillName(name)) return { absent: true };
   const listing = listLibrarySkills().find((skill) => skill.name === name);
   if (!listing || libraryGrantFor(bot, assigned ?? [])(listing) === null) return { absent: true };
-  setLibrarySkillOptOut(bot.id, name, true);
+  const remaining = assigned?.filter((skill) => skill !== name) ?? [];
+  // Only persist a per-bot opt-out when a wider grant (everyBot, department, or chief choice) would otherwise still apply.
+  if (libraryGrantFor(bot, remaining)(listing) !== null) {
+    setLibrarySkillOptOut(bot.id, name, true);
+  }
   return assigned?.includes(name)
-    ? { unassigned: true, assignedSkills: assigned.filter((skill) => skill !== name) }
+    ? { unassigned: true, assignedSkills: remaining }
     : { unassigned: true };
 }
 
@@ -543,6 +549,7 @@ export function installLibrarySkill(input: {
     sha256,
     importedAt: new Date().toISOString(),
     reviewState: input.reviewState ?? "disabled",
+    ...(parsed.version ? { version: parsed.version } : {}),
     ...(input.license ? { license: input.license } : {}),
     ...(input.compatibility ? { compatibility: input.compatibility } : {}),
     ...(tags?.length ? { tags } : {}),
@@ -603,20 +610,35 @@ export function readLibrarySkillFile(name: string, root: string = skillsLibraryR
   }
 }
 
-/** The name line in the frontmatter and the first Markdown heading, when the heading names the skill. */
 function renamedSkillMd(raw: string, from: string, to: string): string {
-  const frontmatter = SKILL_FRONTMATTER.exec(raw);
-  if (!frontmatter) throw new Error("the stored SKILL.md has no YAML frontmatter");
-  const fields = frontmatter[2]!;
-  if (fields.search(SKILL_NAME_LINES) === -1) throw new Error("the stored SKILL.md has no name line");
-  const fieldsStart = frontmatter[1]!.length;
-  const renamedFields = fields.replace(SKILL_NAME_LINES, (_line, label: string) => `${label}${to}`);
-  const withFrontmatter = raw.slice(0, fieldsStart) + renamedFields + raw.slice(fieldsStart + fields.length);
-  const bodyStart = frontmatter[0].length + renamedFields.length - fields.length;
+  if (!SKILL_FRONTMATTER.test(raw)) throw new Error("the stored SKILL.md has no YAML frontmatter");
+  const withFrontmatter = replaceSkillFrontmatterName(raw, to);
+  if (!withFrontmatter) throw new Error("the stored SKILL.md has no top-level name line");
+  const fm = SKILL_FRONTMATTER.exec(withFrontmatter)!;
+  const bodyStart = fm[0].length;
   const normalized = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, "-").replace(/[^a-z0-9-]/g, "");
   const body = withFrontmatter.slice(bodyStart).replace(/^(#[ \t]+)([^\r\n]+?)[ \t]*$/m, (line, marks: string, title: string) =>
     normalized(title) === normalized(from) ? `${marks}${to}` : line);
-  return withFrontmatter.slice(0, bodyStart) + body;
+  const rewritten = withFrontmatter.slice(0, bodyStart) + body;
+  if (readSkillFrontmatter(rewritten)?.fields.name !== to) throw new Error("the rewritten SKILL.md did not declare the new name");
+  return rewritten;
+}
+
+/** Stable identity string for rename recovery across builds that may not know optional display metadata like `version`. */
+function renameEntryIdentity(entry: SkillLibraryEntry): string {
+  const { version: _version, ...rest } = entry;
+  return JSON.stringify(rest);
+}
+
+function normalizeRenameIdentity(identity: string): string {
+  try {
+    const parsed: unknown = JSON.parse(identity);
+    if (isRecord(parsed) && "version" in parsed) {
+      const { version: _version, ...rest } = parsed;
+      return JSON.stringify(rest);
+    }
+  } catch {}
+  return identity;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -742,8 +764,8 @@ export function recoverLibrarySkillRename(input: {
     if ("error" in state) throw new Error(state.error);
     const before = state.index[record.from];
     const after = state.index[record.to];
-    if (before && !after && JSON.stringify(before) === record.beforeIdentity && libraryContentMatches(root, before)) return "before";
-    if (after && !before && JSON.stringify(after) === record.afterIdentity && libraryContentMatches(root, after)) return "after";
+    if (before && !after && renameEntryIdentity(before) === normalizeRenameIdentity(record.beforeIdentity) && libraryContentMatches(root, before)) return "before";
+    if (after && !before && renameEntryIdentity(after) === normalizeRenameIdentity(record.afterIdentity) && libraryContentMatches(root, after)) return "after";
     throw new Error("committed skill identity changed since the recovery record");
   } });
   if ("recovered" in result && result.recovered) skillLibraryEvents.emit("invalidate", { kind: "rename-recovery" });
@@ -823,7 +845,7 @@ export function renameLibrarySkill(input: {
   nextIndex[to] = next;
   try {
     writeSkillRenameRecovery(root, {
-      version: 1, from, to, beforeIdentity: JSON.stringify(entry), afterIdentity: JSON.stringify(next), references,
+      version: 1, from, to, beforeIdentity: renameEntryIdentity(entry), afterIdentity: renameEntryIdentity(next), references,
       assignments: (input.bots ?? []).filter((bot) => bot.assignedSkills?.includes(from)).map((bot) => ({
         id: bot.id, ...(bot.createdAt === undefined ? {} : { createdAt: bot.createdAt }),
         before: [...bot.assignedSkills!], after: [...new Set(bot.assignedSkills!.map((name) => name === from ? to : name))].sort(),
@@ -849,7 +871,7 @@ export function renameLibrarySkill(input: {
       writeSkillLibraryIndex(root, index);
     } catch {}
     const retained = readSkillLibraryIndexState(root, true);
-    const indexRestored = !("error" in retained) && !retained.index[to] && JSON.stringify(retained.index[from]) === JSON.stringify(entry);
+    const indexRestored = !("error" in retained) && !retained.index[to] && Boolean(retained.index[from]) && renameEntryIdentity(retained.index[from]!) === renameEntryIdentity(entry);
     if (!indexRestored) {
       const forward = recoverLibrarySkillRename(input);
       if (!("error" in forward)) {
@@ -924,8 +946,10 @@ export function updateLibrarySkill(input: {
     importedAt: new Date(now).toISOString(),
     ...(keptHistory?.length ? { descriptionHistory: keptHistory } : {}),
     ...(input.source ? { source: input.source } : {}),
+    ...(parsed.version ? { version: parsed.version } : {}),
     ...(parsed.tags?.length ? { tags: parsed.tags } : {}),
   };
+  if (!parsed.version) delete next.version;
   if (!parsed.tags?.length) delete next.tags;
   if (!keptHistory?.length) delete next.descriptionHistory;
   // Bytes, then index: a crash between leaves the entry reading "changed after review", never silently enabled.

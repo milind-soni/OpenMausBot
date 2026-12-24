@@ -131,9 +131,26 @@ message.
   became Auto, or else its first member. That is what a lead-mode room does
   today.
 
+**Who answers in meetings.** In a voice meeting on This computer, Jev picks
+the speaker for a line that names nobody when the meeting's own AI can't. It
+has its own switch, `decider.jobs.meetingRouting`, and only Jev decides here:
+your own Jev key first, else a signed-in, paid Cloud Pro or Max plan, which
+needs no key. With your own key the switch follows **Who answers in rooms**
+until you set it. With a plan it stays off until you turn it on, and it does
+not wait on the master switch. A plan's access on This computer covers
+meetings only; typed rooms there still need your own key.
+
 @mentions, `@everyone`, team goals and the other responder modes never ask
 the decision model. The message is appended and the send returns straight away; the answer
 is awaited only when the room's turn starts, up to its room routing timeout.
+
+**Reasoning effort per message** (off by default). On a follow-up, Auto also
+tells the decision model which level it picked for the previous message, so
+"Go ahead" after a hard task can be told apart from "Go ahead" after an easy
+one. The decision model sees the level only when that message got a finished
+reply from the same model and engine. It is a hint: the decision model can pick
+another level, and an answer below 0.8 still leaves the turn without one.
+Earlier messages are never sent, and a restart forgets the hint.
 
 Settings has no timeout fields; the defaults fit each provider. To override
 one, set `decider.timeouts.roomRoutingMs` or `decider.timeouts.turnEffortMs`
@@ -365,3 +382,6 @@ $0.002 per run. The same eval runs against OpenRouter with
 model in `OMB_OPENROUTER_EVAL_MODEL` (else the default); the cost depends on
 the model. It is the check for whether a model's own probabilities hold up at
 the 0.6 threshold.
+
+`server/decider/turn-effort.eval.test.ts` does the same for Auto effort, with
+46 synthetic messages at the 0.8 threshold and the same variables.

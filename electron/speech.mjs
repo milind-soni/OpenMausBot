@@ -85,7 +85,7 @@ function speechTarget(target) {
 
 /** One helper line at a time: transcripts reach the page only while this session is current; the end says why it stopped. */
 function speechLines(speechSession, sink) {
-  const transcript = createSpeechTranscript();
+  let transcript = createSpeechTranscript();
   let reportedError = null;
   let completed = false;
   return {
@@ -95,6 +95,10 @@ function speechLines(speechSession, sink) {
       try {
         const parsed = JSON.parse(line);
         if (typeof parsed.error === "string") reportedError = parsed.error;
+        if (parsed.fresh === true) {
+          transcript = createSpeechTranscript();
+          return;
+        }
         if (parsed.partial === false && typeof parsed.text === "string") completed = true;
         // A recording for a local model: its first sample's time, then the file once it is closed.
         if (parsed.recording === true || typeof parsed.recorded === "string") {
@@ -198,7 +202,7 @@ function startWindowsSpeech(sink, endpointMs, language) {
 /** What macOS says about the Speech helper's microphone ("authorized", "denied", "restricted", "undetermined"), asked
  * without any dialog; null where it cannot be read. Through LaunchServices like a session, so it is the helper's own
  * answer, not this app's. */
-export function speechMicStatus() {
+export function speechMicStatus(meeting = false) {
   if (process.platform !== "darwin") return Promise.resolve(null);
   try { ensureBuilt(); } catch { return Promise.resolve(null); }
   const dir = mkdtempSync(path.join(app.getPath("temp"), "openmausbot-speech-"));
@@ -213,8 +217,28 @@ export function speechMicStatus() {
         resolve(status);
       } else setTimeout(() => read(tries - 1), 50);
     };
-    execFile("/usr/bin/open", ["-n", "-g", "-W", "-o", out, BUNDLE, "--args", "--mic-status"], { timeout: 10_000 }, () => read(40));
+    execFile("/usr/bin/open", ["-n", "-g", "-W", "-o", out, BUNDLE, "--args", meeting === true ? "--meeting-access" : "--mic-status"], { timeout: meeting === true ? 120_000 : 10_000 }, () => read(40));
   });
+}
+
+/** Whose turn it is, as a session that listens through the bots' voices reads it. */
+function turnState({ playing, meetingPause } = {}) {
+  if (playing === true) return "playing";
+  return meetingPause === "conversation" || meetingPause === "decision" ? meetingPause : "listening";
+}
+
+/** Tells a `talkOver` session whether a bot's voice is playing. False when the mic is not such a session: one that would
+ * hear that voice as a person is stopped before it plays. */
+export function speechTurn(owner, turn) {
+  if (!ownedBy(owner)) return false;
+  if (child.turn) {
+    try {
+      child.turn(turn);
+      return true;
+    } catch {}
+  }
+  if (turn?.playing === true) stopSpeech(owner);
+  return false;
 }
 
 export function speechBusy() {
@@ -260,6 +284,22 @@ export function startSpeech(target, options = {}) {
   const stopPath = path.join(sessionDir, "stop");
   const finishPath = path.join(sessionDir, "finish");
   const lifelinePath = path.join(sessionDir, "owner.pipe");
+  let turnPath;
+  if (Array.isArray(options?.meetingNames)) {
+    const names = options.meetingNames.filter(n => typeof n === "string" && n.trim()).slice(0, 50).map(n => n.slice(0, 80));
+    const context = path.join(sessionDir, "meeting.json");
+    writeFileSync(context, JSON.stringify(names), { mode: 0o600 });
+    args.push("--meeting-context", context);
+    const mode = options.meetingPause;
+    const live = endpointMs && !release.length && !options.record;
+    if (live && options.talkOver === true) {
+      turnPath = path.join(sessionDir, "turn");
+      writeFileSync(turnPath, turnState(options));
+      args.push("--talk-over", "--turn-file", turnPath);
+    } else if (live && (mode === "conversation" || mode === "decision")) {
+      args.push("--meeting-pause", mode);
+    }
+  }
   writeFileSync(outputPath, "");
   writeFileSync(errorPath, "");
 
@@ -269,6 +309,7 @@ export function startSpeech(target, options = {}) {
     // The Mac helper watches these marker files.
     stop: () => writeFileSync(stopPath, "stop"),
     finish: () => writeFileSync(finishPath, "finish"),
+    turn: turnPath ? (turn) => writeFileSync(turnPath, turnState(turn)) : null,
     owner: sink.owner, target: sink,
   };
   child = speechSession;

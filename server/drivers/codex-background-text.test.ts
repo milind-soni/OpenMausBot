@@ -309,6 +309,27 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("uses the selected model for meetings, preserving both explicit and provider-default reasoning", async () => {
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "xhigh" });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: null });
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
+    expect(calls()[0]!.argv).toContain('model_reasoning_effort="xhigh"');
+    expect(calls()[1]!.argv.join(" ")).not.toContain("model_reasoning_effort");
+  });
+
+  it("keeps a bot's own Fast tier in its meeting, and never makes other background work fast", async () => {
+    const codex = await create();
+    const usage: TextGenerationUsage[] = [];
+    const onUsage = (entry: TextGenerationUsage) => usage.push(entry);
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default+priority", effort: "high", onUsage });
+    await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "high", onUsage });
+    await codex.generateMemoryText!("title", { fallback: ownModel("gpt-fake-default+priority").fallback, onUsage });
+    expect(usage.map(entry => entry.model)).toEqual(["gpt-fake-default+priority", "gpt-fake-default", "gpt-fake-default"]);
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
+    expect(calls().map(call => call.argv.filter(arg => arg.startsWith("service_tier=")))).toEqual([['service_tier="priority"'], [], []]);
+  });
+
   it("falls back to the account's default model when no small one is listed", async () => {
     const codex = await create();
     await codex.generateMemoryText!("hello");

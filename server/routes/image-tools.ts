@@ -38,14 +38,20 @@ export function cardReason(error: string): string {
 }
 
 const saveAs = z.string().trim().min(1).max(1000).optional();
+const ASPECT = z.string().trim().max(10).regex(/^\d{1,2}(?:\.\d{1,2})?:\d{1,2}(?:\.\d{1,2})?$/, "a shape such as 1:1 or 3:4");
+const RESOLUTION = z.string().trim().max(10).regex(/^[A-Za-z0-9.]+$/, "a size tier such as 1K or 4K");
+const PARAMS = z.object({ seed: z.number().int().safe().optional(), quality: z.enum(["auto", "low", "medium", "high"]).optional() }).strict().optional();
 const requestSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
-  aspect: z.enum(["1:1", "16:9", "9:16"]).optional(),
+  aspect: ASPECT.optional(),
+  resolution: RESOLUTION.optional(),
+  output_format: z.enum(["png", "jpeg", "webp"]).optional(),
   provider: z.enum(IMAGE_PROVIDERS).optional(),
   format: z.literal("gif").optional(),
   frames: z.number().int().min(2).max(16).optional(),
   frameDurationMs: z.number().int().min(20).max(2000).optional(),
   references: z.array(z.string().trim().min(1).max(1000)).min(1).max(IMAGE_MAX_REFERENCES).optional(),
+  params: PARAMS,
   save_as: saveAs,
 });
 
@@ -53,6 +59,11 @@ const editSchema = z.object({
   prompt: z.string().trim().min(1).max(IMAGE_PROMPT_MAX_CHARS),
   image: z.string().trim().min(1).max(1000),
   markup: z.string().trim().min(1).max(1000).optional(),
+  aspect: ASPECT.optional(),
+  resolution: RESOLUTION.optional(),
+  output_format: z.enum(["png", "jpeg", "webp"]).optional(),
+  provider: z.enum(IMAGE_PROVIDERS).optional(),
+  params: PARAMS,
   save_as: saveAs,
 });
 
@@ -135,9 +146,9 @@ async function generateRouted(cfg: ImageCredentials, routed: readonly ImageSlot[
 export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, edit?: { image: ImageInput; markup?: ImageInput }): Promise<Outcome> {
   const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) {
-    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (1:1, 16:9 or 9:16), an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
+    return { status: 400, body: { error: `generate_image takes a prompt (1 to ${IMAGE_PROMPT_MAX_CHARS} characters), an optional aspect (such as 1:1, 16:9 or 3:4), an optional resolution (such as 1K or 4K) and output_format (png, jpeg or webp) where the model offers them, an optional provider, up to ${IMAGE_MAX_REFERENCES} reference image paths and an optional save_as path.` } };
   }
-  const { prompt, aspect, provider, format, frames, frameDurationMs, references: referencePaths, save_as: saveAs } = parsed.data;
+  const { prompt, aspect, resolution, output_format: outputFormat, provider, format, frames, frameDurationMs, references: referencePaths, params, save_as: saveAs } = parsed.data;
   if (!deps.personTurn) return { status: 403, body: { error: IMAGE_MESSAGES.notPerson } };
   const { turn } = deps;
   if (!turn) return { status: 409, body: { error: IMAGE_MESSAGES.noTurn } };
@@ -153,7 +164,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   const chosen = imageChosenInSettings(deps.cfg);
   const named = chosen ? undefined : provider;
   let routed = deps.router && !chosen
-    ? await deps.router.images(deps.cfg, { prompt, references: referencePaths?.length ?? 0, editOrGif: Boolean(edit || format), ...(named && { provider: named }) })
+    ? await deps.router.images(deps.cfg, { prompt, references: (referencePaths?.length ?? 0) + (edit && !edit.markup ? 1 : 0), editOrGif: Boolean(edit?.markup || format), ...(named && { provider: named }) })
     : [];
   if (named && deps.router && !routed.length) {
     if (!imageProviderKey(deps.cfg, named)) return { status: 409, body: { error: `${imageProviderName(named)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
@@ -184,7 +195,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   const card = turn.card({ tool: edit ? "edit_image" : "generate_image", prompt, ...(aspect && { aspect }), ...(saveAs && { savedAs: saveAs }) });
   try {
-    const request: ImageRequest = { prompt, aspect, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), references };
+    const request: ImageRequest = { prompt, aspect, resolution, outputFormat, ...(format && { gif: { frames, frameDurationMs } }), ...(edit && { edit }), ...(params && { params }), references };
     const image = routed.length
       ? await generateRouted(deps.cfg, routed, request, deps.fetchImpl, deps.signal)
       : await generateImage(deps.cfg, request, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
@@ -278,8 +289,16 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
       let request = body;
       if (editing) {
         const parsed = editSchema.safeParse(body);
-        if (!parsed.success) return ctx.json(ctx.res, 400, { error: "edit_image takes a prompt, the path of the image to change and, optionally, the path of a transparent PNG of marks drawn over it and a save_as path." });
-        request = { prompt: parsed.data.prompt, save_as: parsed.data.save_as };
+        if (!parsed.success) return ctx.json(ctx.res, 400, { error: "edit_image takes a prompt, the path of the image to change and, optionally, the path of a transparent PNG of marks drawn over it, aspect, resolution, output_format, provider, params and a save_as path." });
+        request = {
+          prompt: parsed.data.prompt,
+          ...(parsed.data.aspect && { aspect: parsed.data.aspect }),
+          ...(parsed.data.resolution && { resolution: parsed.data.resolution }),
+          ...(parsed.data.output_format && { output_format: parsed.data.output_format }),
+          ...(parsed.data.provider && { provider: parsed.data.provider }),
+          ...(parsed.data.params && { params: parsed.data.params }),
+          save_as: parsed.data.save_as,
+        };
         const image = await readEditImage(parsed.data.image, ctx.folders, attached);
         const markup = parsed.data.markup ? await readEditImage(parsed.data.markup, ctx.folders, attached) : undefined;
         const problem = typeof image === "string" ? image : typeof markup === "string" ? markup : markup && markupProblem(image, markup);

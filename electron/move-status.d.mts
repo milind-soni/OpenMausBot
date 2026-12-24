@@ -42,7 +42,6 @@ export interface MoveStatusReport {
 
 export declare const MOVE_STATUS_VERSION: 1;
 export declare const MOVE_PHASES: readonly MovePhase[];
-export declare const MOVE_REASONS: readonly MoveReason[];
 export declare const MOVE_BUSY: readonly ("bot" | "room" | "sign-in" | "other")[];
 export declare const MOVE_STATUS_HEARTBEAT_MS: number;
 export declare const MOVE_STATUS_IDLE_HEARTBEAT_MS: number;
