@@ -439,8 +439,21 @@ export class RemoteMcpClient {
     return run;
   }
 
+  private async waitForBearer(refused: boolean, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) throw signal.reason ?? new McpHttpError("network", "aborted");
+    const renewal = this.ensureBearer(refused);
+    return new Promise<boolean>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new McpHttpError("network", "aborted"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      renewal.then(
+        (renewed) => { signal.removeEventListener("abort", onAbort); resolve(renewed); },
+        (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+      );
+    });
+  }
+
   private async post(url: string, frame: unknown, signal: AbortSignal, retried = false): Promise<Response> {
-    if (!retried && this.refreshBearer) await this.ensureBearer(false);
+    if (!retried && this.refreshBearer) await this.waitForBearer(false, signal);
     const headers = this.headers();
     headers.set("content-type", "application/json");
     let response: Response;
@@ -450,7 +463,7 @@ export class RemoteMcpClient {
       if (signal.aborted) throw error;
       throw new McpHttpError("network", "request failed");
     }
-    if (response.status === 401 && !retried && this.refreshBearer && await this.ensureBearer(true)) {
+    if (response.status === 401 && !retried && this.refreshBearer && await this.waitForBearer(true, signal)) {
       drain(response);
       return this.post(url, frame, signal, true);
     }
@@ -511,11 +524,11 @@ export class RemoteMcpClient {
       if (signal.aborted) abortOpening();
       const streamSignal = AbortSignal.any([opening.signal, this.sseAbort.signal]);
       const openGet = async (retried = false): Promise<Response> => {
-        if (!retried && this.refreshBearer) await this.ensureBearer(false);
+        if (!retried && this.refreshBearer) await this.waitForBearer(false, streamSignal);
         const requestHeaders = this.headers();
         requestHeaders.set("accept", "text/event-stream");
         const response = await this.fetchImpl(this.target.url, { method: "GET", headers: requestHeaders, signal: streamSignal, redirect: "manual" });
-        if (response.status === 401 && !retried && this.refreshBearer && await this.ensureBearer(true)) {
+        if (response.status === 401 && !retried && this.refreshBearer && await this.waitForBearer(true, streamSignal)) {
           drain(response);
           return openGet(true);
         }
