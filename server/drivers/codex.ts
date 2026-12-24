@@ -1,4 +1,4 @@
-import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
+import { codexWebSearchRefused, decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
 export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexContextReading } from "./codex-usage.ts";
@@ -6,7 +6,7 @@ import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
-import { boxAdmittedEnv, boxProxyEnvNames, codexInSeccompBox, customServerEnvBox, type McpApprovalMode, type McpConfigTarget, mountMcpServer } from "./codex-mcp-mount.ts";
+import { boxAdmittedEnv, boxProxyEnvNames, codexInSeccompBox, customServerEnvBox, type McpApprovalMode, type McpConfigTarget, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
@@ -22,6 +22,7 @@ import { serverVersion } from "../environment.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { chatgptPlanCodexArgs, PLAN_TOKEN_BRIDGE_ENV, planTokenRenewal, startPlanTokenBridge, type PlanTokenBridge } from "./codex-plan-token.ts";
 export { chatgptPlanCodexArgs } from "./codex-plan-token.ts";
+import { captureWindowsChildren, windowsCaptureSettled } from "../windows-cli-tree.ts";
 import { captureCliTree, describeSpawnFailure, killCliTree, spawnCli, waitForExit } from "../procs.ts";
 import { cliVersionProbe } from "../cli-version-probe.ts";
 import { codexLaunch, codexLaunchesStarting, codexLaunchSlot, codexRpcTimeoutMs, keepStopping, RELAUNCH_EXIT_WAIT_MS, spawnHoldingSlot, tryCodexLaunchSlot } from "./codex-process.ts";
@@ -41,7 +42,7 @@ import type {
   TextGenerationOptions,
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
-import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
+import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, endpointCatalogRefresh, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
@@ -70,7 +71,7 @@ import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { appMountFor, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../mcp-directory.ts"; import { codexToolSearch } from "./codex-tool-search.ts"; import { noteToolUse } from "../tool-usage.ts"; import { codexCommandOutput, codexPatchProgress } from "./tool-progress.ts";
 
-export { decodeCodexSelection, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
+export { decodeCodexSelection, readCodexModelCatalog } from "./codex-catalog.ts";
 
 const DRIVER_KIND = "codex";
 
@@ -195,11 +196,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   models: STATIC_CODEX_MODELS,
   decodeConfig,
   defaultConfig: () => decodeConfig({}),
-
   async create(input: DriverCreateInput<CodexConfig>): Promise<ProviderInstance> {
     const { instanceId, config } = input;
     const routed = config.endpoint ?? config.managed;
     const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company";
+    let endpointWebSearchOff = false;
     // Where the browser sign-in cannot call back, an added ChatGPT account is Codex's own login in a Codex home of its own.
     const deviceHome = chatgptAccountSignsInByDevice(config, process.env, instanceId) ? chatgptAccountHome(instanceId) : null;
     const plan = config.authMode === "chatgpt-plan" && !deviceHome, planDirectory = chatgptAccountDirectory(instanceId);
@@ -234,8 +235,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     let disposed = false;
     let planWarning: string | undefined;
     let models = plan ? { default: "", options: [] } : routed ? { default: routed.models[0], options: routed.models.map(id => ({ id, label: id, ...(config.endpoint ? { custom: true } : {}) })) } : STATIC_CODEX_MODELS;
+    const refreshEndpoint = endpointCatalogRefresh(config.endpoint, catalogEnv.OPENMAUSBOT_CODEX_API_KEY, catalog => { if (!disposed) models = catalog; });
     const refreshModels = async (preserveExisting = false) => {
-      if (routed) return;
+      if (routed) return refreshEndpoint();
       if (planAuth) {
         const generation = planGeneration;
         const kept = preserveExisting && models.options.length > 0 ? models : null;
@@ -265,10 +267,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     };
     // Codex's model list ships with the CLI: updating 0.155.1 to 0.162.1 in place adds gpt-6.1-sol.
     let modelsCliVersion: string | null = null;
-    let startupModelRefresh: Promise<void> | null = null;
-    if (routed) {
-      await refreshModels();
-    } else {
+    let startupModelRefresh: Promise<void> | null = config.endpoint ? refreshModels().catch(() => {}) : null;
+    if (!routed) {
       startupModelRefresh = (await openStartupModelCatalog({
         instanceId,
         use: (catalog) => { models = catalog; },
@@ -319,7 +319,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     });
 
     const sendTurn = async (turn: SendTurnInput) => {
-      if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
+      if (startupModelRefresh && !routed) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const generation = planGeneration;
       const assertPlanCurrent = () => {
@@ -409,7 +409,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const env = childEnv();
         const launchedLogin = chatgptTurn ? codexLoginStamp(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
         if (authBridge) Object.assign(env, authBridge.env); else if (planToken) env.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
-        const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(), ...CODEX_PLAN_TOOL_ARGS,
+        const webSearchSent = !endpointWebSearchOff, appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint, webSearchSent) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(), ...CODEX_PLAN_TOOL_ARGS,
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
@@ -496,7 +496,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
 
         // Codex hands MCP children its shell environment, so mounted variables (and box-admitted custom env) leave that shell.
-        const customBox = customServerEnvBox(turn.integrations?.custom, selectedMcp), boxAdmitted = boxAdmittedEnv(customBox);
+        const customBox = withSkillBox(customServerEnvBox(turn.integrations?.custom, selectedMcp), turn.skillReadRoots), boxAdmitted = boxAdmittedEnv(customBox);
         const mountedEnv = [...mountedNames].filter((name) => env[name] !== undefined && !SHELL_ESSENTIALS.has(name) && !name.startsWith("LC_")
           && (name === "ELECTRON_RUN_AS_NODE" || boxAdmitted.has(name) || baseEnv.get(name) !== env[name]));
         const privateEnv = [...new Set([
@@ -611,7 +611,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         });
 
       let stopping: Promise<boolean> | undefined;
-      const terminate = () => stopping ??= killCliTree(child).then((stopped) => {
+      const terminate = () => stopping ??= windowsCaptureSettled(child).then(() => killCliTree(child)).then((stopped) => {
         if (!stopped) stopping = undefined;
         return stopped;
       });
@@ -620,15 +620,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       // "codex exited null (signal SIGTERM) before turn/completed".
       let interruptRequested = false;
       const stop = async () => {
-        captureCliTree(child);
-        stopRequested = true;
-        stopSignal.abort();
+        captureCliTree(child); stopRequested = true; stopSignal.abort();
         if (!state.settled && !interruptRequested && codexThreadId && codexTurnId &&
             child.exitCode === null && child.signalCode === null) {
           interruptRequested = true;
+          if (process.platform === "win32") await captureWindowsChildren(child);
           const graceMs = Math.max(1, Number(process.env.FAKE_CODEX_INTERRUPT_GRACE_MS ?? 750) || 750);
           try {
-            await request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs);
+            if (!state.settled && child.exitCode === null && child.signalCode === null) await request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs);
           } catch {}
           const deadline = Date.now() + graceMs;
           while (!state.settled && Date.now() < deadline) {
@@ -833,7 +832,6 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ) || undefined,
         });
       };
-
       const seenReviews = new Set<string>();
       let reviewWarning = false; const changedPlan = planChanges("step");
       let teamToolsNoticed = false;
@@ -868,6 +866,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown; additionalDetails?: unknown }) => {
         if (codexInvalidEncryptedContent(error)) noteInvalidEncrypted(resumedNativeThread ? codexThreadId : null);
         const raw = String(error.message);
+        if (config.endpoint && webSearchSent && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; if (!state.streamed && !stopRequested) { void relaunch("web_search_unsupported", raw, "rpc_error").catch(() => {}); return; } }
         if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
         const refused = chatgptTurn && loginMark() !== null && (codexSignInRefused(error) ||
           (state.authRecovery && !/\b403\b|forbidden/i.test(raw) && /\b401\b|unauthorized/i.test(raw)));
@@ -1234,7 +1233,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         } else if (cursor && !coldEphemeral) {
           const resumeThread = () => request("thread/resume", {
             ...threadConfig,
-            threadId: cursor,
+            threadId: cursor, excludeTurns: true,
             developerInstructions: instructionsFor(approvalParams),
             model: selection.model,
             ...(selection.modelProvider ? { modelProvider: selection.modelProvider } : {}),
@@ -1397,7 +1396,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   /** The background one-shot: `codex exec` with no tools or session, in an empty folder. Never
    * generateText, or titles and compaction would each start a Codex process. */
   const generateMemoryText = async (prompt: string, options: TextGenerationOptions = {}): Promise<string> => {
-    if (startupModelRefresh) await startupModelRefresh;
+    if (startupModelRefresh && !routed) await startupModelRefresh;
     if (disposed) throw new Error("This provider was removed.");
     prepareDeviceHome();
     const env = childEnv();
@@ -1420,21 +1419,21 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     } else if (config.endpoint) {
       if (!input.environment.OPENMAUSBOT_CODEX_API_KEY || !input.environment.CODEX_HOME) throw new Error("Direct API key or isolated Codex home is missing. Edit the endpoint in Settings.");
       mkdirSync(input.environment.CODEX_HOME, { recursive: true, mode: 0o700 });
-      providerArgs = endpointCodexArgs(config.endpoint);
+      providerArgs = endpointCodexArgs(config.endpoint, !endpointWebSearchOff);
     } else if (config.managed) {
       if (!input.environment.OPENMAUSBOT_COMPANY_API_KEY || !input.environment.CODEX_HOME) {
         throw new Error("Company model access is unavailable. Reconnect your organization; personal billing will not be used.");
       }
       providerArgs = managedCodexArgs(config.managed);
     }
-    const route = codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
+    const route = options.model ? { model: options.model } : codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
     if (!route) { authBridge?.close(); throw new Error("Codex lists no model for background calls. Refresh models in Settings → AI → Providers, on Codex."); }
     try { return await runCodexBackgroundRoute(route, (id) => {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
+      const serviceTier = options.model && !planAuth && !routed ? codexTierOf(id)?.tier : undefined;
       return runCodexOneShot({
-        spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
-        model: selection.model ?? id,
-        modelProvider: selection.modelProvider,
+        spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options: serviceTier ? { ...options, onUsage: (usage) => options.onUsage?.({ ...usage, model: id }) } : options,
+        model: selection.model ?? id, modelProvider: selection.modelProvider, serviceTier,
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
         describeError: (message) => {
           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";

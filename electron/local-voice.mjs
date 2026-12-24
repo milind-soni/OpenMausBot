@@ -203,6 +203,7 @@ export function createLocalVoice({ models, missingModel = () => {}, helper, spee
       speech.stop(owner ?? win);
     },
     finish: (win) => speech.finish(dictations.get(win) ?? win),
+    turn: (win, turn) => speech.turn(dictations.get(win) ?? win, turn),
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),

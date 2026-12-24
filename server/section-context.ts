@@ -52,6 +52,8 @@ interface SectionContextFile {
   defaults?: Record<string, DepartmentBotDefaults>;
   /** Each coloured department's colour, a bot palette name (keyed by department name). */
   colors?: Record<string, MausColor>;
+  /** Departments, by their stable memory key, whose bot notes wait for a person before they are shared. */
+  noteReview?: Record<string, true>;
   /** The team deleted its "Everyone" room; cleared when it is opened again. */
   everyoneRemoved?: true;
 }
@@ -91,6 +93,7 @@ const sectionContextFileSchema = z.object({
   defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
   // Any string loads: a colour this build does not know is dropped below, not a reason to refuse the whole file.
   colors: z.record(z.string(), z.string()).optional(),
+  noteReview: z.record(z.string(), z.literal(true)).optional(),
   everyoneRemoved: z.literal(true).optional(),
   contexts: z.record(
     z.string(),
@@ -165,9 +168,12 @@ function loadFile(forWrite = false): SectionContextFile {
     ].map(sectionContextKey).filter(Boolean))];
     const colors: Record<string, MausColor> = Object.create(null);
     for (const [name, color] of Object.entries(candidate.data.colors ?? {})) if (sections.includes(name) && isMausColor(color)) colors[name] = color;
+    const noteReview: Record<string, true> = Object.create(null);
+    for (const [key, on] of Object.entries(candidate.data.noteReview ?? {})) if (on === true) noteReview[key] = true;
     const data: SectionContextFile = {
       version: 1,
       memoryKeys,
+      ...(Object.keys(noteReview).length > 0 ? { noteReview } : {}),
       ...(candidate.data.ordered ? { ordered: true } : {}),
       ...(Object.keys(members).length > 0 ? { members } : {}),
       ...(coordination ? { coordination } : {}),
@@ -217,6 +223,23 @@ export function ensureSectionMemoryKey(section?: string | null): string {
   }
   return data.memoryKeys[name] ?? name;
 }
+/** Whether bot notes for this department wait for a person before they are shared. */
+export function readNoteReview(section?: string | null): boolean {
+  return loadFile(true).noteReview?.[sectionMemoryKey(section)] === true;
+}
+
+export function writeNoteReview(section: string | null | undefined, on: boolean): boolean {
+  const key = ensureSectionMemoryKey(section);
+  const data = loadFile(true);
+  const noteReview: Record<string, true> = Object.assign(Object.create(null), data.noteReview ?? {});
+  if (on) noteReview[key] = true;
+  else delete noteReview[key];
+  if (Object.keys(noteReview).length > 0) data.noteReview = noteReview;
+  else delete data.noteReview;
+  saveFile(data);
+  return on;
+}
+
 /** Registers any of `names` that are not departments yet; the ones it added. */
 export function ensureSections(names: (string | undefined)[]): string[] {
   const data = loadFile(true);

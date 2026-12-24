@@ -19,6 +19,8 @@ export interface VaultProvider {
   readonly label: string;
   /** Reads the manager's list again once it is older than the provider allows. */
   fresh(): Promise<void>;
+  /** Reads the manager's list again before matching a fill page, when the provider refreshes logins more often than `fresh()`. */
+  freshForFill?(): Promise<void>;
   /** Every item and the bots that may use it, never a value. */
   items(): LinkedItem[];
   /** A login's password and 2FA key, or a secret's main value (or its `field`), read from the manager now. */

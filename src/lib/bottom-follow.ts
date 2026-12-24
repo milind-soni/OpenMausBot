@@ -99,20 +99,33 @@ export function followBottomGrowth(scroller: BottomFollowScroller, following: bo
   return true;
 }
 
-/** Calls `onResize` whenever the transcript's content changes size: a reply growing inside its last row included. */
+/** Calls `onResize` whenever the transcript's content changes size (a reply growing inside its last row included) or the
+ * layout around it does. `relaid` is true for the layout: the transcript narrowed or widened (a pane opened beside the
+ * chat, the window was resized) or the scroller itself changed size, rather than content arriving. */
 export function useBottomFollowResize(
   scrollRef: RefObject<HTMLElement | null>,
   transcriptRef: RefObject<HTMLElement | null>,
   observeKey: string | null,
-  onResize: () => void,
+  onResize: (relaid: boolean) => void,
 ): void {
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     const transcript = transcriptRef.current;
     if (!scroller || !transcript || observeKey === null) return;
 
-    const observer = new ResizeObserver(onResize);
+    const seen = new Map<Element, string>();
+    const observer = new ResizeObserver((entries) => {
+      let relaid = false;
+      for (const { target, contentRect } of entries) {
+        const size = target === scroller ? `${contentRect.width}x${contentRect.height}` : `${contentRect.width}`;
+        const before = seen.get(target);
+        seen.set(target, size);
+        if (before !== undefined && before !== size) relaid = true;
+      }
+      onResize(relaid);
+    });
     observer.observe(transcript);
+    observer.observe(scroller);
     return () => {
       haltBottomChase(scroller);
       observer.disconnect();

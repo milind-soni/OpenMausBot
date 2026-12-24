@@ -1,6 +1,6 @@
 name: Server installer
 
-# The self-hosted server's installer (deploy/install.sh) on stock ubuntu-24.04 and ubuntu-22.04 runners, as a person runs
+# The self-hosted server's installer (deploy/install.sh) on stock ubuntu-24.04 runners, and ubuntu-22.04 every night and by hand, as a person runs
 # it on a fresh server: shellcheck, its checks against made-up servers, then the checks and a real install of this
 # checkout's image with the bots' sandbox on, required and holding, an update to it from the release before the sandbox
 # with update.sh, and the installer run again turning the sandbox on (deploy/e2e/run.sh). It talks to no production service and needs no secret of its own: only the workflow's own
@@ -25,6 +25,9 @@ on:
       - scripts/server-installer.test.ts
       - .github/workflows/server-installer.yml
   workflow_dispatch:
+  # Both Ubuntu versions every night on main; a pull request installs on 24.04 only.
+  schedule:
+    - cron: "47 21 * * *"
 
 permissions:
   contents: read
@@ -41,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-22.04]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "ubuntu-22.04"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

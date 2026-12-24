@@ -99,6 +99,15 @@ describe("request source for the lockout", () => {
 });
 
 describe("scopes", () => {
+  it("only opens room preview reads to signed-in clients", () => {
+    const list = "/api/groups/launch/browser-previews";
+    for (const path of [list, list + "/topic/bot"]) {
+      expect(requiredScope("GET", path)).toBe("client");
+      expect(requiredScope("POST", path)).toBe("admin");
+    }
+    expect(requiredScope("GET", list + "/topic/bot/action")).toBe("admin");
+  });
+
   it("lets signed-in clients fork bot and room conversations without opening other task actions", () => {
     for (const path of ["/api/bots/bot-1/tasks/thread-1/forks", "/api/groups/room-1/tasks/thread-1/forks"]) {
       expect(requiredScope("POST", path), path).toBe("client");
@@ -192,6 +201,7 @@ describe("scopes", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/x/messages"], ["POST", "/api/bots/x/respond"], ["POST", "/api/threads/t/respond"],
       ["POST", "/api/threads/t/undo"], ["POST", "/api/bots/x/compact"], ["POST", "/api/bots/x/tasks/t/title"],
+      ["POST", "/api/bots/b/speech"], ["GET", "/api/groups/g/speech"], ["POST", "/api/groups/g/speech"],
       ["PATCH", "/api/bots/x/cards/m"], ["POST", "/api/groups/g/messages"], ["PATCH", "/api/groups/g"],
       ["PATCH", "/api/bots/x"], ["PATCH", "/api/bots/x/profile"], ["POST", "/api/attachments"], ["PUT", "/api/bots/order"],
       ["GET", "/api/attachments/a.png"], ["POST", "/api/routines"], ["POST", "/api/routines/r/run"],
@@ -230,6 +240,7 @@ describe("scopes", () => {
       ["POST", "/api/bots/x/apps/m/rpc/extra"], ["DELETE", "/api/bots/x/apps/m/context"],
       ["PATCH", "/api/logins/1password/vaults/v1"], ["GET", "/api/bots/x/sign-in-cards/m/done"],
       ["GET", "/api/bots/x/queue/q/steer"], ["POST", "/api/bots/x/queue/q/steer/more"], ["POST", "/api/groups/g/queue/q/steer/more"],
+      ["GET", "/api/bots/b/speech"], ["DELETE", "/api/groups/g/speech"], ["POST", "/api/groups/g/speech/extra"],
       ["POST", "/api/tts/voices/add"], ["GET", "/api/inbox/read-all"], ["PUT", "/api/inbox/read-all"], ["POST", "/api/inbox/read-all/extra"],
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
   });
@@ -391,6 +402,21 @@ describe("resolveRequestAuth", () => {
     expect(requestSource({ headers: carried(forged), socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage)).toBe("relay-web-1");
   });
 
+  it.each(["speech", "point-destination"])("binds relayed %s to the device without replacing the web session", route => {
+    const { token, session } = sessions.issue({ label: "paired", scopes: ["client"] });
+    const check = (device: string, proof: string) => {
+      const headers = webSessionHeaders(request({ authorization: `Bearer ${token}` }), device) as Record<string, string>;
+      return resolveRequestAuth(request({ ...headers, "x-openmausbot-companion-device": device,
+        "x-openmausbot-companion-auth": proof }, "POST"), {
+        sessions, cookieName, streamPath: "/api/events", url: new URL("https://companion-relay.invalid/api/bots/b/" + route),
+        companionMutationToken: "test-relay",
+      }).auth;
+    };
+    expect(check("mac-one", "test-relay")).toMatchObject({ kind: "session", speechDevice: "mac-one", session: { id: session.id }, scopes: ["client"] });
+    expect(check("mac-one", "wrong")).toBeNull();
+    expect(check("", "test-relay")).toBeNull();
+  });
+
   it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
     const headers = {
       host: "127.0.0.1:8799",
@@ -405,6 +431,7 @@ describe("resolveRequestAuth", () => {
       });
     for (const [method, path] of [
       ["POST", "/api/bots"], ["POST", "/api/bots/b/messages"],
+      ["GET", "/api/groups/r/speech"], ["POST", "/api/groups/r/speech"], ["POST", "/api/bots/b/speech"],
       ["POST", "/api/bots/b/read"], ["POST", "/api/bots/b/respond"],
       ["POST", "/api/bots/b/secret-cards/card/provide"],
       ["GET", "/api/events"], ["PATCH", "/api/bots/b/profile"],

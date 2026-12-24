@@ -1,6 +1,8 @@
 // OpenRouter's catalog is public, so /key proves the key there; elsewhere /models proves only catalog access. Keys go only over TLS (or loopback).
 import { isIP } from "node:net";
 
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./drivers/openai-chat-fetch.ts";
+
 export type ProviderKeyKind = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta";
 
 export type ProviderKeyVerdict =
@@ -129,7 +131,8 @@ export async function checkProviderKey(
     const response = await fetchImpl(url, { headers, signal: controller.signal, redirect: "manual" });
     if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", status: response.status };
     if (!response.ok) return { ok: false, reason: "unexpected", status: response.status };
-    const body: unknown = await response.json().catch(() => null);
+    // Security: a broken or hostile endpoint cannot make the check buffer an unbounded body before the size is known.
+    const body: unknown = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES).catch(() => null);
     if (!body || typeof body !== "object") return { ok: false, reason: "unexpected", status: response.status };
     if (authenticate) {
       const data = (body as { data?: unknown }).data;

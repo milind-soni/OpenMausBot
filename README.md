@@ -81,7 +81,7 @@ Talk to them like contacts. Watch them work. Approve what matters.
   </picture>
 </a>
 <br>
-<sub>Long-term memory your bots share: connect it in Apps and choose which bots remember with it.</sub>
+<sub>Long-term memory with a separate bank for each bot: turn it on in Settings and connect your Hindsight account.</sub>
 
 <br>
 <br>
@@ -298,7 +298,7 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
-| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory your bots share, connected in Apps · our memory partner |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory for your bots, each with its own bank or all on one shared bank, switched on in Settings · our memory partner |
 | **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
@@ -580,7 +580,7 @@ scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 
-[Apache License 2.0](LICENSE) © 2026 Milind Soni and OpenMausBot contributors,
+[Apache License 2.0](LICENSE) © 2026 Supamaus Software Private Limited and OpenMausBot contributors,
 except `enterprise/`, which is source-available under its
 [own license](enterprise/LICENSE); delete that folder and what remains is the
 open-source edition. Details, including how contributions are signed off, are

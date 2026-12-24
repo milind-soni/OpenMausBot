@@ -455,8 +455,8 @@ describe("composeEnvelope at Full access: nothing a bot can settle waits on the 
   it("says to work it out the cheapest way first, take the default and say so, hand a real choice to the requester, and ask the person only what only they can do", () => {
     const envelope = composeEnvelope(full, { ...names, askTool: "mcp__ogb__ask_user" });
     expect(envelope).toContain("Your level for this is Full access, passed down from the Chief: nothing it allows needs confirmation. At this level do not stop to ask Milind: "
-      + "use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. "
-      + "If you truly cannot, end with `NEEDS INPUT:`, the question and `Default:` your pick, and @Chief decides. "
+      + "use what you know, a connected app, the web, a signed-in browser, then the computer; take sensible defaults, carry on, and say what you chose in one line. "
+      + "For unresolved choices, skip show_widget and end with `NEEDS INPUT:`, the question and `Default:` your pick, and @Chief decides. "
       + "Ask Milind only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or `NEEDS INPUT:`.");
     expect(envelope).not.toContain("mcp__ogb__ask_user");
     expect(envelope).not.toContain("a decision only they can make");

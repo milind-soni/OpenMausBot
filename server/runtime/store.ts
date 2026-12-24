@@ -50,6 +50,7 @@ const assignmentSchema = z.object({
   brief: z.string(),
   doneWhen: z.string().optional(),
   goalRunId: z.string().optional(),
+  sourceMessageId: z.string().min(1).optional(),
   status: z.enum(["queued", "running", "needs_input", "waiting", "resume", "completed", "failed", "cancelled"]),
   outcome: z.enum(["done", "needs_input", "cap_continued", "stalled", "interrupted", "budget", "provider_error", "denied",
     "expired", "stopped", "refused", "duplicate"]).optional(),
@@ -242,6 +243,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
     db.exec("PRAGMA synchronous = NORMAL");
     db.exec("PRAGMA journal_size_limit = 67108864");
     db.exec("PRAGMA temp_store = MEMORY");
+    db.exec("PRAGMA cache_size = -16384");
   }
   db.exec(SCHEMA);
 

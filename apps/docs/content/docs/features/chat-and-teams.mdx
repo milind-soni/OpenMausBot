@@ -57,6 +57,8 @@ Groups bring several bots into one conversation. Each participant keeps its own 
 
 When a bot sends the same request to several group members, the group shows one shared message addressed to those members. Each member runs with its own model and permissions and can reply in that conversation. Different assignments remain separate.
 
+A call in a group is a meeting: every bot joins, you ask what you want in the order you want, and work you give out starts in its own thread when the meeting ends. See [Meetings in a room](/docs/features/voice-and-memory#meetings-in-a-room).
+
 ### Group token usage
 
 After a group participant finishes a turn, the group header shows the current thread's reported cost, or input tokens when no cost is reported. Hover over the compact badge for uncached input, cached input, and output, plus the latest participant's turn. Switching threads switches these figures too; other group threads and private chats are excluded.
@@ -72,6 +74,16 @@ Departments are folders, not walls. Every bot can talk to every other bot, in an
 What a department does decide is who is in charge. A Chief of Staff looks after its own department (and any others you put it in charge of under **Permissions → Also in charge of**; once it's in charge of all of them, each new department you add joins the list too): it hears about its bots' problems, can retry their work and can suggest changes to how they're set up. Talking to a bot never gives another bot that kind of say over it.
 
 A bot talks to fewer bots only if it was set up with a list of the bots it may talk to, for example from a template. Its **Permissions** page then says so, with **Let it talk to every bot** to open it up again. An archived bot can't be reached, and on a shared workspace a bot only works with bots the same people can see.
+
+### The chain of command on the Team map
+
+The **Team map** draws a solid line from each Chief of Staff to every other department it is in charge of, with the Chief's name on it, and lays the departments out from the top down. A dashed line joins two departments whose bots work together with neither in charge of the other (set under **Coordination**).
+
+- To put a Chief in charge of a department, drag the **+** under its card onto that department. A department can have several: for example, two product lines whose Chiefs share one Marketing department.
+- To take it off again, click the **×** beside its name on the line. Both changes apply at once and offer **Undo**. Clicking the **+** opens the same choice as a list, in the bot's **Permissions**.
+- Once you have moved departments by hand, the map keeps your layout. **Arrange by who is in charge**, beside the zoom buttons, goes back to the chart.
+
+On a team's Cloud, a Chief who reports to a person is in charge of that person's bots, not of a department, so it has no line here.
 
 ### Renaming a department
 
