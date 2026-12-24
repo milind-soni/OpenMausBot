@@ -107,11 +107,16 @@ const ENGINE_INSTALL_PATH = /^\/api\/instances\/[\w.-]+\/install(?:\?|$)/;
 const ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS = 105_000;
 const ENGINE_SIGN_IN_COMPLETE_PATH = /^\/api\/instances\/[\w.-]+\/auth\/complete(?:\?|$)/;
 
+// Voice providers can take 60 seconds after the last audio byte arrives.
+const VOICE_MEMO_HEADERS_TIMEOUT_MS = 105_000;
+const VOICE_MEMO_PATH = /^\/api\/tts\/voice-memo(?:\?|$)/;
+
 export function proxyHeadersTimeoutMs(url: string, override?: number): number {
   return override
     ?? (PHONE_SECRET_PROVIDE_PATH.test(url) ? PHONE_SECRET_HEADERS_TIMEOUT_MS
       : ENGINE_INSTALL_PATH.test(url) ? ENGINE_INSTALL_HEADERS_TIMEOUT_MS
-        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
+        : ENGINE_SIGN_IN_COMPLETE_PATH.test(url) ? ENGINE_SIGN_IN_COMPLETE_HEADERS_TIMEOUT_MS
+          : VOICE_MEMO_PATH.test(url) ? VOICE_MEMO_HEADERS_TIMEOUT_MS : HEADERS_TIMEOUT_MS);
 }
 
 /** A JSON reply up to this size is scrubbed whole; past it, it is scrubbed as it streams, so a long history reaches a
@@ -547,7 +552,10 @@ export function createProxyHandler(options: ProxyOptions) {
       readJson(req, 2 * 1024 * 1024).then(
         async (body) => {
           const fields = Object.keys(body), payload = JSON.stringify(body);
-          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field))) {
+          const memory = body.hindsight;
+          const switchOnly = memory && typeof memory === "object" && Object.keys(memory).length === 1 &&
+            "enabled" in memory && typeof memory.enabled === "boolean";
+          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field) || (field === "hindsight" && switchOnly))) {
             return handle(req, res, listener, payload);
           }
           if (Buffer.byteLength(payload) > 8 * 1024) return sendJson(res, 400, { error: "body too large" });
@@ -563,13 +571,18 @@ export function createProxyHandler(options: ProxyOptions) {
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
+    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
+    if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
+    // Without a fixed length the server cannot finish reading until pairing is rechecked.
+    if (memo) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
         port: options.harnessPort,
         path: req.url,
         method,
-        headers: { ...forwardHeaders(req, device?.id, mutationToken ?? undefined), ...(settings === undefined ? {} : { "content-length": String(Buffer.byteLength(settings)) }) },
+        headers,
       },
       (harness) => {
         clearTimeout(headersDeadline);
@@ -851,8 +864,23 @@ export function createProxyHandler(options: ProxyOptions) {
           : { error: "OpenMausBot is not running on this computer" },
       );
     });
-    if (settings === undefined) req.pipe(upstream);
-    else upstream.end(settings);
+    if (settings !== undefined) {
+      upstream.end(settings);
+    } else if (memo) {
+      req.once("end", () => {
+        if (!device || options.authenticate(token)?.id !== device.id) {
+          upstream.destroy();
+          if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
+          return;
+        }
+        if (timedOut || upstream.destroyed) return;
+        headersDeadline.refresh();
+        upstream.end();
+      });
+      req.pipe(upstream, { end: false });
+    } else {
+      req.pipe(upstream);
+    }
   };
 
   handle.upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer, listener: ProxyListener = "lan"): void => {

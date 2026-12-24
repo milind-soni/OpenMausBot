@@ -16,19 +16,19 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14447,
-  "src/state/store.tsx": 3203,
+  "server/index.ts": 14418,
+  "src/state/store.tsx": 3202,
   "electron/main.mjs": 2999,
   "electron/home-window.node-test.mjs": 1013,
   "server/store.ts": 2227,
   "src/components/Sidebar.tsx": 1601,
-  "server/drivers/claude.ts": 1781,
+  "server/drivers/claude.ts": 1776,
   "server/drivers/acp/core.ts": 1512,
-  "server/drivers/codex.ts": 1560,
+  "server/drivers/codex.ts": 1552,
   "server/routines.ts": 1521,
-  "src/components/ComputerPanel.tsx": 1771,
+  "src/components/ComputerPanel.tsx": 1763,
   "src/components/RoutineCalendarPage.tsx": 1445,
-  "server/config.ts": 1191,
+  "server/config.ts": 1190,
   "src/components/ChatView.tsx": 1010,
   "server/routine-requests.ts": 1441,
   "src/components/LocalComputerSection.tsx": 1310,
@@ -41,6 +41,8 @@ const LINES: Record<string, number> = {
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
+  "server/request-auth.ts": 1001, // Request authentication chain: session, loopback and service-token scoping all resolve through one shared gate.
+  "server/browser/viewers/core.ts": 1005, // Held-away-viewer screencast frame pipeline: viewer policy, buffer accounting and the cast lifecycle share per-frame state.
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };

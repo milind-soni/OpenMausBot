@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { browserAction, createAdminClient, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
+import { AdminError, browserAction, createAdminClient, TenantLimitError, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
 
 const endpoint = "https://operator.example";
 const token = "operator-test";
@@ -85,4 +85,40 @@ it("fails closed on shared computers", async () => {
   const action = computers.boatAction({ botId: "bot", authorize, command: "true" });
   await expect(action.execute(step(new AbortController().signal))).rejects.toThrow("dedicated");
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("turns a refused tenant into a TenantLimitError that says what to do, and removes the bot provision made for it", async () => {
+  const calls: [string, string][] = [];
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    const path = String(url).slice(endpoint.length), method = init?.method ?? "GET";
+    calls.push([path, method]);
+    if (path === "/api/bots" && method === "POST") return Response.json({ bot: { id: "south0001", name: "South" } });
+    if (path.endsWith("/bot-api/platform")) return Response.json({ error: "tenant_limit", limit: 25, used: 25 }, { status: 409 });
+    if (path.endsWith("/bot-api") && method === "GET") return Response.json({ enabled: false, actsAsOwner: false, canTakeCalls: true, included: true });
+    return Response.json({});
+  } });
+  const refused = await admin.bots.provision({ id: "south0001", name: "South", tenant: "south" }).catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(TenantLimitError);
+  expect(refused).toBeInstanceOf(AdminError);
+  expect(refused).toMatchObject({ name: "TenantLimitError", status: 409, code: "tenant_limit", limit: 25, used: 25,
+    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations or use a licence that allows more tenants." });
+  expect(calls.slice(-2)).toEqual([["/api/bots/south0001/bot-api", "POST"], ["/api/bots/south0001", "DELETE"]]);
+  expect((refused as TenantLimitError).leftBehind).toBeUndefined();
+  // Switching the API off fails (someone installed the new bot meanwhile): the bot is not deleted, and the error says so.
+  const deletes: string[] = [];
+  const raced = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    const path = String(url).slice(endpoint.length), method = init?.method ?? "GET";
+    if (method === "DELETE") deletes.push(path);
+    if (path === "/api/bots" && method === "POST") return Response.json({ bot: { id: "south0002", name: "South" } });
+    if (path.endsWith("/bot-api/platform")) return Response.json({ error: "tenant_limit", limit: 25, used: 25 }, { status: 409 });
+    if (path.endsWith("/bot-api") && method === "GET") return Response.json({ enabled: false, actsAsOwner: false, canTakeCalls: true, included: true });
+    if (path.endsWith("/bot-api") && JSON.parse(String(init?.body)).enabled === false) return Response.json({ error: "tenant_bound" }, { status: 409 });
+    return Response.json({});
+  } });
+  const left = await raced.bots.provision({ id: "south0002", name: "South", tenant: "south" }).catch((error: unknown) => error);
+  expect(left).toBeInstanceOf(TenantLimitError);
+  expect((left as TenantLimitError).leftBehind).toMatchObject({ botId: "south0002", error: { status: 409 } });
+  expect(deletes).toEqual([]);
+  const other = createAdminClient({ endpoint, token, fetch: async () => Response.json({ error: "tenant_limit" }, { status: 409 }) });
+  await expect(other.bots.rotate("bot00001", "south")).rejects.toSatisfy((error: unknown) => error instanceof AdminError && !(error instanceof TenantLimitError));
 });

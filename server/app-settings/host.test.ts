@@ -19,7 +19,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean; tts?: AppConfig["tts"] } = {}) {
+function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean; tts?: AppConfig["tts"] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -87,6 +87,7 @@ function fixture(options: { owner?: boolean; ownerRefusal?: TurnOwnerRefusal; gu
   const host = createAppSettings({
     store: store as never, dataDir, entries,
     turnOwner: () => (options.owner === false ? null : "owner"),
+    ownerAfterPeer: () => options.afterPeer === true,
     ownerRefusal: () => (options.owner === false ? (options.ownerRefusal ?? null) : null),
     guestDriven: () => options.guest === true,
     automated: () => options.automated === true,
@@ -176,6 +177,23 @@ describe("reads", () => {
     expect(refused.status).toBe(403);
     expect(refused.body.error).toContain("owner's own conversation");
     expect(saved).toEqual([]);
+  });
+
+  it("allows only ordinary settings writes after a verified owner returns from a teammate report", async () => {
+    const returned = { owner: false, ownerRefusal: "someone-else" as const, afterPeer: true };
+    const { host, turn, set, saved, credentialCards, engineCalls } = fixture(returned);
+    expect((await set("engines", JSON.stringify({ kind: "ollama", url: "http://127.0.0.1:11434" }))).status).toBe(403);
+    expect(engineCalls).toEqual([]);
+    expect((await set("general.language", "de")).status).toBe(200);
+    expect(saved).toEqual([{ language: "de" }]);
+    expect((await set("keys.openaiApiKey")).status).toBe(403);
+    expect(credentialCards).toEqual([]);
+    expect((await host.handle({ action: "show_card", card: "ai-sign-in" }, turn)).status).toBe(403);
+    for (const options of [{ guest: true }, { automated: true }, { group: true }, { afterPeer: false }, { ownerRefusal: "memory-changed" as const }]) {
+      const denied = fixture({ ...returned, ...options });
+      expect((await denied.set("general.language", "de")).status).toBe(403);
+      expect(denied.saved).toEqual([]);
+    }
   });
 
   it("says why a turn is not the owner's own and what the person can do instead, and still changes nothing", async () => {
@@ -1014,6 +1032,7 @@ describe("bulk bot settings (botIds)", () => {
     const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.settings" }, fx.turn)).body.text)) as { allowed: string };
     expect(got.allowed).toContain("obj-bull");
     expect(got.allowed).toContain("metallic");
+    expect(got.allowed).toContain("Winkfold body wf-<pack>-<slug>, with doodles: side-eye");
     expect(fx.botPatches).toEqual([
       { botId: "kiwi", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },
       { botId: "clive", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },

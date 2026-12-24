@@ -316,6 +316,62 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("tells the person when an oversized connector allowlist leaves tools/list unfiltered", async () => {
+    let botId = "";
+    try {
+      expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
+      const created = await api("POST", "/api/bots", { name: "Oversized app grants", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+      expect(created.status).toBe(201);
+      const bot = created.body.bot;
+      botId = bot.id;
+      const names = Array.from({ length: 500 }, (_, index) => "GMAIL_TOOL_" + String(index).padStart(3, "0") + "_WITH_" + "A_LONG_DESCRIPTOR_".repeat(6));
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", composio: true, connectorTools: { gmail: { tools: names } } })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
+      await expect.poll(async () => {
+        const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+        return messages.filter((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"));
+      }, { timeout: 15_000 }).toHaveLength(1);
+      const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+      const warning = messages.find((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"));
+      expect(warning.tool).toMatchObject({ ok: true, nameCode: "chat.notice.appAllowlistOversized" });
+      expect(warning.tool.name).toContain(bot.name);
+      expect(warning.tool.name).toContain("permissions are still enforced on every call");
+    } finally {
+      if (botId) {
+        await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
+        await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      }
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
+    }
+  });
+
+  it("says nothing about an oversized allowlist when the tool selection refuses the app server", async () => {
+    let botId = "";
+    try {
+      expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
+      const created = await api("POST", "/api/bots", { name: "Refused app grants", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+      expect(created.status).toBe(201);
+      const bot = created.body.bot;
+      botId = bot.id;
+      const names = Array.from({ length: 500 }, (_, index) => "GMAIL_TOOL_" + String(index).padStart(3, "0") + "_WITH_" + "A_LONG_DESCRIPTOR_".repeat(6));
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "off", composio: true, connectorTools: { gmail: { tools: names } }, toolScope: { deny: ["mcp:composio:*", "mcp:own_apps:*"] } })).status).toBe(200);
+      rmSync(fakeClaudeDump, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
+      // The engine is launched after the notice is written, so its launch settles the question.
+      const launched = await readJsonFileWhenReady<{ mcpConfig?: { mcpServers?: Record<string, unknown> } }>(fakeClaudeDump, 15_000);
+      expect(Object.keys(launched.mcpConfig?.mcpServers ?? {})).not.toContain("composio");
+      const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
+      expect(messages.filter((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"))).toEqual([]);
+    } finally {
+      if (botId) {
+        await api("POST", `/api/bots/${botId}/interrupt`, {}).catch(() => undefined);
+        await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+      }
+      rmSync(fakeClaudeDump, { force: true });
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
+    }
+  });
+
   it("serves the grant editor's tool inventory grouped by service", async () => {
     // Broker mode: clear any project key an earlier test left behind.
     expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);

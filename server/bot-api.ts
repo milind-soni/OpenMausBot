@@ -158,6 +158,7 @@ export class BotApiManager {
     return { key, status: this.status(botId) };
   }
 
+  /** Switched off: the keys go. An installation on the bot keeps its journal, on hold until an admin's `recover`. */
   disable(botId: string): boolean {
     const at = this.bots.findIndex((candidate) => candidate.botId === botId);
     if (at === -1) return false;
@@ -207,16 +208,17 @@ export class BotApiManager {
     this.removeRecord(botId, true);
   }
 
-  private removeRecord(botId: string, removeAttempts: boolean) {
+  private removeRecord(botId: string, botDeleted: boolean) {
     const bots = this.bots, attempts = this.attempts;
     const removed = bots.find(record => record.botId === botId)?.platform;
     this.bots = bots.filter(record => record.botId !== botId);
-    if (removeAttempts) this.attempts = attempts.filter(attempt => attempt.botId !== botId);
+    if (botDeleted) this.attempts = attempts.filter(attempt => attempt.botId !== botId);
     let saved = false;
     try {
       this.save();
       saved = true;
-      if (removed) this.onPlatformRemoved?.(botId, removed.id);
+      if (removed && botDeleted) this.onPlatformRemoved?.(botId, removed.id);
+      else if (removed) this.onPlatformHeld?.(botId, removed.id);
     } catch (error) {
       this.bots = bots;
       this.attempts = attempts;
@@ -248,21 +250,28 @@ export class BotApiManager {
     return true;
   }
 
-  /** The installation and its journal are gone for good: explicit disable, the Bot API switched off, or the bot deleted. */
+  /** The installation and its journal are gone for good: explicit disable, or the bot deleted. */
   onPlatformRemoved?: (botId: string, id: string) => void;
-  /** The installation's credentials were revoked and it is on hold; its journal stays for `recover`. */
+  /** The installation's credentials were revoked, or the Bot API switched off, and it is on hold; its journal stays for
+   * `recover`. */
   onPlatformHeld?: (botId: string, id: string) => void;
+
+  /** The tenant of every installation in bot-api.json, held ones included, null for one without (counted, platform/tenants.ts). */
+  platformTenants(): (string | null)[] {
+    return this.bots.flatMap(record => record.platform ? [record.platform.tenant ?? null] : []);
+  }
 
   platform(botId: string) {
     const record = this.bots.find(candidate => candidate.botId === botId);
     return record?.actsAsOwner ? undefined : record?.platform;
   }
 
+  /** `adopt`: the ID of an installation only the journal still holds, which `rotate` gives new credentials. */
   configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string,
-    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void) {
+    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string) {
     this.assertWritable();
     const record = this.bots.find(candidate => candidate.botId === botId);
-    if (!record || record.actsAsOwner || (action === "rotate" && !record.platform)) {
+    if (!record || record.actsAsOwner || (action === "rotate" && !record.platform && !adopt)) {
       throw Object.assign(new Error("Enable a confined Bot API first."), { status: 409 });
     }
     const previous = record.platform;
@@ -274,7 +283,7 @@ export class BotApiManager {
     const parentHash = record.keyHash;
     // A pre-existing Bot API key must never regain access when the tenant installation ends.
     if (tenant && key) record.keyHash = hashBotApiKey(newKey());
-    record.platform = key ? { id: previous?.id ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
+    record.platform = key ? { id: previous?.id ?? adopt ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
       workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
     let saved = false;
     try {

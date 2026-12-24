@@ -76,21 +76,88 @@ export function newer(a, b) {
 export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
+  /** Paused My Cloud exports retained with their owning session across busy refusals so the next try resumes the same job. */
+  const pending = { take: null, keep: null };
+  let closed = false;
+
+  async function dropPending(slot) {
+    const entry = pending[slot];
+    if (!entry) return;
+    pending[slot] = null;
+    clearTimeout(entry.timer);
+    await entry.session.close().catch(() => {});
+  }
+
+  async function savePending(slot, { origin, session, job, password, at = now() }) {
+    await dropPending(slot);
+    if (closed) return false;
+    const remaining = Math.max(0, EXPORT_MAX_MS - (now() - at));
+    if (remaining === 0) {
+      await session.close().catch(() => {});
+      return false;
+    }
+    const entry = {
+      origin,
+      session,
+      job,
+      password,
+      at,
+      timer: setTimeout(() => { if (pending[slot] === entry) void dropPending(slot); }, remaining),
+    };
+    entry.timer?.unref?.();
+    pending[slot] = entry;
+    return true;
+  }
+
+  async function adoptPending(slot, origin) {
+    const entry = pending[slot];
+    if (!entry) return null;
+    if (entry.origin !== origin || now() - entry.at >= EXPORT_MAX_MS) {
+      await dropPending(slot);
+      return null;
+    }
+    pending[slot] = null;
+    clearTimeout(entry.timer);
+    return entry;
+  }
 
   /** My Cloud's backup, made as Settings makes it: a job that goes on there by itself, asked after until it is ready. A
    * Cloud from before export jobs makes it while it is asked, for as long as that takes. Its download id. */
-  async function exported(session, password) {
-    const job = `/api/workspace-backup/export-jobs/${randomUUID()}`, body = { password, clientState: {} };
+  async function exported(session, password, { existingJob = null, reopen, onBusyPaused } = {}) {
+    let activeSession = session;
+    let activePassword = password;
+    let job = existingJob ?? `/api/workspace-backup/export-jobs/${randomUUID()}`;
+    let body = { password: activePassword, clientState: {} };
     const until = now() + EXPORT_MAX_MS;
     // Until My Cloud has answered the start, it is asked again with the same job: a second ask finds the first one.
-    let started = false, lostSince = null, lost = null;
+    let started = Boolean(existingJob), reusing = Boolean(existingJob), lostSince = null, lost = null, resumeLostSince = null;
+    const restartFresh = async (needNewSession) => {
+      if (needNewSession && reopen) {
+        const fresh = await reopen(activeSession);
+        activeSession = fresh.session;
+        activePassword = fresh.password;
+        body = { password: activePassword, clientState: {} };
+      }
+      job = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+      started = false;
+      reusing = false;
+      resumeLostSince = null;
+    };
     for (;;) {
       let state = null;
-      try { state = await session.call(started ? "GET" : "POST", job, started ? undefined : body); } catch (error) { lost = error; }
+      try { state = await activeSession.call(started ? "GET" : "POST", job, started ? undefined : body); } catch (error) { lost = error; }
       if (state && state.status < 500) {
         lostSince = null;
+        if (reusing && (state.status === 401 || state.status === 403) && reopen) {
+          await restartFresh(true);
+          continue;
+        }
+        if (reusing && (state.status === 404 || state.body?.state === "cancelled" || state.body?.state === "failed")) {
+          await restartFresh(false);
+          continue;
+        }
         if (!started && state.status === 404) {
-          const made = await session.call("POST", "/api/workspace-backup/export", body, { timeoutMs: EXPORT_MAX_MS });
+          const made = await activeSession.call("POST", "/api/workspace-backup/export", body, { timeoutMs: EXPORT_MAX_MS });
           if (made.status === 409 && BUSY.test(made.body?.error ?? "")) throw busy(made.body.error);
           if (!made.ok || typeof made.body?.id !== "string") throw new Error(sentence(made.body?.error) ?? "My Cloud could not make its backup.");
           return made.body.id;
@@ -99,9 +166,41 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
         if (said && BUSY.test(said) && (state.status === 409 || state.body?.state === "failed")) throw busy(said);
         if (!state.ok) throw new Error(said ?? "My Cloud could not make its backup.");
         started = true;
+        reusing = false;
         if (state.body?.state === "ready" && typeof state.body.id === "string") return state.body.id;
-        if (state.body?.state === "failed") throw new Error(said ?? "My Cloud could not make its backup.");
-        if (state.body?.state !== "running") throw new Error("My Cloud could not make its backup.");
+        if (state.body?.state === "paused" || state.body?.state === "paused_needs_key") {
+          const shouldAutoResume = state.body.pauseReason !== "user" && (state.body.state === "paused_needs_key" || state.body.pauseReason === "interrupted");
+          if (shouldAutoResume) {
+            let resumed = null;
+            try { resumed = await activeSession.call("POST", `${job}/resume`, { password: activePassword, automatic: true }); } catch (error) { lost = error; }
+            if (resumed && resumed.status < 500) {
+              resumeLostSince = null;
+              if (resumed.status === 409 && (resumed.body?.code === "user-paused" || resumed.body?.pauseReason === "user")) {
+                // The user paused this job between GET and POST /resume; keep polling without overriding their pause.
+              } else {
+                const resumeSaid = sentence(resumed.body?.error);
+                if (resumeSaid && BUSY.test(resumeSaid) && (resumed.status === 409 || resumed.body?.state === "failed")) {
+                  await onBusyPaused?.(job);
+                  throw busy(resumeSaid);
+                }
+                if (!resumed.ok) throw new Error(resumeSaid ?? "My Cloud could not resume its backup.");
+                if (resumed.body?.state === "ready" && typeof resumed.body.id === "string") return resumed.body.id;
+              }
+            } else {
+              resumeLostSince ??= now();
+              if (resumed) lost = new Error(sentence(resumed.body?.error) ?? `My Cloud answered ${resumed.status}.`);
+              if (now() - resumeLostSince >= UNANSWERED_MS) throw lost;
+            }
+          } else {
+            resumeLostSince = null;
+          }
+        } else if (state.body?.state === "failed") {
+          throw new Error(said ?? "My Cloud could not make its backup.");
+        } else if (state.body?.state !== "running") {
+          throw new Error("My Cloud could not make its backup.");
+        } else {
+          resumeLostSince = null;
+        }
       } else {
         lostSince ??= now();
         if (state) lost = new Error(sentence(state.body?.error) ?? `My Cloud answered ${state.status}.`);
@@ -168,19 +267,47 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     // The version of this computer's server, which opens and restores the backup and refuses one from a newer version.
     const here = await local.json("GET", "/.well-known/openmausbot/environment");
     const version = here.ok ? here.body?.version : null;
-    const session = await open(grant);
-    const password = randomBytes(24).toString("base64url");
+    const adopted = await adoptPending("take", grant.origin);
+    let session = adopted ? adopted.session : await open(grant);
+    let password = adopted ? adopted.password : randomBytes(24).toString("base64url");
+    let existingJob = adopted ? adopted.job : null;
+    let startedAt = adopted ? adopted.at : now();
+    let retained = false;
+    const reopen = async (stale) => {
+      await stale.close().catch(() => {});
+      session = await open(grant);
+      password = randomBytes(24).toString("base64url");
+      existingJob = null;
+      startedAt = now();
+      return { session, password };
+    };
     const file = join(tempRoot, `${randomBytes(8).toString("hex")}.ombbackup`);
     try {
-      const manifest = await session.call("GET", "/api/cloud-send/manifest");
-      if (BUSY.test(manifest.body?.error ?? "")) throw busy(manifest.body.error);
+      let manifest = await session.call("GET", "/api/cloud-send/manifest");
+      if (existingJob && (manifest.status === 401 || manifest.status === 403)) {
+        await reopen(session);
+        manifest = await session.call("GET", "/api/cloud-send/manifest");
+      }
+      if (BUSY.test(manifest.body?.error ?? "")) {
+        if (existingJob) {
+          retained = await savePending("take", { origin: grant.origin, session, job: existingJob, password, at: startedAt });
+        }
+        throw busy(manifest.body.error);
+      }
       // Without My Cloud's automations, none of them would stop there while this computer's came on: no backup either.
       if (!manifest.ok || !record(manifest.body)) throw new Error(sentence(manifest.body?.error) ?? "My Cloud did not say which automations it runs.");
       // A backup from a newer server can't be restored here: it is not made until this computer's has updated.
       if (newer(manifest.body.appVersion, version)) throw new Error(`My Cloud runs a newer OpenMausBot (${manifest.body.appVersion}): this computer's bots come home once this app has updated.`);
       const switches = Object.fromEntries((Array.isArray(manifest.body.automations) ? manifest.body.automations : [])
         .filter((entry) => record(entry) && typeof entry.key === "string").map((entry) => [entry.key, entry.on === true]));
-      await save(session, await exported(session, password), file);
+      const exportId = await exported(session, password, {
+        existingJob,
+        reopen,
+        onBusyPaused: async (job) => {
+          retained = await savePending("take", { origin: grant.origin, session, job, password, at: startedAt });
+        },
+      });
+      await save(session, exportId, file);
       const bytes = (await stat(file)).size;
       let uploaded;
       for (const until = now() + UPLOAD_BUSY_MAX_MS; ;) {
@@ -197,7 +324,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
       }
       return { id: preview.body.id, switches };
     } finally {
-      await session.close().catch(() => {});
+      if (!retained) await session.close().catch(() => {});
       await rm(file, { force: true }).catch(() => {});
     }
   }
@@ -208,8 +335,8 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     if (!staged) {
       const asked = await exportGrant();
       if ("starting" in asked) return { later: STARTING_MS };
-      if ("notHeld" in asked) return { later: NOT_HELD_MS };
-      if ("deleted" in asked) return { deleted: true };
+      if ("notHeld" in asked) { await dropPending("take"); return { later: NOT_HELD_MS }; }
+      if ("deleted" in asked) { await dropPending("take"); return { deleted: true }; }
       try { staged = { ...await take(asked.grant), at: now() }; }
       catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
     }
@@ -230,19 +357,39 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     for (const name of names.filter((entry) => entry.startsWith(named) && entry.endsWith(".ombbackup")).sort().reverse()) {
       const file = join(keepDir, name), at = await stat(file).then((info) => info.mtimeMs, () => -Infinity);
       const password = await stat(join(keepDir, `${name.slice(0, -".ombbackup".length)} password.txt`)).then(() => true, () => false);
-      if (password && now() - at < KEPT_COPY_MS) return { kept: file };
+      if (password && now() - at < KEPT_COPY_MS) { await dropPending("keep"); return { kept: file }; }
     }
     const asked = await exportGrant();
     if ("starting" in asked) return { later: STARTING_MS };
-    if ("notHeld" in asked) return { later: NOT_HELD_MS };
-    if ("deleted" in asked) return { deleted: true };
-    const session = await open(asked.grant);
-    const password = randomBytes(24).toString("base64url");
+    if ("notHeld" in asked) { await dropPending("keep"); return { later: NOT_HELD_MS }; }
+    if ("deleted" in asked) { await dropPending("keep"); return { deleted: true }; }
+    const adopted = await adoptPending("keep", origin);
+    let session = adopted ? adopted.session : await open(asked.grant);
+    let password = adopted ? adopted.password : randomBytes(24).toString("base64url");
+    let existingJob = adopted ? adopted.job : null;
+    let startedAt = adopted ? adopted.at : now();
+    let retained = false;
+    const reopen = async (stale) => {
+      await stale.close().catch(() => {});
+      session = await open(asked.grant);
+      password = randomBytes(24).toString("base64url");
+      existingJob = null;
+      startedAt = now();
+      return { session, password };
+    };
     const name = `${named}${new Date(now()).toISOString().slice(0, 19).replace(/[:T]/gu, "-")} ${randomBytes(3).toString("hex")}`;
     const file = join(keepDir, `${name}.ombbackup`), part = `${file}.part`;
     try {
       let id;
-      try { id = await exported(session, password); } catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
+      try {
+        id = await exported(session, password, {
+          existingJob,
+          reopen,
+          onBusyPaused: async (job) => {
+            retained = await savePending("keep", { origin, session, job, password, at: startedAt });
+          },
+        });
+      } catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
       // Never a disk filled: the copy and room besides, or nothing.
       let short = null;
       try {
@@ -257,7 +404,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
       await rename(part, file);
       return { kept: file };
     } finally {
-      await session.close().catch(() => {});
+      if (!retained) await session.close().catch(() => {});
       await rm(part, { force: true }).catch(() => {});
     }
   }
@@ -265,6 +412,10 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
   return {
     stage,
     keep,
+    async close() {
+      closed = true;
+      await Promise.all([dropPending("take"), dropPending("keep")]);
+    },
     /** `restored`: this computer's restore of My Cloud's backup, ready once the app opens again; `switches`: what was on
      * there. `later`: My Cloud is still starting, not held yet or too busy to back itself up, or this computer's bots are
      * busy. `deleted`: there is nothing left to bring. */

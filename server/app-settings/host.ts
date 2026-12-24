@@ -68,6 +68,7 @@ export interface AppSettingsDeps {
   entries: readonly SettingEntry[];
   /** Non-null when the turn is the owner's own (phones.turnOwner); null on a Team Cloud or hosted workspace. */
   turnOwner(turn: Turn): string | null;
+  ownerAfterPeer?(turn: Turn): boolean;
   /** Why turnOwner is null (phones.turnOwnerRefusalWords), for the refusal's words only; turnOwner stays the guard. */
   ownerRefusal?(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null;
   guestDriven(threadId: string): boolean;
@@ -170,7 +171,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
     const notOwner = notOwners(turn);
-    if (notOwner) {
+    const returnedOwner = notOwner === "someone-else" && entry.tier === "safe" && entry.where !== "about-you" && entry.id !== "engines"
+      && !deps.automated?.(turn) && !deps.connectorThread(bot.id, turn.threadId)?.group && deps.ownerAfterPeer?.(turn);
+    if (notOwner && !returnedOwner) {
       const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
       return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
     }

@@ -27,10 +27,40 @@ type Request = <T>(path: string, method?: string, data?: object, signal?: AbortS
 
 export class AdminError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super("MausBot management request failed (" + status + ")");
+  constructor(status: number, message = "MausBot management request failed (" + status + ")") {
+    super(message);
     this.status = status;
   }
+}
+
+/** The server refused an installation for a tenant it does not have yet: the tenants it allows are in use. Tenants already
+ * on the server keep working. `tenant_licence_required`: one tenant is free and more need a licence that allows them;
+ * `tenant_limit`: the licence's tenants are all in use. */
+export class TenantLimitError extends AdminError {
+  readonly code: "tenant_licence_required" | "tenant_limit";
+  readonly limit: number;
+  readonly used: number;
+  /** Set by `provision` when the bot it made for the refused tenant could not be removed: it is still on the server. */
+  leftBehind?: { botId: string; error: unknown };
+  constructor(status: number, code: TenantLimitError["code"], limit: number, used: number) {
+    super(status, code === "tenant_licence_required"
+      ? "This server allows one tenant without a licence. To add another tenant, add a licence key that allows more."
+      : "This server's licence allows " + limit + (limit === 1 ? " tenant" : " tenants") + ", and " + used +
+        " already have installations. Remove a tenant's installations or use a licence that allows more tenants.");
+    this.name = "TenantLimitError";
+    this.code = code;
+    this.limit = limit;
+    this.used = used;
+  }
+}
+
+async function refusal(response: Response) {
+  const body = await response.json().catch(() => null) as { error?: unknown; limit?: unknown; used?: unknown } | null;
+  const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if ((body?.error === "tenant_licence_required" || body?.error === "tenant_limit") && count(body.limit) && count(body.used)) {
+    return new TenantLimitError(response.status, body.error, body.limit as number, body.used as number);
+  }
+  return new AdminError(response.status);
 }
 
 function part(id: string) {
@@ -62,7 +92,7 @@ function management(connection: AdminConnection): Request {
       headers, method, body: data === undefined ? undefined : JSON.stringify(data),
       redirect: "error", credentials: "omit", cache: "no-store", signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
-    if (!response.ok) throw new AdminError(response.status);
+    if (!response.ok) throw await refusal(response);
     return response.json() as Promise<T>;
   };
 }
@@ -116,7 +146,19 @@ function botAdmin(call: Request) {
     async provision(input: BotProfile & { id: string; tenant: string }) {
       if (!input.id || !/^[\w-]{8,128}$/.test(input.id) || !/^[\w-]{1,96}$/.test(part(input.tenant))) throw new TypeError("Invalid bot or tenant ID");
       const bot = await create({ ...input, computer: "off" });
-      return { bot, installation: await install(bot.id, input.tenant) };
+      try {
+        return { bot, installation: await install(bot.id, input.tenant) };
+      } catch (error) {
+        // A tenant the server cannot take: the bot made for it goes again, but only once its API is off, so a bot someone
+        // else installed meanwhile is never deleted. What stops that is reported on the error.
+        if (error instanceof TenantLimitError) {
+          try {
+            await call(botPath(bot.id) + "/bot-api", "POST", { enabled: false });
+            await call(botPath(bot.id), "DELETE");
+          } catch (cleanup) { error.leftBehind = { botId: bot.id, error: cleanup }; }
+        }
+        throw error;
+      }
     },
     async list() { return (await call<{ bots: BotSummary[] }>("/bots?messages=0")).bots.map(summary); },
     async update(id: string, patch: Partial<BotProfile>) {

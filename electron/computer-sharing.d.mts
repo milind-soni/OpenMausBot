@@ -189,6 +189,8 @@ export function createComputerSharing(options: {
   /** The move's project folders, lent to My Cloud with editing; rejects while that can't happen yet. */
   lendProjects(paths: string[], place?: { id: string; origin: string; name: string } | null): Promise<void>;
   paused(): boolean;
+  /** This computer is lent to `env` by the Cloud rules: whether that is paused, or null. */
+  ruled(env: Workspace): { paused: boolean; unsaved: boolean } | null;
   /** Stops every Cloud, across restarts too, until resume(); pauseError reports a pause that could not be saved. */
   pause(): void;
   resume(): Promise<void> | undefined;
@@ -201,4 +203,3 @@ export function createComputerSharing(options: {
   start(options?: { maintainer?: boolean }): void;
   close(): void;
 };
-export function sharedCuaConnection(connection: unknown): { mcpCommand: string; mcpArgs: string[]; mcpEnv?: Record<string, string> } | null;

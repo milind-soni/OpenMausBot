@@ -56,6 +56,7 @@ import { vpsHostLimitProblem } from "../vps-host-limits.ts";
 import { refusalBody, userError, userErrorFields } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import type { Postiz } from "../postiz/service.ts";
+import { checkHindsightKey } from "../hindsight/hindsight.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -163,6 +164,16 @@ const PHONE_MEDIA_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   videoGen: new Set(["provider", "model", "maxPerTurn", "dailyUsd"]),
 };
 
+function isPhoneHindsightPatch(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "hindsight") return false;
+  const hindsight = (body as { hindsight: unknown }).hindsight;
+  if (typeof hindsight !== "object" || hindsight === null || Array.isArray(hindsight)) return false;
+  const fields = Object.entries(hindsight);
+  return fields.length === 1 && fields[0][0] === "enabled" && typeof fields[0][1] === "boolean";
+}
+
 /** True when `body` sets only which provider and model make images and clips and their caps. The keys, the custom address
  * and every other field stay closed (`provider` only as null, which puts Automatic back): a choice reaches only an address the computer already holds. Values go on to the
  * same schemas as the desktop's save. */
@@ -217,8 +228,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body) && !isPhoneMediaPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePatch(body) && !isPhoneSwitchPatch(body) && !isPhoneMediaPatch(body) && !isPhoneHindsightPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -556,6 +567,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const postizRefusal = await postiz?.configCheck(patch);
       if (postizRefusal) return json(res, postizRefusal.status, { error: postizRefusal.error, code: postizRefusal.code, ...userErrorFields(postizRefusal) });
+      const hindsightKey = patch.hindsight?.key?.trim();
+      if (hindsightKey) {
+        const check = await checkHindsightKey(hindsightKey);
+        if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+      }
       const newBoatToken = patch.box?.token;
       if (newBoatToken?.trim()) {
         const check = await boat.verifyToken(newBoatToken);
@@ -756,6 +772,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
           if (persisted.postiz?.key !== undefined) persisted.postiz.key = "";
+          if (persisted.hindsight?.key !== undefined) persisted.hindsight.key = "";
           saveConfig(persisted);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;
@@ -788,7 +805,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       for (const key of resetKeys) if (key) forgetKey(key);
       // null took the key out of the file; Object.assign above cannot take it out of the running config.
-      for (const key of ["teammateSkills", "maxTurnToolCalls"] as const) if (patch[key] === null) delete cfg[key];
+      for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.

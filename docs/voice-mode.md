@@ -51,12 +51,28 @@ fewer moving parts, and no socket to leak when a turn is interrupted.
 
 ## Call mode
 
-**Half-duplex, on purpose.** The dictation helper is `SFSpeechRecognizer` on raw
-`AVAudioEngine` input with no acoustic echo cancellation. A microphone left open
-through playback transcribes the bot's own voice back into the conversation and
-the two of them talk forever. So the mic is live only when the bot is not
-speaking, and interrupting is a tap, the Space bar, or Escape. Full-duplex
-barge-in needs AEC on the capture path — a real follow-up, not a footnote.
+**Calls are half-duplex, on purpose.** The dictation helper is
+`SFSpeechRecognizer` on raw `AVAudioEngine` input with no acoustic echo
+cancellation. A microphone left open through playback transcribes the bot's own
+voice back into the conversation and the two of them talk forever. So the mic is
+live only when the bot is not speaking, and interrupting is a tap, the Space bar,
+or Escape.
+
+**Room meetings on macOS 14 or later can be talked over.** One helper session
+(`--talk-over`) runs for the whole meeting with Apple's voice processing, which
+takes the Mac's own output out of the microphone. The app tells it whose turn it
+is through `--turn-file`. While a bot speaks, nothing is transcribed until a
+voice fills most of 300 ms. The helper then sends `voice: true` and recognizes
+from 700 ms earlier. The call window pauses the bot at once and gives up its turn
+when words arrive. If none do, the bot goes on from the same place. After three
+such false stops in a minute, only recognized words stop a bot. Words that match
+the phrase being read are taken for an echo, unless the person goes on once the
+bot is silent. The person's next line carries `cutOff`: how far the line had got
+and which lines were never read.
+
+The helper reports `no-echo-cancel` when voice processing is unavailable or
+gives no sound, and the meeting goes on half-duplex. After `audio-changed` (new
+headphones, another app's call) the window starts another session.
 
 **Turn detection stays native and local.** A buffer-backed
 `SFSpeechRecognizer` does not emit `isFinal` just because the speaker becomes
@@ -113,7 +129,8 @@ hand real work to specialists with `coordinate_bots` — no new machinery requir
 - **Rooms don't speak yet**, though per-bot voices already exist (`bot.voice`).
 - **No spend meter.** ElevenLabs bills per character. Auto-speak is off by
   default partly for that reason, but the app should eventually show usage.
-- **No voice barge-in** — see half-duplex above.
+- **Voice barge-in only in room meetings on macOS 14 or later** — see call mode
+  above. Calls with one bot, and meetings elsewhere, are half-duplex.
 
 ## Failure boundaries
 

@@ -73,6 +73,31 @@ describe("Store", () => {
     expect(loaded.bot(bot.id)?.connectorTools, "a list already chosen for an app stays").toEqual({ gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, github: { tools: "*" } });
   });
 
+  it("copies connector access to several bots in one save and can clear it again", () => {
+    const store = new Store(selection);
+    const first = store.createBot({ name: "First" });
+    const second = store.createBot({ name: "Second" });
+    const third = store.createBot({ name: "Untouched" });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    const changed = store.patchBotsConnectorAccess([
+      { id: first.id, patch: { composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: {} } },
+      { id: second.id, patch: { composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: {} } },
+    ]);
+    expect(new Set(changed.map((bot) => bot.id))).toEqual(new Set([first.id, second.id]));
+    expect(save).toHaveBeenCalledOnce();
+    expect(new Store(selection).bot(first.id)).toMatchObject({
+      composio: true, connectorScopes: { apps: { gmail: "read" } }, connectorTools: { gmail: { tools: "*" } },
+    });
+    expect(new Store(selection).bot(third.id)).not.toHaveProperty("connectorScopes");
+
+    store.patchBotsConnectorAccess([
+      { id: first.id, patch: { composio: null, connectorScopes: null, connectorTools: null } },
+      { id: second.id, patch: { composio: null, connectorScopes: null, connectorTools: null } },
+    ]);
+    expect(new Store(selection).bot(first.id)).not.toHaveProperty("connectorScopes");
+    expect(new Store(selection).bot(first.id)).not.toHaveProperty("composio");
+  });
+
   it("loads a bot saved with the retired HighLevel app, dropping it from its scopes and tool grants", () => {
     const store = new Store(selection);
     const crm = store.createBot({ name: "CRM helper" });
@@ -359,6 +384,16 @@ describe("Store", () => {
     expect(restored.group(room.id)?.section).toBe("Studio");
     expect(store.bot(bot.id)?.section).toBe("Studio");
     expect(restored.sections).toContain("Studio");
+  });
+
+  it("keeps the owner API request and root together across restart and off the wire", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const botApiRoot = { messageId: "request", id: "root", verifiedReply: "saved", previous: [{ messageId: "before", id: "older" }] };
+    store.patchTask(bot.id, bot.threadId, { botApi: true, botApiAsOwner: true, botApiRoot });
+    const task = new Store(selection).taskByThread(bot.id, bot.threadId)!;
+    expect(task.botApiRoot).toEqual(botApiRoot);
+    expect(toWireTask(task, selection())).not.toHaveProperty("botApiRoot");
   });
 
   it("persists compaction records but keeps session bookkeeping off the wire", () => {

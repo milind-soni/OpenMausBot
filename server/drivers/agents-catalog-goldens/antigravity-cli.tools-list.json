@@ -177,6 +177,9 @@
         "properties": {
           "page": {
             "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
           }
         }
       }
@@ -636,6 +639,9 @@
             "type": "string"
           },
           "message": {
+            "type": "string"
+          },
+          "thread_id": {
             "type": "string"
           },
           "attach_voice_note": {
