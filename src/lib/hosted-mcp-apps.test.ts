@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
 import { GOOGLE_SERVICES } from "../../shared/google-mcp";
 import en from "@/locales/en.json";
-import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
+import { HOSTED_MCP_APPS, hostedActiveEntries, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
   it("has unique ids that are valid server names and unique https endpoints", () => {
@@ -45,6 +45,16 @@ describe("hosted MCP apps", () => {
     const pending = { ...disabled, name: "pending" };
     expect(hostedEntry(app, [active, pending], "pending")).toBe(pending);
     expect(hostedEntry(app, [active, pending], "unrelated")).toBe(active);
+  });
+
+  it("lists every entry that counts as connected, so Disconnect clears all of them", () => {
+    const app = HOSTED_MCP_APPS.find(app => app.id === "kling-ai")!;
+    const disabled = { type: "http", url: app.url, enabled: false };
+    const signedIn = { ...disabled, name: "one", enabled: true, auth: "signed-in" as const };
+    const headerOnly = { ...disabled, name: "two", enabled: true, headerKeys: ["Authorization"] };
+    const other = { type: "http", url: "https://example.test/mcp", name: "other", enabled: true, auth: "signed-in" as const };
+    expect(hostedActiveEntries(app, [disabled, signedIn, headerOnly, other])).toEqual([signedIn, headerOnly]);
+    expect(hostedActiveEntries(app, [disabled])).toEqual([]);
   });
 
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };

@@ -459,3 +459,26 @@ describe("AdPlug, a partner", () => {
     hindsightSlot.remove();
   });
 });
+
+describe("a card whose app has two connected entries", () => {
+  const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === "kling-ai")!;
+
+  it("disconnects every entry that counts as connected, not only the first", async () => {
+    servers = [
+      listing(app, { name: "kling-ai", enabled: true, auth: "signed-in" }),
+      listing(app, { name: "kling-ai-2", enabled: true, auth: "signed-in" }),
+    ];
+    await mount();
+    expect(card(app).querySelector('[aria-label="Connected"]')).not.toBeNull();
+    await act(async () => button(app, "Disconnect").click());
+    await vi.waitFor(() => expect(calls("PATCH")).toHaveLength(2));
+    await settle();
+    expect(calls("PATCH")).toEqual([
+      ["/api/mcp/servers/kling-ai", { enabled: false }],
+      ["/api/mcp/servers/kling-ai-2", { enabled: false }],
+    ]);
+    expect(fixture.api.mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("/sign-out")))
+      .toEqual(["/api/mcp/servers/kling-ai/sign-out", "/api/mcp/servers/kling-ai-2/sign-out"]);
+    expect(card(app).querySelector('[aria-label="Connected"]')).toBeNull();
+  });
+});

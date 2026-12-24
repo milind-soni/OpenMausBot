@@ -347,6 +347,11 @@ export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: read
   return pending ?? matches.find(server => activeEntry(app, server)) ?? matches[0];
 }
 
+/** Every server of this app that counts as connected: a card's Disconnect has to clear all of them, not only the first. */
+export function hostedActiveEntries<T extends HostedEntry>(app: HostedApp, servers: readonly T[]): T[] {
+  return servers.filter(server => hostedMcpApp(server) === app && activeEntry(app, server));
+}
+
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
  * in, or on and holding a saved Authorization header while no sign-in is pending; for a key app, on and holding its
  * key. */
