@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { accessFromVisibility, atLeast, sharedLevel, visibilityFromAccess } from "../shared/bot-access.ts";
 import { accessOf, memberBot, memberLevel, parseBotAccess, VisibleSet } from "./bot-visibility.ts";
 import { readBody } from "./harness/http.ts";
-import { createBotAccessGate, levelNeeded, relayedSendRefusal, setupCardRefusal } from "./host/bot-access-gate.ts";
+import { personKey } from "./person-key.ts";
+import { createBotAccessHost, createBotAccessGate, levelNeeded, relayedSendRefusal, setupCardRefusal } from "./host/bot-access-gate.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { memberBotPatchViolation } from "./request-auth.ts";
 import { settledAccess } from "./routes/bot-access.ts";
@@ -169,5 +170,60 @@ describe("setting a bot's sharing", () => {
     expect(parseBotAccess({ everyone: "chat", people: {}, extra: 1 }).ok).toBe(false);
     expect(atLeast("edit", "chat")).toBe(true);
     expect(atLeast("view", "chat")).toBe(false);
+  });
+});
+
+describe("shared schedule cards", () => {
+  it.each(["create", "update"])("checks proposed bots before approving a %s card", (action) => {
+    const session = { id: "s1", email: BOB };
+    const auth = { kind: "session", session } as RequestAuth;
+    const operation = { action, routineId: "r", botIds: ["owner", "new"] };
+    const card = { requestId: "request", routineRequest: { operation } };
+    let hidden = "new";
+    const host = createBotAccessHost({
+      visibleFor: () => ({ level: (id: string) => id === hidden ? "none" : "edit" }) as VisibleSet,
+      store: () => ({ messagesFor: () => [{ card }], bot: () => undefined, botByThread: () => undefined }) as never,
+      routines: () => ({
+        listRoutines: () => [{ id: "r", botIds: ["owner", "old"] }],
+        routineRequestReceipt: () => null,
+      }) as never,
+      threadOwner: () => undefined, routineWriter: () => undefined,
+    });
+    const check = () => host.cardRefusal(auth, "thread", "request");
+    expect(check()).toMatch(/every bot/);
+    expect(host.cardRefusal(auth, "thread", "request", "deny")).toBeNull();
+    hidden = "old";
+    if (action === "update") expect(check()).toMatch(/every bot/);
+    hidden = "";
+    expect(check()).toBeNull();
+  });
+
+  it.each(["update", "delete"])("checks the viewer on all %s targets including private Undo members", (action) => {
+    const session = { id: "s1", email: BOB };
+    const auth = { kind: "session", session } as RequestAuth;
+    const deleting = action === "delete";
+    const card = { requestId: "request", routineRequest: { operation: { action, routineId: "r" } } };
+    let otherLevel = "none";
+    let writer = personKey(session);
+    const host = createBotAccessHost({
+      visibleFor: () => ({ level: (id: string) => id === "other" ? otherLevel : "edit" }) as VisibleSet,
+      store: () => ({ messagesFor: () => [{ card }], bot: () => undefined, botByThread: () => undefined }) as never,
+      routines: () => ({
+        listRoutines: () => deleting ? [] : [{ id: "r", botIds: ["owner", "other"] }],
+        routineRequestReceipt: () => deleting ? { previousBotIds: ["owner", "other"] } : null,
+      }) as never,
+      threadOwner: () => undefined, routineWriter: () => writer,
+    });
+    const check = () => host.cardRefusal(auth, "thread", "request");
+    expect(check()).toMatch(/every bot/);
+    expect(host.cardRefusal(auth, "thread", "request", "deny")).toBeNull();
+    otherLevel = "view";
+    expect(check()).toMatch(/every bot/);
+    otherLevel = "chat";
+    expect(check()).toBeNull();
+    writer = personKey({ id: "another" });
+    expect(check()).toMatch(/every bot/);
+    otherLevel = "edit";
+    expect(check()).toBeNull();
   });
 });

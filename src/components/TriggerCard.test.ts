@@ -68,6 +68,19 @@ beforeEach(() => {
 describe("the chat card a bot-made automation leaves", () => {
   const sentence = "Every weekday at 9 AM, Scout summarizes the inbox and posts the three priorities";
 
+  it("lists only visible members of the live schedule and drops removed members", () => {
+    fixture.state.bots = [bot, { id: "two", name: "Writer" }, { id: "three", name: "Private", hidden: true }];
+    fixture.state.routines = [{ ...routine, botIds: [bot.id, "two", "three", "missing"] }];
+    const html = render(scheduleCard);
+    expect(html).toContain("Scout, Writer");
+    expect(html).not.toMatch(/Private|missing/);
+    fixture.state.bots = [bot];
+    expect(render(scheduleCard)).not.toContain("Writer");
+    fixture.state.bots = [bot, { id: "two", name: "Writer" }];
+    fixture.state.routines = [routine];
+    expect(render(scheduleCard)).not.toContain("Writer");
+  });
+
   it("says what was set up in one sentence, what happens next, and offers Pause, Edit and Undo — never a confirmation", () => {
     const html = render(scheduleCard);
     expect(html).toContain('data-trigger-card="routine-1"');

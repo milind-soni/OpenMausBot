@@ -1079,7 +1079,7 @@ function cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: strin
   if (reviewed) return reviewed.outsideWrite ? "Only a workspace admin can save what came in from outside." : "Only a workspace admin can review shared team memory.";
   // A Cloud guest may read along but never answer: its words would reach the owner's turn and a lent Mac.
   if (CLOUD_PERSONAL) return cloudCardRefusal(auth);
-  if (auth.scopes.includes("admin") || !sharedMembership()) return null; const setupRefused = CLOUD_TEAM ? botAccess.cardRefusal(auth, threadId, requestId) : null; if (setupRefused) return setupRefused;
+  if (auth.scopes.includes("admin") || !sharedMembership()) return null; const setupRefused = CLOUD_TEAM ? botAccess.cardRefusal(auth, threadId, requestId, behavior) : null; if (setupRefused) return setupRefused;
   const known = [threadStarters.get(threadId), cardRequesterKey(threadId, requestId)].filter((person): person is string => Boolean(person));
   if (!known.length || known.includes(personKey(auth.session)) || (CLOUD_TEAM && teamOwners.routing.askedPerson(store.messagesFor(threadId).find((line) => line.card?.requestId === requestId)?.from?.botId ?? store.botByThread(threadId)?.id, threadId) === personKey(auth.session))) return null;
   return "Only the person who started this conversation or sent this request, or a workspace admin, can answer this card.";
@@ -8738,7 +8738,8 @@ if (recoveryOwners.length > 0) {
     recoveryThreads.flatMap((threadId) =>
       store.messagesFor(threadId).flatMap((message) => {
         const request = message.card?.routineRequest;
-        return request && !message.card?.answered && !message.card?.dismissed
+        const keepsUndo = request?.undo?.groupBefore && message.card?.autoApplied && !message.card.undone;
+        return request && (keepsUndo || (!message.card?.answered && !message.card?.dismissed))
           ? [{ requestId: request.requestId, messageId: message.id, botId: request.botId, threadId: request.threadId }]
           : [];
       }),
@@ -8784,6 +8785,9 @@ const routineRequests = new RoutineRequestService({
   store,
   routines, engines: { name: engineName, resetAt: (engine) => limitClock.resetAt(engine), botEngine: (botId) => store.bot(botId)?.modelSelection.instanceId },
   autoApply: routineAppliesDirectly,
+  canRestoreSource: (sourceThreadId, threadId) => !CLOUD_TEAM ||
+    (Boolean(store.botByThread(sourceThreadId) || store.groupByThread(sourceThreadId)) &&
+      teamRoutines.inTurn({ sourceThreadId }, threadId)),
   cloudReady: cloudRoutineReadiness,
   canPersist: proposalPersistence, chatComputer: (botId, threadId) => { const bot = store.bot(botId); return chatComputer(store.taskByThread(botId, threadId), Boolean(bot && inheritedTeamComputer(bot))); },
   // The card can sit open indefinitely, so the target is re-authorized at confirm, not just at proposal.
@@ -9180,7 +9184,7 @@ async function undoAppliedChange(res: ServerResponse, threadId: string, requestI
         else cloudRoutineAuthors.forget(undone.routineId);
       } else if (undone.action === "delete" && undone.restoredId) {
         if (undone.ownersBefore) cloudOwnersRoutine(undone.restoredId);
-        else cloudRoutineAuthors.wrote(undone.restoredId, cloudRoutineAuthors.writer(undone.routineId) === CLOUD_OUTSIDE_KEY ? CLOUD_OUTSIDE_KEY : CLOUD_NOBODY_KEY);
+        else cloudRoutineAuthors.wrote(undone.restoredId, cloudRoutineAuthors.restoredWriter(undone.routineId, Boolean(CLOUD_TEAM && card.routineRequest.undo?.groupBefore)));
       }
     }
     result = undone;
@@ -13054,11 +13058,20 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const ownersTurn = !outside && !othersWait && (cloudOwnerOnlyThread(fromThreadId) || cloudRoutineRunIsOwners(run, from.id, fromThreadId));
         const ownersLevel = !outside && !othersWait && CLOUD_HOME && !cloudGuestDriven(fromThreadId) && (proposedInput.action === "create" ||
           cloudRoutineAuthors?.writer(String(proposedInput.routineId)) === CLOUD_OWNER_KEY) && (run?.threadId === fromThreadId || ownerSpokeOnly(store.messagesFor(fromThreadId), cloudThreadStarters(fromThreadId), cloudProvenOwnerPerson, cloudCardAnswerer));
+        let groupEditor: string | null = null;
         const proposed = await routineRequests.submit({
           botId: from.id,
           threadId: fromThreadId,
           proposal: proposedInput,
           from: sender,
+          memberRefusal: (id, members) => {
+            if (!CLOUD_TEAM) return null;
+            const actor = internalCapability.externalRuntime ? null : actingPeople.requester(fromThreadId, internalCapability.generation);
+            if (proposedInput.action === "update" && proposedInput.routineId === id) groupEditor = actor ?? null;
+            const member = actor && teamOwners.people?.list().find((one) => personKey({ id: "", email: one.email }) === actor);
+            if (member && (member.role === "owner" || member.role === "admin")) return null;
+            return botAccess.scheduleRefusal(id, members, actor, member ? visibleTo({ kind: "member", email: member.email }) : undefined);
+          },
           canCommit: () => internalCapabilityIsActive(internalCapability),
         });
         const proposedCard = store.messagesFor(fromThreadId).find((message) => message.id === proposed.messageId)?.card;
@@ -13067,7 +13080,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (applied?.resultId && ownersTurn) cloudOwnerApplied(applied.action, applied.resultId, wasOwners);
         else if (applied?.resultId && (applied.action === "create" || applied.action === "update")) {
           cloudRoutineAuthors?.forget(applied.resultId);
-          cloudRoutineAuthors?.wrote(applied.resultId, outside ? CLOUD_OUTSIDE_KEY : ownersLevel ? CLOUD_OWNER_KEY! : CLOUD_NOBODY_KEY, !outside && turnOrigin(internalCapability).kind === "user");
+          const userTurn = turnOrigin(internalCapability).kind === "user";
+          const writer = groupEditor && userTurn && cloudRoutineAuthors
+            ? cloudRoutineAuthors.directGroupWriter(applied.resultId, groupEditor, outside)
+            : outside ? CLOUD_OUTSIDE_KEY : ownersLevel ? CLOUD_OWNER_KEY! : CLOUD_NOBODY_KEY;
+          cloudRoutineAuthors?.wrote(applied.resultId, writer, !outside && userTurn);
         }
         if (applied && wasOwners && proposedCard?.autoApplied && proposedCard.routineRequest?.undo) {
           store.patchMessage(fromThreadId, proposed.messageId, { card: { ...proposedCard,

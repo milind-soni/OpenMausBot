@@ -409,11 +409,14 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
 }
 
 /** Everything a trigger call may carry beyond the fields it sets. */
-const CALL_KEYS = new Set(["action", "trigger_id", "for_bot_id"]);
+const CALL_KEYS = new Set(["action", "trigger_id", "for_bot_id", "bot_ids"]);
 const CREATE_ONLY = ["when", "app", "event", "account", "engine", "repeat"] as const;
 
 export async function callTriggerTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const forBotId = typeof args.for_bot_id === "string" && args.for_bot_id.trim() ? args.for_bot_id.trim() : undefined;
+  if (args.bot_ids != null && (name !== "trigger" || (args.action !== "update" && !(args.action === "create" && args.when === "schedule")))) {
+    return { text: "Use bot_ids only to create or update a scheduled automation.", isError: true };
+  }
   if (name === "trigger_info") {
     if (args.action === "events") return listEvents(args, context);
     if (args.action === "script") return { text: SCRIPT_API };
@@ -437,7 +440,8 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
   if (error) return { text: error, isError: true };
   const body: Json = { action, triggerId, ...(forBotId ? { forBotId } : {}) };
   if (action === "update") {
-    if (!Object.keys(fields).length) return { text: `The update action needs at least one supported field to change.${TAKES()}`, isError: true };
+    if (args.bot_ids != null) body.botIds = args.bot_ids;
+    if (!Object.keys(fields).length && args.bot_ids == null) return { text: `The update action needs at least one supported field to change.${TAKES()}`, isError: true };
     body.changes = fields;
   } else if (Object.keys(fields).length) {
     return { text: name === "delete_trigger" ? "delete_trigger takes only trigger_id and for_bot_id." : `The ${action} action changes no fields; send them with action=update.`, isError: true };
@@ -535,7 +539,7 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
     if (fields.eventTypes) return { text: "webhook_event_types applies only to when=webhook.", isError: true };
     if (fields.payloadFilter) return { text: "webhook_payload_filter applies only to when=webhook.", isError: true };
     const { eventTypes: _unused, payloadFilter: _unusedFilter, ...routine } = fields;
-    return request({ action: "create", kind: "schedule", routine, ...(forBotId ? { forBotId } : {}) }, context, `Created ${label}`);
+    return request({ action: "create", kind: "schedule", routine, ...(args.bot_ids != null ? { botIds: args.bot_ids } : {}), ...(forBotId ? { forBotId } : {}) }, context, `Created ${label}`);
   }
   const misplaced = SCHEDULE_ONLY.find((key) => args[key] !== undefined && args[key] !== null);
   if (misplaced) return { text: `A webhook trigger fires when its link is called, so it takes no ${misplaced}.`, isError: true };

@@ -10,6 +10,8 @@ export interface RoutineRequestReceipt {
   action: RoutineRequestOperation["action"];
   fingerprintVersion: 1;
   fingerprint: string;
+  previousBotIds?: readonly string[];
+  previousSourceThreadId?: string;
   resultId: string;
   appliedAt: number;
 }
@@ -22,6 +24,8 @@ export interface RoutineRequestCommit {
   action: RoutineRequestOperation["action"];
   fingerprintVersion: 1;
   fingerprint: string;
+  previousBotIds?: readonly string[];
+  previousSourceThreadId?: string;
 }
 
 export type RoutineRequestCommitFor<Action extends RoutineRequestOperation["action"]> =

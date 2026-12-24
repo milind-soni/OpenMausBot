@@ -15,7 +15,7 @@ import { UNDO_STALE, type DirectApply, type DirectApplyCheck } from "./direct-ap
 import { redactSecretsInText } from "./redact.ts";
 import { parseJson, schemaIssue, type JsonObject, type JsonValue } from "./schema.ts";
 import {
-  ENGINE_ID, intervalWindowMinutes, jsonObjectSchema, MAX_DATE_MS, ROUTINE_ID, routineProposalSchema, routineRequestCardDataSchema, storedScheduleSchema,
+  ENGINE_ID, intervalWindowMinutes, jsonObjectSchema, MAX_DATE_MS, ROUTINE_ID, proposalMembers, routineProposalSchema, routineRequestCardDataSchema, storedScheduleSchema,
   storedSnapshotSchema, storedUndoSchema, TIME, type ParsedRoutineProposal, type RoutineToolChangesInput, type RoutineToolDefinitionInput,
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
@@ -119,6 +119,7 @@ export interface RoutineRequestServiceOptions {
     threadId: string,
     opensCard: boolean,
   ) => { ok: true } | { ok: false; status: number; error: string };
+  canRestoreSource?: (sourceThreadId: string, threadId: string) => boolean;
   /** Re-authorizes a cross-bot target at propose and confirm time: the card can outlive the target's section. */
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
   engines?: LimitResetEngines; /** The computer the person chose for a chat, which a routine made there keeps. */ chatComputer?: (botId: string, threadId: string) => RoutineInput["computer"];
@@ -132,6 +133,7 @@ export interface ProposeRoutineRequestArgs {
   from?: { botId: string; name: string; color: string };
   /** Caller/turn lease, checked synchronously right before the durable card append. */
   canCommit?: () => boolean;
+  memberRefusal?: (id: string | undefined, members: readonly string[]) => string | null;
 }
 
 export interface RoutineProposalResult {
@@ -389,18 +391,23 @@ function normalizedOperation(
   now: number,
   engines?: LimitResetEngines,
 ): RoutineRequestOperation {
-  const ownEngine = engines?.botEngine(validated.forBot?.botId ?? botId);
+  const ownerBotId = validated.forBot?.botId ?? botId;
+  const ownEngine = engines?.botEngine(ownerBotId);
+  const members = proposalMembers(ownerBotId).safeParse("botIds" in validated ? validated.botIds : undefined);
+  if (!members.success) throw new RoutineRequestError(schemaIssue(members.error, "Invalid routine members"));
+  const botIds = members.data;
   if (validated.action === "create") {
     const operation: Extract<RoutineRequestOperation, { action: "create" }> = {
       action: "create",
-      routine: normalizeDefinition(validated.routine, now, ownEngine),
+      routine: normalizeDefinition(botIds && botIds.length > 1 && validated.routine.sameConversation === undefined
+        ? { ...validated.routine, sameConversation: false } : validated.routine, now, ownEngine),
+      ...(botIds ? { botIds } : {}),
     };
     if (validated.forBot) operation.forBot = validated.forBot;
     return operation;
   }
   const id = routineId(validated.routineId);
   // Ownership and every run's permissions stay with the named bot.
-  const ownerBotId = validated.forBot?.botId ?? botId;
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
   if (validated.action === "update") {
@@ -412,6 +419,7 @@ function normalizedOperation(
       routineId: id,
       expectedUpdatedAt: current.updatedAt,
       changes,
+      ...(botIds ? { botIds } : {}),
       ...(validated.forBot ? { forBot: validated.forBot } : {}),
     };
   }
@@ -780,6 +788,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
     const schedule = asSchedule(definition.schedule, now);
     const duplicate = manager.listRoutines().find((routine) => {
       if (!routine.enabled || routine.target !== "bot" || routine.botId !== owner
+        || !isDeepStrictEqual(routine.botIds ?? [owner], operation.botIds ?? [owner])
         || routine.runOn !== definition.runOn || routine.prompt !== definition.instructions
         || routine.durationMinutes !== definition.durationMinutes
         || routine.timeoutMinutes !== definition.timeoutMinutes
@@ -890,9 +899,40 @@ export class RoutineRequestService {
   private readonly timeZone: () => string;
   private readonly cloudReady?: (botId: string) => Promise<{ ready: boolean; reason?: string }>;
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
+  private readonly canRestoreSource?: RoutineRequestServiceOptions["canRestoreSource"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
   private readonly engines?: LimitResetEngines; private readonly chatComputer?: RoutineRequestServiceOptions["chatComputer"];
+
+  private targetRefusal(proposer: string, operation: RoutineRequestOperation, resultId?: string, checkActor?: ProposeRoutineRequestArgs["memberRefusal"]): string | null {
+    if (operation.forBot && this.validateTarget) {
+      const refusal = this.validateTarget(proposer, operation.forBot);
+      if (refusal) return refusal;
+    }
+    const id = operation.action === "create" ? resultId : operation.routineId;
+    const owner = operation.forBot?.botId ?? proposer;
+    const current = id ? ownedRoutine(this.routines, id, owner) : null;
+    const proposed = operation.action === "create" || operation.action === "update" ? operation.botIds : undefined;
+    if (!current?.botIds && !proposed) return null;
+    const members = [...new Set([owner, ...(current?.botIds ?? []), ...(proposed ?? [])])];
+    const denied = checkActor?.(current?.id, members) ?? this.memberRefusal(proposer, owner, members);
+    if (denied) return denied;
+    if (operation.action === "update" && (current?.computer || current?.useLentComputer) &&
+        proposed?.some((id) => id !== owner && !current.botIds?.includes(id))) {
+      return "Clear the schedule's computer setting before adding another bot.";
+    }
+    return null;
+  }
+
+  private memberRefusal(proposer: string, owner: string, members: readonly string[]): string | null {
+    for (const botId of members) {
+      if (botId === owner || botId === proposer) continue;
+      if (!this.validateTarget || this.validateTarget(proposer, { botId, name: "bot" })) {
+        return "You can no longer manage every bot on this schedule.";
+      }
+    }
+    return null;
+  }
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -901,6 +941,7 @@ export class RoutineRequestService {
     this.timeZone = options.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     this.cloudReady = options.cloudReady;
     this.canPersist = options.canPersist;
+    this.canRestoreSource = options.canRestoreSource;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
     this.engines = options.engines; this.chatComputer = options.chatComputer;
@@ -929,14 +970,16 @@ export class RoutineRequestService {
       throw new RoutineRequestError(schemaIssue(parsedProposal.error, "Invalid routine proposal"));
     }
     const operation = normalizedOperation(this.routines, botId, parsedProposal.data, at, this.engines);
-    if (operation.forBot && this.validateTarget) {
-      const refusal = this.validateTarget(botId, operation.forBot);
+    const checkTargets = () => {
+      const refusal = this.targetRefusal(botId, operation, undefined, args.memberRefusal);
       if (refusal) throw new RoutineRequestError(refusal, 403);
-    }
+    };
+    checkTargets();
     await this.requireCloudReadiness(operation, botId);
     // The probe is async: re-check the captured revision before persisting the snapshot.
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
+    checkTargets();
     const requestId = newId();
     const payload: RoutineRequestCardData = {
       version: 1,
@@ -1038,8 +1081,9 @@ export class RoutineRequestService {
         ...(action === "create" || action === "update" || action === "resume"
           ? { schedule: after ? requestSchedule(after.schedule) : structuredClone(definition?.schedule) }
           : {}),
-        ...(after && (action === "update" || action === "pause" || action === "resume") ? { appliedUpdatedAt: after.updatedAt } : {}),
+        ...(after && (action === "create" || action === "update" || action === "pause" || action === "resume") ? { appliedUpdatedAt: after.updatedAt } : {}),
         ...(before ? { before } : {}),
+        ...(this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds ? { groupBefore: true as const } : {}),
       };
       if (!storedUndoSchema.safeParse(undo).success) delete undo.schedule;
       this.store.patchMessage(threadId, messageId, {
@@ -1066,8 +1110,23 @@ export class RoutineRequestService {
     }
     const operation = payload.operation;
     const owner = operation.forBot?.botId ?? payload.botId;
+    const refusal = this.targetRefusal(payload.botId, operation, payload.resultId);
+    if (refusal) return cannot(refusal, 403);
     const undo = payload.undo;
     const stale: UndoRoutineRequestResult = { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
+    const receipt = this.routines.routineRequestReceipt(args.requestId);
+    const members = receipt?.previousBotIds;
+    if (undo?.groupBefore || members) {
+      if (!undo?.groupBefore || !receipt || !members || members[0] !== owner ||
+          (operation.action !== "delete" && operation.action !== "update") ||
+          receipt.resultId !== operation.routineId || receipt.fingerprint !== routineRequestFingerprint(payload, message.id)) return stale;
+      if (operation.action === "delete" && receipt.previousSourceThreadId &&
+          this.canRestoreSource?.(receipt.previousSourceThreadId, args.threadId) === false) {
+        return cannot("This schedule can no longer be restored from this conversation.", 403);
+      }
+      const denied = this.memberRefusal(payload.botId, owner, members);
+      if (denied) return cannot(denied, 403);
+    }
     const now = this.now();
     let routineId: string;
     let restoredId: string | undefined;
@@ -1077,7 +1136,9 @@ export class RoutineRequestService {
           return cannot("A routine run can't be undone.");
         case "create": {
           routineId = payload.resultId ?? "";
-          if (!routineId || !ownedRoutine(this.routines, routineId, owner)) return stale;
+          const current = routineId ? ownedRoutine(this.routines, routineId, owner) : null;
+          if (!current || (undo?.appliedUpdatedAt !== undefined && current.updatedAt !== undo.appliedUpdatedAt)) return stale;
+          if (!isDeepStrictEqual(current.botIds ?? [owner], operation.botIds ?? [owner])) return stale;
           this.routines.remove(routineId);
           break;
         }
@@ -1090,8 +1151,11 @@ export class RoutineRequestService {
           }
           const current = ownedRoutine(this.routines, routineId, owner);
           if (!current || current.updatedAt !== undo.appliedUpdatedAt) return stale;
+          const appliedMembers = operation.action === "update" ? operation.botIds : undefined;
+          if (appliedMembers && !members) return stale;
+          if (members && !isDeepStrictEqual(current.botIds ?? [owner], appliedMembers ?? members)) return stale;
           const patch = operation.action === "update"
-            ? restorePatch(undo.before!, now)
+            ? { ...restorePatch(undo.before!, now), ...(appliedMembers && members ? { botIds: [...members] } : {}) }
             : { enabled: undo.before?.enabled ?? (operation.action === "pause") };
           if (!this.routines.update(routineId, patch)) return stale;
           break;
@@ -1100,10 +1164,11 @@ export class RoutineRequestService {
           routineId = operation.routineId;
           const before = undo?.before;
           if (!before) return cannot("This change can't be undone here.");
-          restoredId = this.routines.create({
+          restoredId = this.routines.restoreDeletedRoutine({
             name: before.name,
             prompt: before.instructions,
             botId: owner,
+            ...(members ? { botIds: [...members] } : {}),
             ...(before.target ? { target: before.target, groupId: before.groupId } : {}),
             runOn: before.runOn,
             enabled: before.enabled,
@@ -1115,7 +1180,7 @@ export class RoutineRequestService {
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
-          }).id;
+          }, members ? args.requestId : undefined).id;
           break;
         }
         default:
@@ -1125,6 +1190,7 @@ export class RoutineRequestService {
       return cannot(redactSecretsInText(error instanceof Error ? error.message : String(error)).slice(0, 500));
     }
     this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
+    if (receipt && members) this.forgetReceipt(receipt);
     return {
       claimed: true,
       state: "undone",
@@ -1139,21 +1205,24 @@ export class RoutineRequestService {
     if (!this.cloudReady || operation.action === "pause" || operation.action === "delete") return;
     const definition = effectiveDefinition(operation, this.routines);
     if (definition?.runOn !== "cloud") return;
-    let readiness: { ready: boolean; reason?: string };
-    try {
-      const targetBotId = operation.action === "create"
-        ? operation.forBot?.botId ?? proposerBotId
-        : heldRoutineOf(this.routines, operation.routineId)?.botId ?? proposerBotId;
-      readiness = await this.cloudReady(targetBotId);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new RoutineRequestError(`Could not verify cloud readiness: ${detail}`, 503);
+    const current = operation.action === "create" ? undefined : heldRoutineOf(this.routines, operation.routineId);
+    const owner = current?.botId ?? operation.forBot?.botId ?? proposerBotId;
+    const proposed = operation.action === "create" || operation.action === "update" ? operation.botIds : undefined;
+    for (const botId of new Set([owner, ...(proposed ?? current?.botIds ?? [])])) {
+      let readiness: { ready: boolean; reason?: string };
+      try {
+        readiness = await this.cloudReady(botId);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new RoutineRequestError(`Could not verify cloud readiness: ${detail}`, 503);
+      }
+      if (!readiness.ready) {
+        throw new RoutineRequestError(
+          readiness.reason?.trim() || "Running in the cloud isn't set up yet. Set up a cloud desktop first.",
+          409,
+        );
+      }
     }
-    if (readiness.ready) return;
-    throw new RoutineRequestError(
-      readiness.reason?.trim() || "Running in the cloud isn't set up yet. Set up a cloud desktop first.",
-      409,
-    );
   }
 
   /** Claims a card even after it settled: a duplicate click must never fall through to a provider that did not create the request id. */
@@ -1213,7 +1282,7 @@ export class RoutineRequestService {
       return { claimed: true, state: "invalid", error: "This routine request belongs to another conversation", status: 403 };
     }
     if (card.answered) {
-      this.forgetSettledReceipt(payload, message.id);
+      if (!payload.undo?.groupBefore) this.forgetSettledReceipt(payload, message.id);
       return { claimed: true, state: "already_settled", behavior: card.answered };
     }
 
@@ -1253,10 +1322,8 @@ export class RoutineRequestService {
         return { claimed: true, state: "denied" };
       }
       revalidateOperation(payload.operation, this.routines, payload.botId, this.now());
-      if (payload.operation.forBot && this.validateTarget) {
-        const refusal = this.validateTarget(payload.botId, payload.operation.forBot);
-        if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
-      }
+      const refusal = this.targetRefusal(payload.botId, payload.operation);
+      if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       const resultId = this.apply(payload, message.id, fingerprint);
       return this.settleApplied(args.threadId, message.id, card, payload, resultId);
     } catch (error) {
@@ -1292,7 +1359,7 @@ export class RoutineRequestService {
       card: { ...card, answered: "allow", held: undefined, routineRequest: applied },
     });
     if (!settled) throw new RoutineRequestError("This routine confirmation card is no longer available", 409);
-    this.forgetSettledReceipt(payload, messageId);
+    if (!card.dismissed || !this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds) this.forgetSettledReceipt(payload, messageId);
     return { claimed: true, state: "applied", action: payload.operation.action, resultId };
   }
 
@@ -1348,8 +1415,10 @@ export class RoutineRequestService {
     switch (operation.action) {
       case "create": {
         // Only a routine for the chat's own bot keeps the chat's computer; another bot works on its own setting.
-        const botId = operation.forBot?.botId ?? payload.botId, computer = botId === payload.botId ? this.chatComputer?.(botId, payload.threadId) : undefined;
-        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
+        const botId = operation.forBot?.botId ?? payload.botId;
+        const computer = botId === payload.botId && (operation.botIds?.length ?? 1) === 1 ? this.chatComputer?.(botId, payload.threadId) : undefined;
+        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt),
+          ...(operation.botIds ? { botIds: operation.botIds } : {}), ...(computer ? { computer } : {}) }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1363,13 +1432,17 @@ export class RoutineRequestService {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         const updated = this.routines.update(
           operation.routineId,
-          updateFromChanges(operation.changes, confirmationAt, current.schedule),
+          {
+            ...updateFromChanges(operation.changes, confirmationAt, current.schedule),
+            ...(operation.botIds ? { botIds: operation.botIds } : {}),
+          },
           {
             requestId: payload.requestId,
             messageId,
             botId: payload.botId,
             threadId: payload.threadId,
             action: "update",
+            ...(current.botIds || operation.botIds ? { previousBotIds: [...(current.botIds ?? [current.botId])] } : {}),
             fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
             fingerprint,
           },
@@ -1406,20 +1479,23 @@ export class RoutineRequestService {
         if (!run) throw new RoutineRequestError("That routine no longer exists", 404);
         return run.id;
       }
-      case "delete":
-        verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
+      case "delete": {
+        const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
         if (!this.routines.remove(operation.routineId, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
           threadId: payload.threadId,
           action: "delete",
+          ...(current.botIds ? { previousBotIds: [...current.botIds] } : {}),
+          ...(current.botIds && current.sourceThreadId ? { previousSourceThreadId: current.sourceThreadId } : {}),
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
         })) {
           throw new RoutineRequestError("That routine no longer exists", 404);
         }
         return operation.routineId;
+      }
       default:
         throw new RoutineRequestError("Unsupported persisted routine action");
     }

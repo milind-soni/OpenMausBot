@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Undo2, Zap } from "lucide-react";
 
 import { automationFor, automationSentence, automationStatus, capital, cardAutomation, firstRunLine, lastWhen, latestRun, nextWhen, runLine, statusWord } from "@/lib/automations";
+import { routineBotList } from "@/lib/routine-bots";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
@@ -31,8 +32,8 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
   const [error, setError] = useState<string>();
   const ref = cardAutomation(card);
   const appTrigger = ref?.kind === "app" ? appTriggers.triggers.find((trigger) => trigger.id === ref.id) : undefined;
-  const { routine, webhook, routineRuns, routinesLoadState, botExists, targetBotName, visibleBots } = useStoreSelector((state) => {
-    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, botExists: false, targetBotName: undefined, visibleBots: undefined };
+  const { routine, webhook, routineRuns, routinesLoadState, botExists, targetBotName, memberNames, visibleBots } = useStoreSelector((state) => {
+    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, botExists: false, targetBotName: undefined, memberNames: undefined, visibleBots: undefined };
     const foundRoutine = ref.kind === "schedule" ? state.routines.find((entry) => entry.id === ref.id) : undefined;
     const foundWebhook = ref.kind === "webhook" ? state.webhooks.find((entry) => entry.id === ref.id) : undefined;
     const targetBotId = foundRoutine?.botId ?? foundWebhook?.botId ?? appTrigger?.botId;
@@ -43,7 +44,10 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
       routineRuns: state.routineRuns,
       routinesLoadState: state.routinesLoadState,
       botExists: Boolean(targetBot),
-      targetBotName: targetBot?.name,
+      targetBotName: foundRoutine?.botIds?.length && targetBot?.hidden ? undefined : targetBot?.name,
+      memberNames: foundRoutine?.botIds?.length
+        ? routineBotList(foundRoutine).map((id) => state.bots.find((bot) => bot.id === id && !bot.hidden)?.name).filter(Boolean).join(", ")
+        : undefined,
       visibleBots: editing ? state.bots.filter((bot) => !bot.hidden) : undefined,
     };
   }, sameFields);
@@ -101,6 +105,9 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
           {t("automations.card.setUp", { sentence })}
         </button>
       </div>
+      {memberNames && memberNames !== targetBotName && (
+        <div className="mt-1 break-words pl-[22px] text-[12px] text-ink-secondary">{memberNames}</div>
+      )}
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[22px] text-[12px]">
         <span className={cn("min-w-0 flex-1 basis-48 truncate", status.state === "needs-you" ? "text-warning" : "text-ink-secondary")} title={line}>{line}</span>
         {!automation.readOnly && <span className="flex shrink-0 items-center gap-0.5 text-ink-secondary">

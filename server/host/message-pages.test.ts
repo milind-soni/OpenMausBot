@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
-import { pageMessage, TOOL_OUTPUT_PREVIEW } from "./message-pages.ts";
+import { messagePages, pageMessage, slimMessage, TOOL_OUTPUT_PREVIEW } from "./message-pages.ts";
 
 const step = (output: string | undefined, extra: Partial<Message> = {}): Message => ({
   id: "m1", role: "bot", kind: "activity", at: 1, text: "", turnId: "t1",
@@ -52,5 +52,28 @@ describe("pageMessage", () => {
   it("still drops a screen's picture", () => {
     const screen = { id: "s1", role: "bot", kind: "screen", at: 1, text: "", png: "iVBOR" } as Message;
     expect(pageMessage(screen)).toEqual({ id: "s1", role: "bot", kind: "screen", at: 1, text: "", hasImage: true });
+  });
+});
+
+describe("routine proposal privacy", () => {
+  it.each(["create", "update"])("keeps %s membership on the server across chat responses", (action) => {
+    const operation = { action, botIds: ["owner", "private"] };
+    const message = {
+      id: "m", role: "bot", kind: "card", at: 1, text: "",
+      card: { requestId: "r", routineRequest: { operation } },
+    } as unknown as Message;
+    const pages = messagePages({
+      messagesFor: () => [message],
+      activeLeaf: () => message.id,
+      messagesTail: () => ({ messages: [message], hasMore: false, activeLeafId: message.id }),
+      messagesBefore: () => null,
+    });
+    for (const result of [
+      pageMessage(message), slimMessage(message),
+      pages.messagePage("t", undefined).messages[0], pages.messagePage("t", 1).messages[0],
+    ]) {
+      expect(result).toEqual({ ...message, card: { requestId: "r", routineRequest: { operation: { action } } } });
+    }
+    expect(operation.botIds).toEqual(["owner", "private"]);
   });
 });

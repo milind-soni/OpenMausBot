@@ -228,6 +228,11 @@ export function loadRequestReceipts(value: unknown): RoutineRequestReceipt[] {
     typeof receipt?.botId === "string" &&
     typeof receipt?.threadId === "string" &&
     REQUEST_ACTIONS.has(receipt?.action) &&
+    (receipt.previousSourceThreadId === undefined || (receipt.action === "delete" &&
+      typeof receipt.previousSourceThreadId === "string" && receipt.previousSourceThreadId.length > 0)) &&
+    (receipt.previousBotIds === undefined || (Array.isArray(receipt.previousBotIds) &&
+      receipt.previousBotIds.length >= (receipt.action === "update" ? 1 : 2) && receipt.previousBotIds.every((id: unknown) => typeof id === "string" && id.length > 0) &&
+      new Set(receipt.previousBotIds).size === receipt.previousBotIds.length)) &&
     receipt?.fingerprintVersion === 1 &&
     typeof receipt?.fingerprint === "string" && /^[a-f0-9]{64}$/.test(receipt.fingerprint) &&
     typeof receipt?.resultId === "string" &&

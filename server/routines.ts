@@ -499,6 +499,18 @@ export class RoutineManager {
   }
 
   create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">): Routine {
+    return this.createRoutine(input, request);
+  }
+
+  restoreDeletedRoutine(input: RoutineInput, groupRequestId?: string): Routine {
+    const receipt = groupRequestId ? this.routineRequestReceipt(groupRequestId) : null;
+    if (groupRequestId && (receipt?.action !== "delete" || receipt.previousBotIds?.[0] !== input.botId)) {
+      throw new Error("Missing deleted group receipt");
+    }
+    return this.createRoutine(input, undefined, receipt?.previousSourceThreadId);
+  }
+
+  private createRoutine(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, restoredSource?: string): Routine {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -519,9 +531,9 @@ export class RoutineManager {
     const routine: Routine = {
       id: randomUUID(),
       ...clean,
-      ...(request ? { useLentComputer: undefined } : {}),
-      // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
-      sourceThreadId: request?.threadId,
+      ...(request || restoredSource ? { useLentComputer: undefined } : {}),
+      // Only a confirmed chat card or its private Undo receipt can supply a transcript.
+      sourceThreadId: request?.threadId ?? restoredSource,
       nextRunAt,
       createdAt: at,
       updatedAt: at,
@@ -643,7 +655,16 @@ export class RoutineManager {
   /** A deleted bot's schedules go with it, or with `routineId` that one only (one person's alone, gone as they leave a team): each is removed, its unfinished runs stop, and its run history is dropped. */
   removeForBot(botId: string, routineId?: string) {
     for (const routine of this.routines.filter((candidate) => candidate.botId === botId && (routineId === undefined || candidate.id === routineId))) this.remove(routine.id);
-    const dropped = routineId === undefined ? this.routines.filter((routine) => routine.botId !== botId && routine.botIds?.includes(botId)) : []; if (dropped.length) { this.commitMutation(() => dropRoutineBot(dropped, botId)); for (const routine of dropped) this.emitRoutine(routine); }
+    const dropped = routineId === undefined ? this.routines.filter((routine) => routine.botId !== botId && routine.botIds?.includes(botId)) : [];
+    if (dropped.length) {
+      this.commitMutation(() => {
+        const now = this.now();
+        for (const routine of dropRoutineBot(dropped, botId)) {
+          routine.updatedAt = Math.max(now, routine.updatedAt + 1);
+        }
+      });
+      for (const routine of dropped) this.emitRoutine(routine);
+    }
     for (const run of this.runs) {
       if (run.botId !== botId || (routineId !== undefined && run.routineId !== routineId) || !["queued", "running", "waiting"].includes(run.status)) continue;
       run.status = "cancelled";

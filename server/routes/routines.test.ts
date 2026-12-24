@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import { VisibleSet } from "../bot-visibility.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRoutineScripts, withRoutineScripts } from "../host/routine-scripts.ts";
@@ -23,7 +24,7 @@ afterEach(async () => {
 
 const CODE = "await tools.app('github', 'GITHUB_X', {}); return { state: args };";
 
-async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
+async function serve(visible = new VisibleSet([], [], { kind: "all" }), authors: ReturnType<typeof createCloudRoutineAuthors> | null = null) {
   const folder = mkdtempSync(join(tmpdir(), "omb-routine-routes-"));
   folders.push(folder);
   let open: (() => void) | undefined;
@@ -55,9 +56,9 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     standIns: () => new Map(), ownHomeOwner: () => true, routineLending: () => false,
     routineModelChecks: { check: () => ({ ok: false, status: 400, error: "no model here" }), bot: () => null, engineSwitchNeedsAsk: () => false },
     withRoutineWriter: (_writer, work) => work(), actorKey: () => "person",
-    cloudHome: false, cloudTeam: false, cloudOwnerKey: null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
-    cloudOwnerSession: () => false, cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
-    cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
+    cloudHome: false, cloudTeam: false, cloudOwnerKey: authors ? "p_" + "a".repeat(22) : null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
+    cloudOwnerSession: () => Boolean(authors), cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
+    cloudRoutineAuthors: authors, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
     recordOwnerStartedRun: (runId) => { started.push(runId); },
   })];
   const server = createServer(async (req, res) => {
@@ -89,13 +90,34 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     schedule: { type: "interval", everyMinutes: 5, anchorAt: Date.now() + 3_600_000 }, script: { code: CODE, args: { env: "saved" } }, ...extra,
   });
   return {
-    manager, calls, started, call, settle, create,
+    manager, calls, started, call, settle, create, base,
     run: (id: string, body?: unknown) => call(`/api/routines/${id}/run`, body),
     state: (id: string) => manager.routineById(id)?.scriptRun?.state,
     hold: () => { hold.wait = new Promise<void>((resolve) => { open = resolve; }); },
     release: () => { open?.(); },
   };
 }
+
+it("requires the owner to save the prompt before trusting an old group record", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "omb-group-authors-"));
+  folders.push(folder);
+  const file = join(folder, "authors.json");
+  const authors = createCloudRoutineAuthors(file);
+  const h = await serve(undefined, authors);
+  const group = h.create({ script: undefined, botIds: ["bot", "second"] });
+  expect(group.botIds).toEqual(["bot", "second"]);
+  authors.record(group.id, { ...group, botIds: undefined });
+  authors.wrote(group.id, "p_" + "a".repeat(22));
+  const save = async (patch: Partial<RoutineInput>) => {
+    const response = await fetch(h.base + "/api/routines/" + group.id, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
+    });
+    expect(response.status).toBe(200);
+    return createCloudRoutineAuthors(file).authored(group.id, h.manager.routineById(group.id)!);
+  };
+  expect(await save({ enabled: false })).toBe(false);
+  expect(await save({ prompt: group.prompt })).toBe(true);
+});
 
 describe("POST /api/routines/:id/run", () => {
   it("runs with no body and with an empty one exactly as it did", async () => {

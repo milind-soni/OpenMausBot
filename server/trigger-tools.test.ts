@@ -126,6 +126,19 @@ describe("parseTriggerRequest", () => {
   const source = { fromBotId: "bot-a", fromThreadId: "thread-a" };
   const isSchedule = (id: string) => id.startsWith("r") ? "schedule" as const : id.startsWith("a") ? "app" as const : "webhook" as const;
 
+  it("passes membership separately for schedule creation and edits only", () => {
+    const botIds = ["bot-a", "bot-b"];
+    const edit = { ...source, action: "update", changes: {}, botIds };
+    expect(parseTriggerRequest({ ...source, action: "create", kind: "schedule", routine: {}, botIds }, isSchedule))
+      .toMatchObject({ ok: true, proposal: { action: "create", botIds } });
+    expect(parseTriggerRequest({ ...edit, triggerId: "r1", botIds: [] }, isSchedule))
+      .toMatchObject({ ok: true, proposal: { action: "update", changes: {}, botIds: [] } });
+    for (const triggerId of ["a1", "w1"]) {
+      expect(parseTriggerRequest({ ...edit, triggerId }, isSchedule).ok).toBe(false);
+    }
+    expect(parseTriggerRequest({ ...source, action: "pause", triggerId: "r1", botIds }, isSchedule).ok).toBe(false);
+  });
+
   it("routes a create by its kind and a change by whose id it is", () => {
     expect(parseTriggerRequest({ ...source, action: "create", kind: "schedule", routine: { name: "x" } }, isSchedule))
       .toMatchObject({ ok: true, kind: "schedule", proposal: { action: "create", routine: { name: "x" } } });

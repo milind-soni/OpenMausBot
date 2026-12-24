@@ -1,3 +1,4 @@
+import { withoutProposalMembers } from "../host/message-pages.ts";
 import type { RoomCreateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
@@ -77,7 +78,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
         if ("error" in result) return json(res, result.status, { error: result.error });
         if (result.created && CLOUD_HOME && auth.kind === "session") threadStarters.set(result.group.threadId, actorKey(auth));
         return json(res, result.created ? 201 : 200, {
-          group: { ...own(publicGroupState(result.group)), messages: store.messagesFor(result.group.threadId) },
+          group: { ...own(publicGroupState(result.group)), messages: store.messagesFor(result.group.threadId).map(withoutProposalMembers) },
           created: result.created,
         });
       }
@@ -88,7 +89,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       }
       if (result.created && CLOUD_HOME && auth.kind === "session") threadStarters.set(result.group.threadId, actorKey(auth));
       return json(res, result.created ? 201 : 200, {
-        group: { ...own(publicGroupState(result.group)), messages: store.messagesFor(result.group.threadId) },
+        group: { ...own(publicGroupState(result.group)), messages: store.messagesFor(result.group.threadId).map(withoutProposalMembers) },
         created: result.created,
       });
     }

@@ -208,6 +208,7 @@ export function answeredByPerson(card: Card | undefined): boolean {
 }
 
 type RoutineShape = {
+  botIds?: readonly string[] | null;
   prompt?: string; target?: unknown; botId?: string; groupId?: string; attachments?: { id: string; path: string }[];
   schedule?: unknown; runOn?: string;
 };
@@ -218,6 +219,7 @@ export function routineFingerprint(routine: RoutineShape): string {
   return createHash("sha256").update(JSON.stringify([
     routine.prompt ?? "", routine.target ?? null, routine.botId ?? "", routine.groupId ?? null, attachments,
     routine.schedule ?? null, routine.runOn ?? null,
+    ...(routine.botIds?.length ? [routine.botIds] : []),
   ])).digest("hex");
 }
 
@@ -248,6 +250,14 @@ export function createCloudRoutineAuthors(file: string) {
     /** Security invariant: what outside work wrote stays outside until a person saves it or their own turn changes it
      * (`byPerson`); any other bot's change never makes it nobody's. */
     wrote(id: string, person: string, byPerson = false) { if (writers[id] !== person && (byPerson || !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY))) { writers = { ...writers, [id]: person }; save(); } },
+    directGroupWriter(id: string, actor: string | null, outside: boolean): string {
+      if (outside) return CLOUD_OUTSIDE_KEY;
+      return actor && Object.hasOwn(writers, id) && writers[id] === actor ? actor : CLOUD_NOBODY_KEY;
+    },
+    restoredWriter(id: string, teamGroup: boolean): string {
+      const previous = Object.hasOwn(writers, id) ? writers[id] : undefined;
+      return previous && (teamGroup || previous === CLOUD_OUTSIDE_KEY) ? previous : CLOUD_NOBODY_KEY;
+    },
     writer(id: string): string | undefined { return Object.hasOwn(writers, id) ? writers[id] : undefined; },
     remove(id: string) {
       if (!Object.hasOwn(routines, id) && !Object.hasOwn(writers, id)) return;

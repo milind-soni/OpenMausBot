@@ -1,6 +1,7 @@
+import { withoutProposalMembers } from "../host/message-pages.ts";
 import type { CalendarCall, CalendarCallInput, CalendarCallManager, CalendarCallPatch } from "../calendar-calls.ts";
 import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
-import type { GroupRecord } from "../store.ts";
+import type { GroupRecord, Message } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface CalendarCallRouteDeps {
@@ -11,7 +12,7 @@ export interface CalendarCallRouteDeps {
   ensureRoom(call: CalendarCall): GroupRecord;
   /** The room as this caller may see it. */
   roomView(auth: RequestAuth, group: GroupRecord): object;
-  messages(threadId: string): unknown[];
+  messages(threadId: string): Message[];
 }
 
 const ATTACHMENTS_ON_COMPUTER = "a call's attachments are added on your computer";
@@ -47,7 +48,7 @@ export function createCalendarCallRoutes(deps: CalendarCallRouteDeps): RouteHand
         return json(res, 400, { error: "single-bot events open that bot's chat directly" });
       }
       const group = deps.ensureRoom(call);
-      return json(res, 200, { group: { ...deps.roomView(auth, group), messages: deps.messages(group.threadId) } });
+      return json(res, 200, { group: { ...deps.roomView(auth, group), messages: deps.messages(group.threadId).map(withoutProposalMembers) } });
     }
     const calendarCallMatch = path.match(/^\/api\/calendar-calls\/([\w-]+)$/);
     if (calendarCallMatch && method === "PATCH") {

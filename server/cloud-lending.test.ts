@@ -192,6 +192,55 @@ describe("the owner's routines", () => {
     expect(authors.writer("r1")).toBe("p_aPersonWhoSavedItxxxx");
   });
 
+  it("requires the same ordered bots for an owner's saved automation", () => {
+    dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
+    const file = join(dir, "lending-routines.json");
+    const group = { ...routine, botIds: ["b1", "b2", "b3"] };
+    const authors = createCloudRoutineAuthors(file);
+    authors.record("single", routine);
+    authors.record("group", group);
+    const saved = createCloudRoutineAuthors(file);
+    expect(saved.authored("single", group)).toBe(false);
+    expect(saved.authored("group", routine)).toBe(false);
+    expect(saved.authored("group", { ...group, botIds: ["b1", "b3", "b2"] })).toBe(false);
+    expect(saved.authored("group", { ...group, botIds: ["b1", "b2", "b4"] })).toBe(false);
+    expect(saved.authored("group", group)).toBe(true);
+    expect(saved.authored("single", routine)).toBe(true);
+  });
+
+  it("keeps a team group writer only on their own direct edit", () => {
+    dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
+    const authors = createCloudRoutineAuthors(join(dir, "lending-routines.json"));
+    const writer = "p_" + "a".repeat(22), other = "p_" + "b".repeat(22);
+    authors.wrote("group", writer);
+    expect(authors.directGroupWriter("group", writer, true)).toBe(CLOUD_OUTSIDE_KEY);
+    expect(authors.directGroupWriter("group", null, false)).toBe(CLOUD_NOBODY_KEY);
+    expect(authors.directGroupWriter("group", other, false)).toBe(CLOUD_NOBODY_KEY);
+    expect(authors.directGroupWriter("new", writer, false)).toBe(CLOUD_NOBODY_KEY);
+    expect(authors.directGroupWriter("group", writer, false)).toBe(writer);
+    authors.reassign((key) => key === writer, other);
+    expect(authors.directGroupWriter("group", writer, false)).toBe(CLOUD_NOBODY_KEY);
+    expect(authors.directGroupWriter("group", other, false)).toBe(other);
+  });
+
+  it("restores the current team group writer after reassignment without restoring owner authority", () => {
+    dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
+    const file = join(dir, "lending-routines.json");
+    const authors = createCloudRoutineAuthors(file);
+    const first = "p_" + "a".repeat(22), next = "p_" + "b".repeat(22);
+    authors.wrote("old", first);
+    authors.record("old", routine);
+    authors.wrote("outside", CLOUD_OUTSIDE_KEY);
+    authors.reassign((key) => key === first, next);
+    const loaded = createCloudRoutineAuthors(file);
+    expect(loaded.restoredWriter("old", false)).toBe(CLOUD_NOBODY_KEY);
+    expect(loaded.restoredWriter("missing", true)).toBe(CLOUD_NOBODY_KEY);
+    expect(loaded.restoredWriter("outside", true)).toBe(CLOUD_OUTSIDE_KEY);
+    loaded.wrote("new", loaded.restoredWriter("old", true));
+    expect(loaded.writer("new")).toBe(next);
+    expect(loaded.authored("new", routine)).toBe(false);
+  });
+
   it("records what the owner wrote; any change to the instructions, target or attachments no longer matches", () => {
     dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
     const authors = createCloudRoutineAuthors(join(dir, "lending-routines.json"));

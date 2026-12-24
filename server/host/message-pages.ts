@@ -15,9 +15,19 @@ export function pageSize(raw: string | null): number | null | undefined {
   return Math.min(size, MESSAGE_PAGE_MAX);
 }
 
+export function withoutProposalMembers(message: Message): Message {
+  const card = message.card;
+  const request = card?.routineRequest;
+  const operation = request?.operation;
+  if (!card || !request || !operation || !("botIds" in operation)) return message;
+  const { botIds: _members, ...shown } = operation;
+  return { ...message, card: { ...card, routineRequest: { ...request, operation: shown } } };
+}
+
 export function slimMessage(message: Message): Message | Record<string, unknown> {
-  if (message.kind !== "screen" || !message.png) return message;
-  const { png: _png, ...rest } = message;
+  const shown = withoutProposalMembers(message);
+  if (shown.kind !== "screen" || !shown.png) return shown;
+  const { png: _png, ...rest } = shown;
   return { ...rest, hasImage: true };
 }
 
@@ -37,7 +47,7 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
 export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" | "messagesBefore" | "activeLeaf">) {
   function messagePage(threadId: string, limit: number | undefined) {
     if (limit === undefined) {
-      return { messages: store.messagesFor(threadId), activeLeafId: store.activeLeaf(threadId) };
+      return { messages: store.messagesFor(threadId).map(withoutProposalMembers), activeLeafId: store.activeLeaf(threadId) };
     }
     const tail = store.messagesTail(threadId, limit);
     return { ...tail, messages: tail.messages.map(pageMessage) };

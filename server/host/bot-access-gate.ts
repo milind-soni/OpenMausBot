@@ -114,7 +114,7 @@ export interface BotAccessHostDeps {
   visibleFor(auth: RequestAuth): VisibleSet;
   /** index.ts's store, made after this host. */
   store(): Pick<Store, "bot" | "group" | "botByThread" | "messagesFor">;
-  routines(): Pick<RoutineManager, "listRoutines" | "listRuns"> | null;
+  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "routineRequestReceipt"> | null;
   threadOwner(threadId: string): ThreadOwner | undefined;
   routineWriter(id: string): string | undefined;
 }
@@ -130,11 +130,31 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     run: (id) => runOf(deps.routines(), id),
     routineWriter: deps.routineWriter,
   });
-  function cardRefusal(auth: RequestAuth, threadId: string, requestId: string): string | null {
+  function scheduleRefusal(id: string | undefined, members: readonly string[], actor: string | null, visible?: VisibleSet): string | null {
+    const own = id && deps.routineWriter(id) === actor;
+    if (!actor || !visible || members.some((botId) => !atLeast(visible.level(botId), own ? "chat" : "edit"))) {
+      return "You can no longer manage every bot on this schedule.";
+    }
+    return null;
+  }
+  function cardRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior = "allow"): string | null {
     const store = deps.store();
     const line = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
     if (!line?.card) return null;
+    const request = line.card.routineRequest;
+    if (request && behavior !== "deny" && auth.kind === "session") {
+      const manager = deps.routines();
+      const id = request.operation.action === "create" ? request.resultId : request.operation.routineId;
+      const current = id ? heldRoutineOf(manager, id)?.botIds : undefined;
+      const previous = manager?.routineRequestReceipt(requestId)?.previousBotIds;
+      const proposed = request.operation.action === "create" || request.operation.action === "update"
+        ? request.operation.botIds : undefined;
+      if (current || previous || proposed) {
+        const refusal = scheduleRefusal(id, [...(current ?? []), ...(previous ?? []), ...(proposed ?? [])], personKey(auth.session), deps.visibleFor(auth));
+        if (refusal) return refusal;
+      }
+    }
     return setupCardRefusal(line.card, store.bot(line.from?.botId ?? "") ?? store.botByThread(threadId) ?? undefined, (botId) => levelOf(auth, botId));
   }
-  return { levelOf, accessRefusal, cardRefusal };
+  return { levelOf, accessRefusal, cardRefusal, scheduleRefusal };
 }

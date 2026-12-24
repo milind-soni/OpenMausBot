@@ -1,5 +1,7 @@
 {
   "default": {
+    "bytes": 67375,
+    "sha256": "a8e640b671508f4cf707b9c29ebfa207477b466b2a7f99ae79be4f4ac1db9802",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -63,11 +65,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 67207,
-    "sha256": "271c4db3d516582a5ae987ed4d25df847a12d6ea01541a4df6f62bae65b52a09"
+    ]
   },
   "voice": {
+    "bytes": 68603,
+    "sha256": "b25dae469ae0067759802847441f51371b48e8e12b649a91c7f1e272afc0453d",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -133,11 +135,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 68435,
-    "sha256": "a2ecac2823d02476ba0e5b218a6387636c529dbfce91de1d5c03343558cdc07b"
+    ]
   },
   "shared": {
+    "bytes": 69640,
+    "sha256": "25e690b4b2fa956159b68729813059aa689fade409d68b1a95b93f4f9e0fbf4b",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -203,11 +205,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 69472,
-    "sha256": "80f513b471e20ebf906fc34eefb9460bc107dfd229d3f994ec9cdee2803a41d3"
+    ]
   },
   "shared+voice": {
+    "bytes": 70868,
+    "sha256": "176f4af466833aba1683b1f66e84d38e0654c03d3f88e5640968455954e03a60",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -275,11 +277,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 70700,
-    "sha256": "b2f5b74309eb33382145e32f54f0179d26c9b2d7ac55790a265b472edbdf6221"
+    ]
   },
   "skills": {
+    "bytes": 72034,
+    "sha256": "79b0f50d977c385a0d8dd410496eded6f65dc7016e95e22148c4fa5b5dc061d7",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -345,11 +347,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 71866,
-    "sha256": "c7c8def00c19a3c8958b90ddca70d2824a2b237e810ce28d350e229c52f2a448"
+    ]
   },
   "skills+voice": {
+    "bytes": 73262,
+    "sha256": "f22e7c3adfdf2d5293970c201fc909af7e01470b188281e53c99cd2cb208ca26",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -417,11 +419,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 73094,
-    "sha256": "6ad8091093309fb174e1aa78c0232650d34b589eab2b50889a8e91213d5844bd"
+    ]
   },
   "skills+shared": {
+    "bytes": 74299,
+    "sha256": "f2b7dca3dfd3edeb406c86a05375ad4135254e26d1c5bb4288005631e17aaa1a",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -489,11 +491,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 74131,
-    "sha256": "7f4a5f92d738b55ac3aae297b7e878a80eb308cd79291126df9b510cfbe64405"
+    ]
   },
   "skills+shared+voice": {
+    "bytes": 75527,
+    "sha256": "be215b206bdeee975bbe80b764f8ab66e665f9ff0b6bef7ba019c3a6db1b2a6d",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -563,11 +565,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 75359,
-    "sha256": "ff4e46c4319e06b7ada847c7dcb12bdde3056f42bc04277c8058cc74424a4806"
+    ]
   },
   "non-chief": {
+    "bytes": 58841,
+    "sha256": "3b6e71d2d04673c32c608ea217d466f245745da99a551c9b12ef7cc62eba9c36",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -624,11 +626,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 58673,
-    "sha256": "1947b035d05c283afdac333ff061fe195611775ebeedc897bc1c0407e8274b16"
+    ]
   },
   "voice+non-chief": {
+    "bytes": 60069,
+    "sha256": "51ac1ac118604385526dde7800cd5307df2f6327840427c3b5db8ae8553a3dd5",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -687,11 +689,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 59901,
-    "sha256": "c199fb7150e24b7a14e7cf45e55e7fb2bfc432b8c43113dac18ff42a9c09953c"
+    ]
   },
   "shared+non-chief": {
+    "bytes": 61106,
+    "sha256": "217b3806b49bf8c1c5282c2423f1da96cb66ba45426f3e085c8c49361b44024f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -750,11 +752,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 60938,
-    "sha256": "b3c6c32f64a8a225b0b9cc957a728998679b991a8a76a7b93952da249c25d2aa"
+    ]
   },
   "shared+voice+non-chief": {
+    "bytes": 62334,
+    "sha256": "f0ea4f70c42ad1385c291449a91738f532823b28c63a54b73965c9592d4b478a",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -815,11 +817,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 62166,
-    "sha256": "382d5effb1aea494e58262e51cd6cca31d568b58825d8664467df4829eac8202"
+    ]
   },
   "skills+non-chief": {
+    "bytes": 63080,
+    "sha256": "967cf0173b4e032aeefda3755c7e72647b728344f3acbe2e4b3c7e25cb9108c3",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -878,11 +880,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 62912,
-    "sha256": "3cf5c42981e2145273868ac9e16107bd078de45673c766a4f49e30c3da55857c"
+    ]
   },
   "skills+voice+non-chief": {
+    "bytes": 64308,
+    "sha256": "e20b33685e910c792d4320922073ffecd174b3f4c37ab9a3555148a3ada19b9b",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -943,11 +945,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 64140,
-    "sha256": "6ccb09e1efb63ebfbb0ac57ee519bff0441e80859e2af141c60335d20e1a38b8"
+    ]
   },
   "skills+shared+non-chief": {
+    "bytes": 65345,
+    "sha256": "8e742ef506e000bdd6fc7e630236e8b43ed53c8d71fc2c67a2968df69d5c49df",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1008,11 +1010,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 65177,
-    "sha256": "1577b326ceb862bc14cfab4e1b0e22a2fe2b1e305147a62aa765ed97a90e588b"
+    ]
   },
   "skills+shared+voice+non-chief": {
+    "bytes": 66573,
+    "sha256": "4b5799e0c5e905fd00bb689c0537a7c52b7c7fb2011258f7053e86a59b310867",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1075,11 +1077,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 66405,
-    "sha256": "c4ed19d9ef8c9966925ba68bfa49ce51e4c3786f0264d75a34d3d79d5e9128c4"
+    ]
   },
   "skills+shared+voice+cloud-home": {
+    "bytes": 75283,
+    "sha256": "c05d3b8c1ae60442e769bec65b3e13dbff4e2c6c2911a5d1282375df962e15d0",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1149,11 +1151,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 75115,
-    "sha256": "fbb700d304df4ea15d45ec5ac58ae55c80108aa5442f1383659d14141d58b7de"
+    ]
   },
   "skills+shared+voice+non-chief+cloud-home": {
+    "bytes": 66329,
+    "sha256": "a47ed699ae39a03b42c30b2bc6199f637d3c148b262762621617c4ec0c0a4de0",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1216,11 +1218,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 66161,
-    "sha256": "258fe4408d42333d67a756654c644dd7129b3fac74472583af0f3c50dec6acef"
+    ]
   },
   "skills+shared+voice+x": {
+    "bytes": 79366,
+    "sha256": "bed2826e3a4dd0f367eb53d9acf326b4d5e45862680068cf2a895e6cc0b320c3",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1294,11 +1296,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 79198,
-    "sha256": "b4a3d2c57bfc02fdef56ca8fa4f198032e48abf025ea6f17706b9ac96c5bff06"
+    ]
   },
   "skills+shared+voice+x+team": {
+    "bytes": 79366,
+    "sha256": "bed2826e3a4dd0f367eb53d9acf326b4d5e45862680068cf2a895e6cc0b320c3",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1372,11 +1374,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 79198,
-    "sha256": "b4a3d2c57bfc02fdef56ca8fa4f198032e48abf025ea6f17706b9ac96c5bff06"
+    ]
   },
   "skills+shared+voice+x+team+images": {
+    "bytes": 82723,
+    "sha256": "2c1415539bb822a3cbab78054aa6425deb6b49f4388183856db94c677d2c88ce",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1452,11 +1454,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 82555,
-    "sha256": "5afac7f87a8e211220bcbf1c4628b8d9d14fcdaacf685a1910b684245961a884"
+    ]
   },
   "default+legacy-switches": {
+    "bytes": 67375,
+    "sha256": "a8e640b671508f4cf707b9c29ebfa207477b466b2a7f99ae79be4f4ac1db9802",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1520,11 +1522,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 67207,
-    "sha256": "271c4db3d516582a5ae987ed4d25df847a12d6ea01541a4df6f62bae65b52a09"
+    ]
   },
   "default+mausbot": {
+    "bytes": 68026,
+    "sha256": "6f5d00a618eefa32152a3de07729d9651d5f91669b6d3e37832734e670a4c072",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1590,11 +1592,11 @@
       "app_settings",
       "list_unread_notifications",
       "mark_notifications_read"
-    ],
-    "bytes": 67858,
-    "sha256": "2e52511fa0c01a44cd1a924c03858be8293e6dd6ae17d82b9476e871b5a19fd5"
+    ]
   },
   "skills+shared+voice+mausbot": {
+    "bytes": 76178,
+    "sha256": "39b3f01f3d2130ecfb5ad1df5a4d74ab96d01830c96a4bc94fe9030aaed618d8",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -1666,11 +1668,11 @@
       "app_settings",
       "list_unread_notifications",
       "mark_notifications_read"
-    ],
-    "bytes": 76010,
-    "sha256": "b1bdc9acf8c6470ad0c69b72f4ef4ecdd1e7d30597afde3557d69604805c973e"
+    ]
   },
   "default+no-computer-pick": {
+    "bytes": 66163,
+    "sha256": "7e49cfb076d317cfcbb7a4e616655cf343802c186e9f3c6488f229becca5d1d8",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1733,11 +1735,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 65995,
-    "sha256": "1db6e3ae87b17bf4588e9eb50431c73dfb5e9373e310d695d961a6190e450fe0"
+    ]
   },
   "default+room": {
+    "bytes": 62285,
+    "sha256": "ef0a7cdaff4412be9f0607abd5431b0678e9f6f0089eaf4233ccd68d615a6220",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1793,11 +1795,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 62117,
-    "sha256": "bc5641e28e51094e3ba8dc2a81143f273ca998485f1c16f22889c0a62b6e761f"
+    ]
   },
   "non-chief+room": {
+    "bytes": 53751,
+    "sha256": "86043106485324e1c481c94b738d7a8310c7f9086f496e63c29edc2856aca649",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1846,11 +1848,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 53583,
-    "sha256": "1623dc9be052ebd59380c7ef3524d62e87051e1ceb9ee614360b8abf71e11370"
+    ]
   },
   "default+room+meeting": {
+    "bytes": 62939,
+    "sha256": "48b6e87bbe181bdccf4c8d4e14e14f34ab12fd61ffc87224aadb88be4daf7068",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1907,11 +1909,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 62771,
-    "sha256": "7eda02b5f4ec4761a312317c9be7af72e75be8cd91a6f19319b86d4d38d4766b"
+    ]
   },
   "default+images": {
+    "bytes": 70732,
+    "sha256": "99fc27d1d0b3ca1de10c02118fc09bc8664548546810eb7aabed2b35cb23c39a",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -1977,11 +1979,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 70564,
-    "sha256": "6161a3de153b8bbf1bc9bd088aecef283f576571e92e5eb58af1fe294ee76bca"
+    ]
   },
   "skills+shared+voice+x+team+images+hosting": {
+    "bytes": 84647,
+    "sha256": "0b5745c92f7fc78f75337f7a2cec42636cba3b50e1cd28217c2cf9f7c4e9a51d",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2059,11 +2061,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 84479,
-    "sha256": "cf0a76640b5aae7d306c4d367aed361fe3843124127679903c81cb681aad549e"
+    ]
   },
   "default+hosting": {
+    "bytes": 69299,
+    "sha256": "b13c4ab58bee1a12e4f0296cae297c97d2d36f3ffdc9e4fba84ce7fb02fa8598",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2129,11 +2131,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 69131,
-    "sha256": "82a6f029a09c863b42d8207067492cdac3dc309bf18e8432777b0e7423ffe3a7"
+    ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
+    "bytes": 87517,
+    "sha256": "a860118902095581b39f5ec02100ace9fb4b870250f0a7c681d09c4fcf1737b5",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2215,11 +2217,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 87349,
-    "sha256": "dc8c3e3c5abe1a7354082bcb2b5bac48e1406b5c76b1281fa783ac1b84de3f93"
+    ]
   },
   "default+video": {
+    "bytes": 69300,
+    "sha256": "1809d5c4f9e3f436488e648b5ece67d262a97289163c92f58d582d65d8c09bab",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2284,11 +2286,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 69132,
-    "sha256": "4de8087f015d65cc42062ac536815e412d5f76c6193f8dc414a578f5e845aaf1"
+    ]
   },
   "default+hindsight": {
+    "bytes": 68320,
+    "sha256": "2e447a805912dc58fe0670a4654d990dcbefd1513d94c87cc3a3676bed7fac4e",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2355,11 +2357,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 68152,
-    "sha256": "efb0ccfb69676b633333407cd7f73ab4652492c8637746c3ab54ba25069613a0"
+    ]
   },
   "skills+shared+voice+x+team+board": {
+    "bytes": 81455,
+    "sha256": "ebad7b841b89219db7360b2e1873b53c0f0dbef77afeac1811ff7243c0911c7f",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2436,11 +2438,11 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 81287,
-    "sha256": "2acff738a5ed768dec9141c7b64f6fb0933b6b8d81f5d6f9aa2dbcec1b799224"
+    ]
   },
   "default+room+board": {
+    "bytes": 64374,
+    "sha256": "c039885e596db306ed45d00865e5772b215c500686b460e1a32ce881fdb4da4a",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2499,11 +2501,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 64206,
-    "sha256": "9a77b7ebc34f4c68aba28d6655d990e0a38bacbf362b82df5cba4622bdcdc70e"
+    ]
   },
   "default+tools-off": {
+    "bytes": 62471,
+    "sha256": "b92909b909aa6b20fd63b79d8f00bb4e2c3456c3aa2f6cd7e5e26d2fa0ade91f",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2563,11 +2565,11 @@
       "propose_team_memory",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 62303,
-    "sha256": "1971d14ea2d59a0f213c56a0a199678b9ef88e250f78febbf0b40c550628a745"
+    ]
   },
   "skills+teammates-off": {
+    "bytes": 71614,
+    "sha256": "55b05f1e65e5e729a87f5b7eae4ff2a54fc43c6443c9bfff0b9bc661e771aad2",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -2633,8 +2635,6 @@
       "skill_manage",
       "mcp_server",
       "app_settings"
-    ],
-    "bytes": 71446,
-    "sha256": "5cfe2097917d22307778d44b44f2d9302eee86786bfa4b08fda879dfe6113217"
+    ]
   }
 }
