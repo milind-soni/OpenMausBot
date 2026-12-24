@@ -1,3 +1,5 @@
+import { cloudSpeechSession } from "./speech-enrollment.mjs";
+import { approveSpeech } from "./speech-approval.mjs";
 import { signedInSession } from "./signed-in-point.mjs";
 import { createQuickAskConsent } from "./room-speech-consent.mjs";
 import { createTalkServer } from "./talk-server.mjs";
@@ -9,7 +11,7 @@ export function talkTarget({ active, page, paired, selection, account }, remote)
     const { origin, pathname } = new URL(frame.url);
     if (pathname !== "/") return null;
     if (remote) {
-      if (active || !paired?.signal || paired.signal.aborted || paired.origin !== origin ||
+      if (active || typeof paired?.approveSpeech !== "function" || !paired.signal || paired.signal.aborted || paired.origin !== origin ||
           !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !paired.pointScope) return null;
       return { paired, origin, page, frame, selection, key: "paired:" + paired.pointScope };
     }
@@ -19,7 +21,7 @@ export function talkTarget({ active, page, paired, selection, account }, remote)
   } catch { return null; }
 }
 
-export function remoteTalk({ target, read, prefs, parent, dialog, t, changed }) {
+export function remoteTalk({ target, read, prefs, enrolledMac, parent, dialog, t, changed }) {
   const { page, frame, paired, selection, origin, key } = target;
   const abort = new AbortController();
   const valid = () => {
@@ -56,11 +58,22 @@ export function remoteTalk({ target, read, prefs, parent, dialog, t, changed }) 
     if (!paired) {
       const response = await request("/api/auth/session");
       const auth = response.ok && await response.json();
-      if (auth?.kind !== "session" || auth.cloudHome || auth.cloudGuest) throw new Error("Invalid session");
+      if (auth?.kind !== "session" || auth.cloudGuest || (auth.cloudHome && (!enrolledMac || !cloudSpeechSession(auth)))) throw new Error("Invalid session");
     }
     const submit = createQuickAskConsent({
       page, paired, signedIn: paired ? undefined : { page, origin, signal: abort.signal },
       dialog, parent, t,
+      approve: paired ? (call, line) => paired.approveSpeech?.(call, line) : enrolledMac ? async (call, line) => {
+        function deviceRequest(url, init) {
+          const path = new URL(url);
+          if (path.origin !== origin || !/^\/api\/(auth\/session|speech\/devices\/(begin|finish|status|challenge|confirm))$/.test(path.pathname)) {
+            throw new Error("Invalid approval route");
+          }
+          return request(path.pathname, init);
+        }
+        const mac = await enrolledMac(origin, call, deviceRequest);
+        return approveSpeech(mac, call, deviceRequest, line);
+      } : undefined,
       fetch: (url, init) => {
         check();
         const path = new URL(url);

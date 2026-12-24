@@ -292,14 +292,18 @@ function pairedSpeech(origin, access, session) {
   async function send(target, init, mime) {
     const signal = AbortSignal.any([init.signal, ...(session.signal ? [session.signal] : []), AbortSignal.timeout(30_000)]);
     signal.throwIfAborted();
+    let onAbort;
     const response = await new Promise((resolve, reject) => {
+      // ClientRequest can defer its abort error until a socket is assigned.
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
       const request = companionRequest(target, {
         signal, method: init.method ?? "GET",
         headers: { authorization: `Bearer ${access.token}`, "content-type": mime },
       }, session, resolve);
       request.once("error", reject);
       request.end(init.body);
-    });
+    }).finally(() => signal.removeEventListener("abort", onAbort));
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {
@@ -359,7 +363,9 @@ export function pointTransport(origin, send) {
 
 export function proxyDesktopCompanionApi(req, res, access, session) {
   const target = desktopCompanionProxyTarget(access.endpoint, req.url);
-  if (nativeConsentPath.test(target.pathname)) return json(res, 403, { error: "Desktop confirmation required" });
+  if (nativeConsentPath.test(target.pathname) || target.pathname.startsWith("/api/speech/devices/")) {
+    return json(res, 403, { error: "Desktop confirmation required" });
+  }
   const headers = {
     accept: String(req.headers.accept ?? "*/*"),
     authorization: `Bearer ${access.token}`,

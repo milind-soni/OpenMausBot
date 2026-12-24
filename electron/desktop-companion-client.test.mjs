@@ -295,6 +295,34 @@ describe("desktop companion loopback relay", () => {
     expect(foreignLoopbackOrigin.status).toBe(403);
   });
 
+  it.each(["call", "session"])("cancels a pending speech dial on %s abort and discards the late stream", async source => {
+    const call = new AbortController();
+    const connection = new AbortController();
+    const dial = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const session = {
+      signal: connection.signal,
+      openStream() { started.resolve(); return dial.promise; },
+      shutdown: vi.fn(),
+    };
+    const relay = await startDesktopCompanionRelay({ access, session, ports: [0] });
+    try {
+      const result = relay.speech.fetch(relay.speech.origin + "/api/groups/room/speech", {
+        method: "POST", body: "{}", signal: call.signal,
+      }).catch(error => error.name);
+      await started.promise;
+      (source === "call" ? call : connection).abort();
+      const outcome = await Promise.race([result, new Promise(resolve => setImmediate(resolve, "pending"))]);
+      const destroy = vi.fn();
+      dial.resolve({ destroy });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(outcome).toBe("AbortError");
+    } finally {
+      relay.close();
+    }
+  });
+
   it("only sends speech through main and blocks loopback access to the paired route", async () => {
     const received = [];
     const companion = createServer(async (req, res) => {
@@ -322,6 +350,11 @@ describe("desktop companion loopback relay", () => {
       const url = relay.speech.origin + "/api/groups/room/speech";
       expect((await fetch(url)).status).toBe(403);
       const init = { method: "POST", body: "{}", signal: new AbortController().signal };
+      for (const action of ["begin", "finish", "status", "challenge", "confirm"]) {
+        const device = relay.speech.origin + "/api/speech/devices/" + action;
+        expect((await fetch(device, init)).status).toBe(403);
+      }
+      expect(received).toEqual([]);
       await expect(relay.speech.fetch("https://elsewhere.invalid/api/groups/room/speech", init)).rejects.toThrow();
       await expect(relay.speech.fetch(url, { ...init, signal: AbortSignal.abort() })).rejects.toThrow();
       const bytes = new Uint8Array([1, 2]);

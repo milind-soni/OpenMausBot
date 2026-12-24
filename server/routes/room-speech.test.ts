@@ -1,3 +1,5 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createSpeechApprovals } from "./speech-approvals.ts";
 import { cancelChannelMessage, queuedChannelSends, restoreChannelMessages } from "../channel-queue.ts";
 import { describe, expect, it, vi } from "vitest";
 import { SendSequencer } from "../send-idempotency.ts";
@@ -6,6 +8,13 @@ import { createChannelRoutes, type ChannelRouteDeps } from "./channels.ts";
 const target = { threadId: "active", meetingId: "meeting-one" };
 
 function fixture(unavailable = false) {
+  const approvals = createSpeechApprovals();
+  const lifetime = new AbortController();
+  const mac = generateKeyPairSync("ed25519");
+  function approve(audience: string, line?: { text: string; sendId: string }) {
+    const challenge = approvals.challenge(audience, lifetime.signal, () => ({ id: "mac", key: mac.publicKey }), line);
+    return challenge.confirm(sign(null, challenge.payload, mac.privateKey));
+  }
   const room = { id: "room", name: "Launch", defaultResponder: { kind: "everyone" }, threadId: "feed", memberIds: ["a", "link-b"] };
   const far = { id: "link-b", name: "Bee", place: "Lab", state: "ok" };
   const people = [{ key: "person", name: "Pat", email: "pat@example.invalid" }];
@@ -18,6 +27,7 @@ function fixture(unavailable = false) {
   const meetingLine = vi.fn((_auth: unknown, _id: string, thread: string, meeting: string) =>
     thread === target.threadId && meeting === target.meetingId ? null : { status: 409, code: "meeting_over" });
   const route = createChannelRoutes({
+    admitSpeech: approvals.admit,
     store: {
       group: () => room,
       groupTaskByThread: () => ({}),
@@ -49,9 +59,9 @@ function fixture(unavailable = false) {
     expect(status).toBe(200);
     expect(data).toMatchObject({ name: "Launch", members: [{ name: "Ana" }, { name: "Bee", place: "Lab" }], people: [{ name: "Pat" }] });
     expect(data.people[0]).not.toHaveProperty("key");
-    return { text: "hello", ...target, audience: data.audience };
+    return { grant: approve(data.audience), text: "hello", ...target, audience: data.audience };
   }
-  return { session, meetingLine, room, far, people, shown, working, start, holds, board, request, line };
+  return { approve, lifetime, session, meetingLine, room, far, people, shown, working, start, holds, board, request, line };
 }
 
 describe("confirmed room speech", () => {
@@ -154,4 +164,30 @@ it("requires the same paired device and room membership on the spoken turn", asy
   f.room.memberIds.pop();
   expect((await f.request(line, "paired:mac-one")).status).toBe(409);
   expect(f.start).not.toHaveBeenCalled();
+});
+
+it.each(["session", "paired:mac-one"])("rejects widget fields and unapproved room speech for %s", async kind => {
+  const f = fixture();
+  const { data } = await f.request(target, kind);
+  const line = { text: "hello", ...target, audience: data.audience };
+  expect((await f.request({ ...line, widgetAction: {} }, kind)).status).toBe(400);
+  expect((await f.request(line, kind)).status).toBe(403);
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.holds).not.toHaveBeenCalled();
+  expect(f.board).not.toHaveBeenCalled();
+});
+
+it.each(["session", "paired:mac-one"])("limits room approval to one live call for %s", async kind => {
+  const f = fixture();
+  const { data: { audience } } = await f.request(target, kind);
+  const line = { audience, grant: f.approve(audience), text: "hello", ...target };
+  expect((await f.request(line, kind)).status).toBe(202);
+  expect((await f.request({ ...line, text: "more" }, kind)).status).toBe(202);
+  f.people[0]!.key = "different";
+  const changed = await f.request(target, kind);
+  expect((await f.request({ ...line, audience: changed.data.audience }, kind)).status).toBe(403);
+  f.people[0]!.key = "person";
+  f.lifetime.abort();
+  expect((await f.request(line, kind)).status).toBe(403);
+  expect(f.start).toHaveBeenCalledTimes(2);
 });

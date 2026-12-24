@@ -188,7 +188,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
           else {
             const target = read();
             if (!target || !roomSpeech) return unavailable?.();
-            destination ??= remoteTalk({ target, read, prefs, parent: roomSpeech.parent(), dialog, t, changed: () => checkDestination() });
+            destination ??= remoteTalk({ target, read, prefs, enrolledMac: roomSpeech.enrolledMac, parent: roomSpeech.parent(), dialog, t, changed: () => checkDestination() });
           }
           point?.cancel();
           if (destination) session.press();

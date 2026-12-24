@@ -1,3 +1,5 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createSpeechApprovals } from "./speech-approvals.ts";
 import { expect, it, vi } from "vitest";
 import type { DirectSendInput } from "../direct-send.ts";
 import { createBotMessageRoutes, type BotMessageRouteDeps } from "./bot-messages.ts";
@@ -6,6 +8,13 @@ import { randomUUID } from "node:crypto";
 import { saveImage, deleteAttachment } from "../attachments.ts";
 
 function fixture(cloudHome = false) {
+  const approvals = createSpeechApprovals();
+  const lifetime = new AbortController();
+  const mac = generateKeyPairSync("ed25519");
+  function approve(audience: string, line?: { text: string; sendId: string }) {
+    const challenge = approvals.challenge(audience, lifetime.signal, () => ({ id: "mac", key: mac.publicKey }), line);
+    return challenge.confirm(sign(null, challenge.payload, mac.privateKey));
+  }
   const ownsPointUpload = vi.fn(() => false);
   const bot = { id: "ada", name: "Ada" };
   const people = [{ key: "key", name: "Pat", email: "pat@example.invalid" }];
@@ -17,6 +26,7 @@ function fixture(cloudHome = false) {
     return { ok: true, threadId: input.threadId, steered: true, message: { id: "sent" } };
   });
   const route = createBotMessageRoutes({
+    admitSpeech: approvals.admit,
     cloudHome, ownsPointUpload, store: { bot: () => bot, taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => path },
     DirectSendRefused: class extends Error {}, routines: () => null, pointEnabled: enabled, speechAllowed: allowed, speechReaders: () => people,
     cloudGuestSendRefusal: () => null, cloudThreadRefusal: () => "cannot edit", acceptDirectSend,
@@ -34,9 +44,9 @@ function fixture(cloudHome = false) {
     const { data, status } = await post();
     expect(status).toBe(200);
     expect(data.people).toEqual([{ name: "Pat", email: "pat@example.invalid" }]);
-    return { text: "hello", audience: data.audience, sendId: "line_123456789012" };
+    return { grant: approve(data.audience), text: "hello", audience: data.audience, sendId: "line_123456789012" };
   }
-  return { post, ownsPointUpload, enabled, line, bot, people, allowed, acceptDirectSend, path };
+  return { approve, lifetime, post, ownsPointUpload, enabled, line, bot, people, allowed, acceptDirectSend, path };
 }
 
 it("delivers only confirmed speech and rechecks readers at admission", async () => {
@@ -96,7 +106,7 @@ it("binds direct speech to the consenting device separately from a signed-in ses
   expect(destination.status).toBe(200);
   expect(destination.data.paired).toBe(true);
   expect(JSON.stringify(destination.data)).not.toContain("mac-one");
-  const line = { text: "hello", audience: destination.data.audience, sendId: "line_123456789012" };
+  const line = { grant: f.approve(destination.data.audience), text: "hello", audience: destination.data.audience, sendId: "line_123456789012" };
   expect((await f.post(line, "mac-two", "paired")).status).toBe(409);
   expect((await f.post(line, "mac-one")).status).toBe(409);
   expect(f.acceptDirectSend).not.toHaveBeenCalled();
@@ -233,4 +243,41 @@ it("accepts confirmed follow-up words in the same panel without another screensh
   expect((await post(draft)).status).toBe(400);
   expect((await post({ ...draft, text: "what else?" })).status).toBe(202);
   expect(f.acceptDirectSend.mock.calls[0][0]).toMatchObject({ text: "what else?", threadId: "thread" });
+});
+
+it.each(["session", "paired"])("does not treat a direct audience preview as approval for %s", async kind => {
+  const f = fixture();
+  const { data } = await f.post({}, "one", kind);
+  const line = { text: "hello", audience: data.audience, sendId: "line_123456789012" };
+  expect((await f.post(line, "one", kind)).status).toBe(403);
+  expect(f.acceptDirectSend).not.toHaveBeenCalled();
+});
+
+it.each(["session", "paired"])("limits direct approval to one live call for %s", async kind => {
+  const f = fixture();
+  const send = (body = {}) => f.post(body, "one", kind);
+  const { data: { audience } } = await send();
+  const grant = f.approve(audience);
+  const line = { grant, audience, text: "hello", sendId: "line_123456789012" };
+  expect((await send(line)).status).toBe(202);
+  expect((await send({ ...line, sendId: "line_123456789013" })).status).toBe(202);
+  const callId = "call_123456789013";
+  const next = await send({ callId });
+  expect((await send({ ...line, callId, audience: next.data.audience })).status).toBe(403);
+  f.lifetime.abort();
+  expect(f.acceptDirectSend.mock.calls[0][0].remoteSpeechAllowed?.()).toBe(false);
+  expect((await send(line)).status).toBe(403);
+  expect(f.acceptDirectSend).toHaveBeenCalledTimes(2);
+});
+
+it.each(["session", "paired"])("sends the reviewed Quick ask only once for %s", async kind => {
+  const f = fixture();
+  const send = (body = {}) => f.post(body, "one", kind);
+  const { data: { audience } } = await send();
+  const reviewed = { text: "hello", sendId: "line_123456789012" };
+  const line = { ...reviewed, grant: f.approve(audience, reviewed), audience };
+  expect((await send({ ...line, text: "other" })).status).toBe(403);
+  expect((await send(line)).status).toBe(202);
+  expect((await send(line)).status).toBe(403);
+  expect(f.acceptDirectSend).toHaveBeenCalledTimes(1);
 });

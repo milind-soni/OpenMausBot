@@ -406,6 +406,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/ },
   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/job$/ },
   { methods: ["POST"], path: /^\/api\/threads\/[\w-]+\/job\/[\w-]+\/stop$/ },
+  { methods: ["POST"], path: /^\/api\/speech\/devices\/(?:status|begin|finish|challenge|confirm)$/, memberOnly: true },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/(?:messages|speech|point-destination)$/ },
   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
   { methods: ["POST"], path: /^\/api\/stop-line$/ },
@@ -644,6 +645,7 @@ export const MAUSBOT_ROUTES: ReadonlyArray<{ methods: readonly string[]; path: R
 /** A chat device's routes MausBot never reaches: each makes a code, a sign-in or a link of its own (its member code is only
  * ever for its own copy: routes/member-code.ts). */
 export const MAUSBOT_NEVER: readonly RegExp[] = [
+  /^\/api\/speech\/devices(?:\/|$)/,
   /^\/api\/team\/phone-pairing$/, /^\/api\/shared-computers(?:\/|$)/, /^\/api\/phones\/self(?:\/|$)/,
   // A bot's API key, and a sign-in that moves a bot in: credentials of their own that would outlive removing MausBot.
   /^\/api\/bots\/[\w-]+\/bot-api(?:\/|$)/, /^\/api\/team-move-in(?:\/|$)/,

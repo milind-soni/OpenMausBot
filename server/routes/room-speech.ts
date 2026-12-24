@@ -42,7 +42,7 @@ export function speechTarget(body: Record<string, unknown>) {
   if (typeof threadId !== "string" || !/^[\w-]+$/.test(threadId) ||
       typeof meetingId !== "string" || !/^meeting-[\w-]{1,80}$/.test(meetingId)) return null;
   if (Object.keys(body).length === 2) return { threadId, meetingId, lookup: true };
-  if (Object.keys(body).length !== 4 || typeof body.text !== "string" || typeof body.audience !== "string") return null;
+  if (Object.keys(body).some(key => !["threadId", "meetingId", "text", "audience", "grant"].includes(key)) || typeof body.text !== "string" || typeof body.audience !== "string") return null;
   return { threadId, meetingId, lookup: false };
 }
 
@@ -54,6 +54,12 @@ export function sendRoomAudience(deps: ChannelRouteDeps, id: string, { auth, res
   return json(res, 200, audience);
 }
 
-export function sameRoomAudience(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord, target: { threadId: string; meetingId: string }, audience: unknown) {
-  return roomSpeechAudience(deps, auth, group, target.threadId, target.meetingId)?.audience === audience;
+export function checkRoomSpeech(deps: ChannelRouteDeps, auth: RequestAuth, group: GroupRecord, target: { threadId: string; meetingId: string }, body: Record<string, unknown>, disconnected: boolean) {
+  const live = !disconnected && roomSpeechAudience(deps, auth, group, target.threadId, target.meetingId);
+  if (!live || live.audience !== body.audience) {
+    return { code: "speech_changed", error: "room audience changed" };
+  }
+  if (!deps.admitSpeech?.(body.grant, live.audience, undefined, auth.kind === "session" ? auth.session.id : undefined)?.()) {
+    return { code: "speech_approval_required", error: "call approval required" };
+  }
 }

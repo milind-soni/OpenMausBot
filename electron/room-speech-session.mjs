@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRoomSpeechConsent } from "./room-speech-consent.mjs";
 
 /** Per selected desktop page. No speech data goes to a renderer, including on failure. */
-export function createRoomSpeechSession({ page, selected, speech, paired, fetch, confirm, indicator, notify }) {
+export function createRoomSpeechSession({ page, selected, speech, paired, fetch, approve, confirm, indicator, notify }) {
   let active;
   function stop() {
     active?.gate.stop();
@@ -37,6 +37,13 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
       return false;
     }
     try {
+      if (approve) {
+        state.grant = await approve(call, fetch);
+        if (!state.grant || !await call.check() || !call.current() || !selected() || speech.busy()) {
+          call.stop();
+          return false;
+        }
+      }
       state.dismiss = indicator(state.detail, call.stop);
       if (typeof state.dismiss !== "function" || !call.current()) {
         call.stop();
@@ -86,7 +93,7 @@ export function createRoomSpeechSession({ page, selected, speech, paired, fetch,
         const response = await fetch(call.endpoint, {
           method: "POST", redirect: "error", signal: call.signal,
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, threadId: call.threadId, audience: call.audience, ...(call.callId ? { callId: call.callId, sendId: randomUUID() } : { meetingId: call.meetingId }) }),
+          body: JSON.stringify({ text, grant: state.grant, threadId: call.threadId, audience: call.audience, ...(call.callId ? { callId: call.callId, sendId: randomUUID() } : { meetingId: call.meetingId }) }),
         });
         const busy = response.status === 409 && (await response.json()).code === "speech_busy";
         const unconfirmed = call.callId && response.status === 202 && (await response.json()).unconfirmed !== false;

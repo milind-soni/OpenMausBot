@@ -107,7 +107,7 @@ describe("a team bot shared with a level per person", () => {
     const line = { audience: snapshot.body.audience, text: "Hello", sendId: "direct_line_12345678" };
     expect((await speech("ada", line)).status).toBe(409);
     expect((await speech("bob", line)).status).toBe(403);
-    expect((await speech("cara", line)).status).toBe(202);
+    expect((await speech("cara", line)).status).toBe(403);
     await until(idle);
   });
 

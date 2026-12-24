@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRoomSpeechSession } from "./room-speech-session.mjs";
 
-function fixture() {
+function fixture(approve) {
   const page = Object.assign(new EventEmitter(), {
     getURL: () => "https://team.example.invalid/chat",
     isDestroyed: () => false,
@@ -15,7 +15,7 @@ function fixture() {
   const posts = [], started = [], stopped = [], notices = [];
   const controls = { selected: true, busy: false, confirmed: true, stop: null };
   const session = createRoomSpeechSession({
-    page, selected: () => controls.selected,
+    page, approve, selected: () => controls.selected,
     speech: { start: sink => started.push(sink), stop: sink => stopped.push(sink), busy: () => false },
     fetch: async (url, init) => {
       if (!JSON.parse(init.body).text) return controls.onRead ? controls.onRead(init.signal) : Response.json(room);
@@ -318,3 +318,36 @@ for (const result of ["unchanged", "changed", "offline", "restart"]) {
     f.session.stop();
   });
 }
+
+test("do not start listening without approval or send without the call grant", async () => {
+  const denied = fixture(async () => undefined);
+  assert.equal(await denied.session.begin("room", "task", undefined, "meeting-one"), false);
+  assert.equal(await denied.session.listen(), false);
+  const grant = "22bba603-7983-4687-b0ff-793ca9890223";
+  const f = fixture(async call => {
+    assert.equal(call.audience, f.room.audience);
+    return grant;
+  });
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
+  assert.ok(await f.session.listen());
+  await f.started[0].transcript({ text: "hello", partial: false });
+  assert.equal(JSON.parse(f.posts[0].init.body).grant, grant);
+});
+
+test("navigation during approval cannot resume listening with a late grant", async () => {
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const f = fixture(call => {
+    started.resolve(call.signal);
+    return result.promise;
+  });
+  const pending = f.session.begin("room", "task", undefined, "meeting-one");
+  const signal = await started.promise;
+  f.page.emit("did-start-navigation");
+  assert.equal(signal.aborted, true);
+  result.resolve("late");
+  assert.equal(await pending, false);
+  assert.equal(await f.session.listen(), false);
+  assert.equal(f.controls.stop, null);
+  assert.equal(f.posts.length, 0);
+});

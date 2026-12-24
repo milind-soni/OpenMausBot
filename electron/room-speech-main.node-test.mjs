@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { installRoomSpeech } from "./room-speech-main.mjs";
 
-function fixture(paired = false) {
+function fixture(paired = false, enrolledMac) {
   const origin = paired ? "http://127.0.0.1:8798" : "https://team.example.invalid";
   const actions = [], traffic = [], events = [];
   const controls = { turn: 1 };
@@ -22,7 +22,7 @@ function fixture(paired = false) {
   controls.connection = new AbortController();
   controls.calls = [];
   controls.paired = paired ? {
-    origin, server: "host.example.ts.net:8810",
+    origin, server: "host.example.ts.net:8810", approveSpeech: async () => "approved",
     signal: controls.connection.signal,
     fetch: async (url, init) => {
       assert.equal(url, origin + "/api/groups/room/speech");
@@ -32,8 +32,8 @@ function fixture(paired = false) {
     },
   } : null;
   const desktop = installRoomSpeech({
-    pairing: () => controls.paired,
-    ipcMain: { on() {}, handle: (name, action) => actions.push(action) },
+    enrolledMac, pairing: () => controls.paired,
+    ipcMain: { on(name, action) { if (name === "room-speech:available") controls.available = action; }, handle: (name, action) => actions.push(action) },
     speech: { busy: () => false, start: sink => { controls.owner = sink; }, stop: sink => { controls.stopped = sink; } },
     dialog: { showMessageBox: async () => ({ response: 1 }) },
     selectedOrigin: e => e.sender === page && e.senderFrame === page.mainFrame ? origin : null,
@@ -102,7 +102,7 @@ test("uses the selected paired server for consent and stops if that pairing chan
   assert.equal(await invoke("begin"), true);
   assert.match(controls.title, /host.example.ts.net/);
   assert.equal(traffic.length, 0);
-  assert.equal(controls.calls.length, 2);
+  assert.equal(controls.calls.length, 3);
   assert.equal(await invoke("listen"), true);
   controls.paired = null;
   await controls.owner.transcript({ text: "private", partial: false });
@@ -194,4 +194,33 @@ test("a domain sign-in shared with the selected host still ends the call on remo
   assert.equal(controls.stopped, undefined);
   event.sender.session.cookies.emit("changed", {}, shared, "explicit", true);
   assert.equal(controls.stopped, controls.owner);
+});
+
+test("Mac enrollment uses the selected page session and denial prevents listening", async () => {
+  let checked = false;
+  const { invoke, traffic, controls } = fixture(false, async (origin, call, fetch) => {
+    assert.equal(origin, "https://team.example.invalid");
+    assert.ok(call.current());
+    await fetch(origin + "/api/auth/session", { signal: call.signal });
+    checked = true;
+    throw new Error("cancelled");
+  });
+  assert.equal(await invoke("begin"), false);
+  assert.ok(checked);
+  assert.equal(traffic.at(-1).init.credentials, "include");
+  assert.equal(traffic.at(-1).init.headers.Origin, "https://team.example.invalid");
+  assert.equal(controls.owner, undefined);
+});
+
+test("pairing proof alone cannot start a call without native approval", async () => {
+  const { invoke, controls, event } = fixture(true);
+  controls.available(event);
+  assert.equal(event.returnValue, true);
+  delete controls.paired.approveSpeech;
+  controls.available(event);
+  assert.equal(event.returnValue, false);
+  assert.equal(await invoke("begin"), false);
+  assert.equal(await invoke("listen"), false);
+  assert.deepEqual(controls.calls, []);
+  assert.equal(controls.owner, undefined);
 });

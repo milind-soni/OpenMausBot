@@ -193,7 +193,7 @@ async function confirmDestination(dialog, parent, t, destination, signal, point)
   return response === 1 && !signal.aborted;
 }
 
-export function createQuickAskConsent({ page, paired, signedIn, fetch, dialog, parent, t }) {
+export function createQuickAskConsent({ page, paired, signedIn, fetch, approve, dialog, parent, t }) {
   if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one Quick asks destination");
   return async ({ chat: { botId, threadId }, text, sendId, signal }) => {
     if (signal.aborted || !text.trim() || !threadId || !botId || !sendId || !(paired ?? signedIn).signal) return false;
@@ -218,10 +218,12 @@ export function createQuickAskConsent({ page, paired, signedIn, fetch, dialog, p
     try {
       const call = await gate.begin(page, botId, threadId, randomUUID());
       if (!call?.current() || signal.aborted) return false;
+      const grant = approve && await approve(call, { text, sendId });
+      if (approve && (!grant || !await call.check() || !call.current())) return false;
       const response = await fetch(call.endpoint, {
         method: "POST", redirect: "error", signal: call.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ threadId, callId: call.callId, audience: call.audience, text, sendId }),
+        body: JSON.stringify({ threadId, callId: call.callId, audience: call.audience, grant, text, sendId }),
       });
       if (response.status !== 202 || response.redirected || (await response.json()).unconfirmed !== false) {
         throw new Error("Quick ask was not confirmed");

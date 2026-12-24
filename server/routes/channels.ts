@@ -1,6 +1,6 @@
 import { channelTaskDeletion } from "./channel-task-deletion.ts";
 import { speechCaller } from "./speech-caller.ts";
-import { sendRoomAudience, speechTarget, sameRoomAudience } from "./room-speech.ts";
+import { sendRoomAudience, speechTarget, checkRoomSpeech } from "./room-speech.ts";
 import { z } from "zod";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { ResolvedSender, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, WireGroup } from "../../shared/wire.ts";
@@ -63,6 +63,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ChannelRouteDeps extends MeetingLineHandlers {
   pairedDesktop?: boolean;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
@@ -593,9 +594,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          if (target && (req.aborted || res.destroyed || !sameRoomAudience(deps, auth, current, target, body.audience))) {
-            return { code: "speech_changed", error: "room audience changed" };
-          }
+          const refusal = target && checkRoomSpeech(deps, auth, current, target, body, req.aborted || res.destroyed);
+          if (refusal) return refusal;
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {
             throw Object.assign(new Error("no such thread in channel"), {
@@ -655,7 +655,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           return { ok: true as const, threadId, message };
         },
       );
-      if ("error" in receipt) return json(res, 409, receipt);
+      if ("error" in receipt) return json(res, receipt.code === "speech_approval_required" ? 403 : 409, receipt);
       return json(res, 202, receipt);
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/queue\/([\w-]+)$/);

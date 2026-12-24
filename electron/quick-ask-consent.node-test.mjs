@@ -15,8 +15,13 @@ for (const paired of [true, false]) {
         people: [{ email: "pat@example.invalid" }], audience: "a".repeat(64), ...(paired ? { paired } : {}) };
       const target = { origin, page, server: "Office", signal: link.signal };
       const text = "Private words";
+      const approve = async (call, reviewed) => {
+        assert.equal(call.audience, data.audience);
+        assert.deepEqual(reviewed, { text, sendId: "unique" });
+        return "approved";
+      };
       const send = consent.createQuickAskConsent({
-        page, ...(paired ? { paired: target } : { signedIn: target }),
+        page, approve, ...(paired ? { paired: target } : { signedIn: target }),
         dialog: { showMessageBox(_parent, options) { shown.resolve(options); return decision.promise; } },
         parent: {}, t: (key, vars) => vars ? JSON.stringify(vars) : key,
         fetch: async (url, init) => {
@@ -42,7 +47,7 @@ for (const paired of [true, false]) {
       decision.resolve({ response: result === "cancel" ? 0 : 1 });
       assert.equal(await pending, result === "send");
       const messages = posts.filter(p => p.text);
-      assert.deepEqual(messages, result === "send" ? [{ ...posts[0], audience: data.audience, text, sendId: "unique" }] : []);
+      assert.deepEqual(messages, result === "send" ? [{ ...posts[0], grant: "approved", audience: data.audience, text, sendId: "unique" }] : []);
       assert.equal(page.listenerCount("did-start-navigation"), 0);
     });
   }

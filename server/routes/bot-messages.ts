@@ -66,6 +66,7 @@ type Behavior = "allow" | "deny" | "answer";
 export interface BotMessageRouteDeps extends RequestAnswers {
   ownsPointUpload?(auth: RequestAuth, name: string): boolean;
   pointEnabled?(): boolean;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
   store: Pick<Store,

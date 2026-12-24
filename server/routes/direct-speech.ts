@@ -28,6 +28,7 @@ const speechWaitsOnCard = (path: readonly Message[]): boolean => waitsOnCard(pat
 const id = z.string().regex(/^[\w-]{16,80}$/);
 const target = z.object({ threadId: z.string().regex(/^[\w-]+$/), callId: id }).strict();
 const line = target.extend({
+  grant: z.string().uuid().optional(),
   audience: z.string().regex(/^[a-f0-9]{64}$/),
   text: z.string().trim().min(1).max(16000).refine(text => !text.includes("\0")),
   sendId: id,
@@ -119,11 +120,13 @@ export async function directSpeech(ctx: RouteContext, deps: BotMessageRouteDeps,
     return json(res, 200, confirmed);
   }
   if (body.audience !== confirmed.audience) return json(res, 409, { error: "speech destination changed", code: "speech_changed" });
+  const approved = deps.admitSpeech?.(body.grant, body.audience, body, auth.kind === "session" ? auth.session.id : undefined);
+  if (!approved?.()) return json(res, 403, { code: "speech_approval_required", error: "call approval required" });
   try {
     const receipt = await deps.acceptDirectSend({
       botId, threadId, text: body.text, callId, via: "call", sendId: body.sendId,
       trigger: deps.usageTriggerFor(auth), sender: deps.messageSender(auth), personPresent: true,
-      remoteSpeechAllowed: () => !req.aborted && !res.destroyed && destination()?.audience === body.audience,
+      remoteSpeechAllowed: () => approved() && !req.aborted && !res.destroyed && destination()?.audience === body.audience,
     });
     if ("queued" in receipt) return json(res, 409, { code: "speech_busy" });
     return json(res, 202, { ok: true, unconfirmed: receipt.message.steerUnconfirmed === true });

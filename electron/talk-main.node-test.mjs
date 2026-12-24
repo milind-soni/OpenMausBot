@@ -53,7 +53,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
   // The window a sender belongs to comes from place-page.mjs, as main installs it.
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
-    roomSpeech: userData ? undefined : { parent: () => ({}), placeTurn: () => 1 },
+    roomSpeech: userData ? undefined : { get enrolledMac() { return h.enrolledMac; }, parent: () => ({}), placeTurn: () => 1 },
     dialog: { showMessageBox: (...args) => h.confirm(...args), showErrorBox: (_title, message) => h.notices.push(message) },
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
     localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
@@ -441,14 +441,19 @@ test("a late Quick asks task body cannot overwrite the chat saved after returnin
   } finally { h.talk.close(); }
 });
 
-for (const paired of [true, false]) for (const outcome of ["send", "cancel", "switch", ...(paired ? [] : ["sign out"])]) {
+for (const paired of [true, false]) for (const outcome of ["send", "cancel", "switch", ...(paired ? ["unsupported"] : ["sign out", "revoked", "team revoked", "personal", "guest"])]) {
   test((paired ? "paired" : "signed in") + " Quick asks waits for review after release: " + outcome, async () => {
     const h = harness({ remote: paired });
     const origin = paired ? "http://127.0.0.1:4567" : "https://team.example.invalid";
     const cookie = { name: "omb_session_test", value: "fixture" };
     const cookies = Object.assign(new EventEmitter(), { get: async () => [cookie] });
     const selection = new AbortController();
-    const sent = [], prompts = [];
+    const sent = [], prompts = [], checks = [];
+    const revoked = outcome.endsWith("revoked");
+    if (revoked || outcome === "guest" || outcome === "personal") h.enrolledMac = async (server, call, request) => {
+      await request(server + "/api/speech/devices/status", { method: "POST", signal: call.signal });
+      throw new Error("Device revoked");
+    };
     const judgment = Promise.withResolvers();
     h.confirm = (_win, box) => { prompts.push(box); return judgment.promise; };
     const speech = async (url, init) => {
@@ -456,6 +461,7 @@ for (const paired of [true, false]) for (const outcome of ["send", "cancel", "sw
       const payload = JSON.parse(init.body);
       if (payload.text) {
         sent.push(payload.text);
+        if (paired) assert.equal(payload.grant, "approved");
         return Response.json({ unconfirmed: false }, { status: 202 });
       }
       return json({ ...(paired && { paired }), botId: "ada", threadId: "one", title: "Quick asks", name: "Ada", people: [], audience: "a".repeat(64) });
@@ -463,7 +469,20 @@ for (const paired of [true, false]) for (const outcome of ["send", "cancel", "sw
     const page = Object.assign(new EventEmitter(), {
       mainFrame: { url: origin + "/" }, getURL: () => origin + "/", isDestroyed: () => false,
       session: { cookies, fetch: async (url, init) => {
-        if (!paired && url === origin + "/api/auth/session") return json({ kind: "session" });
+        if (!paired && url === origin + "/api/auth/session") {
+          if (outcome === "personal") return json({ kind: "session", cloudHome: true });
+          if (outcome === "team revoked" || outcome === "guest") return json({
+            kind: "session", cloudHome: true, cloudGuest: outcome === "guest",
+            team: { id: "one", role: "member" }, email: "one@example.invalid", id: "signed",
+          });
+          return json({ kind: "session" });
+        }
+        if (url === origin + "/api/speech/devices/status") {
+          assert.equal(init.headers.Origin, origin);
+          assert.equal(init.credentials, "include");
+          checks.push(init.method);
+          return json({ active: false });
+        }
         if (!paired && url.endsWith("/speech")) return speech(url, init);
         if (url === origin + "/api/bots?messages=0") return json({ bots: [{ id: "ada", defaultBot: {} }] });
         if (url === origin + "/api/bots/ada/tasks") return json({ task: { threadId: "one" } });
@@ -475,10 +494,16 @@ for (const paired of [true, false]) for (const outcome of ["send", "cancel", "sw
     });
     h.place = { page, selection: selection.signal, active: paired ? null : { kind: "remote", id: "team", origin }, paired: paired ? {
       origin, server: "Office", pointScope: "device", signal: new AbortController().signal,
-      fetch: speech,
+      fetch: speech, approveSpeech: outcome === "unsupported" ? undefined : async () => "approved",
     } : undefined };
     h.start();
     try {
+      if (outcome === "unsupported") {
+        assert.equal(h.handle("talk-shortcut:state", {}).available, false);
+        assert.equal(h.registered.has("Control+Alt+Space"), false);
+        assert.deepEqual(h.started, []);
+        return;
+      }
       h.press();
       const [[sink]] = h.started;
       sink.transcript({ text: "Check my calendar" });
@@ -486,6 +511,11 @@ for (const paired of [true, false]) for (const outcome of ["send", "cancel", "sw
       assert.equal(prompts.length, 0);
       sink.end({ code: 0 });
       await settle();
+      if (outcome === "personal" || outcome === "guest") {
+        assert.deepEqual(prompts, []);
+        assert.deepEqual(sent, []);
+        return;
+      }
       assert.equal(prompts.length, 1);
       assert.match(prompts[0].detail, /Check my calendar/);
       assert.deepEqual(sent, []);
@@ -493,6 +523,7 @@ for (const paired of [true, false]) for (const outcome of ["send", "cancel", "sw
       if (outcome === "sign out") cookies.emit("changed", {}, cookie, "explicit", true);
       judgment.resolve({ response: outcome === "cancel" ? 0 : 1 });
       await settle();
+      assert.deepEqual(checks, revoked ? ["POST"] : []);
       assert.deepEqual(sent, outcome === "send" ? ["Check my calendar"] : []);
       assert.deepEqual(h.requests, []);
     } finally { h.talk.close(); }
