@@ -470,35 +470,62 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     }
   };
 
-  const signOut = async (server: McpServerListing, card?: HostedApp) => {
+  const disconnectEntry = async (server: McpServerListing, card?: HostedApp) => {
+    forgetProbe(server.name);
+    // A key card's server is the key, so disconnecting removes it and the key with it.
+    if (card && "key" in card) {
+      listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
+      return;
+    }
+    if (hostedOf(server)) {
+      listed((await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })).servers);
+    }
+    listed((await api(`/api/mcp/servers/${server.name}/sign-out`, { method: "POST" })).servers);
+  };
+
+  const signOut = async (server: McpServerListing) => {
     setBusy(`signout:${server.name}`);
     loadGeneration.current += 1;
     setError(null);
     setCardFailure(null);
     setNotice(null);
-    forgetProbe(server.name);
     try {
-      // A key card's server is the key, so disconnecting removes it and the key with it.
-      if (card && "key" in card) {
-        listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
-        return;
-      }
-      if (hostedOf(server)) {
-        listed((await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })).servers);
-      }
-      listed((await api(`/api/mcp/servers/${server.name}/sign-out`, { method: "POST" })).servers);
+      await disconnectEntry(server);
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      if (card) setCardFailure({ id: card.id, message }); else setError(message);
+      if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(null);
+      if (mounted.current) setBusy(null);
     }
   };
 
   useEffect(() => () => signInAbort.current?.abort(), []);
 
   const disconnectHosted = async (app: HostedApp) => {
-    for (const entry of hostedActiveEntries(app, servers ?? [])) await signOut(entry, app);
+    const entries = hostedActiveEntries(app, servers ?? []);
+    if (!entries.length) return;
+    setBusy(`hosted:${app.id}`);
+    loadGeneration.current += 1;
+    setError(null);
+    setCardFailure(null);
+    setNotice(null);
+    const failures: Array<{ name: string; message: string }> = [];
+    try {
+      for (const entry of entries) {
+        try {
+          await disconnectEntry(entry, app);
+        } catch (cause) {
+          failures.push({ name: entry.name, message: cause instanceof Error ? cause.message : String(cause) });
+        }
+      }
+      if (mounted.current && failures.length > 0) {
+        const message = entries.length === 1
+          ? failures[0]!.message
+          : failures.map((failure) => `${failure.name}: ${failure.message}`).join("; ");
+        setCardFailure({ id: app.id, message });
+      }
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
   };
 
   const remove = async (server: McpServerListing) => {

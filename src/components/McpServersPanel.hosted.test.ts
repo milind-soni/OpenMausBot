@@ -481,4 +481,48 @@ describe("a card whose app has two connected entries", () => {
       .toEqual(["/api/mcp/servers/kling-ai/sign-out", "/api/mcp/servers/kling-ai-2/sign-out"]);
     expect(card(app).querySelector('[aria-label="Connected"]')).toBeNull();
   });
+
+  it("retains an earlier entry's disconnect failure while still disconnecting the remaining entries", async () => {
+    servers = [
+      listing(app, { name: "kling-ai", enabled: true, auth: "signed-in" }),
+      listing(app, { name: "kling-ai-2", enabled: true, auth: "signed-in" }),
+    ];
+    await mount();
+    const base = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation((path: string, init?: RequestInit) => init?.method === "PATCH" && path === "/api/mcp/servers/kling-ai"
+      ? Promise.reject(new Error("Synthetic disable failure"))
+      : base(path, init));
+    await act(async () => button(app, "Disconnect").click());
+    await vi.waitFor(() => expect(calls("PATCH")).toHaveLength(2));
+    await settle();
+    expect(fixture.api.mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("/sign-out")))
+      .toEqual(["/api/mcp/servers/kling-ai-2/sign-out"]);
+    expect(card(app).querySelector('[role="alert"]')?.textContent).toBe("kling-ai: Synthetic disable failure");
+    expect(card(app).querySelector('[aria-label="Connected"]')).not.toBeNull();
+  });
+
+  it("keeps the spinner visible after disabling an entry until sign-out finishes", async () => {
+    servers = [listing(app, { name: "kling-ai", enabled: true, auth: "signed-in" })];
+    await mount();
+    let finishSignOut!: () => void;
+    const base = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation((path: string, init?: RequestInit) => path === "/api/mcp/servers/kling-ai/sign-out"
+      ? new Promise((resolve) => {
+          finishSignOut = () => {
+            servers[0]!.auth = "needs-sign-in";
+            resolve({ servers: structuredClone(servers) });
+          };
+        })
+      : base(path, init));
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    const action = card(app).querySelector<HTMLButtonElement>("button")!;
+    expect(action.disabled).toBe(true);
+    expect(action.querySelector(".animate-spin")).not.toBeNull();
+    expect(action.textContent?.trim()).toBe("");
+    await act(async () => finishSignOut());
+    await settle();
+    expect(card(app).querySelector(".animate-spin")).toBeNull();
+    expect(button(app, "Connect")).toBeTruthy();
+  });
 });
