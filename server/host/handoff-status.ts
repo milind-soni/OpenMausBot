@@ -198,5 +198,3 @@ export function createHandoffStatus(deps: HandoffStatusDeps) {
     },
   };
 }
-
-export type HandoffStatus = ReturnType<typeof createHandoffStatus>;

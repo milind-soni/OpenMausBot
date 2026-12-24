@@ -36,18 +36,8 @@ export interface PreparedSkillFolder {
   skipped: SkippedSkillFile[];
 }
 
-const decoder = new TextDecoder("utf-8", { fatal: true });
-
-/** The text of a file, or null for one that is not UTF-8 text. */
-export function skillFileText(content: string | Uint8Array): string | null {
-  if (typeof content === "string") return content;
-  try {
-    const text = decoder.decode(content);
-    return text.includes("\u0000") ? null : text;
-  } catch {
-    return null;
-  }
-}
+import { readableText, skillFileText } from "../shared/skill-files.ts";
+export { skillFileText };
 
 /** The scan over SKILL.md and every text file beside it (scripts included), which can hold the same instructions. */
 export function scanSkillFolder(skillMd: string, files: ReadonlyArray<{ path: string; content: string }>): string[] {
@@ -73,7 +63,7 @@ export function prepareSkillFolder(files: readonly SkillFolderFile[]): PreparedS
   const beside = take.filter((file) => file !== skillMdFile)
     .map((file) => ({ path: file.path, content: Buffer.from(file.content), executable: Boolean(file.executable) }));
   const texts = beside.flatMap((file) => {
-    const text = skillFileText(file.content);
+    const text = readableText(file.content);
     return text === null ? [] : [{ path: file.path, content: text }];
   });
   return { skillMd, parsed, files: beside, warnings: scanSkillFolder(skillMd, texts), skipped };

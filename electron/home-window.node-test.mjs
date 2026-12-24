@@ -487,7 +487,7 @@ test("My Cloud's own page, once it is home, gets this app's chat links, diagnost
   assert.ok(home.synced.includes("home:page"));
   assert.equal(home.bridge.home.updating, false);
   assert.ok(home.synced.includes("home:updating"), "My Cloud's page asks once whether it was reloaded for its newer version");
-  for (const key of ["cloudAccount", "companion", "environments", "credential", "setCredential", "saveFile", "revealInFolder", "pickFolder"]) assert.equal(home.bridge[key], undefined, key);
+  for (const key of ["cloudAccount", "companion", "environments", "credential", "setCredential", "saveFile", "revealInFolder", "openFileInApp", "pickFolder"]) assert.equal(home.bridge[key], undefined, key);
   await home.bridge.home.repair();
   await assert.rejects(home.bridge.home.signIn(), /Choose Sign in/, "only from the person's click");
   await assert.rejects(home.bridge.cloudPlan.signIn(), /Choose Sign in/); await assert.rejects(home.bridge.home.shareFolder(), /Choose Share a folder/, "only from the person's click");

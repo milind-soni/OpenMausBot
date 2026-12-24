@@ -264,7 +264,7 @@ describe("who may change a department's people and brief", () => {
   });
 
   it("lets a Lead read and write their own department's brief, and nobody else's", async () => {
-    const routes = createTeamContextRoutes({ store: { sections: ["Sales", "Support"], bots: [], groups: [] }, teamMemory: {} as never, mayManage: mayManageDepartment });
+    const routes = createTeamContextRoutes({ store: { sections: ["Sales", "Support"], bots: [], groups: [] }, teamMemory: {} as never, settleNote: () => {}, mayManage: mayManageDepartment });
     const brief = (auth: RequestAuth, section: string, method = "PUT") =>
       callRoute(routes, { method, path: `/api/section-context?section=${section}`, auth, body: { text: "Close the quarter." } });
     expect((await brief(session(MAYA), "Sales")).status).toBe(200);

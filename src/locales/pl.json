@@ -1,4 +1,5 @@
 {
+  "room.topics": "Tematy",
   "serverError.secret.conversationOwnerOnly": "To konto nie może wprowadzić tego sekretu. Zaloguj się na konto, do którego skierowano prośbę. Nigdy nie wklejaj sekretów na czacie.",
   "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
   "settings.voice.external": "{engine} (połączony folder)",
@@ -2554,6 +2555,9 @@
   "attach.downloading": "Pobieranie…",
   "attach.downloaded": "Pobrano",
   "attach.showInFolder": "Pokaż w folderze",
+  "attach.openInApp": "Otwórz w domyślnej aplikacji",
+  "attach.openBlocked": "Tego rodzaju pliku nie można otworzyć stąd. Użyj Pokaż w folderze.",
+  "attach.openFailed": "Nie udało się otworzyć pliku. Mógł zostać przeniesiony lub usunięty.",
   "attach.folderEmpty": "W tym folderze nie ma plików do otwarcia",
   "attach.folderFilesAria": "Pliki w: {name}",
   "attach.folderTruncated": "Wyświetlane są tylko pierwsze pliki",
@@ -3407,6 +3411,7 @@
   "decider.jobs.title": "Co decyduje",
   "decider.jobs.roomRouting": "Kto odpowiada w pokojach",
   "decider.jobs.roomRoutingDetail": "W pokojach ustawionych na Auto wybiera bota pasującego do każdej wiadomości bez oznaczenia @. Gdy model decyzyjny nie jest pewien lub jest nieosiągalny, odpowiada lider pokoju.",
+  "decider.meetings.title": "Kto odpowiada na spotkaniach",
   "decider.jobs.turnEffort": "Wysiłek rozumowania dla każdej wiadomości",
   "decider.jobs.turnEffortDetail": "W botach z wysiłkiem ustawionym na Auto wybiera, jak intensywnie AI ma myśleć nad każdą twoją wiadomością, spośród poziomów oferowanych przez model. Używa twojego klucza, może dodać do półtorej sekundy przed rozpoczęciem odpowiedzi, a w Claude nowy poziom uruchamia sesję od nowa.",
   "decider.jobs.browserClicks": "Kliknięcia w przeglądarce",
@@ -5897,6 +5902,8 @@
   "botAccess.phone.cap.location": "Lokalizacja",
   "botAccess.phone.cap.home": "Dom",
   "botAccess.phone.cap.messages": "Wiadomości",
+  "botAccess.phone.cap.alarms": "Budziki",
+  "botAccess.phone.cap.shortcuts": "Skróty",
   "botAccess.scopes.off": "Wyłączone",
   "botAccess.scopes.offHint": "Ten bot nie może z tego korzystać.",
   "botAccess.scopes.read": "Odczyt",
@@ -5997,7 +6004,6 @@
   "widget.days.none": "Nie wybrano dni",
   "teamMemory.loadedSummary": "Zaakceptowane notatki wczytywane automatycznie: {loaded} z {total}. Boty nadal mogą wyszukiwać pozostałe notatki. Przypnij najważniejsze reguły, aby wczytywały się jako pierwsze.",
   "teamMemory.title": "Pamięć działu {name}",
-  "teamMemory.description": "Osoby, miejsca, decyzje i terminy, które współdzieli każdy bot w tym dziale. Każda propozycja bota czeka na przegląd administratora, zanim zostanie udostępniona. Twoje własne dodatki są udostępniane od razu. Edytuj lub usuwaj dowolne pozycje.",
   "teamMemory.close": "Zamknij pamięć działu",
   "teamMemory.loading": "Wczytywanie pamięci działu",
   "teamMemory.waiting": "Czeka na ciebie",
@@ -8386,5 +8392,6 @@
   "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
   "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
   "hindsightOffer.setUp": "Skonfiguruj",
-  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno."
+  "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno.",
+  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa."
 }

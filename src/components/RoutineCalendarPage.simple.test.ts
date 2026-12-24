@@ -42,6 +42,7 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 const { initialState } = await import("@/state/store");
 const { EventDetails, EventEditor, RoutineEditor, QuickComposer } = await import("./RoutineCalendarPage");
 const { RoomMessageSchedule } = await import("./RoomMessageSchedule");
+const { RoutineMisfireField } = await import("./routines/RoutineMisfireField");
 const { TriggersPage: RoutinesPage } = await import("./TriggersPage");
 const { scheduleLabel } = await import("@/lib/schedule-label");
 
@@ -779,5 +780,35 @@ describe("routine model selection", () => {
     expect(onMore.mock.calls[0]![0]).not.toHaveProperty("modelSelection");
     click(buttons(tree()).get("Save"));
     expect(savedBody()).not.toHaveProperty("modelSelection");
+  });
+});
+
+describe("what a routine does about what it missed while offline", () => {
+  it("offers the choice in the editor and saves the one picked", async () => {
+    fixture.advanced = true;
+    fixture.state = { ...fixture.state!, bots: [bot], groups: [] };
+    fixture.api.mockResolvedValueOnce({ routine: { ...routine, misfire: "skip" } });
+    const onSavedRoutine = vi.fn();
+    const props = { routine, bots: [bot], onClose: vi.fn(), onSavedRoutine };
+    const editorProps = () => (RoutineEditor(props) as ReactElement<Parameters<typeof EventEditor>[0]>).props;
+    const field = (tree: Node[]) => tree.find(named("RoutineMisfireField"))!;
+    const drawn = (node: Node) => capture(() => RoutineMisfireField(node.props as never));
+
+    let tree = capture(() => EventEditor(editorProps()));
+    expect(field(tree), "no choice of what to do about missed runs").toBeDefined();
+    let inner = drawn(field(tree));
+    const choice = inner.find((node) => node.props["aria-label"] === "Missed while offline");
+    expect(choice).toBeDefined();
+    expect(inner.some((node) => node.props["aria-label"] === "Only if missed less than")).toBe(true);
+    (field(tree).props.onMisfire as (next: "skip" | "catch_up") => void)("skip");
+
+    tree = capture(() => EventEditor(editorProps()));
+    expect(drawn(field(tree)).some((node) => node.props["aria-label"] === "Only if missed less than")).toBe(false);
+    click(buttons(tree).get("Save"));
+    await vi.waitFor(() => expect(onSavedRoutine).toHaveBeenCalled());
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect([path, init.method]).toEqual([`/api/routines/${routine.id}`, "PATCH"]);
+    // The reset is explicit: the server keeps a window the patch leaves out, so switching to Skip has to clear it.
+    expect(JSON.parse(init.body)).toMatchObject({ misfire: "skip", catchUpMaxMinutes: null });
   });
 });

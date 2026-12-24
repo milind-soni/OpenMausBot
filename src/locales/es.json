@@ -1,4 +1,5 @@
 {
+  "room.topics": "Temas",
   "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",
   "native.voice.missing": "Dictado detenido. Activa el modo avanzado en Ajustes. Luego abre Voz para elegir otro motor de reconocimiento.",
   "settings.voice.external": "{engine} (carpeta vinculada)",
@@ -2378,6 +2379,9 @@
   "attach.downloading": "Descargando…",
   "attach.downloaded": "Descargado",
   "attach.showInFolder": "Mostrar en la carpeta",
+  "attach.openInApp": "Abrir en la app predeterminada",
+  "attach.openBlocked": "Este tipo de archivo no se puede abrir desde aquí. Usa Mostrar en carpeta.",
+  "attach.openFailed": "No se pudo abrir ese archivo. Puede que se haya movido o eliminado.",
   "attach.folderEmpty": "Esta carpeta no tiene archivos que se puedan abrir aquí",
   "attach.folderFilesAria": "Archivos en {name}",
   "attach.folderTruncated": "Solo se muestran los primeros archivos",
@@ -3148,6 +3152,7 @@
   "decider.jobs.title": "Qué decide",
   "decider.jobs.roomRouting": "Quién responde en los grupos",
   "decider.jobs.roomRoutingDetail": "En los grupos configurados en Auto, elige el bot adecuado para cada mensaje en el que nadie hizo una @mención. Si el modelo de decisión no está seguro o no responde, contesta el líder del grupo.",
+  "decider.meetings.title": "Quién responde en las reuniones",
   "decider.jobs.turnEffort": "Esfuerzo de razonamiento por mensaje",
   "decider.jobs.turnEffortDetail": "En los bots con el esfuerzo en Auto, elige cuánto piensa la IA en cada uno de tus mensajes, entre los niveles que ofrece su modelo. Usa tu propia clave, puede sumar hasta un segundo y medio antes de que empiece la respuesta y, en Claude, un nivel nuevo reinicia la sesión.",
   "decider.jobs.browserClicks": "Clics en el navegador",
@@ -5332,6 +5337,8 @@
   "botAccess.phone.cap.location": "Ubicación",
   "botAccess.phone.cap.home": "Casa",
   "botAccess.phone.cap.messages": "Mensajes",
+  "botAccess.phone.cap.alarms": "Alarmas",
+  "botAccess.phone.cap.shortcuts": "Atajos",
   "botAccess.teams.title": "También a cargo de",
   "botAccess.teams.description": "{name} ya puede hablar con todos los bots, de cualquier departamento. Elige los otros departamentos de los que también se encarga como jefe de gabinete: cuida de sus bots, se entera de sus problemas y puede sugerir cambios en cómo están configurados. Su propio departamento siempre está incluido.",
   "botAccess.teams.legend": "Departamentos a cargo de {name}",
@@ -7717,5 +7724,6 @@
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
   "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
   "hindsightOffer.setUp": "Configurar",
-  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta."
+  "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta.",
+  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo."
 }

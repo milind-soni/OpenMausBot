@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   advanced: true,
   config: { tts: { configured: true, provider: "elevenlabs", voice: "" } } as Record<string, unknown>,
-  platform: null as "win32" | "linux" | null,
+  platform: null as "darwin" | "win32" | "linux" | null,
 }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => {
   const real = await importOriginal<typeof import("./DesktopCapabilities")>();
@@ -125,12 +125,37 @@ describe("VoiceSettings", () => {
     ]);
   });
 
+  it("shows a repeated long Mac voice once with its locale and saves the original ID", async () => {
+    const { parseVoiceList } = await import("../../server/tts/system-voices");
+    const id = "Aman (English (India))";
+    const row = `${id} en_IN    # Hi.`;
+    fixture.platform = "darwin";
+    fixture.config = { tts: { configured: true, ready: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: parseVoiceList([row, row].join("\n")) });
+    const onPatch = vi.fn();
+    await render(bot("pepper"), onPatch);
+    const picker = host.querySelector<HTMLSelectElement>("select[data-voice-picker]")!;
+    expect([...picker.options].slice(1).map(option => option.textContent)).toEqual([`${id} (en_IN)`]);
+    picker.selectedIndex = 1;
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onPatch).toHaveBeenCalledWith({ voice: id });
+  });
+
   it("offers Windows' own voices on Windows, with no key to add, in Simple mode too", async () => {
     fixture.platform = "win32";
     fixture.advanced = false;
     fixture.config = { tts: { configured: true, ready: true, provider: "system", voice: "" } };
-    fixture.api.mockResolvedValue({ voices: [{ id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop" }] });
-    await render(bot("pepper"), vi.fn());
+    fixture.api.mockResolvedValue({ voices: [
+      { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop", locale: "en-US", description: "en-US — Female" },
+      { id: "Alex", label: "Alex", description: "Male" },
+    ] });
+    const onPatch = vi.fn();
+    await render(bot("pepper"), onPatch);
+    const picker = host.querySelector<HTMLSelectElement>("select[data-voice-picker]")!;
+    expect([...picker.options].slice(1).map((option) => option.textContent)).toEqual(["Microsoft Zira Desktop (en-US)", "Alex"]);
+    picker.value = "Microsoft Zira Desktop";
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onPatch).toHaveBeenCalledWith({ voice: "Microsoft Zira Desktop" });
     const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent === "Built-in Windows voices");
     expect(builtIn?.disabled).toBe(false);
     expect(builtIn?.getAttribute("aria-checked")).toBe("true");

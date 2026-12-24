@@ -1,7 +1,8 @@
 // What a routine does about the occurrences that came due while nothing could start them (the app closed, the computer
-// asleep, a Cloud home off or restarting): the newest one runs late when it is still within CATCH_UP_MS of its time, and
-// the ones before it close as missed on one row that counts them and says why. Late starts found in one scheduler pass
-// are spread out, so a long downtime does not start every routine in the same second.
+// asleep, a Cloud home off or restarting): the newest one runs late when it is still within the routine's catch-up
+// window, and the ones before it close as missed on one row that counts them and says why. A routine that skips what it
+// missed closes them all on one row the owner has already seen. Late starts found in one scheduler pass are spread out,
+// so a long downtime does not start every routine in the same second.
 import { randomUUID } from "node:crypto";
 
 import { runsOnce } from "../shared/limit-reset.ts";
@@ -22,6 +23,48 @@ export const CATCH_UP_STAGGER_MS = 15_000;
 export const CATCH_UP_STAGGER_STEPS = 40;
 /** Occurrences walked one by one before the rest are estimated from their spacing. */
 const WALK_LIMIT = 2_000;
+
+type MisfireRoutine = Pick<Routine, "schedule" | "nextRunAt" | "misfire" | "catchUpMaxMinutes">;
+
+/** How late the newest missed occurrence may still run for this routine; null when nothing it missed ever runs. A limit
+ * reset is a state, not a moment, so it holds however late the computer wakes. */
+export function catchUpWindowMs(routine: Pick<Routine, "schedule" | "misfire" | "catchUpMaxMinutes">): number | null {
+  if (routine.schedule.type === "limit_reset") return Infinity;
+  if (routine.misfire === "skip") return null;
+  return (routine.catchUpMaxMinutes ?? CATCH_UP_MS / 60_000) * 60_000;
+}
+
+/** Whether the occurrence this routine is due for still runs now that it was found late. */
+export function willCatchUp(routine: MisfireRoutine, now: number): boolean {
+  if (routine.misfire !== undefined) return runsDueOccurrence(routine, now);
+  return routine.nextRunAt != null && routine.nextRunAt <= now && now - routine.nextRunAt <= (catchUpWindowMs(routine) ?? 0);
+}
+
+/** The age limit for the occurrence this routine is due for: its own window when it was found late, the ordinary
+ * twelve hours when a pass only got to it late, and none at all for a limit reset, which is a state, not a moment. */
+function dueWindowMs(routine: MisfireRoutine, late: boolean, heldUp: boolean): number | null {
+  const own = catchUpWindowMs(routine);
+  if (own === Infinity) return own;
+  return late && !heldUp ? own : CATCH_UP_MS;
+}
+
+/** Whether the scheduler runs this routine's due occurrence now, by the rule `planOccurrence` applies: the newest
+ * occurrence passed decides, and a pass that only got to it late (`heldUp`) skips nothing. */
+export function runsDueOccurrence(routine: MisfireRoutine, now: number, heldUp = false): boolean {
+  if (routine.nextRunAt == null || routine.nextRunAt > now) return false;
+  const first = routine.nextRunAt, late = now - first > CATCH_UP_LATE_MS;
+  const { latest } = late ? passedOccurrences(routine.schedule, first, now) : { latest: first };
+  const windowMs = dueWindowMs(routine, late, heldUp);
+  if (late && !heldUp && windowMs === null) return false;
+  return !(windowMs !== null && now - latest > windowMs);
+}
+
+/** A script routine that skips what it missed leaves the occurrence it found late alone, unless the scheduler was at
+ * work and only got to it late. A routine with checks never misses: however late, one check reads everything since the
+ * last. */
+export function skipsLateScript(routine: MisfireRoutine & { script?: unknown }, now: number, heldUp = false): boolean {
+  return routine.script !== undefined && routine.misfire === "skip" && routine.nextRunAt != null && now - routine.nextRunAt > CATCH_UP_LATE_MS && !heldUp;
+}
 
 type DownWhy = Extract<RoutineLineKey, "routines.server.part.computerOff" | "routines.server.part.cloudDown" | "routines.server.part.heldUp">;
 const WHY_WORD: Record<DownWhy, string> = { "routines.server.part.computerOff": "down:computer", "routines.server.part.cloudDown": "down:cloud", "routines.server.part.heldUp": "late" };
@@ -71,9 +114,10 @@ export interface OccurrencePlan {
   older?: { scheduledFor: number; count: number; fields: Partial<RoutineRun> };
 }
 
-function missedFields(count: number, firstAt: number, lastAt: number, why: DownWhy, now: number, told: boolean): Partial<RoutineRun> {
+function missedFields(count: number, firstAt: number, lastAt: number, why: DownWhy, now: number, told: boolean, windowMs = CATCH_UP_MS): Partial<RoutineRun> {
   const line = !told || count > 1 ? codedLine("error", count > 1 ? "routines.server.missedMany" : "routines.server.missedOne", count > 1 ? { count, why } : { why })
-    : codedLine("error", "routines.server.missedTooLate", { why, hours: CATCH_UP_MS / 3_600_000 });
+    : windowMs >= 3_600_000 ? codedLine("error", "routines.server.missedTooLate", { why, hours: windowMs / 3_600_000 })
+      : codedLine("error", "routines.server.missedTooLateMinutes", { why, minutes: Math.round(windowMs / 60_000) });
   const counts = count > 1 || !told;
   return {
     status: "missed", finishedAt: now, error: line.text, ...line.codes, ...(told ? {} : { seenAt: now }),
@@ -86,12 +130,17 @@ function missedFields(count: number, firstAt: number, lastAt: number, why: DownW
  * What to do with the routine's next run, which is due: run it; or, found late, run the newest occurrence passed and
  * close the older ones; or, with the newest too old as well, close them all on one row the owner is told about. A
  * limit reset is a state, not a moment: it still holds however late the computer wakes. */
-export function planOccurrence(routine: Pick<Routine, "schedule" | "nextRunAt">, now: number, cloud: boolean, heldUp = false): OccurrencePlan {
+export function planOccurrence(routine: MisfireRoutine, now: number, cloud: boolean, heldUp = false): OccurrencePlan {
   const first = routine.nextRunAt!, why: DownWhy = heldUp ? "routines.server.part.heldUp" : cloud ? "routines.server.part.cloudDown" : "routines.server.part.computerOff";
   const late = now - first > CATCH_UP_LATE_MS;
   const { latest, count } = late ? passedOccurrences(routine.schedule, first, now) : { latest: first, count: 1 };
-  if (now - latest > CATCH_UP_MS && routine.schedule.type !== "limit_reset") {
-    return { scheduledFor: first, first, through: latest, count, late: false, fields: missedFields(count, first, latest, why, now, true) };
+  const windowMs = dueWindowMs(routine, late, heldUp);
+  // A pass that only got to it late was at work, not a computer that slept: the person asked for none of that to be skipped.
+  if (late && !heldUp && windowMs === null) {
+    return { scheduledFor: first, first, through: latest, count, late: false, fields: missedFields(count, first, latest, why, now, false) };
+  }
+  if (windowMs !== null && now - latest > windowMs) {
+    return { scheduledFor: first, first, through: latest, count, late: false, fields: missedFields(count, first, latest, why, now, true, windowMs) };
   }
   const before = count > 1 ? lastBefore(routine.schedule, first, latest) : first;
   return {
