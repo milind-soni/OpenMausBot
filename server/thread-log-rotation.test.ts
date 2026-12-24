@@ -35,6 +35,8 @@ describe("thread log rotation", () => {
   beforeEach(() => {
     rmSync(EVENTS_DIR, { recursive: true, force: true });
     rmSync(NATIVE_DIR, { recursive: true, force: true });
+    forgetThreadLogSize(join(EVENTS_DIR, `${THREAD}.ndjson`));
+    forgetThreadLogSize(join(NATIVE_DIR, `${THREAD}.ndjson`));
     ensureDirs();
   });
   afterEach(() => bindThreadLogCapProvider(() => null));
@@ -149,6 +151,7 @@ describe("thread log rotation", () => {
       }
       appendFileSync(target, data, options);
     });
+    forgetThreadLogSize(file);
     // First event seeds the cache well below the cap (122 bytes).
     bus.publish(busEvent(0));
     await bus.flush();

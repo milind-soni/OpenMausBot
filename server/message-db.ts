@@ -53,7 +53,7 @@ function open(): DatabaseSync {
     chmodSync(file, 0o600);
   } catch {}
   const db = new DatabaseSync(file);
-  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 67108864; PRAGMA wal_autocheckpoint = 4000; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384");
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 67108864; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384");
   db.exec(`
     CREATE TABLE IF NOT EXISTS messages (
       thread_id TEXT NOT NULL,
@@ -471,7 +471,21 @@ export function appendMessage(threadId: string, message: Message): void {
 }
 
 export function updateMessage(threadId: string, message: Message): void {
-  const json = JSON.stringify(message); prepared("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?").run(message.at, message.role, message.kind, message.text ?? null, json, cjkSearchText(message.text), threadId, message.id); messageWritten(json); attachmentNameIndex.written(threadId, message.id, json);
+  const json = JSON.stringify(message);
+  const text = message.text ?? null;
+  const searchText = cjkSearchText(message.text);
+  const { changes } = prepared(
+    "UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ?, search_text = ? " +
+    "WHERE thread_id = ? AND id = ? AND (at IS NOT ? OR role IS NOT ? OR kind IS NOT ? OR text IS NOT ? OR json IS NOT ? OR search_text IS NOT ?)",
+  ).run(
+    message.at, message.role, message.kind, text, json, searchText,
+    threadId, message.id,
+    message.at, message.role, message.kind, text, json, searchText,
+  );
+  if (changes > 0) {
+    messageWritten(json);
+    attachmentNameIndex.written(threadId, message.id, json);
+  }
 }
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */
