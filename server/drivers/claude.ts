@@ -1109,7 +1109,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         active.delete(threadId);
         session.turn = null;
-        retryState.delete(threadId); if (ownLogin && !injected.injected && claudeBilling(env).billing === "subscription") { if (stopReason === "auth_required") turnLogin.refuse(); else if (ok) turnLogin.renewed(); }
+        retryState.delete(threadId); if (ownLogin && !injected.injected && claudeBilling(env, loginScope ? undefined : lastAuth.account).billing === "subscription") { if (stopReason === "auth_required") turnLogin.refuse(); else if (ok) turnLogin.renewed(); }
         // `claude update` cannot change code this child already loaded, and a signed-out child can keep holding the shared OAuth refresh lock: retire both before completing.
         if (stopReason === "update_required" || stopReason === "auth_required") closeSession(threadId, stopReason === "auth_required" ? "authentication required" : "update required");
         else if (session.teamToolsFailed || session.customMcpFailed) closeSession(threadId, session.teamToolsFailed ? "team tools did not connect" : "an MCP server did not connect");
