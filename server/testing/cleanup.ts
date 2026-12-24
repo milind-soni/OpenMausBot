@@ -1,6 +1,6 @@
 // Teardown primitives for suites that spawn a real process against a throwaway home.
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 export interface WaitForExitOptions {
@@ -55,7 +55,8 @@ export async function removeTempDir(dir: string): Promise<void> {
     } catch (error) {
       lastError = error;
       // A read-only folder inside (a published engine release) blocks removal of what it holds.
-      if ((error as NodeJS.ErrnoException).code === "EACCES" && process.platform !== "win32") openFolders(dir);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" && (code === "EACCES" || code === "ENOTEMPTY")) openFolders(dir);
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -66,6 +67,7 @@ export async function removeTempDir(dir: string): Promise<void> {
 
 function openFolders(dir: string): void {
   try {
+    if (!lstatSync(dir).isDirectory()) return;
     chmodSync(dir, 0o700);
     for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) openFolders(join(dir, entry.name));
   } catch {}
